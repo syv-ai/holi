@@ -1,8 +1,3 @@
-/**
- * Stats: the tasks at a glance. Progress and Coming up on the left, Recent
- * activity on the right, read from the task files and git's log. It counts
- * every task: the toolbar's search and filters narrow the other layouts.
- */
 import { useEffect, useState, type ReactNode } from 'react'
 import { columnFor, isOverdue, type StatusDef, type Task } from '@holi/shared'
 import { useAtomValue } from 'jotai'
@@ -24,7 +19,6 @@ import { RegionEmpty, RegionError } from './states'
 import { PlanningPeopleStack } from './planning-visibility'
 import { DateBadge, PriorityBadge, StatusBadge } from './task-bits'
 
-/** A titled panel: the Stats layout's one container. */
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <Frame className="w-full">
@@ -182,7 +176,6 @@ function ComingUpRow({
   )
 }
 
-/** One line in place of an empty state, where there is nothing to do next. */
 function Quiet({ children }: { children: ReactNode }) {
   return <p className="type-label">{children}</p>
 }
@@ -192,9 +185,6 @@ type Activity =
   | { state: 'error'; message: string }
   | { state: 'ready'; items: ActivityItem[] }
 
-/** What changed lately: commits that touched a task file, newest first.
- *  Autosave commits name only the file, so the verb is "changed" until
- *  commits say more. */
 function RecentActivity({
   tasks,
   onOpen,

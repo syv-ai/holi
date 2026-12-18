@@ -7,8 +7,6 @@ import { exactPath, resolveRelative } from '../src/path-safety-node'
 
 let vault: string
 beforeEach(async () => {
-  // macOS /tmp is a symlink to /private/tmp — canonicalize so expectations
-  // compare like with like.
   vault = await realpath(await mkdtemp(join(tmpdir(), 'vault-')))
 })
 afterEach(async () => {
@@ -28,7 +26,6 @@ describe('resolveRelative (fs canonicalization + containment)', () => {
       await writeFile(join(outside, 'secret.md'), 'secret')
       await symlink(outside, join(vault, 'escape'))
       await expect(resolveRelative(vault, 'escape/secret.md')).rejects.toThrow(PathSafetyError)
-      // …even when the target doesn't exist yet (create-through-symlink):
       await expect(resolveRelative(vault, 'escape/new.md')).rejects.toThrow(PathSafetyError)
     } finally {
       await rm(outside, { recursive: true, force: true })
@@ -72,7 +69,6 @@ describe('exactPath (the path is what it says on disk)', () => {
     await symlink('../.holi/memory', join(vault, 'App.app', 'dir'))
     await expect(exactPath(vault, 'App.app/leaf.txt')).resolves.toBeNull()
     await expect(exactPath(vault, 'App.app/dir/x.md')).resolves.toBeNull()
-    // Writing through a linked directory is refused too.
     await expect(exactPath(vault, 'App.app/dir/new.json')).resolves.toBeNull()
     await symlink('../.holi/memory/gone.json', join(vault, 'App.app', 'dangling.json'))
     await expect(exactPath(vault, 'App.app/dangling.json')).resolves.toBeNull()
@@ -86,7 +82,6 @@ describe('exactPath (the path is what it says on disk)', () => {
       () => true,
       () => false,
     )
-    // A case-sensitive filesystem treats Data as a new directory, not an alias.
     await expect(exactPath(vault, 'Data/a.json')).resolves.toBe(
       aliasesExistingFile ? null : candidate,
     )

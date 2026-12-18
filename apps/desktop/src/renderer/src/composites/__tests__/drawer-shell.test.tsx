@@ -1,8 +1,3 @@
-/**
- * The drawer every sidebar shares: it pushes in and out by its width, stays
- * mounted until it has slid out, keeps the nav's content while hidden, and
- * resizes within one range, remembered per drawer.
- */
 import { act, render, screen } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
@@ -10,7 +5,6 @@ import { expect, test, vi } from 'vitest'
 import { DRAWER_WIDTH } from '@/lib/drawer'
 import { DrawerShell, DrawerTitle } from '../drawer-shell'
 
-/** A caller that remembers the width, as the drawers' owners do. */
 function Remembering(props: Partial<React.ComponentProps<typeof DrawerShell>>) {
   const [width, setWidth] = useState<number | undefined>(undefined)
   return (
@@ -46,7 +40,6 @@ function drawer(props: Partial<React.ComponentProps<typeof DrawerShell>> = {}) {
 
 const section = () => document.querySelector<HTMLElement>('[data-slot="drawer"]')
 
-/** jsdom has no TransitionEvent, so `propertyName` has to be put on by hand. */
 function slideEnds(el: HTMLElement) {
   const ev = new Event('transitionend', { bubbles: true })
   Object.defineProperty(ev, 'propertyName', { value: 'width' })

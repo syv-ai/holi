@@ -18,11 +18,6 @@ type Load =
   | { kind: 'error'; message: string }
   | { kind: 'ready'; before: string; after: string }
 
-/**
- * One commit of a file, from git (`history.fileDiff`): what it removed and
- * added among the lines it kept, as ReUI's code block draws a diff
- * (`lineDiff`), or the whole file as that commit left it.
- */
 export function CommitView({
   path,
   sha,
@@ -102,11 +97,6 @@ export function CommitView({
 type FilesLoad =
   { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; paths: string[] }
 
-/**
- * One commit of a folder (a vault app's bundle): the changes it made to each
- * of the folder's files (`history.changed`, then each file's diff). A folder
- * has no single file to show as the commit left it.
- */
 export function FolderCommitView({ folder, sha }: { folder: string; sha: string }) {
   const [load, setLoad] = useState<FilesLoad>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -153,7 +143,6 @@ export function FolderCommitView({ folder, sha }: { folder: string; sha: string 
     )
   }
   if (load.paths.length === 0) {
-    // A merge that brought the folder's changes in made none of its own.
     return <EmptyState title="This commit changed no file here of its own." />
   }
   return (

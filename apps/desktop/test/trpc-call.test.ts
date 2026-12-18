@@ -1,8 +1,3 @@
-/**
- * The main half of the IPC seam. Pure — no Electron — which is exactly why it
- * is the half worth testing: everything above it is wiring that Task 12 proves
- * by running the app.
- */
 import { initTRPC, TRPCError } from '@trpc/server'
 import { describe, expect, it } from 'vitest'
 import { callProcedure, toEnvelope } from '../src/main/trpc-call'
@@ -11,8 +6,6 @@ const t = initTRPC.create()
 const router = t.router({
   ping: t.procedure.query(() => 'pong'),
   vaults: t.router({
-    // tRPC drops the input entirely without a validator, so the fixture needs
-    // one for the pass-through assertion to mean anything.
     open: t.procedure.input((raw: unknown) => raw).query(({ input }) => ({ opened: input })),
     boom: t.procedure.query(() => {
       throw new TRPCError({ code: 'NOT_FOUND', message: 'no such vault: a/b' })
@@ -40,9 +33,6 @@ describe('callProcedure', () => {
   })
 
   it('reports an unknown path rather than throwing a TypeError', async () => {
-    // tRPC's caller is a proxy, so it produces this itself and its message is
-    // better than one invented here — the guard below it exists for the case
-    // the proxy ever stops covering.
     await expect(
       callProcedure(router, { path: 'vaults.nope', type: 'query', input: undefined }),
     ).rejects.toThrow(/No procedure found on path/)
@@ -67,9 +57,6 @@ describe('toEnvelope', () => {
   })
 
   it('keeps the tRPC code, which is the whole reason for the envelope', async () => {
-    // An Error crossing Electron's IPC boundary arrives as a mangled string with
-    // every property gone, so a NOT_FOUND and a crash become indistinguishable
-    // at exactly the point the UI has to tell them apart.
     const envelope = await toEnvelope(
       callProcedure(router, { path: 'vaults.boom', type: 'query', input: undefined }),
     )
@@ -77,8 +64,6 @@ describe('toEnvelope', () => {
   })
 
   it('reports an ordinary crash as INTERNAL_SERVER_ERROR, keeping its message', async () => {
-    // tRPC wraps a plain throw, so it arrives with a code too — the distinction
-    // the renderer needs is preserved either way.
     const envelope = await toEnvelope(
       callProcedure(router, { path: 'vaults.crash', type: 'query', input: undefined }),
     )

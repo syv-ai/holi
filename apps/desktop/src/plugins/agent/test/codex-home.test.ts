@@ -1,7 +1,3 @@
-/**
- * A Codex run's own folder (`codex/home.ts`): the person's sign-in and model
- * settings and nothing else, and a refreshed sign-in handed back.
- */
 import { realpathSync } from 'node:fs'
 import {
   link,
@@ -79,7 +75,6 @@ describe("a Codex run's config", () => {
     ) as { projects?: Record<string, { trust_level?: string }> }
     expect(config.projects?.[dir]).toEqual({ trust_level: 'untrusted' })
     expect(config.projects?.['/vault/root']).toEqual({ trust_level: 'untrusted' })
-    // macOS names the temp folder through a link (`/var` is `/private/var`).
     expect(config.projects?.[realpathSync(dir)]).toEqual({ trust_level: 'untrusted' })
     expect(Object.values(config.projects ?? {}).map((p) => p.trust_level)).not.toContain('trusted')
   })

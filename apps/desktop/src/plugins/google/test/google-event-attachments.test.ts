@@ -79,8 +79,6 @@ function calendarEvent(url: URL, eventId = target.eventId) {
   )
 }
 
-/** Calendar uses a quoted ETag and resolves the read-only Drive fileId from
- * the attachment URL, including in the result of a subsequent events.get. */
 function patched(event: typeof solo, url: URL, init: RequestInit) {
   expect(new Headers(init.headers).get('If-Match')).toBe(event.etag)
   expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -188,7 +186,6 @@ describe('Calendar attachments over Google transport', () => {
       if (calendarList(url)) return json({ accessRole: 'owner' })
       if (calendarEvent(url)) {
         if (req.method === 'PATCH') {
-          // Calendar accepts the write but provides no resolved Drive ID.
           const { attachments } = JSON.parse(String(req.body)) as { attachments: EventAttachment[] }
           event = { ...event, etag: '"1002"', attachments }
         }
@@ -439,7 +436,6 @@ it('does not replay an unverified permission and checks the current attachment a
       if (req.method === 'POST') {
         const recipient = JSON.parse(String(req.body)).emailAddress as string
         notifications.push(recipient)
-        // A write response does not establish that Drive's ACL has this guest.
         return json({ id: 'not-yet-visible' })
       }
       return json({
@@ -471,8 +467,6 @@ it('does not replay an unverified permission and checks the current attachment a
     ],
   })
   expect(notifications).toEqual([guest])
-  // Even after Drive acknowledged the original request, a stale attach
-  // selection cannot send a grant to a new guest of an already-attached file.
   await expect(submit()).resolves.toMatchObject({
     attachmentStatus: 'attached',
     calendarWriteStatus: 'not-written',
@@ -491,8 +485,6 @@ it('does not replay an unverified permission and checks the current attachment a
     sharingComplete: true,
     sharing: [{ guest, status: 'already-accessible' }],
   })
-  // The selected file was removed outside Holi; the current Calendar set is
-  // authoritative even though it cannot confirm the old selection.
   event = { ...event, attachments: [original, attachment('replacement')] }
   const afterRemoval = await check()
   expect(afterRemoval).toMatchObject({

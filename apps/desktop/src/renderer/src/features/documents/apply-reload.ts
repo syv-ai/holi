@@ -2,7 +2,6 @@ import type { Node, ResolvedPos } from '@tiptap/pm/model'
 import { Selection, TextSelection } from '@tiptap/pm/state'
 import type { Editor } from '@tiptap/react'
 
-/** Apply a disk snapshot as an external edit, never as a local edit to save or undo. */
 export function applyReload(editor: Editor, body: string): boolean {
   const manager = editor.markdown
   if (!manager) throw new Error('The document editor has no markdown parser')

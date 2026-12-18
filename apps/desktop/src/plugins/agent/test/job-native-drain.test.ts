@@ -56,7 +56,6 @@ it.skipIf(process.platform === 'win32')(
           command: (run) => {
             if (run.resume !== undefined && ++followups === 1) {
               expect(run.resume).toBe(thread)
-              // Node cannot exec the lease helper when its cwd has disappeared.
               renameSync(workspace, moved)
             }
             return {
@@ -110,8 +109,6 @@ it.skipIf(process.platform === 'win32')(
       expect(jobs.has(id)).toBe(true)
       expect(await readFile(history, 'utf8')).toBe('old thread context')
       renameSync(moved, workspace)
-      // Simulate ungraceful shutdown: no leave/expiry removed the retained state.
-      // A fresh owner must run the real disk sweep and admit a new native job.
       recovery = open()
       const reopened = await recovery.start(spec)
       if (!reopened.ok) throw new Error(reopened.message)
@@ -129,8 +126,6 @@ it.skipIf(process.platform === 'win32')(
       await ledger.reap()
       await unlaunched
       if (recovery) await Promise.allSettled([recovery.leave()])
-      // The crashed owner has no authority over files the next one recovered.
-      // Join its test-only disposal to clear the idle timer, not as recovery.
       await Promise.allSettled([jobs.leave()])
       await ledger.remove()
     }
@@ -151,7 +146,6 @@ it
     const descendant = [
       "process.on('SIGTERM', () => {})",
       "const fs = require('node:fs'); fs.writeFileSync(process.argv[1] + '.ready', String(process.pid)); fs.renameSync(process.argv[1] + '.ready', process.argv[1])",
-      // Fallback if even the test harness dies; not the cleanup under test.
       'setTimeout(() => process.exit(1), 15_000)',
     ].join(';')
     const script = [
@@ -375,8 +369,6 @@ it.skipIf(process.platform === 'win32')(
         refused && (await readFile(join(dirname(dirname(refused)), 'nonlaunch'), 'utf8'))
       const settled = await readFile(join(jobs, `${id}.turn`), 'utf8').catch(() => undefined)
       await expect(access(join(jobs, `${id}.pid`))).rejects.toMatchObject({ code: 'ENOENT' })
-      // Simulate re-entry after Main disappeared: no stop or retention cleanup
-      // from the previous host, which has no pending admission or live child.
       await fresh.enter(A)
       expect(await fresh.call(A, 'agent.job', spec)).toMatchObject({ ok: true })
       expect(launched).toBeDefined()

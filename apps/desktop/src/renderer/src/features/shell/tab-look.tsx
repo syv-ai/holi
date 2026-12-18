@@ -27,15 +27,10 @@ type LookUp = (selection: { owner: string; id: string }) => AgentsTabLook | unde
 
 const NO_LOOKS = atom<LookUp>(() => () => undefined)
 
-/** A file's name as its tab says it, as the files list shows it: without its
- *  folders or its extension. */
 function fileTitle(path: string): string {
   return basename(path).replace(/(?<=.)\.[^./]+$/, '')
 }
 
-/** A session's mark: the Holi's face when one ran it, the automation's
- *  bolt, else its agent's (Claude's, OpenAI's for Codex), as the session
- *  list draws them. */
 function SessionMark({ look }: { look: AgentsTabLook | undefined }) {
   const by = look?.by
   if (by?.kind === 'holi' && by.mascot !== undefined) {
@@ -57,8 +52,6 @@ function SessionMark({ look }: { look: AgentsTabLook | undefined }) {
   return <AgentMark agent={look?.agent} className="size-4" />
 }
 
-/** How each tab looks in a strip: its title, its mark, and its state: a
- *  session's, or Updated for a document that changed while hidden. */
 export function useTabLook(): (key: string) => HeaderTab {
   const apps = useSidebarApps()
   const surfaces = useAtomValue(surfacesAtom)
@@ -94,8 +87,6 @@ export function useTabLook(): (key: string) => HeaderTab {
         case 'surface': {
           const surface = surfaces.get(tab.surface)
           const label = surface?.label
-          // A folder document's tab (a deck, an app) holds its path as the
-          // id, and shows the glyph its row in the tree does.
           const path =
             tab.id !== undefined && folderClaims.some((c) => c.folder.surface === tab.surface)
               ? tab.id

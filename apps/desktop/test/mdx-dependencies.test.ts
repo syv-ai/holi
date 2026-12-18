@@ -71,7 +71,6 @@ describe('inspectMdxDependencies', () => {
   })
 
   it('reports unsupported specifiers and remote syntax errors without reproducing private input', async () => {
-    // Exercise the real browser guest's request/result protocol under Node, not a native window.
     await import('../src/mdx-compiler/guest')
     const guest = globalThis as typeof globalThis & {
       __holiMdxReceive(encoded: string): void

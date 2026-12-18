@@ -11,7 +11,6 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 
-/** Shared read-only inspection surface for rendered media inside a note. */
 export function RenderedMediaLightbox({
   title,
   children,

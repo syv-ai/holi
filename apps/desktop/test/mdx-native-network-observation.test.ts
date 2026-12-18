@@ -6,7 +6,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { assertMdxNativeApprovalOrder } from '../scripts/mdx-native-approval-receipt.mjs'
 import { observeMdxNativeNetwork } from '../scripts/mdx-native-network-observation'
 
-// Public unit-fixture key and certificate; trusted only by this modeled loopback route.
 const key = `-----BEGIN PRIVATE KEY-----
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgwmxK2hSKqa+ST7kd
 ZZBOjdKRPFcAiRa4Ro8G9md6h5ahRANCAAQFl5e7K3X7rP2D1Gw1MbZWFYFrio5T
@@ -47,8 +46,6 @@ beforeEach(async () => {
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Missing loopback fixture port')
   const tlsConnect = tls.connect
-  // MODELED: substitute the TCP route and reported peer only in this unit case.
-  // TLS certificate/SNI validation and HTTP diagnostics still run over a real socket.
   vi.spyOn(tls, 'connect').mockImplementation((options: tls.ConnectionOptions | number) => {
     if (typeof options !== 'object') throw new Error('Expected HTTPS connection options')
     const socket = tlsConnect({ ...options, ca: cert, socket: connect(address.port, '127.0.0.1') })
@@ -89,14 +86,13 @@ async function send(
     await new Promise<void>((resolve, reject) => {
       const req = request({
         agent,
-        hostname: '93.184.216.34', // Modeled selected public address; no live DNS or egress.
+        hostname: '93.184.216.34',
         port: 443,
         servername: sni,
         rejectUnauthorized: true,
         path,
         headers: { ...headers, Host: host, Connection: 'close' },
       })
-      // Match production: only end the request after its TLS handshake.
       req.once('socket', (socket) => socket.once('secureConnect', () => req.end()))
       req.once('error', reject)
       req.once('response', (response) => {
@@ -175,7 +171,7 @@ it('does not credit a CDN request for a different redirect source or invalid Loc
 })
 
 it('rejects contact in the gap between a zero-traffic snapshot and saved approval (modeled transport)', async () => {
-  observer.savedApproval(`https://${raw}`) // Approval of the other origin is not transferable.
+  observer.savedApproval(`https://${raw}`)
   const beforeAllow = structuredClone(observer.network)
   expect(beforeAllow.destinations[`https://${cdn}`].tls).toBe(0)
   expect(assertMdxNativeApprovalOrder(beforeAllow)).toEqual([['approval', `https://${raw}`]])

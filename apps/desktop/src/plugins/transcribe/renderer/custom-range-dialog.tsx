@@ -1,12 +1,3 @@
-/**
- * A task a person makes from a stretch of the meeting that is not one topic
- * (Custom range, in the Tasks rail's header): a time range picked on the
- * meeting's timeline with two thumbs, or with a preset (the last few
- * minutes, the whole meeting, or a topic), what they want done with what was
- * said there, and whether it is a feature or a to-do. Main makes it at once
- * with every line in the range (`meeting.task.create`), and it opens in the
- * task panel, ready to send.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useId, useState } from 'react'
 import { activeRemoteAtom } from '@/plugin-api'
@@ -49,7 +40,6 @@ type CustomRangeDraft = {
   error: string | null
 }
 
-/** A row of preset chips over the slider. */
 function PresetRow({
   label,
   items,
@@ -85,8 +75,6 @@ function PresetRow({
   )
 }
 
-/** The meeting's length in whole seconds: to now while it records, else to
- *  its end, or to its last line when that runs later. */
 function lengthOf(meeting: MeetingState, now: number): number {
   const clockS = ((meeting.endedAt ?? now) - meeting.startedAt) / 1000
   return Math.max(1, Math.floor(Math.max(clockS, meeting.segments.at(-1)?.end ?? 0)))

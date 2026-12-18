@@ -1,9 +1,3 @@
-/**
- * The speech service: syv.ai's by default, or any service that answers
- * OpenAI's `/audio/transcriptions`, given by its address and model; what a
- * chunk sends each (syv.ai's own fields only to syv.ai, no key header without
- * a key), and how a key is tested without a free model list.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { CapabilityError } from '../../../main/capabilities/error'
 import { checkService, transcribe, type Fetch } from '../main/asr'

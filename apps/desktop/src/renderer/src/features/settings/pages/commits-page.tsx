@@ -1,4 +1,3 @@
-/** Commits: what a commit does. */
 import { useAtomValue } from 'jotai'
 import { VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { Switch } from '@/components/ui/switch'
@@ -38,7 +37,6 @@ export function CommitsPage() {
   }
 
   const current = String(resolved.maxCommittedFileBytes)
-  // A hand-written size none of the options name still shows as itself.
   const sizeChoices = sizes.some((size) => size.value === current)
     ? sizes
     : [
@@ -90,8 +88,6 @@ export function CommitsPage() {
               <Switch
                 id={id}
                 checked={block[toggle.key] === true}
-                // The whole block: a patch naming one transform must not read
-                // as an answer about the others.
                 onCheckedChange={(on) => void write('hooks', { [toggle.key]: on })}
               />
             </SettingsFieldRow>

@@ -5,7 +5,6 @@ export const GMAIL_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me'
 
 export interface RawMessage {
   id?: string
-  /** Absent on a loose draft that belongs to no conversation. */
   threadId?: string
   labelIds?: string[]
   snippet?: string
@@ -29,7 +28,6 @@ function record(value: unknown): boolean {
 }
 
 function validInternalDate(value: unknown): boolean {
-  // Gmail sends a signed int64 as a decimal string, not a JS number or ISO date.
   if (typeof value !== 'string' || !/^-?[0-9]{1,19}$/.test(value)) return false
   const millis = BigInt(value)
   const limit = 1n << 63n
@@ -60,7 +58,6 @@ function fullMessageMatches(
   )
 }
 
-/** The unmasked full-message contract also applies to a Sent message read by ID. */
 export function validateFullMessage(message: RawMessage, id: string): ThreadMessage {
   if (!fullMessageMatches(message, id, null))
     throw new CalendarScanError('Gmail returned an invalid full message response')
@@ -72,9 +69,6 @@ function invalidThreadResponse(format: 'metadata' | 'full') {
   return new CalendarScanError(`Gmail returned an invalid ${format} thread response`)
 }
 
-/** Validate the unmasked threads.get envelope before projecting any mail.
- * Metadata may omit the message's threadId; a full response must bind both
- * the thread and every one of its messages to the requested conversation. */
 export function threadMessages(
   thread: RawThread,
   id: string,

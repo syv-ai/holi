@@ -1,9 +1,3 @@
-/**
- * A vault app's slash command in the document editor: given the caret's
- * line without the typed "/query" and the note's path, its answer written
- * at the caret as markdown, an agent answer opening the prompt, and a
- * failure leaving the note as it was.
- */
 import { Editor } from '@tiptap/react'
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -24,7 +18,6 @@ afterEach(() => {
   ask.mockClear()
 })
 
-/** "Total: /sum" with the caret after it, and the range "/sum" covers. */
 function open(): { ed: Editor; range: { from: number; to: number } } {
   const ed = new Editor({
     extensions: createDocumentExtensions({

@@ -1,41 +1,22 @@
-/**
- * The rules of a vault app's store and log: what a schema may say, what an id
- * may be, where a record lives, and how the log is trimmed. Main does every
- * write (`../main/store.ts`, `../main/log.ts`); this module is the pure part.
- * Where records and the log live, and how a record is formatted and merged,
- * are core's (`@holi/shared`), because a synced vault holds them whatever
- * this machine runs.
- *
- * Browser-safe: no `node:` imports.
- */
 import { DATA_DIR, formatRecord } from '@holi/shared'
 
-/** How long a log entry is kept, and the most the file holds. */
 const APP_LOG_TTL_MS = 24 * 60 * 60 * 1000
-/** @public exported for its test */
+/** @public */
 export const APP_LOG_MAX_ENTRIES = 500
-/** The most of those that may be `info` (the console's log and info): a
- *  chatty app's own output never pushes its errors out. */
 const APP_LOG_MAX_INFO = 200
-/** One entry's text past this is cut: a log line, not a dump. */
 export const APP_LOG_MAX_TEXT = 4000
 
-/** `load` is the frame starting a document: where `holi apps console` starts
- *  reading. */
 export const APP_LOG_LEVELS = ['error', 'warn', 'info', 'load'] as const
 export type AppLogLevel = (typeof APP_LOG_LEVELS)[number]
 
 export interface AppLogEntry {
   level: AppLogLevel
   text: string
-  /** When the frame reported it. */
   at: Date
 }
 
 const levelOf = (entry: string): string | undefined => entry.split(' ', 2)[1]
 
-/** The log's entries, oldest first: a line starting with its ISO time and
- *  level, and a multi-line text's indented continuation lines with it. */
 export function appLogEntries(log: string | null): string[] {
   const entries: string[] = []
   for (const line of (log ?? '').split('\n')) {
@@ -46,8 +27,6 @@ export function appLogEntries(log: string | null): string[] {
   return entries
 }
 
-/** The entries since the app last loaded, its load line first; the whole log
- *  when no load is in it. */
 export function appLogSinceLoad(log: string | null): string[] {
   const entries = appLogEntries(log)
   for (let at = entries.length - 1; at >= 0; at--) {
@@ -56,13 +35,6 @@ export function appLogSinceLoad(log: string | null): string[] {
   return entries
 }
 
-/**
- * The log with `added` appended (oldest first) and what is past its day, or
- * over the caps, dropped: the oldest `info` past its own cap, then the oldest
- * of anything past the log's. An entry is a line starting with its ISO time
- * and level; a multi-line text (a stack) continues on lines indented by two
- * spaces, so it stays one entry when the log is trimmed.
- */
 export function appendAppLog(
   existing: string | null,
   added: readonly AppLogEntry[],
@@ -87,16 +59,10 @@ export function appendAppLog(
   return `${trimmed.slice(-APP_LOG_MAX_ENTRIES).join('\n')}\n`
 }
 
-/** The largest record main will write, formatted. A record is a row, not a file store. */
 export const MAX_RECORD_BYTES = 256 * 1024
 
 type JsonType = 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null'
 
-/**
- * The JSON Schema subset a collection may declare. The agent already knows
- * JSON Schema, so this is a subset of it rather than a language of Holi's own;
- * a keyword outside it is ignored, so a richer schema still loads.
- */
 export interface CollectionSchema {
   type?: JsonType | JsonType[]
   properties?: Record<string, CollectionSchema>
@@ -113,7 +79,6 @@ export interface CollectionSchema {
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** Equal values, whatever their keys' order. */
 const sameJson = (a: unknown, b: unknown): boolean => formatRecord(a) === formatRecord(b)
 
 const TYPE_WORDS: Record<JsonType, string> = {
@@ -200,12 +165,6 @@ function check(schema: CollectionSchema, value: unknown, path: string, out: stri
   }
 }
 
-/**
- * Every problem with `value` as a record of a collection with this schema, one
- * readable line each, naming where it is (`tags[1]: must be a string`). Empty
- * means valid. A record is always a plain object, schema or not: a merge works
- * field by field, so it needs fields.
- */
 export function validateRecord(schema: CollectionSchema | undefined, value: unknown): string[] {
   if (!isPlainObject(value)) return ['record: must be an object']
   const out: string[] = []
@@ -213,9 +172,6 @@ export function validateRecord(schema: CollectionSchema | undefined, value: unkn
   return out
 }
 
-/** A record id, and a collection name: one filename segment, readable in the
- *  tree. No leading dot (hidden), no `.local.` (a record that silently never
- *  syncs), nothing that could leave the collection's folder. */
 export function isRecordId(id: string): boolean {
   return (
     id.length > 0 &&
@@ -228,11 +184,6 @@ export function isRecordId(id: string): boolean {
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
-/**
- * A ULID: 10 characters of millisecond time, then 16 of randomness, in
- * Crockford base 32. Ids made later sort later, so a collection's files list
- * in the order they were written.
- */
 export function newRecordId(
   now: number = Date.now(),
   random: () => Uint8Array = () => crypto.getRandomValues(new Uint8Array(10)),
@@ -258,7 +209,6 @@ export function newRecordId(
   return time + rand
 }
 
-/** Where a record lives, vault-relative. */
 export function recordRel(bundle: string, collection: string, id: string): string {
   return `${bundle}/${DATA_DIR}/${collection}/${id}.json`
 }

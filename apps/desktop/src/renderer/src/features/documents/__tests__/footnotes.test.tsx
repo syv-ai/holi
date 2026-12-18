@@ -8,7 +8,6 @@ import { RichTextTable } from '../rich-text/rich-text-table'
 const editors: Editor[] = []
 const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
 beforeEach(() => {
-  // JSDOM has no layout/scrolling. Native acceptance covers the actual scroll.
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
     configurable: true,
     value() {},

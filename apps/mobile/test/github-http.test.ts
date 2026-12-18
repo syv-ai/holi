@@ -147,6 +147,47 @@ describe('native GitHub HTTP', () => {
     expect(calls.every((call) => call.dontFollowRedirects && call.timeout > 0)).toBe(true)
   })
 
+  it('collects repository branches through the native adapter with authenticated safe pagination', async () => {
+    const calls: Parameters<NativeRequest>[0][] = []
+    const http = createGitHubHttp(
+      nativeDouble(async (options) => {
+        calls.push(options)
+        return calls.length === 1
+          ? response(200, [{ name: 'feature/topic' }], {
+              Link: '<https://api.github.com/repositories/123456/branches?per_page=100&page=2>; rel="next"',
+            })
+          : response(200, [{ name: 'Main' }])
+      }),
+    )
+    const { listGitHubBranches } = await import('../app/github-repositories')
+    await expect(
+      listGitHubBranches({ remote: 'Example/Notes', token: 'safe-token', fetch: http.branches }),
+    ).resolves.toEqual(['feature/topic', 'Main'])
+    expect(calls.map(({ url, headers }) => [url, headers.Authorization])).toEqual([
+      ['https://api.github.com/repos/Example/Notes/branches?per_page=100', 'Bearer safe-token'],
+      [
+        'https://api.github.com/repos/Example/Notes/branches?per_page=100&page=2',
+        'Bearer safe-token',
+      ],
+    ])
+    expect(calls.every(({ dontFollowRedirects }) => dontFollowRedirects)).toBe(true)
+  })
+
+  it('rejects hostile branch continuations before a second authenticated request', async () => {
+    let calls = 0
+    const http = createGitHubHttp(async () => {
+      calls += 1
+      return response(200, [{ name: 'main' }], {
+        Link: '<https://api.github.com/repositories/123456/branches?per_page=100&page=2&extra=x>; rel="next"',
+      })
+    })
+    const { listGitHubBranches } = await import('../app/github-repositories')
+    await expect(
+      listGitHubBranches({ remote: 'Example/Notes', token: 'safe-token', fetch: http.branches }),
+    ).rejects.toMatchObject({ code: 'invalid-response' })
+    expect(calls).toBe(1)
+  })
+
   it('rejects unsafe endpoints before native I/O', async () => {
     let calls = 0
     const http = createGitHubHttp(async () => {

@@ -13,7 +13,6 @@ const outcomes = new Map([
 const metadataPhases = ['store', 'replace', 'read']
 const isolationPhases = ['sign-out', 'verify-absent']
 
-/** Project only the checked build identity from the built application's Info.plist. */
 export function validateCredentialBuildIdentity(plist, bundleId) {
   if (
     plist?.CFBundleIdentifier !== bundleId ||

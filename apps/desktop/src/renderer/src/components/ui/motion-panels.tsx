@@ -27,8 +27,6 @@ const Grip = () => (
   </svg>
 )
 
-/** The `line` variant: the platform's 1px border line, which reaches 4px
- *  either side for the pointer and brightens on hover and while dragging. */
 const LINE =
   "relative z-10 w-px shrink-0 cursor-col-resize bg-border outline-hidden after:absolute after:inset-y-0 after:-inset-x-1 hover:bg-ring focus-visible:bg-ring data-crossing:bg-ring data-resizing:bg-ring"
 
@@ -43,10 +41,7 @@ function PanelSeparator({
 }: Omit<SeparatorProps, "children"> & {
   withHandle?: boolean
   variant?: "default" | "line"
-  /** `line` only, while a drag opens a gap: how far the divider slides with
-   *  its neighbours, or hidden where the gap opens. */
   shift?: number | "hidden"
-  /** `line` only: a drop is landing, so nothing slides. */
   landing?: boolean
 }) {
   const line = variant === "line"

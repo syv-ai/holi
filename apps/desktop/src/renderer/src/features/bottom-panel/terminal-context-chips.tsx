@@ -7,23 +7,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/cn'
 import type { TerminalContext } from '@/state/panel-terminals'
 
-/**
- * The front terminal's context chips (docs/features/status-bar.md), as Warp
- * draws them above its prompt: where the shell is, the branch there, and
- * the changed files with the lines added and removed. Main reads them
- * (`main/terminal/terminal-context.ts`) and pushes each change.
- */
-
-/**
- * A path longer than this loses its middle.
- * @public exported for its test
- */
+/** @public */
 export const PATH_CHARS = 48
 
-/** `~/Development/…/repos/holi`: the start and the end of a long path, which
- *  say where it is, with the middle given up.
- * @public exported for its test
- */
+/** @public */
 export function middleTruncate(text: string, max: number = PATH_CHARS): string {
   if (text.length <= max) return text
   const keep = max - 1
@@ -37,7 +24,6 @@ export function TerminalContextChips({
   context,
   className,
 }: {
-  /** Null until main first reads it. */
   context: TerminalContext | null
   className?: string
 }) {

@@ -1,4 +1,3 @@
-/** The first-run greeting: what Holi is, before anything is asked. */
 import { ArrowRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'

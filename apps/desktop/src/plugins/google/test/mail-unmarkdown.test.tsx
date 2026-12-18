@@ -1,10 +1,3 @@
-/**
- * HTML → markdown.
- *
- * Two callers: opening a draft Holi did not write, and quoting an HTML-only
- * parent. Both are third-party markup, so the sanitiser runs before `turndown`,
- * which builds a DOM from its input.
- */
 import { describe, expect, it } from 'vitest'
 import { renderMailMarkdown } from '../renderer/mail-markdown'
 import { mailHtmlToMarkdown, quoteAsMarkdown } from '../renderer/mail-unmarkdown'
@@ -23,7 +16,6 @@ describe('mailHtmlToMarkdown', () => {
   })
 
   it('keeps a table as a markdown table', () => {
-    // Without the GFM rules a table flattens to prose.
     const markdown = mailHtmlToMarkdown(
       '<table><thead><tr><th>a</th><th>b</th></tr></thead>' +
         '<tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
@@ -34,11 +26,6 @@ describe('mailHtmlToMarkdown', () => {
     expect(markdown).toMatch(/\| *-+ *\|/)
   })
 
-  /**
-   * A layout table is not a data table. `turndown-plugin-gfm` keeps any table
-   * without a heading row as raw markup, and mail layouts have none. The
-   * fixture is the real shape: nested, `role="presentation"`, inline styles.
-   */
   it('unwraps a layout table instead of emitting its markup', () => {
     const markdown = mailHtmlToMarkdown(
       '<table role="presentation" cellpadding="0"><tbody><tr><td style="padding:20px">' +
@@ -51,12 +38,6 @@ describe('mailHtmlToMarkdown', () => {
     expect(markdown).toContain('the actual message')
   })
 
-  /**
-   * A real MJML mail, trimmed but not simplified, so the regression is pinned
-   * to real markup: sibling section tables, four levels of
-   * `role="presentation"` nesting, `font-size:0px` spacers, a button `<a>` in a
-   * `bgcolor` cell, a two-column footer, and no `<th>` anywhere.
-   */
   it('converts a real MJML newsletter to prose, not markup', () => {
     const mjml =
       '<table align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" ' +
@@ -109,22 +90,18 @@ describe('mailHtmlToMarkdown', () => {
 
     const markdown = mailHtmlToMarkdown(mjml)
 
-    // Not one byte of the layout survives as markup.
     expect(markdown).not.toContain('<table')
     expect(markdown).not.toContain('cellpadding')
     expect(markdown).not.toContain('role="presentation"')
     expect(markdown).not.toContain('mj-column')
-    // The message does.
     expect(markdown).toContain('Sign in to Claude.ai')
     expect(markdown).toContain('Click the button below to finish signing in.')
     expect(markdown).toContain('[Sign in](https://claude.test/magic-link)')
     expect(markdown).toContain('Anthropic, PBC')
-    // The two footer columns are separate blocks, not one line.
     expect(markdown).not.toMatch(/Anthropic, PBC[^\n]*!\[/)
   })
 
   it('keeps the cells of a layout table as separate blocks', () => {
-    // Unwrapping must not join two cells into one line.
     const markdown = mailHtmlToMarkdown(
       '<table><tbody><tr><td>left</td><td>right</td></tr>' +
         '<tr><td>second row</td><td>and its neighbour</td></tr></tbody></table>',
@@ -143,14 +120,12 @@ describe('mailHtmlToMarkdown', () => {
   it('keeps a nested list nested', () => {
     const markdown = mailHtmlToMarkdown('<ul><li>one<ul><li>one a</li></ul></li><li>two</li></ul>')
 
-    // The indent width is turndown's business; that nesting survives is ours.
     expect(markdown).toMatch(/^- +one$/m)
     expect(markdown).toMatch(/^ {2,}- +one a$/m)
     expect(markdown).toMatch(/^- +two$/m)
   })
 
   it('drops a script before the converter ever sees it', () => {
-    // Sanitised first: `turndown` would otherwise parse this.
     const markdown = mailHtmlToMarkdown('<p>hi</p><script>steal()</script>')
 
     expect(markdown).toBe('hi')
@@ -166,7 +141,6 @@ describe('mailHtmlToMarkdown', () => {
   })
 
   it('collapses long runs of blank lines', () => {
-    // Newsletter HTML produces dozens.
     const markdown = mailHtmlToMarkdown('<p>one</p><br><br><br><br><br><p>two</p>')
 
     expect(markdown).not.toMatch(/\n{3,}/)
@@ -185,10 +159,6 @@ describe('mailHtmlToMarkdown', () => {
 })
 
 describe('the round trip', () => {
-  /**
-   * The round trip: a foreign draft is converted here, then rendered by
-   * `renderMailMarkdown` for preview and send, so both halves must agree.
-   */
   it.each([
     ['bold', '<p><strong>bold</strong></p>', '<strong>bold</strong>'],
     ['italic', '<p><em>italic</em></p>', '<em>italic</em>'],
@@ -199,10 +169,6 @@ describe('the round trip', () => {
     expect(renderMailMarkdown(mailHtmlToMarkdown(html))).toContain(expected)
   })
 
-  /**
-   * Drafts: the higher stakes, since a bad unwrap eats something the user is
-   * about to send, and Gmail drafts arrive full of layout tables.
-   */
   it('leaves a foreign draft editable rather than full of markup', () => {
     const draft =
       '<div><table role="presentation"><tbody><tr><td>' +
@@ -235,12 +201,10 @@ describe('quoteAsMarkdown', () => {
   })
 
   it('quotes a blank line as a bare marker, with no trailing space', () => {
-    // Trailing whitespace is a diff nuisance and some clients render it.
     expect(quoteAsMarkdown('one\n\ntwo')).toBe('> one\n>\n> two')
   })
 
   it('quotes an empty string as an empty string, not as a lone marker', () => {
-    // A parent with no body produces no empty quote block.
     expect(quoteAsMarkdown('')).toBe('')
   })
 

@@ -1,4 +1,3 @@
-/** The Memory section of a Holi's settings: `MEMORY.md`, a fact a row. */
 import { Pencil, Plus, StickyNote, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { cn } from '@/plugin-api'

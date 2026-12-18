@@ -7,5 +7,10 @@
     // The `@` alias: electron.vite.config.ts and vitest.config.ts repeat it and must agree.
     "paths": { "@/*": ["src/renderer/src/*"] }
   },
-  "include": ["src", "electron.vite.config.ts"]
+  "include": [
+    "src",
+    "electron.vite.config.ts",
+    "scripts/claude-link-hints-native-smoke.tsx",
+    "scripts/claude-link-hints-native-smoke-main.ts"
+  ]
 }

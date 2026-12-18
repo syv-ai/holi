@@ -1,7 +1,3 @@
-/**
- * The empty view: where you are, the mark, and the three things to start,
- * over the Holis' arcade.
- */
 import { Provider, createStore } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import { VAULT_SETTING_DEFAULTS } from '@holi/shared'
@@ -65,21 +61,17 @@ test('starts a document; an agent session only where the agent runs', () => {
   expect(screen.getByRole('button', { name: 'New agent session' })).toBeTruthy()
 })
 
-/** The scrolling content, which steps out while a game is on. */
 function content() {
   return document.querySelector('[data-slot=empty-view-content]')!
 }
 
 test("the take-control pill shows over the board's free ground, or on focus", () => {
   mount()
-  // The whole name: no cursor block or Enter hint rides along.
   const pill = screen.getByRole('button', { name: 'Take control · Paper run' })
-  // An aria-hidden block would not change that name, so look for it too.
   expect(pill.querySelector('[aria-hidden], kbd')).toBeNull()
   expect(pill.dataset.show).toBe('false')
   fireEvent.pointerMove(pill.parentElement!)
   expect(pill.dataset.show).toBe('true')
-  // Over a card is not the board.
   fireEvent.pointerMove(screen.getByText('New document'))
   expect(pill.dataset.show).toBe('false')
 })
@@ -94,7 +86,6 @@ test('taking control covers the pane; Escape gives it back to the pill', () => {
   expect(content().hasAttribute('inert')).toBe(true)
   expect(screen.getByRole('button', { name: /release/i })).toBeTruthy()
 
-  // Focus going elsewhere does not end it.
   fireEvent.blur(board)
   expect(screen.queryByRole('application')).toBeTruthy()
 

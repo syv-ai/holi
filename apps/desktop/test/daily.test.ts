@@ -25,7 +25,7 @@ const exists = (root: string, rel: string) =>
     () => false,
   )
 
-const TODAY = '2026-07-21' // stem 21-07-2026
+const TODAY = '2026-07-21'
 
 describe('getOrCreateDaily', () => {
   it('creates today’s note with the deterministic seed when absent', async () => {
@@ -44,24 +44,24 @@ describe('getOrCreateDaily', () => {
 describe('sweepDaily', () => {
   it('deletes untouched unreferenced stubs, archives the rest, leaves today and non-dailies', async () => {
     const root = await vault({
-      '20-07-2026.md': buildDailyNoteContent('2026-07-20'), // untouched, unreferenced → delete
-      '19-07-2026.md': buildDailyNoteContent('2026-07-19') + 'real notes\n', // has body → archive
-      '18-07-2026.md': buildDailyNoteContent('2026-07-18'), // untouched BUT referenced → archive
-      '21-07-2026.md': buildDailyNoteContent(TODAY), // today → leave
-      '31-12-1999.md': 'just a note that looks like a date\n', // no daily frontmatter → leave
+      '20-07-2026.md': buildDailyNoteContent('2026-07-20'),
+      '19-07-2026.md': buildDailyNoteContent('2026-07-19') + 'real notes\n',
+      '18-07-2026.md': buildDailyNoteContent('2026-07-18'),
+      '21-07-2026.md': buildDailyNoteContent(TODAY),
+      '31-12-1999.md': 'just a note that looks like a date\n',
       'ref.md': 'anchored to [[18-07-2026.md]]',
     })
 
     expect(await sweepDaily(root, TODAY)).toEqual({ archived: 2, deleted: 1 })
 
-    expect(await exists(root, '20-07-2026.md')).toBe(false) // deleted stub
-    expect(await exists(root, 'journal/19-07-2026.md')).toBe(true) // archived
-    expect(await exists(root, 'journal/18-07-2026.md')).toBe(true) // archived, not deleted (backref)
+    expect(await exists(root, '20-07-2026.md')).toBe(false)
+    expect(await exists(root, 'journal/19-07-2026.md')).toBe(true)
+    expect(await exists(root, 'journal/18-07-2026.md')).toBe(true)
     expect(await readFile(join(root, 'ref.md'), 'utf8')).toBe(
       'anchored to [[journal/18-07-2026.md]]',
     )
-    expect(await exists(root, '21-07-2026.md')).toBe(true) // today left at root
-    expect(await exists(root, '31-12-1999.md')).toBe(true) // hand-authored, untouched
+    expect(await exists(root, '21-07-2026.md')).toBe(true)
+    expect(await exists(root, '31-12-1999.md')).toBe(true)
   })
 
   it('does not read, classify, archive, or delete the canonical scratchpad', async () => {

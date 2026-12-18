@@ -1,4 +1,3 @@
-/** Appearance: how this machine's window looks (theme, glass). */
 import { VAULT_SETTING_DEFAULTS, type ColorScheme, type WindowGlass } from '@holi/shared'
 import { Switch } from '@/components/ui/switch'
 import { COLOR_SCHEMES } from '@/state/color-scheme'
@@ -6,6 +5,8 @@ import { isMac } from '@/lib/platform'
 import { BlendIcon, SquareDashedIcon, SquareIcon } from 'lucide-react'
 import { Segmented, SettingsGroup, SettingsFieldRow, type Choice } from '../settings-kit'
 import { useVaultSettings } from '../use-vault-settings'
+import { useAtom } from 'jotai'
+import { appsDestinationVisibleAtom, boardDestinationVisibleAtom } from '@/state/navigation-rail'
 
 const THEMES: readonly Choice<ColorScheme>[] = COLOR_SCHEMES.map(
   ({ value, label, icon: Glyph }) => ({
@@ -33,6 +34,8 @@ export function AppearancePage() {
   const { resolved, write } = useVaultSettings()
   const scheme = resolved?.colorScheme ?? VAULT_SETTING_DEFAULTS.colorScheme
   const glass = resolved?.windowGlass ?? VAULT_SETTING_DEFAULTS.windowGlass
+  const [showBoard, setShowBoard] = useAtom(boardDestinationVisibleAtom)
+  const [showApps, setShowApps] = useAtom(appsDestinationVisibleAtom)
 
   return (
     <SettingsGroup
@@ -51,7 +54,7 @@ export function AppearancePage() {
           onChange={(next) => void write('colorScheme', next)}
         />
       </SettingsFieldRow>
-      {/* The window is glass only on a Mac. */}
+      {}
       {isMac() ? (
         <SettingsFieldRow
           settingKey="windowGlass"
@@ -93,16 +96,33 @@ export function AppearancePage() {
         />
       </SettingsFieldRow>
       <SettingsFieldRow
-        settingKey="foldSidebarForApps"
-        title="Fold the sidebar when an app opens"
-        description="An app in front (Mail, Calendar, Meetings) folds the files sidebar to its rail, and leaving gives it back. ⌘B opens it either way."
-        htmlFor="settings-fold-sidebar"
+        title="Show Board in navigation"
+        htmlFor="settings-board-destination-visible"
       >
         <Switch
-          id="settings-fold-sidebar"
+          id="settings-board-destination-visible"
+          checked={showBoard}
+          onCheckedChange={setShowBoard}
+        />
+      </SettingsFieldRow>
+      <SettingsFieldRow title="Show Apps in navigation" htmlFor="settings-apps-destination-visible">
+        <Switch
+          id="settings-apps-destination-visible"
+          checked={showApps}
+          onCheckedChange={setShowApps}
+        />
+      </SettingsFieldRow>
+      <SettingsFieldRow
+        settingKey="navigationRail"
+        title="Navigation in a rail"
+        description="Front page, the apps and your profile move from the foot of the sidebar into a rail beside it. Folding the sidebar leaves the rail."
+        htmlFor="settings-navigation-rail"
+      >
+        <Switch
+          id="settings-navigation-rail"
           disabled={resolved === null}
-          checked={resolved?.foldSidebarForApps ?? VAULT_SETTING_DEFAULTS.foldSidebarForApps}
-          onCheckedChange={(on) => void write('foldSidebarForApps', on)}
+          checked={resolved?.navigationRail ?? VAULT_SETTING_DEFAULTS.navigationRail}
+          onCheckedChange={(on) => void write('navigationRail', on)}
         />
       </SettingsFieldRow>
     </SettingsGroup>

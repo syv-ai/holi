@@ -14,8 +14,6 @@ import { brokerHostPlan } from '../src/main/owned-process-broker-host'
 import { win32Adapter } from '../src/main/owned-process-win32'
 
 const node = process.execPath
-// The native child inherits the host's environment; don't expose credentials or
-// NODE_OPTIONS to either process. Keep only Windows system path prerequisites.
 const env =
   process.platform === 'win32'
     ? { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR }
@@ -27,8 +25,6 @@ function host(
 ) {
   const plan = brokerHostPlan(node, native)
   if (observeNativeEof) {
-    // The host keeps its own outputs open until the join. Observe EOF on the
-    // actual inner pipes without changing the relay or adding a live handle.
     plan.args[1] += `
       const fs = require('node:fs');
       const started = performance.now();
@@ -88,14 +84,12 @@ function nodeHost(source: string, cwd = process.cwd(), observeNativeEof = false)
 }
 
 const windowsCompilerEnvKeys = new Set([
-  // Windows and compiler dependency lookup; Node and PowerShell use absolute images.
   'systemroot',
   'windir',
   'systemdrive',
   'path',
   'comspec',
   'pathext',
-  // Framework installation and configuration paths.
   'programfiles',
   'programfiles(x86)',
   'programw6432',
@@ -114,18 +108,14 @@ function safeWindowsCompilerEnv(source: NodeJS.ProcessEnv, cwd: string): NodeJS.
         ([key, value]) => value !== undefined && windowsCompilerEnvKeys.has(key.toLowerCase()),
       ),
     ),
-    // Compiler temporary files belong to the fixture, never the user's temp directory.
     TEMP: cwd,
     TMP: cwd,
   }
 }
 
 function windowsJoinAdapter(cwd: string) {
-  // The compiler and Node host share the allowlisted fixture environment.
   const compilerEnv = safeWindowsCompilerEnv(process.env, cwd)
   const adapter = win32Adapter('RunBroker', compilerEnv, (source) => {
-    // Select whole methods by exact declaration; a changed shape must fail rather than
-    // pull another declaration or any of the unused broker into the fixture.
     const methods = [...source.matchAll(/^  (static [^\n]+) {\n(?:(?: {4}[^\n]*)?\n)*^  }$/gm)]
     const method = (declaration: string) => {
       const [match, duplicate] = methods.filter(([, signature]) => signature === declaration)
@@ -133,7 +123,6 @@ function windowsJoinAdapter(cwd: string) {
       return match[0]
     }
     const shared = [
-      // The unchanged protocol ReadAvailable and interop CloseSource reference this diagnostic.
       'static void RememberBrokerFailure(Exception error)',
       'static IntPtr BrokerPipe(int which)',
       'static void BrokerWriteBytes(IntPtr pipe,byte[] bytes)',
@@ -146,7 +135,6 @@ function windowsJoinAdapter(cwd: string) {
     if (!diagnosticFields || duplicateFields)
       throw new Error('Expected native broker diagnostic fields')
 
-    // Reuse the snapshot walker, but scope it to self and replace its parent lease guard.
     const snapshot = method(
       'static void VisitBrokerHandleTable(IntPtr process,long deadline,Action<HandleSnapshotEntry> visit)',
     )
@@ -348,7 +336,6 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
       `Native csc compilation failed (${status[0]}): ${compileOut.toString()} ${compileErr.toString()}`,
     )
   }
-  // Launch the compiled fixture itself: no second PowerShell assembly-loading pipeline.
   adapter.file = executablePath
   adapter.args = []
   if (process.env.HOLI_WINDOWS_AGENT_RUN_DIR)
@@ -356,15 +343,12 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
   return adapter
 }
 
-// These fixture files are written only by the test, with fixed-size records.
 function readJoinMarker(cwd: string, name: string, maxBytes: number): string | undefined {
   try {
     const path = join(cwd, name)
     const stat = statSync(path)
     if (stat.isFile() && stat.size <= maxBytes) return readFileSync(path, 'utf8')
-  } catch {
-    // A marker may not exist yet; don't hide the original failure.
-  }
+  } catch {}
 }
 
 function joinCompileMs(cwd: string): number | undefined {
@@ -374,12 +358,9 @@ function joinCompileMs(cwd: string): number | undefined {
     if (!start.isFile() || !done.isFile() || start.size !== 0 || done.size !== 0) return
     const duration = done.mtimeMs - start.mtimeMs
     if (start.mtimeMs > 0 && Number.isFinite(duration) && duration >= 0) return Math.round(duration)
-  } catch {
-    // Missing marker times are not a measurement.
-  }
+  } catch {}
 }
 
-// Bounding the assertion does not cancel the work or substitute for physical close in teardown.
 async function withinJoinPhase<T>(
   pending: Promise<T>,
   startedAt: number,
@@ -397,7 +378,6 @@ async function withinJoinPhase<T>(
         timer = setTimeout(() => reject(expired()), remaining)
       }),
     ])
-    // Even if the event loop services the result before an overdue timer, don't accept it late.
     if (performance.now() >= deadline) throw expired()
     return result
   } finally {
@@ -491,7 +471,6 @@ describe('owned Job broker host', () => {
 
   it(
     'waits past the terminal frame for physical exit without requiring parent EOF',
-    // Windows headroom covers cold fixture startup plus the EOF, join and teardown phases.
     { timeout: process.platform === 'win32' ? 60_000 : 20_000 },
     verifyPhysicalJoin,
   )
@@ -527,7 +506,7 @@ describe('owned Job broker host', () => {
       if (cwd) await rm(cwd, { recursive: true, force: true })
     })
     const cwd = await directory
-    if (reported) return // Preparation timed out; do not spawn during teardown.
+    if (reported) return
     const native = process.platform === 'win32' ? await windowsJoinFixture(cwd, started) : undefined
     enter('spawn')
     const { child } = native
@@ -548,7 +527,6 @@ describe('owned Job broker host', () => {
           cwd,
           true,
         )
-    // Vitest runs these hooks in reverse order: report a timeout before host() joins.
     onTestFinished(({ task }) => {
       if (task.result?.state === 'fail') reportFailure()
     })
@@ -561,7 +539,6 @@ describe('owned Job broker host', () => {
       phaseMs.hostExit = elapsed()
       hostExit = [code, signal]
     })
-    // Observe physical close (even if spawning raised an error) before consuming output.
     const closed = new Promise<Status>((resolve) => {
       child.once('close', (code, signal) => {
         phaseMs.hostClose = elapsed()
@@ -609,8 +586,6 @@ describe('owned Job broker host', () => {
       observation: ReturnType<typeof observeCompilerArtifacts>
     }> = []
     inspectFixture = () => {
-      // CodeDOM may emit temporary source/binary files in this fixture-owned cwd.
-      // Report only bounded aggregate evidence, never filenames or file contents.
       const compilerArtifacts = observeCompilerArtifacts(cwd)
       const counts = readJoinMarker(cwd, 'native-handles-closed', 19)
       const events = readJoinMarker(cwd, 'native-join-events', 512) ?? ''
@@ -658,7 +633,6 @@ describe('owned Job broker host', () => {
         nativeAliasCounts:
           counts !== undefined && /^\d{1,9},\d{1,9}$/.test(counts) ? counts : undefined,
         nativeFinished: existsSync(finished),
-        // Inner times start at observer installation in the host, not at test start.
         innerMs: Object.fromEntries(
           [
             ...events.matchAll(/^(spawn|exit|close|stdinClose|stdoutEnd|stderrEnd)=(\d{1,9})$/gm),
@@ -671,7 +645,6 @@ describe('owned Job broker host', () => {
       }
     }
     try {
-      // Cold Add-Type in the Windows fixture is startup, not part of the join proof.
       const startupStarted = enter('terminal')
       const observerRun = native ? process.env.HOLI_WINDOWS_AGENT_RUN_DIR : undefined
       const startupEndPath = observerRun ? join(observerRun, 'broker-startup-ended') : undefined
@@ -687,9 +660,7 @@ describe('owned Job broker host', () => {
             }),
           )
           renameSync(window + '.tmp', window)
-        } catch {
-          // Diagnostics do not establish or extend the startup barrier.
-        }
+        } catch {}
       }
       let snapshotTimer: ReturnType<typeof setInterval> | undefined
       if (native) {
@@ -712,9 +683,7 @@ describe('owned Job broker host', () => {
         if (snapshotTimer) clearInterval(snapshotTimer)
         try {
           if (startupEndPath) writeFileSync(startupEndPath, '')
-        } catch {
-          // The observer flag is diagnostic and must not replace the startup outcome.
-        }
+        } catch {}
       }
       expect(seen).toBe(true)
       enter('inner-eof')
@@ -727,7 +696,7 @@ describe('owned Job broker host', () => {
       child.stdin.write('finish', (error) => {
         phaseMs.finishWrite = elapsed()
         finishWriteOk = !error
-      }) // Release the inner process without sending parent EOF.
+      })
       enter('physical-join')
       const [status, output, errors] = await withinJoinPhase(
         Promise.all([closed, stdout, stderr]),
@@ -751,11 +720,11 @@ describe('owned Job broker host', () => {
         )
       }
     } catch (error) {
-      reportFailure() // An ordinary failure must be captured before finally releases input.
+      reportFailure()
       throw error
     } finally {
       if (!child.stdin.destroyed) child.stdin.end('finish')
-      await closed // Require physical close even after a phase deadline, before cwd removal.
+      await closed
     }
   }
 
@@ -819,7 +788,7 @@ describe('owned Job broker host', () => {
     const [ready] = await once(child.stdout, 'data')
     expect(ready.toString()).toBe('ready\n')
     const rolledBack = collect(child.stdout)
-    child.stdin.destroy() // Simulate the original parent's stdin writer disappearing.
+    child.stdin.destroy()
     expect((await rolledBack).toString()).toBe('eof\nrolled back\n')
     expect(await closed).toEqual([125, null])
   })

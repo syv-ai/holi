@@ -1,14 +1,3 @@
-/**
- * A meeting's tasks: what a person makes from the meeting (`taskCard`: a
- * group, a suggestion in one, or a stretch they picked, with what they ask
- * for) and what they change on one later (the UI's patch).
- *
- * A task carries transcript lines by index. Each quote is copied from the
- * stored segment by this code, so a quote on a task is what the transcript
- * says by construction, never a model's paraphrase.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { CapabilityError } from '../../../main/plugin-api'
 import {
   lineAt,
@@ -20,11 +9,7 @@ import {
   type Quote,
 } from '../shared/meeting'
 
-/**
- * The most tasks one meeting holds.
- *
- * @public exported for its test
- */
+/** @public */
 export const MAX_CARDS = 60
 const MAX_TITLE = 120
 const MAX_TEXT = 2000
@@ -54,7 +39,6 @@ export function kindOf(raw: unknown): CardKind {
   return raw
 }
 
-/** The quotes for `segments`, copied from the meeting's transcript. */
 function quotesFor(meeting: MeetingState, segments: readonly number[]): Quote[] {
   return segments.map((i) => {
     const seg = lineAt(meeting.segments, i)
@@ -63,8 +47,6 @@ function quotesFor(meeting: MeetingState, segments: readonly number[]): Quote[] 
   })
 }
 
-/** A line's words changed: every card quoting it quotes the new words,
- *  still copied from the transcript. Changes `meeting.cards` in place. */
 export function requote(meeting: MeetingState, i: number, now: number): void {
   const seg = meeting.segments[i]
   if (seg === undefined || seg.i !== i) return
@@ -79,38 +61,19 @@ export function requote(meeting: MeetingState, i: number, now: number): void {
   )
 }
 
-/**
- * The most lines a task holds: a long stretch keeps its first lines, and
- * says how many it had.
- *
- * @public exported for its test
- */
+/** @public */
 export const MAX_TASK_LINES = 400
-/** A title from the ask's first line, cut to this. */
 const PROMPT_TITLE = 80
 
-/** What a person makes a task from (`meeting.task.create`). */
 export interface TaskRequest {
-  /** The transcript lines it carries, any order: a group's, a suggestion's,
-   *  related lines, or a stretch's. */
   lines: number[]
-  /** What should be done. */
   prompt: string
   kind: CardKind
-  /** Its title; else the ask's first line. */
   title?: string
-  /** The group, and suggestion, it was made from. */
   from?: { topicId: string; suggestionId?: string }
-  /** A task of this meeting not sent yet, made again from this request in
-   *  its place: the retry of a send that failed, with the form as it is now. */
   cardId?: string
 }
 
-/** A task a person made, at once: its title given or the ask's first line,
- *  its why the ask, its segments the lines (sorted, the first
- *  `MAX_TASK_LINES`), quoted by code, accepted. Pushed onto
- *  `meeting.cards`, or, given `cardId`, put in that unsent task's place,
- *  keeping its id, its task file and when it was made. */
 export function taskCard(meeting: MeetingState, req: TaskRequest, now: number): Card {
   const at = req.cardId === undefined ? -1 : meeting.cards.findIndex((c) => c.id === req.cardId)
   if (req.cardId !== undefined && at < 0) bad(`no task ${req.cardId} in this meeting`)
@@ -163,8 +126,6 @@ export function taskCard(meeting: MeetingState, req: TaskRequest, now: number): 
   return card
 }
 
-/** What a person may change on a task from the UI. `building` is Send's,
- *  not a patch's. */
 export interface CardPatch {
   status?: Exclude<CardStatus, 'building' | 'suggested'>
   title?: string
@@ -200,7 +161,6 @@ export function cardPatchParam(raw: unknown): CardPatch {
   return out
 }
 
-/** The card with the person's edits. An empty owner clears it. */
 export function applyPatch(card: Card, patch: CardPatch, now: number): Card {
   const { owner, ...rest } = patch
   const kept = owner === undefined ? card.owner : owner === '' ? undefined : owner

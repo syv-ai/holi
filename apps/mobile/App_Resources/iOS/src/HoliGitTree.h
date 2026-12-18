@@ -2,8 +2,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Private retained transaction state for the native commit coordinator. Never
-// expose this interface through the application or IPC API.
 @interface HoliPreparedGitTree : NSObject
 @property(nonatomic, readonly) NSDictionary<NSString *, id> *result;
 @property(nonatomic, readonly) git_repository *repository;
@@ -16,6 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface HoliNativeGit (TreePreparationInternal)
+- (BOOL)matchesWorkingCopyRemote:(NSString *)remote origin:(NSString *)origin;
 - (nullable HoliPreparedGitTree *)captureWorkingCopyTree:(NSString *)root
                                                   remote:(NSString *)remote
                                                   branch:(NSString *)branch

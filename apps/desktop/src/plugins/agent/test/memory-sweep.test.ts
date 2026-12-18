@@ -1,7 +1,3 @@
-/**
- * Holi's sweep of the agent's short-lived layers: expired personal memories and
- * work-log days past the keep window. Real files in a temp vault.
- */
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'

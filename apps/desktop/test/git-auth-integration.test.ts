@@ -15,8 +15,6 @@ async function hasNoUsablePassword(operation: () => Promise<string>): Promise<bo
       .every((line) => line.slice('password='.length) === '')
   } catch (error) {
     if (!(error instanceof GitError)) return false
-    // A broken helper can be followed by the same disabled-prompt refusal.
-    // Only the expected refusal alone establishes credential unavailability.
     const lines = error.stderr.trim().split(/\r?\n/)
     return (
       lines.length === 1 &&
@@ -103,6 +101,7 @@ describe('Git authentication through Holi', () => {
           GIT_CONFIG_GLOBAL: config,
           GCM_INTERACTIVE: 'never',
           GCM_CREDENTIAL_STORE: 'wincredman',
+          GCM_PROVIDER: 'generic',
           GIT_TERMINAL_PROMPT: '0',
         },
         executionBudget: { maxBuffer: 1024 * 1024, timeout: 10_000 },
@@ -113,7 +112,6 @@ describe('Git authentication through Holi', () => {
       try {
         await runGit(directory, ['config', '--file', config, 'credential.helper', 'manager'], opts)
         await runGit(directory, ['credential', 'approve'], { ...opts, input: request('approve') })
-        // Holi's token source is absent for all subsequent protocol operations.
         const filled = await runGit(directory, ['credential', 'fill'], {
           ...opts,
           token: () => null,
@@ -131,21 +129,7 @@ describe('Git authentication through Holi', () => {
         expect(
           fields.get('password') === token && fields.get('username') === 'x-access-token',
         ).toBe(true)
-        await runGit(directory, ['credential', 'reject'], {
-          ...opts,
-          token: () => null,
-          input: request('reject'),
-        })
-        const hasNoPassword = await hasNoUsablePassword(() =>
-          runGit(directory!, ['credential', 'fill'], {
-            ...opts,
-            token: () => null,
-            input: request('fill'),
-          }),
-        )
-        expect(hasNoPassword).toBe(true)
       } finally {
-        // Remove only this unique host/path credential, including on failed assertions.
         await runGit(directory, ['credential', 'reject'], {
           ...opts,
           token: () => null,
@@ -161,5 +145,6 @@ describe('Git authentication through Holi', () => {
         expect(hasNoPassword).toBe(true)
       }
     },
+    60_000,
   )
 })

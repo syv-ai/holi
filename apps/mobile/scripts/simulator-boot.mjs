@@ -22,8 +22,6 @@ const signals = [
   ['failed', /fail|error/i],
 ]
 
-// Arbitrary service messages, paths, arguments, environment and usernames never
-// reach artifacts. Keep only known boot signals and numeric Darwin error codes.
 function projectMessage(text) {
   return {
     signals: signals.filter(([, pattern]) => pattern.test(text)).map(([name]) => name),
@@ -52,7 +50,6 @@ function journal(path, context) {
         ...(droppedEvents ? { droppedEvents } : {}),
         ...event,
       }) + '\n'
-    // Reserve space for the terminal event even after noisy command output.
     if (
       bytes + Buffer.byteLength(line) > fileLimit - 4096 &&
       ['output', 'waiting'].includes(event.event)
@@ -93,7 +90,6 @@ function runnerMetadata(metadata) {
       ? process.env.ImageOS
       : undefined,
     imageVersion: /^\d{8}\.\d+\.\d+$/.test(imageVersion ?? '') ? imageVersion : undefined,
-    // Only identifiers selected by this harness, not the caller's environment.
     runtime: metadata?.runtime,
     deviceType: metadata?.deviceType,
     xcode: metadata?.xcode?.match(/Xcode [\d.]+\s+Build version [A-Za-z0-9]+/)?.[0],
@@ -123,8 +119,6 @@ async function captureHost({
     artifactLimitBytes: fileLimit,
     metadata: runnerMetadata(metadata),
   })
-  // Host-only commands run first and do not require a responsive guest or simctl.
-  // No diagnose archive, full environment, process arguments or other device list.
   const probes = [
     [
       'os',
@@ -282,7 +276,6 @@ async function captureHost({
   }
 }
 
-/** Boot only this run's freshly created UUID; evidence is durable before caller teardown. */
 export async function bootSimulator({
   simulator,
   artifacts,
@@ -304,7 +297,7 @@ export async function bootSimulator({
     try {
       record({ event: 'waiting', stage, receivedBytes })
     } catch {
-      /* Keep teardown reachable if the artifact disk fails. */
+      void 0
     }
   }, 5000)
   try {
@@ -337,10 +330,9 @@ export async function bootSimulator({
         exitCode: error.exitCode ?? null,
       })
     } catch {
-      /* Preserve the original failure even if the artifact disk failed. */
+      void 0
     }
     try {
-      // Independent of the failed/interrupted boot signal; bounded before teardown.
       await captureHost({
         simulator,
         artifacts,
@@ -351,11 +343,10 @@ export async function bootSimulator({
         diagnosticTimeout,
       })
     } catch {
-      // A diagnostic write/adapter failure must never replace the boot failure.
       try {
         record({ event: 'capture-failed' })
       } catch {
-        /* Artifact disk failed. */
+        void 0
       }
     }
     throw error

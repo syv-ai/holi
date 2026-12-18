@@ -7,7 +7,6 @@ import {
 import type { NativeCommitPublication } from './working-copy'
 import { parseWorkingCopyCommitResult } from './working-copy'
 
-/** Probe and replay every native transaction before portable storage recovery. */
 export function gitRecoveryPending(root: string): boolean {
   const client = HoliNativeGit.alloc().init()
   const integration = nativeIntegrationRecoveryPending(root)
@@ -23,9 +22,6 @@ export function recoverGit(root: string, checkpoint?: (phase: string, path: stri
   )
   if (integrationPending && commitPending)
     throw new Error('Competing native Git transactions need recovery')
-  // Replay the pending owner first: native integration refuses any commit
-  // evidence. Its own finalized records are not pending for readers, but
-  // writers must still reclaim them, including on a cold reopen.
   if (commitPending) {
     const recovered = checkedNativeGit((error) =>
       HoliNativeGit.alloc()
@@ -40,10 +36,10 @@ export function recoverGit(root: string, checkpoint?: (phase: string, path: stri
 
 export function createNativeWorkingCopyCommit(
   checkpoint?: (phase: string, path: string) => void,
+  client?: HoliNativeGit,
 ): NativeCommitPublication {
   return {
-    async commitWorkingCopy(root, remote, branch, policy, metadata) {
-      recoverGit(root, checkpoint)
+    async commitWorkingCopy(root, remote, branch, policy, metadata, expectedNativeId) {
       let rejection: unknown
       const guardedCheckpoint = checkpoint
         ? (phase: string, path: string) => {
@@ -57,24 +53,25 @@ export function createNativeWorkingCopyCommit(
       let result: NSDictionary<string, NSObject>
       try {
         result = checkedNativeGit((error) =>
-          HoliNativeGit.alloc()
-            .init()
-            .commitWorkingCopyRemoteBranchPolicyMetadataCheckpointError(
-              root,
-              remote,
-              branch,
-              (path) => {
-                try {
-                  return policy(path)
-                } catch (error) {
-                  rejection = error
-                  return -1
-                }
-              },
-              JSON.stringify(metadata),
-              guardedCheckpoint,
-              error,
-            ),
+          (
+            client ?? HoliNativeGit.alloc().init()
+          ).commitWorkingCopyRemoteBranchPolicyMetadataExpectedNativeIdCheckpointError(
+            root,
+            remote,
+            branch,
+            (path) => {
+              try {
+                return policy(path)
+              } catch (error) {
+                rejection = error
+                return -1
+              }
+            },
+            JSON.stringify(metadata),
+            expectedNativeId ?? null,
+            guardedCheckpoint,
+            error,
+          ),
         )
       } catch (error) {
         if (rejection !== undefined) {

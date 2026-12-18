@@ -1,10 +1,3 @@
-/**
- * The pre-commit runner.
- *
- * The property under test everywhere here is the negative one: **a transform
- * cannot stop a commit**. Holi's auto-commit IS the user's save, so a transform
- * that throws must cost a log line, never someone's words.
- */
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -24,7 +17,6 @@ afterAll(cleanupFixtures)
 
 const NOTHING: StagedChanges = { added: [], modified: [], renamed: [], deleted: [] }
 
-/** A transform that reports it changed `changed`, without touching anything. */
 function fake(name: string, changed: string[] = [], notes: string[] = []): Transform {
   return { name: name as Transform['name'], run: () => Promise.resolve({ changed, notes }) }
 }
@@ -88,8 +80,6 @@ describe('a transform never vetoes a commit', () => {
 
 describe('restaging', () => {
   it('restages what a transform rewrote, so THIS commit carries the fix', async () => {
-    // Not the next one. A commit that ships the un-rewritten file is a commit
-    // with the bug in it, whatever the following one says.
     await writeFile(join(repo, 'a.md'), '# original\n', 'utf8')
     await plainGit(repo, ['add', 'a.md'])
     await writeFile(join(repo, 'a.md'), '# rewritten by a transform\n', 'utf8')
@@ -105,8 +95,6 @@ describe('restaging', () => {
   })
 
   it('restages a deletion as happily as a write', async () => {
-    // archive-done reports both ends of a move; `git add` has to see the gone
-    // one too or the commit keeps the file at its old path.
     await writeFile(join(repo, 'gone.md'), '# x\n', 'utf8')
     await plainGit(repo, ['add', '-A'])
     await plainGit(repo, ['commit', '-m', 'add gone.md'])
@@ -179,7 +167,6 @@ describe('restaging', () => {
     const ignoredDir = ['ignored', ...Array<string>(3).fill('x'.repeat(170))].join('/')
     await mkdir(join(repo, ignoredDir), { recursive: true })
     await writeFile(join(repo, '.gitignore'), 'ignored/\n', 'utf8')
-    // A whole-tree ignored-file listing exceeds execFile's 1 MiB output limit.
     for (let start = 0; start < 1600; start += 100) {
       await Promise.all(
         Array.from({ length: 100 }, (_, index) =>
@@ -270,7 +257,7 @@ describe('the circuit breaker', () => {
     expect(run).toHaveBeenCalledTimes(3)
 
     const fourth = await runPreCommit(repo, NOTHING, opts)
-    expect(run).toHaveBeenCalledTimes(3) // not called again
+    expect(run).toHaveBeenCalledTimes(3)
     expect(fourth.disabled).toEqual(['relink'])
   })
 
@@ -294,7 +281,7 @@ describe('the circuit breaker', () => {
     const opts = { settings: { relink: true }, transforms: [{ name: 'relink' as const, run }] }
 
     for (let i = 0; i < 5; i += 1) await runPreCommit(repo, NOTHING, opts)
-    expect(run).toHaveBeenCalledTimes(5) // never tripped
+    expect(run).toHaveBeenCalledTimes(5)
   })
 
   it('is per-transform, not global', async () => {
@@ -330,8 +317,6 @@ describe('notifying the agent', () => {
   })
 
   it('is a silent no-op when nobody is listening', async () => {
-    // No agent session open is the normal case, not an error — and an error
-    // here would become the failure it was reporting.
     const notify = vi.fn(() => {
       throw new Error('nobody home')
     })

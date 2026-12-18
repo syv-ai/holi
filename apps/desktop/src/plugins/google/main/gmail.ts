@@ -1,23 +1,3 @@
-/**
- * Gmail: search, read, triage, compose, and the stable link that goes into a
- * note (docs/features/google.md). The writes live at the foot of
- * this file; read the note above them before adding one.
- *
- * **A message carries both representations, and each consumer gets the one it
- * wants.** `body` is plain text: the sender's own `text/plain` part when there
- * is one, converted from HTML when there is not. `html` is the raw HTML part,
- * untouched, or `null`.
- *
- * - The **UI** reads `html`, and sanitizes it in the renderer
- *   (`renderer/mail-html.ts`, which also blocks remote content by
- *   default).
- * - The **agent** reads `body`, via `textOnly()` below. An LLM wants prose, not
- *   a table layout.
- *
- * Raw message bodies and HTML remain exactly as Google returned them. Only the
- * agent's text projection applies conservative quoted-span cleanup; the UI's
- * HTML sanitizer remains in the renderer, where a DOM is available.
- */
 import { Parser } from 'htmlparser2'
 import {
   GoogleApiError,
@@ -54,73 +34,37 @@ import { mapPooled } from './map-pooled'
 import type { MailListResult } from './mail-list-types'
 import { buildRfc822, toBase64Url, type MailPart, type OutgoingMail } from './mime'
 
-/** Gmail's own inbox tabs. `primary` is what Gmail calls `CATEGORY_PERSONAL`
- *  internally; the two names are not interchangeable in the API. */
 export type MailCategory = 'primary' | 'social' | 'promotions' | 'updates' | 'forums'
 
 export interface MailThreadSummary {
   id: string
   subject: string
-  /** The sender of the most recent message. */
   from: MailAddress
-  /** ISO, from the message's `Date` header. */
   date: string
   snippet: string
   unread: boolean
-  /**
-   * The last non-draft message in the thread is one the user sent. A trailing
-   * unsent draft does not change who last wrote a real message.
-   *
-   * Deliberately not "a sent message exists somewhere in this thread": in a long
-   * back-and-forth that is true forever, which makes it useless for the question
-   * a mail list is actually scanned for ("what still needs me?").
-   */
   answered: boolean
   messageCount: number
-  /** The link written into a task or note. */
   webUrl: string
   starred: boolean
   important: boolean
-  /**
-   * An unsent draft sits in this thread: you started replying and stopped.
-   */
   hasDraft: boolean
   category: MailCategory | null
-  /**
-   * The labels the user filed this under. Ids at this layer; `listThreads`
-   * resolves them to names through `labels.ts` before the summary leaves main.
-   * Gmail's own system labels are excluded: INBOX and UNREAD are not filing.
-   */
   labels: string[]
-  /** From the List-Unsubscribe header: a URL to **open**, never a request Holi
-   *  sends. The `mailto:` form is ignored: acting on it would mean sending mail
-   *  on the user's behalf. */
   unsubscribeUrl: string | null
-  /**
-   * Calendar invitation evidence from MIME headers or Gmail's `.ics` index.
-   * Neither source requires fetching the message body.
-   */
   hasInvite: boolean
-  /** Whether a Gmail-SENT message followed an incoming non-SENT message, regardless of later follow-up. */
   replied: boolean
-  /** ISO timestamp of the last qualifying account reply, or null when none exists. */
   lastReplyAt: string | null
-  /** Latest incoming message recipient match; unknown means account addresses could not be resolved. */
   addressedAs: 'to' | 'cc' | 'neither' | 'unknown' | null
-  /** Recognized automation evidence on the latest incoming message only; false means no recognized signal, not that a reply is needed. */
   automated: boolean
-  /** MIME evidence could not be fully checked; this is not proof of a human sender. */
   automationUnknown?: boolean
-  /** The summary uses metadata only; label names and invitation evidence are pending. */
   detailsPending?: boolean
-  /** Whether a real incoming message is later than the latest real sent reply. */
   needsReply: boolean
 }
 
 interface MailAttachment {
   filename: string
   mimeType: string
-  /** Bytes, from the part's `body.size`. */
   size: number
 }
 
@@ -128,35 +72,17 @@ interface MailMessage {
   id: string
   from: MailAddress
   to: MailAddress[]
-  /** Who else saw this. A reply-all is a different act from a reply, and this
-   *  header is the only thing that says which one is called for. */
   cc: MailAddress[]
-  /**
-   * Who saw it without the others knowing.
-   *
-   * **Empty on delivered mail**: the header is stripped on delivery by design
-   * and survives only on the account's own copy of a message it sent. Carried
-   * so the reader can show it in Sent. It is never fed to reply-all: copying
-   * somebody the sender deliberately hid is not a thing a reply decides on its
-   * own. See `composeFrom`, which reads `to` and `cc` only.
-   */
   bcc: MailAddress[]
   date: string
-  /** Every part with a filename, however deep. **No extra request**: the
-   *  thread is already fetched at `format=full`, so the parts are in hand. */
   attachments: MailAttachment[]
-  /** A calendar part is present in the MIME tree, including filename-less inline parts.
-   *  This triggers discovery in the reader; it does not establish an invitation. */
   hasCalendarPayload: boolean
-  /** Plain text, for the agent and as the UI's fallback. See the module note. */
   body: string
-  /** The raw HTML part, or `null`. **Unsanitized**: the renderer sanitizes it
-   *  before it becomes markup, and nothing else may render it. */
   html: string | null
+  inlineImages: Record<string, { mimeType: string; data: string }>
 }
 
-/** What the agent sees: the same thread without markup or the reader's lookup hint. */
-type AgentMailMessage = Omit<MailMessage, 'html' | 'hasCalendarPayload'>
+type AgentMailMessage = Omit<MailMessage, 'html' | 'hasCalendarPayload' | 'inlineImages'>
 
 export interface AgentMailThread {
   id: string
@@ -172,29 +98,23 @@ export interface MailThread {
   messages: MailMessage[]
 }
 
-/**
- * The account-portable permalink for a message.
- *
- * **Not `/mail/u/0/#inbox/<id>`.** The `u/N` segment is a *login slot*, not an
- * account: with two Google accounts signed in, `u/0` is whoever logged in
- * first, so a saved link opens the wrong mailbox, or nothing. Searching by
- * RFC-822 message id resolves against whichever account actually holds the
- * message, which is what makes the link survive in a file that outlives the
- * session that wrote it.
- * @public exported for its test
- */
+/** @public */
 export function messageUrl(rfc822MessageId: string | null, threadId: string): string {
   if (rfc822MessageId === null || rfc822MessageId === '') {
-    // No Message-ID header (rare, but legal). The thread id still opens, in
-    // whatever account is slot 0: worse, and only used when there is no better.
     return `https://mail.google.com/mail/u/0/#all/${threadId}`
   }
   const bare = rfc822MessageId.replace(/^</, '').replace(/>$/, '')
   return `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(`rfc822msgid:${bare}`)}`
 }
 
-/** Gmail encodes body data as base64**url**; plain base64 decoding corrupts any
- *  message containing a `-` or `_` in its payload. */
+function decodeURIComponentSafe(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
 function decodeBody(data: string | undefined): string {
   if (data === undefined || data === '') return ''
   try {
@@ -204,13 +124,7 @@ function decodeBody(data: string | undefined): string {
   }
 }
 
-/**
- * Find the best text for a message, walking the MIME tree.
- *
- * Prefers `text/plain`; falls back to converting `text/html`. Attachments are
- * skipped: a part with a filename is a file, not the message.
- * @public exported for its test
- */
+/** @public */
 export function bodyTextOf(payload: RawPart | undefined, { trim = true } = {}): string {
   const { plain, html, fallback } = bodyParts(payload)
   return projectText(plain, html, fallback, trim)
@@ -227,7 +141,7 @@ function projectText(
   return trim ? text.trim() : text
 }
 
-/** Unsanitized HTML exactly as returned by Gmail. @public exported for its test */
+/** @public */
 export function bodyHtmlOf(payload: RawPart | undefined): string | null {
   return decodeBody(bodyParts(payload).html?.body?.data) || null
 }
@@ -249,100 +163,58 @@ function bodyParts(payload: RawPart | undefined): PreferredBody {
   return preferred
 }
 
-/**
- * HTML → readable text.
- *
- * **This is a formatter, not a sanitizer**, and the distinction matters: safety
- * comes from the result being rendered into a text node, never as markup. If
- * this function let something through, nothing would execute it.
- * @public exported for its test
- */
+/** @public */
 export function htmlToText(html: string): string {
-  return (
-    html
-      // Content that is not prose at all, dropped whole rather than flattened.
-      .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '')
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .replace(/<br\s*\/?>/gi, '\n')
-      // A paragraph-level close is a blank line; a row or list item is a single
-      // break. Treating them alike runs prose together into one wall.
-      .replace(/<\/(p|div|h[1-6]|blockquote)>/gi, '\n\n')
-      .replace(/<\/(tr|li)>/gi, '\n')
-      .replace(/<li[^>]*>/gi, '• ')
-      .replace(/<[^>]+>/g, '')
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&amp;/gi, '&')
-      .replace(/&lt;/gi, '<')
-      .replace(/&gt;/gi, '>')
-      .replace(/&quot;/gi, '"')
-      .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
-      // Collapse the runs of blank lines HTML mail is made of.
-      .replace(/[ \t]+\n/g, '\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim()
-  )
+  return html
+    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|h[1-6]|blockquote)>/gi, '\n\n')
+    .replace(/<\/(tr|li)>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 export interface ListThreadsOptions {
-  /** Gmail's own search grammar, passed through verbatim (`from:x is:unread`).
-   *  Empty means the inbox. */
   query?: string
   limit?: number
-  /** From a previous page's `nextPageToken`. */
   pageToken?: string
-  /** Category filter composed into `q`; mailbox membership uses `labelIds`. */
   category?: MailCategory
-  /** Only threads with something unread in them, composed as `is:unread`. */
   unread?: boolean
-  /** Which mailbox this list is of (`inbox` when absent); explicit queries replace it. */
   mailbox?: MailboxName
-  /** Filter each fetched page to incoming threads without a later real reply. */
   needsReply?: boolean
-  /** Include messages addressed to the account only through Cc. */
   includeCc?: boolean
-  /** Include messages with positive automation evidence. */
   includeAutomated?: boolean
 }
 
-/** The mailboxes the list can be of. Not every Gmail label: only the two that
- *  are places the user navigates to. */
 export type MailboxName = 'inbox' | 'sent'
 
 export interface MailPage {
   uiList?: MailListResult
-  /** No list was published: the caller must explicitly request a new baseline. */
   historyRecoveryRequired?: true
   threads: MailThreadSummary[]
-  /** Unresolved metadata failures, including known failures outside this page on cached reads. */
   unreadableThreadIds?: string[]
-  /** Thread metadata 404s observed during this read, including off-page retries. */
   notFoundThreadIds?: string[]
-  /** `null` when there is nothing more to load. */
   nextPageToken: string | null
-  /** When these threads were actually obtained from Google, ISO. The footer
-   *  shows it, and a served-from-cache page carries the *cache's* time rather
-   *  than now: the point is to say how old what you are reading is. */
   syncedAt: string
 }
 
-/**
- * How much mail there is, from Gmail's own bookkeeping.
- *
- * **Exact, not an estimate.** `labels.get` returns counts Gmail maintains for
- * the label, not `resultSizeEstimate`. One request, and it answers for the
- * whole mailbox rather than the page in hand.
- */
 export interface MailCounts {
-  /** Threads in the inbox with something unread in them. */
   unread: number
-  /** Threads in the inbox, read or not. */
   total: number
 }
 
 const INBOX_URL = `${BASE}/labels/INBOX`
 
-/** A failure returns `null`, never throws: the count is a footer decoration,
- *  and losing it must cost the number rather than the mail it sits under. */
 export async function fetchMailCounts(api: GoogleApi): Promise<MailCounts | null> {
   try {
     const label = await api.get<{ threadsTotal?: number; threadsUnread?: number }>(INBOX_URL)
@@ -352,33 +224,14 @@ export async function fetchMailCounts(api: GoogleApi): Promise<MailCounts | null
   }
 }
 
-/**
- * How many unread threads sit in one tab.
- *
- * **Counted, not estimated, and not read off the label.** Three ways to get
- * this number and only one of them is right:
- *
- * - `resultSizeEstimate` is an estimate: a number people trust and that is
- *   wrong is worse than no number.
- * - `labels.get` on `CATEGORY_PROMOTIONS` is exact but counts the **whole
- *   mailbox**, archived mail included.
- * - `threads.list` scoped to the inbox returns the actual ids. Counting them is
- *   exact and scoped to what the tab holds. Ids only, so a page of 500 is a
- *   small response.
- *
- * Past the page, the answer becomes "500+" rather than a number that quietly
- * means "at least".
- */
 interface CategoryCount {
   count: number
-  /** There is at least one more page — render `500+`, not `500`. */
   more: boolean
 }
 
-/** Gmail's maximum for `threads.list`. */
 const COUNT_PAGE_SIZE = '500'
 
-/** @public exported for its test */
+/** @public */
 export async function fetchCategoryUnread(
   api: GoogleApi,
   category: MailCategory,
@@ -391,30 +244,18 @@ export async function fetchCategoryUnread(
     })
     return { count: (page.threads ?? []).length, more: page.nextPageToken !== undefined }
   } catch {
-    // One tab's number, not the picker. A failure here must leave the other
-    // four counts and the tabs themselves working.
     return null
   }
 }
 
 export type CategoryCounts = Partial<Record<MailCategory, CategoryCount | null>>
 
-/** Every tab's unread count, concurrently: five requests, and only when the
- *  category picker is actually opened (`mail/mail-list.tsx`). */
 export async function fetchCategoryCounts(api: GoogleApi): Promise<CategoryCounts> {
   const categories: MailCategory[] = ['primary', 'social', 'promotions', 'updates', 'forums']
   const counts = await Promise.all(categories.map((c) => fetchCategoryUnread(api, c)))
   return Object.fromEntries(categories.map((c, index) => [c, counts[index]!]))
 }
 
-/**
- * Threads matching a query, newest first.
- *
- * Gmail's list endpoint returns **ids and a snippet, nothing else** (no
- * subject, no sender), so each thread is fetched at `metadata` detail to fill
- * the row. That is the N+1 this pools; asking for `full` here would download
- * every body to render a list.
- */
 export async function listThreadIds(
   api: GoogleApi,
   options: ListThreadsOptions = {},
@@ -434,8 +275,6 @@ export async function listThreadIds(
     ids: (page.threads ?? [])
       .map((thread) => thread.id)
       .filter((id): id is string => id !== undefined),
-    // `undefined` means "no further page" on the wire; `null` says it on the
-    // type, so a caller cannot mistake "not asked" for "nothing left".
     nextPageToken: page.nextPageToken ?? null,
   }
 }
@@ -471,13 +310,11 @@ export async function fetchThreadPage(
   }
 }
 
-/** Per requested ID; only an actual HTTP 404 proves absence. */
 export type ThreadMetadataOutcome = {
   id: string
   kind: 'readable' | 'not-found' | 'unreadable'
 }
 
-/** Keep evidence from metadata reads separate from the list's visible rows. */
 export function threadMetadataFailures(
   outcomes: readonly ThreadMetadataOutcome[],
 ): Pick<MailPage, 'notFoundThreadIds' | 'unreadableThreadIds'> {
@@ -493,8 +330,6 @@ export function threadMetadataFailures(
   }
 }
 
-// This applies to the unmasked threads.get metadata response, not a partial
-// projection that may intentionally omit a Thread or Message identifier.
 function verifyThreadMetadata(thread: RawThread, id: string): RawMessage[] {
   const messages = threadMessages(thread, id, 'metadata')
   const walk = createMimeWalk(MIME_EVIDENCE_DEPTH)
@@ -507,8 +342,6 @@ export type ThreadMetadata =
   | { id: string; kind: 'not-found' | 'unreadable' }
 type ReadableThreadMetadata = Extract<ThreadMetadata, { kind: 'readable' }>
 
-/** Exact reads for rows and probes share one pool. Membership checks require
- * an explicit label array on every message, unlike a previously listed row. */
 export function fetchThreadMetadata(
   api: GoogleApi,
   ids: Iterable<string>,
@@ -520,9 +353,6 @@ export function fetchThreadMetadata(
     try {
       const thread = await api.get<RawThread>(`${BASE}/threads/${encodeURIComponent(id)}`, {
         format: 'metadata',
-        // An ARRAY, so `GoogleApi.get` emits one `metadataHeaders=` per name.
-        // Comma-joined, Gmail reads the whole string as one header name, matches
-        // nothing, and returns 200 with no headers.
         metadataHeaders: [
           'Subject',
           'From',
@@ -547,8 +377,6 @@ export function fetchThreadMetadata(
     } catch (error) {
       if (error instanceof GoogleApiError && error.status === 404)
         return { kind: 'not-found', id } as const
-      // A transient refusal of this metadata resource is not absence. Let
-      // auth, scope and account quota errors fail the page instead.
       if (
         error instanceof CalendarScanError ||
         error instanceof GoogleResourceDecodeError ||
@@ -565,8 +393,6 @@ export function fetchThreadMetadata(
   })
 }
 
-/** Only admitted rows need label names or invitation evidence. Reuse the
- * exact reads that were already made to check membership. */
 export async function summarizeThreadMetadata(
   api: GoogleApi,
   rows: ThreadMetadata[],
@@ -594,8 +420,6 @@ async function projectThreadRows(
 ): Promise<MailThreadSummary[]> {
   const summaries = threads.map((thread) => summarize(thread, names, knownAddresses))
 
-  // Metadata omits MIME children. Inspect only multipart MIME structure and
-  // headers of the latest incoming; never request body bytes.
   const [{ invitationIds, unknownIds }, invites] = await Promise.all([
     fetchLatestIncomingInvitations(api, threads),
     fetchInviteIds(api, summaries),
@@ -608,13 +432,6 @@ async function projectThreadRows(
   }))
 }
 
-/**
- * Invitation evidence is a headers-only projection, never a full message: the
- * partial response selects MIME type, headers and parts only. Eight nested
- * levels are examined. Children beyond that bound set automationUnknown; a
- * 404 omits invitation evidence for that message, while other Google failures
- * still fail the page rather than being mistaken for negative evidence.
- */
 const MIME_EVIDENCE_DEPTH = 8
 
 function mimeEvidenceFields(depth: number): string {
@@ -660,8 +477,6 @@ async function fetchLatestIncomingInvitations(
       const { invitation, incomplete } = inspectInvitationMime(message.payload)
       return { threadId, invitation: !incomplete && invitation, unknown: incomplete }
     } catch (error) {
-      // A message can disappear after its thread metadata was fetched. Omit that
-      // thread's invitation evidence; do not turn a lookup failure into proof.
       if (
         error instanceof CalendarScanError ||
         (error instanceof GoogleApiError && error.status === 404)
@@ -684,7 +499,6 @@ async function fetchLatestIncomingInvitations(
   }
 }
 
-/** Use the walker's validated routing for both descent and probe admission. */
 function inspectInvitationMime(payload: RawPart) {
   let invitation = false
   let incomplete = false
@@ -698,13 +512,6 @@ function inspectInvitationMime(payload: RawPart) {
   return { invitation, incomplete }
 }
 
-/**
- * Which of these threads carry a calendar invite. Gmail's attachment search
- * avoids fetching full message bodies merely to draw one icon. Its result is
- * intersected with the page, using a date window with a day of slack either
- * side because Gmail interprets `after:`/`before:` in the account's timezone.
- * No mailbox term is needed: the ids may come from inbox, Sent or a search.
- */
 async function fetchInviteIds(
   api: GoogleApi,
   summaries: Omit<MailThreadSummary, 'hasInvite'>[],
@@ -719,9 +526,6 @@ async function fetchInviteIds(
 
   const page = await api.get<{ threads?: { id?: string }[] }>(`${BASE}/threads`, {
     q: `has:attachment filename:ics after:${after} before:${before}`,
-    // Gmail's ceiling, and ids are all that comes back: a list costs the same
-    // quota whether it answers one or five hundred. Deliberately far above any
-    // real window rather than a cap that would silently lose badges.
     maxResults: '500',
   })
 
@@ -729,9 +533,6 @@ async function fetchInviteIds(
   return new Set(summaries.map((s) => s.id).filter((id) => ids.has(id)))
 }
 
-/** Build the actual Gmail query and the negative evidence available for a
- * structural list. An explicit query replaces the mailbox, and may change
- * how any appended term binds. Leave that grammar entirely to Gmail. */
 export function describeThreadList(options: ListThreadsOptions) {
   const explicit = options.query !== undefined && options.query !== ''
   const home = options.mailbox === 'sent' ? 'SENT' : 'INBOX'
@@ -750,32 +551,19 @@ export function describeThreadList(options: ListThreadsOptions) {
   }
   return {
     q: parts.join(' '),
-    // Gmail's q search can miss a newly-arrived message on an older thread.
-    // Use the structural label filter for mailbox membership instead; keep q
-    // for explicit searches and for the remaining category/unread terms.
     listQuery: explicit ? parts.join(' ') : parts.slice(1).join(' '),
     mailboxLabel: explicit ? null : home,
     excludes({ messages }: ReadableThreadMetadata): boolean {
       if (explicit || messages.some(({ labelIds }) => labelIds === undefined)) return false
-      // A history entry is about one message, not its whole conversation.
-      // Use the union only for negative proof; Gmail decides positive matches.
       const labels = new Set(messages.flatMap(({ labelIds }) => labelIds ?? []))
       return (
         requiredLabels.some((id) => !labels.has(id)) ||
-        // threads.list doesn't opt into Spam or Trash for structural lists.
         messages.every(({ labelIds }) => labelIds!.includes('SPAM') || labelIds!.includes('TRASH'))
       )
     },
   }
 }
 
-/**
- * Gmail's own labels, which are not the user's.
- *
- * Everything else on a message is something the user filed it under, and only
- * those belong on a row as chips. `CATEGORY_*` is handled by prefix because the
- * set has grown before.
- */
 const SYSTEM_LABELS = new Set([
   'INBOX',
   'SENT',
@@ -790,8 +578,6 @@ const SYSTEM_LABELS = new Set([
   'SCHEDULED',
 ])
 
-/** Gmail's label name for each tab. `CATEGORY_PERSONAL` is the Primary tab:
- *  the one mapping that is silently wrong if it is guessed. */
 const CATEGORY_BY_LABEL: Record<string, MailCategory> = {
   CATEGORY_PERSONAL: 'primary',
   CATEGORY_SOCIAL: 'social',
@@ -800,7 +586,6 @@ const CATEGORY_BY_LABEL: Record<string, MailCategory> = {
   CATEGORY_FORUMS: 'forums',
 }
 
-/** Gmail's query grammar uses the tab's short name, not its label id. */
 function categoryQuery(category: MailCategory): string {
   return `category:${category}`
 }
@@ -809,14 +594,6 @@ function isSystemLabel(id: string): boolean {
   return SYSTEM_LABELS.has(id) || id.startsWith('CATEGORY_')
 }
 
-/**
- * The unsubscribe link a newsletter advertises, if it offers a web one.
- *
- * The header may hold both forms (`<mailto:…>, <https://…>`), and only the
- * https one is something to hand the browser. A `mailto:` would mean sending
- * mail on the user's behalf, which a one-click affordance should never do
- * silently.
- */
 function unsubscribeUrlOf(header: string | null): string | null {
   if (header === null) return null
   for (const match of header.matchAll(/<([^>]+)>/g)) {
@@ -873,8 +650,6 @@ function latestIncomingOf(messages: RawMessage[]): RawMessage | undefined {
     .find((message) => !message.labelIds?.includes('SENT') && !message.labelIds?.includes('DRAFT'))
 }
 
-/** Everything derivable from the metadata fetch: everything except
- *  `hasInvite`. */
 function summarize(
   thread: { id: string; messages: RawMessage[] },
   labelNames: Map<string, string>,
@@ -884,7 +659,6 @@ function summarize(
   const first = messages[0]!
   const last = messages.at(-1)!
 
-  // A label anywhere in the thread applies to the thread, as in Gmail's own list.
   const allLabels = messages.flatMap((m) => m.labelIds ?? [])
   const category = last.labelIds?.map((id) => CATEGORY_BY_LABEL[id]).find((c) => c !== undefined)
   const latestIncoming = latestIncomingOf(messages)
@@ -911,20 +685,11 @@ function summarize(
 
   return {
     id: thread.id,
-    // The subject comes from the FIRST message: replies carry "Re:" prefixes
-    // and a thread renamed mid-conversation would otherwise change identity.
     subject: headerOf(first.payload, 'Subject')?.trim() || '(no subject)',
-    // The sender comes from the LAST: "who wrote most recently" is what a list
-    // is scanned for.
     from: parseAddress(headerOf(last.payload, 'From')),
     date: isoDate(last),
     snippet: last.snippet ?? '',
-    // Unread if ANY message in the thread is: that is what Gmail's own bolding
-    // means, and the thread is the unit the user acts on.
     unread: messages.some((m) => m.labelIds?.includes('UNREAD') === true),
-    // `SENT` is Gmail's own label for "this account sent this", so it needs no
-    // comparison against the connected address, which would be wrong anyway
-    // for aliases and send-as addresses.
     answered:
       [...messages]
         .reverse()
@@ -935,11 +700,7 @@ function summarize(
     starred: allLabels.includes('STARRED'),
     important: allLabels.includes('IMPORTANT'),
     hasDraft: allLabels.includes('DRAFT'),
-    // From the LAST message: Gmail re-categorises a thread as it grows, and the
-    // tab it sits in now is the one the user would look in for it.
     category: category ?? null,
-    // An id with no name is dropped, not shown: `Label_12` on a row is worse
-    // than no chip at all, and it is what a failed lookup would render.
     labels: [...new Set(allLabels)]
       .filter((id) => !isSystemLabel(id))
       .map((id) => labelNames.get(id))
@@ -957,7 +718,6 @@ function summarize(
             : matches(incomingCc)
               ? 'cc'
               : 'neither',
-    // Conservative evidence only; unknown MIME depth is reported separately.
     automated: listEvidence,
     needsReply:
       latestIncoming !== undefined &&
@@ -970,8 +730,6 @@ function summarize(
   }
 }
 
-/** `internalDate` is epoch ms as a string, and is the reliable one: the `Date`
- *  header is written by the sender and is routinely wrong or absent. */
 function isoDate(message: RawMessage): string {
   const internal = Number(message.internalDate)
   if (Number.isFinite(internal) && internal > 0 && internal <= 8_640_000_000_000_000)
@@ -981,22 +739,37 @@ function isoDate(message: RawMessage): string {
   return Number.isNaN(parsed) ? '' : new Date(parsed).toISOString()
 }
 
-/** A part the reader lists as an attachment: one with a filename, however
- *  deep. `readThread` and `readAttachment` both ask this, so a message's
- *  attachments are numbered the same way in each. */
 const isAttachmentPart = (part: RawPart): part is RawPart & { filename: string } =>
   Boolean(part.filename)
 
-/** One thread, with every message in both representations (see the module note). */
-export async function readThread(api: GoogleApi, threadId: string): Promise<MailThread> {
+export async function readThread(
+  api: GoogleApi,
+  threadId: string,
+  { includeInlineImages = true }: { includeInlineImages?: boolean } = {},
+): Promise<MailThread> {
   const messages = await fetchFullThread(api, threadId)
   const walk = createMimeWalk()
   let bodyBudget = 16 * 1024 * 1024
-  const projected = messages.map((message): MailMessage => {
+  let inlineImageBudget = 5 * 1024 * 1024
+  let inlineAttempts = 0
+  const projected: MailMessage[] = []
+  for (const message of messages) {
     const preferred: PreferredBody = { plain: null, html: null }
     let hasCalendarPayload = false
     const attachments: MailAttachment[] = []
+    const inlineParts = new Map<string, { part: RawPart; path: string }[]>()
+    const partPaths = new Map<RawPart, string>()
+    const mimeTypes = new Map<string, string>()
     walk(message.payload, (part, location, forwarded) => {
+      const type = part.mimeType?.split(';', 1)[0]?.toLowerCase() ?? ''
+      mimeTypes.set(location.path, type)
+      partPaths.set(part, location.path)
+      const contentId = headerOf(part, 'Content-ID')?.trim().replace(/^<|>$/g, '')
+      if (contentId && /^[\w.+@-]{1,256}$/.test(contentId)) {
+        const parts = inlineParts.get(contentId) ?? []
+        parts.push({ part, path: location.path })
+        inlineParts.set(contentId, parts)
+      }
       if (isAttachmentPart(part)) {
         attachments.push({
           filename: part.filename,
@@ -1008,14 +781,99 @@ export async function readThread(api: GoogleApi, threadId: string): Promise<Mail
       considerBody(preferred, part, location.path === '0', forwarded)
     })
     const { plain, html, fallback } = preferred
-    // Charge only data that will actually be decoded, including the root fallback.
     for (const part of new Set([plain ?? html ?? fallback, html])) {
       const data = part?.body?.data
       if (data === undefined) continue
-      if (typeof data !== 'string' || (bodyBudget -= data.length) < 0)
+      if (typeof data !== 'string' || (bodyBudget -= Buffer.byteLength(data)) < 0)
         throw new CalendarScanError('Gmail MIME data exceeds the reader limits')
     }
-    return {
+    const htmlText = decodeBody(html?.body?.data)
+    const requestedIds = new Set<string>()
+    const parser = new Parser({
+      onopentag(_name, attributes) {
+        const src = attributes.src
+        const match = typeof src === 'string' ? /^cid:(.+)$/i.exec(src) : null
+        if (match) requestedIds.add(decodeURIComponentSafe(match[1]!))
+      },
+    })
+    parser.end(htmlText)
+    const inlineImages: MailMessage['inlineImages'] = {}
+    const htmlPath = html === null ? null : (partPaths.get(html) ?? null)
+    const relatedPath =
+      htmlPath === null
+        ? null
+        : (() => {
+            const ancestors = htmlPath
+              .split('.')
+              .map((_, index, parts) => parts.slice(0, index + 1).join('.'))
+            return (
+              ancestors.reverse().find((path) => mimeTypes.get(path) === 'multipart/related') ??
+              null
+            )
+          })()
+    for (const id of includeInlineImages ? requestedIds : []) {
+      const matches = (inlineParts.get(id) ?? []).filter(({ path }) => {
+        if (relatedPath === null || !(path === relatedPath || path.startsWith(`${relatedPath}.`)))
+          return false
+        const htmlSegments = htmlPath?.split('.') ?? []
+        const partSegments = path.split('.')
+        return !htmlSegments.slice(0, -1).some((_, index) => {
+          const groupSegments = htmlSegments.slice(0, index + 1)
+          const group = groupSegments.join('.')
+          if (mimeTypes.get(group) !== 'multipart/alternative') return false
+          const insideAlternative = partSegments
+            .slice(0, groupSegments.length)
+            .every((segment, partIndex) => segment === groupSegments[partIndex])
+          return (
+            insideAlternative &&
+            partSegments[groupSegments.length] !== htmlSegments[groupSegments.length]
+          )
+        })
+      })
+      if (matches.length !== 1) continue
+      if (inlineAttempts >= 64) break
+      inlineAttempts += 1
+      const part = matches[0]!.part
+      const mimeType = part.mimeType?.split(';', 1)[0]?.toLowerCase()
+      const attachmentId = part.body?.attachmentId
+      if (!mimeType || !/^image\/(?:png|jpeg|gif|webp)$/.test(mimeType)) continue
+      const declaredSize = part.body?.size
+      if (declaredSize !== undefined && declaredSize > inlineImageBudget) continue
+      let encoded = part.body?.data ?? ''
+      let reservedBytes = 0
+      if (attachmentId !== undefined) {
+        reservedBytes = declaredSize ?? inlineImageBudget
+        if (reservedBytes > inlineImageBudget) continue
+        inlineImageBudget -= reservedBytes
+        try {
+          encoded =
+            (
+              await api.get<{ data?: string }>(
+                `${BASE}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachmentId)}`,
+              )
+            ).data ?? ''
+        } catch (error) {
+          if (error instanceof GoogleApiError && error.code === 'not-found') {
+            inlineImageBudget += reservedBytes
+            continue
+          }
+          throw error
+        }
+      }
+      if (!/^[A-Za-z0-9_-]*={0,2}$/.test(encoded)) continue
+      const bytes = Buffer.from(encoded, 'base64url')
+      const normalized = bytes.toString('base64url')
+      if (normalized !== encoded.replace(/=+$/, '')) continue
+      if (attachmentId === undefined) {
+        if (bytes.length > inlineImageBudget) continue
+        inlineImageBudget -= bytes.length
+      } else {
+        inlineImageBudget += reservedBytes - bytes.length
+        if (bytes.length > (declaredSize ?? reservedBytes) || inlineImageBudget < 0) continue
+      }
+      inlineImages[id] = { mimeType, data: bytes.toString('base64url') }
+    }
+    projected.push({
       id: message.id,
       from: parseAddress(headerOf(message.payload, 'From')),
       to: parseAddresses(headerOf(message.payload, 'To')),
@@ -1023,11 +881,12 @@ export async function readThread(api: GoogleApi, threadId: string): Promise<Mail
       bcc: parseAddresses(headerOf(message.payload, 'Bcc')),
       date: isoDate(message),
       body: projectText(plain, html, fallback),
-      html: decodeBody(html?.body?.data) || null,
+      html: htmlText || null,
+      inlineImages,
       attachments,
       hasCalendarPayload: !message.labelIds?.includes('DRAFT') && hasCalendarPayload,
-    }
-  })
+    })
+  }
   const first = messages[0]
   return {
     id: threadId,
@@ -1037,8 +896,6 @@ export async function readThread(api: GoogleApi, threadId: string): Promise<Mail
   }
 }
 
-/** Preserve each HTML quote's extent only for the CLI's HTML-only fallback.
- * The reader and --full retain the original htmlToText projection. */
 function quotedHtmlText(html: string): string {
   const spans: { start: number; end: number }[] = []
   let depth = 0
@@ -1068,14 +925,6 @@ function quotedHtmlText(html: string): string {
   return htmlToText(marked)
 }
 
-/**
- * The thread as the agent should see it: text bodies, no markup.
- *
- * Applied at the CLI door (`google.read`) rather than left to the agent to
- * ignore: an HTML body is many times the size of its text twin, and
- * unsanitized markup should reach exactly one consumer, the renderer that
- * sanitizes it.
- */
 export function textOnly(
   thread: MailThread,
   { full = false }: { full?: boolean } = {},
@@ -1084,38 +933,25 @@ export function textOnly(
     id: thread.id,
     subject: thread.subject,
     webUrl: thread.webUrl,
-    messages: thread.messages.map(({ html: _html, hasCalendarPayload: _calendar, ...message }) => ({
-      ...message,
-      body: full
-        ? message.body
-        : cleanMailText(
-            typeof _html === 'string' && message.body === htmlToText(_html)
-              ? quotedHtmlText(_html)
-              : message.body,
-          ),
-    })),
+    messages: thread.messages.map(
+      ({ html: _html, hasCalendarPayload: _calendar, inlineImages: _images, ...message }) => ({
+        ...message,
+        body: full
+          ? message.body
+          : cleanMailText(
+              typeof _html === 'string' && message.body === htmlToText(_html)
+                ? quotedHtmlText(_html)
+                : message.body,
+            ),
+      }),
+    ),
   }
 }
 
-/** The boolean columns of a summary, named by the type rather than by hand, so
- *  a flag that is renamed or stops being a boolean fails to compile here. */
 type MailFlag = {
   [K in keyof MailThreadSummary]: MailThreadSummary[K] extends boolean ? K : never
 }[keyof MailThreadSummary]
 
-/**
- * Which system label sets which flag: **one table, read from both ends.**
- * `PATCHABLE_LABELS` is derived from its keys, so the set and the mapping
- * cannot drift apart.
- *
- * A *user* label is deliberately absent: the cache holds label NAMES, and
- * `Label_12` cannot become one without a lookup, so that case refetches.
- * `INBOX`, `TRASH` and `SPAM` are absent because they decide whether the row is
- * in the list at all, and `mail-sync` handles them as departures.
- *
- * Two callers: `mail-sync` applying what `history.list` reports, and `cache`
- * applying a write this app just made.
- */
 const LABEL_FLAGS = {
   UNREAD: 'unread',
   STARRED: 'starred',
@@ -1138,27 +974,6 @@ export function applyLabelDelta(
   return patched
 }
 
-/**
- * The writes: thread labels, then sending and drafts.
- *
- * `gmail.modify` permits everything here, including `messages.send`; the scope
- * is not what bounds the agent's sends (see `GOOGLE_SCOPES`). Adding a write is
- * a decision, not a refactor.
- *
- * None of these touch the cache. The ordering that keeps the two honest (Google
- * first, cache only on success) belongs to `data.ts`, which owns the cache.
- */
-
-/**
- * Read is a **two-way** label, exactly like starred.
- *
- * Removing `UNREAD` clears it from every message, which is what Gmail itself
- * does when a thread is opened. `unread` is derived from any message carrying
- * the label (see `summarize`), so a partial removal would leave it set.
- *
- * The other direction exists for the agent: "leave this one for me" is a real
- * triage move.
- */
 export async function setThreadRead(api: GoogleApi, id: string, read: boolean): Promise<void> {
   await modifyThread(api, id, read ? { remove: ['UNREAD'] } : { add: ['UNREAD'] })
 }
@@ -1177,7 +992,6 @@ export async function setThreadStarred(
   )
 }
 
-/** Gmail STARRED belongs to messages, so a thread stays starred while any message has it. */
 export async function threadHasStarredMessage(api: GoogleApi, id: string): Promise<boolean> {
   const thread = (await api.request(
     'GET',
@@ -1188,39 +1002,22 @@ export async function threadHasStarredMessage(api: GoogleApi, id: string): Promi
   )
 }
 
-/** Archive is the *absence* of `INBOX`, not the presence of anything. The
- *  thread is untouched otherwise: still searchable, still in All Mail. */
 export async function archiveThread(api: GoogleApi, id: string): Promise<void> {
   await modifyThread(api, id, { remove: ['INBOX'] })
 }
 
-/**
- * Trash: **its own endpoint, not a label change.**
- *
- * `modify` with `addLabelIds: ['TRASH']` is the intuitive version and it does
- * not work: Gmail answers 200 and leaves the thread where it was. There is no
- * error to notice, only mail that reappears on the next refresh.
- *
- * Recoverable by design. Permanent deletion needs `https://mail.google.com/`,
- * which Holi does not request and will not.
- */
 export async function trashThread(api: GoogleApi, id: string): Promise<void> {
   await api.post(`${BASE}/threads/${encodeURIComponent(id)}/trash`, {})
 }
 
-/** Undo for archive: `INBOX` back on. The view's Undo, nothing else. */
 export async function unarchiveThread(api: GoogleApi, id: string): Promise<void> {
   await modifyThread(api, id, { add: ['INBOX'] })
 }
 
-/** Undo for trash, through `/untrash` for the same reason trash has its own
- *  endpoint: a label change on `TRASH` is answered 200 and ignored. */
 export async function untrashThread(api: GoogleApi, id: string): Promise<void> {
   await api.post(`${BASE}/threads/${encodeURIComponent(id)}/untrash`, {})
 }
 
-/** The one shape every label write shares, so the URL and the body exist once.
- *  Empty arrays are omitted rather than sent. */
 async function modifyThread(
   api: GoogleApi,
   id: string,
@@ -1232,14 +1029,6 @@ async function modifyThread(
   })
 }
 
-/**
- * Send a message.
- *
- * `id: null` is a **success**: `postJson` returns `null` when Google accepted
- * the request and the response body could not be read. The field is named `id`
- * rather than the result being `string | null` so that no caller can mistake
- * the absence of an id for the absence of a sent mail.
- */
 export async function sendMessage(
   api: GoogleApi,
   mail: OutgoingMail,
@@ -1250,27 +1039,65 @@ export async function sendMessage(
   return { id: sent?.id ?? null }
 }
 
-/**
- * Create a draft: the outbound operation that reaches nobody, and the one the
- * skill teaches as the default.
- *
- * `threadId` is what files it in the conversation. Without it Gmail creates a
- * loose draft that looks correct in the drafts list and is not attached to
- * anything.
- */
 export async function createDraft(
   api: GoogleApi,
-  mail: OutgoingMail,
+  mail: OutgoingMail | Partial<OutgoingMail>,
   threadId?: string,
   updateId?: string,
+  preserveExisting = false,
 ): Promise<{ id: string | null }> {
   if (updateId !== undefined && (!updateId.trim() || /[\r\n]/.test(updateId))) {
     throw new Error('invalid draft id')
   }
-  const threading = threadId === undefined ? {} : await replyHeaders(api, threadId)
+  let current: RawMessage | undefined
+  let existingAttachments: MailPart[] = []
+  if (
+    updateId !== undefined &&
+    (preserveExisting || mail.to === undefined || mail.subject === undefined)
+  ) {
+    current = (
+      await api.get<{ message?: RawMessage }>(`${BASE}/drafts/${encodeURIComponent(updateId)}`, {
+        format: 'full',
+      })
+    ).message
+    if (!current?.payload) throw new GoogleApiError('not-found', 404, 'Draft not found')
+    existingAttachments = await draftAttachments(api, updateId, current, true)
+  }
+  const payload = current?.payload
+  const unfold = (value: string | null) => {
+    if (value === null) return null
+    if (/(?<!\r)\n|\r(?!\n)|\r\n(?![\t ])/.test(value)) {
+      throw new Error('draft contains an invalid header newline')
+    }
+    return value.replace(/\r\n[\t ]+/g, ' ')
+  }
+  const unfoldedReferences = unfold(headerOf(payload, 'References'))
+  const normalizedReferences =
+    unfoldedReferences === null ? null : normalizeMessageIds(unfoldedReferences)
+  if (unfoldedReferences !== null && normalizedReferences === null) {
+    throw new Error('draft contains an invalid References header')
+  }
+  const existing: OutgoingMail = {
+    to: parseAddresses(unfold(headerOf(payload, 'To'))).map(({ email }) => email),
+    cc: parseAddresses(unfold(headerOf(payload, 'Cc'))).map(({ email }) => email),
+    bcc: parseAddresses(unfold(headerOf(payload, 'Bcc'))).map(({ email }) => email),
+    subject: unfold(headerOf(payload, 'Subject')) ?? '',
+    body: bodyTextOf(payload, { trim: false }),
+    ...(unfold(headerOf(payload, 'In-Reply-To')) === null
+      ? {}
+      : { inReplyTo: unfold(headerOf(payload, 'In-Reply-To'))! }),
+    ...(normalizedReferences === null ? {} : { references: normalizedReferences }),
+    attachments: existingAttachments,
+  }
+  const merged = { ...existing, ...mail }
+  const currentThread = threadIdOf(current)
+  const threading =
+    threadId === undefined || (updateId !== undefined && threadId === currentThread)
+      ? {}
+      : await replyHeaders(api, threadId)
   const message = {
-    raw: toBase64Url(buildRfc822({ ...mail, ...threading })),
-    ...(threadId === undefined ? {} : { threadId }),
+    raw: toBase64Url(buildRfc822({ ...merged, ...threading })),
+    ...(threadId === undefined ? (currentThread ? { threadId: currentThread } : {}) : { threadId }),
   }
   const draft =
     updateId === undefined
@@ -1306,18 +1133,6 @@ async function replyHeaders(
   }
 }
 
-/**
- * Reply to a thread, threaded correctly and addressed correctly.
- *
- * Both of those are derived here rather than asked of the caller, because both
- * are things an LLM would get plausibly wrong: replying to the thread's *first*
- * sender rather than its last, or to the user's own last message; and building
- * `References` from the message being answered instead of the whole chain.
- *
- * Reads the raw thread rather than going through `readThread`, which drops the
- * two things this needs: the RFC-822 `Message-ID` of each message, and the
- * `SENT` label that says which ones are the user's own.
- */
 export async function replyToThread(
   api: GoogleApi,
   threadId: string,
@@ -1333,22 +1148,12 @@ export async function replyToThread(
     throw new Error(`thread ${threadId} has no message to reply to`)
   }
 
-  // The last message the user did NOT send. `SENT` is Gmail's own label, so it
-  // needs no comparison against the connected address, which would be wrong
-  // for aliases and send-as addresses anyway (see `summarize`). Falling back to
-  // the last message covers a thread the user started and nobody answered.
   const inbound = [...messages].reverse().find((m) => m.labelIds?.includes('SENT') !== true)
   const target = inbound ?? messages[messages.length - 1]!
 
   const to = parseAddresses(headerOf(target.payload, 'From'))
     .map((address) => address.email)
     .filter((email) => email !== '')
-  /**
-   * **Reply, not reply-all, by default.** The user approving the confirmation
-   * cannot check the audience: a reply's recipients are *derived from the
-   * thread*, so they never appear in the command being approved. Reply-all
-   * stays available, but has to be asked for.
-   */
   const cc =
     options.all === true
       ? parseAddresses(headerOf(target.payload, 'Cc'))
@@ -1357,11 +1162,8 @@ export async function replyToThread(
       : []
 
   const subject = headerOf(target.payload, 'Subject')?.trim() ?? ''
-  // `Re: Re: Re:` is what a naive prefix produces on a long thread.
   const replySubject = /^re:/i.test(subject) ? subject : `Re: ${subject}`
 
-  // The WHOLE chain, in order, not just the message being answered. Gmail
-  // threads on References; In-Reply-To alone sends fine and starts a new thread.
   const references = messages
     .map((message) => headerOf(message.payload, 'Message-ID'))
     .filter((id): id is string => id !== null && id !== '')
@@ -1379,21 +1181,10 @@ export async function replyToThread(
         ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
       }),
     ),
-    // Belt and braces with the headers: the id files it in the thread even if a
-    // Message-ID was missing, which is rare but legal.
     threadId,
   })
   return { id: sent?.id ?? null }
 }
-
-/**
- * The composer's Gmail surface.
- *
- * Separate from the agent's functions above: `createDraft` and `replyToThread`
- * derive their own recipients, which is right for an LLM working from an
- * instruction and wrong for a UI where the user has already been shown chips
- * they may have edited.
- */
 
 export interface DraftSummary {
   draftId: string
@@ -1411,37 +1202,15 @@ export interface DraftBody {
   cc: MailAddress[]
   bcc: MailAddress[]
   subject: string
-  /**
-   * The markdown source, byte-exact, when `X-Holi-Source` says this draft came
-   * from Holi. `null` means the renderer must convert `html` itself: main
-   * cannot, because `turndown` needs a DOM and main has none.
-   */
   markdown: string | null
   html: string | null
-  /**
-   * The `text/plain` part, always. The fallback for a foreign draft with no
-   * `text/html` at all (e.g. from a plain-text client). Without it the
-   * composer opens blank over a real message.
-   */
   text: string
-  /** No `X-Holi-Source`. Not a gate: a foreign draft opens for editing after a
-   *  conversion, and there is no read-only state anywhere in this feature. */
   foreign: boolean
+  attachments: MailPart[]
 }
 
-/** The header `buildRfc822` writes on everything it builds. */
 const SOURCE_HEADER_NAME = 'X-Holi-Source'
 
-/**
- * The `In-Reply-To` and `References` for a reply into `threadId`.
- *
- * Resolved from a fresh `format=metadata` read every time, per send *and* per
- * save. Never held in the renderer and never baked at mount: `drafts.update`
- * replaces the whole draft, so a save that omits these strips them, and a draft
- * later sent from a phone starts a new conversation.
- *
- * The cost is one cheap metadata read per autosave.
- */
 async function threadingHeaders(
   api: GoogleApi,
   threadId: string,
@@ -1451,8 +1220,6 @@ async function threadingHeaders(
     metadataHeaders: ['Message-ID'],
   })
   const messages = thread.messages ?? []
-  // The WHOLE chain, oldest first. Gmail threads on References; In-Reply-To
-  // alone sends fine and lands as a brand new thread.
   const references = messages
     .map((message) => headerOf(message.payload, 'Message-ID'))
     .filter((id): id is string => id !== null && id !== '')
@@ -1460,14 +1227,6 @@ async function threadingHeaders(
   return { references, ...(last === undefined ? {} : { inReplyTo: last }) }
 }
 
-/**
- * Send into an existing thread, with the recipients the caller supplies.
- *
- * **Not `replyToThread`.** That one derives its own `to` and `cc` from the
- * thread, which is the right default for the agent and the wrong one here: the
- * composer has already shown the user chips they may have edited, and deriving
- * would silently discard the edit. This derives *only* the threading headers.
- */
 export async function sendInThread(
   api: GoogleApi,
   threadId: string,
@@ -1476,27 +1235,19 @@ export async function sendInThread(
   const threading = await threadingHeaders(api, threadId)
   const sent = await api.postJson<{ id?: string }>(`${BASE}/messages/send`, {
     raw: toBase64Url(buildRfc822({ ...mail, ...threading })),
-    // Belt and braces with the headers: the id files it in the thread even if a
-    // Message-ID was missing, which is rare but legal.
     threadId,
   })
   return { id: sent?.id ?? null }
 }
 
-/**
- * Create or replace the composer's draft: the one call the autosave loop wants.
- *
- * Separate from the agent's `createDraft` because an autosave has to be able to
- * *update*. A create on every save makes a second draft.
- */
 export async function saveDraft(
   api: GoogleApi,
   mail: OutgoingMail,
-  opts: { draftId?: string; threadId?: string } = {},
+  opts: { draftId?: string; threadId?: string; replaceAttachments?: boolean } = {},
 ): Promise<{ id: string | null }> {
   const threading = opts.threadId === undefined ? {} : await threadingHeaders(api, opts.threadId)
   const attachments =
-    opts.draftId === undefined
+    opts.draftId === undefined || opts.replaceAttachments
       ? (mail.attachments ?? [])
       : await draftAttachments(api, opts.draftId)
   const message = {
@@ -1509,8 +1260,6 @@ export async function saveDraft(
     return { id: draft?.id ?? null }
   }
 
-  // PUT, not PATCH: Gmail replaces the whole draft, which is why the threading
-  // headers above are rebuilt on every save rather than assumed to survive.
   const draft = await api.putJson<{ id?: string }>(
     `${BASE}/drafts/${encodeURIComponent(opts.draftId)}`,
     { id: opts.draftId, message },
@@ -1518,13 +1267,6 @@ export async function saveDraft(
   return { id: draft?.id ?? opts.draftId }
 }
 
-/**
- * Send a draft.
- *
- * `drafts.send`, **not** `messages.send` followed by `drafts.delete`. Gmail
- * removes the draft atomically; the two-call version leaves an orphan draft
- * whenever the second call fails.
- */
 export async function sendDraft(api: GoogleApi, draftId: string): Promise<{ id: string | null }> {
   const sent = await api.postJson<{ id?: string }>(`${BASE}/drafts/send`, { id: draftId })
   return { id: sent?.id ?? null }
@@ -1534,39 +1276,63 @@ export async function deleteDraft(api: GoogleApi, draftId: string): Promise<void
   await api.del(`${BASE}/drafts/${encodeURIComponent(draftId)}`)
 }
 
-/** `drafts.list` carries no headers at all, so each draft costs a metadata
- *  read. Capped: a Drafts view is a list a human reads. */
-const DRAFT_LIST_CAP = 50
+const DRAFT_LIST_PAGE_SIZE = 50
+const DRAFT_METADATA_CONCURRENCY = 50
 
 export async function listDrafts(api: GoogleApi): Promise<DraftSummary[]> {
-  const page = await api.get<{ drafts?: { id?: string }[] }>(`${BASE}/drafts`, {
-    maxResults: String(DRAFT_LIST_CAP),
-  })
-  const ids = (page.drafts ?? [])
-    .map((draft) => draft.id)
-    .filter((id): id is string => id !== undefined)
+  const ids: string[] = []
+  let pageToken: string | undefined
+  const seenPageTokens = new Set<string>()
 
-  const summaries = await Promise.all(
-    ids.map(async (id) => {
-      const draft = await api.get<{ id?: string; message?: RawMessage }>(
-        `${BASE}/drafts/${encodeURIComponent(id)}`,
-        { format: 'metadata', metadataHeaders: ['To', 'Subject'] },
-      )
-      const message = draft.message
-      return {
-        draftId: id,
-        threadId: threadIdOf(message),
-        to: parseAddresses(headerOf(message?.payload, 'To')),
-        subject: headerOf(message?.payload, 'Subject') ?? '',
-        snippet: message?.snippet ?? '',
-        date: message === undefined ? '' : isoDate(message),
-      }
-    }),
-  )
+  do {
+    const page = await api.get<{
+      drafts?: { id?: string }[]
+      nextPageToken?: string
+    }>(`${BASE}/drafts`, {
+      maxResults: String(DRAFT_LIST_PAGE_SIZE),
+      ...(pageToken === undefined ? {} : { pageToken }),
+    })
+    ids.push(
+      ...(page.drafts ?? [])
+        .map((draft) => draft.id)
+        .filter((id): id is string => id !== undefined),
+    )
+    pageToken = page.nextPageToken
+    if (pageToken !== undefined && seenPageTokens.has(pageToken))
+      throw new Error('Gmail returned a repeated draft page token.')
+    if (pageToken !== undefined) seenPageTokens.add(pageToken)
+  } while (pageToken !== undefined)
+
+  const summaries: DraftSummary[] = []
+  for (let offset = 0; offset < ids.length; offset += DRAFT_METADATA_CONCURRENCY) {
+    summaries.push(
+      ...(await Promise.all(
+        ids.slice(offset, offset + DRAFT_METADATA_CONCURRENCY).map(async (id) => {
+          const draft = await api.get<{ id?: string; message?: RawMessage }>(
+            `${BASE}/drafts/${encodeURIComponent(id)}`,
+            { format: 'metadata', metadataHeaders: ['To', 'Subject'] },
+          )
+          const message = draft.message
+          return {
+            draftId: id,
+            threadId: threadIdOf(message),
+            to: parseAddresses(headerOf(message?.payload, 'To')),
+            subject: headerOf(message?.payload, 'Subject') ?? '',
+            snippet: message?.snippet ?? '',
+            date: message === undefined ? '' : isoDate(message),
+          }
+        }),
+      )),
+    )
+  }
   return summaries
 }
 
-export async function readDraft(api: GoogleApi, draftId: string): Promise<DraftBody> {
+export async function readDraft(
+  api: GoogleApi,
+  draftId: string,
+  { includeAttachmentBytes = true }: { includeAttachmentBytes?: boolean } = {},
+): Promise<DraftBody> {
   const draft = await api.get<{ id?: string; message?: RawMessage }>(
     `${BASE}/drafts/${encodeURIComponent(draftId)}`,
     { format: 'full' },
@@ -1582,45 +1348,31 @@ export async function readDraft(api: GoogleApi, draftId: string): Promise<DraftB
     cc: parseAddresses(headerOf(payload, 'Cc')),
     bcc: parseAddresses(headerOf(payload, 'Bcc')),
     subject: headerOf(payload, 'Subject') ?? '',
-    // The marker means the text/plain part IS the markdown that produced this
-    // draft, so it round-trips byte-exact. Without it there is nothing here to
-    // trust, and the renderer converts the html instead.
-    // Untrimmed, unlike everywhere else this is read: `replyBody` starts a reply
-    // with two blank lines so the cursor sits above the quote, and trimming
-    // would delete exactly that on reopen.
     markdown: foreign ? null : bodyTextOf(payload, { trim: false }),
     html: bodyHtmlOf(payload),
     text: bodyTextOf(payload, { trim: false }),
     foreign,
+    attachments: includeAttachmentBytes
+      ? await draftAttachments(api, draftId, message, true)
+      : attachmentRefsOf(payload).map((part) => ({
+          filename: part.filename,
+          mimeType: part.mimeType,
+          data: '',
+          ...(part.disposition === undefined ? {} : { disposition: part.disposition }),
+          ...(part.contentId === undefined ? {} : { contentId: part.contentId }),
+        })),
   }
 }
 
-/**
- * Every address this account may send from: the connected one plus its aliases.
- *
- * Needed so reply-all can exclude *all* of them. `gmail.modify` already permits
- * `settings.sendAs.list`.
- */
 export async function listSendAs(api: GoogleApi): Promise<string[]> {
   const settings = await api.get<{ sendAs?: { sendAsEmail?: string }[] }>(`${BASE}/settings/sendAs`)
-  return (
-    (settings.sendAs ?? [])
-      .map((entry) => entry.sendAsEmail)
-      .filter((email): email is string => email !== undefined && email !== '')
-      // Lowercased because these are compared against header addresses.
-      .map((email) => email.toLowerCase())
-  )
+  return (settings.sendAs ?? [])
+    .map((entry) => entry.sendAsEmail)
+    .filter((email): email is string => email !== undefined && email !== '')
+    .map((email) => email.toLowerCase())
 }
 
-/**
- * Fetch one attachment's bytes, ready for `buildRfc822`.
- *
- * **The conversion is the point.** `attachments.get` answers base64**url**;
- * MIME needs standard base64. The mistake produces a file that opens as
- * garbage, visible only to the recipient. The filename and type come from the
- * caller because the wire answer carries neither.
- * @public exported for its test
- */
+/** @public */
 export async function fetchAttachment(
   api: GoogleApi,
   messageId: string,
@@ -1639,16 +1391,6 @@ export async function fetchAttachment(
   }
 }
 
-/**
- * One attachment's bytes, for saving into the vault: the `index`th of its
- * message's attachments, in the order `readThread` lists them.
- *
- * The renderer names an attachment by its place rather than Gmail's
- * `attachmentId`, which a small part does not have (its bytes come inline)
- * and which the reader's shapes and cache do not carry. `filename` must
- * still match, so a message whose parts read differently now is refused
- * rather than another file saved under its name.
- */
 export async function readAttachment(
   api: GoogleApi,
   messageId: string,
@@ -1677,20 +1419,14 @@ export async function readAttachment(
             `${BASE}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
           )
         ).data ?? '')
-  // `attachments.get` and an inline body both answer base64url.
   return { filename, mimeType, bytes: Buffer.from(data, 'base64url') }
 }
 
-/** Gmail omits `threadId` on a loose draft; `null` is "belongs to no thread". */
 function threadIdOf(message: RawMessage | undefined): string | null {
   const threadId = message?.threadId
   return threadId === undefined || threadId === '' ? null : threadId
 }
 
-/**
- * An attachment as it appears in a message payload, with the id needed to
- * fetch it. The reader shows only names and sizes and never downloads anything.
- */
 interface AttachmentRef {
   filename: string
   mimeType: string
@@ -1704,34 +1440,46 @@ function attachmentRefsOf(part: RawPart | undefined): AttachmentRef[] {
   const refs: AttachmentRef[] = []
   createMimeWalk()(part, (part) => {
     const body = part.body
+    const disposition = headerOf(part, 'Content-Disposition')
+    const contentId = headerOf(part, 'Content-ID')
+    const retainedPart =
+      (part.filename !== undefined && part.filename !== '') ||
+      body?.attachmentId !== undefined ||
+      disposition?.toLowerCase().startsWith('attachment') === true ||
+      disposition?.toLowerCase().startsWith('inline') === true ||
+      contentId !== null
     if (
-      part.filename !== undefined &&
-      part.filename !== '' &&
+      retainedPart &&
       body !== undefined &&
       (body.attachmentId !== undefined || body.data !== undefined || body.size === 0)
     )
       refs.push({
-        filename: part.filename,
+        filename: part.filename ?? '',
         mimeType: part.mimeType ?? 'application/octet-stream',
         ...(body.attachmentId === undefined ? {} : { attachmentId: body.attachmentId }),
         ...(body.data === undefined ? (body.size === 0 ? { data: '' } : {}) : { data: body.data }),
-        ...(headerOf(part, 'Content-Disposition')?.toLowerCase().startsWith('inline')
+        ...(disposition?.toLowerCase().startsWith('inline')
           ? { disposition: 'inline' as const }
           : {}),
-        ...(headerOf(part, 'Content-ID') === null
-          ? {}
-          : { contentId: headerOf(part, 'Content-ID')! }),
+        ...(contentId === null ? {} : { contentId }),
       })
   })
   return refs
 }
 
-async function draftAttachments(api: GoogleApi, draftId: string): Promise<MailPart[]> {
-  const draft = await api.get<{ message?: RawMessage }>(
-    `${BASE}/drafts/${encodeURIComponent(draftId)}`,
-    { format: 'full' },
-  )
-  const message = draft.message
+async function draftAttachments(
+  api: GoogleApi,
+  draftId: string,
+  existingMessage?: RawMessage,
+  alreadyRead = false,
+): Promise<MailPart[]> {
+  const message = alreadyRead
+    ? existingMessage
+    : (
+        await api.get<{ message?: RawMessage }>(`${BASE}/drafts/${encodeURIComponent(draftId)}`, {
+          format: 'full',
+        })
+      ).message
   const refs = attachmentRefsOf(message?.payload)
   return await Promise.all(
     refs.map(async (ref) => {
@@ -1759,12 +1507,6 @@ async function draftAttachments(api: GoogleApi, draftId: string): Promise<MailPa
   )
 }
 
-/**
- * Every attachment on a message, as MIME parts ready for `buildRfc822`.
- *
- * The renderer names a message; main fetches the bytes and hands them straight
- * to the assembler. Nothing base64 ever crosses the IPC seam.
- */
 export async function fetchMessageAttachments(
   api: GoogleApi,
   messageId: string,

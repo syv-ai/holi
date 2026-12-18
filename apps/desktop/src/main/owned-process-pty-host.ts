@@ -1,6 +1,5 @@
 export type PtyHostLaunch = { file: string; args: string[]; cwd: string }
 
-/** Runs inside the native Job before node-pty creates any ConPTY process. */
 const bootstrap = String.raw`
 const pty = require(process.argv[1]);
 const MAX = 1024 * 1024;

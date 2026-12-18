@@ -1,18 +1,8 @@
-/**
- * Tasks as a trigger source for scheduled agents
- * (docs/features/scheduled-agents.md, Triggers): the open tasks' due moments,
- * told to the vault's plugins while an approved schedule listens for tasks.
- *
- * Read off each scan of the vault rather than on a timer: a moment is a time,
- * and the agent's check is what notices it has come; the list only has to be
- * told again when the tasks change.
- */
 import { ANCHOR_HOUR, DAY_MS, parseStamp, type Moment, type VaultSnapshot } from '@holi/shared'
 import type { Disposer, PluginCtx } from '../../../main/plugin-api'
 import { snapshotTasks } from '@holi/shared'
 import type { Task } from '@holi/shared'
 
-/** A naive wall-clock epoch (`parseStamp`'s) as this machine's local instant. */
 function local(naive: number): Date {
   const d = new Date(naive)
   return new Date(
@@ -24,12 +14,6 @@ function local(naive: number): Date {
   )
 }
 
-/**
- * Each open task's two moments. Due at a time, it is due and overdue then.
- * Due on a day, it is due that morning, at the hour a timeless reminder
- * fires, and overdue the next morning at the same hour: a day-only task is
- * not late until its day is over, and a run at midnight helps nobody.
- */
 function taskMoments(tasks: readonly Task[]): Moment[] {
   const out: Moment[] = []
   for (const t of tasks) {
@@ -60,8 +44,6 @@ export function startTaskTriggers(ctx: PluginCtx): Disposer {
   const unhear = ctx.events.on((event) => {
     if (event.type !== 'interest') return
     wanted = event.interest.task
-    // Told again at every check: a list the agent missed is repaired, and a
-    // list not told again is one the router stops trusting.
     tell()
   })
   const unscan = ctx.onSnapshot((snapshot) => {
@@ -69,7 +51,6 @@ export function startTaskTriggers(ctx: PluginCtx): Disposer {
     tell()
   })
   return () => {
-    // What it told goes with it.
     if (wanted) ctx.events.emit({ type: 'upcoming', source: 'task', moments: [] })
     unhear()
     unscan()

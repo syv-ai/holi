@@ -1,15 +1,3 @@
-/**
- * Syntax highlighting for the plain-text editor, chosen by file name. Not a
- * general code editor, two narrow sets:
- *
- * - config: `.holi/settings/app.yaml`, a `.yaml`, a `.env`, the odd `.toml`.
- * - the web three: a vault app (a `<name>.app` folder) is unbuilt HTML, CSS and JS.
- *   TypeScript is left out on purpose: nothing compiles it.
- *
- * JSON and YAML also get a validity linter, since agent-written config fails
- * silently otherwise. The web three get none: no cheap, correct parse exists
- * for a half-typed document.
- */
 import { css } from '@codemirror/lang-css'
 import { colorPicker, wrapperClassName } from '@replit/codemirror-css-color-picker'
 import { html } from '@codemirror/lang-html'
@@ -25,15 +13,8 @@ import { shell } from '@codemirror/legacy-modes/mode/shell'
 import { toml } from '@codemirror/legacy-modes/mode/toml'
 import { parse as parseYaml, YAMLParseError } from 'yaml'
 
-/** `ini` covers the whole properties/env family (`.env`, `.ini`, `.conf`). */
 type LangId = 'json' | 'yaml' | 'toml' | 'ini' | 'shell' | 'javascript' | 'html' | 'css'
 
-/**
- * What each extension is, once, for both questions asked of a path: `cm`, the
- * CodeMirror grammar the plain-text editor loads (a narrow set, on purpose),
- * and `shiki`, the grammar name the read-only code view highlights with (a
- * wide one). An entry with only one of them is a format only that side knows.
- */
 interface Lang {
   cm?: LangId
   shiki?: string
@@ -71,8 +52,6 @@ const BY_EXT: Record<string, Lang> = {
   kt: lang('kotlin'),
   kts: lang('kotlin'),
   less: lang('less'),
-  // Coloured by Shiki, as the file editor colours everything (`code-look.ts`):
-  // its grammar reads MDX's components and imports, CodeMirror's markdown does not.
   mdx: lang('mdx'),
   mjs: lang('javascript', 'javascript'),
   mts: lang('typescript'),
@@ -98,7 +77,6 @@ const BY_EXT: Record<string, Lang> = {
   zsh: lang('shell', 'shell'),
 }
 
-/** Files known by their whole name, which have no extension worth reading. */
 const BY_NAME: Record<string, Lang> = {
   dockerfile: lang('docker'),
   makefile: lang('makefile'),
@@ -111,14 +89,8 @@ const BY_NAME: Record<string, Lang> = {
   '.profile': lang('shell'),
 }
 
-/** A path's last segment, lower-cased. */
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1).toLowerCase()
 
-/**
- * Which grammars a path has. Dotfiles (`.env`, `.bashrc`) have no extension in
- * the `name.ext` sense and are matched by name; `.env.local` is caught by the
- * `.env` prefix.
- */
 function langOf(path: string): Lang {
   const base = baseName(path)
   const named = BY_NAME[base]
@@ -126,7 +98,6 @@ function langOf(path: string): Lang {
   if (base === '.env' || base.startsWith('.env.')) return lang('dotenv', 'ini')
   if (base.endsWith('.dockerfile')) return lang('docker')
   if (base.startsWith('.')) {
-    // A dotfile's only dot is its name, not an extension (`.gitignore`).
     return base.endsWith('rc') &&
       (base.includes('bash') || base.includes('zsh') || base.includes('sh'))
       ? lang(undefined, 'shell')
@@ -136,15 +107,11 @@ function langOf(path: string): Lang {
   return dot > 0 ? (BY_EXT[base.slice(dot + 1)] ?? {}) : {}
 }
 
-/**
- * Which CodeMirror language a vault path is, or `null` for plain text.
- * @public exported for its test
- */
+/** @public */
 export function languageIdForPath(path: string): LangId | null {
   return langOf(path).cm ?? null
 }
 
-/** Which grammar the code view highlights a vault file with; undefined is plain text. */
 export function codeLanguage(path: string): string | undefined {
   return langOf(path).shiki
 }
@@ -155,8 +122,6 @@ const LEGACY: Record<'toml' | 'ini' | 'shell', StreamLanguage<unknown>> = {
   shell: StreamLanguage.define(shell),
 }
 
-/** A YAML linter: `@codemirror/lang-yaml` ships none. `YAMLParseError`
- *  carries a precise `[from, to]` for the underline. */
 function yamlLinter(): Extension {
   return linter((view): Diagnostic[] => {
     const text = view.state.doc.toString()
@@ -189,42 +154,21 @@ function yamlLinter(): Extension {
   })
 }
 
-/**
- * The swatch without the extension's `outline: 1px solid #eee`, a bright ring
- * on a dark editor. `EditorView.theme` beats its `baseTheme`, the documented
- * way to restyle it.
- */
 const colorSwatchLook = EditorView.theme({
   [`.${wrapperClassName}`]: { outline: 'none', borderRadius: '2px' },
 })
 
-/**
- * The extensions that highlight (and, for JSON/YAML, lint) a path. Empty when
- * the path has no known language.
- */
 export function languageForPath(path: string): Extension[] {
   const id = languageIdForPath(path)
   if (id === null) return []
   if (id === 'json') return [json(), linter(jsonParseLinter())]
   if (id === 'yaml') return [yaml(), yamlLinter()]
   if (id === 'javascript') return [javascript()]
-  // `colorPicker` finds colours through the CSS grammar, so it belongs only with
-  // the two languages that have it; `html()` nests CSS in `<style>` and
-  // `style=`, so inline colours get a swatch too.
-  //
-  // The swatch sits LEFT of the value, deliberately: the extension places it at
-  // the `from` a pick replaces, moving it means owning the tree walk, and a
-  // column of declarations gets an aligned column of swatches.
   if (id === 'html') return [html(), colorPicker, colorSwatchLook]
   if (id === 'css') return [css(), colorPicker, colorSwatchLook]
   return [LEGACY[id]]
 }
 
-/**
- * Does the content parse as its language? EditorPane's save gate, the plain
- * analogue of `frontmatterValid`. Only JSON and YAML are gated; everything else,
- * and an empty buffer, is valid.
- */
 export function syntaxValid(path: string, text: string): boolean {
   if (text.trim() === '') return true
   const id = languageIdForPath(path)
@@ -238,11 +182,6 @@ export function syntaxValid(path: string, text: string): boolean {
   }
 }
 
-/**
- * A validity strip for the formats `syntaxValid` gates: neutral while it
- * parses, red while the autosave is held. A CodeMirror panel, so it stays
- * pinned while the doc scrolls.
- */
 export function validityStatus(path: string): Extension {
   const id = languageIdForPath(path)
   if (id !== 'json' && id !== 'yaml') return []

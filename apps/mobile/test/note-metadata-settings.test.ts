@@ -1,37 +1,69 @@
-import { beforeEach, expect, it, vi } from 'vitest'
-import { createNoteMetadata } from '../app/note-metadata'
-import { noteMetadataSettings } from '../app/note-metadata-settings.ios'
+import { describe, expect, it } from 'vitest'
+import { createConfirmedSettings } from '../app/confirmed-settings'
 
-const settings = vi.hoisted(() => ({ cache: new Map<string, string>(), fail: false }))
-vi.mock('@nativescript/core/application-settings', () => ({
-  getString: (key: string) => settings.cache.get(key),
-  setString: (key: string, value: string) => settings.cache.set(key, value),
-  remove: (key: string) => settings.cache.delete(key),
-  flush: () => !settings.fail,
-}))
+function settingsStore(initial: Record<string, string> = {}) {
+  const cache = new Map(Object.entries(initial))
+  const persisted = new Map(cache)
+  const flushResults: boolean[] = []
+  return {
+    values: { cache, persisted, flushResults },
+    get(key: string) {
+      return cache.get(key)
+    },
+    set(key: string, value: string) {
+      cache.set(key, value)
+    },
+    remove(key: string) {
+      cache.delete(key)
+    },
+    flush() {
+      const result = flushResults.shift() ?? true
+      if (result) {
+        persisted.clear()
+        for (const [key, value] of cache) persisted.set(key, value)
+      }
+      return result
+    },
+  }
+}
 
-beforeEach(() => {
-  settings.cache.clear()
-  settings.fail = false
-})
+describe('confirmed note settings', () => {
+  it('confirms set and remove before exposing the new persisted value', () => {
+    const backing = settingsStore({ key: 'old' })
+    const settings = createConfirmedSettings(backing)
+    settings.set('key', 'new')
+    expect(settings.get('key')).toBe('new')
+    expect(backing.values.persisted.get('key')).toBe('new')
+    settings.remove('key')
+    expect(settings.get('key')).toBeUndefined()
+    expect(backing.values.persisted.has('key')).toBe(false)
+  })
 
-it('reconstructs metadata after successful native settings writes', () => {
-  createNoteMetadata(noteMetadataSettings, 'owner/vault').recent('a.md')
-  expect(createNoteMetadata(noteMetadataSettings, 'owner/vault').visible(['a.md']).recents).toEqual(
-    ['a.md'],
-  )
-})
+  it('restores the prior acknowledged value after a failed write', () => {
+    const backing = settingsStore({ key: 'old' })
+    const settings = createConfirmedSettings(backing)
+    backing.values.flushResults.push(false, true)
+    expect(() => settings.set('key', 'uncertain')).toThrow('Could not persist settings')
+    expect(settings.get('key')).toBe('old')
+    expect(backing.values.persisted.get('key')).toBe('old')
+  })
 
-it.each([false, true])('preserves state and cache on failed flush, existing key: %s', (exists) => {
-  const metadata = createNoteMetadata(noteMetadataSettings, 'owner/vault')
-  if (exists) metadata.recent('a.md')
-  const stored = new Map(settings.cache)
-  settings.fail = true
-  expect(() => metadata.recent('b.md')).toThrow()
-  expect(settings.cache).toEqual(stored)
-  const expected = exists ? ['a.md'] : []
-  expect(metadata.visible(['a.md', 'b.md']).recents).toEqual(expected)
-  expect(
-    createNoteMetadata(noteMetadataSettings, 'owner/vault').visible(['a.md', 'b.md']).recents,
-  ).toEqual(expected)
+  it('restores a removed value when removal cannot be flushed', () => {
+    const backing = settingsStore({ key: 'old' })
+    const settings = createConfirmedSettings(backing)
+    backing.values.flushResults.push(false, true)
+    expect(() => settings.remove('key')).toThrow('Could not persist settings')
+    expect(settings.get('key')).toBe('old')
+    expect(backing.values.persisted.get('key')).toBe('old')
+  })
+
+  it('refuses the key when rollback cannot be confirmed', () => {
+    const backing = settingsStore({ key: 'old' })
+    const settings = createConfirmedSettings(backing)
+    backing.values.flushResults.push(false, false)
+    expect(() => settings.set('key', 'uncertain')).toThrow('Could not persist settings')
+    expect(() => settings.get('key')).toThrow('uncertain')
+    expect(() => settings.remove('key')).toThrow('uncertain')
+    expect(() => settings.set('key', 'later')).toThrow('uncertain')
+  })
 })

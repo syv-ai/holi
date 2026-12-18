@@ -5,8 +5,6 @@ import { resolveVaultSettings } from '@holi/shared'
 import { hostPluginVaults, installedPluginsAtom, enabledPluginsAtom } from '@/state/plugins'
 import { activeVaultSettingsAtom, loadVaultSettingsAtom } from '../settings'
 import { activeRemoteAtom, openedRemoteAtom } from '../vaults'
-// This integration test installs real plugins to exercise consent and recording
-// through the app's lifecycle host; production core remains plugin-free.
 /* eslint-disable no-restricted-imports */
 import { AGENT_INFO } from '../../../../plugins/agent/info'
 import { TASKS_INFO } from '../../../../plugins/tasks/info'
@@ -120,7 +118,6 @@ test.each(['success', 'failure'] as const)(
       )
       let saving!: Promise<void>
       await act(async () => {
-        // Observe rejection immediately, including in the failure case.
         saving = view.result.current.setAll(false)
         void saving.catch(() => {})
       })

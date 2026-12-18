@@ -1,9 +1,3 @@
-/**
- * The Board's drag: the arrangement shown while a card is held, and the
- * writes a drop makes (its status, and its rank among the cards it landed
- * between). The view keeps nothing of a task; the preview lasts only until
- * the writes land.
- */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { columnFor, type StatusDef, type Task } from '@holi/shared'
 import { useSetAtom } from 'jotai'
@@ -26,12 +20,9 @@ export function usePlanningBoardDrag({
   taskMap: ReadonlyMap<string, Task>
   statuses: readonly StatusDef[]
   sort: string
-  /** The columns as the vault arranges them. */
   resting: Columns
 }) {
   const visible = usePlanningVisible()
-  // Sensors can outlive the board that created their callbacks. Visibility
-  // alone is insufficient: the owner can be shown again before release.
   const visibleRef = useRef(visible)
   visibleRef.current = visible
   const generation = useRef(0)
@@ -48,17 +39,12 @@ export function usePlanningBoardDrag({
   const canUseCallback = () => visibleRef.current && generation.current === callbackGeneration
   const patch = useSetAtom(patchTaskAtom)
   const rankAll = useSetAtom(rankTasksAtom)
-  /** The board's arrangement while a drag is on, and after a drop until its
-   *  writes land; null at rest, when the board is the vault's. */
   const [preview, setPreview] = useState<Columns | null>(null)
   const committing = useRef(false)
   useEffect(() => {
     if (!visible) setPreview(null)
   }, [visible])
 
-  /** A drop's writes: the status when the column changed, and the card's
-   *  rank among the cards it was dropped between. A sort other than Manual
-   *  orders the column itself, so a drop there changes only the status. */
   const commit = async (path: string, column: string, index: number, isCurrent: () => boolean) => {
     if (!isCurrent()) return
     const task = taskMap.get(path)
@@ -104,8 +90,6 @@ export function usePlanningBoardDrag({
     cancelDrop: () => !canUseCallback(),
     onDragEnd: () => {
       if (!canUseCallback()) return
-      // A drop that moved nothing commits nothing: back to the vault's
-      // arrangement. One that did waits for its writes.
       setTimeout(() => {
         if (canUseCallback() && !committing.current) setPreview(null)
       })

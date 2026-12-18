@@ -49,6 +49,19 @@ const report = {
   runId,
   platform: 'ios',
   foundationModels: 'available',
+  foundationModelsDiagnostic: {
+    runId,
+    blank: {
+      requestId: 'native-blank',
+      event: { requestId: 'native-blank', kind: 'error', code: 'blank-prompt' },
+      mainThread: true,
+    },
+    cancelled: {
+      requestId: 'native-cancel',
+      event: { requestId: 'native-cancel', kind: 'cancelled' },
+      mainThread: true,
+    },
+  },
   osVersion: '26.2',
   startedAt: 110,
   finishedAt: 120,
@@ -104,6 +117,8 @@ const report = {
     listingFiltered: true,
     caseAliasRejected: true,
     symlinkRejected: true,
+    removedParentRejected: true,
+    collisionRejected: true,
     finalBytes: 'winner A',
   },
   storageRoot: `${context.storageRoot}/holi-storage-check-${runId}`,
@@ -190,6 +205,17 @@ test('host accepts only fresh complete native evidence for every bundled case', 
   assert.ok(corpus.total > 0)
   assert.equal(corpus.failed, 0)
   validateReport(report, context)
+})
+
+test('host rejects missing or failed existing-parent creation evidence', () => {
+  for (const field of ['removedParentRejected', 'collisionRejected']) {
+    for (const value of [undefined, false]) {
+      const candidate = structuredClone(report)
+      if (value === undefined) delete candidate.storage[field]
+      else candidate.storage[field] = value
+      assert.throws(() => validateReport(candidate, context))
+    }
+  }
 })
 
 test('host requires valid foundation model evidence but accepts SDK unavailability reasons', () => {
@@ -438,6 +464,8 @@ test('host rejects absent, incomplete or nonportable shared graph evidence', () 
       'entities/decode-codepoint',
       'entities/decode-data-html',
       'entities/decode-data-xml',
+      'fast-diff',
+      'markdown-body.ts',
       'markdown-move-links.ts',
       'mobile-git-path-policy.ts',
       'mobile-path-safety.ts',
@@ -448,7 +476,9 @@ test('host rejects absent, incomplete or nonportable shared graph evidence', () 
       'wiki-links.ts',
     ],
     edges: [
+      { from: 'markdown-body.ts', request: 'fast-diff', to: 'fast-diff' },
       { from: 'markdown-move-links.ts', request: 'entities/decode', to: 'entities/decode' },
+      { from: 'markdown-move-links.ts', request: './wiki-links', to: 'wiki-links.ts' },
       {
         from: 'entities/decode',
         request: './decode-codepoint.js',
@@ -770,7 +800,7 @@ test('native move checkpoint states reject interchangeable pre/post evidence', (
       ]),
     )
   const journal = {
-    schema: 3,
+    schema: 4,
     root,
     operationId,
     from: 'from.md',
@@ -836,4 +866,46 @@ test('native move checkpoint states reject interchangeable pre/post evidence', (
     'back-a.md': images.backA,
     'back-b.md': images.backB,
   })
+})
+
+test('host rejects absent, mismatched, malformed or off-main native prompt diagnostic evidence', () => {
+  for (const mutate of [
+    (value) => {
+      delete value.foundationModelsDiagnostic
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.runId = 'other-run'
+    },
+    (value) => {
+      delete value.foundationModelsDiagnostic.blank
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.blank.mainThread = false
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.cancelled.mainThread = 'true'
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.blank.requestId = ''
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.blank.event.requestId = 'unrelated'
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.blank.event.code = 'unavailable'
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.cancelled.event.kind = 'complete'
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.cancelled.requestId =
+        value.foundationModelsDiagnostic.blank.requestId
+      value.foundationModelsDiagnostic.cancelled.event.requestId =
+        value.foundationModelsDiagnostic.blank.requestId
+    },
+  ]) {
+    const candidate = structuredClone(report)
+    mutate(candidate)
+    assert.throws(() => validateReport(candidate, context))
+  }
 })

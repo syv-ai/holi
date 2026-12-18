@@ -1,20 +1,5 @@
-/**
- * The AudioWorklet that hands the merged stereo signal to the page as raw
- * samples. It is source text, loaded through a `blob:` URL: a worklet module
- * must be its own script, and a string needs nothing from the bundler (the
- * renderer's CSP sets no `script-src`, so `blob:` is allowed in dev and in a
- * packaged build alike). It stays tiny on purpose; everything that can be a
- * plain function lives in the modules beside it.
- *
- * It batches render quanta into blocks of `BLOCK` frames and posts each as
- * `{ left, right }` (transferred, not copied). A missing input (nothing playing
- * yet) is posted as silence, so the stream's clock never skips. Sent `'flush'`,
- * it posts what it holds and then `'flushed'`.
- */
-
 export const PCM_TAP = 'holi-pcm-tap'
 
-/** What the tap posts to the page. */
 export type TapMessage = { left: Float32Array; right: Float32Array } | 'flushed'
 
 export const PCM_TAP_SOURCE = `

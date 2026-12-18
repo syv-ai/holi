@@ -25,7 +25,6 @@ function assertDirectory(path) {
 }
 
 function absent(path) {
-  // Unlike existsSync, permission errors and dangling links do not look absent.
   return lstatSync(path, { throwIfNoEntry: false }) === undefined
 }
 
@@ -60,8 +59,6 @@ function runPaths(runDirectory, env) {
   }
 }
 
-// Evidence errors may name a manifest case or field, never values from a log,
-// reporter, or sidecar. In particular, do not print assertion diffs or JSON parse errors.
 class EvidenceError extends Error {}
 
 function check(condition, label) {
@@ -227,8 +224,6 @@ function finalize(runDirectory, preparedHash, env = process.env) {
     isDeepStrictEqual(candidate.binding, binding),
     'Candidate belongs to another run or platform',
   )
-  // The hash binds the payload to the checker invocation before teardown. Stage the
-  // final bytes beside their destination so the only publication is a same-volume rename.
   const pending = `${finalPath}.tmp`
   writeFileSync(
     pending,
@@ -277,5 +272,4 @@ if (require.main === module) {
   }
 }
 
-// The portable checker tests supply synthetic records to the same transaction, not to the Windows CLI.
 module.exports = { prepare, finalize, required, smokeSuites, lifecycle }

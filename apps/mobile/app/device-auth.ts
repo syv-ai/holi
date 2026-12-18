@@ -31,7 +31,6 @@ type CancellationSignal = {
   removeEventListener(type: 'abort', listener: () => void): void
 }
 export type DeviceAuthorizationSession = DeviceAuthorization & {
-  /** Polls once per session; subsequent calls reject, including after failure. */
   wait(): Promise<string>
 }
 export function createCancellation() {
@@ -56,7 +55,7 @@ export function createCancellation() {
         try {
           listener()
         } catch {
-          // Adapter listeners must not prevent other observers or credential revocation.
+          void 0
         }
       }
       listeners.clear()
@@ -93,11 +92,13 @@ const defaultWait = (milliseconds: number, signal: CancellationSignal) =>
     signal.addEventListener('abort', abort, { once: true })
   })
 
-/** Starts GitHub's public OAuth device flow and returns the user-facing code before polling. */
 export async function authorizeWithGitHub(
   options: DeviceAuthOptions,
 ): Promise<DeviceAuthorizationSession> {
-  if (!options.clientId) throw new Error('GitHub OAuth client ID is required')
+  if (!options.clientId)
+    throw new Error(
+      'GitHub sign-in is not configured. Set HoliGitHubOAuthClientID in the iOS app configuration.',
+    )
   const controller = createCancellation()
   const abort = () => controller.abort()
   options.signal?.addEventListener('abort', abort, { once: true })

@@ -1,28 +1,3 @@
-/**
- * Voice activity detection in front of the speech model (docs/features/meetings.md).
- *
- * Speech models invent words in silence and noise, and the backend runs its
- * own Silero VAD only on clips over 32 s, so a 6–12 s chunk would reach the
- * model whole. Main runs Silero VAD (`silero.ts`) on each channel of a chunk
- * first, with the backend's tuned settings, and uploads only the speech:
- *
- * - **Regions.** Silero's speech timestamps, as the backend computes them:
- *   threshold 0.5, speech of at least 250 ms, a pause splits only at 300 ms,
- *   and 250 ms of padding on each side.
- * - **Splice.** The upload holds each region's audio, with 0.3 s of silence
- *   between regions further apart than that, and a time map back to the
- *   chunk, so a line's times are the chunk's own and Me/Them is judged on the
- *   original audio.
- * - **Who.** Both sides speak when each channel's VAD speech (the microphone's
- *   without the computer's echo) is a quarter of the chunk's; then each
- *   channel goes up on its own, as before. Otherwise one mono mix of the
- *   regions of either channel goes up.
- * - **Nothing.** A chunk, or a channel, with no speech region is not uploaded.
- * - **Fallback.** Without a VAD, or when it fails, the chunk goes up whole,
- *   as it did before the VAD.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import {
   bothTalk,
   chunkSegments,
@@ -36,41 +11,26 @@ import {
 import { ECHO_RATIO, FRAME_SECONDS } from '../shared/speech'
 import { channelWav, monoWav, rms, type Pcm } from './wav'
 
-/** The detector: Silero's speech probability for each 512-sample window
- *  of 16 kHz audio, or null when it cannot run. */
 export interface ChunkVad {
   speech(samples: Float32Array): Promise<Float32Array | null>
 }
 
 const RATE = 16_000
-/** Silero v5 judges 512 new samples (32 ms) a step at 16 kHz. */
 export const VAD_WINDOW = 512
-/** The backend's settings (`vad_*` in its config), for the reasons given there. */
 const THRESHOLD = 0.5
-/** Speech ends below this; between it and the threshold, speech goes on. */
 const NEG_THRESHOLD = THRESHOLD - 0.15
 const MIN_SPEECH_SECONDS = 0.25
 const MIN_SILENCE_SECONDS = 0.3
 const PAD_SECONDS = 0.25
-/** The silence an upload holds between two regions. */
 const GAP_SECONDS = 0.3
-/** A channel with no 20 ms frame this loud (-60 dBFS) is not run through the
- *  model: the recorder counts nothing under -55 dBFS as speech either. */
 const QUIET = 32768 * 10 ** (-60 / 20)
 
-/** A stretch of a chunk, in samples. */
 interface Region {
   start: number
   end: number
 }
 
-/**
- * Speech regions, unpadded, from one channel's probabilities: a port of
- * Silero's `get_speech_timestamps`, as the backend runs it. `length` is the
- * channel's sample count.
- *
- * @public exported for its test
- */
+/** @public */
 export function speechRuns(probs: ArrayLike<number>, length: number): Region[] {
   const minSpeech = RATE * MIN_SPEECH_SECONDS
   const minSilence = RATE * MIN_SILENCE_SECONDS
@@ -97,12 +57,7 @@ export function speechRuns(probs: ArrayLike<number>, length: number): Region[] {
   return runs
 }
 
-/**
- * Each run padded on both sides; neighbours closer than two pads share the
- * gap between them, so regions never overlap.
- *
- * @public exported for its test
- */
+/** @public */
 export function padRuns(runs: readonly Region[], length: number): Region[] {
   const pad = Math.round(RATE * PAD_SECONDS)
   const out = runs.map((r) => ({ ...r }))
@@ -126,12 +81,7 @@ export function padRuns(runs: readonly Region[], length: number): Region[] {
   return out
 }
 
-/**
- * Regions as one list: sorted, and joined where they overlap or the pause
- * between them is shorter than the silence an upload would put there.
- *
- * @public exported for its test
- */
+/** @public */
 export function joinRegions(...lists: ReadonlyArray<readonly Region[]>): Region[] {
   const all = lists.flat().sort((a, b) => a.start - b.start)
   const out: Region[] = []
@@ -146,20 +96,13 @@ export function joinRegions(...lists: ReadonlyArray<readonly Region[]>): Region[
   return out
 }
 
-/** Where a stretch of the upload came from: `at` seconds into the upload is
- *  `from` seconds into the chunk, for `length` seconds. */
 interface Piece {
   at: number
   from: number
   length: number
 }
 
-/**
- * The chunk's regions, back to back with `GAP_SECONDS` of silence between
- * them, both channels alike, and the map back.
- *
- * @public exported for its test
- */
+/** @public */
 export function splice(pcm: Pcm, regions: readonly Region[]): { pcm: Pcm; pieces: Piece[] } {
   const gap = Math.round(pcm.rate * GAP_SECONDS)
   const joined = joinRegions(regions).map((r) => ({
@@ -186,13 +129,7 @@ export function splice(pcm: Pcm, regions: readonly Region[]): { pcm: Pcm; pieces
   return { pcm: { rate: pcm.rate, left, right, channels: pcm.channels }, pieces }
 }
 
-/**
- * A time in the upload as a time in the chunk. A time in the silence between
- * two pieces is the next piece's start for a line's start, and the last
- * piece's end for its end.
- *
- * @public exported for its test
- */
+/** @public */
 export function chunkTime(pieces: readonly Piece[], t: number, edge: 'start' | 'end'): number {
   let before: Piece | undefined
   for (const p of pieces) {
@@ -204,7 +141,6 @@ export function chunkTime(pieces: readonly Piece[], t: number, edge: 'start' | '
   return before === undefined ? t : before.from + before.length
 }
 
-/** The service's lines for a spliced upload, timed in the chunk. */
 function remap(segments: readonly AsrSegment[], pieces: readonly Piece[]): AsrSegment[] {
   return segments.map((s) => {
     const start = chunkTime(pieces, Number(s.start) || 0, 'start')
@@ -213,8 +149,6 @@ function remap(segments: readonly AsrSegment[], pieces: readonly Piece[]): AsrSe
   })
 }
 
-/** One channel's speech: unpadded runs (what is said) and padded regions
- *  (what goes up). */
 interface ChannelSpeech {
   runs: Region[]
   regions: Region[]
@@ -235,7 +169,6 @@ async function channelSpeech(vad: ChunkVad, samples: Int16Array): Promise<Channe
   return { runs, regions: padRuns(runs, samples.length) }
 }
 
-/** Each channel's speech, or null when the VAD cannot judge this chunk. */
 async function speechOf(
   pcm: Pcm,
   vad: ChunkVad,
@@ -252,13 +185,7 @@ async function speechOf(
   }
 }
 
-/**
- * Which 20 ms frames carry speech on each side, as `stitcher.ts` reads them,
- * from the VAD: a frame within a channel's speech, and for the microphone
- * not one the computer is twice as loud in (its echo).
- *
- * @public exported for its test
- */
+/** @public */
 export function vadTalk(
   pcm: Pcm,
   left: readonly Region[],
@@ -283,17 +210,10 @@ export function vadTalk(
   return { frameSeconds: FRAME_SECONDS, me, them }
 }
 
-/**
- * Chunk `n`'s lines: what its speech says, from as many uploads as it takes
- * (none, one mono mix, or one per channel when both sides speak), labelled
- * and timed in the meeting.
- */
 export async function transcribeChunk(args: {
   pcm: Pcm
   chunk: { n: number; start: number; duration: number }
-  /** One microphone in a room: the service's speaker labels, not Me/Them. */
   roomDiarize: boolean
-  /** Absent, the chunk goes up whole. */
   vad: ChunkVad | undefined
   ask(wav: Uint8Array): Promise<AsrSegment[]>
 }): Promise<ChunkSegment[]> {
@@ -306,7 +226,6 @@ export async function transcribeChunk(args: {
   if (speech === null) {
     const talk = sides ? talkOf(pcm) : null
     if (talk !== null && bothTalk(talk)) {
-      // Both at once: a split chunk takes no longer than a mixed one.
       const [me, them] = await Promise.all([
         ask(channelWav(pcm, 'left')),
         ask(channelWav(pcm, 'right')),

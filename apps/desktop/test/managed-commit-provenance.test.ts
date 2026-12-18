@@ -150,7 +150,6 @@ describe('managed commit provenance', () => {
         subscribedNow: () => true,
       })
     const recorder = recorderFor('owner/repo')
-    // Back up the lifetime marker too, before either identical commit exists.
     expect(await recorder.begin(root)).not.toBeNull()
     const backup = join(dirname(file), 'backup')
     await cp(root, backup, { recursive: true })
@@ -165,7 +164,6 @@ describe('managed commit provenance', () => {
     await writeFile(join(root, 'note.md'), 'same managed edit\n')
     const first = await openRepo(root, deps).commitAll('same managed operation', ['note.md'])
     expect(first).toMatch(/^[0-9a-f]{40}$/)
-    // Retain the original directory so the filesystem cannot recycle its inode.
     await rename(root, join(dirname(file), 'old-root'))
     await cp(backup, root, { recursive: true })
     expect((await stat(join(root, '.git'))).ino).not.toBe(originalInode)

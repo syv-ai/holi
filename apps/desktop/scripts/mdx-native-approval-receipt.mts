@@ -10,7 +10,7 @@ export function assertMdxNativeApprovalOrder({ sequence, events }: Receipt) {
   const active = new Set()
   for (const [index, { seq, origin, kind }] of events.entries()) {
     assert.equal(seq, index + 1, 'Non-contiguous main-process event sequence')
-    if (!fixtureOrigins.some((expected) => expected === origin)) continue // Checked by the aggregate traffic tripwire.
+    if (!fixtureOrigins.some((expected) => expected === origin)) continue
     if (kind === 'approval') {
       everApproved.add(origin)
       active.add(origin)
@@ -19,8 +19,6 @@ export function assertMdxNativeApprovalOrder({ sequence, events }: Receipt) {
       active.delete(origin)
       history.push([kind, origin])
     } else {
-      // A handshake or response can settle after revocation. It is not a new
-      // contact; the initiating TLS/HTTP operations were checked when observed.
       const settlement = kind === 'verifiedPeer' || kind === 'httpResponses'
       assert(
         (settlement ? everApproved : active).has(origin),

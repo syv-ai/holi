@@ -1,11 +1,3 @@
-/**
- * What the agent's last turn changed, and taking a piece of it back.
- *
- * The panel is a projection of `state/turns.ts`, so what only this file can show
- * is the reading: that a range whose commits are gone says so instead of looking
- * like a turn that changed nothing, and that a resolution is written when the
- * reviewer says to rather than on every keystroke of an editable diff.
- */
 import { render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
@@ -79,12 +71,6 @@ test('renders nothing when there is no turn to review', () => {
 })
 
 test('says a turn’s history is gone rather than that it changed nothing', async () => {
-  // A record outlives the commits it names: a reset, a re-clone. An empty file
-  // list against a real turn means the range is unreachable, because the chip
-  // never opens a turn that changed nothing.
-  //
-  // The mock has to agree with the seed: the panel re-asks on mount, so seeding
-  // an empty list alone would be overwritten by the reload.
   files.mockResolvedValue([])
   setup({ files: [] })
   expect(await screen.findByText(/history is gone/i)).toBeInTheDocument()
@@ -100,16 +86,12 @@ test('picking a file shows what the turn did to it', async () => {
 })
 
 test('a resolution is not written until the reviewer says so', async () => {
-  // The diff is editable, so `onResolve` fires on every document change. Writing
-  // there would commit once per keystroke; the panel holds the resolved text and
-  // waits for the control at the foot, the way History waits for Restore.
   setup()
   await userEvent.click(await screen.findByRole('button', { name: /notes\/plan\.md/ }))
   await waitFor(() => expect(document.querySelector('.cm-content')).not.toBeNull())
 
   const reject = document.querySelector<HTMLButtonElement>('button[name="reject"]')
   expect(reject, 'the diff offered no reject control').not.toBeNull()
-  // The package binds its controls to mousedown, not click.
   reject!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   expect(revert).not.toHaveBeenCalled()
 

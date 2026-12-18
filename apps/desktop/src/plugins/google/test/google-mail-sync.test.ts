@@ -1,14 +1,3 @@
-/**
- * Incremental Gmail sync.
- *
- * The number that justifies this: a mail refresh is `threads.list` plus one
- * `threads.get` per thread — **26 requests for 25 threads** — and every one of
- * them is spent re-downloading mail that has not changed. `history.list`
- * collapses an unchanged refresh to **one**.
- *
- * The real cache is used rather than a fake one: the pair is the unit worth
- * testing, and a fake cache would pass whatever this file happened to assume.
- */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -53,7 +42,6 @@ function message(id: string, threadId: string, headers: [string, string][], labe
   }
 }
 
-/** A thread as `threads.get` answers it. */
 function rawThread(id: string, subject: string, labels: string[] = ['INBOX']) {
   return {
     id,
@@ -72,13 +60,10 @@ function rawThread(id: string, subject: string, labels: string[] = ['INBOX']) {
 }
 
 interface Routes {
-  /** `threads.list` — the ids, newest first. */
   list?: { id: string }[]
   listPages?: Record<string, { threads: { id: string }[]; nextPageToken?: string }>
   threads?: Record<string, unknown>
-  /** Headers-only `messages.get` responses; no MIME bodies. */
   mimeProbes?: Record<string, unknown>
-  /** `history.list`. A number means "answer this status instead". */
   history?: unknown | number
   historyPages?: Record<string, unknown | number>
   profile?: { historyId?: string }
@@ -86,7 +71,6 @@ interface Routes {
   failedThreads?: string[]
 }
 
-/** A fake Gmail covering list, get, history, labels and profile. */
 function gmail(
   routes: Routes,
   deps: Partial<Omit<GoogleApiDeps, 'fetch'>> = {},
@@ -105,7 +89,6 @@ function gmail(
     const path = url.pathname
     const ok = (body: unknown) => Response.json(body)
 
-    // Mail access can work on a grant that cannot list send-as aliases.
     if (path.endsWith('/settings/sendAs')) {
       return Response.json(
         { error: { errors: [{ reason: 'insufficientPermissions' }] } },
@@ -118,8 +101,6 @@ function gmail(
       const token = new URL(url).searchParams.get('pageToken') ?? ''
       const historyPage = routes.historyPages?.[token] ?? routes.history
       if (typeof historyPage === 'number') {
-        // Gmail answers 404 when `startHistoryId` is older than it keeps —
-        // roughly a week. A NORMAL outcome, not an error.
         return Response.json({}, { status: historyPage })
       }
       return ok(historyPage ?? { historyId: '5000' })
@@ -159,7 +140,6 @@ function gmail(
   return { api: new GoogleApi({ accessToken: async () => 'at', ...deps, fetch }), seen }
 }
 
-/** The UI search capability with real Google data and cache for one connected vault. */
 function mailSearch(api: GoogleApi) {
   const remote = 'owner/inbox'
   const data = createGoogleData({ api: () => api, cache })
@@ -234,7 +214,6 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-/** Drive the request's native signal deterministically, without waiting for a timer. */
 function captureDeadlines() {
   const requests = new WeakMap<AbortSignal, AbortController>()
   const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
@@ -252,7 +231,6 @@ function captureDeadlines() {
   }
 }
 
-/** A fetch waiting for headers rejects with the abort reason, not a response. */
 function beforeHeaders(signal: AbortSignal): Promise<Response> {
   return new Promise((_, reject) => {
     if (signal.aborted) reject(signal.reason)
@@ -260,13 +238,10 @@ function beforeHeaders(signal: AbortSignal): Promise<Response> {
   })
 }
 
-/** How many `threads.get` calls were made — the cost this whole module exists
- *  to avoid paying twice. */
 function threadGets(seen: string[]): string[] {
   return seen.filter((u) => /\/threads\/[^/?]+/.test(new URL(u).pathname))
 }
 
-/** Gmail lists ids only, with an opaque continuation tied to a query. */
 function mailboxPage(url: URL, query: string, matches: { id: string }[]) {
   const params = url.searchParams
   const mailbox = /^in:(inbox|sent)(?: (?:category:\w+|is:unread))*$/.exec(query)
@@ -377,8 +352,6 @@ describe('syncThreads', () => {
       ),
     ).toBe('page-2')
 
-    // Neither the needs-reply fetch nor its filtered empty page overwrote the
-    // independently maintained ordinary inbox cache.
     expect(cache.readThreads(cacheKey({}))?.map((thread) => thread.id)).toEqual(['ordinary'])
   })
 
@@ -416,13 +389,10 @@ describe('syncThreads', () => {
     })
     await syncThreads(first.api, cache, {})
 
-    // Nothing has happened since.
     const second = gmail({ history: { historyId: '5001' } })
     const page = await syncThreads(second.api, cache, {})
 
     expect(page.threads.map((t) => t.subject)).toEqual(['One', 'Two'])
-    // The whole point: the list is served from the cache and NOTHING is
-    // refetched. One request instead of twenty-six.
     expect(threadGets(second.seen)).toHaveLength(0)
   })
 
@@ -454,7 +424,6 @@ describe('syncThreads', () => {
     })
     const key = cacheKey({})
     const current = await syncThreads(provider.api, cache, {})
-    // Persist the previous release's classification of the same provider row.
     cache.writeThreads(
       key,
       current.threads.map((thread) => ({ ...thread, hasInvite: false, automated: false })),
@@ -733,7 +702,6 @@ describe('syncThreads', () => {
     })
     const page = await syncThreads(second.api, cache, {})
 
-    // Two changed threads → two gets, not twenty-five. This is the win.
     expect(threadGets(second.seen)).toHaveLength(2)
     expect(page.threads.map((t) => t.subject)).toContain('One (updated)')
     expect(page.threads.map((t) => t.subject)).toContain('Two')
@@ -748,9 +716,6 @@ describe('syncThreads', () => {
 
     await syncThreads(api, cache, {})
 
-    // Without this the next refresh is another full fetch, and the cache buys
-    // a fast paint but no requests back. Stored against the list it was taken
-    // for — see `cacheKey`.
     expect(cache.historyId(cacheKey({}))).toBe('4242')
   })
 
@@ -773,8 +738,6 @@ describe('syncThreads', () => {
     })
     const page = await syncThreads(second.api, cache, {})
 
-    // Read/unread is the most common delta there is; paying a request for it
-    // would spend the whole saving.
     expect(page.threads[0]!.unread).toBe(false)
     expect(threadGets(second.seen)).toHaveLength(0)
   })
@@ -794,8 +757,6 @@ describe('syncThreads', () => {
     })
     await syncThreads(second.api, cache, {})
 
-    // The cache holds label NAMES; a bare `Label_12` cannot be turned into one
-    // without a lookup, so this is the case where a refetch is the cheap answer.
     expect(threadGets(second.seen)).toHaveLength(1)
   })
 
@@ -1072,7 +1033,6 @@ describe('syncThreads', () => {
     async (status) => {
       const invitation = rawThread('invitation', 'Meeting', ['INBOX', 'UNREAD'])
       const sentReply = message('sent-reply', 'invitation', [['Subject', 'Re: Meeting']], ['SENT'])
-      // In the 200 control, only the inbox message was deleted; its Sent reply survives.
       if (status === 200) invitation.messages.push(sentReply)
       const healthy = rawThread('healthy', 'Other mail', ['INBOX', 'UNREAD'])
       const first = gmail({
@@ -1207,7 +1167,6 @@ describe('syncThreads', () => {
       expect(opened.messages.find((item) => item.id === inviteMessage.id)?.hasCalendarPayload).toBe(
         true,
       )
-      // An unchanged first-page delta must not contain the continuation row.
       expect((await searchMail(initial.api)).threads.map((row) => row.id)).toEqual(['healthy'])
 
       const deadlines = verdict === 'timeout' ? captureDeadlines() : undefined
@@ -1247,7 +1206,6 @@ describe('syncThreads', () => {
       expect(page.unreadableThreadIds).toEqual(failed ? [id] : undefined)
 
       if (failed) {
-        // The failed resource is still off-page on Retry, and not in the new history window.
         const retry = gmail({
           list: [{ id: 'healthy' }],
           threads: { healthy },
@@ -1354,7 +1312,6 @@ describe('syncThreads', () => {
             url.pathname.endsWith('/threads') &&
             !url.searchParams.get('q')?.includes('filename:ics')
           ) {
-            // A change during the replacement list must still be visible to the next delta.
             if (snapshot) newMessage = true
             else if (limit === 'membership') {
               if (++membershipPages > 20) throw new Error('Membership traversal did not stop')
@@ -1602,8 +1559,6 @@ describe('syncThreads', () => {
     ])
     await syncThreads(first.api, cache)
 
-    // The thread vanished after the history snapshot; there is no explicit
-    // deletion in this delta, only a refetch of a changed conversation.
     const delta = gmail({
       history: {
         historyId: '6000',
@@ -1656,8 +1611,6 @@ describe('syncThreads', () => {
       expect(page.notFoundThreadIds).toEqual(status === 404 ? ['overlap'] : undefined)
       expect(page.unreadableThreadIds).toEqual(status === 503 ? ['overlap'] : undefined)
 
-      // No history change has announced the disappearance. A definitive metadata
-      // 404 must still evict the summary from every cached list for this account.
       const unchanged = gmail({ history: { historyId: '6000' } })
       if (status === 404) {
         expect((await syncThreads(unchanged.api, cache)).threads.map(({ id }) => id)).toEqual([
@@ -1862,13 +1815,11 @@ describe('syncThreads', () => {
     })
     const page = await syncThreads(second.api, cache, { query: 'from:jane' })
 
-    // Explicit searches are fetched from Gmail rather than inferred from mailbox history.
     expect(page.threads.map((t) => t.subject)).toEqual(['Search hit'])
     expect(second.seen.some((url) => new URL(url).pathname.endsWith('/history'))).toBe(false)
   })
 
   it('asks for changes since the list was cached, not since some other list was', async () => {
-    // The inbox is cached at cursor 100…
     const inbox = gmail({
       list: [{ id: 't1' }],
       threads: { t1: rawThread('t1', 'One') },
@@ -1876,7 +1827,6 @@ describe('syncThreads', () => {
     })
     await syncThreads(inbox.api, cache, {})
 
-    // …then a Sent list is refreshed, and the mailbox has moved on to 200.
     const sent = gmail({
       list: [{ id: 't9' }],
       threads: { t9: rawThread('t9', 'Hit', ['SENT']) },
@@ -1887,29 +1837,11 @@ describe('syncThreads', () => {
     const back = gmail({ history: { historyId: '201' } })
     await syncThreads(back.api, cache, {})
 
-    // A single mailbox-wide cursor would ask "what changed since 200?" against
-    // a list last written at 100 — and everything in between is silently lost
-    // from that list until something else forces a full resync.
     const asked = back.seen.find((u) => new URL(u).pathname.endsWith('/history'))!
     expect(new URL(asked).searchParams.get('startHistoryId')).toBe('100')
   })
 
-  /**
-   * Archive, trash and spam — **the threads that leave without being deleted.**
-   *
-   * The bug these exist for: `messagesDeleted` is the only thing that used to
-   * take a thread out of a cached list, and archiving is not a deletion. So
-   * history reported `labelsRemoved: ['INBOX']`, that was not a patchable label,
-   * the thread was refetched — `threads.get` still answers, it is in All Mail —
-   * and `merge` found it absent from the cached list and added it back as new
-   * mail, at the TOP, because the sort is by date.
-   *
-   * Worse, it stuck: the merged list was written back and the cursor advanced,
-   * so no later delta ever mentioned it again. Archiving a thread in Holi made
-   * it jump to the top of the inbox on the next refresh and stay there.
-   */
   describe('a thread that leaves the inbox', () => {
-    /** Archived at Gmail: the INBOX label removed, the thread otherwise intact. */
     function archivedInHistory(id: string) {
       return {
         historyId: '6001',
@@ -1929,13 +1861,10 @@ describe('syncThreads', () => {
 
     it('does not come back as new mail', async () => {
       await cachedInbox()
-      // What `data.archive` does to the cache once Google has agreed.
       cache.dropThread('t2')
 
       const second = gmail({
         history: archivedInHistory('t2'),
-        // Still answers — an archived thread is in All Mail, which is exactly
-        // why refetching it and trusting the result was wrong.
         threads: { t2: rawThread('t2', 'Two', []) },
       })
       const page = await syncThreads(second.api, cache, {})
@@ -1953,17 +1882,12 @@ describe('syncThreads', () => {
         {},
       )
 
-      // Nothing happens at all after that. The resurrection used to be written
-      // back to the cache, so this is where it became permanent.
       const page = await syncThreads(gmail({ history: { historyId: '6002' } }).api, cache, {})
 
       expect(page.threads.map((t) => t.id)).toEqual(['t1'])
     })
 
     it('leaves when Gmail is the one that archived it', async () => {
-      // Not our write: archived in the Gmail web UI, so the cache still holds
-      // it. The row has to go, and this is the half that would have been broken
-      // in the opposite direction if `left` were only about our own writes.
       await cachedInbox()
 
       const page = await syncThreads(
@@ -2031,8 +1955,6 @@ describe('syncThreads', () => {
     })
 
     it('comes back when it is put back', async () => {
-      // The reverse must work or un-archiving would be invisible until a full
-      // resync. Both events in one window, in order: the last one wins.
       await cachedInbox()
       cache.dropThread('t2')
 
@@ -2070,14 +1992,6 @@ describe('syncThreads', () => {
     })
   })
 
-  /**
-   * The unread filter is a different question, so it needs a different key.
-   *
-   * `cacheKey` was `query|category` while `ListThreadsOptions.unread` also
-   * narrows the list (`composeQuery` ANDs `is:unread` on). The two lists
-   * therefore shared one cache entry, and the consequence was not staleness but
-   * a wrong answer in both directions.
-   */
   describe('the unread filter', () => {
     it('is not served the whole inbox from the unfiltered cache', async () => {
       const first = gmail({
@@ -2098,17 +2012,6 @@ describe('syncThreads', () => {
       expect(page.threads.map((t) => t.id)).toEqual(['t2'])
     })
 
-    /**
-     * A thread that stops being unread has left the unread list.
-     *
-     * The departure machinery only ever modelled leaving the *mailbox* —
-     * INBOX removed, TRASH or SPAM added. Nothing modelled leaving *this
-     * list*, so a thread read while the unread list was cached was patched
-     * to `unread: false` and kept: the delta path handed back a list of
-     * read mail under the unread key. A cold cache was correct, which is
-     * why this survived — it only ever went wrong on the second visit, and
-     * opening a thread is what marks it read.
-     */
     it('drops a thread from the unread list once it has been read', async () => {
       const first = gmail({
         list: [{ id: 't1' }, { id: 't2' }],
@@ -2119,7 +2022,6 @@ describe('syncThreads', () => {
       })
       expect((await syncThreads(first.api, cache, { unread: true })).threads).toHaveLength(2)
 
-      // Exactly what opening t1 produces.
       const second = gmail({
         history: {
           historyId: '5002',
@@ -2134,8 +2036,6 @@ describe('syncThreads', () => {
     })
 
     it('keeps a read thread in the list that did not ask about unread', async () => {
-      // The same event, on the plain inbox: being read is a flag here, not a
-      // departure, and dropping the row would be the opposite bug.
       const first = gmail({
         list: [{ id: 't1' }],
         threads: { t1: rawThread('t1', 'One', ['INBOX', 'UNREAD']) },
@@ -2157,9 +2057,6 @@ describe('syncThreads', () => {
     })
 
     it('does not overwrite the inbox with its own narrower answer', async () => {
-      // The other direction, and the more damaging one: a cold unread-only
-      // fetch used to be written under the inbox's key, so the unfiltered list
-      // then showed only unread threads until something forced a resync.
       const unreadOnly = gmail({
         list: [{ id: 't2' }],
         threads: { t2: rawThread('t2', 'Unread one', ['INBOX', 'UNREAD']) },
@@ -2179,18 +2076,6 @@ describe('syncThreads', () => {
     })
   })
 
-  /**
-   * Sent is a different mailbox, so it is a different list — and the delta
-   * machinery was written knowing only about the inbox.
-   *
-   * Two things were hardcoded to `INBOX`: the label `history.list` is scoped
-   * to, and the label whose *removal* means a thread has left. Neither is right
-   * for Sent. Scoping the delta to INBOX would mean a newly sent message never
-   * appeared, and worse, it would never appear *again* — the cursor advances
-   * past the event that would have explained it. And "INBOX was removed" is
-   * what archiving a conversation does, which has nothing to do with whether
-   * the account sent it.
-   */
   describe('the Sent mailbox', () => {
     it('is not served the inbox from the inbox’s cache entry', async () => {
       const inbox = gmail({
@@ -2223,8 +2108,6 @@ describe('syncThreads', () => {
     })
 
     it('keeps a sent thread that was archived out of the inbox', async () => {
-      // Archiving removes INBOX. In the inbox list that means the thread is
-      // gone; in Sent it means nothing at all — the account still sent it.
       const first = gmail({
         list: [{ id: 't9' }],
         threads: { t9: rawThread('t9', 'Something sent', ['SENT']) },
@@ -2274,8 +2157,6 @@ describe('syncThreads', () => {
     const second = gmail({ list: [{ id: 't2' }], threads: { t2: rawThread('t2', 'Two') } })
     const page = await syncThreads(second.api, cache, { pageToken: 'page-2' })
 
-    // "Load more" asks for what is past the tail — the one thing the cache by
-    // definition does not hold.
     expect(page.threads.map((t) => t.subject)).toEqual(['Two'])
   })
 })

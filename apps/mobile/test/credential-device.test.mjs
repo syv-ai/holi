@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import { ownCredentialSimulator } from '../scripts/credential-device.mjs'
 
-// Model the two sides of simctl create: the service can commit a device even
-// when the client never receives its UUID. Cleanup has a fresh client.
 function interruptedCreate({ anotherMatchingDevice = false } = {}) {
   const runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-26-0'
   const deviceType = 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'

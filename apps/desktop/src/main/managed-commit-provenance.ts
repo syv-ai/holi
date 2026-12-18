@@ -164,7 +164,6 @@ export type RepositoryPublicationSnapshot = Pick<
   'root' | 'gitDir' | 'device' | 'inode'
 > & { lifetime: string | null; marker: string; remote: string }
 
-/** Bounded synchronous observation used as the final publication guard. */
 export function repositoryPublicationSnapshot(root: string): RepositoryPublicationSnapshot | null {
   try {
     const git = (command: string[]) =>
@@ -267,13 +266,11 @@ async function repositoryIdentity(
   }
 }
 
-/** Records only exact invocation evidence; absent records are unknown, never foreign. */
 export function createManagedCommitProvenance(args: {
   file: string
   remote: string
   identity: () => CommitIdentity | null
   subscribed: () => Promise<boolean>
-  /** Live synchronous check at the publication linearization point. */
   subscribedNow: () => boolean
 }) {
   const remote = canonicalGitHubRemote(args.remote)
@@ -418,9 +415,6 @@ export function createManagedCommitProvenance(args: {
         },
         stillOwned,
         () => {
-          // No await between these current observations and the atomic rename.
-          // The two local Git queries are bounded: configuration indirection and
-          // worktrees must be resolved by Git, not a partial config parser.
           try {
             const current = args.identity()
             if (

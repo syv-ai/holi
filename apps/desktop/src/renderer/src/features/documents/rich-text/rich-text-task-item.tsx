@@ -19,7 +19,7 @@ function TaskItemView({ node, editor, updateAttributes }: ReactNodeViewProps) {
 
   return (
     <NodeViewWrapper className="flex items-start gap-2.5">
-      {/* Out of the text flow; a press keeps the caret where it was. */}
+      {}
       <span
         data-task-toggle=""
         contentEditable={false}
@@ -38,7 +38,6 @@ function TaskItemView({ node, editor, updateAttributes }: ReactNodeViewProps) {
   )
 }
 
-/** Task items that tick with the shadcn Checkbox instead of a native input. */
 export const RichTextTaskItem = TaskItem.extend({
   addNodeView() {
     return ReactNodeViewRenderer(TaskItemView, {
@@ -46,7 +45,6 @@ export const RichTextTaskItem = TaskItem.extend({
       attrs: ({ node }) => ({
         'data-checked': String(node.attrs.checked === true),
       }),
-      // The editor leaves pointer and key events on the checkbox alone.
       stopEvent: ({ event }) =>
         event.target instanceof Element && event.target.closest('[data-task-toggle]') !== null,
     })

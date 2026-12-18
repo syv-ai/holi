@@ -1,6 +1,5 @@
 import type { StatusDef, Task } from '@holi/shared'
 
-/** A status's heading row; its tasks are its sub-rows. */
 export interface TaskGroupRow {
   kind: 'group'
   id: string
@@ -15,7 +14,6 @@ export interface TaskItemRow {
   task: Task
 }
 
-/** The List's "Add task" line at the foot of a group. */
 interface TaskAddRow {
   kind: 'add'
   id: string

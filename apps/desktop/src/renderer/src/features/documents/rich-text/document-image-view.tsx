@@ -7,6 +7,9 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { RenderedMediaAction, RenderedMediaToolbar } from './rendered-media-toolbar'
 import { displaySrc } from '../media-src'
+import { useAtomValue } from 'jotai'
+import { snapshotAtom } from '@/state/vaults'
+import { fileRefreshToken } from '@holi/shared'
 
 import { RenderedMediaLightbox } from './rendered-media-lightbox'
 
@@ -22,7 +25,27 @@ export function DocumentImageView({
   const [retryVersion, setRetryVersion] = useState(0)
   const [open, setOpen] = useState(false)
   const openButton = useRef<HTMLButtonElement>(null)
-  const src = displaySrc(String(node.attrs.src ?? ''), folder)
+  const snapshot = useAtomValue(snapshotAtom)
+  const source = String(node.attrs.src ?? '')
+  const baseSrc = displaySrc(source, folder)
+  let assetUrl: URL | null = null
+  let resolvedPath: string | null = null
+  if (baseSrc.startsWith('holi-vault:')) {
+    try {
+      assetUrl = new URL(baseSrc)
+      resolvedPath = assetUrl.pathname.split('/').filter(Boolean).map(decodeURIComponent).join('/')
+    } catch {
+      resolvedPath = null
+    }
+  }
+  const refreshToken = fileRefreshToken(
+    resolvedPath ? snapshot.files.find((file) => file.path === resolvedPath) : undefined,
+  )
+  let src = baseSrc
+  if (refreshToken && assetUrl) {
+    assetUrl.searchParams.set('v', refreshToken)
+    src = assetUrl.href
+  }
   const alt = String(node.attrs.alt ?? '')
   const title = alt.trim() || 'Image'
   const failed = failedSrc === src
@@ -105,7 +128,7 @@ export function DocumentImageView({
                 </Button>
               </p>
             ) : (
-              <div className="relative flex min-h-24 min-w-0 items-center justify-center">
+              <div className="relative flex min-h-24 w-full min-w-0 items-center justify-center">
                 {image(true)}
                 {loadedSrc !== src ? (
                   <Skeleton aria-label="Loading image" className="absolute inset-0" />

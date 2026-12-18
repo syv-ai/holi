@@ -1,7 +1,3 @@
-/**
- * The stitcher: who spoke (from a synthetic stereo chunk), what is junk, and
- * the order and indices of the transcript.
- */
 import { describe, expect, it } from 'vitest'
 import { isAsrJunk } from '../main/junk'
 import {
@@ -18,8 +14,6 @@ import { encodeWav, monoWav, parseWav } from '../main/wav'
 
 const RATE = 16_000
 
-/** A stereo chunk: a tone on the left in `me` windows, on the right in
- *  `them` windows (seconds), with a little echo of each on the other side. */
 function stereo(seconds: number, me: Array<[number, number]>, them: Array<[number, number]>) {
   const left = new Int16Array(seconds * RATE)
   const right = new Int16Array(seconds * RATE)
@@ -49,7 +43,6 @@ describe('who spoke', () => {
     const pcm = stereo(6, [[0, 2]], [[3, 5]])
     expect(speakerOf(pcm, 0, 2)).toBe('Me')
     expect(speakerOf(pcm, 3, 5)).toBe('Them')
-    // Silence on both sides is Me: without the computer's sound everything is.
     expect(speakerOf(pcm, 5.5, 6)).toBe('Me')
   })
 

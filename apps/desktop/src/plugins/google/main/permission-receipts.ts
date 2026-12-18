@@ -3,17 +3,10 @@ import { open, readFile, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export type PermissionReceipt = {
-  /** An unsettled POST blocks all creates on this file. */
   pending: string | null
-  /** These POSTs settled, but must not be replayed for an unverified guest. */
   acknowledged: string[]
 }
 
-/** One receipt per Drive file, shared by all vaults and accounts. The caller
- * holds the in-process file queue; Electron admits only one process per profile.
- * Do not discard these on account removal or impose an expiry: a timed-out
- * request may still be running at Drive.
- */
 export function createPermissionReceipts(userData: string) {
   const pathFor = (fileId: string) => {
     const key = createHash('sha256').update(fileId).digest('hex')
@@ -21,7 +14,6 @@ export function createPermissionReceipts(userData: string) {
   }
 
   async function syncDirectory() {
-    // Node cannot open directories for fsync on Windows.
     if (process.platform === 'win32') return
     const dir = await open(userData, 'r')
     try {
@@ -42,7 +34,6 @@ export function createPermissionReceipts(userData: string) {
         throw error
       }
       const value = JSON.parse(raw) as string | Partial<PermissionReceipt> | null
-      // The original receipt only stored the recipient, not a settled verdict.
       if (typeof value === 'string' && value) return { pending: value, acknowledged: [] }
       if (
         !value ||

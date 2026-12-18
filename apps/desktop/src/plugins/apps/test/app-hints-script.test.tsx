@@ -26,7 +26,6 @@ const boot = () => {
     value: class extends win!.MouseEvent {},
   })
   win.document.head.innerHTML = `<meta name="holi-app-document-nonce" content="${nonce}">`
-  // jsdom does not implement hit testing. Tests below provide deterministic hit targets.
   Object.defineProperty(win.document, 'elementFromPoint', {
     configurable: true,
     value: (x: number) =>

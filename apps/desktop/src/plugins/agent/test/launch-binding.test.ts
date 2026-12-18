@@ -10,7 +10,6 @@ import { PRESETS } from '../main/harness/record'
 
 const ownedDirectories: string[] = []
 afterEach(() => vi.unstubAllEnvs())
-// The activation rig joins child drainage in afterEach before directories vanish.
 afterAll(async () => {
   await Promise.all(
     ownedDirectories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
@@ -24,7 +23,6 @@ async function ownedDirectory(prefix: string) {
 }
 
 function hostileInheritedEnv(userData: string) {
-  // Keep host executables (git and the native process supervisor) available.
   vi.stubEnv(
     'PATH',
     [join(userData, 'wrong-bin'), process.env.PATH].filter(Boolean).join(delimiter),
@@ -36,8 +34,6 @@ async function fixture() {
   const userData = await ownedDirectory('holi-launch-binding-')
   const bins = { [A]: join(userData, 'commands-a'), [B]: join(userData, 'commands-b') }
   for (const bin of Object.values(bins)) await mkdir(bin)
-  // Model the prepared-bin contract at the plugin seam, without knowing core's
-  // descriptor or token layout. All agent activation and launch code is real.
   const result = await rig(userData, undefined, true, {
     retainedContexts: true,
     context: (ctx) => {
@@ -94,13 +90,34 @@ it('binds retained activation terminals and regenerated background settings afte
       binding(launched.env, bins[remote])
       expect(launched.env.KEEP_ME).toBe('yes')
     }
-    for (const provider of ['codex', 'pi']) {
-      expect(
-        await call(remote, 'agent.start', {
-          provider,
-          resume: '123e4567-e89b-42d3-a456-426614174000',
-        }),
-      ).toMatchObject({ ok: true })
+    for (const provider of ['codex', 'pi'] as const) {
+      const id =
+        remote === A
+          ? provider === 'codex'
+            ? '123e4567-e89b-42d3-a456-426614174001'
+            : '123e4567-e89b-42d3-a456-426614174002'
+          : provider === 'codex'
+            ? '123e4567-e89b-42d3-a456-426614174003'
+            : '123e4567-e89b-42d3-a456-426614174004'
+      const cwd = roots[remote]
+      const historyDir =
+        provider === 'codex'
+          ? join(personHome, 'sessions', '2026', '12', '18')
+          : join(
+              personHome,
+              'sessions',
+              '--' + cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--',
+            )
+      await mkdir(historyDir, { recursive: true })
+      await writeFile(
+        join(historyDir, `${id}.jsonl`),
+        provider === 'codex'
+          ? `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`
+          : `${JSON.stringify({ type: 'session', id, cwd, timestamp: '2026-12-18T00:00:00.000Z' })}\n`,
+      )
+      expect(await call(remote, 'agent.start', { provider, resume: id })).toMatchObject({
+        ok: true,
+      })
       binding(adapters.pty.at(-1)!.env, bins[remote])
       expect(
         await call(remote, 'agent.scoped', {
@@ -123,15 +140,12 @@ it('binds retained activation terminals and regenerated background settings afte
       await readFile(join(launched.env.CLAUDE_CONFIG_DIR!, 'settings.json'), 'utf8'),
     )
     binding(settings.env, bins[remote])
-    // A later configure must repair stale settings without dropping other keys.
     await writeFile(
       join(launched.env.CLAUDE_CONFIG_DIR!, 'settings.json'),
       JSON.stringify({
         env: { ...presetEnv, PATH: '/stale', HOLI_BIN: '/wrong/holi', EXTRA: 'kept' },
       }),
     )
-    // Opening another terminal reuses the existing activation's config; use the
-    // provider's public configure interface to model the later regeneration.
     await claudeProvider({
       userData,
       holiBin: () => join(bins[remote], 'holi'),
@@ -286,7 +300,6 @@ it.skipIf(process.platform === 'win32')(
     await writeFile(join(commands, 'community-probe'), '#!/bin/sh\nprintf "community"\n', {
       mode: 0o755,
     })
-    // Even a community command with the trusted name cannot replace our CLI.
     await writeFile(join(commands, 'holi'), '#!/bin/sh\nprintf "foreign"\n', { mode: 0o755 })
     const provider = claudeProvider({
       userData,
@@ -300,7 +313,6 @@ it.skipIf(process.platform === 'win32')(
     for (let attempt = 0; attempt < 2; attempt++) {
       const settings = JSON.parse(await readFile(settingsPath, 'utf8'))
       binding(settings.env, bin)
-      // Settings override the spawn environment: use only the stamped env here.
       for (const [command, answer] of [
         ['holi', 'own-vault'],
         ['community-probe', 'community'],

@@ -10,7 +10,6 @@ import {
   type HostHintTarget,
 } from '@/plugin-api'
 
-/** Own one opt-in guest document; this adapter never reads cross-origin DOM. */
 export function communityFramePaneFocused(frame: HTMLIFrameElement): boolean {
   const pane = frame.closest<HTMLElement>('[data-pane]')
   if (!pane) return false
@@ -164,7 +163,6 @@ export function createCommunityHintAdapter(
     discover(): readonly HostHintAdapterTarget[] {
       if (!frameFocused() || snapshot === null) return []
       const rect = frame.getBoundingClientRect()
-      // The frame's own layout viewport is host-readable; never inspect its document/window.
       const guestWidth = frame.clientWidth || rect.width
       const guestHeight = frame.clientHeight || rect.height
       const scaleX = rect.width / guestWidth
@@ -265,8 +263,6 @@ export function createCommunityHintAdapter(
         window.removeEventListener('blur', cancelForChange)
         window.visualViewport?.removeEventListener('scroll', cancelForChange)
         window.visualViewport?.removeEventListener('resize', cancelForChange)
-        // Unsubscribing ends the current session but preserves this document's
-        // snapshot so Escape can be followed by a fresh guest request.
         queueMicrotask(() => {
           if (subscriptionGeneration !== subscription) return
           if (session) post({ type: 'holi-hints:clear', nonce })

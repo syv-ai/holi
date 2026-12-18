@@ -1,9 +1,3 @@
-/**
- * A note's comment threads, in the page: the panel's open state, the passage
- * a new thread is being written on, and where every thread's passage was
- * found in the text (`placeThreads`). `save` is the document's: a comment
- * quotes the file, so the file has to be what is shown.
- */
 import { useEffect, useRef, useState } from 'react'
 import { useEditorActivity } from '@/hooks/use-editor-activity'
 import { isResolved, type CommentAnchor } from '@holi/shared'
@@ -37,22 +31,18 @@ export function useDocumentComments({
   editor: Editor | null
   path: string
   docs: readonly { path: string }[]
-  /** The frontmatter and anything else the editor does not hold. */
   head: React.RefObject<string>
   save: () => Promise<void>
 }) {
   const activity = useEditorActivity(editor)
-  // The note's comment threads: the panel, and their passages in the text.
   const threadsLoad = useAtomValue(threadsLoadAtom)(path)
   const refreshThreads = useSetAtom(refreshThreadsAtom)
   const addThread = useSetAtom(addThreadAtom)
   const replyThread = useSetAtom(replyThreadAtom)
   const resolveThread = useSetAtom(resolveThreadAtom)
   const [commentsOpen, setCommentsOpen] = useState(false)
-  /** The passage a new thread is being written on. */
   const [draft, setDraft] = useState<CommentAnchor | null>(null)
   const [activeThread, setActiveThread] = useState<string | null>(null)
-  /** Every thread whose passage was found in the text at the last placing. */
   const [placed, setPlaced] = useState<ReadonlySet<string>>(new Set())
   const threads = threadsLoad.state === 'ready' ? threadsLoad.threads : null
   const commentable = threadsLoad.state !== 'unavailable'
@@ -60,14 +50,10 @@ export function useDocumentComments({
     current ? !current.state.selection.empty : false,
   )
 
-  // Read again whenever the vault is: a pull or the agent may have written
-  // the sidecar.
   useEffect(() => {
     void refreshThreads(path)
   }, [refreshThreads, path, docs])
 
-  /** Place every thread in the text again and tint the open ones; between
-   *  placings the tints follow the edits on their own. */
   const placeRef = useRef(() => undefined as void)
   placeRef.current = () => {
     if (!editor || editor.isDestroyed || threads === null) return
@@ -83,7 +69,6 @@ export function useDocumentComments({
     if (editor) setCommentRanges(editor, { active: activeThread })
   }, [editor, activeThread])
 
-  /** The panel's thread, its passage scrolled into view. */
   function showThread(id: string) {
     if (!activity.focused) return
     setActiveThread(id)
@@ -99,7 +84,6 @@ export function useDocumentComments({
   async function commentOnSelection() {
     if (!activity.focused || !editor || !commentable) return
     const current = activity.capture()
-    // The anchor quotes the file, so the file has to be what is shown.
     await save()
     if (!current() || editor.isDestroyed) return
     const anchor = selectionAnchor(editor, head.current)
@@ -114,7 +98,6 @@ export function useDocumentComments({
     setCommentsOpen(true)
   }
 
-  /** A comment write: said when it fails, and rejected so its text stays. */
   async function commentWrite(what: string, run: () => Promise<unknown>) {
     try {
       await run()
@@ -126,7 +109,6 @@ export function useDocumentComments({
     }
   }
 
-  /** A tint pressed in the text opens the panel on its thread. */
   const pressThread = (id: string) => {
     if (!activity.displayed) return
     setCommentsOpen(true)

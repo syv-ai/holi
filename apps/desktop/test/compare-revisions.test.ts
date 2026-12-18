@@ -129,7 +129,6 @@ describe('compareRevisions', () => {
     ])
       await exec('git', ['-C', root, 'config', key!, value!])
     vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`)
-    // Positive control proves this repository would use the transport for the same missing blob.
     await expect(
       exec('git', ['-C', root, 'cat-file', '-p', blob], {
         env: { ...process.env, GIT_NO_LAZY_FETCH: '0' },
@@ -296,7 +295,6 @@ describe('compareRevisions', () => {
       const bin = join(root, 'bin')
       await mkdir(bin)
       const pids = join(root, 'proxy-pids')
-      // Model an unresponsive executable or delay genuine Git; no Git results are fabricated.
       await writeFile(
         join(bin, 'git'),
         `#!/usr/bin/env node

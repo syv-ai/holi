@@ -1,18 +1,5 @@
 import { parseSettingsText, SETTINGS_LOCAL_FILE, writeSettingsText } from '@holi/shared'
 import { installedInfos } from '../../../../main/plugin-api'
-/**
- * The delivery watermark, named. Two verbs over the per-task last-fired map:
- * `read` is what `sweep` indexes (one file read per vault per tick), `markDelivered`
- * advances it. The "never re-fire / never commit / per-task last-fired" invariant
- * lives behind this interface, not in the evaluator.
- *
- * Backed by each vault's `.holi/settings/app.local.yaml` under a `reminders` key —
- * gitignored by the seeded `*.local.*` rule, so a fire is never a commit. Other
- * local settings share the file, so it is read and written as the same YAML
- * document the settings writer produces: parsing it as anything else reads
- * nothing, and the next write would replace the machine's settings.
- * Synchronous by design: the sweep tick reads and marks inline.
- */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Delivered } from './sweep'
@@ -30,7 +17,6 @@ function loadSettings(root: string): Record<string, unknown> {
   const file = settingsFile(root)
   if (!existsSync(file)) return {}
   try {
-    // An unparseable file reads as `{}`, so a corrupt file never stalls the sweep.
     return parseSettingsText(readFileSync(file, 'utf8'))
   } catch {
     return {}

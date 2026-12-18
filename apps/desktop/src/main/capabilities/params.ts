@@ -1,7 +1,5 @@
-/** Reading a capability's untrusted params: a refusal names what is wrong. */
 import { CapabilityError } from './error'
 
-/** Params as a plain object; an absent one is `{}`. */
 export function paramsObject(raw: unknown): Record<string, unknown> {
   if (raw === undefined || raw === null) return {}
   if (typeof raw !== 'object' || Array.isArray(raw)) {
@@ -10,7 +8,6 @@ export function paramsObject(raw: unknown): Record<string, unknown> {
   return raw as Record<string, unknown>
 }
 
-/** A required string param. */
 export function stringParam(raw: Record<string, unknown>, key: string): string {
   const value = raw[key]
   if (typeof value !== 'string' || value === '') {
@@ -19,8 +16,6 @@ export function stringParam(raw: Record<string, unknown>, key: string): string {
   return value
 }
 
-/** An optional non-negative integer param, clamped to `max`. A CLI field
- *  arrives as text, so a numeric string counts. */
 export function limitParam(
   raw: Record<string, unknown>,
   key: string,
@@ -38,13 +33,10 @@ export function limitParam(
 
 export const noParams = (): Record<string, never> => ({})
 
-/** A required `path` param, the commonest shape. */
 export const pathParams = (raw: unknown): { path: string } => ({
   path: stringParam(paramsObject(raw), 'path'),
 })
 
-/** A CLI flag, or the boolean the UI and app doors send for it. A bare
- *  `--name` arrives as `'true'`; absent is false. */
 export function flagParam(raw: Record<string, unknown>, key: string): boolean {
   const value = raw[key]
   if (value === undefined || value === false) return false
@@ -52,7 +44,6 @@ export function flagParam(raw: Record<string, unknown>, key: string): boolean {
   throw new CapabilityError('BAD_REQUEST', `${key} is a flag`)
 }
 
-/** An optional string param: absent, or empty, is undefined. */
 export function optionalStringParam(raw: Record<string, unknown>, key: string): string | undefined {
   const value = raw[key]
   if (value === undefined || value === null || value === '') return undefined

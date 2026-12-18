@@ -1,86 +1,116 @@
-/**
- * The shell's tab strip and its split views as state (`shell-workspace.ts`
- * holds the rules), one workspace per vault: switching vaults shows that
- * vault's tabs, and coming back finds them as they were. Layouts and sticky
- * view keys also survive restarts in this machine's localStorage; editor
- * buffers and closed-tab history never go there.
- *
- * `openTabAtom` is the seam for everything that is not the shell: a plugin
- * asks for a tab by its descriptor (an agent session "to the side"), and the
- * shell's own effects (an app folding the sidebar) follow from the tab that
- * comes forward.
- */
-import { atom } from 'jotai'
+import { atom, type createStore } from 'jotai'
 import { atomWithLazy } from 'jotai/utils'
 
 import {
+  allTabs,
   emptyWorkspace,
   openInSplit,
   openTab,
   pairDocumentSession,
+  closeTab,
+  entryOf,
+  isSplit,
   tabIsOpen,
   trackRecent,
-  focusedTab,
+  focusedView,
+  presentedEntry,
+  entryId,
+  normalizeDestinations,
   type ShellWorkspace,
 } from './shell-workspace'
 import { openingBeside } from './alt-open'
-import { tabKey, type TabDescriptor } from './tab-descriptor'
+import { parseTabKey, tabKey, type TabDescriptor } from './tab-descriptor'
 import { activeRemoteAtom } from './vaults'
 import { advanceNavigationEpochAtom, navigationEpochAtom } from './navigation'
 
+import { sidebarAppsAtom } from './plugins'
+
 import { readWorkspaces, writeWorkspace } from './workspace-storage'
 
-// Lazy per store, not per module: restoration precedes even the first write,
-// without an onMount effect that could overwrite a user's early open request.
-const workspacesAtom = atomWithLazy<Record<string, ShellWorkspace>>(readWorkspaces)
+const storedWorkspacesAtom = atomWithLazy<Record<string, ShellWorkspace>>(readWorkspaces)
+const workspacesAtom = atom(
+  (get) => {
+    const apps = get(sidebarAppsAtom)
+    const stored = get(storedWorkspacesAtom)
+    const normalized = Object.fromEntries(
+      Object.entries(stored).map(([remote, ws]) => [
+        remote,
+        normalizeDestinations(ws, (key) => {
+          const tab = parseTabKey(key)
+          return tab?.kind === 'surface' &&
+            tab.id === undefined &&
+            apps.some((app) => app.id === tab.surface)
+            ? tabKey({ kind: 'app', id: tab.surface })
+            : key
+        }),
+      ]),
+    )
+    return Object.entries(normalized).every(([remote, ws]) => ws === stored[remote])
+      ? stored
+      : normalized
+  },
+  (_get, set, all: Record<string, ShellWorkspace>) => set(storedWorkspacesAtom, all),
+)
+
+export function subscribeToWorkspaces(store: ReturnType<typeof createStore>): () => void {
+  const sync = (): void => {
+    const stored = store.get(storedWorkspacesAtom)
+    const normalized = store.get(workspacesAtom)
+    if (normalized === stored) return
+    store.set(storedWorkspacesAtom, normalized)
+    for (const [remote, ws] of Object.entries(normalized)) {
+      if (ws !== stored[remote]) writeWorkspace(remote, ws)
+    }
+  }
+  const off = store.sub(workspacesAtom, sync)
+  sync()
+  return off
+}
+
 const EMPTY = emptyWorkspace()
+
+function entryIdOrNull(ws: ShellWorkspace): string | null {
+  const entry = presentedEntry(ws)
+  return entry === null ? null : entryId(entry)
+}
 
 type WorkspaceUpdate = ShellWorkspace | ((ws: ShellWorkspace) => ShellWorkspace)
 
-/** The workspace of the vault at `remote`, open or not: what a plugin
- *  watching its own vault's tabs reads, so a vault switch does not look like
- *  its tabs closing. */
 export const workspaceOfAtom = atom(
   (get) =>
     (remote: string): ShellWorkspace =>
       get(workspacesAtom)[remote] ?? EMPTY,
 )
 
-/** Write the workspace of the vault at `remote`, with a value or an update. */
 export const updateWorkspaceAtom = atom(
   null,
   (get, set, remote: string, update: WorkspaceUpdate): void => {
     const current = get(workspacesAtom)[remote] ?? EMPTY
     const next = trackRecent(typeof update === 'function' ? update(current) : update)
     if (next === current) return
-    set(workspacesAtom, (all) => ({ ...all, [remote]: next }))
+    set(workspacesAtom, { ...get(workspacesAtom), [remote]: next })
     if (
       remote === get(activeRemoteAtom) &&
-      (current.active !== next.active || focusedTab(current) !== focusedTab(next))
+      (entryIdOrNull(current) !== entryIdOrNull(next) || focusedView(current) !== focusedView(next))
     ) {
       set(advanceNavigationEpochAtom)
     }
-    // Synchronous and explicitly remote-addressed: no delayed save can land in
-    // the vault selected after this update (including an A→B→A switch).
     writeWorkspace(remote, next)
   },
 )
 
-/** The open vault's workspace. Written with a value or an update. */
 export const shellWorkspaceAtom = atom(
   (get): ShellWorkspace => get(workspacesAtom)[get(activeRemoteAtom) ?? ''] ?? EMPTY,
   (get, set, update: WorkspaceUpdate) =>
     set(updateWorkspaceAtom, get(activeRemoteAtom) ?? '', update),
 )
 
-/** A document navigation snapshot that can safely receive a later session. */
 export interface DocumentSessionTarget {
   remote: string
   path: string
   navigationEpoch: number
 }
 
-/** Capture the active vault and navigation epoch for an open document path. */
 export const captureDocumentSessionAtom = atom(
   (get) =>
     (path: string): DocumentSessionTarget | null => {
@@ -95,7 +125,26 @@ export const captureDocumentSessionAtom = atom(
     },
 )
 
-/** Pair a session only while the captured vault, document and navigation are current. */
+export const documentSessionViewAtom = atom(
+  (get) =>
+    (path: string): string | null => {
+      const workspace = get(shellWorkspaceAtom)
+      const documentKey = tabKey({ kind: 'doc', path })
+      const entry = entryOf(workspace, documentKey)
+      if (!isSplit(entry)) return null
+      const documentAt = entry.views.indexOf(documentKey)
+      const sessionKey = entry.views[documentAt + 1]
+      if (sessionKey === undefined) return null
+      const session = parseTabKey(sessionKey)
+      return session?.kind === 'session' && session.owner === 'agent' ? sessionKey : null
+    },
+  (get, set, path: string) => {
+    const sessionKey = get(documentSessionViewAtom)(path)
+    if (sessionKey === null) return
+    set(shellWorkspaceAtom, (current) => closeTab(current, sessionKey, true))
+  },
+)
+
 export const openDocumentSessionAtom = atom(
   null,
   (
@@ -120,15 +169,35 @@ export const openDocumentSessionAtom = atom(
   },
 )
 
-/** Open a tab, or select it where it is (its split, focused on it);
- *  `beside` makes a split of the active tab and it, or adds it to the
- *  active split. */
+const descriptorCache = new Map<
+  string,
+  { keys: readonly string[]; descriptors: readonly TabDescriptor[] }
+>()
+
+export function openTabDescriptorsAtom(remote: string) {
+  return atom((get): readonly TabDescriptor[] => {
+    const keys = allTabs(get(workspaceOfAtom)(remote))
+    const cached = descriptorCache.get(remote)
+    if (
+      cached &&
+      keys.length === cached.keys.length &&
+      keys.every((key, index) => key === cached.keys[index])
+    )
+      return cached.descriptors
+    const descriptors = keys.flatMap((key) => {
+      const descriptor = parseTabKey(key)
+      return descriptor === null ? [] : [descriptor]
+    })
+    descriptorCache.set(remote, { keys, descriptors })
+    return descriptors
+  })
+}
+
 export const openTabAtom = atom(
   null,
   (get, set, tab: TabDescriptor, options?: { beside?: boolean }) => {
     const key = tabKey(tab)
-    if (focusedTab(get(shellWorkspaceAtom)) === key) set(advanceNavigationEpochAtom)
-    // Read once, outside the update: reading spends the ⌥.
+    if (focusedView(get(shellWorkspaceAtom)) === key) set(advanceNavigationEpochAtom)
     const beside = options?.beside === true || openingBeside()
     set(shellWorkspaceAtom, (ws) => (beside ? openInSplit(ws, key) : openTab(ws, key)))
   },

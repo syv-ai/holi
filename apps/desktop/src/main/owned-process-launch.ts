@@ -27,11 +27,8 @@ type PrivateOwnedChild = PrivateManagedOwnedChild & {
 }
 interface PrivateLaunch {
   readonly lease: RetainedOwnedProgramLease
-  /** The original revoke promise once started, not the native Job-zero receipt.
-   * A successful HANDOFF leaves cleanup admission with the lease owner. */
   readonly resourceCleanup: Promise<void> | undefined
   readonly identity: Promise<{ pid: number; birth: string; launchId: string }>
-  /** Private physical pipe join, after the original completion settles. */
   joinControlClose(): Promise<void>
   acknowledge(): boolean
   onReady?: () => void
@@ -51,7 +48,7 @@ export function ownedLaunchControl(child: ChildProcess) {
   return launches.get(child)
 }
 
-/** Native fixture pinning only, not a plugin interface. @public */
+/** @public */
 export function ownedHelperIdentity(child: ChildProcess) {
   return (
     launches.get(child)?.identity ??
@@ -59,14 +56,13 @@ export function ownedHelperIdentity(child: ChildProcess) {
   )
 }
 
-/** Raw producer command for the native fixtures. @public */
+/** @public */
 export function windowsAdapterLaunch(env: NodeJS.ProcessEnv) {
   return win32Adapter('Run', env)
 }
 
 type WindowsOwnedChild = ManagedOwnedChild & { readonly ownedCompletion: Promise<OwnedCompletion> }
 
-/** Used only when the launch failed before a helper could be created. */
 export function notStartedOwnedChild(failure: unknown): WindowsOwnedChild {
   const child = Object.assign(new ChildProcess(), {
     stdin: new PassThrough(),
@@ -111,7 +107,7 @@ export function spawnOwnedLaunch(
   return launchOwned(plan, options, parentPid, retainDescendantsOnSuccess)
 }
 
-/** Internal producer with a native-fixture-only fault seam. @public */
+/** @public */
 export function launchOwned(
   plan: Launch,
   options: SpawnOptions,
@@ -137,7 +133,6 @@ export function launchOwned(
   },
 ): PrivateOwnedChild {
   const { signal, timeout, ...helperOptions } = options
-  // Like Node's spawn, reject invalid budgets synchronously, before creating a helper.
   if (timeout != null && !(Number.isInteger(timeout) && timeout >= 0)) {
     throw Object.assign(
       new RangeError(
@@ -159,8 +154,6 @@ export function launchOwned(
   const helperLaunch = windowsAdapterLaunch(launchEnv)
   if (signal?.aborted) return notStartedOwnedChild(abortError(signal))
   const spawnOptions: SpawnOptions = {
-    // Node still validates killSignal, but neither timeout nor signal may act
-    // directly on the helper.
     ...helperOptions,
     cwd: helperLaunch.cwd,
     env: launchEnv,
@@ -218,15 +211,11 @@ export function launchOwned(
   try {
     child = spawn(helperLaunch.file, helperLaunch.args, spawnOptions)
   } catch (failure) {
-    // Node throws native spawn failures with syscall 'spawn', before returning a child.
     const error = failure as NodeJS.ErrnoException
-    // With no AbortSignal and only fixed non-IPC stdio, synchronous validation
-    // and native spawn errors happen before ChildProcess is published.
     if (error instanceof Error) return notStartedOwnedChild(failure)
     throw failure
   }
   const stopSignal = ownedStopSignal(helperOptions.killSignal)
-  // Start at helper admission, not when authentication or Root startup finishes.
   let runtimeTimer = timeout ? setTimeout(onTimeout, timeout) : undefined
   function onTimeout() {
     clearRuntimeTimer()
@@ -292,8 +281,6 @@ export function launchOwned(
       removeAbortListener()
       if (retainDescendantsOnSuccess) return job.lease.revoke()
       if (!ordinaryRevoke) {
-        // Ordinary launches have no parent Job ticket. Join the producer, but
-        // keep the original proof failure rather than reporting missing cleanup authority.
         ordinaryRevoke = job.lease.revoke().catch((error: unknown) => {
           throw ownershipFailure ?? error
         })
@@ -349,9 +336,7 @@ export function launchOwned(
     if (!helperExited() && child.pid !== undefined) {
       try {
         killHelper('SIGKILL')
-      } catch {
-        // The closed control pipe also stops the producer; only exit proves it.
-      }
+      } catch {}
     }
     await Promise.all([controlClosed, joinHelperExit()])
   }
@@ -395,15 +380,13 @@ export function launchOwned(
     observe(event) {
       switch (event.type) {
         case 'hello':
-          // Freeze the exact epoch before a write can reach the producer, even
-          // if the write subsequently throws or the pipe loses its reply.
           if (retainDescendantsOnSuccess) job.bindForAuth(event.parentBirth)
           helperLastPhase = 'authenticated-hello'
           resolveIdentity({ pid: child.pid!, birth: event.birth, launchId })
           break
         case 'setup':
           if (event.mode === 'retained') {
-            job.adopt(event) // Already owned if REGISTERED is lost.
+            job.adopt(event)
             registrationFixture?.adopted?.(event)
           }
           helperLastPhase = 'setup-confirmed'
@@ -441,8 +424,6 @@ export function launchOwned(
             if (stopped) lease.revoke()
           } else {
             removeAbortListener()
-            // Start the single retained resource join before publishing physical
-            // EMPTY, but do not make Job-zero proof depend on the broker.
             job.releaseEmpty()
           }
           resolveCompletion(event.value)
@@ -461,8 +442,6 @@ export function launchOwned(
       ['EACCES', 'EAGAIN', 'EMFILE', 'ENFILE', 'ENOENT'].includes(error.code ?? '') &&
       transport.cancelBeforeSession()
     ) {
-      // Node reports these definitive OS spawn failures asynchronously. An
-      // arbitrary error (or a missing pid) cannot certify lack of a helper.
       spawnFailed = true
       rejectIdentity(error)
       resolveCompletion('not-started')
@@ -496,7 +475,6 @@ export function launchOwned(
   })
   if (signal?.aborted) process.nextTick(onAbort)
   child.stdin?.on('error', () => {
-    // Stdin is not the control transcript. Request cooperative stop on the private channel.
     child.kill('SIGTERM')
   })
   const keepsStdinOpen =
@@ -505,8 +483,6 @@ export function launchOwned(
     child.stdin?.write(`${spec}\n`)
     if (!keepsStdinOpen) child.stdin?.end()
   }
-  // Failed Windows spawns can still expose a stdin wrapper. Do not write to
-  // it before admission and let a speculative EPIPE mask the actual spawn error.
   if (child.pid) sendSpec()
   else child.once('spawn', sendSpec)
   transport.connect()
@@ -524,7 +500,6 @@ function ownedStopSignal(signal: SpawnOptions['killSignal']) {
       return name
     }
   }
-  // The Windows Job stops as a whole even for Node signals with no wire equivalent.
   return 'SIGTERM'
 }
 

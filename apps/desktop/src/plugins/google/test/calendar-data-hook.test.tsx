@@ -4,6 +4,7 @@ import { useGoogleCalendar } from '../renderer/calendar-data'
 
 const agenda = vi.fn()
 const schedule = vi.fn()
+const respond = vi.fn()
 const setCalendar = vi.fn()
 const calendars = vi.fn()
 const calendarMethods: Record<string, (params: Record<string, unknown>) => unknown> = {
@@ -11,6 +12,7 @@ const calendarMethods: Record<string, (params: Record<string, unknown>) => unkno
   'google.agendaCached': () => null,
   'google.calendars': (params) => calendars(params),
   'google.schedule': (params) => schedule(params),
+  'google.respond': (params) => respond(params),
   'google.setCalendar': (params) => setCalendar(params),
   'google.reschedule': () => ({ ok: true }),
   'google.unschedule': () => ({ ok: true }),
@@ -53,11 +55,42 @@ const range = { start: new Date(2026, 8, 7), end: new Date(2026, 8, 14) }
 afterEach(() => {
   agenda.mockReset().mockResolvedValue([])
   schedule.mockReset().mockResolvedValue({ id: 'new' })
+  respond.mockReset().mockResolvedValue({ ok: true })
   setCalendar.mockReset().mockResolvedValue({ ok: true })
   calendars.mockReset().mockResolvedValue([])
 })
 
 describe('useGoogleCalendar context fencing', () => {
+  test('RSVP targets the selected calendar/account and never reloads a departed context', async () => {
+    const write = deferred<{ ok: boolean }>()
+    respond.mockReturnValueOnce(write.promise)
+    agenda.mockResolvedValue([])
+    const { result, rerender } = renderHook(
+      ({ account }) => useGoogleCalendar('same-vault', account),
+      { initialProps: { account: 'person-a' } },
+    )
+    act(() => result.current.showRange(range))
+    await waitFor(() => expect(agenda).toHaveBeenCalledTimes(1))
+    let response!: Promise<void>
+    act(() => {
+      response = result.current.respond('secondary-calendar', 'invitation', 'tentative')
+    })
+    expect(respond).toHaveBeenCalledWith({
+      remote: 'same-vault',
+      expectedAccountSub: 'person-a',
+      calendarId: 'secondary-calendar',
+      id: 'invitation',
+      answer: 'tentative',
+    })
+    rerender({ account: 'person-b' })
+    await waitFor(() => expect(agenda).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      write.resolve({ ok: true })
+      await response
+    })
+    expect(agenda).toHaveBeenCalledTimes(2)
+  })
+
   test('a write completion reloads the latest visible range, not the range it started in', async () => {
     const write = deferred<{ id: string }>()
     schedule.mockReturnValueOnce(write.promise)

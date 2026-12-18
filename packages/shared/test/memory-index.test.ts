@@ -1,11 +1,3 @@
-/**
- * The memory indexer.
- *
- * The theme running through all of it: **this thing maintains, it never
- * enforces**. Every test below that feeds it a broken file asserts that it
- * produced a sensible entry rather than that it complained, because the caller
- * is a pre-commit transform and a transform may never block a commit.
- */
 import { describe, expect, it } from 'vitest'
 import {
   MEMORY_INDEX,
@@ -32,7 +24,6 @@ describe('isMemoryPath', () => {
   })
 
   it('leaves an ordinary note that happens to live under a memory folder alone', () => {
-    // The same rule `AGENTS.md` already gets: the path is the whole identity.
     expect(isMemoryPath('notes/memory/x.md')).toBe(false)
     expect(isMemoryPath('memory.md')).toBe(false)
   })
@@ -43,8 +34,6 @@ describe('isMemoryPath', () => {
 })
 
 describe('isSharedMemoryPath', () => {
-  // The one rule here whose failure is worse than untidiness: the index is
-  // committed, and a personal memory's title must appear in no committed file.
   it('refuses a personal memory', () => {
     expect(isSharedMemoryPath('.holi/memory/salary.local.md')).toBe(false)
     expect(isSharedMemoryPath('.holi/memory/people/ada.local.md')).toBe(false)
@@ -97,7 +86,6 @@ describe('readMemoryEntry fills gaps rather than refusing them', () => {
   })
 
   it('does not repeat the H1 as the description', () => {
-    // The H1 IS the title; printing it twice on one line says nothing twice.
     const entry = readMemoryEntry('.holi/memory/x.md', '# Plan style\n\nPlans stay lean.\n')
     expect(entry.title).toBe('Plan style')
     expect(entry.description).toBe('Plans stay lean.')
@@ -124,8 +112,6 @@ describe('readMemoryEntry fills gaps rather than refusing them', () => {
   })
 
   it('survives an unterminated frontmatter fence — a file mid-edit', () => {
-    // splitFrontmatter throws here, and a memory being typed must not be able to
-    // take a commit down with it.
     const entry = readMemoryEntry('.holi/memory/typing.md', '---\ntype: convention\n')
     expect(entry.type).toBe('note')
     expect(entry.title).toBe('typing')
@@ -155,8 +141,6 @@ describe('readMemoryEntry fills gaps rather than refusing them', () => {
   })
 
   it('collapses a multi-line description to one line', () => {
-    // Everything it emits sits inside one list item, where a newline ends the
-    // entry early.
     const entry = readMemoryEntry(
       '.holi/memory/x.md',
       withFrontmatter('type: t', 'One\nfact\nhere.\n'),
@@ -199,8 +183,6 @@ describe('renderMemoryIndex', () => {
   })
 
   it('substitutes a `]` in a title, which would otherwise break the link', () => {
-    // The grammar is `\[\[([^\]\n]+)\]\]` and has no escape sequence, so a `]`
-    // ends the body early and the reader gets raw brackets instead of a link.
     const out = renderMemoryIndex([entry('.holi/memory/a.md', 't', 'The [redacted] fact')])
     expect(out).toContain('[[.holi/memory/a.md|The [redacted) fact]]')
   })
@@ -211,7 +193,6 @@ describe('renderMemoryIndex', () => {
   })
 
   it('ends with exactly one newline, so `normalize-md` has nothing to tidy', () => {
-    // The two transforms would otherwise take turns rewriting this file.
     for (const out of [
       renderMemoryIndex([]),
       renderMemoryIndex([entry('.holi/memory/a.md', 't', 'A')]),

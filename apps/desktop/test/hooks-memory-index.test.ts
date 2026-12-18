@@ -1,11 +1,3 @@
-/**
- * `memory-index` — the index lands in the commit that changed the memory.
- *
- * Against a real repo because the transform reads the working tree, and because
- * the two claims worth guarding are both about *not* doing work: it must cost
- * nothing on a commit that touches no memory, and it must not report a change
- * when the index it would write is the one already there.
- */
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
@@ -56,10 +48,6 @@ describe('memory-index', () => {
   })
 
   it('does nothing at all when the commit touches no memory', async () => {
-    // The common case by a distance: this runs on every commit and most commits
-    // are note edits. Asserted by the index never appearing, which is the only
-    // observable difference between "returned early" and "scanned and found
-    // nothing".
     await write(
       '.holi/memory/shell.md',
       memory('environment', 'Shell quirks', 'bare node is broken'),
@@ -72,7 +60,6 @@ describe('memory-index', () => {
   })
 
   it('indexes the whole tree, not just the file that was staged', async () => {
-    // Indexing from the diff would drop every memory this commit did not touch.
     await write('.holi/memory/a.md', memory('convention', 'A', 'the first'))
     await write('.holi/memory/b.md', memory('convention', 'B', 'the second'))
 
@@ -85,7 +72,6 @@ describe('memory-index', () => {
   })
 
   it('never lists a personal memory, because the index is committed', async () => {
-    // The one rule here whose failure is worse than untidiness.
     await write('.holi/memory/shared.md', memory('convention', 'Shared', 'everyone sees this'))
     await write('.holi/memory/salary.local.md', memory('person', 'Salary', 'nobody else sees this'))
 
@@ -108,8 +94,6 @@ describe('memory-index', () => {
   })
 
   it('reports no change when the index on disk is already right', async () => {
-    // A `changed` entry the runner restages for a file nothing rewrote is an
-    // empty commit, on every memory edit that did not move a title.
     await write('.holi/memory/a.md', memory('convention', 'A', 'the first'))
     await stageMemories()
     await memoryIndex(repo, added('.holi/memory/a.md'))
@@ -156,9 +140,6 @@ describe('memory-index', () => {
   })
 
   it('re-indexes when a memory is deleted, so the index stops naming it', async () => {
-    // The reason `StagedChanges` carries deletions at all. The four transforms
-    // that predate this one rewrite the changed file itself, so a file going
-    // away is nothing to them; this one's output is a list of what EXISTS.
     await write('.holi/memory/a.md', memory('convention', 'A', 'the first'))
     await write('.holi/memory/b.md', memory('convention', 'B', 'the second'))
     await stageMemories()
@@ -214,8 +195,6 @@ describe('memory-index inside the runner', () => {
 
     expect(run.changed).toEqual([MEMORY_INDEX])
     expect(run.failed).toEqual([])
-    // Staged, not merely written: `git diff --cached --name-only` is what the
-    // commit is about to record.
     const staged = await plainGit(repo, ['diff', '--cached', '--name-only'])
     expect(staged).toContain(MEMORY_INDEX)
   })

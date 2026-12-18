@@ -1,7 +1,3 @@
-/**
- * PDF's renderer side (docs/features/pdf.md): a `.pdf` opens in the viewer,
- * and a markdown note's row menu offers Convert to PDF.
- */
 import { fileKind } from '@holi/shared'
 import type { RendererPlugin } from '@/plugin-api'
 import { PDF_INFO } from '../info'

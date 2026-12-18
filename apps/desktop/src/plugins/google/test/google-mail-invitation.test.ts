@@ -22,8 +22,6 @@ import { createMailInvitationStore } from '../main/mail-invitation-store'
 import { createVaultAccounts } from '../main/vault-accounts'
 import { GoogleTokenStore, type StoredGoogleAuth } from '../main/token-store'
 
-// Exercise a concurrent observation while the real journal has written its
-// pending file but has not atomically published the reservation.
 let onReservationPublication: (() => Promise<void>) | undefined
 vi.mock('node:fs/promises', async (load) => {
   const fs = await load<typeof import('node:fs/promises')>()
@@ -84,7 +82,6 @@ const unicodeUid = 'réunion-�'
 const withUnicodeUid = (source: string) =>
   source.replace('conference-series-1234567890-long-\r\n folded-uid', unicodeUid)
 
-/** A real invalid byte in place of the correctly encoded replacement character. */
 function invalidUidBytes(source: string): Buffer {
   const [prefix, suffix] = withUnicodeUid(source).split('�')
   return Buffer.concat([Buffer.from(prefix!), Buffer.from([0xff]), Buffer.from(suffix!)])
@@ -224,8 +221,6 @@ type SparseCancellation = {
   originalStartTime: NonNullable<ReturnType<typeof event>['originalStartTime']>
 }
 
-/** Models the account-scoped Google resources the UI sees. Writes update the
- * provider state (or fail) and the next UI read has to recover that state. */
 async function rig(agendaCache?: GoogleCache, secondMailbox?: { userData: string; email: string }) {
   const userData = secondMailbox?.userData ?? (await mkdtemp(join(tmpdir(), 'holi-invitation-')))
   if (!secondMailbox) tempDirs.push(userData)
@@ -247,8 +242,6 @@ async function rig(agendaCache?: GoogleCache, secondMailbox?: { userData: string
     calendarUidQueries: [] as string[],
     events: new Map<string, ReturnType<typeof event>[]>(),
     hiddenInvitationIds: new Set<string>(),
-    // CalendarList can report a readable subscription while events.list sees
-    // a later ACL downgrade. An exact get with this role still masks the event.
     freeBusyEventCollections: new Set<string>(),
     eventRoleOverrides: new Map<string, 'reader' | 'writer'>(),
     instanceRoleOverrides: new Map<string, 'reader'>(),
@@ -274,7 +267,6 @@ async function rig(agendaCache?: GoogleCache, secondMailbox?: { userData: string
     eventCollectionErrors: new Map<string, number>(),
     hiddenCalendars: [] as string[],
     calendarOverrides: { 'hidden@example.com': false } as Record<string, boolean>,
-    // Applied PATCHes requesting Calendar updates, not notification receipts.
     calendarUpdateRequests: [] as {
       calendar: string
       eventId: string
@@ -293,7 +285,6 @@ async function rig(agendaCache?: GoogleCache, secondMailbox?: { userData: string
     expandedPages: null as unknown[] | null,
     navigationRefusal: null as { status: number; reason?: string } | null,
     navigationFetch: null as ((signal: AbortSignal) => Promise<Response | void>) | null,
-    // These fixture calendars have fixed UTC offsets over the dates under test.
     calendarDateOffsets: new Map<string, string>(),
     exactCalendarError: null as number | 'non-json' | null,
     exactCalendarRows: new Map<
@@ -315,7 +306,6 @@ async function rig(agendaCache?: GoogleCache, secondMailbox?: { userData: string
     refreshOnInstanceCopy: false,
     onRefresh: async (): Promise<Response | void> => {},
     onRevoke: async () => {},
-    // Exact Gmail resources and index entries can differ from threads.get.
     sent: new Map<string, ReturnType<typeof gmailMessage>>(),
     fullSentMessage: (message: ReturnType<typeof gmailMessage>) => message,
     sentVisible: true,
@@ -1089,8 +1079,6 @@ it.each(['timed invitation', 'all-day occurrence'] as const)(
     expect(await read()).toMatchObject(readOnly)
     await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
-    // A complete collection can omit the copy, but its exact resource is
-    // still present and must not turn the read-only card into a Gmail target.
     state.primaryPages = [{ kind: 'calendar#events' }]
     const reopened = restart()
     expect(await reopened.read()).toMatchObject(readOnly)
@@ -1677,8 +1665,6 @@ it.each(['thread', 'separate-thread'])(
     expect(await reopened.read()).toMatchObject(pending)
     await expect(reopened.respond('tentative')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
-    // The index now points to the receipt itself, but the full GET no longer
-    // corroborates SENT membership, even if the thread snapshot still does.
     const receipt = state.sent.get('reply-1')!
     state.sent.set(receipt.id, { ...receipt, labelIds: ['INBOX'] })
     state.sentSearchBody = { messages: [{ id: receipt.id, threadId: receipt.threadId }] }
@@ -1732,8 +1718,6 @@ it.each(['missing', 'wrong RFC ID'] as const)(
     expect(await reopened.read()).toMatchObject(pending)
     await expect(reopened.respond('tentative')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
-    // A recovered full GET still cannot settle while another resource owns
-    // the same RFC ID. Only the original, uniquely corroborated, can settle.
     state.sent.set(acknowledged.id, acknowledged)
     expect(await reopened.read()).toMatchObject(pending)
     state.sent.delete(substitute.id)
@@ -1865,8 +1849,6 @@ it('requires updated material even when the same-sequence predecessor could not 
     .replace('Upstairs', 'Downstairs')
     .replace('https://meet.google.com/abc-defg-hij', 'Bring the plans')
   state.messages.push(gmailMessage('latest', 300, latest))
-  // Neither an omitted location nor omitted prose proves the revision, even
-  // if Calendar confirms the other changed field.
   for (const fields of [{ location: 'Downstairs' }, { description: 'Bring the plans' }]) {
     state.events.set('primary', [{ ...copy, ...fields }])
     expect(await read()).toMatchObject({ identity: { messageId: 'latest' }, canRespond: false })
@@ -2075,7 +2057,6 @@ it('prefers a corroborated Sent answer but honors REQUEST PARTSTAT and an explic
     ),
   )
   expect(await read()).toMatchObject({ responseStatus: 'needsAction' })
-  // Returning to the earlier material cannot resurrect Sent through the reset.
   state.messages.push(
     gmailMessage('new', 600, alreadyAnswered.replace('20240701T090000Z', '20240704T090000Z')),
   )
@@ -2192,8 +2173,6 @@ it.each([
 
     state.navigationRefusal = refusal
     await expect(list()).rejects.toMatchObject({ code: refusal.code })
-    // A request for the already-recorded answer does not send and still cannot
-    // return a normal card from a refused read.
     await expect(respond('declined')).rejects.toMatchObject({ code: refusal.code })
     expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
 
@@ -2236,8 +2215,6 @@ it.each(['timeout', 'non-json'])(
     if (failure === 'non-json') {
       state.navigationFetch = async () => new Response('<html>invalid provider response</html>')
     } else {
-      // Abort the same request signal that fetch receives, rejecting with its
-      // deadline reason just as fetch does. No timers or simulated HTTP status.
       let deadline: AbortController
       vi.spyOn(AbortSignal, 'timeout').mockImplementation(
         () => (deadline = new AbortController()).signal,
@@ -2272,7 +2249,6 @@ it.each(['timeout', 'non-json'])(
     const { state, list } = await rig()
     state.messages = [gmailMessage('series-request', 200, seriesWithException())]
     state.events.set('primary', [event({ id: 'series', series: true })])
-    // Expire the token only after the authoritative Calendar collection read.
     state.refreshOnPrimaryCopy = true
     state.onRefresh = async () => {
       if (failure === 'timeout') throw new DOMException('OAuth request timed out', 'TimeoutError')
@@ -2322,7 +2298,6 @@ it('joins an embedded exception only when Calendar verifies its original slot an
     responseTargetKey: series!.responseTargetKey,
   }
   expect(series).toMatchObject(skipsStale)
-  // A current URL alone is not proof; the actual start and end are still stale.
   const wrongTime = { ...stale, hangoutLink: newRoom }
   state.instances.set('primary', [wrongTime, later])
   expect(await read()).toMatchObject(skipsStale)
@@ -2381,7 +2356,6 @@ it('orders embedded and separately mailed evidence for Join and occurrence respo
     htmlLink: null,
   }
 
-  // Arrival and a matching row cannot override a newer embedded revision.
   state.messages = [series, separatelyMailed('20240701T090000Z')]
   expect(await join()).toMatchObject({ conferenceUrl: later.hangoutLink, canRespond: true })
   expect(await occurrence()).toMatchObject(withheld)
@@ -2407,7 +2381,6 @@ it('orders embedded and separately mailed evidence for Join and occurrence respo
 
   state.events.set('primary', [event({ id: 'series', series: true })])
   state.instances.set('primary', [providerRow, later])
-  // Neither of two different versions with the same revision fields proves the slot.
   state.messages = [series, separatelyMailed(stamp)]
   expect(await join()).toMatchObject({ conferenceUrl: later.hangoutLink })
   expect(await occurrence()).toMatchObject(withheld)
@@ -2491,14 +2464,13 @@ it('does not order conflicting MIME alternatives as independent embedded revisio
   state.instances.set('primary', [moved, next])
   state.messages = [master, redelivery, intermediate]
   const series = await read(thread, 'series')
-  // Two real deliveries can order the exceptions even though the master is unchanged.
   expect(series).toMatchObject({ canRespond: true, conferenceUrl: embeddedRoom })
 
   master.payload.mimeType = 'multipart/alternative'
   master.payload.parts.push(redelivery.payload.parts[1]!)
   state.messages = [master, intermediate]
   const { invitations } = await list()
-  expect(invitations).toHaveLength(2) // The alternatives did not make occurrence cards.
+  expect(invitations).toHaveLength(2)
   const rsvp = {
     identity: series!.identity,
     responseTargetKey: series!.responseTargetKey,
@@ -2510,7 +2482,6 @@ it('does not order conflicting MIME alternatives as independent embedded revisio
     htmlLink: next.htmlLink,
   })
 
-  // Equivalent alternatives leave the independently mailed update in force.
   master.payload.parts[2] = gmailMessage(
     'equivalent',
     100,
@@ -2520,8 +2491,6 @@ it('does not order conflicting MIME alternatives as independent embedded revisio
   const current = { ...rsvp, conferenceUrl: separateRoom, htmlLink: moved.htmlLink }
   expect(await read(thread, 'series')).toMatchObject(current)
 
-  // Even if the alternatives still disagree, strictly newer independent proof
-  // can reinstate the slot without granting either branch authority.
   master.payload.parts[2] = redelivery.payload.parts[1]!
   state.messages[1] = gmailMessage('newer', 400, movedRequest('20240704T090000Z', separateRoom))
   expect(await read(thread, 'series')).toMatchObject(current)
@@ -2551,7 +2520,6 @@ it('requires a verified live embedded revision to reinstate a slot covered by an
 
   state.messages = [withCancellation(movedRequest('20240701T090000Z', room))]
   expect(await series()).toMatchObject(withheld)
-  // An exception with no independent organizer evidence cannot restore Join.
   state.messages = [
     withCancellation(reinstated.replace(`ORGANIZER;CN=Host:mailto:${organizer}\r\n`, '')),
   ]
@@ -2576,8 +2544,6 @@ it.each(['PUBLISH', 'EXPORT'] as const)(
     const next = upcomingInstance('next', '2024-07-25', 'https://meet.google.com/klm-nopq-rst')
     first.attendees[0]!.responseStatus = 'accepted'
     next.attendees[0]!.responseStatus = 'needsAction'
-    // The occurrence moved a week. Its actual end, not its original slot,
-    // controls Join; DATE ends are midnight in the server's calendar zone.
     state.calendarDateOffsets.set('primary', '+09:00')
     state.instances.set(
       'primary',
@@ -2701,8 +2667,6 @@ it('skips a declined legacy series occurrence without losing it as Calendar evid
   state.instances.set('primary', [declined])
   expect(await read()).toMatchObject({ scope: 'series', conferenceUrl: null, htmlLink: null })
 
-  // The expanded resource is still present even though the UID collection
-  // and its master are now gone. Do not fall back to a Gmail response.
   state.events.clear()
   const occurrence = invite().replace('END:VEVENT', 'RECURRENCE-ID:20240718T150000Z\r\nEND:VEVENT')
   state.messages = [gmailMessage('update', 300, occurrence)]
@@ -2734,7 +2698,7 @@ it.each([
     const master = event({ id: 'series', series: true })
     const slotB = upcomingInstance('slot-b', '2099-07-10', 'https://meet.google.com/xyz-abcd-efg')
     slotB.originalStartTime = { dateTime: '2099-07-09T15:00:00Z' }
-    state.events.set('primary', [master]) // Unexpanded UID results expose only the master.
+    state.events.set('primary', [master])
     const row =
       discovery === 'UID-less child before a failed continuation'
         ? { ...slotB, iCalUID: undefined, organizer: undefined }
@@ -2753,7 +2717,6 @@ it.each([
           ),
         )
       }
-      // Page 2 is unavailable, but page 1 already established a resource.
       state.expandedPages = [{ kind: 'calendar#events', items: [row], nextPageToken: '1' }]
     }
     expect(await read()).toMatchObject({
@@ -2763,7 +2726,7 @@ it.each([
       htmlLink: discovery === 'joined' ? slotB.htmlLink : master.htmlLink,
     })
 
-    state.events.clear() // The master now returns 404. The instance still returns 200.
+    state.events.clear()
     const request = (slot: string) =>
       invite('REQUEST', 'DTSTART:20990710T150000Z\r\nDTEND:20990710T160000Z').replace(
         'END:VEVENT',
@@ -2924,7 +2887,6 @@ it('follows cancellation and reinstatement at the original slot when joining a s
   )
   const master = event({ id: 'series', series: true })
   const next = upcomingInstance('next', '2099-07-10', 'https://meet.google.com/xyz-abcd-efg')
-  // Google still shows the moved instance as confirmed, in a different room.
   const original = '2099-07-09T15:00:00Z'
   next.originalStartTime = { dateTime: original }
   const later = upcomingInstance('later', '2099-07-16', 'https://meet.google.com/klm-nopq-rst')
@@ -3003,7 +2965,7 @@ it('follows cancellation and reinstatement at the original slot when joining a s
     cancelled: false,
     canRespond: false,
     responseTargetKey: null,
-    conferenceUrl: newRoom, // Current mail material, not the stale Calendar room.
+    conferenceUrl: newRoom,
     htmlLink: null,
   })
   expect(await series()).toMatchObject({
@@ -3151,8 +3113,6 @@ it.each([
       const visible = await read()
       expect(visible).toMatchObject({ canRespond: true, conferenceUrl: room })
       state.messages.push(broken)
-      // The broken revision retains its own card, but cannot confirm cancellation
-      // or let the older card respond even to an already-recorded answer.
       expect((await list()).invitations).toEqual(
         expect.arrayContaining([
           expect.objectContaining(withheld),
@@ -3194,8 +3154,6 @@ it.each([
       { from: guest },
     )
     state.messages = [unrelated, broken]
-    // A same-UID organizer collision is already disputed when it is in the
-    // exact same scope. Across scopes, it must not poison this request.
     expect(
       (await list()).invitations.find(({ identity }) => identity.messageId === unrelated.id),
     ).toMatchObject({ canRespond: true })
@@ -3225,8 +3183,6 @@ it('covers a separately mailed slot with an authenticated cancelled REQUEST for 
   const cancel = series('STATUS:CANCELLED')
   const readSlot = () => read(thread, 'occurrence')
 
-  // Neither a contradictory envelope nor an authenticated other organizer,
-  // older revision, or invalid STATUS can cancel this occurrence.
   for (const candidate of [
     gmailMessage('wrong-from', 350, cancel, { from: guest }),
     gmailMessage('wrong-organizer', 350, cancel.replace(organizer, guest), { from: guest }),
@@ -3337,7 +3293,6 @@ it('withholds navigation on a disputed occurrence and skips it for series Join u
 
   state.messages.push(
     gmailMessage('slot-reinstated', 500, request('20240703T090000Z')),
-    // A dispute at the same wall-clock slot on another UID does not suppress this series.
     gmailMessage('other-request', 600, request(stamp).replace('folded-uid', 'other-series')),
     gmailMessage(
       'other-cancel',
@@ -3514,7 +3469,6 @@ it.each(['organizer', 'UID hint'])(
     })
     expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
 
-    // A series without a usable Calendar organizer is not a verified parent.
     master.organizer = { email: '', self: false }
     expect((await list()).invitations).toEqual([])
   },
@@ -3610,7 +3564,6 @@ it.each([
     expect(await read()).toMatchObject({ scope, canRespond: false })
     if (row === 'cancelled root') expect(await read()).toMatchObject({ cancelled: true })
 
-    // events.list is complete but now omits the same still-readable resource.
     state.primaryPages = [{ kind: 'calendar#events' }]
     const reopened = restart()
     expect(await reopened.read()).toMatchObject({ scope, canRespond: false })
@@ -3677,14 +3630,12 @@ it.each([
     else state.primaryPageErrors.set(1, 503)
     expect(await read()).toMatchObject({ responseStatus: null, canRespond: false })
 
-    // A later query omits the row, but its exact resource is still there.
     state.primaryPages = [page]
     const reopened = restart()
     expect(await reopened.read()).toMatchObject({ responseStatus: null, canRespond: false })
     await expect(reopened.respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
     expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
 
-    // Only complete absence and an actual exact-resource 404 allow Gmail.
     state.events.clear()
     expect(await reopened.read()).toMatchObject({ responseStatus: 'needsAction', canRespond: true })
     expect(await reopened.respond('accepted')).toMatchObject({ channel: 'gmail', outcome: 'sent' })
@@ -3871,7 +3822,7 @@ it.each(['PUBLISH', 'EXPORT'] as const)(
       hangoutLink: room,
     }
     secondaryCopy.attendees[0]!.responseStatus = 'needsAction'
-    secondaryCopy.attendees[1]!.responseStatus = 'declined' // Another guest is not self.
+    secondaryCopy.attendees[1]!.responseStatus = 'declined'
     state.events.set('primary', [primaryCopy])
     state.events.set(secondary.id, [secondaryCopy])
     expect((await list()).invitations).toEqual([])
@@ -4008,11 +3959,9 @@ it.each(['PUBLISH', 'EXPORT'] as const)(
     const copy = { ...event({ id: 'moved', occurrence: true }), htmlLink: '' }
     state.events.set('primary', [copy])
     clock.mockReturnValue(Date.parse('2024-07-18T14:00:00Z'))
-    expect((await list()).invitations).toEqual([]) // Self declined; no mail URL fallback.
+    expect((await list()).invitations).toEqual([])
     copy.attendees[0]!.responseStatus = 'needsAction'
 
-    // The original slot was a week earlier. The actual occurrence is joinable
-    // before it starts, while ongoing, and in the grace period. Both links come from mail.
     for (const time of ['14:00:00', '15:30:00', '16:59:59']) {
       clock.mockReturnValue(Date.parse(`2024-07-18T${time}Z`))
       expect(await read()).toMatchObject({ scope: 'occurrence', conferenceUrl, htmlLink })
@@ -4071,8 +4020,6 @@ it('uses the calendar-zone end of the exact DATE occurrence, not a future neighb
   state.events.set('primary', [event({ id: 'series', series: true, allDay: true }), copy])
   state.instances.set('primary', [copy, neighbor])
 
-  // The implicit end is midnight July 19 in the calendar's zone (15:00 UTC).
-  // Calendar can return an empty page before the qualifying exact occurrence.
   clock.mockReturnValue(Date.parse('2024-07-18T15:59:59Z'))
   expect(await read()).toMatchObject({
     scope: 'occurrence',
@@ -4092,7 +4039,6 @@ it('uses the calendar-zone end of the exact DATE occurrence, not a future neighb
     htmlLink: null,
     canRespond: false,
   })
-  // At the same instant a different calendar zone still has time left.
   state.calendarDateOffsets.set('primary', '-04:00')
   expect(await read()).toMatchObject({ htmlLink: copy.htmlLink })
 })
@@ -4203,8 +4149,6 @@ it.each(['EXPORT', 'PUBLISH'] as const)(
       .replace('SUMMARY:Design sync\r\n', '')
       .replace('LOCATION:Upstairs\r\n', '')
     state.messages = [gmailMessage('legacy', 200, source, { from: guest })]
-    // Both the Calendar and the self guest would be writable for a genuine REQUEST.
-    // Use Calendar's actual details, not the room or stamp carried by the export.
     const copy = {
       ...event({ location: 'Conference room' }),
       sequence: 5,
@@ -4231,7 +4175,6 @@ it.each(['EXPORT', 'PUBLISH'] as const)(
       recordedResponseStatus: null,
       sentResponseStatus: null,
     })
-    // In particular, this already-recorded answer is not an RSVP no-op.
     await expect(respond('accepted')).rejects.toMatchObject({ code: 'CONFLICT' })
     expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
   },
@@ -4260,7 +4203,7 @@ it.each(
     state.attachments.set('legacy', source)
     const copy = {
       ...event({ id: 'shared', location: 'Upstairs' }),
-      attendees: [event().attendees[1]!], // Neither organizer nor guest is the connected mailbox.
+      attendees: [event().attendees[1]!],
       hangoutLink: 'https://meet.google.com/abc-defg-hij',
       htmlLink: 'https://calendar.google.com/calendar/event?eid=shared',
     }
@@ -4292,8 +4235,6 @@ it.each(
     const refusal = { code: withOrganizer ? 'FORBIDDEN' : 'CONFLICT' }
     await expect(respond('accepted')).rejects.toMatchObject(refusal)
     if (role === 'writer') {
-      // Even an independently writable guest copy holding this answer cannot
-      // turn the export into an RSVP no-op or a response target.
       copy.attendees = [{ ...event().attendees[0]!, responseStatus: 'accepted' }]
       expect(await read()).toMatchObject({ canRespond: false, responseTargetKey: null })
       await expect(respond('accepted')).rejects.toMatchObject(refusal)
@@ -4326,7 +4267,7 @@ it('withholds a shared publication without an exact readable copy and never subs
     { ...copy, iCalUID: 'unrelated-event' },
     { ...copy, organizer: { email: guest, self: false } },
     { ...copy, sequence: 2 },
-    { ...copy, attendees: [event().attendees[0]!] }, // Actual self declined.
+    { ...copy, attendees: [event().attendees[0]!] },
   ]) {
     state.events.set(shared, [lookalike])
     expect((await list()).invitations).toEqual([])
@@ -4335,8 +4276,6 @@ it('withholds a shared publication without an exact readable copy and never subs
   state.freeBusyEventCollections.add(shared)
   expect((await list()).invitations).toEqual([])
   state.freeBusyEventCollections.clear()
-  // A linkless copy can supply facts, but an email link must never stand in
-  // for a Calendar event URL or verified conference room on a shared calendar.
   expect(await read()).toMatchObject({
     kind: 'meeting',
     title: copy.summary,
@@ -4397,8 +4336,6 @@ it.each([false, true])(
       canRespond: false,
       responseTargetKey: null,
     })
-    // A fully identified cancellation does not need a mailbox attendee to
-    // withhold shared navigation, but an older one cannot defeat reinstatement.
     const full = { ...stale, ...sparse, sequence: 3 }
     state.secondaryUidItems.set(shared, [master, full])
     expect(await read()).toMatchObject(nextLinks)
@@ -4788,7 +4725,6 @@ it.each([
     state.events.set('primary', [{ ...event({ occurrence: true }), originalStartTime }])
     expect(await read()).toMatchObject({ scope: 'occurrence', canRespond: false })
 
-    // A complete list may omit either row while its underlying resource remains.
     state.primaryPages = [{ kind: 'calendar#events' }]
     expect(await restart().read()).toMatchObject({ scope: 'occurrence', canRespond })
     expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
@@ -4802,7 +4738,6 @@ it('retains a listed occurrence for its own slot, not the slot being read', asyn
   const slotA = event({ id: 'slot-a', occurrence: true })
   const slotB = {
     ...event({ id: 'slot-b', occurrence: true }),
-    // A moved exception may have the same displayed time as a different slot.
     originalStartTime: { dateTime: '2024-07-25T11:00:00-04:00' },
     htmlLink: 'https://calendar.google.com/calendar/event?eid=slotB',
   }
@@ -4815,8 +4750,6 @@ it('retains a listed occurrence for its own slot, not the slot being read', asyn
     htmlLink: slotA.htmlLink,
   })
 
-  // The master and slot A are gone. The UID collection also omits the still
-  // readable slot B; that resource cannot become A's target or block A's absence.
   state.primaryPages = [{ kind: 'calendar#events' }]
   state.events.set('primary', [slotB])
   state.instances.clear()
@@ -4824,8 +4757,6 @@ it('retains a listed occurrence for its own slot, not the slot being read', asyn
   expect(await reopened.read()).toMatchObject({ canRespond: true, htmlLink: null })
   await expect(respond('accepted')).rejects.toMatchObject({ code: 'CONFLICT' })
 
-  // A new invitation for B must not use Gmail while B still exists, nor can
-  // the known exact resource provide RSVP or navigation when omitted from the list.
   state.messages = [gmailMessage('request-b', 300, request('20240725T150000Z'))]
   expect(await reopened.read()).toMatchObject({
     identity: { messageId: 'request-b', recurrenceId: '2024-07-25T15:00:00.000Z' },
@@ -4883,8 +4814,6 @@ it.each([
     const part = latest.payload.parts[1]!
     part.mimeType = mimeType
     part.headers![0]!.value = contentType
-    // Discovery still offers the invitation reader; neither the contradictory
-    // rendition nor the older REQUEST can authorize a response.
     expect(await call('thread', { id: 'thread' })).toMatchObject({
       messages: expect.arrayContaining([
         expect.objectContaining({ id: 'latest', hasCalendarPayload: true }),
@@ -4971,15 +4900,12 @@ it('ignores obsolete confirmed receipts before exhausting the shared evidence bu
     expect(await respond('accepted')).toMatchObject({ outcome: 'sent', refreshPending: false })
   }
   for (let sequence = 1; sequence < 12; sequence++) {
-    // Still indexed by exact RFC Message-ID, but GET → search → GET would no
-    // longer corroborate the old parent and would cost three reads each.
     const headers = state.sent.get(`reply-${sequence}`)!.payload.headers
     for (const header of headers) {
       if (header.name === 'In-Reply-To' || header.name === 'References')
         header.value = '<different-parent@example.net>'
     }
   }
-  // Keep the latest answer even though its original parent is no longer visible.
   state.messages = [gmailMessage('redelivery', 300, invite('REQUEST', '', 12, '20240702T090000Z'))]
   const reopened = restart()
   expect(await reopened.read()).toMatchObject({ responseStatus: 'accepted', canRespond: true })
@@ -5002,8 +4928,6 @@ it('does not answer a rolled-back or conflicting REQUEST after a confirmed Gmail
   expect(await read()).toMatchObject({ identity: { messageId: 'current' }, canRespond: true })
   expect(await respond('accepted')).toMatchObject({ channel: 'gmail', refreshPending: false })
 
-  // Matching material can carry the prior answer forward. An explicit change
-  // on that delivery must not lose the confirmed version during compaction.
   state.messages = [older, redelivery]
   expect(await read()).toMatchObject({ responseStatus: 'accepted', canRespond: true })
   expect(await respond('tentative')).toMatchObject({ channel: 'gmail', refreshPending: false })
@@ -5033,8 +4957,6 @@ it('does not answer a rolled-back or conflicting REQUEST after a confirmed Gmail
   const olderCopy = event()
   state.events.set('primary', [olderCopy])
   expect(await reopened.read()).toMatchObject({ ...blocked, recordedResponseStatus: 'declined' })
-  // A fresh Calendar answer belongs to that copy only, including when the
-  // user asks for the same answer; the old card cannot establish a no-op.
   await expect(reopened.respond('declined')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   state.events.clear()
 
@@ -5079,7 +5001,6 @@ it.each(['calendar', 'gmail'] as const)(
   async (channel) => {
     const { state, read, respond, restart } = await rig()
     const replacement = 'replacement@example.org'
-    // Change prose in the Gmail case without also removing a conference link.
     const priorDescription = channel === 'gmail' ? 'Review the sketches' : undefined
     const request = invite('REQUEST', '', 4)
     const prior = (
@@ -5096,8 +5017,6 @@ it.each(['calendar', 'gmail'] as const)(
     const writesBeforeUpdate = [state.calendarPatchAttempts, state.sendAttempts]
 
     const latest = prior.replace('20240701T090000Z', '20240702T090000Z').replace(guest, replacement)
-    // The Gmail case also changes prose: even a current roster cannot prove
-    // a changed description that the provider omits.
     const description = 'Bring the plans'
     state.messages = [
       gmailMessage(
@@ -5108,8 +5027,6 @@ it.each(['calendar', 'gmail'] as const)(
           : latest,
       ),
     ]
-    // The same Calendar resource still has the prior roster and answer. The
-    // connected mailbox remains the unique self attendee in both revisions.
     oldCopy.attendees[0]!.responseStatus = 'accepted'
     state.events.set('primary', [oldCopy])
     const reopened = restart()
@@ -5126,8 +5043,6 @@ it.each(['calendar', 'gmail'] as const)(
     expect(await reopened.read()).toMatchObject(blocked)
     await expect(reopened.respond('declined')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
-    // Collection omission cannot turn the already observed resource into
-    // permission to fall back to Gmail while the exact GET still finds it.
     state.primaryPages = [{ kind: 'calendar#events' }]
     expect(await reopened.read()).toMatchObject(blocked)
     await expect(reopened.respond('declined')).rejects.toMatchObject({ code: 'FORBIDDEN' })
@@ -5218,7 +5133,6 @@ it('retains same-sequence material across confirmed answer replacements and rest
     expect(await reopened.read()).toMatchObject(blocked)
     await expect(reopened.respond('declined')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   }
-  // Omitting the stale copy from the collection still cannot permit Gmail.
   state.primaryPages = [{ kind: 'calendar#events' }]
   expect(await reopened.read()).toMatchObject(blocked)
   await expect(reopened.respond('declined')).rejects.toMatchObject({ code: 'FORBIDDEN' })
@@ -5283,8 +5197,6 @@ it('does not treat an older journal anchor as complete Calendar material', async
   await expect(reopened.respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
 
-  // The actual source lets us compare the provider's copy and retain what it
-  // needed to prove, even if this old REQUEST later leaves the conversation.
   state.messages.unshift(prior)
   expect(await reopened.read()).toMatchObject({ canRespond: true })
   expect(await reopened.respond('accepted')).toMatchObject({
@@ -5342,7 +5254,6 @@ it('does not retarget the first click when Calendar omits or replaces a displaye
   state.events.set('primary', [first])
   expect(await read()).toMatchObject({ canRespond: true })
 
-  // Google can omit a resource from events.list while events.get still sees it.
   state.primaryPages = [{ kind: 'calendar#events' }]
   await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   expect(await restart().read()).toMatchObject({ canRespond: false })
@@ -5457,7 +5368,6 @@ it.each(['collection recovers', 'resource deleted'] as const)(
 
     state.omitAfterPatch = false
     if (resolution === 'collection recovers') {
-      // The old exact resource still exists, but doesn't prove the newly selected revision.
       const moved = invite('REQUEST', '', 3, '20240702T090000Z').replace('Upstairs', 'Downstairs')
       state.messages.push(gmailMessage('moved', 300, moved))
       expect(await reopened.read()).toMatchObject({
@@ -5535,8 +5445,6 @@ it('remembers the identity of an RSVP-ineligible Calendar copy until exact delet
   state.events.set('primary', [{ ...copy, sequence: 2 }])
   expect(await read()).toMatchObject({ canRespond: false })
   await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
-  // A distinct copy at the selected sequence can also prove existence even
-  // when its provider material is insufficient for RSVP.
   const other = { ...event({ id: 'status-missing' }), status: undefined }
   other.attendees[0]!.responseStatus = undefined
   state.events.set('primary', [other])
@@ -5607,8 +5515,6 @@ it('isolates Calendar locator exhaustion by invitation and authenticated mailbox
   expect(await a.read()).toMatchObject({ canRespond: true, responseTargetKey: expect.any(String) })
   expect(a.state.originalGets).toContain(original.id)
 
-  // Repeated observations didn't take another slot. The first distinct copy
-  // beyond the budget is observed by the real invitation capability.
   const excess = event({ id: 'not-retained' })
   a.state.events.set('primary', [excess])
   expect(await a.read()).toMatchObject({ canRespond: true })
@@ -5766,8 +5672,6 @@ it('retains an active primary copy with the exact UID and no organizer address',
   expect(await read()).toMatchObject(blocked)
   await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
-  // A complete UID collection is not absence while exact GET still returns
-  // the resource. Its complete organizer details cannot authorize a write either.
   state.primaryPages = [{ kind: 'calendar#events' }]
   const reopened = restart()
   expect(await reopened.read()).toMatchObject(blocked)
@@ -5806,7 +5710,6 @@ it.each(['primary', 'secondary@example.com'])(
     await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await expect(respond('declined')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
-    // CalendarList's reader observation also cannot be upgraded by a writer page.
     if (calendar === 'primary') state.primaryCalendarRole = 'reader'
     else state.secondaryCalendars[0]!.accessRole = 'reader'
     state.eventRoleOverrides.set(calendar, 'writer')
@@ -5845,8 +5748,6 @@ it.each(['primary', 'secondary@example.com'])(
     expect((await list()).invitations.map(({ canRespond }) => canRespond)).toEqual([true, true])
 
     state.events.set(calendar, [copy])
-    // Complete UID reads are still from the writable snapshot. The exact
-    // miss is followed by a CalendarList entry that sees the new role.
     state.afterExactCalendarMiss = () => state.eventRoleOverrides.set(calendar, 'reader')
     const readOnly = { canRespond: false, responseTargetKey: null }
     const result = await list()
@@ -5859,8 +5760,6 @@ it.each(['primary', 'secondary@example.com'])(
     })
     const missing = result.invitations.find(({ identity }) => identity.uid === gone.iCalUID)!
     expect(missing).toMatchObject(readOnly)
-    // Even when preflight reads only the selected card, its known locator
-    // finds the lost role. It must not authorize falling back to Gmail.
     state.eventRoleOverrides.clear()
     await expect(
       call('respondToMailInvitation', {
@@ -5877,8 +5776,6 @@ it.each(['primary', 'secondary@example.com'])(
     await expect(respond('declined')).rejects.toMatchObject({ code: 'FORBIDDEN' })
     expect(state.sendAttempts + state.calendarPatchAttempts).toBe(0)
 
-    // A fresh writer entry does not undo the reader role already observed by
-    // the collection reads. A new read can establish restored write access.
     state.afterExactCalendarMiss = () => state.eventRoleOverrides.set(calendar, 'writer')
     for (const card of (await list()).invitations) expect(card).toMatchObject(readOnly)
     state.afterExactCalendarMiss = () => {}
@@ -5921,7 +5818,6 @@ it('uses the strictest UID and instance page role at final Calendar preflight', 
   state.instances.set('primary', [instance])
   expect(await read()).toMatchObject({ canRespond: true })
 
-  // A refresh happens after the initial response lookup and before dispatch.
   state.refreshOnInstanceCopy = true
   state.onRefresh = async () => {
     state.instanceRoleOverrides.set('primary', 'reader')
@@ -5936,8 +5832,6 @@ it('uses the strictest UID and instance page role at final Calendar preflight', 
   }
   expect(await read()).toMatchObject(readOnly)
 
-  // A later owner page (even the exact original-slot instance page) cannot
-  // undo the downgrade seen earlier in this same read.
   state.instanceRoleOverrides.clear()
   state.primaryPages = [
     { kind: 'calendar#events', accessRole: 'reader', items: [master], nextPageToken: '1' },
@@ -5953,7 +5847,6 @@ it('requires current event read access before an empty secondary UID page permit
   const calendar = 'secondary@example.com'
   state.secondaryCalendars = [{ id: calendar, selected: true, accessRole: 'reader' }]
   state.events.set(calendar, [event()])
-  // CalendarList still advertises reader; events.list can now only give free/busy.
   state.freeBusyEventCollections.add(calendar)
   expect(await read()).toMatchObject({
     canRespond: false,
@@ -5983,8 +5876,6 @@ it('requires access to a known secondary calendar before its event 404 permits G
   state.secondaryCalendars = [secondary]
   state.events.set(secondary.id, [event()])
   expect(await read()).toMatchObject({ canRespond: true, recordedResponseStatus: 'declined' })
-  // The event still exists. Complete UID discovery does not see it, and an
-  // exact GET without read access returns the same 404 as deletion.
   state.secondaryUidItems.set(secondary.id, [])
   const reopened = restart()
   const blocked = { canRespond: false, responseTargetKey: null }
@@ -6001,9 +5892,6 @@ it('requires access to a known secondary calendar before its event 404 permits G
   expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
   state.events.delete(secondary.id)
   expect(await reopened.read()).toMatchObject({ canRespond: true })
-  // The initial response read sees a real deletion. During final preflight
-  // Google first returns the old writable subscription and a complete UID
-  // list, then loses access before the exact read (also a 404).
   let uidReads = 0
   state.afterSecondaryUidRead = () => {
     if (++uidReads === 2) {
@@ -6014,7 +5902,7 @@ it('requires access to a known secondary calendar before its event 404 permits G
   await expect(reopened.respond('accepted')).rejects.toMatchObject({ code: 'CONFLICT' })
   expect(state.sendAttempts).toBe(0)
   state.secondaryCalendars = [secondary]
-  expect(await reopened.read()).toMatchObject(blocked) // Restored access reveals the exact event.
+  expect(await reopened.read()).toMatchObject(blocked)
   state.events.delete(secondary.id)
   expect(await reopened.read()).toMatchObject({ canRespond: true })
   expect(await reopened.respond('accepted')).toMatchObject({ outcome: 'sent', channel: 'gmail' })
@@ -6050,7 +5938,6 @@ it.each(['mailbox', 'other mailbox', 'ambiguous self'] as const)(
     expect(await read()).toMatchObject(blocked)
     await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
-    // The UID collection is now empty while the exact resource still exists.
     state.secondaryUidItems.set(secondary, [])
     const reopened = restart()
     if (membership === 'mailbox') {
@@ -6059,7 +5946,7 @@ it.each(['mailbox', 'other mailbox', 'ambiguous self'] as const)(
       state.messages = [source]
       expect(await reopened.read()).toMatchObject(blocked)
       await expect(reopened.respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
-      state.events.delete(secondary) // Exact 404 and a complete empty UID collection.
+      state.events.delete(secondary)
     }
     expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
     expect(await reopened.read()).toMatchObject({ canRespond: true })
@@ -6097,7 +5984,6 @@ it('retains sparse primary cancellations until every possible exact copy is gone
   state.primaryPages = [{ kind: 'calendar#events', items: [{ ...second, iCalUID: undefined }] }]
   expect(await read()).toMatchObject(unverified)
 
-  // The complete collection now omits both rows, but exact GET still sees them.
   state.primaryPages = [{ kind: 'calendar#events' }]
   const reopened = restart()
   const blocked = { canRespond: false, recordedResponseStatus: null, responseTargetKey: null }
@@ -6153,15 +6039,11 @@ it.each([
     }
     expect(await read()).toMatchObject({ ...blocked, cancelled: false })
     if (status === 'confirmed') {
-      // Even a fresh organizer and self attendee do not turn the query's
-      // parent binding into payload UID proof.
       state.instances.set('primary', [{ ...sparse, organizer: copy.organizer }])
       expect(await read()).toMatchObject(blocked)
     }
     await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
-    // The complete UID list is empty and the master returns 404. The instance
-    // still returns 200, even if only an incomplete collection ever showed it.
     state.events.clear()
     const reopened = restart()
     expect(await reopened.read()).toMatchObject(blocked)
@@ -6241,8 +6123,6 @@ it.each([
       })
     }
 
-    // Complete lists and a readable 404 for the parent do not erase the
-    // child observed before a collection failure. Its exact GET still works.
     state.events.clear()
     state.messages = [gmailMessage('update', 300, slotRequest)]
     const reopened = restart()
@@ -6298,8 +6178,6 @@ it('remembers a sparse secondary sibling from legacy DATE navigation without usi
   state.events.set(calendar, [master])
   state.instances.set(calendar, [selected, sibling])
 
-  // At the exclusive end plus the grace hour the selected row has dropped
-  // out. The sibling is in the provider's window, but belongs to another slot.
   clock.mockReturnValue(Date.parse('2024-07-18T16:00:00Z'))
   expect(await read()).toMatchObject({
     scope: 'occurrence',
@@ -6486,7 +6364,6 @@ it('does not settle a Calendar response while the matching copy still reports th
 it('marks contradictory Sent readback instead of settling or offering to send the same answer again', async () => {
   const { state, read, respond } = await rig()
   const previous = acceptedReply('<update@example.net>')
-  // Gmail reports the pre-existing competing answer as later than the just-filed reply.
   state.sentInternalDate = 501
   state.messages.push({ ...previous, internalDate: '700' })
   expect(await read()).toMatchObject({ responseStatus: 'accepted', canRespond: true })
@@ -6514,7 +6391,6 @@ it('uses a newer Gmail answer on a verified old parent after equivalent REQUEST 
   const decline = gmailMessage(
     'gmail-decline',
     700,
-    // An old iTIP DTSTAMP does not order Gmail messages.
     invite('REPLY', '', 3, '20240101T000000Z').replace('ATTENDEE:', 'ATTENDEE;PARTSTAT=DECLINED:'),
     { sent: true, parent, method: 'REPLY' },
   )
@@ -6553,8 +6429,6 @@ it('uses a newer Gmail answer on a verified old parent after equivalent REQUEST 
   expect(await reopened.respond('tentative')).toMatchObject({ outcome: 'unchanged' })
   expect(state.sendAttempts).toBe(2)
 
-  // The second confirmed Holi answer compacted the first receipt. An even
-  // later Sent reply to the original (now absent) REQUEST still belongs here.
   const lateAccepted = gmailMessage(
     'late-original-accept',
     1100,
@@ -6565,7 +6439,6 @@ it('uses a newer Gmail answer on a verified old parent after equivalent REQUEST 
     `"Example, Me" (nested (comment)) <${person}>`
   lateAccepted.payload.headers.find(({ name }) => name === 'To')!.value =
     `Undisclosed:;, "Host, Organizer" <${organizer}> (host)`
-  // Independent manual replies do not claim to match Holi's organizer-only send.
   lateAccepted.payload.headers.push({ name: 'Cc', value: guest })
   state.messages.push(lateAccepted)
   const afterCompaction = restart()
@@ -6576,8 +6449,6 @@ it('uses a newer Gmail answer on a verified old parent after equivalent REQUEST 
   })
   expect(await afterCompaction.respond('accepted')).toMatchObject({ outcome: 'unchanged' })
 
-  // Even an anchor's original reply needs uncontested ownership. A plain
-  // claimant found after compaction leaves later mail on a possible-only parent.
   const anchorRfcId = state.sent
     .get('reply-1')!
     .payload.headers.find(({ name }) => name === 'Message-ID')!.value
@@ -6586,7 +6457,6 @@ it('uses a newer Gmail answer on a verified old parent after equivalent REQUEST 
     sent: true,
     threadId: 'another-thread',
   })
-  // Even a non-Sent claim in Spam contests a compacted Sent anchor.
   anchorClaim.labelIds = ['SPAM']
   state.sent.set(anchorClaim.id, anchorClaim)
   const disputedAnswer = { sentResponseStatus: null, responseStatus: null, canRespond: false }
@@ -6594,8 +6464,6 @@ it('uses a newer Gmail answer on a verified old parent after equivalent REQUEST 
   state.sent.delete(anchorClaim.id)
   expect(await restart().read()).toMatchObject({ sentResponseStatus: 'accepted', canRespond: true })
 
-  // Plain mail claiming the now-absent parent invalidates even a persisted
-  // anchor. Its later valid REPLY still contests the older redelivery receipt.
   const claim = gmailMessage('plain-claim', 1150, undefined, { rfcId: '<plain@example.net>' })
   claim.payload.headers.push({ name: 'message-id', value: parent })
   state.messages.push(claim)
@@ -6638,7 +6506,6 @@ it('uses a newer Gmail answer on a verified old parent after equivalent REQUEST 
   })
   expect(await afterTransition.respond('declined')).toMatchObject({ outcome: 'unchanged' })
 
-  // Same UID and sequence don't let old parents cross an explicit RSVP reset.
   state.messages.push(
     gmailMessage(
       'mailbox-reset',
@@ -6832,10 +6699,8 @@ it('does not settle a newer reservation through a compacted parent without a cor
   const staleAnchor = structuredClone(anchorReply)
   state.messages.push(later, staleAnchor)
   state.sentIndexed = false
-  // An empty search is fine when the full anchor GET corroborates the reply.
   expect(await reopened.read()).toMatchObject({ sentResponseStatus: 'accepted', canRespond: true })
   const blocked = { sentResponseStatus: null, responseStatus: null, canRespond: false }
-  // The exact resource still owns its RFC Message-ID and is labelled SENT.
   for (const field of ['To', 'alternative answer'] as const) {
     state.sent.set(anchorReply.id, contradictoryReply(anchorReply, field))
     expect(await reopened.read()).toMatchObject(blocked)
@@ -6845,8 +6710,6 @@ it('does not settle a newer reservation through a compacted parent without a cor
   await expect(reopened.respond('declined')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   state.messages.splice(-2)
 
-  // An unthreaded send without a returned locator stays reserved until there
-  // is an exact receipt or independent proof after the contested receipt.
   state.sentIndexed = false
   state.sendReplyMode = 'empty'
   await reopened.read()
@@ -6863,8 +6726,6 @@ it('does not settle a newer reservation through a compacted parent without a cor
   })
   state.sent.set(duplicate.id, duplicate)
   state.sentIndexed = true
-  // The index no longer sees the historical reply and its direct GET is 404,
-  // despite threads.get still returning a stale row with the SENT label.
   state.sent.delete(anchorReply.id)
   state.messages.push(later, staleAnchor)
   expect(await reopened.read()).toMatchObject({ ...blocked, responsePending: true })
@@ -7044,7 +6905,6 @@ it.each(['invalid base64', 'declared size mismatch'])(
       const mail = gmailMessage(id, timestamp, source, {
         sent,
         parent: replyParent,
-        // Underreport by more than base64 padding but stay well within the scan limits.
         declaredSize: Buffer.byteLength(source) - (defect === 'declared size mismatch' ? 10 : 0),
       })
       if (defect === 'invalid base64') mail.payload.parts[1]!.body.data = '!bad!'
@@ -7119,7 +6979,6 @@ it('keeps transient calendar attachment failures local to possible Sent replies'
   expect(await read()).toMatchObject({ sentResponseStatus: 'declined', canRespond: true })
   expect(await respond('declined')).toMatchObject({ outcome: 'unchanged' })
 
-  // Account refusals are not leaf-local, even on an unrelated Sent message.
   state.attachmentErrors.set(unrelated.id, 401)
   await expect(list()).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
   state.attachmentErrors.delete(unrelated.id)
@@ -7171,8 +7030,6 @@ it.each(['inline', 'attachment'] as const)(
       ),
     ]
     const attached = storage === 'attachment'
-    // The attached variant has no MIME method hint. Neither variant may
-    // turn the bad UID into the literal U+FFFD in the real invitation.
     const method = attached ? undefined : 'REPLY'
     const invalid = invalidUidBytes(
       invite('REPLY').replace('ATTENDEE:', 'ATTENDEE;PARTSTAT=TENTATIVE:'),
@@ -7323,8 +7180,6 @@ it.each(['ok', 'empty'] as const)(
       canRespond: false,
     })
     state.sent.delete(plain.id)
-    // A send-resource 404 can race the index. Once indexed, the same ID may
-    // become readable without another write or even a second public read.
     state.receiptMissOnce = sendReplyMode === 'ok'
     expect(await reopened.read()).toMatchObject({
       sentResponseStatus: 'accepted',
@@ -7343,8 +7198,6 @@ it('keeps a Gmail acknowledgement binding when its journal update fails', async 
   const acknowledgedId = 'reply-1'
   const otherId = 'different-gmail-id'
   state.beforeSendAcknowledgement = async () => {
-    // The request already crossed the durable dispatch gate. Block the actual
-    // atomic write without touching the committed journal or its read path.
     await mkdir(temporary)
     const sent = state.sent.get(acknowledgedId)!
     state.sent.set(otherId, { ...sent, id: otherId })
@@ -7367,15 +7220,12 @@ it('keeps a Gmail acknowledgement binding when its journal update fails', async 
   await expect(respond('tentative')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
   await rm(temporary, { recursive: true })
-  // A new session has only the durable reservation. A matching index/body
-  // cannot stand in for the lost acknowledgement, even with writes restored.
   const reopened = restart()
   expect(await reopened.read()).toMatchObject(unresolved)
   await expect(reopened.respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   expect(await read()).toMatchObject(unresolved)
   expect(await restart().read()).toMatchObject(unresolved)
 
-  // When the exact acknowledged resource appears, read-only Retry settles it.
   const substitute = state.sent.get(otherId)!
   state.sent.delete(otherId)
   state.sent.set(acknowledgedId, { ...substitute, id: acknowledgedId })
@@ -7390,8 +7240,6 @@ it('keeps a Gmail acknowledgement binding when its journal update fails', async 
   expect(await afterRecovery.read()).toMatchObject(settled)
   expect(await afterRecovery.respond('accepted')).toMatchObject({ outcome: 'unchanged' })
 
-  // Only the confirmed A can anchor a later answer to the vanished REQUEST.
-  // The indexed substitute must not have left independent parent proof.
   state.messages = [
     gmailMessage('redelivery', 700, invite('REQUEST', '', 3, '20240702T090000Z')),
     { ...acceptedReply('<update@example.net>'), internalDate: '1200' },
@@ -7480,8 +7328,6 @@ it('requires unique account-wide ownership before settling an in-thread Gmail re
   })
   expect(await reopened.respond('accepted')).toMatchObject({ outcome: 'unchanged' })
 
-  // Losing unique ownership after confirmation does not erase the dispatch
-  // or turn either the old answer or a different answer into a new send.
   state.sent.set(plain.id, plain)
   expect(await restart().read()).toMatchObject({ responseStatus: null, canRespond: false })
   await expect(respond('tentative')).rejects.toMatchObject({ code: 'FORBIDDEN' })
@@ -7622,8 +7468,6 @@ it('keeps a confirmed dispatch unresolved after a parent collision until indepen
     { sent: true, parent: '<redelivery@example.net>', method: 'REPLY' },
   )
   state.messages.push(decline)
-  // Even if the separately filed original receipt disappears, a tie cannot
-  // settle the dispute and a later independently owned reply can.
   state.sentVisible = false
   expect(await reopened.read()).toMatchObject(blocked)
   decline.internalDate = '700'
@@ -7645,7 +7489,7 @@ it('keeps a confirmed dispatch unresolved after a parent collision until indepen
 it('cannot order a competing Sent answer against a receipt with a malformed Gmail timestamp', async () => {
   const { state, read, respond, list } = await rig()
   state.replyThread = 'separate-sent-thread'
-  state.sendReplyMode = 'empty' // Recover through the exact RFC Message-ID index.
+  state.sendReplyMode = 'empty'
   state.sentInternalDate = 501
   await read()
   expect(await respond('accepted')).toMatchObject({ channel: 'gmail', refreshPending: false })
@@ -7788,7 +7632,6 @@ it('remembers an independently identified wrong-parent instance without authoriz
   }
   state.events.set(secondary, [event({ id: 'series', series: true })])
   state.instances.set(secondary, [child])
-  // A malformed /instances response, independent of what exact resource GETs return.
   state.rawInstancePage = { kind: 'calendar#events', accessRole: 'writer', items: [child] }
   const blocked = { scope: 'occurrence', canRespond: false, responseTargetKey: null }
   expect(await read()).toMatchObject(blocked)
@@ -7821,7 +7664,6 @@ it('skips a cancelled original slot even when the expanded Calendar view still l
   state.events.set('primary', [master])
   const cancelled = { ...stale, status: 'cancelled', sequence: 4, updated: '2024-06-01T09:00:00Z' }
   state.instances.set('primary', [cancelled, later])
-  // Expanded and exact instances reads can see different provider revisions.
   const page = { kind: 'calendar#events' }
   state.expandedPages = [{ ...page, items: [stale] }]
   const first = await read(thread, 'series')
@@ -7857,8 +7699,6 @@ it('skips a cancelled original slot even when the expanded Calendar view still l
   expect(state.sendAttempts).toBe(0)
 
   state.messages.push(gmailMessage('reinstated', 300, request.replace('SEQUENCE:3', 'SEQUENCE:5')))
-  // Even a larger expanded sequence isn't enough while the selected mailed
-  // revision and the expanded material disagree.
   expect(await read(thread, 'series')).toMatchObject(nextLink)
   const live = { ...stale, sequence: 5 }
   state.instances.set('primary', [live, later])
@@ -7887,7 +7727,7 @@ it('withholds an exact occurrence cancelled by newer Calendar evidence, but not 
     ...event({ id: 'instance', occurrence: true }),
     status: 'cancelled',
     sequence: 4,
-    updated: '2024-06-01T09:00:00Z', // Not the organizer's revision timestamp.
+    updated: '2024-06-01T09:00:00Z',
     hangoutLink: room,
   }
   child.attendees[0]!.responseStatus = 'accepted'
@@ -7945,7 +7785,6 @@ it.each(['single', 'series'] as const)(
       hangoutLink: room,
     }
     root.attendees[0]!.responseStatus = 'accepted'
-    // A deleted master need not retain RRULE or its original interval.
     const { start: _start, end: _end, ...tombstone } = root
     state.primaryPages = [{ kind: 'calendar#events', items: [tombstone] }]
     const blocked = {
@@ -8022,8 +7861,6 @@ it('keeps series RSVP on the master while unexpanded exceptions suppress stale J
     },
   ])
 
-  // Only actual mailbox evidence may suppress a live link. A secondary
-  // calendar may name the mailbox as a guest without holding its self copy.
   const secondary = 'secondary@example.com'
   const unproven = { ...tombstone, attendees: [{ ...tombstone.attendees[0]!, self: false }] }
   state.secondaryCalendars.push({ id: secondary, selected: true, accessRole: 'writer' })
@@ -8050,7 +7887,6 @@ it('keeps series RSVP on the master while unexpanded exceptions suppress stale J
   expect(state.calendarPatchAttempts).toBe(1)
   expect(state.sendAttempts).toBe(0)
 
-  // An older exception isn't a substitute for proof of the live revision.
   tombstone.sequence = 2
   expect(await read()).toMatchObject({
     recordedResponseStatus: 'accepted',
@@ -8116,8 +7952,6 @@ it.each(['timed primary', 'all-day secondary'] as const)(
       else state.primaryPages = [{ kind: 'calendar#events', items }]
     }
     state.instances.set(calendar, [stale])
-    // The query's UID is not proof that a sparse row from another parent
-    // belongs to this series, even at the same original slot.
     uidCollection([master, { ...tombstone, id: 'other-child', recurringEventId: 'other-parent' }])
     expect(await read()).toMatchObject({ conferenceUrl: room, htmlLink: stale.htmlLink })
 
@@ -8174,15 +8008,12 @@ it('skips an original slot with a sparse instances tombstone in both the series 
     gmailMessage('series', 400, seriesWithException()),
     gmailMessage('old-occurrence', 200, movedRequest('20240701T090000Z', room)),
   ]
-  // Unexpanded events.list exposes only the master; events.instances alone
-  // exposes the tombstone. The expanded view still advertises the old room.
   state.events.set('primary', [master])
   state.sparseInstanceRows.set('primary', [tombstone])
   state.expandedPages = [
     { kind: 'calendar#events', items: [stale], nextPageToken: '1' },
     { kind: 'calendar#events', items: [later] },
   ]
-  // Even an exact query must not associate a row from a different parent.
   state.rawInstancePage = {
     kind: 'calendar#events',
     items: [{ ...tombstone, recurringEventId: 'other-parent' }],
@@ -8246,8 +8077,6 @@ it('uses a known occurrence resource’s sparse cancellation only to restrict se
   state.patchMode = 'response-lost'
   expect(await respond('accepted')).toMatchObject({ outcome: 'uncertain', refreshPending: true })
 
-  // Only events.get sees the tombstone while checking the unresolved child
-  // response. Neither unexpanded events.list nor events.instances expose it.
   state.patchMode = 'ok'
   state.instances.clear()
   state.primaryPages = [{ kind: 'calendar#events', items: [master] }]
@@ -8296,11 +8125,8 @@ it('compares a full known-resource tombstone for series Join without requiring a
   ]
   state.events.set('primary', [master])
   state.instances.set('primary', [stale])
-  // Learn the exact ID from a public read, without dispatching a child RSVP.
   expect(await read(thread, 'occurrence')).toMatchObject({ canRespond: true, conferenceUrl: room })
 
-  // Only events.get sees the cancellation. The original REQUEST and exact
-  // instance are omitted, but the expanded view still offers the stale room.
   state.messages = [series]
   state.instances.clear()
   const tombstone = {
@@ -8348,8 +8174,6 @@ it('compares a full known-resource tombstone for series Join without requiring a
   )
   state.instances.set('primary', [reinstated])
   state.expandedPages[0] = { kind: 'calendar#events', items: [reinstated], nextPageToken: '1' }
-  // The exact read still reports sequence 4. Only the verified new REQUEST
-  // and current occurrence can restore the slot; the old tombstone can't win.
   expect(await read(thread, 'series')).toMatchObject({
     recordedResponseStatus: 'accepted',
     conferenceUrl: reinstated.hangoutLink,
@@ -8417,7 +8241,6 @@ it('requires a verified different parent before disregarding a possible Calendar
   })
   await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
-  // The collection may hide the disputed rows without deleting their resources.
   state.primaryPages = [{ kind: 'calendar#events' }]
   const reopened = restart()
   expect(await reopened.read()).toMatchObject({ scope: 'occurrence', canRespond: false })
@@ -8427,7 +8250,6 @@ it('requires a verified different parent before disregarding a possible Calendar
   state.primaryPages = null
   const currentParent = event({ id: 'series', series: true })
   state.events.set('primary', [tombstone, currentParent, instance])
-  // A name match alone does not corroborate the original slot in the series.
   expect(await reopened.read()).toMatchObject({ scope: 'occurrence', canRespond: false })
   state.instances.set('primary', [instance])
   tombstone.sequence = identity.sequence
@@ -8677,8 +8499,6 @@ it.each(['full message', 'exact Message-ID index'] as const)(
       responseStatus: null,
       sentResponseStatus: null,
     }
-    // The other card is still readable; neither the index nor the full
-    // envelope alone is enough to settle the pending response.
     const { invitations } = await reopened.list()
     expect(invitations).toHaveLength(2)
     expect(invitations.find(({ identity }) => identity.uid === uid)).toMatchObject(pending)
@@ -8738,7 +8558,6 @@ it.each([
     await expect(respond('tentative')).rejects.toMatchObject({ code })
     state.receiptError = 404
     state.sentSearchError = null
-    // The index may return a missing individual message, not a missing collection.
     expect(await reopened.read()).toMatchObject({ responsePending: true, canRespond: false })
     state.receiptError = null
     expect(await reopened.read()).toMatchObject({ responseStatus: 'accepted', canRespond: true })

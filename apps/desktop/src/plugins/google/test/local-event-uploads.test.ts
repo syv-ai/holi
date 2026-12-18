@@ -138,7 +138,6 @@ describe('local Calendar file uploads', () => {
           )
           const sent = Buffer.from(await new Response(init?.body).arrayBuffer())
           receivedBinary = sent.includes(bytes)
-          // A 2xx with malformed JSON may represent a completed write.
           return new Response('{not json', { status: 200 })
         }
         throw new Error(`unexpected request: ${url}`)

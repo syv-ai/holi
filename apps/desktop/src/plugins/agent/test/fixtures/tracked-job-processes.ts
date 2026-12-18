@@ -13,7 +13,6 @@ export function absent(pid: number): boolean {
   }
 }
 
-/** Track only newly launched children in this fixture's unique tmpdir root. */
 export function trackedJobProcesses(root: string) {
   const children: Array<{
     child: ReturnType<typeof spawnOwnedProgram>

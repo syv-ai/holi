@@ -1,9 +1,3 @@
-/**
- * The scribe session: how it is started, fed per group rather than per
- * minute (only while idle, and only once three minutes of new transcript
- * wait, or the person pressed Summarise now), told a person's note at once,
- * and given the final pass with the last lines at Stop. The agent is a fake.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CapabilityError } from '../../../main/capabilities/error'
 import { firstMessage, groupsChangeMessage, tellMessage } from '../shared/scribe-prompt'
@@ -17,7 +11,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** A line a minute: chunk n starts at n·60 s, its line at n·60 + 0.5 to + 2.5. */
 const MINUTE = 60
 
 async function meetingRig(opts: Parameters<typeof engineRig>[0] = {}) {
@@ -85,18 +78,15 @@ describe('the scribe', () => {
     rig.sessions('idle')
     for (const n of [0, 1, 2]) await rig.say(n)
     await vi.advanceTimersByTimeAsync(10 * 60_000)
-    // Two minutes of transcript, and plenty of wall time: still nothing.
     expect(rig.sentTo(SCRIBE)).toEqual([])
     await rig.say(3)
     await until(() => rig.sentTo(SCRIBE).length === 1)
     const first = rig.sentTo(SCRIBE)[0]!
     for (const n of [0, 1, 2, 3]) expect(first).toContain(`[${n}] Me (${n}:00)`)
-    // The groups so far: the first, open, as the first line made it.
     expect(first).toContain('Groups so far:\n[0] (untitled) (0:00–now, open)')
     expect(rig.meeting.scribeCursor).toBe(3)
     expect(rig.meeting.scribeState).toBe('working')
 
-    // While its turn runs, three more minutes wait.
     for (const n of [4, 5, 6]) await rig.say(n)
     await vi.advanceTimersByTimeAsync(60_000)
     expect(rig.sentTo(SCRIBE)).toHaveLength(1)
@@ -119,7 +109,6 @@ describe('the scribe', () => {
     expect(rig.sentTo(SCRIBE)[0]).toContain('[0] Me (0:00)')
     expect(rig.sentTo(SCRIBE)[0]).toContain('Summarise now')
 
-    // Pressed mid-turn, it waits for the turn to end, then goes with nothing new.
     await rig.meetings.summarise(rig.meetingId)
     await vi.advanceTimersByTimeAsync(30_000)
     expect(rig.sentTo(SCRIBE)).toHaveLength(1)
@@ -128,7 +117,6 @@ describe('the scribe', () => {
     expect(rig.sentTo(SCRIBE)[1]).toContain('No new transcript')
     expect(rig.sentTo(SCRIBE)[1]).toContain('Summarise now')
 
-    // Once delivered, the next batch waits for transcript again.
     rig.scribe.hearTurnEnd(SCRIBE)
     await rig.say(1)
     await vi.advanceTimersByTimeAsync(30_000)
@@ -185,7 +173,6 @@ describe('the scribe', () => {
     for (const n of [0, 1, 2, 3]) await rig.say(n)
     await until(() => rig.meeting.scribeUnreachable === true)
     expect(rig.agent.message).toHaveBeenCalledTimes(6)
-    // Slowly, in the background: one try a minute.
     await vi.advanceTimersByTimeAsync(59_000)
     expect(rig.agent.message).toHaveBeenCalledTimes(6)
     await until(() => rig.agent.message.mock.calls.length === 7)
@@ -235,19 +222,15 @@ describe('the end of a meeting', () => {
     const final = rig.sentTo(SCRIBE)[0]!
     expect(final).toContain('[0] Me (0:00)')
     expect(final).toContain('The meeting has ended')
-    // Shown closed, and not written yet: the final pass writes it in full.
     expect(final).toMatch(/\[0\] \(untitled\) \(0:00–0:02\) — not written yet/)
     expect(final).not.toContain('open)')
-    // While the pass runs the group is still open, so the pass may cut it.
     expect(rig.meeting.topics[0]!.open).toBe(true)
-    // A stale idle before its turn starts is not the end of it.
     rig.sessions('idle')
     await vi.advanceTimersByTimeAsync(1000)
     expect(rig.meeting.phase).toBe('finishing')
     rig.sessions('working')
     rig.scribe.hearTurnEnd(SCRIBE)
     await until(() => rig.meeting.phase === 'done')
-    // Closed with the meeting, and stale since nothing wrote it.
     expect(rig.meeting.topics[0]).toMatchObject({ open: false, stale: true })
   })
 
@@ -262,7 +245,6 @@ describe('the end of a meeting', () => {
   })
 
   it('gets its whole three minutes from when the last upload is done', async () => {
-    // Transcription that takes four minutes, longer than the final pass's time.
     const slow = () =>
       new Promise<Response>((resolve) =>
         setTimeout(
@@ -281,7 +263,6 @@ describe('the end of a meeting', () => {
     })
     await rig.meetings.stop(rig.meetingId)
     await until(() => rig.meeting.segments.length === 1, 300_000)
-    // Past the three minutes from the stop, yet the pass is still to come.
     await until(() => rig.sentTo(SCRIBE).length === 1)
     expect(rig.meeting.phase).toBe('finishing')
     rig.sessions('working')
@@ -319,8 +300,6 @@ describe('the end of a meeting', () => {
       reply: async () => answer,
       profile: { scribeModel: 'sonnet', mcpConfig: '/Users/me/mcp.json' },
     })
-    // No rules to keep it in: it has nothing to break them with. Claude
-    // Code's model and MCP servers are not Pi's.
     expect(rig.agent.launch).toHaveBeenCalledWith({
       name: 'Meeting · Planning',
       provider: 'pi',
@@ -338,7 +317,6 @@ describe('the end of a meeting', () => {
     await rig.meetings.stop(rig.meetingId)
     await until(() => rig.sentTo(SCRIBE).some((t) => t.includes('The meeting has ended')))
     expect(rig.sentTo(SCRIBE).at(-1)).toMatch(/Answer with the JSON array only\.$/)
-    // Idle alone is not the end of its turn: its answer is.
     rig.sessions('idle')
     expect(rig.meeting.phase).toBe('finishing')
     answer =
@@ -366,7 +344,6 @@ describe('the end of a meeting', () => {
     const meeting = await rig.meetings.get(meetingId)
     await until(() => started !== undefined)
     await until(() => rig.writes.has(`${meeting.folder}/transcript.local.md`))
-    // Its folder is deleted from the vault while the run starts.
     for (const rel of [...rig.writes.keys()]) rig.writes.delete(rel)
     await rig.meetings.follow()
     await vi.advanceTimersByTimeAsync(6000)
@@ -439,7 +416,6 @@ describe('a person’s word to a Pi assistant', () => {
     const rig = await meetingRig({ provider: async () => 'pi', reply: async () => '[]' })
     rig.scribe.hearTurnEnd(SCRIBE)
     await until(() => rig.meeting.scribeState === 'idle')
-    // A batch is out: the run is working.
     rig.scribe.summarise(rig.meetingId)
     await until(() => rig.meeting.scribeState === 'working')
     const before = rig.sentTo(SCRIBE).length
@@ -465,7 +441,6 @@ describe('a person’s word to a Pi assistant', () => {
       () => (outcome = 'refused'),
     )
     await vi.advanceTimersByTimeAsync(10)
-    // Its run is no longer listed.
     rig.scribe.hearSessions([])
     await until(() => outcome !== 'pending')
     expect(outcome).toBe('refused')
@@ -474,7 +449,6 @@ describe('a person’s word to a Pi assistant', () => {
 })
 
 describe('a person’s word to a Pi assistant, at the edges', () => {
-  /** What became of a note: still waiting, taken, or refused. */
   const watch = (p: Promise<void>) => {
     const o = { now: 'pending' as 'pending' | 'taken' | 'refused' }
     void p.then(
@@ -529,7 +503,6 @@ describe('a person’s word to a Pi assistant, at the edges', () => {
     await until(() => rig.meeting.scribeState === 'working')
     await rig.meetings.stop(rig.meetingId)
     const note = watch(rig.scribe.tell(rig.meetingId, 'drop the budget talk'))
-    // No turn ever ends: the final pass runs out of time.
     await vi.advanceTimersByTimeAsync(4 * 60_000)
     await until(() => rig.meeting.phase === 'done')
     await until(() => note.now !== 'pending')
@@ -547,7 +520,6 @@ describe('a tool-less scribe’s answer', () => {
     expect(groupsInAnswer('ok')).toBeNull()
     expect(groupsInAnswer('[not json')).toBeNull()
     expect(groupsInAnswer('{"startIndex":0}')).toBeNull()
-    // Two answers run together: both count, brackets inside text do not.
     expect(groupsInAnswer('[{"title":"a [b]"}]\n[{"startIndex":2}]')).toEqual([
       { title: 'a [b]' },
       { startIndex: 2 },

@@ -1,8 +1,3 @@
-/**
- * The syv.ai speech key on this machine: kept keychain-encrypted in
- * `userData` exactly as Google's own-client store is, never written in
- * plaintext, and resolved before the vault's `SYV_API_KEY`.
- */
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +6,6 @@ import { CapabilityError } from '../../../main/capabilities/error'
 import { SYV_MODELS_URL as MODELS_URL } from '../main/speech-service'
 import { createSpeechKey, createSpeechKeyStore } from '../main/speech-key'
 
-/** `safeStorage`'s shape, with encryption that is just a reversible marker. */
 const storage = {
   isEncryptionAvailable: () => true,
   encryptString: (plain: string) => Buffer.from(`enc:${plain}`),
@@ -52,7 +46,6 @@ describe('the store', () => {
 
     await expect(store.write({ key: KEY, service: null })).rejects.toBeInstanceOf(CapabilityError)
     await expect(readFile(file, 'utf8')).rejects.toThrow()
-    // Removing the key needs no keychain.
     await expect(store.write(null)).resolves.toBeUndefined()
   })
 
@@ -94,7 +87,6 @@ describe('the key in use', () => {
     const { key, choose } = speechKey({ SYV_API_KEY: 'hv_from_the_vault_env_local' })
     await key.set(KEY)
     choose(LOCAL)
-    // Another address: neither this Mac's key nor the vault's goes there.
     expect(await key.resolve()).toBeNull()
     expect(await key.status()).toEqual({
       set: false,
@@ -103,7 +95,6 @@ describe('the key in use', () => {
       ready: true,
       elsewhere: true,
     })
-    // Back to syv.ai's, the key applies again.
     choose(SYV)
     expect(await key.resolve()).toBe(KEY)
 
@@ -111,7 +102,6 @@ describe('the key in use', () => {
     expect(await key.rebind()).toBe(true)
     expect(await key.resolve()).toBe(KEY)
     expect((await key.status()).elsewhere).toBe(false)
-    // And is no longer syv.ai's, whose vault key applies there now.
     choose(SYV)
     expect(await key.resolve()).toBe('hv_from_the_vault_env_local')
   })

@@ -1,8 +1,3 @@
-// Holi: the icons FileType's default `icon` variant draws, from Material Icon
-// Theme (MIT, github.com/material-extensions/vscode-material-icon-theme), the
-// most installed VS Code file icon theme. Only the icons FileType's table names
-// are imported, so the bundle carries these and not the set's 1,200; each is a
-// few hundred bytes, which Vite inlines as a data URL.
 import adobeIllustrator from "material-icon-theme/icons/adobe-illustrator.svg?url"
 import adobeIllustratorLight from "material-icon-theme/icons/adobe-illustrator_light.svg?url"
 import adobePhotoshop from "material-icon-theme/icons/adobe-photoshop.svg?url"
@@ -93,10 +88,6 @@ import xml from "material-icon-theme/icons/xml.svg?url"
 import yaml from "material-icon-theme/icons/yaml.svg?url"
 import zip from "material-icon-theme/icons/zip.svg?url"
 
-/**
- * Every icon by its name in the set. A `<name>_light` entry is the set's own
- * redraw of `<name>` for a light theme, where the original fades.
- */
 const FILE_TYPE_ICONS = {
   "adobe-illustrator": adobeIllustrator,
   "adobe-illustrator_light": adobeIllustratorLight,
@@ -191,7 +182,6 @@ const FILE_TYPE_ICONS = {
 
 type FileTypeIcon = Exclude<keyof typeof FILE_TYPE_ICONS, `${string}_light`>
 
-/** An icon's source, and its light-theme redraw where the set has one. */
 function fileTypeIconSources(icon: FileTypeIcon): {
   dark: string
   light: string | undefined

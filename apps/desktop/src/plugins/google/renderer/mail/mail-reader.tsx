@@ -28,6 +28,10 @@ import {
 } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
+import { PaneToolbar } from '@/composites/pane-toolbar'
+import { MailLabelsMenu } from '../mail-labels-menu'
+import { useMailLabels } from '../use-mail-labels'
+import { MailLabelIndicators } from './mail-label-indicators'
 import { messageStamp } from '../mail-stamp'
 import type { MailAddress, MailAttachment, ThreadMessage } from '../mail-types'
 import { SandboxedHtml } from '../sandboxed-html'
@@ -42,25 +46,15 @@ import {
   type AttachmentRef,
 } from './use-attachment-actions'
 import type { MailState } from './use-mail'
-import { cn, openExternal } from '@/plugin-api'
+import { cn } from '@/plugin-api'
 
-/** What an address in a message offers, from its menu. Each is absent where
- *  it cannot work: no agent in this vault, an address Gmail's grammar would
- *  misread. */
 export interface AddressActions {
   compose: (address: MailAddress) => void
   filter: (email: string) => void
-  /** A new calendar event with this person as its guest. */
   newEvent: (address: MailAddress) => void
-  /** Null while no plugin provides an agent. */
   startSession: ((address: MailAddress) => void) | null
 }
 
-/**
- * The open thread, filling the block's content area. Every body goes through
- * `SandboxedHtml`, the same sanitiser, sandboxed frame and remote-content
- * blocking the old reader uses (docs/features/google.md, Rules).
- */
 export function MailReader({
   mail,
   composer,
@@ -71,7 +65,6 @@ export function MailReader({
   addressActions,
 }: {
   mail: MailState
-  /** The inline reply or forward, at the foot of the thread it answers. */
   composer: ReactNode
   onCompose: () => void
   standaloneComposer?: ReactNode
@@ -80,9 +73,12 @@ export function MailReader({
   addressActions: AddressActions
 }) {
   const reader = mail.reader
+  const labels = useMailLabels({
+    remote: mail.remote,
+    accountSub,
+    ids: reader.kind === 'ready' && standaloneComposer === null ? [reader.thread.id] : [],
+  })
   const attachmentActions = useAttachmentActions()
-  // A refresh that failed keeps the thread as it was: say so in a toast, not
-  // a box above it (docs/ui-system.md, States).
   useErrorToast(
     'mail-thread-refresh',
     mail.threadError === null ? null : `Couldn’t refresh this thread. ${mail.threadError}`,
@@ -154,13 +150,20 @@ export function MailReader({
   const { thread } = reader
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <PaneToolbar>
+        <MailLabelsMenu
+          key={`${mail.remote}:${accountSub}:${thread.id}:${visible}`}
+          control={labels}
+          threadId={thread.id}
+        />
+        <MailLabelIndicators labels={labels.get(thread.id)?.labels ?? []} visible={visible} />
+      </PaneToolbar>
       <div className="flex flex-col px-4 pb-8">
         {mail.threadRefreshing ? (
           <div role="status" aria-label="Refreshing the thread" className="py-4">
             <Skeleton className="h-5 w-1/2" />
           </div>
         ) : visible && mail.threadError === null ? (
-          // An invitation's actions wait for a thread that read cleanly.
           <MailInvitation
             thread={thread}
             hasInvite={mail.openRow?.hasInvite === true}
@@ -168,14 +171,12 @@ export function MailReader({
             isCurrentGeneration={mail.isCurrentThreadGeneration}
           />
         ) : null}
+        {composer}
         {thread.messages.map((message, index) => (
           <MessageBlock
             key={message.id}
             message={message}
-            threadUrl={thread.webUrl}
             hintOwner={`account:${accountSub ?? 'no-account'}:thread:${thread.id}:visible:${visible}`}
-            // Only the last opens expanded, so a long thread does not bury
-            // what is new.
             initiallyOpen={index === thread.messages.length - 1}
             position={index + 1}
             total={thread.messages.length}
@@ -184,7 +185,6 @@ export function MailReader({
             attachmentActions={attachmentActions}
           />
         ))}
-        {composer}
       </div>
     </div>
   )
@@ -192,7 +192,6 @@ export function MailReader({
 
 function MessageBlock({
   message,
-  threadUrl,
   hintOwner,
   initiallyOpen,
   position,
@@ -202,7 +201,6 @@ function MessageBlock({
   attachmentActions,
 }: {
   message: ThreadMessage
-  threadUrl: string
   hintOwner: string
   initiallyOpen: boolean
   position: number
@@ -257,7 +255,7 @@ function MessageBlock({
           </Button>
         </CollapsibleTrigger>
 
-        {/* Only an open message builds its frame. */}
+        {}
         <CollapsibleContent>
           <div className="flex flex-col gap-3 md:pl-10.5">
             <MessageAddresses
@@ -268,11 +266,10 @@ function MessageBlock({
             <Attachments
               messageId={message.id}
               attachments={message.attachments}
-              webUrl={threadUrl}
               actions={attachmentActions}
               menuKey={visible ? 'visible' : 'hidden'}
             />
-            <MessageBody message={message} threadUrl={threadUrl} hintOwner={hintOwner} />
+            <MessageBody message={message} hintOwner={hintOwner} />
           </div>
         </CollapsibleContent>
       </article>
@@ -280,8 +277,6 @@ function MessageBlock({
   )
 }
 
-/** Who a message is from and went to; a row is absent rather than empty.
- *  Each address opens a menu of what to do with that person. */
 function MessageAddresses({
   message,
   actions,
@@ -328,7 +323,6 @@ function MessageAddresses({
   )
 }
 
-/** One address, and what to do with that person. */
 function AddressMenu({
   address,
   actions,
@@ -382,47 +376,31 @@ function AddressMenu({
   )
 }
 
-/** A sandboxed frame when there is HTML, the plain text otherwise. */
-function MessageBody({
-  message,
-  threadUrl,
-  hintOwner,
-}: {
-  message: ThreadMessage
-  threadUrl: string
-  hintOwner: string
-}) {
+function MessageBody({ message, hintOwner }: { message: ThreadMessage; hintOwner: string }) {
   if (message.html === null) {
     return <p className="text-sm break-words whitespace-pre-wrap">{message.body}</p>
   }
   return (
     <SandboxedHtml
       html={message.html}
+      inlineImages={message.inlineImages}
       label={`Message from ${message.from.name}`}
       identity={{ key: message.id, sender: message.from.email }}
-      hintScope={`${hintOwner}:url:${threadUrl}:message:${message.id}`}
+      hintScope={`${hintOwner}:message:${message.id}`}
       mailHints
     />
   )
 }
 
-/**
- * What came with a message, in the block's attachment group. Pressing one
- * saves it into the vault as a local file and opens it in Holi; its menu also
- * starts a session on it and opens the thread in Gmail.
- */
 function Attachments({
   messageId,
   attachments,
-  webUrl,
   actions,
   menuKey,
 }: {
   messageId: string
   attachments: MailAttachment[]
-  webUrl: string
   actions: AttachmentActions
-  /** Changes when the tab is hidden, so an open menu closes with it. */
   menuKey: string
 }) {
   if (attachments.length === 0) return null
@@ -432,7 +410,6 @@ function Attachments({
         <AttachmentButton
           key={`${attachment.filename}:${index}`}
           target={{ messageId, index, attachment }}
-          webUrl={webUrl}
           actions={actions}
           menuKey={menuKey}
         />
@@ -441,16 +418,12 @@ function Attachments({
   )
 }
 
-/** One attachment. A failure is a toast, and its icon stays destructive
- *  until it next works (docs/ui-system.md, States). */
 function AttachmentButton({
   target,
-  webUrl,
   actions,
   menuKey,
 }: {
   target: AttachmentRef
-  webUrl: string
   actions: AttachmentActions
   menuKey: string
 }) {
@@ -508,7 +481,6 @@ function AttachmentButton({
               Start session with it
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem onSelect={() => openExternal(webUrl)}>Open in Gmail</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </ButtonGroup>

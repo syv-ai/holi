@@ -1,7 +1,3 @@
-/**
- * The dock icon the window sends (docs/ui-system.md, Motion): only a PNG data
- * URL of a sane size reaches the dock.
- */
 import { describe, expect, it } from 'vitest'
 import { isDockIconPng, MAX_DOCK_ICON } from '../src/main/dock-icon'
 

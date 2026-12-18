@@ -1,7 +1,3 @@
-/**
- * Assertions are about shape, not a locale's wording: both stamps format
- * through `toLocaleString`, so "Aug 14" would pin CI's locale.
- */
 import { describe, expect, test } from 'vitest'
 import { listStamp, messageStamp } from '../renderer/mail-stamp'
 
@@ -47,7 +43,6 @@ describe('listStamp', () => {
   })
 
   test('an unparseable date is empty, never "Invalid Date"', () => {
-    // A header this app did not write can hold anything.
     expect(listStamp('not a date', NOW)).toBe('')
   })
 })
@@ -62,7 +57,6 @@ describe('messageStamp', () => {
         minute: '2-digit',
       }),
     )
-    // Never "Today": it is read against the thread's other messages.
     expect(stamp).not.toMatch(/Today/)
   })
 

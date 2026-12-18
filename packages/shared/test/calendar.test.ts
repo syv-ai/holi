@@ -5,9 +5,6 @@ const flat = (year: number, month: number) => monthGrid(year, month).flat()
 
 describe('monthGrid', () => {
   it('is always six rows of seven, whatever the month needs', () => {
-    // February 2027 starts on a Monday and has 28 days — five rows would cover
-    // it exactly. June 2026 needs six. Both come back the same size, so the
-    // popover does not change height when you page between them.
     for (const [year, month] of [
       [2027, 2],
       [2026, 6],
@@ -21,13 +18,11 @@ describe('monthGrid', () => {
   })
 
   it('borrows no leading days when the month starts on a Monday', () => {
-    // 2026-06-01 is a Monday.
     const grid = monthGrid(2026, 6)
     expect(grid[0]![0]).toEqual({ date: '2026-06-01', inMonth: true })
   })
 
   it('borrows six leading days when the month starts on a Sunday, being Monday-first', () => {
-    // 2026-02-01 is a Sunday, so the week it sits in opens on 2026-01-26.
     const grid = monthGrid(2026, 2)
     expect(grid[0]![0]).toEqual({ date: '2026-01-26', inMonth: false })
     expect(grid[0]![6]).toEqual({ date: '2026-02-01', inMonth: true })
@@ -57,9 +52,6 @@ describe('monthGrid', () => {
   })
 
   it('normalises a month outside 1-12 into the neighbouring year', () => {
-    // Rather than throwing: the picker pages by incrementing a number, and a
-    // December → January step is the one case that would hit it. Normalising is
-    // what lets the caller stay arithmetic.
     expect(monthGrid(2026, 13)).toEqual(monthGrid(2027, 1))
     expect(monthGrid(2026, 0)).toEqual(monthGrid(2025, 12))
   })
@@ -67,23 +59,15 @@ describe('monthGrid', () => {
 
 describe('gridFocusMove', () => {
   it('walks a week down, out of the month it started in', () => {
-    // The move that makes arrow keys worth having: the grid draws six weeks and
-    // the focus has to be able to leave the month, which is what forces the
-    // caller to re-page the view.
     expect(gridFocusMove('2026-08-27', 'ArrowDown')).toBe('2026-09-03')
   })
 
   it('pages a month at a time, clamping to a day that month has', () => {
-    // The keyboard's version of the header's chevrons. 31 March has no 31
-    // February to land on, and the same clamp the recurrence math uses is the
-    // one that keeps this from skipping into the month after.
     expect(gridFocusMove('2026-03-31', 'PageUp')).toBe('2026-02-28')
     expect(gridFocusMove('2026-01-31', 'PageDown')).toBe('2026-02-28')
   })
 
   it('claims nothing else', () => {
-    // A grid that swallowed Tab or Escape would trap the focus inside a popover
-    // — the two keys a user needs most when they want out of one.
     for (const key of ['Tab', 'Escape', 'Enter', ' ', 'a']) {
       expect(gridFocusMove('2026-08-27', key)).toBeNull()
     }

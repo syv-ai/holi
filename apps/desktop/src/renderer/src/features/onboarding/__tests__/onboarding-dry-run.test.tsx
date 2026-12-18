@@ -1,14 +1,3 @@
-/**
- * Developer → Test onboarding: the whole ritual, against nothing.
- *
- * The property the mode promises: **it creates nothing**. This walks the
- * ritual end to end, through the build and the threshold, and asserts nothing
- * was written anywhere.
- *
- * Stubs `window.holi` directly rather than using `test/helpers/fake-holi`: that
- * helper *creates* a `window` for the node environment, which replaces jsdom's
- * and takes `addEventListener` with it.
- */
 import { Provider, createStore } from 'jotai'
 import { render, screen, waitFor, within } from '@/test/render'
 import { activeRemoteAtom } from '../../../state/vaults'
@@ -17,7 +6,6 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { OnboardingRitual } from '../onboarding-ritual'
 
-/** Every tRPC path the ritual reached for, in order, and what it sent. */
 let paths: string[] = []
 let inputs: { path: string; input: unknown }[] = []
 
@@ -46,56 +34,35 @@ afterEach(() => {
   delete window.holi
 })
 
-/**
- * The act currently on screen.
- *
- * **Every act is mounted at once** (they crossfade on `data-state`), so a bare
- * `getByRole('button', {name: /continue/i})` can find the settings act's CTA
- * while the naming act is showing, and still advance the reducer. Scope to the
- * active act or the test measures the wrong thing.
- */
 const activeAct = () => {
   const el = document.querySelector('.obrit-act[data-state="active"]')
   if (el === null) throw new Error('no act is active')
   return el as HTMLElement
 }
 
-/** Name the vault and leave the naming act. Nothing is created here any
- *  more: the CTA is Continue, and creation waits for the last question.
- *
- *  Queried from `screen`, not the active act: the CTAs live in the ritual's
- *  FOOTER rather than inside its section. */
 async function nameAndContinue() {
   await userEvent.type(screen.getByRole('textbox', { name: 'Vault name' }), 'scratch')
   await userEvent.click(screen.getByRole('button', { name: /continue/i }))
 }
 
-/** Leave the plugins act as it is, onto the settings act. */
 async function pastPlugins() {
   await waitFor(() => expect(activeAct()).toHaveAttribute('data-act', 'plugins'))
   await userEvent.click(screen.getByRole('button', { name: /continue/i }))
   await waitFor(() => expect(activeAct()).toHaveAttribute('data-act', 'settings'))
 }
 
-/** "Create vault", on the last question: the one press that changes the world. */
 async function create() {
   await userEvent.click(screen.getByRole('button', { name: /create vault/i }))
 }
 
-/** The build holds each step on screen for a beat, so "ready" takes a few. */
 const BUILT = { timeout: 5000 }
 
-/** Let a started build finish before the test ends. It carries on past an
- *  unmount (the repo exists, so its answers still belong in it), and a write
- *  landing after `beforeEach` would be read as the next test's. */
 const settled = () =>
   waitFor(() => expect(screen.getByText(/your vault is ready/i)).toBeInTheDocument(), BUILT)
 
 test('only the act on screen can be reached: the others are inert', async () => {
   render(<OnboardingRitual mode="first-run" dryRun onDismiss={vi.fn()} />)
   await userEvent.click(screen.getByRole('button', { name: /begin/i }))
-  // The greeting is still mounted for the crossfade, but its Begin must not be
-  // reachable from naming: pressed there, it would skip the questions.
   expect(document.querySelector('[data-act="greeting"]')).toHaveAttribute('inert')
   expect(activeAct()).not.toHaveAttribute('inert')
 })
@@ -110,11 +77,9 @@ test('walks naming → plugins → settings → build → threshold without crea
   const settings = activeAct()
   expect(within(settings).getByRole('group', { name: 'Keep a daily note' })).toBeInTheDocument()
 
-  // Answer something, so the write would fire if it were going to.
   await userEvent.click(within(settings).getByRole('radio', { name: 'Dark' }))
   await create()
 
-  // The threshold builds first, then says ready.
   await waitFor(() => expect(activeAct()).toHaveAttribute('data-act', 'threshold'))
   expect(within(activeAct()).getByText(/building your vault/i)).toBeInTheDocument()
   const threshold = within(activeAct())
@@ -125,7 +90,6 @@ test('walks naming → plugins → settings → build → threshold without crea
   await userEvent.click(openVault)
   expect(onDismiss).toHaveBeenCalled()
 
-  // ── The promise. No repo, no vault, no settings, no refreshed list. ────────
   expect(paths).not.toContain('vaults.create')
   expect(paths).not.toContain('vaults.add')
   expect(paths).not.toContain('settings.write')
@@ -144,8 +108,6 @@ test('a real run creates nothing until the last question is answered', async () 
 })
 
 test('creating does not activate the vault before its answers are written', async () => {
-  // Activation makes the app shell open and LAND a vault, so it waits for "Open
-  // vault"; otherwise the vault reads the seeded defaults before the answers.
   const store = createStore()
   render(
     <Provider store={store}>
@@ -157,7 +119,6 @@ test('creating does not activate the vault before its answers are written', asyn
   await create()
   await waitFor(() => expect(paths).toContain('vaults.create'))
 
-  // Still on the vault we came from, whatever that was.
   expect(store.get(activeRemoteAtom)).toBeNull()
   await settled()
 })

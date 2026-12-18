@@ -1,10 +1,3 @@
-/**
- * The application log as the renderer holds it: everything Holi prints, main
- * and window (docs/features/status-bar.md), for the bottom panel's Logs tab.
- *
- * Main keeps the log (`main/logs/app-log.ts`) from launch; this is its copy,
- * loaded once by the panel and kept current by the `logs:entry` push.
- */
 import { atom, useSetAtom, useStore } from 'jotai'
 import { useCallback, useEffect } from 'react'
 import type { AppLogEntry, AppLogLevel, AppLogSource } from '../../../main/logs/app-log'
@@ -14,7 +7,6 @@ import { clockTime, evaluateFilter } from './activity'
 
 export type { AppLogEntry, AppLogLevel, AppLogSource }
 
-/** As many as main keeps. */
 const APP_LOG_CAP = 5000
 
 export const APP_LOG_LEVEL_LABELS: Record<AppLogLevel, string> = {
@@ -31,19 +23,13 @@ export const APP_LOG_SOURCE_LABELS: Record<AppLogSource, string> = {
 
 export const appLogEntriesAtom = atom<readonly AppLogEntry[]>([])
 
-/** The first read: a skeleton until it lands, the error with Retry if not. */
 export const appLogLoadAtom = atom<'loading' | 'ready' | 'error'>('loading')
 
-/** The Logs tab's Filters, over level, process, scope and message. */
 export const appLogQueryAtom = atom<FilterQuery>(emptyFilterQuery())
 
-/** The Logs tab's search, over message, detail and scope. */
 export const appLogSearchAtom = atom('')
 
-/**
- * Two runs of lines as one, by id, oldest first and capped.
- * @public exported for its test
- */
+/** @public */
 export function mergeAppLog(
   held: readonly AppLogEntry[],
   more: readonly AppLogEntry[],
@@ -71,7 +57,6 @@ function readPath(e: AppLogEntry, path: readonly string[]): unknown {
   }
 }
 
-/** The lines the Logs tab shows: those the query passes and the search finds. */
 export function shownAppLog(
   entries: readonly AppLogEntry[],
   query: FilterQuery,
@@ -89,15 +74,12 @@ export function shownAppLog(
   })
 }
 
-/** A line as text, for the clipboard. */
 export function appLogText(e: AppLogEntry): string {
   const scope = e.scope === undefined ? '' : `[${e.scope}] `
   const head = `${clockTime(e.at)} ${e.source} ${e.level}: ${scope}${e.message}`
   return e.detail === undefined ? head : `${head}\n${e.detail.replace(/^/gm, '    ')}`
 }
 
-/** Load the log and follow it. Mounted once, by the bottom panel. Returns the
- *  first read again, for Retry. */
 export function useAppLog(): () => void {
   const store = useStore()
   const setLoad = useSetAtom(appLogLoadAtom)
@@ -117,7 +99,6 @@ export function useAppLog(): () => void {
   }, [store, setLoad])
 
   useEffect(() => {
-    // Absent in a test or a page without the preload bridge.
     const off = window.holi?.logs?.onEntry((entry) =>
       store.set(appLogEntriesAtom, (held) => mergeAppLog(held, [entry])),
     )
@@ -128,7 +109,6 @@ export function useAppLog(): () => void {
   return load
 }
 
-/** Clear the log, here and in main, so a reload does not bring it back. */
 export const clearAppLogAtom = atom(null, async (_get, set) => {
   set(appLogEntriesAtom, [])
   await trpc.logs.clear.mutate().catch((err: unknown) => {

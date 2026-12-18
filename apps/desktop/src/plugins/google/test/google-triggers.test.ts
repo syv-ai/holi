@@ -106,7 +106,6 @@ describe('account-scoped trigger baselines', () => {
         expect.objectContaining({ id: existing.id, source: 'mail', version: `2:${newer.date}` }),
       ])
 
-      // Complete snapshots still let a thread leave and re-enter a query.
       setPage([newer])
       await vi.advanceTimersByTimeAsync(100)
       setPage([newer, arrival])
@@ -152,7 +151,6 @@ describe('account-scoped trigger baselines', () => {
       await vi.advanceTimersByTimeAsync(100)
       expect(r.emitted).toEqual([expect.objectContaining({ id: arrival.id, source: 'mail' })])
 
-      // Only the thread first listed after the baseline is new on recovery.
       setPage([baseline, existing, arrival, later])
       await vi.advanceTimersByTimeAsync(100)
       expect(r.emitted.slice(1)).toEqual([

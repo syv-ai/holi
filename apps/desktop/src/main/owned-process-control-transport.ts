@@ -13,8 +13,6 @@ type ControlEvent =
   | { type: 'output-failure' | 'failure'; error: Error }
   | { type: 'complete'; value: Exclude<PrivateCompletion, 'not-started'> }
 
-/** Owns the private pipe from dialing through physical close. HELLO and SETUP
- * are observed synchronously before the controller writes AUTH and REGISTERED. */
 export function ownedControlTransport({
   pipe,
   child,
@@ -70,9 +68,7 @@ export function ownedControlTransport({
     if (terminate && child.pid !== undefined && !helperExited()) {
       try {
         killHelper('SIGKILL')
-      } catch {
-        // The helper has its own bounded authentication deadline and kill-on-close job.
-      }
+      } catch {}
     }
   }
   function connectionTimeout() {
@@ -126,7 +122,6 @@ export function ownedControlTransport({
         return
       }
       if (performance.now() >= connectUntil) return connectionTimeout()
-      // The controller owns I/O and teardown from here. Transport still joins close.
       socket = undefined
       finishConnecting()
       candidate.off('error', onConnectError)
@@ -147,7 +142,7 @@ export function ownedControlTransport({
         onSetup: (record) => {
           observe(record)
           if (dropRegisteredForTest) {
-            candidate.destroy() // Break control without sending REGISTERED or STOP.
+            candidate.destroy()
             throw new Error('fixture dropped REGISTERED')
           }
         },
@@ -165,7 +160,6 @@ export function ownedControlTransport({
   }
 
   async function joinClose() {
-    // Neither a transcript failure nor destroy() proves the socket has closed.
     await Promise.all(unclosed)
   }
 
@@ -198,7 +192,6 @@ export function ownedControlTransport({
       if (manager) manager.abort(error)
       else failConnection(error, true)
     },
-    // Only definitive OS spawn failures can cancel without rejecting proof.
     cancelBeforeSession() {
       if (manager) return false
       finishConnecting()

@@ -8,17 +8,13 @@ interface CommunityAttachment {
   readonly signal: AbortSignal
   readonly root: string
   readonly remote: string
-  /** Admit and drain work as part of this attachment's lifetime. */
   run<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>
-  /** Coalesce refresh requests into one serialized refresh chain. */
   refresh(work: (signal: AbortSignal) => Promise<void>): Promise<void>
   observeMutations(work: (signal: AbortSignal) => Promise<void>): void
-  /** Stop admission synchronously, abort and drain work, then clean up. */
   close(cleanup: () => Promise<void>): Promise<void>
   isLive(): boolean
 }
 
-/** Machine-owned community-plugin state shared by every open vault. */
 export interface CommunityOwner {
   store: InstallStore
   consent: ReturnType<typeof createConsentStore>
@@ -30,21 +26,20 @@ export interface CommunityOwner {
       activationSignal?: AbortSignal
       emit(remote: string, name: string, payload: unknown): void
       frameOrigin(origin: string): () => void
+      serverState?(id: string, state: ServerState): void
       forgetCheck?(id: string): Promise<void>
+      drainAgents?(id: string): Promise<void>
     },
   ): CommunityAttachment
   forgetChecks(id: string): Promise<void>
+  drainAgents(id: string): Promise<void>
   notifyMutation(): Promise<void>
-  /** Serialize resource reads with machine mutations without notifying attachments. */
   admit<T>(work: () => Promise<T>): Promise<T>
   mutate<T>(work: () => Promise<T>): Promise<T>
 }
 
 const owners = new Map<string, CommunityOwner>()
 
-// Setup/check failures belong to the machine install, not to whichever Vault
-// ran the command. Call under the owner's admission queue, before mutating the
-// install or launching another command against it.
 const uncertainInstalls = new WeakMap<InstallStore, Map<string, UnconfirmedOwnedProgramError>>()
 const uncertainSetups = new WeakMap<AbortSignal, UnconfirmedOwnedProgramError>()
 
@@ -68,13 +63,11 @@ export function assertInstallAvailable(store: InstallStore, id: string): void {
     throw new CapabilityError('CONFLICT', `${id} installation is changing`)
 }
 
-/** Under admission, preserve the original cleanup failure ahead of a transient conflict. */
 export function assertInstallLaunchable(store: InstallStore, id: string): void {
   assertInstallProgramDrained(store, id)
   assertInstallAvailable(store, id)
 }
 
-/** Under admission, claim a machine install until its drain and commit finish. */
 export function reserveInstall(store: InstallStore, id: string) {
   assertInstallAvailable(store, id)
   let reservations = installReservations.get(store)
@@ -114,10 +107,13 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       emit(remote: string, name: string, payload: unknown): void
       frameOrigin(origin: string): () => void
       notifyMutation(): Promise<void>
+      serverState?(id: string, state: ServerState): void
       forgetCheck?(id: string): Promise<void>
+      drainAgents?(id: string): Promise<void>
       observer?: (signal: AbortSignal) => Promise<void>
     }
   >()
+  const agentDrains = new Set<(id: string) => Promise<void>>()
   let queue: Promise<unknown> = Promise.resolve()
   const admit = <T>(work: () => Promise<T>): Promise<T> => {
     const result = queue.then(work)
@@ -130,8 +126,11 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       const root = key.split('\0', 1)[0]!
       const attachment = attached.get(root)
       if (attachment?.isLive()) {
-        const [, id, path] = key.split('\0')
-        attachment.emit(attachment.remote, 'server', { id, path, state })
+        const [, id, marker] = key.split('\0')
+        if (key.split('\0').length === 4 && marker === 'sidebar') {
+          attachment.serverState?.(id!, state)
+          attachment.emit(attachment.remote, 'server', { id, sidebar: true, state })
+        } else attachment.emit(attachment.remote, 'server', { id, path: marker, state })
       }
     },
     frameOrigin(origin, key) {
@@ -146,8 +145,8 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
     supervisor,
     attach(root, remote, adapters) {
       if (attached.has(root)) throw new Error(`community attachment already active: ${root}`)
+      if (adapters.drainAgents) agentDrains.add(adapters.drainAgents)
       const controller = new AbortController()
-      // The host can revoke ordinary work while its disposer is still queued.
       const signal = adapters.activationSignal
         ? AbortSignal.any([adapters.activationSignal, controller.signal])
         : controller.signal
@@ -171,7 +170,14 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
         },
         frameOrigin: adapters.frameOrigin,
         forgetCheck: adapters.forgetCheck,
+        serverState: adapters.serverState,
+        drainAgents: adapters.drainAgents,
         observer: undefined as ((signal: AbortSignal) => Promise<void>) | undefined,
+        notifyMutation(): Promise<void> {
+          return attachment.refresh(async (signal) => {
+            if (!signal.aborted) await attachment.observer?.(signal)
+          })
+        },
         observeMutations(work: (signal: AbortSignal) => Promise<void>) {
           this.observer = work
         },
@@ -198,18 +204,18 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
           if (closing) return closing
           controller.abort()
           closing = (async () => {
+            let drained = false
             try {
-              // Abort and stop synchronously-owned starts before draining tasks
-              // that may be waiting for server readiness.
               const servers = supervisor.stopAll((key) => key.startsWith(`${root}\0`))
               const [drain] = await Promise.allSettled([servers, ...pending])
-              // A failed server proof cannot skip the attachment's check cleanup.
               const [cleaned] = await Promise.allSettled([Promise.resolve().then(cleanup)])
               if (drain?.status === 'rejected') throw drain.reason
               const setupFailure = uncertainSetups.get(signal)
               if (setupFailure) throw setupFailure
               if (cleaned?.status === 'rejected') throw cleaned.reason
+              drained = true
             } finally {
+              if (drained && adapters.drainAgents) agentDrains.delete(adapters.drainAgents)
               if (attached.get(root) === attachment) attached.delete(root)
             }
           })()
@@ -219,13 +225,10 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
         emit(remote: string, name: string, payload: unknown): void
         frameOrigin(origin: string): () => void
         observer?: (signal: AbortSignal) => Promise<void>
+        serverState?(id: string, state: ServerState): void
         forgetCheck?(id: string): Promise<void>
         notifyMutation(): Promise<void>
       }
-      attachment.notifyMutation = () =>
-        attachment.refresh(async (signal) => {
-          if (!signal.aborted) await attachment.observer?.(signal)
-        })
       attached.set(root, attachment)
       return attachment
     },
@@ -234,6 +237,10 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       const results = await Promise.allSettled(
         [...attached.values()].map((attachment) => attachment.forgetCheck?.(id)),
       )
+      for (const result of results) if (result.status === 'rejected') throw result.reason
+    },
+    async drainAgents(id) {
+      const results = await Promise.allSettled([...agentDrains].map((drain) => drain(id)))
       for (const result of results) if (result.status === 'rejected') throw result.reason
     },
     async notifyMutation() {
@@ -249,7 +256,6 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       try {
         return await admit(work)
       } finally {
-        // Refresh after releasing the FIFO. Its checks may need native joins.
         await owner.notifyMutation()
       }
     },

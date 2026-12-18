@@ -1,13 +1,3 @@
-/**
- * A browser tab (docs/features/browser.md): its address bar and buttons,
- * and the place its page is drawn. The page itself is main's, laid over
- * that place: this tells main where it is, every frame it moves, and takes
- * it away while the tab is hidden.
- *
- * Nothing of Holi's can draw over a page, so while a menu, popover or
- * dialog overlaps it, the page is swapped for a still of itself and laid
- * back once the overlay has gone.
- */
 import { useAtomValue } from 'jotai'
 import { registerAsyncHostHintAdapter } from '@/plugin-api'
 import {
@@ -47,12 +37,9 @@ import { browserCap } from './browser-cap'
 import { createBrowserHintAdapter } from './browser-hints'
 import { addressAskAtom, BROWSER, pagesAtom, vimModesAtom } from './state'
 
-/** What of Holi's can be drawn over a page: Radix's floating content and
- *  every dialog, each a child of `<body>` through its portal. */
 const OVERLAY =
   '[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [data-slot$="-overlay"]'
 
-/** How long a still may take before the page is moved aside without one. */
 const STILL_MS = 120
 let vimRequestSequence = 0
 
@@ -72,7 +59,6 @@ const sameBox = (a: Box | null, b: Box | null): boolean =>
     a.width === b.width &&
     a.height === b.height)
 
-/** Whether anything in `OVERLAY` is drawn over `box`. */
 function overlaid(box: Box): boolean {
   for (const el of document.body.children) {
     if (!el.matches(OVERLAY)) continue
@@ -94,11 +80,6 @@ function place(remote: string, id: string, rect: Box | null): void {
   window.holi.plugin.send(BROWSER, { remote, name: 'place', payload: { id, rect } })
 }
 
-/**
- * Keep main's page over `host` while `on`: placed where `host` is drawn,
- * moved as it moves, swapped for a still while an overlay covers it, and
- * taken away when `on` turns off or the tab unmounts. The still, or null.
- */
 function usePlacement(
   remote: string | null,
   id: string | undefined,
@@ -125,7 +106,6 @@ function usePlacement(
       if (over && !covered) {
         covered = true
         const ask = ++asking
-        // The still first, so the page is not missing while it is taken.
         const aside = (): void => {
           if (ask !== asking || !covered) return
           sent = null
@@ -166,7 +146,6 @@ function usePlacement(
   return still
 }
 
-/** The site's icon in the address bar, a spinner while it loads. */
 function SiteMark({ page }: { page: PageInfo | undefined }) {
   const [failed, setFailed] = useState<string | null>(null)
   if (page?.loading) return <Spinner className="size-4" />
@@ -320,14 +299,12 @@ export function BrowserSurface({ id, visible }: { id?: string; visible: boolean 
     })
   }, [id, remote, vimEnabled, vimMode, visible, vimPageReady])
 
-  // ⌘L in the page: the address bar, its text selected.
   useEffect(() => {
     if (ask === null || ask.id !== id || !visible) return
     input.current?.focus()
     input.current?.select()
   }, [ask, id, visible])
 
-  // A new tab starts in its address bar.
   const blank = page !== undefined && page.url === ''
   useEffect(() => {
     if (visible && blank) input.current?.focus()

@@ -20,7 +20,6 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
 })
 
-/** A theme file, written the way a theme file is written: as CSS. */
 async function writeTheme(
   root: string,
   rel: string,

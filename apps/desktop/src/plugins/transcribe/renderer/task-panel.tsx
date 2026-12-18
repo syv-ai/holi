@@ -1,11 +1,3 @@
-/**
- * A task open for editing, in a panel from the right, wide enough for its
- * fields: every word on it is editable, every line it carries finds its line
- * in the transcript, and one not sent yet can be sent to an agent with a note
- * on how the person wants it done: Send to the vault's agent, or to a Holi. The panel
- * leaves the meeting usable beside it: a click on the minutes or the
- * transcript does not close it.
- */
 import type { PickableHoli } from '@holi/shared'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { SquareArrowOutUpRight } from 'lucide-react'
@@ -39,7 +31,6 @@ import { SendButton } from './send-button'
 import { SpeakerBadge } from './speaker-badge'
 import { highlightSegmentAtom, message, openTaskAtom, putCardAtom } from './state'
 
-/** A quote, which finds its words in the transcript when clicked. */
 function QuoteButton({ quote, onClick }: { quote: Quote; onClick: () => void }): React.JSX.Element {
   return (
     <Button
@@ -58,7 +49,6 @@ function QuoteButton({ quote, onClick }: { quote: Quote; onClick: () => void }):
 const tidy = (items: readonly string[]): string[] =>
   items.map((x) => x.trim()).filter((x) => x !== '')
 
-/** The fields of `draft` that differ from `card`, as main takes them. */
 function patchOf(card: Card, draft: CardDraft): CardPatch {
   const patch: CardPatch = {}
   const title = draft.title.trim()
@@ -74,7 +64,6 @@ function patchOf(card: Card, draft: CardDraft): CardPatch {
   return patch
 }
 
-/** One line on what the task is and where it came from. */
 function about(card: Card): string {
   const kind = card.kind === 'feature' ? 'Feature' : 'To-do'
   if (card.range !== undefined) {
@@ -166,8 +155,6 @@ function TaskEditor({
         ...(note === '' ? {} : { context: note }),
         target,
       })
-      // Main's card, not one made here: it has the task, and any change
-      // main made meanwhile.
       put(meeting.id, sent.card)
       setContext('')
     })
@@ -259,7 +246,6 @@ function TaskEditor({
   )
 }
 
-/** The panel, open while a card of `meeting` is the open task. */
 export function TaskPanel({
   meeting,
   holis,
@@ -303,8 +289,6 @@ export function TaskPanel({
       {card !== undefined && (
         <SheetContent
           side="right"
-          // The stock sheet's own width rule is `data-[side=right]:sm:max-w-sm`;
-          // only the same variant outranks it.
           className={cn(
             'data-[side=right]:sm:max-w-xl',
             !displayed && 'invisible pointer-events-none',
@@ -314,13 +298,11 @@ export function TaskPanel({
           onCloseAutoFocus={(event) => {
             if (!displayed) event.preventDefault()
           }}
-          // Beside the meeting, not over it: the minutes and the transcript
-          // stay usable while a task is open.
           onInteractOutside={(e) => e.preventDefault()}
         >
           <SheetHeader>
             <SheetTitle>
-              {/* Clear of the close button in the corner. */}
+              {}
               <span className="block truncate pe-8">{card.title}</span>
             </SheetTitle>
             <SheetDescription>{about(card)}</SheetDescription>

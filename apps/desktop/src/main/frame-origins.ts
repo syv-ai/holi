@@ -1,4 +1,3 @@
-/** Owns the live origins accepted by the app-window navigation guard. */
 export function createFrameOrigins(): {
   origins: ReadonlySet<string>
   acquire(origin: string): () => void

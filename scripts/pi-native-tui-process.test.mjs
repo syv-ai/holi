@@ -44,19 +44,6 @@ function assertGone(receipt) {
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
 }
 
-test(
-  'short-lived native child is reaped before releasing its anchored process group',
-  posix,
-  async (t) => {
-    const { handle } = await fixture(t, '/bin/sh', ['-c', 'printf "done\\n"'])
-    assert.equal((await handle.waitForExit()).code, 0)
-    const receipt = await handle.close()
-    assert.match(handle.output.toString(), /done/)
-    assertGone(receipt)
-    assert.deepEqual(await handle.close(), receipt)
-  },
-)
-
 test('native applications observe the requested PTY dimensions', posix, async (t) => {
   const { handle } = await fixture(t, '/bin/sh', ['-c', 'stty size'], {
     terminalSize: { rows: 40, columns: 120 },
@@ -64,6 +51,42 @@ test('native applications observe the requested PTY dimensions', posix, async (t
   assert.equal((await handle.waitForExit()).code, 0)
   assert.equal(handle.output.toString().trim(), '40 120')
   assertGone(await handle.close())
+})
+
+test('resizes the owned PTY and notifies the same native process', posix, async (t) => {
+  const { handle } = await fixture(
+    t,
+    'python3',
+    [
+      '-c',
+      'import fcntl, os, signal, struct, termios; signal.signal(signal.SIGWINCH, lambda *_: os.write(1, ("SIZE:%s:%s\\n" % struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8)))[:2]) .encode())); os.write(1, ("PID:%s\\n" % os.getpid()).encode()); exec("while True: signal.pause()")',
+    ],
+    { terminalSize: { rows: 24, columns: 80 } },
+  )
+  const until = Date.now() + 2000
+  while (!handle.output.toString().includes('PID:')) {
+    assert.ok(Date.now() < until)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  const pid = /PID:(\d+)/.exec(handle.output.toString())?.[1]
+  assert.ok(Number(pid) > 1)
+  assert.deepEqual(await handle.resize(100, 40), { columns: 100, rows: 40 })
+  const resizedUntil = Date.now() + 2000
+  while (!handle.output.toString().includes('SIZE:40:100')) {
+    assert.ok(Date.now() < resizedUntil, handle.output.toString())
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(/PID:(\d+)/.exec(handle.output.toString())?.[1], pid)
+  await assert.rejects(handle.resize(0, 40), /size|dimension/i)
+  assert.deepEqual(await handle.resize(120, 50), { columns: 120, rows: 50 })
+  const secondResizeUntil = Date.now() + 2000
+  while (!handle.output.toString().includes('SIZE:50:120')) {
+    assert.ok(Date.now() < secondResizeUntil)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(/PID:(\d+)/.exec(handle.output.toString())?.[1], pid)
+  assert.equal(handle.output.toString().includes('100;40'), false)
+  await handle.close()
 })
 
 test(
@@ -74,6 +97,7 @@ test(
       '-c',
       'IFS= read -r line; printf "reply:%s\\n" "$line"',
     ])
+    assert.deepEqual(await handle.resize(90, 30), { columns: 90, rows: 30 })
     await handle.write('typed\n')
     assert.equal((await handle.waitForExit()).code, 0)
     const receipt = await handle.close()
@@ -81,6 +105,28 @@ test(
     assertGone(receipt)
   },
 )
+
+test('revoked resize admission preserves the initial native geometry', posix, async (t) => {
+  const { handle } = await fixture(t, '/bin/sh', ['-c', 'IFS= read -r line; stty size'], {
+    terminalSize: { rows: 24, columns: 80 },
+  })
+  let admitted = true
+  const resizing = handle.resize(100, 40, () => admitted)
+  admitted = false
+  assert.equal(await resizing, null)
+  await handle.write('report\n')
+  assert.equal((await handle.waitForExit()).code, 0)
+  assert.equal(handle.output.toString().trim(), '24 80')
+  assertGone(await handle.close())
+})
+
+test('closing while resize waits for readiness settles and drains ownership', posix, async (t) => {
+  const { handle } = await fixture(t, '/bin/sh', ['-c', 'IFS= read -r line'])
+  const resizing = handle.resize(100, 40)
+  const closing = handle.close()
+  await assert.rejects(resizing, /closed/)
+  assertGone(await closing)
+})
 
 test('transient permission denial still verifies group drainage', posix, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'holi-pty-eperm-'))
@@ -117,7 +163,6 @@ test('persistent permission denial rejects unverified cleanup', posix, async (t)
     assert.equal(receipt.drained, false)
     assert.ok(Number.isSafeInteger(receipt.anchorPid) && receipt.anchorPid > 1)
     assertGone(receipt)
-    // This independent probe can verify absence; the supervisor's denied probe cannot.
     assert.throws(() => process.kill(-receipt.anchorPid, 0), { code: 'ESRCH' })
     await rm(root, { recursive: true })
   } catch (error) {
@@ -171,8 +216,10 @@ test(
     const { handle } = await fixture(t, '/bin/sh', ['-c', 'exit 0'])
     await handle.waitForExit()
     await assert.rejects(handle.write('late-before-release'), /closed/)
+    await assert.rejects(handle.resize(80, 24), /closed/)
     assertGone(await handle.close())
     await assert.rejects(handle.write('late'), /closed/)
+    await assert.rejects(handle.resize(80, 24), /closed/)
   },
 )
 

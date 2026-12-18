@@ -1,6 +1,29 @@
 /// <reference types="@nativescript/ios" />
-
 declare class HoliNativeGit extends NSObject {
+  acquireAtRootBranchUsernamePasswordCancellationCompletion(
+    root: string,
+    branch: string,
+    username: string | null,
+    password: string | null,
+    cancellation: HoliGitCancellation,
+    completion: (result: NSDictionary<string, NSObject> | null, error: NSError | null) => void,
+  ): void
+  fetchManagedIdentityUsernamePasswordCancellationCompletion(
+    root: string,
+    identity: NSDictionary<string, NSObject>,
+    username: string,
+    password: string,
+    cancellation: HoliGitCancellation,
+    completion: (result: NSDictionary<string, NSObject> | null, error: NSError | null) => void,
+  ): void
+  publishManagedPlanUsernamePasswordCancellationCompletion(
+    root: string,
+    plan: NSDictionary<string, NSObject>,
+    username: string,
+    password: string,
+    cancellation: HoliGitCancellation,
+    completion: (result: NSDictionary<string, NSObject> | null, error: NSError | null) => void,
+  ): void
   static alloc(): HoliNativeGit
   init(): this
   initWithOwnerRepositoryNameEndpointError(
@@ -32,6 +55,27 @@ declare class HoliNativeGit extends NSObject {
   ): boolean
   retainedMergeStatusError(
     root: string,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): NSDictionary<string, NSObject> | null
+  completeRetainedMergeIdentityMergeIdAcknowledgmentIdMetadataPolicyAuthorizeCheckpointError(
+    root: string,
+    identity: string,
+    mergeId: string,
+    acknowledgmentId: string,
+    metadata: string,
+    policy: (path: string) => number,
+    authorize: (plan: NSDictionary<string, NSObject>) => NSArray<string> | null,
+    checkpoint: ((phase: string, path: string) => void) | null,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): NSDictionary<string, NSObject> | null
+  acknowledgeRetainedMergeIdentityMergeIdResultEntriesPolicyAuthorizeCheckpointError(
+    root: string,
+    identity: string,
+    mergeId: string,
+    resultEntries: string,
+    policy: (path: string) => number,
+    authorize: (plan: NSDictionary<string, NSObject>) => NSArray<string> | null,
+    checkpoint: ((phase: string, path: string) => void) | null,
     error: interop.Pointer | interop.Reference<NSError>,
   ): NSDictionary<string, NSObject> | null
   abortRetainedMergeIdentityMergeIdAuthorizeCheckpointError(
@@ -106,12 +150,13 @@ declare class HoliNativeGit extends NSObject {
     checkpoint: ((phase: string, path: string) => void) | null,
     error: interop.Pointer | interop.Reference<NSError>,
   ): boolean
-  commitWorkingCopyRemoteBranchPolicyMetadataCheckpointError(
+  commitWorkingCopyRemoteBranchPolicyMetadataExpectedNativeIdCheckpointError(
     root: string,
     remote: string,
     branch: string,
     policy: (path: string) => number,
     metadata: string,
+    expectedNativeId: string | null,
     checkpoint: ((phase: string, path: string) => void) | null,
     error: interop.Pointer | interop.Reference<NSError>,
   ): NSDictionary<string, NSObject> | null

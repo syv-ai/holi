@@ -55,8 +55,6 @@ export function checkPiCli({ bin, expectedVersion, timeout = timeoutMs }) {
     PATH: `${dirname(executable)}:${dirname(process.execPath)}:/usr/bin:/bin`,
     PI_OFFLINE: '1',
   }
-  // Never forward provider credentials, user configuration, or arbitrary
-  // inherited settings into the disposable CLI invocation.
   const options = { cwd: workdir, env, timeout }
   try {
     const version = run(executable, ['--version'], options)

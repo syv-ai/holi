@@ -63,5 +63,6 @@ abort can succeed. Journal budgets also bound inverse evidence and can safely
 refuse an oversized abort before live mutation.
 
 Version-1 fast-forward recovery and clean divergent publication keep their
-existing format. Completing a merge and acknowledging resolutions remain outside
-this interface.
+existing format. Acknowledgment and completion extend this retained lifecycle
+through [0004](0004-acknowledged-mobile-merge-completion.md); they reuse its
+ownership and inverse-publication safeguards.

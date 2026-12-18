@@ -109,7 +109,6 @@ test('trailing lists do not cause a spurious edit and edits above map correctly'
   expect(where(ed)).toEqual({ text: 'Two', offset: 2 })
 
   const unchanged = open('Alpha\n\n- a\n- b\n')
-  // StarterKit adds its trailing paragraph on the first transaction.
   caretIn(unchanged, 'Alpha', 1)
   let transactions = 0
   unchanged.on('transaction', () => transactions++)

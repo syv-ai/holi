@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createVaultStorage } from '../app/vault-storage'
 import { createNodeFiles } from './native-files-node'
+import { moveFixtureBytes as images } from '../app/move-fixtures'
 
 const roots: string[] = []
 const text = (value: string) => new TextEncoder().encode(value)
@@ -114,14 +115,158 @@ describe('durable note moves', () => {
     expect(await readFile(join(base, 'old/asset.png'), 'utf8')).toBe('asset bytes')
   })
 
+  it('recovers reference destinations and assets after repeated interruptions without rewriting usages', async () => {
+    const base = await root()
+    await mkdir(join(base, 'old'))
+    await mkdir(join(base, 'new'))
+    const vault = { remote: 'holi/reference-restart', root: base }
+    const setup = createVaultStorage(createNodeFiles(), vault)
+    const source = await setup.create('old/note.md', text(images.relativeSource))
+    await setup.create('ref.md', text(images.relativeBacklink))
+    await writeFile(join(base, 'old/asset.bin'), images.asset)
+    const interrupted = createVaultStorage(createNodeFiles(), vault, {
+      checkpoint: async ({ phase, path }) => {
+        if (phase === 'file-after' && path === 'old/note.md') throw new Error('pause after unlink')
+      },
+    })
+    await expect(interrupted.move('old/note.md', 'new/note.md', source.revision)).rejects.toThrow(
+      'pause after unlink',
+    )
+    const recovery = createVaultStorage(createNodeFiles(), vault, {
+      checkpoint: async ({ phase, path }) => {
+        if (phase === 'file-after' && path === 'new/note.md')
+          throw new Error('pause after destination')
+      },
+    })
+    await expect(recovery.list()).rejects.toThrow('pause after destination')
+    const reopened = createVaultStorage(createNodeFiles(), vault)
+    expect((await reopened.read('new/note.md')).bytes).toEqual(text(images.relativeMoved))
+    expect((await reopened.read('ref.md')).bytes).toEqual(text(images.relativeMovedBacklink))
+    expect((await reopened.read('new/note.md')).bytes).toEqual(text(images.relativeMoved))
+    await expect(reopened.read('old/note.md')).rejects.toThrow()
+    expect(await readFile(join(base, 'old/asset.bin'), 'utf8')).toBe(images.asset)
+    const adapter = createNodeFiles()
+    expect(await adapter.privateList(await adapter.canonicalRoot(base))).toEqual([])
+  })
+
+  it('recovers schema-3 inline and wiki postimages while leaving reference destinations byte-compatible', async () => {
+    const base = await root()
+    await mkdir(join(base, 'old'))
+    await mkdir(join(base, 'new'))
+    const adapter = createNodeFiles()
+    const canonical = await adapter.canonicalRoot(base)
+    const before = text(
+      '\uFEFF---\r\ntitle: keep\r\n---\r\n[[old/note.md| label ]] ![asset](asset.bin) [asset][]\r\n\r\n[asset]: asset.bin "keep title"\r\n',
+    )
+    const after = text(
+      '\uFEFF---\r\ntitle: keep\r\n---\r\n[[new/note.md| label ]] ![asset](../old/asset.bin) [asset][]\r\n\r\n[asset]: asset.bin "keep title"\r\n',
+    )
+    const backlink = '[note][ref] [ref][] [ref]\r\n\r\n[ref]: old/note.md "keep title"\r\n'
+    await writeFile(join(base, 'old/note.md'), before)
+    await writeFile(join(base, 'ref.md'), backlink)
+    const operationId = randomUUID()
+    await adapter.privatePublish(
+      canonical,
+      `move-${operationId}.json`,
+      text(
+        JSON.stringify({
+          schema: 3,
+          root: canonical,
+          operationId,
+          from: 'old/note.md',
+          to: 'new/note.md',
+          changes: [
+            { path: 'old/note.md', before: [...before], after: null },
+            { path: 'new/note.md', before: null, after: [...after] },
+          ],
+        }),
+      ),
+      null,
+    )
+    const reopened = createVaultStorage(createNodeFiles(), {
+      remote: 'holi/schema-three',
+      root: base,
+    })
+    expect((await reopened.read('new/note.md')).bytes).toEqual(after)
+    expect((await reopened.read('ref.md')).bytes).toEqual(text(backlink))
+    expect(await adapter.privateList(canonical)).toEqual([])
+  })
+
+  it.each(['destination', 'backlink', 'omitted'] as const)(
+    'rejects %s reference corruption before mutating recovery files',
+    async (corruption) => {
+      const base = await root()
+      await mkdir(join(base, 'old'))
+      await mkdir(join(base, 'new'))
+      const adapter = createNodeFiles()
+      const canonical = await adapter.canonicalRoot(base)
+      const before = text('[asset][]\n\n[asset]: asset.bin "title"\n')
+      const after = text('[asset][]\n\n[asset]: ../old/asset.bin "title"\n')
+      const incoming = text(
+        '[full][note] [note][] [note]\n\n[note]: <old/note.md?raw=1#part> "title"\n',
+      )
+      const updated = text(
+        '[full][note] [note][] [note]\n\n[note]: <new/note.md?raw=1#part> "title"\n',
+      )
+      await writeFile(join(base, 'old/note.md'), before)
+      await writeFile(join(base, 'ref.md'), incoming)
+      const operationId = randomUUID()
+      const name = `move-${operationId}.json`
+      const changes = [
+        { path: 'old/note.md', before: [...before], after: null as number[] | null },
+        {
+          path: 'new/note.md',
+          before: null as number[] | null,
+          after: [...(corruption === 'destination' ? before : after)],
+        },
+      ]
+      if (corruption !== 'omitted')
+        changes.push({
+          path: 'ref.md',
+          before: [...incoming],
+          after: [
+            ...(corruption === 'backlink'
+              ? text('[full][note] [note][] [note]\n\n[note]: <wrong.md?raw=1#part> "title"\n')
+              : updated),
+          ],
+        })
+      const journal = text(
+        JSON.stringify({
+          schema: 4,
+          root: canonical,
+          operationId,
+          from: 'old/note.md',
+          to: 'new/note.md',
+          changes,
+        }),
+      )
+      await adapter.privatePublish(canonical, name, journal, null)
+      const reopened = createVaultStorage(createNodeFiles(), {
+        remote: 'holi/reference-corruption',
+        root: base,
+      })
+      await expect(reopened.list()).rejects.toThrow(
+        corruption === 'destination'
+          ? 'Invalid moved-note postimage'
+          : corruption === 'backlink'
+            ? 'Invalid backlink postimage'
+            : 'Move recovery omitted backlink',
+      )
+      expect(await readFile(join(base, 'old/note.md'))).toEqual(Buffer.from(before))
+      expect(await readFile(join(base, 'ref.md'))).toEqual(Buffer.from(incoming))
+      await expect(readFile(join(base, 'new/note.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await adapter.privateRead(canonical, name)).toEqual(journal)
+    },
+  )
+
   it('reopens legacy journals without changing their recorded wiki-only move semantics', async () => {
     const base = await root()
     await mkdir(join(base, 'old'))
     await mkdir(join(base, 'new'))
     const adapter = createNodeFiles()
     const canonical = await adapter.canonicalRoot(base)
-    const before = text('![asset](asset.png) [[old/note.md]]')
-    const after = text('![asset](asset.png) [[new/note.md]]')
+    const before = text('![asset](asset.png) [[old/note.md]]\n\n[asset]: asset.png "keep title"\n')
+    const after = text('![asset](asset.png) [[new/note.md]]\n\n[asset]: asset.png "keep title"\n')
     await writeFile(join(base, 'old/note.md'), before)
     await writeFile(join(base, 'ref.md'), '[legacy](old/note.md)')
     const operationId = randomUUID()

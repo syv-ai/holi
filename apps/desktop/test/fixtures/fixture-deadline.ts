@@ -10,8 +10,6 @@ export class FixtureDeadlineError extends Error {
 type Settled<T> = { value: T } | { error: unknown }
 type Listener<T> = (result: Settled<T>) => void
 
-// A persistent observation with removable waiters. A timed-out waiter never stays
-// attached to the event source (or to a promise that might never settle).
 export function fixtureResult<T>() {
   let settled: Settled<T> | undefined
   const listeners = new Set<Listener<T>>()
@@ -79,7 +77,6 @@ export async function pollFixture<T>(
 
 const children = new WeakMap<ChildProcess, ReturnType<typeof observeChild>>()
 
-// Register at spawn, before any awaits. Node has no public flag for child `close`.
 export function fixtureChild(child: ChildProcess) {
   let observation = children.get(child)
   if (!observation) {
@@ -93,7 +90,6 @@ export function fixtureChildAlive(child: ChildProcess): boolean {
   return child.pid !== undefined && child.exitCode === null && child.signalCode === null
 }
 
-/** Terminate the actual fixture child, bypassing any overridden managed stop. */
 export async function stopFixtureChild(child: ChildProcess, ms: number, label: string) {
   const observed = fixtureChild(child)
   if (fixtureChildAlive(child)) ChildProcess.prototype.kill.call(child, 'SIGKILL')
@@ -115,7 +111,6 @@ function observeChild(child: ChildProcess) {
     async join(ms: number, label: string) {
       const code = await close.wait(ms, `${label} close`)
       const result = completion.current
-      // A spawn failure has no OS process and won't emit `exit`.
       if (!exit.current && !(child.pid === undefined && result && 'error' in result))
         throw new Error(`${label} closed without an observed exit (pid=${child.pid ?? 'none'})`)
       return code
@@ -123,7 +118,6 @@ function observeChild(child: ChildProcess) {
   }
 }
 
-/** Cleanup starts with its own budget and cannot replace an earlier failure. */
 export async function withFixtureCleanup<T>(
   work: () => Promise<T>,
   cleanup: () => Promise<unknown>,

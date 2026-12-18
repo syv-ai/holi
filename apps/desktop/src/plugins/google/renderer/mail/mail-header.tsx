@@ -2,8 +2,10 @@ import {
   ArchiveIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CornerUpLeftIcon,
+  ListFilterIcon,
   MoreHorizontalIcon,
+  ReplyAllIcon,
+  ReplyIcon,
   StarIcon,
   Trash2Icon,
 } from 'lucide-react'
@@ -13,6 +15,8 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
@@ -20,38 +24,45 @@ import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn, openExternal } from '@/plugin-api'
 import { MailMarkerStatus } from '../mail-marker-icon'
-import { isNoReply } from './data'
+import { isMailLabelId } from '../../shared/mail-labels'
+import { MAIL_LABEL_FILTERS, isNoReply } from './data'
+import { replyAllAddsRecipients } from '../compose-intent'
 import { replyTarget, type MailState } from './use-mail'
-
-// ── App Header ──
 
 export interface ThreadCommands {
   reply: (all: boolean) => void
   forward: () => void
   continueDraft: () => void
-  /** Present only while a plugin provides an agent. */
   summarize: (() => void) | null
-  /** Present only in a vault that runs tasks. */
   linkToTask: (() => void) | null
 }
 
 interface AppHeaderProps {
   mail: MailState
   commands: ThreadCommands
+  singleColumn?: boolean
+  onBack?: () => void
+  hasStandaloneComposer?: boolean
+  sendActionRef?: (element: HTMLDivElement | null) => void
 }
 
-/**
- * The reader's bar: step through the list, the open thread's subject, and
- * what can be done to it. Permanent delete is not here because Holi has no
- * scope for it; Trash is Gmail's, recoverable for 30 days.
- */
-export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visible: boolean }) {
+export function AppHeader({
+  mail,
+  commands,
+  visible,
+  singleColumn = false,
+  onBack,
+  hasStandaloneComposer = false,
+  sendActionRef,
+}: AppHeaderProps & { visible: boolean }) {
   const reader = mail.reader
   const thread = reader.kind === 'ready' ? reader.thread : null
   const row = mail.openRow
   const subject = thread?.subject ?? row?.subject ?? ''
-  const sender = thread === null ? undefined : replyTarget(thread, mail.sendAs)?.from.email
-  const repliesAll = sender === undefined || !isNoReply(sender)
+  const parent = thread === null ? null : replyTarget(thread, mail.sendAs)
+  const sender = parent?.from.email
+  const canReply = sender === undefined || !isNoReply(sender)
+  const canReplyAll = canReply && parent !== null && replyAllAddsRecipients(parent, mail.sendAs)
   const openId = mail.openId
   const intent = openId === null ? undefined : mail.markerActions.get(openId)
   const starred = intent === undefined ? row?.starred === true : intent.starred
@@ -75,26 +86,46 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
         'sm:gap-1.5 sm:px-4',
       )}
     >
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Previous thread"
-        disabled={previous === undefined}
-        onClick={() => previous !== undefined && mail.openThread(previous)}
-        className="text-muted-foreground hidden shrink-0 sm:flex"
-      >
-        <ChevronLeftIcon aria-hidden="true" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Next thread"
-        disabled={next === undefined}
-        onClick={() => next !== undefined && mail.openThread(next)}
-        className="text-muted-foreground hidden shrink-0 sm:flex"
-      >
-        <ChevronRightIcon aria-hidden="true" />
-      </Button>
+      {singleColumn && (openId !== null || hasStandaloneComposer) && onBack !== undefined && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label="Back to mail list" onClick={onBack}>
+              <ChevronLeftIcon aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          {visible && <TooltipContent>Back to mail list</TooltipContent>}
+        </Tooltip>
+      )}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Previous thread"
+            disabled={previous === undefined}
+            onClick={() => previous !== undefined && mail.openThread(previous)}
+            className="text-muted-foreground shrink-0"
+          >
+            <ChevronLeftIcon aria-hidden="true" />
+          </Button>
+        </TooltipTrigger>
+        {visible && <TooltipContent>Previous thread</TooltipContent>}
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Next thread"
+            disabled={next === undefined}
+            onClick={() => next !== undefined && mail.openThread(next)}
+            className="text-muted-foreground shrink-0"
+          >
+            <ChevronRightIcon aria-hidden="true" />
+          </Button>
+        </TooltipTrigger>
+        {visible && <TooltipContent>Next thread</TooltipContent>}
+      </Tooltip>
 
       <div className="hidden items-center sm:flex">
         <Separator orientation="vertical" className="h-5" />
@@ -112,26 +143,50 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
         />
       )}
 
-      {/* Actions, once a thread is open */}
+      {}
       {openId !== null && (
         <div
           role="toolbar"
           aria-label="Thread actions"
           className="ml-auto flex shrink-0 items-center gap-0.5"
         >
-          {repliesAll && (
+          {sendActionRef !== undefined && (
+            <div ref={sendActionRef} className="flex items-center gap-1" />
+          )}
+          {canReply && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="secondary"
+                  size="icon-sm"
+                  aria-label="Reply"
+                  disabled={thread === null}
+                  onClick={() => commands.reply(false)}
+                  className="hidden sm:flex"
+                >
+                  <ReplyIcon aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              {visible && <TooltipContent>Reply</TooltipContent>}
+            </Tooltip>
+          )}
+          {canReplyAll && (
             <>
-              <Button
-                variant="secondary"
-                size="sm"
-                aria-label="Reply all"
-                disabled={thread === null}
-                onClick={() => commands.reply(true)}
-                className="hidden sm:flex"
-              >
-                <CornerUpLeftIcon aria-hidden="true" />
-                Reply all
-              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="secondary"
+                    size="icon-sm"
+                    aria-label="Reply all"
+                    disabled={thread === null}
+                    onClick={() => commands.reply(true)}
+                    className="hidden sm:flex"
+                  >
+                    <ReplyAllIcon aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                {visible && <TooltipContent>Reply all</TooltipContent>}
+              </Tooltip>
 
               <div className="me-0.5 ml-2 hidden items-center sm:flex">
                 <Separator orientation="vertical" className="h-5" />
@@ -244,15 +299,10 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
               <DropdownMenuSeparator />
 
               <DropdownMenuGroup>
-                {/* Advertised by the sender; opened, never requested. */}
+                {}
                 {row?.unsubscribeUrl != null && (
                   <DropdownMenuItem onSelect={() => openExternal(row.unsubscribeUrl!)}>
                     Open the sender’s unsubscribe page
-                  </DropdownMenuItem>
-                )}
-                {(thread?.webUrl ?? row?.webUrl) !== undefined && (
-                  <DropdownMenuItem onSelect={() => openExternal((thread?.webUrl ?? row?.webUrl)!)}>
-                    Open in Gmail
                   </DropdownMenuItem>
                 )}
               </DropdownMenuGroup>
@@ -261,5 +311,40 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
         </div>
       )}
     </header>
+  )
+}
+
+export function MailLabelFilter({
+  mail,
+  visible,
+}: {
+  mail: Pick<MailState, 'label' | 'setLabel'>
+  visible: boolean
+}) {
+  const selected =
+    MAIL_LABEL_FILTERS.find(({ value }) => value === mail.label)?.label ?? 'All labels'
+  return (
+    <DropdownMenu key={`labels-${visible ? 'visible' : 'hidden'}`}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={`Personal mail label: ${selected}`}>
+          <ListFilterIcon aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup
+          value={mail.label ?? 'all'}
+          onValueChange={(value) => {
+            if (value === 'all' || isMailLabelId(value))
+              mail.setLabel(value === 'all' ? null : value)
+          }}
+        >
+          {MAIL_LABEL_FILTERS.map(({ value, label }) => (
+            <DropdownMenuRadioItem key={value ?? 'all'} value={value ?? 'all'}>
+              {label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

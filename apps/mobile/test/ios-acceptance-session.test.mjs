@@ -9,7 +9,7 @@ import { createIOSAcceptanceSession } from '../scripts/ios-acceptance-session.mj
 const roots = []
 const peers = new Set()
 
-async function fixture({ behavior = '' } = {}) {
+async function fixture({ behavior = '', maxLaunches } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'holi-acceptance-'))
   roots.push(root)
   const source = `
@@ -76,6 +76,7 @@ async function fixture({ behavior = '' } = {}) {
     runId: randomUUID(),
     launch,
     terminate,
+    maxLaunches,
     requestTimeoutMs: 200,
     readyTimeoutMs: 1000,
   })
@@ -131,7 +132,7 @@ describe('iOS acceptance session', () => {
                 )
                   return checkpoint
               } catch {
-                // The checkpoint may not have been published yet.
+                void 0
               }
               await new Promise((resolve) => setTimeout(resolve, 5))
             }
@@ -156,21 +157,72 @@ describe('iOS acceptance session', () => {
     const { root, session } = await fixture()
     try {
       const pidFile = join(root, 'pid')
-      // A malformed command is rejected before process launch.
       await expect(session.request('normal', { caseId: 'invalid' })).rejects.toThrow()
       expect(session.summary().launchAttempts).toBe(0)
-      // The public budget cannot exceed the hard whole-run process ceiling.
       expect(() =>
         createIOSAcceptanceSession({
           root,
           runId: randomUUID(),
           launch: async () => 1,
           terminate: async () => {},
-          maxLaunches: 36,
+          maxLaunches: 45,
         }),
       ).toThrow()
       await writeFile(pidFile, String(process.pid))
       expect(await readFile(pidFile, 'utf8')).toBe(String(process.pid))
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('accepts the whole-run budget including draft checkpoint restarts', async () => {
+    const { session } = await fixture({ maxLaunches: 44 })
+    try {
+      expect(await session.request({ phase: 'normal' }, { caseId: 'full-budget' })).toBe('normal')
+      expect(session.summary()).toMatchObject({ maxLaunches: 44, confirmedLaunches: 1 })
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('refuses another launch after exhausting a smaller budget', async () => {
+    const { root, session } = await fixture({ behavior: 'hold-checkpoint', maxLaunches: 1 })
+    try {
+      await session.interrupt(
+        { phase: 'recovery' },
+        {
+          caseId: 'last-budgeted-process',
+          observeCheckpoint: async (active) => {
+            const until = Date.now() + 1000
+            while (Date.now() < until) {
+              if (active.signal.aborted) throw active.signal.reason
+              const bytes = await readFile(join(root, 'checkpoint.json'), 'utf8').catch(
+                () => undefined,
+              )
+              if (bytes) {
+                const checkpoint = JSON.parse(bytes)
+                if (
+                  checkpoint.pid === active.pid &&
+                  checkpoint.generation === active.generation &&
+                  checkpoint.runId === active.runId &&
+                  checkpoint.caseId === active.caseId
+                )
+                  return checkpoint
+              }
+              await new Promise((resolve) => setTimeout(resolve, 5))
+            }
+            throw new Error('checkpoint was not persisted')
+          },
+        },
+      )
+      await expect(session.request({ phase: 'normal' }, { caseId: 'over-budget' })).rejects.toThrow(
+        /launch budget/i,
+      )
+      expect(session.summary()).toMatchObject({
+        launchAttempts: 1,
+        confirmedLaunches: 1,
+        verifiedDeaths: 1,
+      })
     } finally {
       await session.close()
     }

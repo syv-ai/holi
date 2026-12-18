@@ -1,7 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import type { Editor } from '@tiptap/react'
 
-/** Live ownership of a retained editor. A ticket expires on leave, even after return. */
 export interface EditorActivity {
   readonly displayed: boolean
   readonly focused: boolean
@@ -46,7 +45,6 @@ const DEFAULT_ACTIVITY = createEditorActivity()
 export const EditorActivityContext = createContext(DEFAULT_ACTIVITY)
 const activities = new WeakMap<Editor, EditorActivity>()
 
-/** Installed before node views are created; extensions retain this same interface. */
 export function bindEditorActivity(editor: Editor, activity: EditorActivity): void {
   activities.set(editor, activity)
 }
@@ -62,7 +60,6 @@ export function useEditorActivity(editor?: Editor | null): EditorActivity {
   return activity
 }
 
-/** Open controls belong to one focus visit; returning never reopens a portal. */
 export function useActivityOpen(
   open: boolean | undefined,
   defaultOpen = false,
@@ -108,7 +105,6 @@ export function useDocumentActivity(displayed: boolean, focused: boolean) {
   return activity
 }
 
-/** Portaled controls share their opening visit with their focus-scope cleanup. */
 export const OverlayActivityContext = createContext<(() => boolean) | null>(null)
 export function useOverlayAutoFocus(handler?: (event: Event) => void) {
   const activity = useEditorActivity()

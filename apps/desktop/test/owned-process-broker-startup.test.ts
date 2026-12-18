@@ -39,7 +39,6 @@ it.skipIf(process.platform !== 'win32')(
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
-      // No valid spec or grant was sent, so there is no owned Job or Root.
       try {
         child.kill('SIGKILL')
       } catch {
@@ -49,8 +48,6 @@ it.skipIf(process.platform !== 'win32')(
       }
     }, 10_000)
     try {
-      // The unmodified C# entry must reject the missing launchId before opening
-      // any process or Job. A silent exit (including zero) cannot pass.
       child.stdin?.end('{}\n')
       const [status] = await Promise.all([closed, ...pipeCloses])
       expect(timedOut).toBe(false)

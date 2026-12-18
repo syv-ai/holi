@@ -1,7 +1,6 @@
 import { createServer } from 'node:http'
 import { gunzipSync } from 'node:zlib'
 
-/** Capture native Responses input and return a fixed, tool-free synthetic turn. */
 export async function createContextModel() {
   const requests = []
   const failures = []

@@ -2,23 +2,26 @@ import { expect, it, vi } from 'vitest'
 import { registerBuffer } from '../buffer-registry'
 import { listenForQuitFlush } from '../quit-flush'
 
-function channel() {
-  let request!: (value: { id: string }) => void
+function channel(prepareClose?: () => Promise<void>) {
+  let request!: (value: { id: string; purpose?: 'window-close' }) => void
   let cancel!: (value: { id: string }) => void
   const done = vi.fn()
-  const stop = listenForQuitFlush({
-    onFlushRequest: (cb) => {
-      request = cb
-      return () => {}
+  const stop = listenForQuitFlush(
+    {
+      onFlushRequest: (cb) => {
+        request = cb
+        return () => {}
+      },
+      onFlushCancelled: (cb) => {
+        cancel = cb
+        return () => {}
+      },
+      flushDone: done,
     },
-    onFlushCancelled: (cb) => {
-      cancel = cb
-      return () => {}
-    },
-    flushDone: done,
-  })
+    prepareClose,
+  )
   return {
-    request: (id: string) => request({ id }),
+    request: (id: string, purpose?: 'window-close') => request({ id, purpose }),
     cancel: (id: string) => cancel({ id }),
     done,
     stop,
@@ -59,6 +62,45 @@ it('reports failure, unlocks editing, and allows a fresh quit', async () => {
     quit.stop()
     off()
     log.mockRestore()
+  }
+})
+
+it('runs close preparation only for window-close and reports its failure', async () => {
+  const prepareClose = vi.fn().mockRejectedValue(new Error('plugin refused'))
+  const quit = channel(prepareClose)
+  try {
+    quit.request('quit')
+    await vi.waitFor(() => expect(quit.done).toHaveBeenCalledWith('quit'))
+    expect(prepareClose).not.toHaveBeenCalled()
+    quit.cancel('quit')
+    quit.request('close', 'window-close')
+    await vi.waitFor(() => expect(quit.done).toHaveBeenCalledWith('close', 'plugin refused'))
+    expect(prepareClose).toHaveBeenCalledTimes(1)
+  } finally {
+    quit.stop()
+  }
+})
+
+it('does not prepare a cancelled window close after a slow save', async () => {
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const off = registerBuffer(() => pending)
+  const prepareClose = vi.fn().mockResolvedValue(undefined)
+  const quit = channel(prepareClose)
+  try {
+    quit.request('close', 'window-close')
+    quit.cancel('close')
+    finish()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(prepareClose).not.toHaveBeenCalled()
+    expect(quit.done).not.toHaveBeenCalled()
+  } finally {
+    finish()
+    quit.stop()
+    off()
   }
 })
 

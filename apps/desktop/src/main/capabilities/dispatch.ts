@@ -1,21 +1,3 @@
-/**
- * One capability call through one door, the same way for every door: the
- * vault's clone, its snapshot (the open vault's live cache, a fresh scan for
- * any other), the core services, and a rescan of the open vault after a write
- * so the very next read sees it. The doors differ only in how they hand a
- * refusal back: the app bridge and the UI door as a tRPC error, the CLI as a
- * line on stderr.
- *
- * A plugin's capability is refused as "no such method" in a vault that has
- * the plugin off, whatever this process has loaded.
- *
- * **The app door has one opener.** `dispatch` serves the UI and CLI doors.
- * The app door is opened once, by the vault apps code, which supplies the
- * consent check for entries with an `appGrant`. With no opener the app door
- * does not exist, and nothing else can reach an entry through it.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import type { VaultSnapshot } from '@holi/shared'
 import { scanVault, type ScanClaim } from '../vault/vault-store'
 import { CapabilityError } from './error'
@@ -24,9 +6,7 @@ import type { CoreServices } from './services'
 
 export interface CapabilityHostDeps {
   registry: CapabilityRegistry
-  /** The vault's clone on this machine, or null for a vault Holi does not have. */
   rootFor(remote: string): Promise<string | null>
-  /** The runtime for this vault, or null when it is not open. */
   get(remote: string): {
     remote: string
     root: string
@@ -34,16 +14,11 @@ export interface CapabilityHostDeps {
     refresh(): Promise<unknown>
   } | null
   core(remote: string, root: string): CoreServices
-  /** Whether the vault cloned at `root` runs this plugin. */
   pluginEnabled(plugin: string, root: string, allowDrain?: boolean): Promise<boolean>
-  /** What the scanner claims in the vault cloned at `root`: the claims of
-   *  the plugins it runs. */
   claims(root: string): Promise<readonly ScanClaim[]>
-  /** Fresh scans can be delayed independently of claims (also useful for tests). */
   scan?(root: string, claims: readonly ScanClaim[]): Promise<VaultSnapshot>
 }
 
-/** A call through the UI or the CLI door. */
 interface CapabilityCall {
   door: Exclude<Door, 'app'>
   remote: string
@@ -54,16 +29,13 @@ interface CapabilityCall {
 
 export type Dispatch = (
   call: CapabilityCall,
-  /** Main-only authority supplied by a draining plugin context, never request data. */
   finalization?: CapabilityCall['beforeInvoke'],
 ) => Promise<CapabilityResult>
 
-/** What opens the app door: the consent check for entries with an `appGrant`. */
 export interface AppDoorOpener {
   admit: Admit
 }
 
-/** The app door, once opened: one call from the frame mounted for `bundle`. */
 export interface AppDoor {
   call(
     remote: string,
@@ -72,17 +44,12 @@ export interface AppDoor {
     params: unknown,
     isCurrent?: () => boolean,
   ): Promise<CapabilityResult>
-  /** Shut it: a call through it throws, and the door can be opened again. */
   close(): void
 }
 
 export interface CapabilityHost {
   dispatch: Dispatch
-  /** The names open at `door` in the vault at `remote`: core's, and those of
-   *  the plugins it runs. What `has('tasks.create')` asks. */
   names(remote: string, door: Door): Promise<string[]>
-  /** Open one app door per remote. A second opener for that remote throws
-   *  until the first closes; closing also revokes its pending calls. */
   openAppDoor(opener: AppDoorOpener, remote: string): AppDoor
 }
 
@@ -177,9 +144,6 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
     return result
   }
 
-  // One CLI note operation at a time per vault, through its snapshot refresh
-  // and settlement. Two agents that inspect the same revision must not both
-  // pass the check before either has written and published its change.
   const docQueues = new Map<string, Promise<void>>()
   const docCommands = new Set(['docs.create', 'docs.update', 'docs.delete', 'docs.settle'])
 

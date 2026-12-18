@@ -1,12 +1,3 @@
-/**
- * The find bar, after VS Code's, for whichever editor drives it: the
- * document's (`features/documents/document-find-bar.tsx`, ProseMirror) and a code
- * file's (`features/files/code-find-bar.tsx`, CodeMirror). It floats at the top
- * right of the text and holds only what is typed and toggled; the editor's
- * own bar finds, counts and replaces. Enter and ⌘G step forward, ⇧Enter and
- * ⇧⌘G back; Escape closes it. The arrow opens a replace row, where Enter
- * replaces and ⌘Enter replaces all.
- */
 import { type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import {
   ArrowDownIcon,
@@ -50,14 +41,12 @@ export const EMPTY_FIND_OPTIONS: FindOptions = {
   replace: '',
 }
 
-/** What a ⌘F hands a bar: a new `token` refocuses its field, and `text`,
- *  when the selection was one line, becomes the query. */
 export interface FindRequest {
   token: number
   text: string | null
+  vimSearch?: boolean
 }
 
-/** How many matches there are, and which one (1-based) the selection is on. */
 export interface FindCount {
   total: number
   current: number | null
@@ -78,16 +67,14 @@ export function FindBar({
   onReplace,
   onReplaceAll,
   onClose,
+  onConfirm,
 }: {
-  /** The search region's name, "Find in document". */
   label: string
   inputRef: Ref<HTMLInputElement>
   options: FindOptions
   onOptionsChange: (patch: Partial<FindOptions>) => void
   count: FindCount
-  /** The regular expression does not compile. */
   invalid: boolean
-  /** Replace is offered only where the text can change. */
   editable: boolean
   replacing: boolean
   onReplacingChange: (open: boolean) => void
@@ -96,8 +83,11 @@ export function FindBar({
   onReplace: () => void
   onReplaceAll: () => void
   onClose: () => void
+  onConfirm?: () => void
 }) {
-  const findVim = useVimField('find', options.search)
+  const findVim = useVimField('find', options.search, {
+    allowEscapePropagation: onConfirm !== undefined,
+  })
   const replaceVim = useVimField('replace', options.replace)
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return
@@ -124,7 +114,8 @@ export function FindBar({
   function handleFieldKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
     event.preventDefault()
-    if (event.shiftKey) onPrev()
+    if (onConfirm) onConfirm()
+    else if (event.shiftKey) onPrev()
     else onNext()
   }
 
@@ -168,6 +159,7 @@ export function FindBar({
                 onChange={(event) => onOptionsChange({ search: event.target.value })}
                 {...findVim.vimFieldProps}
                 onKeyDown={(event) => {
+                  if (onConfirm && event.key === 'Escape') return
                   findVim.vimFieldProps.onKeyDown?.(event)
                   if (!event.defaultPrevented) handleFieldKeyDown(event)
                 }}

@@ -1,16 +1,12 @@
-/** A `.test.tsx` so it runs in the jsdom project: the policy is put in with a real parser. */
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/plugin-api', () => ({ openExternal: vi.fn() }))
 const { inertFrameDocument, withInertPolicy } = await import('../renderer/inert-frame')
 
-/** The policy, as the frame document spells it: the one constant, read back. */
 const INERT_CSP = /content="([^"]*)"/.exec(inertFrameDocument({ background: 'white' }))?.[1]
 
 const XHTML = 'application/xhtml+xml'
 
-/** The first thing in the head a browser reads a policy from. A selector
- *  would also find a `head` in another namespace, which holds none. */
 function firstInHead(markup: string, type: DOMParserSupportedType) {
   return new DOMParser().parseFromString(markup, type).head?.firstElementChild
 }

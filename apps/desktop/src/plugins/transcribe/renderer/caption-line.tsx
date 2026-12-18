@@ -1,14 +1,3 @@
-/**
- * One transcript line, whose words a person can correct where they read
- * them. The first line of a speaker's turn carries their name above it, so
- * a run of one speaker's lines reads as one passage; a search marks what it
- * found in the words. A click on the words opens the line for editing,
- * Enter saves and Escape puts it back. A corrected line says so, quietly. The correction
- * goes to main (`meeting.segment.edit`), which quotes it on the cards citing
- * the line and tells the scribe. A line inside a topic offers Start a new
- * topic here (`meeting.group.split`): the person draws a boundary the scribe
- * missed.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Scissors } from 'lucide-react'
 import { useRef, useState } from 'react'
@@ -23,7 +12,6 @@ import { meetingCap } from './meeting-cap'
 import { SpeakerBadge } from './speaker-badge'
 import { message, putSegmentAtom, putTopicsAtom } from './state'
 
-/** `text` with each place `find` is (any case) marked, as a find marks. */
 function Marked({ text, find }: { text: string; find: string }): React.JSX.Element {
   const q = find.trim()
   if (q === '') return <>{text}</>
@@ -55,11 +43,8 @@ export function CaptionLine({
   meetingId: string
   segment: Segment
   marked: boolean
-  /** The line is inside a topic, not its first: it can start a new one. */
   split?: boolean
-  /** The first line of a speaker's turn: their name goes above it. */
   turn?: boolean
-  /** What a search looks for: marked in the words. */
   find?: string
 }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
@@ -75,15 +60,12 @@ export function CaptionLine({
     }
   }
   const [draft, setDraft] = useState<string | null>(null)
-  /** Set once Enter or Escape has settled the edit, so the blur that
-   *  follows does not settle it again. */
   const settled = useRef(false)
 
   const save = async (text: string) => {
     setDraft(null)
     const words = text.replace(/\s+/g, ' ').trim()
     if (words === '' || words === s.text || remote === null) return
-    // Shown at once; main's answer is the word.
     put(meetingId, { ...s, text: words, edited: true })
     try {
       put(meetingId, await meetingCap['segment.edit'](remote, { meetingId, i: s.i, text: words }))
@@ -111,9 +93,6 @@ export function CaptionLine({
       <span className="flex min-w-0 items-baseline gap-2">
         <span className="w-8 shrink-0 type-caption tabular-nums">{clock(s.start)}</span>
         {draft === null ? (
-          // As wide as its words, so its hover stays on them and `edited`
-          // follows the text rather than the row's far edge; never wider
-          // than the column, so a long line wraps.
           <Button
             variant="ghost"
             size="inline"
@@ -155,7 +134,6 @@ export function CaptionLine({
           <span className="shrink-0 type-caption italic">edited</span>
         )}
         {split && draft === null && (
-          // Quiet until the line is hovered or focused: a boundary is rare.
           <span className="ms-auto shrink-0 self-center opacity-0 group-focus-within/line:opacity-100 group-hover/line:opacity-100">
             <IconButton
               label="Start a new topic here"

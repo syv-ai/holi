@@ -1,9 +1,3 @@
-/**
- * `meeting.key.*` through the real registry, over a real engine and the real
- * key store (with `safeStorage` faked): what a pasted key must look like,
- * that saving one sends the audio that waited for it, and that the key never
- * comes back out, in a result or in an event.
- */
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,7 +31,6 @@ const storage = {
   decryptString: (buf: Buffer) => buf.toString().replace(/^enc:/, ''),
 }
 
-/** The service: the good key transcribes and lists models, any other is a 401. */
 const service: Fetch = async (url, init) => {
   const auth = (init.headers as Record<string, string>)['Authorization']
   if (auth !== `Bearer ${GOOD}`) {
@@ -81,7 +74,6 @@ async function rig(vaultEnv: Record<string, string> = {}) {
     }),
   )
   const ctx = { remote: 'syv/vault', root: engine.root, bundle: null } as CapabilityContext
-  /** Every result as it was serialized, to search for the key afterwards. */
   const results: unknown[] = []
   const ui = async (name: string, params: unknown = {}) => {
     const { value } = await registry.run(name, 'ui', ctx, params)
@@ -137,7 +129,6 @@ describe('the key verbs', () => {
       elsewhere: false,
     })
 
-    // A key of another shape is the service's to judge, not Holi's.
     await r.ui('meeting.key.set', { key: 'sk-some-other-shape-0123' })
     await r.ui('meeting.key.set', { key: `  ${GOOD}\n` })
     expect(await r.ui('meeting.key.status')).toEqual({
@@ -230,7 +221,6 @@ describe('saving a key', () => {
       meetingId: string
     }
     const meeting = (await r.ui('meeting.get', { meetingId })) as MeetingState
-    // A refused key first, then a good one.
     await r.ui('meeting.key.set', { key: REVOKED })
     await r.ui('meeting.chunk', {
       meetingId,

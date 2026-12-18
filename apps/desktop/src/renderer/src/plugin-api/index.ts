@@ -1,11 +1,3 @@
-/**
- * The only core module a plugin's renderer side imports, besides
- * `@/components` and `@/composites` (docs/architecture.md, Plugins).
- *
- * One reviewable list of what plugins may reach in core, re-exported from
- * where it lives. ESLint holds plugins to it, and holds core to never
- * importing a plugin (only `main.tsx` installs the list).
- */
 export type {
   /** @public */ AgentRunFile,
   ArcadeCastMember,
@@ -58,6 +50,7 @@ export { prefersReducedMotion } from '@/lib/motion'
 export { /** @public */ openExternal } from '@/lib/open-external'
 export { /** @public */ vaultAssetUrl } from '@/lib/vault-asset'
 export { useAck } from '@/hooks/use-ack'
+export { /** @public */ useBinaryFileDisplay } from '@/hooks/use-binary-file-display'
 export { useNow } from '@/hooks/use-now'
 export { DRAWER_WIDTH } from '@/lib/drawer'
 export { readStoredSize, writeStoredSize } from '@/lib/stored-size'
@@ -66,6 +59,7 @@ export {
   readyVaultAtom,
   /** @public */ activeRemoteRevisionValueAtom,
   historyEpochsAtom,
+  historyEpoch,
   snapshotAtom,
   /** @public */ snapshotLoadedAtom,
   syncStateAtom,
@@ -78,10 +72,10 @@ export {
   /** @public */ openDocumentSessionAtom,
   /** @public */ type DocumentSessionTarget,
 } from '@/state/shell-tabs'
-export { openTabAtom } from '@/state/shell-tabs'
-// A sidebar row drags as the tab it opens (docs/features/tabs-panes.md, Drag targets).
+export { openTabAtom, openTabDescriptorsAtom } from '@/state/shell-tabs'
 export { useTabDrag } from '@/features/shell/use-tab-drag'
 export { StatusBarItem } from '@/features/status-bar/status-bar'
+export { SidebarPortal, useSidebarHosted, useSidebarShown } from '@/features/sidebar/sidebar-hosts'
 export { /** @public */ type TabDescriptor } from '@/state/tab-descriptor'
 export { /** @public */ arcadeCastAtom, /** @public */ gridArcadeAtom } from '@/state/grid-arcade'
 export {
@@ -89,7 +83,15 @@ export {
   /** @public */ HoliArcade,
 } from '@/composites/arcade/holi-arcade'
 export { sessionAtom } from '@/state/session'
-export { forgetAgentLabelsAtom, useAgentLabel } from '@/state/document-runs'
+export {
+  forgetAgentLabelsAtom,
+  useAgentLabel,
+  documentRunsAtom,
+  documentUpgradesAtom,
+  locksDocument,
+} from '@/state/document-runs'
+export { invalidateUnread } from '@/state/unread'
+export { subscriptionEpochAtom } from '@/state/subscriptions'
 export {
   activeVaultSettingsAtom,
   agentProviderSettingAtom,
@@ -133,7 +135,6 @@ export {
 } from '@/state/agent-service'
 export { surfacesAtom } from '@/state/plugins'
 export { byRecency, recentsAtom } from '@/state/recents'
-// A path's commits, the dialog a document's History opens.
 export { FileHistoryDialog } from '@/features/history/file-history-button'
 export {
   openDialogAtom,
@@ -145,9 +146,9 @@ export {
 export { askPrompt } from '@/lib/ask-agent'
 export { vimCodeEditingAtom } from '@/state/preferences'
 export { useVimEditor } from '@/editor/vim'
-/** @public Shared native field editing seam for core and plugin fields. */
+/** @public */
 export { useVimField } from '@/hooks/use-vim-field'
-/** @public Mode presentation for native fields attached through the plugin seam. */
+/** @public */
 export { VimFieldMode } from '@/composites/vim-field-mode'
 export { matchHotkey } from '@/lib/hotkey'
 export { createTerminalHintAdapter } from '@/lib/terminal-hints'
@@ -155,10 +156,10 @@ export { requestHostHints } from '@/lib/host-hints'
 export type { AsyncHostHintAdapter } from '@/lib/host-hints'
 export { registerAsyncHostHintAdapter } from '@/lib/host-hints'
 export {
-  /** @public Hint-adapter integration tests exercise the shared coordinator. */ activateHostHint,
-  /** @public Hint-adapter integration tests exercise the shared coordinator. */ captureHostHintAdapters,
-  /** @public Hint-adapter integration tests exercise the shared coordinator. */ discoverHostHintTargets,
-  /** @public Hint-adapter integration tests exercise the shared coordinator. */ hostHintsUnchanged,
+  /** @public */ activateHostHint,
+  /** @public */ captureHostHintAdapters,
+  /** @public */ discoverHostHintTargets,
+  /** @public */ hostHintsUnchanged,
   hostHintElementEligible,
   registerHostHintAdapter,
   requestAdaptedHostHints,
@@ -168,3 +169,5 @@ export {
 } from '@/lib/host-hints'
 export { DiffView } from '@/composites/diff-view'
 export { plainMarkdownExtensions } from '@/editor/extensions'
+
+export { dispatchNativeSplitFocusAtom } from '@/state/shortcuts'

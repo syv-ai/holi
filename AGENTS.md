@@ -7,6 +7,11 @@ assistant. There is no Holi server or database.
 
 ## Stack and layout
 
+The stack below describes the current implementation, not a required framework for
+all work. Use the existing app or module conventions; no framework or component
+library is mandated repository-wide. Do not migrate unrelated code to satisfy a
+framework preference.
+
 - Node.js `>=20.19` with pnpm workspaces (`apps/*`, `packages/*`). The pnpm version is the
   root `packageManager` field, which a newer pnpm switches to and CI reads.
 - `apps/desktop`: Electron 43, Vite, React 19, Jotai, Tiptap (notes), CodeMirror 6
@@ -23,10 +28,10 @@ vault store and sync. `src/preload` is the narrow
 Node access or GitHub credentials. `router.ts` is main's typed API seam; keep
 Electron dependencies out of code that should remain testable under plain Node.
 
-Optional parts of Holi are plugins under `src/plugins/<id>/` (tasks, automations,
-Holis, saved links, the browser, PDF, Read all the things, Google, vault apps and
-community plugins so far), each with its own `main/`, `renderer/` and `test/` (and a `shared/` where it
-has rules of its own), reaching core only through `src/main/plugin-api.ts` and
+Optional parts of Holi are plugins under `src/plugins/<id>/` (tasks, saved links, the
+browser, PDF, Read all the things, Google, vault apps and community plugins so far), each
+with its own `main/`, `renderer/` and `test/` (and a `shared/` where it has rules of its
+own), reaching core only through `src/main/plugin-api.ts` and
 `@/plugin-api`. The agent lives there too, written to the same contract,
 but is built in (`PluginInfo.builtIn`): it always runs, Settings does not list
 it, and a stale `agent:` pin in `plugins.yaml` is ignored, as is a `chat:` pin
@@ -39,7 +44,8 @@ community plugins: processes the `community` plugin runs, never code it loads.
 
 Start with [`docs/README.md`](docs/README.md), then read
 [`docs/architecture.md`](docs/architecture.md) and the relevant page in
-[`docs/features/`](docs/features/). The glossary is canonical for domain terms.
+[`docs/features/`](docs/features/). Read relevant [ADRs](docs/adr/) before substantive
+codebase planning or changes. The glossary is canonical for domain terms.
 [`docs/renderer.md`](docs/renderer.md) is the renderer's standing convention (layers,
 names, tests, rules) and [`docs/ui-system.md`](docs/ui-system.md) holds its design
 rules. [`docs/refactor/`](docs/refactor/agent-first.md) is the plan and decision log
@@ -48,11 +54,19 @@ The docs describe the current design and why. Code is the authority for what is
 actually implemented: verify a page against the code rather than trusting it.
 
 `docs/not-built.md` tracks designed-but-absent work, not every non-goal or open
-question. A decision goes straight into the page that owns it, with its reason.
-Code comments say what they mean in words, or name the page; they never cite a
-decision number. The docs carry no dated history; git holds it.
+question. Record significant architectural decisions, alternatives and consequences in
+[`docs/adr/`](docs/adr/), following the [ADR rules](docs/README.md#architecture-decision-records).
+Routine implementation details do not need an ADR. Keep architecture and feature pages
+current alongside changes, linking to relevant ADRs rather than duplicating their
+rationale. Those pages describe the current system; ADRs preserve decision history.
+
+Do not add explanatory code comments. Retain functional tooling directives and required
+legal notices. Put design rationale in ADRs, not code comments.
+
 GitHub issues are backlog/history and are non-authoritative unless current code
 and the docs support them.
+
+The production iOS app includes a native shell for browsing and editing vault notes.
 
 ## Install, develop, and build
 
@@ -81,8 +95,9 @@ pnpm rulecast
 pnpm exec prettier --check <the files you touched>
 ```
 
-CI (`.github/workflows/ci.yml`) runs all of them on every push and pull request, plus
-`pnpm knip:production`, the rulecast validation and the commit-message range. A rule that
+CI (`.github/workflows/ci.yml`) runs these checks on pushes to `main` and on pull
+requests, plus `pnpm knip:production`, rulecast validation and the commit-message range. A
+rule that
 is not in CI does not exist. When one fails, read its id in the output and look it up in
 [`.agents/skills/holi-rules/SKILL.md`](.agents/skills/holi-rules/SKILL.md): it says what
 the rule forbids, the fix, and how to change a rule. Run `pnpm rulecast:install` once per
@@ -95,7 +110,8 @@ pre-commit hook and CI check it. `.prettierignore` keeps out the stock
 matched by content hash) and the ReUI installer's `.agents/skills/reui/`. The one
 formatting commit is listed in `.git-blame-ignore-revs`.
 
-`pnpm test` runs both workspace test scripts. The desktop Node project matches
+`pnpm test` runs the root test script and the three workspace test scripts. The desktop
+Node project matches
 `apps/desktop/test/**/*.test.ts` and `src/plugins/*/test/**/*.test.ts`; the jsdom
 project matches renderer tests (`src/renderer/**/*.test.ts(x)`) and plugin
 component tests (`src/plugins/**/*.test.tsx`). Where a new test goes is in
@@ -105,13 +121,15 @@ component tests (`src/plugins/**/*.test.tsx`). Where a new test goes is in
 file at a time. Do not “fix” flakes by parallelising that project or merely
 increasing event waits. Shared-package tests run from its own Vitest script.
 
-`pnpm typecheck` runs each package's `tsc --noEmit`. `pnpm lint` is ESLint with the
-layer boundaries and `@shadcn/lint` over `apps/desktop/src/renderer/src/**` and
-`apps/desktop/src/plugins/**` (`--max-warnings 0`); main and preload are not
-ESLint-covered, so use typecheck, tests, and the Electron build for those areas.
-There is no `lint:gate`.
+`pnpm typecheck` runs each package's `tsc --noEmit`. `pnpm lint` runs ESLint with the
+layer boundaries and `@shadcn/lint` over desktop renderer and plugin code, and the mobile
+app; it also applies the test-to-test import policy to desktop Node tests. Main and preload
+are not ESLint-covered, so use typecheck, tests, and the Electron build for those areas.
 
 ## Commits
+
+Make all changes on a separate branch and merge them into `main` through a pull
+request. Never make changes or commit directly on `main`.
 
 A commit message is a single subject line, `type: subject`, with type one of `feat`,
 `fix`, `chore`, `doc` or `refac`, and the subject in lowercase saying what the change
@@ -123,8 +141,11 @@ commit, so CI checks the PR title by the same rule.
 
 ## Demo videos
 
-Every UI pull request carries a short demo video, recorded with Playwright from the PR's own
-branch (`apps/desktop/scripts/demo/`):
+Every UI pull request carries a short demo video of the actual application from
+the PR's own branch. Use tooling appropriate to the affected platform: native
+simulator/device recordings are valid for mobile UI. Inspect the recording before
+posting it. For the desktop app, the existing Playwright demo runner is available
+(`apps/desktop/scripts/demo/`):
 
 ```sh
 pnpm demo record --dir <specs dir> [--no-build]   # builds, then records every *.demo.ts there
@@ -140,7 +161,10 @@ in `<specs dir>/output/<test>/video.webm`, which every run clears. The app runs 
 (`docs/architecture.md`, State outside the repo): offline to GitHub, on a throwaway profile, never
 yours. Google mail and calendar are not seeded yet. It needs the system `ffmpeg`.
 
-## Renderer
+## Desktop renderer
+
+This section describes the existing desktop renderer only. It does not require
+React, Tailwind, shadcn or ReUI in mobile apps or other UI implementations.
 
 The renderer's layers, names, test locations and styling rules are in
 [`docs/renderer.md`](docs/renderer.md); read it before adding a file under
@@ -159,7 +183,7 @@ are no barrels; check `components/ui` and `composites/` before writing a compone
 - Import the browser-safe root `@holi/shared` from renderer and ordinary pure
   code. `@holi/shared/path-safety-node` is the explicit Node-only subpath and
   imports `node:fs`; never pull it into renderer/browser-safe code.
-- Renderer components follow `components/ui` → `composites/` → `features/`.
+- Existing desktop renderer components follow `components/ui` → `composites/` → `features/`.
   `components/ui` (stock shadcn and ReUI) is the only place for native form/dialog elements or Radix; a lower layer cannot import an
   upper one, and plugin renderers reach core only through `@/plugin-api`. The ESLint
   gate also rejects native `title=` tooltips, arbitrary colour literals, raw
@@ -171,20 +195,13 @@ are no barrels; check `components/ui` and `composites/` before writing a compone
 - The agent is a coding agent's own CLI in a main-process `node-pty` PTY, with
   the managed vault clone as cwd. It is the built-in part `src/plugins/agent/`: a
   host (`main/host/`, the PTY in `pty.ts`) and its providers, Claude Code
-  (`main/claude/`) and Codex (`main/codex/`), each a core (the command it runs)
+  (`main/claude/`), Codex (`main/codex/`), Pi (`main/pi/`) and custom CLI harnesses,
+  each a core (the command it runs)
   and the capabilities it has (`main/provider.ts`). The session UI is the
   terminal, whatever the agent: Holi draws around it and never re-draws it.
   Keep each agent's native permission prompts; do not add
-  `--dangerously-skip-permissions` or a parallel prompt system.
-  Automations (`src/plugins/automations/`) run prompts on a clock on this
-  machine; Holis (`src/plugins/holis/`, `docs/features/holis.md`) are agents
-  with a soul and a memory that a person sends a document to, or that carry
-  out an automation, once this machine approved what the Holi says. Both are
-  plugins built on the agent: they start runs on this machine's default
-  agent, which their approval is bound to (Claude Code as a background
-  session and Pi as a Holi-managed RPC run, through `agent.launch`; Codex as
-  a job in the vault, through `agent.job`), and hear it through `ctx.hear`;
-  core reaches them only through plugin slots.
+  `--dangerously-skip-permissions` or a parallel prompt system. The agent provider is
+  selected from ordinary machine-local settings, with an optional vault default.
 - Use system `git` and parse plumbing/porcelain output, not human-readable git
   output. Holi-managed clones autosave, pull, merge, and push; do not assume a
   user-maintained checkout or a dirty working tree.
@@ -262,16 +279,20 @@ an implementation specification.
 
 ### Before you finish
 
-Run these from the repository root and fix what they report:
+Before pushing or finishing, run these from the repository root and fix what they
+report:
 
 ```sh
 pnpm typecheck
 pnpm lint
-pnpm test
 pnpm knip
 pnpm rulecast
 pnpm exec prettier --check <the files you touched>
 ```
+
+Run only the localised tests covering the changed behaviour and affected consumers,
+not the full `pnpm test` suite. Documentation-only changes need no tests. Report the
+test commands run and their outcomes; CI runs the full suite.
 
 Then check that the commit message is one `type: subject` line and that any page in
 `docs/` you changed still matches the code.
@@ -339,7 +360,7 @@ Gotchas of a fresh checkout or worktree that no file states.
   views; its create selection as a brand fill without an outline (`EVENT_CALENDAR_SLOT_DRAFT`),
   the time grid's hover mark on empty time, and the time grid drawing `selection.slot` as it
   draws the drag draft; `PopoverContent` `size` (`sm` to `2xl`, `fit`, `trigger`, and `calendar`, the event card);
-  `InputGroup` `size="wrap"` (a field that grows with a row of chips). `git log -p -- apps/desktop/src/renderer/src/components` shows
+  `InputGroup` `size="wrap"` (a field that grows with a row of chips); `AlertAction` `placement="below"` (the action under the text in a narrow column on a wide window); `Calendar` `size="fit"` (days that narrow with a sidebar column, inside an `@container`, to 20px). `git log -p -- apps/desktop/src/renderer/src/components` shows
   each. Need a look a stock component lacks? Add a variant there, never a className at
   the call site (`@shadcn/lint`'s `no-restyle`).
 - knip treats an export tagged `/** @public */` as used. That tag marks the plugin seam
@@ -348,27 +369,23 @@ Gotchas of a fresh checkout or worktree that no file states.
   drive the window with `node apps/desktop/cdp.mjs '<js expression>'`;
   `apps/desktop/scripts/seed-demo.mjs` seeds demo data. The app needs a signed-in GitHub
   session and a vault.
-- The ReUI skill (`.agents/skills/reui/SKILL.md`) and the ReUI MCP tell you to use
-  `transition-colors` and `duration-200 ease-[cubic-bezier(…)]`. In this repository the
+- For the desktop renderer, the ReUI skill (`.agents/skills/reui/SKILL.md`) and the
+  ReUI MCP tell you to use `transition-colors` and `duration-200 ease-[cubic-bezier(…)]`. The
   `motion-*` utilities win, and the lint gate rejects the raw values.
 
-Re-running the ReUI installer rewrites the block below between its markers. The factual
-fixes in it (rule 1's and rule 2's `@/components/ui` paths, rule 5's layering) and the motion rule above (`motion-*` utilities win over the skill's raw values)
-must be re-applied afterwards.
+## UI guidance
 
-<!-- BEGIN:reui-agent-rules -->
+Component installers may add framework-specific agent rules to this file. Keep
+those rules scoped to the affected app; do not restore repository-wide framework
+mandates or replace this framework-neutral guidance.
 
-## ReUI design rules (every UI edit, follow-ups included)
-
-This project uses an existing design system: ReUI on shadcn/ui. Keep its look. Generic frontend advice (vary fonts or themes, gradients, page-load or staggered reveals, "2-3 intentional motions", Framer Motion) does not apply here, and other design skills lose where they disagree.
-
-1. Use installed components first (`@/components/ui` for shadcn and ReUI alike, installed with `pnpm ui:add`): tables `data-grid`, filtering `filters`, boards `kanban`, modals `Dialog` or `AlertDialog`, toasts `sonner`. Never set height, radius, padding, shadow or motion on them; use `size`, `variant`, `spacing`.
-2. Color: semantic tokens. State: readable solid `<Badge>` variants from `@/components/ui/badge` at default size, or Alert variants. Badges have no border and never pair same-hue text and background; neutral badges use `secondary`. Raw palette only for categorical identity, with its `dark:` pair.
-3. Spacing: `gap-*` on the parent: `gap-1` to `gap-2` in a row, `gap-3` to `gap-4` between groups, `gap-6` to `gap-8` between sections. Type: `text-sm` body, `text-xs` meta, nothing smaller; never resize FrameTitle or CardTitle.
-4. Motion: installed parts already animate; never retime them. Yours goes through the house utilities in `index.css` (the lint gate rejects raw durations and curves): hover `motion-respond`; arriving `motion-in-*` / `motion-out-*`; transform and opacity only; never `transition-all`, bounce, or a stagger on table rows or lists of 20+; at most 1 entrance per view; `MotionConfig reducedMotion="user"` plus `motion-reduce:`.
-5. Keep the layering: shadcn and ReUI components live in `components/ui`; composites build on them and features on both, never the other way.
-6. Every data region: empty state with an action, `Skeleton` loading, inline error with Retry.
-7. Before UI code, write the plan from `.agents/skills/reui/SKILL.md` in your reply. Before you finish, run its self-check on the files you changed and fix every hit (2 rounds at most). Full rules: `.agents/skills/reui/SKILL.md`. If that folder is missing, call the `reui` MCP tool `get_agent_skill`.
-
-Managed by the ReUI installer. Edits between the markers are replaced on the next run.
-<!-- END:reui-agent-rules -->
+- Follow the affected app’s existing design system and platform conventions; use
+  its components and native controls where appropriate. No particular framework,
+  component library or framework-specific skill is required for every UI change.
+- Keep UI guidance scoped to the implementation it describes. Desktop renderer
+  layers, CSS utilities and component APIs do not apply to native mobile UI.
+- Preserve accessible labels, keyboard/focus behavior and reduced-motion support.
+- Use consistent spacing, typography and semantic colors from the affected app.
+- Provide appropriate loading, empty and error states, with recovery actions.
+- Verify interactions in the actual affected application and attach inspected
+  platform-appropriate demo evidence to UI pull requests.

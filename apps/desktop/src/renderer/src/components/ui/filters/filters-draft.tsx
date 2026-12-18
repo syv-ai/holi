@@ -5,16 +5,6 @@ import type {
   FilterOperatorArity,
 } from "@/components/ui/filters/filters-types"
 
-/**
- * The filter builder's step machine. Pure: no React, Base UI or shadcn import,
- * so the whole create and amend flow is a table test in node with no DOM.
- *
- * Arity arrives ON THE ACTION, which keeps the reducer free of the schema index
- * while it still owns the branch that skips the value step. The shipped chrome
- * drives `openCreate`, browse, query, `selectField` and `close`; `openAmend`,
- * `selectOperator`, `setValue`, `commit`, `back` and `goto` are published
- * surface for a consumer composing their own panel.
- */
 export type FilterDraftAction<V = unknown> =
   | { type: "openCreate"; cascaderPath?: string[] }
   | {
@@ -27,7 +17,6 @@ export type FilterDraftAction<V = unknown> =
       cascaderPath?: string[]
     }
   | { type: "close" }
-  /** Where the user is BROWSING, not the selected field's path. */
   | { type: "setCascaderPath"; path: string[] }
   | { type: "setQuery"; query: string }
   | {
@@ -39,7 +28,6 @@ export type FilterDraftAction<V = unknown> =
       type: "selectOperator"
       operator: string
       arity: FilterOperatorArity
-      /** Carried across the operator change, already coerced. */
       value: V | undefined
     }
   | { type: "setValue"; value: V | undefined }
@@ -62,17 +50,12 @@ export function createFilterDraft<V = unknown>(
   }
 }
 
-/** null means Back closes the builder rather than stepping back. */
 function previousStep(step: FilterDraftStep): FilterDraftStep | null {
   if (step === "value") return "operator"
   if (step === "operator") return "field"
   return null
 }
 
-/**
- * `null` is the closed state, not a separate boolean: `{ open, draft }` would
- * make "open with no draft" and "closed but still holding one" representable.
- */
 export function filterDraftReducer<V = unknown>(
   state: FilterDraft<V> | null,
   action: FilterDraftAction<V>
@@ -87,8 +70,6 @@ export function filterDraftReducer<V = unknown>(
         status: "editing",
         ruleId: action.ruleId,
         path: action.path,
-        // Defaults the picker to the field's own level, so amend opens beside
-        // its siblings, not at the root. Callers may override.
         cascaderPath: action.cascaderPath ?? action.path.slice(0, -1),
         operator: action.operator,
         value: action.value,
@@ -110,15 +91,11 @@ export function filterDraftReducer<V = unknown>(
 
     case "selectField": {
       if (!state) return state
-      // Choosing a field COMMITS at once; the condition is picked on the chip,
-      // so the popover never holds a second and third step to walk.
       return {
         ...state,
         path: action.path,
         operator: action.defaultOperator,
         status: "ready",
-        // A field change invalidates the value: "Active" means nothing once
-        // the field becomes "Created at".
         value: undefined,
         step: "operator",
         query: "",
@@ -127,7 +104,6 @@ export function filterDraftReducer<V = unknown>(
 
     case "selectOperator": {
       if (!state) return state
-      // arity "none" is the whole filter; a value step would be an empty panel.
       if (action.arity === "none") {
         return {
           ...state,
@@ -176,11 +152,6 @@ export function filterDraftReducer<V = unknown>(
   }
 }
 
-/**
- * A path is enough. Not an operator: the flow commits when the field is picked,
- * so `operator: ""` is a legitimate committed state. Not a value either, since
- * `arity: "none"` has none and an editor may commit `undefined` to clear.
- */
 export function isFilterDraftCommittable<V>(
   draft: FilterDraft<V> | null
 ): draft is FilterDraft<V> {

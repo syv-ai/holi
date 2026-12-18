@@ -1,7 +1,3 @@
-/**
- * What links seeds into a vault (`vault/` beside this module): the
- * using-links skill, shipped, in the agent's `.claude/`.
- */
 import { seedFolder, type SeedContribution } from '../../../main/plugin-api'
 
 const folder = seedFolder(

@@ -119,8 +119,6 @@ function serializeFigureClipboard(editor: Editor, slice: Slice): string {
   slice.content.descendants((node) => {
     if (node.type.name === 'documentFigure') hasFigure = true
   })
-  // A falsy result lets other serializers and ProseMirror's ordinary
-  // textBetween fallback keep handling selections outside figures.
   if (!hasFigure || !editor.markdown) return ''
   const portable = (node: any): any => ({
     ...node,
@@ -137,8 +135,6 @@ function serializeFigureClipboard(editor: Editor, slice: Slice): string {
       : {}),
     ...(node.content ? { content: node.content.map(portable) } : {}),
   })
-  // References belong to the source document, not the clipboard.
-  // Materialize visible image attrs while retaining caption marks.
   const flattenOpenFigures = (
     node: any,
     openStart: number,
@@ -232,7 +228,6 @@ function renderSafeFence(language: string, code: string): string {
   return `${opening}\n${code}\n${fence}`
 }
 
-/** A portable inline-only textblock kept native in the document model. */
 export const DocumentCaption = Node.create({
   name: 'documentCaption',
   group: 'block',
@@ -255,7 +250,6 @@ export const DocumentCaption = Node.create({
   },
 })
 
-/** A non-atomic figure: an existing code block or image followed by an editable caption. */
 export const DocumentFigure = Node.create({
   name: 'documentFigure',
   group: 'block',
@@ -398,8 +392,6 @@ export const DocumentFigure = Node.create({
             }
             if (!editor.isEditable || !markdown || !readMarkdownCaptionEnvelopes(markdown).length)
               return false
-            // Native HTML carries validated folder provenance. Prefer it over
-            // the portable plain-text alternative so cross-folder paste rebases.
             const html = event.clipboardData?.getData('text/html')
             if (html) {
               const container = document.createElement('div')
@@ -485,7 +477,6 @@ export const DocumentFigure = Node.create({
   },
 })
 
-/** Wrap a standalone image and preserve its source spelling while its attributes are unchanged. */
 export function addImageCaption(editor: Editor, pos: number): boolean {
   if (!editor.isEditable || pos < 0 || pos >= editor.state.doc.content.size) return false
   const node = editor.state.doc.nodeAt(pos)

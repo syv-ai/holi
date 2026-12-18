@@ -1,13 +1,3 @@
-/**
- * Add or edit one agent harness (docs/features/agent-sessions.md, Harnesses).
- * Every list is one argument per line, never a command line split on spaces:
- * what is typed is what the program gets. A built-in agent shows its command
- * fields alone; how it starts and resumes is its own, and Claude Code takes
- * no arguments or environment at all.
- *
- * The form is filled once, when it mounts. The card retains it when Settings
- * hides, and gives it a new key after an explicit close or a different agent.
- */
 import { useState } from 'react'
 import { AGENT_ID } from '@holi/shared'
 
@@ -27,7 +17,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { useVimField } from '@/hooks/use-vim-field'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 
-/** Mirrors `Harness` in the agent's main/harness/record.ts. */
 export interface HarnessRecord {
   id: string
   label: string
@@ -52,7 +41,6 @@ type Draft = {
 }
 
 const lines = (list: readonly string[] | undefined): string => (list ?? []).join('\n')
-/** One argument per line; a blank line is none. */
 const argsOf = (text: string): string[] => text.split('\n').filter((line) => line.trim() !== '')
 
 function draftOf(h: HarnessRecord | null): Draft {
@@ -71,7 +59,6 @@ function draftOf(h: HarnessRecord | null): Draft {
   }
 }
 
-/** A slug out of a name: what a new harness's id starts as. */
 const slugOf = (label: string): string =>
   label
     .toLowerCase()
@@ -84,7 +71,6 @@ function recordOf(draft: Draft, base: HarnessRecord | null): HarnessRecord {
   for (const line of draft.env.split('\n')) {
     if (line.trim() === '') continue
     const at = line.indexOf('=')
-    // A line without `=` is a name with no value, which main refuses by name.
     if (at === -1) env[line.trim()] = ''
     else env[line.slice(0, at).trim()] = line.slice(at + 1)
   }
@@ -94,7 +80,6 @@ function recordOf(draft: Draft, base: HarnessRecord | null): HarnessRecord {
     command: { bin: draft.bin.trim(), args: argsOf(draft.args) },
   }
   if (base?.integration !== undefined) record.integration = base.integration
-  // Claude Code's sessions are its supervisor's, which reads neither.
   if (base?.integration === 'claude') record.command.args = []
   else if (Object.keys(env).length > 0) record.env = env
   if (base?.integration === undefined) {
@@ -113,7 +98,6 @@ function recordOf(draft: Draft, base: HarnessRecord | null): HarnessRecord {
   return record
 }
 
-/** One field of the form: its label, the control, and a line on what goes in. */
 function Row({
   id,
   label,
@@ -142,9 +126,7 @@ export function HarnessDialog({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** The harness to edit; null adds one. */
   harness: HarnessRecord | null
-  /** Throws with main's reason when the harness is refused. */
   onSave: (harness: HarnessRecord, create: boolean) => Promise<void>
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(harness))
@@ -154,8 +136,6 @@ export function HarnessDialog({
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
   const creating = harness === null
   const builtIn = harness?.integration !== undefined
-  // Claude Code's sessions run in its own background supervisor, which takes
-  // no arguments or environment from Holi.
   const claude = harness?.integration === 'claude'
   const idOk = AGENT_ID.test(draft.id)
 

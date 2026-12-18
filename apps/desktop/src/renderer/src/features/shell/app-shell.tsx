@@ -1,7 +1,15 @@
 import { advanceNavigationEpochAtom } from '@/state/navigation'
 // Adapted from ReUI's app-shell-21 block (`npx shadcn@latest view @reui/app-shell-21` shows the published source).
 import { SCRATCHPAD_PATH, VAULT_SETTING_DEFAULTS } from '@holi/shared'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { toast } from 'sonner'
 import { BufferWriteError } from '@/lib/buffer-registry'
@@ -18,7 +26,6 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { SidebarProvider } from '@/components/ui/sidebar'
-import { SettingsNav } from '@/features/settings/settings-nav'
 import { useSettingsHotkey } from '@/features/settings/use-settings-hotkey'
 import { newAgentSessionAtom } from '@/state/agents-slots'
 import { appModeAtom } from '@/state/app-mode'
@@ -32,14 +39,13 @@ import {
   type EntryCloseIntent,
   type EntryCloseRequest,
 } from '@/state/shell-close'
-// Split tabs (docs/features/tabs-panes.md): one strip, a split being one
-// entry of it.
+
 import {
   activeSplit,
   entryIds,
   entryOf,
   entryViews,
-  focusedTab,
+  focusedView,
   focusMember,
   openInSplit,
   openNewTab as openNewTabIn,
@@ -76,11 +82,14 @@ import { usePanelTerminals } from '@/state/panel-terminals'
 
 import { CommandMenu } from '@/features/command-menu/command-menu'
 import { ShortcutsDialog } from '@/features/command-menu/shortcuts-dialog'
-// The status bar and the bottom panel (docs/features/status-bar.md).
+
 import { BottomPanel } from '@/features/bottom-panel/bottom-panel'
 import { StatusBar } from '@/features/status-bar/status-bar'
 import { AppSidebar } from '@/features/sidebar/app-sidebar'
+import { NavigationRail } from '@/features/sidebar/navigation-rail'
 import { useSidebarApps } from '@/features/sidebar/sidebar-apps'
+import { SidebarHostsProvider } from '@/features/sidebar/sidebar-hosts'
+import { FILES, SETTINGS, sidebarFront } from '@/features/sidebar/sidebar-front'
 import { useNewDocument } from '@/features/sidebar/use-files'
 import { DialogHost } from './dialog-host'
 import { HostHintLayer } from './host-hint-layer'
@@ -104,21 +113,20 @@ import { useSettingsTab } from './use-settings-tab'
 import { useShellRequests } from './use-shell-requests'
 import { useShellShortcuts } from './use-shell-shortcuts'
 import { useFrontPage } from './use-front-page'
+import { navigationRailAtom } from '@/state/navigation-rail'
 
-/** Split tabs: the view slot of an empty strip, which shows the New tab's
- *  view. No tab key reads this way (`holi:` keys name a known kind). */
 const NO_TAB = 'holi:none'
 
 export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const isMobile = useIsMobile()
-  /** The tab strip and its splits, this vault's (`state/shell-tabs.ts`). */
+
   const [ws, setWs] = useAtom(shellWorkspaceAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const snapshotLoaded = useAtomValue(snapshotLoadedAtom)
   const revealRequest = useAtomValue(revealInFilesRequestAtom)
   const navigationKey = useAtomValue(vaultNavigationKeyAtom)
-  // The sidebar's activity popover reads it; kept here so it is live and ready.
+
   useActivityFeedSync()
   const showFilesForReveal =
     revealRequest?.directory === true &&
@@ -155,30 +163,40 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const folders = useAtomValue(folderSurfacesAtom)
   const claims = useAtomValue(claimsAtom)
   const vaultFiles = useAtomValue(snapshotAtom).files
-  /** The key a sidebar row, a search hit or a plugin's request opens: a view's
-   *  own key (the board), or a vault path's tab, which a plugin's folder
-   *  document (a deck) opens as its surface. */
-  // Resolved from the store as it is now, not as it was at the last render:
-  // a caller that just made or renamed a folder document opens it in the
-  // same tick its snapshot arrived.
+
   const keyFor = (id: string): string =>
     parseTabKey(id)?.kind === 'doc' || id.endsWith('.app')
       ? tabKey(store.get(shellTabForPathAtom)(id))
       : id
-  /** Split tabs: the active split, when the active entry is one. */
-  const split = activeSplit(ws)
-  /** The view in front (the active tab, or the split's focused member):
-   *  what the sidebar marks and the keys act on. */
-  const focusedKey = focusedTab(ws)
+
+  const split = ws.destination === null ? activeSplit(ws) : null
+
+  const focusedKey = focusedView(ws)
   const activeTab = focusedKey === null ? null : parseTabKey(focusedKey)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
-  /** Pointer x at press, so a drag does not also register as a click. */
+
   const pressX = useRef<number | null>(null)
   const apps = useSidebarApps()
-  /** The app in front (Mail, Calendar): the focused pane's tab, when it is
-   *  one. An app folds the files sidebar to its rail while it is in front. */
+
   const app = activeTab?.kind === 'app' ? activeTab.id : null
+
+  const [filesFor, setFilesFor] = useState<string | null>(null)
+
+  useEffect(() => {
+    setFilesFor((tab) => (tab === (focusedKey ?? NO_TAB) ? tab : null))
+  }, [focusedKey])
+  const front =
+    showFilesForReveal || filesFor === (focusedKey ?? NO_TAB)
+      ? { id: FILES, collapse: false }
+      : sidebarFront(activeTab, isMobile ? [] : apps)
+  const ownApps = useMemo(
+    () => apps.filter((entry) => entry.sidebar === 'own').map((entry) => entry.id),
+    [apps],
+  )
+
+  const navigationRail = useAtomValue(navigationRailAtom) && !isMobile
+  const railWidth = navigationRail ? RAIL_WIDTH : 0
   const {
     sidebarOpen,
     sidebarWidth,
@@ -192,8 +210,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     showSidebar,
     onPanelResize,
     onLayoutChanged,
-  } = useSidebarFold(app)
-  /** Kept for plugins that still report their navigation preference. */
+  } = useSidebarFold(front.collapse ? app : null, railWidth)
+
   const setSection = useSetAtom(appModeAtom)
   const running = useAtomValue(runningPluginsAtom)
   const hasAgents = running.some((plugin) => plugin.agentsMode !== undefined)
@@ -201,14 +219,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   useSettingsHotkey()
   useSessionTabs(focusedKey)
 
-  // Split tabs: a split, or a member count, this vault has not laid out in
-  // this session opens at the widths it last had for that count.
   const splitId = split?.id ?? null
   const memberCount = split?.views.length ?? 1
   const seeded = useRef(new Set<string>())
   const seenVaults = useRef(new Set<string | null>())
-  // Existing layouts (including restored ones) already own their widths.
-  // Only splits made after this vault first appears use the count preference.
+
   if (!seenVaults.current.has(remote)) {
     seenVaults.current.add(remote)
     for (const entry of ws.entries) {
@@ -221,13 +236,13 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     if (seeded.current.has(seen)) return
     seeded.current.add(seen)
     const stored = readShares(remote, memberCount)
-    // A drop placed its widths already, as its preview showed them.
+
     if (placedByDrop(splitId, memberCount)) return
     if (stored !== null) setWs((w) => setShares(w, splitId, stored))
   }, [splitId, memberCount, remote, setWs])
 
-  /** An app opens as a tab, or comes forward where it is. */
   function openApp(id: string) {
+    setFilesFor(null)
     setMobileNavOpen(false)
     setWs((w) => openTabIn(w, tabKey({ kind: 'app', id })))
   }
@@ -242,14 +257,12 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     setMobileNavOpen(false)
     showSettings()
   }
-  /** Settings' Back goes to another tab, so on mobile the sheet that held
-   *  its nav closes, as it does for any other tab opened from it. */
+
   function leaveSettings() {
     setMobileNavOpen(false)
     backFromSettings()
   }
 
-  /** + and ⌘T follow the focused view, not a retired sidebar mode. */
   function openNewTab() {
     if (isAgentTab(activeTab) && hasAgents) {
       if (newAgentSession()) return
@@ -260,6 +273,10 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   }
 
   function closeTab(key: string) {
+    if (ws.destination !== null) {
+      setWs((w) => ({ ...w, destination: null }))
+      return
+    }
     requestEntryClose({ kind: 'member', id: key })
   }
 
@@ -280,17 +297,19 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     while (current instanceof Error) {
       if (current instanceof BufferWriteError) {
         const owner = current.owner
-        const path = owner.remote === store.get(activeRemoteAtom) ? owner.path : null
+        const available = owner.remote === store.get(activeRemoteAtom)
+        const path = available ? owner.path : null
+        const destination = owner.tab ?? path
         toast.error(
           path ? `Could not close ${path}. Your changes are still open.` : 'Could not close tabs.',
           {
             description: `${current.message} Resolve the save issue in the editor before closing.`,
-            ...(path
+            ...(available && destination !== null
               ? {
                   action: {
-                    label: 'Open file',
+                    label: owner.tab === undefined ? 'Open file' : 'Open Mail',
                     onClick: () => {
-                      if (store.get(activeRemoteAtom) === owner.remote) openTabKey(path)
+                      if (store.get(activeRemoteAtom) === owner.remote) openTabKey(destination)
                     },
                   },
                 }
@@ -315,16 +334,15 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     })
   }
 
-  /** Open a vault path, the board, or any tab key: as a tab, or in the
-   *  active split's focused member (`openTab`). */
   function openTabKey(id: string) {
+    setFilesFor(null)
     store.set(advanceNavigationEpochAtom)
     const key = keyFor(id)
-    // A vault path, whatever tab it opens as (a deck is a surface tab).
+
     if (parseTabKey(id)?.kind === 'doc' || id.endsWith('.app')) {
       setSection('documents')
     }
-    // ⌥-click (or ⌥↩) opens it beside what is in front.
+
     const beside = openingBeside()
     setWs((w) => (beside ? openInSplit(w, key) : openTabIn(w, key)))
     setMobileNavOpen(false)
@@ -335,16 +353,13 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     openNewTab: (beside) => setWs(beside ? splitActive : openNewTabIn),
   })
 
-  /** A moved file's tab follows it to its new path, splits included. */
   function retargetTabs(moves: Move[]) {
     setWs((w) => retargetTabsIn(w, moves, folders))
   }
 
-  /** Split tabs: a sized member of the active split was resized; it takes
-   *  `share`, and the member that fills takes the rest. */
   function resizeMember(key: string, share: number) {
     setWs((w) => {
-      const s = activeSplit(w)
+      const s = w.destination === null ? activeSplit(w) : null
       if (s === null) return w
       const fill = s.views.length >= 3 ? 1 : 0
       const shares = s.views.map((v, i) => (v === key ? share : s.shares[i]!))
@@ -374,8 +389,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     void createDocument()
   }
 
-  /** The Documents side forward and open: the sheet on mobile, else the panel. */
   function showFiles() {
+    setFilesFor(focusedKey ?? NO_TAB)
     if (isMobile) return setMobileNavOpen(true)
     showSidebar()
   }
@@ -390,21 +405,47 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
 
   useShortcutDispatcher()
   useHoliLinkPaste()
-  // The activity log and the panel's shells are followed from here, for the
-  // window's life, so the Output collects while the panel is closed.
+
   const retryActivity = useActivityLog()
   usePanelTerminals()
-  // Which hidden document tabs changed, for the strip's Updated.
+
   useDocChangeMarks()
   useClaudeFirstRun(openTabKey)
+  const pendingSplitFocus = useRef<{ remote: string | null; key: string | null } | null>(null)
+  useLayoutEffect(() => {
+    const requested = pendingSplitFocus.current
+    pendingSplitFocus.current = null
+    if (
+      !requested ||
+      store.get(activeRemoteAtom) !== requested.remote ||
+      focusedView(ws) !== requested.key ||
+      focusedView(store.get(shellWorkspaceAtom)) !== requested.key
+    )
+      return
+    const pane = document.querySelector<HTMLElement>('[data-pane-focused]')
+    if (pane?.getAttribute('data-pane') !== requested.key) return
+    const target =
+      pane.querySelector<HTMLElement>('.cm-content, .tiptap, .xterm-helper-textarea') ??
+      pane.querySelector<HTMLElement>(
+        'input:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex="0"], iframe',
+      ) ??
+      pane
+    target.focus({ preventScroll: true })
+    if (!pane.contains(document.activeElement)) pane.focus({ preventScroll: true })
+  }, [ws, store])
+
+  function stepSplitMember(step: number) {
+    const next = stepMember(store.get(shellWorkspaceAtom), step)
+    pendingSplitFocus.current = { remote, key: focusedView(next) }
+    setWs(next)
+  }
+
   useShellShortcuts({
-    // Split tabs: ⌘1–9 go over strip entries, and ⌘W closes the view in
-    // front (a split's focused member).
     tabIds: entryIds(ws),
     activeTabId: focusedKey,
     newTab: openNewTab,
     separate: split === null ? undefined : () => setWs((w) => separate(w, split.id)),
-    stepMember: split === null ? undefined : (step) => setWs((w) => stepMember(w, step)),
+    stepMember: split === null ? undefined : stepSplitMember,
     app,
     apps,
     open: openTabKey,
@@ -412,36 +453,39 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     closeTab,
     closeAllTabs: () => requestEntryClose({ kind: 'all' }),
     reopenTab: () => setWs(reopenClosed),
-    splitRight: () => setWs(splitActive),
+    splitRight: () => {
+      if (ws.destination === null) setWs(splitActive)
+    },
     newDocument,
     openScratchpad,
     toggleFiles: toggleSidebar,
     showFiles,
     openApp,
+    openFrontPage: () => openFrontPage(false),
     setSearchOpen,
   })
-  /** Settings in front: its nav takes the sidebar's place. */
+
   const settingsActive = activeTab?.kind === 'settings'
 
-  /** In the sheet the header button closes it; on desktop it collapses the panel. */
-  const sidebar =
-    settingsActive && !showFilesForReveal ? (
-      <SettingsNav onBack={leaveSettings} />
-    ) : (
-      <AppSidebar
-        collapsed={false}
-        onToggle={isMobile ? () => setMobileNavOpen(false) : toggleSidebar}
-        onOpenSearch={() => setSearchOpen(true)}
-        activeId={focusedKey}
-        onOpen={openTabKey}
-        onMoved={retargetTabs}
-        onNewDocument={newDocument}
-        onAddVault={onAddVault}
-        activeApp={app}
-        onOpenApp={openApp}
-        onOpenFrontPage={openFrontPage}
-      />
-    )
+  const sidebar = (
+    <AppSidebar
+      collapsed={false}
+      navigation={navigationRail ? 'rail' : 'foot'}
+      onToggle={isMobile ? () => setMobileNavOpen(false) : toggleSidebar}
+      onOpenSearch={() => setSearchOpen(true)}
+      activeId={focusedKey}
+      onOpen={openTabKey}
+      onMoved={retargetTabs}
+      onNewDocument={newDocument}
+      onAddVault={onAddVault}
+      activeApp={app}
+      onOpenApp={openApp}
+      onOpenFrontPage={openFrontPage}
+      front={front.id}
+      ownApps={isMobile ? [] : ownApps}
+      onLeaveSettings={leaveSettings}
+    />
+  )
 
   const rail = (
     <AppSidebar
@@ -459,18 +503,13 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     />
   )
 
-  // Split tabs: the active entry's views side by side, a split's members
-  // each under a header of its own; one strip, always in the title band.
   const multi = !isMobile && split !== null
-  /** The views in front: the split's members, else the active tab, else
-   *  the New tab's view of an empty strip. */
+
   const members: MemberSlot[] =
     split !== null
       ? split.views.map((key, i) => ({ key, share: split.shares[i]! }))
       : [{ key: focusedKey ?? NO_TAB, share: 1 }]
 
-  /** One view: its header in a split, then what it shows. Focus follows a
-   *  press or keyboard focus into a split's member. */
   function memberBody(key: string, visible: boolean) {
     const tab = key === NO_TAB ? null : key
     const isFocused = tab === focusedKey
@@ -483,12 +522,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       <section
         aria-label={multi ? `View ${members.findIndex((m) => m.key === key) + 1}` : undefined}
         data-pane={key}
+        tabIndex={-1}
         data-pane-focused={(multi && isFocused) || undefined}
         onPointerDownCapture={focus}
         onFocusCapture={focus}
-        // No header of its own: the view's own top row is its header, and
-        // the split's pill in the strip names, closes and moves its members.
-        // A hairline over the focused member says where an open lands.
+
         className="data-pane-focused:before:bg-ring relative flex min-h-0 min-w-0 flex-1 flex-col data-pane-focused:before:absolute data-pane-focused:before:inset-x-0 data-pane-focused:before:top-0 data-pane-focused:before:z-10 data-pane-focused:before:h-px"
       >
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -528,16 +566,12 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
             <TabView
               tab={tab}
               visible={visible}
-              focused={isFocused}
+              focused={visible && isFocused}
               settingsNavInSidebar={
-                isFocused && settingsActive && !showFilesForReveal && !isMobile && sidebarOpen
+                isFocused && settingsActive && front.id === SETTINGS && !isMobile && sidebarOpen
               }
               onOpen={openTabKey}
-              onOpenBeside={(id) =>
-                setWs((w) =>
-                  openInSplit(w, keyFor(id), parseTabKey(key)?.kind === 'board' ? key : undefined),
-                )
-              }
+              onOpenBeside={(id) => setWs((w) => openInSplit(w, keyFor(id)))}
               reading={
                 tab === null
                   ? null
@@ -561,9 +595,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     (key) => {
       const descriptor = parseTabKey(key)
       if (isLauncherSurfaceKey(key)) return true
-      // TabView routes every markdown document to DocumentView before claims
-      // or file-kind dispatch, so retain it by the same rule even while its
-      // snapshot entry is absent.
+
       if (descriptor?.kind === 'doc' && /\.md$/i.test(descriptor.path)) {
         return true
       }
@@ -597,23 +629,19 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
 
   const main = (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      {/* On desktop the header rides in the title band above both columns. */}
+      {}
       {isMobile ? <div className="bg-background flex h-12 shrink-0 border-b">{header}</div> : null}
-      {/* The landmark stays with the shell, so whatever fills the view
-          inherits it. */}
-      {/* The main area, then the running plugins' right-hand drawers (the
-          agent's turn review, the Holis' dialogs), each deciding whether it
-          is open, as the old shell mounted them. */}
+      {}
+      {}
       <div className="flex min-h-0 flex-1">
-        {/* The views, then the bottom panel under all of them: one column,
-            so the panel spans every split and stays put across tabs. */}
+        {}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <main className="flex min-h-0 min-w-0 flex-1 flex-col">
             {isMobile ? (
               retained.slot(focusedKey ?? NO_TAB)
             ) : (
               <SplitView
-                entryId={ws.active}
+                entryId={ws.destination ?? ws.active}
                 members={members}
                 renderMember={retained.slot}
                 onShareChange={resizeMember}
@@ -626,8 +654,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
           drawers.map((Drawer, i) => <Drawer key={`${info.id}:${i}`} />),
         )}
       </div>
-      {/* The status bar: the column's foot, under the drawers too, on
-          desktop only. */}
+      {}
       {isMobile ? null : <StatusBar />}
     </div>
   )
@@ -638,135 +665,155 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       onOpenChange={toggleSidebar}
       className="bg-background text-foreground h-svh min-h-0 w-full"
     >
-      {retained.content}
-      {isMobile ? (
-        <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          {/* The brand bar is global chrome and the header below is this
-                chat's toolbar, so both stay pinned while the column scrolls. */}
-          <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
-            <MobileHeader onOpenSearch={() => setSearchOpen(true)} onNewDocument={newDocument} />
-            {main}
-          </div>
-          {/* No stock close button: it would sit on the sidebar's Search
-                  button, and the sidebar header carries Close chats instead. */}
-          <SheetContent side="left" showCloseButton={false} className="w-72">
-            <SheetHeader className="sr-only">
-              <SheetTitle>Chats</SheetTitle>
-              <SheetDescription>Switch between your conversations.</SheetDescription>
-            </SheetHeader>
-            {sidebar}
-          </SheetContent>
-        </Sheet>
-      ) : (
-        <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-          <TitleBar
-            sidebarOpen={sidebarOpen}
-            sidebarWidth={sidebarWidth}
-            leadRef={leadRef}
-            onToggleSidebar={toggleSidebar}
-          >
-            {header}
-          </TitleBar>
-          <ResizablePanelGroup
-            orientation="horizontal"
-            animateFirst={animate}
-            onLayoutChanged={onLayoutChanged}
-            className="group/panels min-h-0 flex-1"
-          >
-            {/* One mounted panel that animates between rail and full width, the
-                way the shadcn sidebar transitions. */}
-            <ResizablePanel
-              panelRef={sidebarPanel}
-              defaultSize={defaultWidth}
-              minSize={SIDEBAR_MIN_WIDTH}
-              maxSize={SIDEBAR_MAX_WIDTH}
-              collapsible
-              collapsedSize={48}
-              groupResizeBehavior="preserve-pixel-size"
-              onResize={onPanelResize}
-              className="min-h-0"
-            >
-              <div
-                ref={fadeRef}
-                data-state={sidebarOpen ? 'open' : 'collapsed'}
-                className="group/fade relative h-full overflow-hidden"
-              >
-                <div
-                  ref={pinRef}
-                  inert={!sidebarOpen}
-                  style={{ '--sidebar-pin': `${sidebarWidth}px` } as CSSProperties}
-                  className="motion-respond h-full w-(--sidebar-pin) group-data-[state=collapsed]/fade:pointer-events-none group-data-[state=collapsed]/fade:opacity-0"
-                >
-                  {sidebar}
-                </div>
-                <div
-                  inert={sidebarOpen}
-                  className="pointer-events-none absolute inset-y-0 start-0 w-12 opacity-0 motion-respond group-data-[state=collapsed]/fade:pointer-events-auto group-data-[state=collapsed]/fade:opacity-100"
-                >
-                  {rail}
-                </div>
-              </div>
-            </ResizablePanel>
-
-            {/* One hairline divider: drag resizes, a still click toggles. */}
-            <ResizableHandle
-              withHandle
-              data-shell-divider=""
-              title="Drag to resize. Click to collapse."
-              onPointerDown={(event) => {
-                pressX.current = event.clientX
-              }}
-              onClick={(event) => {
-                const moved = Math.abs(event.clientX - (pressX.current ?? 0))
-                if (moved > 4) return
-                toggleSidebar()
-              }}
-              variant="grip"
-            />
-
-            <ResizablePanel minSize={360} className="min-h-0">
+      <SidebarHostsProvider hosted={!isMobile} shown={!isMobile && sidebarOpen} front={front.id}>
+        {retained.content}
+        {isMobile ? (
+          <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+            {}
+            <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
+              <MobileHeader onOpenSearch={() => setSearchOpen(true)} onNewDocument={newDocument} />
               {main}
-            </ResizablePanel>
-          </ResizablePanelGroup>
-        </div>
-      )}
+            </div>
+            {}
+            <SheetContent side="left" showCloseButton={false} className="w-72">
+              <SheetHeader className="sr-only">
+                <SheetTitle>Chats</SheetTitle>
+                <SheetDescription>Switch between your conversations.</SheetDescription>
+              </SheetHeader>
+              {sidebar}
+            </SheetContent>
+          </Sheet>
+        ) : (
+          <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
+            <TitleBar
+              sidebarOpen={sidebarOpen}
+              sidebarWidth={sidebarWidth + railWidth}
+              leadRef={leadRef}
+              onToggleSidebar={toggleSidebar}
+            >
+              {header}
+            </TitleBar>
+            <div className="flex min-h-0 flex-1">
+              {}
+              {navigationRail ? (
+                <div
+                  data-state={sidebarOpen ? 'open' : 'collapsed'}
+                  className="data-[state=open]:border-e h-full w-12 shrink-0"
+                >
+                  <NavigationRail
+                    activeId={focusedKey}
+                    activeApp={app}
+                    onOpen={openTabKey}
+                    onOpenApp={openApp}
+                    onOpenSearch={() => setSearchOpen(true)}
+                    onOpenFrontPage={openFrontPage}
+                  />
+                </div>
+              ) : null}
+              <ResizablePanelGroup
+                orientation="horizontal"
+                animateFirst={animate}
+                onLayoutChanged={onLayoutChanged}
+                className="group/panels min-h-0 min-w-0 flex-1"
+              >
+                {}
+                <ResizablePanel
+                  panelRef={sidebarPanel}
+                  defaultSize={defaultWidth}
+                  minSize={SIDEBAR_MIN_WIDTH}
+                  maxSize={SIDEBAR_MAX_WIDTH}
+                  collapsible
+                  collapsedSize={navigationRail ? 0 : RAIL_WIDTH}
+                  groupResizeBehavior="preserve-pixel-size"
+                  onResize={onPanelResize}
+                  className="min-h-0"
+                >
+                  <div
+                    ref={fadeRef}
+                    data-state={sidebarOpen ? 'open' : 'collapsed'}
+                    className="group/fade relative h-full overflow-hidden"
+                  >
+                    <div
+                      ref={pinRef}
+                      inert={!sidebarOpen}
+                      style={{ '--sidebar-pin': `${sidebarWidth}px` } as CSSProperties}
+                      className="motion-respond h-full w-(--sidebar-pin) group-data-[state=collapsed]/fade:pointer-events-none group-data-[state=collapsed]/fade:opacity-0"
+                    >
+                      {sidebar}
+                    </div>
+                    {navigationRail ? null : (
+                      <div
+                        inert={sidebarOpen}
+                        className="pointer-events-none absolute inset-y-0 start-0 w-12 opacity-0 motion-respond group-data-[state=collapsed]/fade:pointer-events-auto group-data-[state=collapsed]/fade:opacity-100"
+                      >
+                        {rail}
+                      </div>
+                    )}
+                  </div>
+                </ResizablePanel>
 
-      <CommandMenu
-        open={searchOpen}
-        onOpenChange={setSearchOpen}
-        onOpen={(id, beside) =>
-          beside ? setWs((w) => openInSplit(w, keyFor(id))) : openTabKey(id)
-        }
-        onAddVault={onAddVault}
-        onOpenScratchpad={openScratchpad}
-      />
-      <ShortcutsDialog />
-      <ConfirmDialog
-        open={pendingClose !== null && pendingClose.remote === remote}
-        onOpenChange={(open) => {
-          if (!open) setPendingClose(null)
-        }}
-        title={
-          presentedClose?.request.kind === 'entry' ? 'Close split tab?' : 'Close tabs with splits?'
-        }
-        description={
-          presentedClose?.request.kind === 'entry'
-            ? 'This tab contains multiple views. Closing it will close every view in the split.'
-            : 'This will close tab entries containing multiple views, including every view in each split.'
-        }
-        confirmLabel={presentedClose?.request.kind === 'entry' ? 'Close tab' : 'Close tabs'}
-        confirmVariant="secondary"
-        onConfirm={confirmPendingClose}
-      />
-      <DialogHost />
-      <HostHintLayer scopeKey={`${remote}:${ws.active}:${focusedKey}`} />
+                {}
+                <ResizableHandle
+                  withHandle
+                  data-shell-divider=""
+                  title="Drag to resize. Click to collapse."
+                  onPointerDown={(event) => {
+                    pressX.current = event.clientX
+                  }}
+                  onClick={(event) => {
+                    const moved = Math.abs(event.clientX - (pressX.current ?? 0))
+                    if (moved > 4) return
+                    toggleSidebar()
+                  }}
+                  variant="grip"
+                />
+
+                <ResizablePanel minSize={360} className="min-h-0">
+                  {main}
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            </div>
+          </div>
+        )}
+
+        <CommandMenu
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          onOpen={(id, beside) =>
+            beside ? setWs((w) => openInSplit(w, keyFor(id))) : openTabKey(id)
+          }
+          onAddVault={onAddVault}
+          onOpenScratchpad={openScratchpad}
+        />
+        <ShortcutsDialog />
+        <ConfirmDialog
+          open={pendingClose !== null && pendingClose.remote === remote}
+          onOpenChange={(open) => {
+            if (!open) setPendingClose(null)
+          }}
+          title={
+            presentedClose?.request.kind === 'entry'
+              ? 'Close split tab?'
+              : 'Close tabs with splits?'
+          }
+          description={
+            presentedClose?.request.kind === 'entry'
+              ? 'This tab contains multiple views. Closing it will close every view in the split.'
+              : 'This will close tab entries containing multiple views, including every view in each split.'
+          }
+          confirmLabel={presentedClose?.request.kind === 'entry' ? 'Close tab' : 'Close tabs'}
+          confirmVariant="secondary"
+          onConfirm={confirmPendingClose}
+        />
+        <DialogHost />
+        <HostHintLayer scopeKey={`${remote}:${ws.active}:${focusedKey}`} />
+      </SidebarHostsProvider>
     </SidebarProvider>
   )
 }
 
-/** Admission belongs to each mounted view, not the whole vault: recovery must
- * retain dirty editors without admitting a newly selected plugin surface.
- * The selection revision resets admission even for an A→B→A transition. */
+const RAIL_WIDTH = 48
+
 function VaultReadyView({
   ready,
   children,

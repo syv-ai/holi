@@ -16,11 +16,6 @@ import { LogLoadError, LogLoading, LogTable, NoMatchingLines } from './log-table
 import { LOGS_COLUMNS, logsDetail, logsFilterFields } from './logs-columns'
 import { EmptyState } from '@/composites/empty-state'
 
-/**
- * The bottom panel's Logs (docs/features/status-bar.md): everything Holi
- * prints, main's console and the window's, streamed raw into the same log
- * grid as the Output.
- */
 export function PanelLogs({ onRetry }: { onRetry: () => void }) {
   const all = useAtomValue(appLogEntriesAtom)
   const load = useAtomValue(appLogLoadAtom)
@@ -69,7 +64,6 @@ export function PanelLogs({ onRetry }: { onRetry: () => void }) {
   )
 }
 
-/** The Logs tab's search: the scopes the log has seen become Scope's options. */
 export function LogsSearch() {
   const entries = useAtomValue(appLogEntriesAtom)
   const scopes = useMemo(

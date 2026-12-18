@@ -10,7 +10,9 @@ the [planning](planning.md) view shows every task in the vault by them.
   path is the identity and the folder is the lane. Frontmatter holds `status` (default `todo`),
   `start` and `due` (stamps), `priority` (`low | medium | high | urgent`), `estimate`, `tags`,
   `assignees`, `reminder`, `recurrence` and `order`, all optional, written in that order. Unknown
-  keys are written back verbatim.
+  keys are written back verbatim. Numeric entries in `tags` (for example,
+  `tags: [example, 2030]`) read as text labels and are saved as strings; booleans, maps,
+  nested lists and non-finite numbers are not tags.
 - **Statuses are the vault's.** `status` is any word; which words are columns is
   `.holi/statuses.yaml`'s to say ([planning](planning.md)), each status with a fixed category
   (`backlog`, `unstarted`, `started`, `review`, `completed`) that is all the app reasons with.
@@ -70,10 +72,9 @@ the [planning](planning.md) view shows every task in the vault by them.
   labelled properties above the body or in a sidebar beside it ([editor](editor.md)), each change
   a write to the file.
 - **Planning.** The shared task view, filters, layouts, and creation flow are documented in
-  [planning](planning.md). In focused visible Planning, ⌘T (Ctrl+T off macOS) opens the New task
-  dialog; elsewhere the shortcut retains its shell meaning
-  ([keyboard shortcuts](keyboard-shortcuts.md)). One selected project defaults both inline and
-  dialog creation to that folder. Each column has one Add task field; card context menus edit
+  [planning](planning.md). The New task button opens the creation dialog. One selected project
+  defaults inline and dialog creation to that folder. Each column has one Add task field; card
+  context menus edit
   metadata or delete with confirmation. Layout → Columns hides completed columns. Clear deletes
   only the currently filtered tasks in a completed column, after confirmation; git keeps history.
 - **Dragging** changes status between columns and ranks cards within a column under Manual sort.
@@ -86,8 +87,9 @@ the [planning](planning.md) view shows every task in the vault by them.
   `nextDueCatchup`, keeping its time; the reminder shifts by the same whole-day delta, keeping its
   own time; status returns to the vault's first `unstarted` status. Otherwise it takes the
   completed status it was set to (`holi tasks complete` uses the first one).
-- **Reminders and overdue fallback.** While some registered vault runs tasks, closing the window
-  leaves Holi in the tray, and Settings > Updates > Open at login starts it at login. Every 60s,
+- **Reminders and overdue fallback.** Reminders run while Holi is open; closing its last
+  application window uses normal shutdown. Settings > Updates > Open at login opens Holi
+  visibly at login. Every 60s,
   and once at launch as catch-up, main sweeps every registered vault that runs tasks, open or not.
   An explicit `reminder` fires when due and newer than its per-path watermark; a timeless reminder
   fires at 09:00. Separately, a task with no explicit reminder gets one overdue notification attempt
@@ -215,10 +217,8 @@ the [planning](planning.md) view shows every task in the vault by them.
   `main/reminders/`, the sweep, tick, watermark and notifications, started as the plugin's work
   across vaults (`start.ts`); `main/archive-done.ts`, `main/task-done.ts`, `main/seed.ts` and
   `main/vault/shipped/`, the commit transform, completing one file, and the seeded `using-tasks`
-  skill with its deny rules; `main/triggers.ts`, the task trigger source
-  ([scheduled-agents](scheduled-agents.md)); `renderer/index.ts`, the task-file claim whose
+  skill with its deny rules; `renderer/index.ts`, the task-file claim whose
   `create` is New task in the [file tree](file-tree.md)'s New menu, asking the title first.
-- `apps/desktop/src/main/tray.ts`: the tray, core's.
 - `apps/desktop/src/main/vault/task-mentions.ts`: a pull's task mentions (`pulledTaskMentions`),
   core's like the comments' and handed to the plugins by `main/index.ts`.
 - `apps/desktop/src/renderer/src/state/tasks.ts`: task set, filter, drops, writes.
@@ -226,3 +226,29 @@ the [planning](planning.md) view shows every task in the vault by them.
 - `apps/desktop/src/renderer/src/features/planning/`: the board, the task dialogs and
   fields ([planning](planning.md)); `lib/board-order.ts`.
 - `apps/desktop/src/renderer/src/components/ui/kanban.tsx`: ReUI's kanban, on dnd-kit.
+
+## Mail follow-ups
+
+Google's personal Reply needed, Action needed and Decision needed labels project
+into one private task per account/thread while Tasks is running and that account’s
+**Sync actionable mail to board** setting is on (the default, including migrated
+preferences). The stable
+`task.mail-<hash>.local.md` path is independent of the subject. Its body links to
+Gmail; its tags track actionable labels without replacing other tags or edits to
+the task's text. Existing unowned files are not overwritten.
+
+The projection watches labels, account changes and task snapshots, and reconciles
+periodically. Completing an owned task clears all three actionable annotations
+with durable manual negative overrides, so later automatic suggestions cannot
+reopen it; informational labels remain. Removing the last actionable label removes
+the owned private task. Disconnecting an account removes its projected private
+tasks, not its stored annotations. A task made shared is not modified or recreated
+by the private projection. Disabling Tasks or the account’s board sync pauses both
+directions without deleting tasks or clearing labels, even on account disconnect.
+The preference is checked again inside queued mutations after asynchronous reads
+and before writes, deletion and completion. Reenabling reconciles current
+annotations and completed tasks without duplicates. Board sync is independent of
+automatic classification and **Link to task**. Nothing here changes Gmail.
+
+See [Google](google.md#personal-mail-labels) and
+[ADR 0031](../adr/0031-personal-mail-labels.md).

@@ -1,9 +1,3 @@
-/**
- * How whatever runs inside a vault finds the running Holi: the vault's
- * `.holi/state/bridge.local.env`, the job-keyed turn route, and the readers of
- * the file (the seeded `turn-signal.mjs` hook and the seeded status line), run
- * for real. The `holi` script's reading is in `bridge-cli.test.ts`.
- */
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -74,8 +68,6 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** The environment of a background session: its job dir, and none of Holi's
- *  variables. */
 function sessionEnv(job = '1234abcd'): NodeJS.ProcessEnv {
   return {
     PATH: process.env.PATH,
@@ -100,7 +92,6 @@ describe('the env file', () => {
     )
     expect((await stat(file())).mode & 0o777).toBe(0o600)
 
-    // Withdrawn, it is rewritten without; Holi leaving, it is gone.
     other()
     await env.attach('syv/vault', dir)
     expect(await readFile(file(), 'utf8')).toBe('HOLI_BRIDGE_PORT=5000\nHOLI_BRIDGE_TOKEN=ab12\n')
@@ -161,17 +152,14 @@ describe('turn-signal.mjs', () => {
     await writeFor()
     const stop = (input: unknown) =>
       run(process.execPath, [HOOK, 'end'], sessionEnv('abcd1234'), JSON.stringify(input))
-    // Done: nothing in flight, nothing scheduled.
     expect(await stop({ background_tasks: [], session_crons: [] })).toMatchObject({
       code: 0,
       stdout: '',
     })
-    // Paused: a background shell and a cron still to wake it.
     await stop({
       background_tasks: [{ id: 'b1', type: 'shell', status: 'running' }],
       session_crons: [{ id: 'c1', schedule: '*/5 * * * *', recurring: true }],
     })
-    // An input that says neither: unsaid, not done.
     await stop({ stop_hook_active: false })
     expect(pendings).toEqual([0, 2, null])
   })
@@ -199,12 +187,10 @@ describe('turn-signal.mjs', () => {
       ['syv/vault', 'abcd1234', inbox],
       ['syv/vault', 'abcd1234', inbox],
     ])
-    // A session start is not a turn.
     expect(turns).toEqual([
       ['syv/vault', 'abcd1234', true],
       ['syv/vault', 'abcd1234', false],
     ])
-    // A session with no inbox (`--bare`) still brackets its turns.
     channels = []
     await run(process.execPath, [HOOK, 'session'], sessionEnv('abcd1234'))
     await run(process.execPath, [HOOK, 'start'], sessionEnv('abcd1234'))
@@ -227,36 +213,29 @@ describe('turn-signal.mjs', () => {
       code: 0,
       stdout: '',
     })
-    // Resumed in the same job (a stopped session picked from the list): nothing to say.
     expect((await start('aaaa1111', { session_id: 'conv-1', source: 'resume' })).stdout).toBe('')
-    // Resumed into another job: the line, naming both.
     expect((await start('bbbb2222', { session_id: 'conv-1', source: 'resume' })).stdout).toBe(
       `This conversation was resumed in a new job folder: $CLAUDE_JOB_DIR is now ${join(jobs, 'bbbb2222')}. ` +
         `Files from before the resume are still in ${join(jobs, 'aaaa1111')}.`,
     )
-    // Resumed again, from a job folder that has since gone.
     expect((await start('cccc3333', { session_id: 'conv-1', source: 'resume' })).stdout).toBe(
       `This conversation was resumed in a new job folder: $CLAUDE_JOB_DIR is now ${join(jobs, 'cccc3333')}. ` +
         'The one before it is gone.',
     )
-    // A conversation with no record says nothing: it cannot know it moved.
     expect((await start('dddd4444', { session_id: 'conv-2', source: 'resume' })).stdout).toBe('')
   })
 
   it('does nothing, silently, when Holi is not there or this is not a background session', async () => {
-    // No env file.
     await writeVaultEnv(dir, null)
     expect(await run(process.execPath, [HOOK, 'start'], sessionEnv())).toMatchObject({
       code: 0,
       stdout: '',
     })
-    // A file pointing at a closed port.
     await writeVaultEnv(dir, bridgeLines(1, 'ab'))
     expect(await run(process.execPath, [HOOK, 'end'], sessionEnv())).toMatchObject({
       code: 0,
       stdout: '',
     })
-    // Not a background session.
     await writeFor()
     const { CLAUDE_JOB_DIR: _j, ...interactive } = sessionEnv()
     expect(await run(process.execPath, [HOOK, 'start'], interactive)).toMatchObject({ code: 0 })
@@ -265,7 +244,6 @@ describe('turn-signal.mjs', () => {
 })
 
 describe('the seeded status line', () => {
-  /** Run as Claude Code runs it: the settings command, through a shell. */
   const command = WINDOWS_STATUS_LINE
   const status = { model: { display_name: 'Opus 5.5' }, context_window: { used_percentage: 41.6 } }
   const statusLine = (env: NodeJS.ProcessEnv, input: string) =>
@@ -283,7 +261,6 @@ describe('the seeded status line', () => {
       )
       expect(res).toMatchObject({ code: 0, stdout: 'Opus 5.5 · 42% context', stderr: '' })
     }
-    // Detached, so the footer never waits on it.
     await vi.waitFor(() =>
       expect(statuses).toEqual([
         ['syv/vault', 'abcd1234', status],
@@ -321,7 +298,6 @@ describe('the seeded status line', () => {
 
   it('prints the same footer without Holi, and only the model before the first message', async () => {
     const json = JSON.stringify(status)
-    // No env file, then a closed port, then not a background session.
     await writeVaultEnv(dir, null)
     expect(await statusLine(sessionEnv(), json)).toMatchObject({
       code: 0,

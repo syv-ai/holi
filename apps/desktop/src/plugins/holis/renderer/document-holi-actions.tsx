@@ -1,10 +1,3 @@
-/**
- * Send to Holi: the Holis plugin's rows in a document's Agent menu
- * (`RendererPlugin.documentActions`, docs/features/holis.md). The Holis that
- * take this document first, then every other Holi, then New Holi, which opens
- * the wizard with the document's folder as what it takes. Core draws the menu; these rows
- * are the plugin's.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { holisAtom, holiWizardAtom, sendableFor, sendToHoliAtom, type HoliSummary } from './state'
 import {

@@ -1,8 +1,3 @@
-/**
- * The small pieces every planning tab draws a task with: its status, its
- * priority, its dates, its people. One place, so the board, the list and the
- * table say a task's facts the same way.
- */
 import type { ComponentProps } from 'react'
 import { isPrivateTask, type Priority, type StatusCategory, type StatusDef } from '@holi/shared'
 import {
@@ -24,9 +19,6 @@ import { LabelBadge } from '@/composites/label-badge'
 import { cn } from '@/lib/cn'
 import { priorityName, shortDate } from '@/lib/planning'
 
-/** A status's mark, by what it means: its shape says the category even
- *  without its colour. Unsized, so a menu item or badge sizes it; elsewhere
- *  pass `size-4`. */
 const CATEGORY_ICON: Record<StatusCategory, { icon: LucideIcon; className: string }> = {
   backlog: { icon: CircleDashedIcon, className: 'text-muted-foreground' },
   unstarted: { icon: CircleIcon, className: 'text-muted-foreground' },
@@ -72,7 +64,6 @@ export function PriorityBadge({ priority }: { priority: Priority }) {
   )
 }
 
-/** A due or start date; red once a due date has passed. */
 export function DateBadge({
   stamp,
   today,
@@ -122,8 +113,6 @@ export function TagBadges({ tags }: { tags: readonly string[] }) {
   )
 }
 
-/** A private task's mark beside its title: the file is `.local.`, on this
- *  machine only (docs/features/tasks.md). Nothing for a shared one. */
 export function PrivateMark({ path, className }: { path: string; className?: string }) {
   if (!isPrivateTask(path)) return null
   return (

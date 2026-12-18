@@ -1,10 +1,12 @@
-#import "HoliGitSnapshot.h"
+#import "HoliGitCommitInternal.h"
+#import <TargetConditionals.h>
 #import <fcntl.h>
 #import <dirent.h>
 #import <sys/stat.h>
 #import <unistd.h>
 #import <limits.h>
 #import <errno.h>
+#import <stdlib.h>
 
 static NSString * const SnapshotErrorDomain = @"HoliGitSnapshot";
 static const off_t MaxFileSize = 256LL * 1024 * 1024;
@@ -49,7 +51,7 @@ static BOOL SafeConfig(NSString *text) {
     return YES;
 }
 
-static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalBytes, NSString *prefix, NSUInteger *entries, NSUInteger depth) {
+static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalBytes, NSString *prefix, NSUInteger *entries, NSUInteger depth, BOOL objectsOnly) {
     if (depth > 64) return Fail(error, @"Git metadata exceeds depth limit");
     struct stat generation, finalGeneration;
     if (fstat(source, &generation)) return Fail(error, @"Cannot fence metadata directory");
@@ -63,6 +65,7 @@ static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalB
     while (ok && (entry = readdir(dir))) {
         NSString *name = [NSString stringWithUTF8String:entry->d_name];
         if ([name isEqualToString:@"."] || [name isEqualToString:@".."]) continue;
+        if (name && depth == 0 && (objectsOnly ? ![name isEqualToString:@"objects"] : HGIIsPrivateJournalName(name))) continue;
         if (++*entries > 20000) { ok = Fail(error, @"Git metadata exceeds entry limit"); break; }
         if (!name || Forbidden(prefix.length ? [prefix stringByAppendingFormat:@"/%@", name] : name)) { ok = Fail(error, @"Unsupported Git metadata indirection"); break; }
         struct stat before, after;
@@ -73,7 +76,7 @@ static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalB
             int out = openat(target, entry->d_name, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
             struct stat opened;
             if (in < 0 || out < 0 || fstat(in, &opened) || !Generation(&before, &opened)) ok = Fail(error, @"Metadata directory changed during snapshot");
-            else ok = CopyDirectory(in, out, error, totalBytes, prefix.length ? [prefix stringByAppendingFormat:@"/%@", name] : name, entries, depth + 1);
+            else ok = CopyDirectory(in, out, error, totalBytes, prefix.length ? [prefix stringByAppendingFormat:@"/%@", name] : name, entries, depth + 1, objectsOnly);
             if (in >= 0) close(in); if (out >= 0) close(out);
             if (ok && (fstatat(source, entry->d_name, &after, AT_SYMLINK_NOFOLLOW) || !Generation(&before, &after))) ok = Fail(error, @"Metadata directory changed during snapshot");
         } else {
@@ -105,6 +108,12 @@ static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalB
 }
 - (NSString *)path { return _path; }
 - (nullable instancetype)initWithRoot:(NSString *)root error:(NSError **)error {
+    return [self initWithRoot:root objectsOnly:NO error:error];
+}
+- (nullable instancetype)initWithObjectsAtRoot:(NSString *)root error:(NSError **)error {
+    return [self initWithRoot:root objectsOnly:YES error:error];
+}
+- (nullable instancetype)initWithRoot:(NSString *)root objectsOnly:(BOOL)objectsOnly error:(NSError **)error {
     self=[super init]; if(!self)return nil;
     int base=open(root.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(base<0){Fail(error,@"Cannot open vault root");return nil;}
@@ -112,8 +121,15 @@ static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalB
     struct stat gitBefore, gitAfter;
     BOOL gitFenced = git >= 0 && fstat(git,&gitBefore) == 0;
     if(git<0){close(base);Fail(error,@"Cannot open Git metadata directory");return nil;}
+    NSString *temporary = NSTemporaryDirectory();
+#if TARGET_OS_OSX
+    const char *hostTemporary = getenv("TMPDIR");
+    if (hostTemporary && hostTemporary[0] == '/') temporary = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:hostTemporary length:strlen(hostTemporary)];
+#endif
     char temp[PATH_MAX];
-    snprintf(temp, sizeof(temp), "%sholi-git-snapshot-XXXXXX", NSTemporaryDirectory().fileSystemRepresentation);
+    NSString *templatePath = [temporary stringByAppendingPathComponent:@"holi-git-snapshot-XXXXXX"];
+    int length = snprintf(temp, sizeof(temp), "%s", templatePath.fileSystemRepresentation);
+    if (length < 0 || (size_t)length >= sizeof(temp)) { close(base); close(git); Fail(error,@"Invalid snapshot temporary path"); return nil; }
     char *made=mkdtemp(temp); if(!made){close(base);close(git);Fail(error,@"Cannot create private snapshot");return nil;}
     _path=[[NSFileManager defaultManager] stringWithFileSystemRepresentation:made length:strlen(made)];
     NSString *gitPath=[_path stringByAppendingPathComponent:@".git"];
@@ -121,11 +137,11 @@ static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalB
     int dest=open(gitPath.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     off_t totalBytes=0;
     NSUInteger entries=0;
-    BOOL ok=gitFenced && dest>=0 && CopyDirectory(git,dest,error,&totalBytes,@"",&entries,0);
+    BOOL ok=gitFenced && dest>=0 && CopyDirectory(git,dest,error,&totalBytes,@"",&entries,0,objectsOnly);
     if (ok && (fstatat(base,".git",&gitAfter,AT_SYMLINK_NOFOLLOW) || !Generation(&gitBefore,&gitAfter)))
         ok = Fail(error,@"Git namespace changed during snapshot");
     close(base); close(git); if(dest>=0)close(dest);
-    if(ok){
+    if(ok && !objectsOnly){
         NSString *config=[gitPath stringByAppendingPathComponent:@"config"];
         NSData *data=[NSData dataWithContentsOfFile:config];
         NSString *text=data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";

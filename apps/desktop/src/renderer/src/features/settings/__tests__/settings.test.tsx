@@ -1,10 +1,3 @@
-/**
- * Settings in the shell: ⌘, brings it forward with its nav in the sidebar's
- * place, a plugin's "Open Connections" lands on that page, a setting writes
- * through `settings.write`, closing the tab gives the files back, Back always
- * lands on a tab (the one used last, else a New tab), and an
- * agent's Edit opens on that agent.
- */
 import { Provider, createStore } from 'jotai'
 import { act, useState } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -38,7 +31,6 @@ const SETTINGS: ResolvedVaultSettings = {
   warnings: [],
 }
 
-/** This machine's agents, as `agent.harnesses` lists them. */
 const AGENTS = {
   agents: [
     {
@@ -89,14 +81,10 @@ const AGENTS = {
   unreadable: null,
 }
 
-/** The agent's harnesses on this machine. */
 const capRun = vi.fn(async (input: { name: string }) =>
   input.name === 'agent.harnesses' ? AGENTS : { ok: true },
 )
 
-// Every other call the shell makes answers nothing, and never rejects. Two
-// levels deep, `trpc.<router>.<procedure>`, and nothing for a symbol, so
-// nothing walking the mock can recurse forever.
 vi.mock('@/lib/trpc', () => {
   const answer = (name: string): unknown =>
     name === 'settings.read'
@@ -128,24 +116,39 @@ vi.mock('@/lib/trpc', () => {
   return { trpc }
 })
 
-// jsdom lays nothing out, and the resizable panels answer a zero width with
-// a resize, forever: plain boxes stand in for them.
 vi.mock('@/components/ui/resizable', () => ({
   ResizablePanelGroup: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   ResizablePanel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   ResizableHandle: () => <div />,
 }))
 
-// The files sidebar's tree does not settle in jsdom; what matters here is
-// only whether it or Settings' nav holds the sidebar.
-vi.mock('@/features/sidebar/app-sidebar', () => ({
-  AppSidebar: ({ collapsed }: { collapsed?: boolean }) =>
-    collapsed ? <div>Rail</div> : <div>Documents</div>,
-}))
+vi.mock('@/features/sidebar/app-sidebar', async () => {
+  const { SettingsNavBody, SettingsNavHeader } = await import('@/features/settings/settings-nav')
+  return {
+    AppSidebar: ({
+      collapsed,
+      front,
+      onLeaveSettings,
+    }: {
+      collapsed?: boolean
+      front?: string
+      onLeaveSettings?: () => void
+    }) =>
+      collapsed ? (
+        <div>Rail</div>
+      ) : front === 'settings' ? (
+        <>
+          <SettingsNavHeader onBack={onLeaveSettings ?? (() => {})} />
+          <SettingsNavBody />
+        </>
+      ) : (
+        <div>Documents</div>
+      ),
+  }
+})
 
 const { AppShell } = await import('@/features/shell/app-shell')
 
-/** A plugin with a settings page of its own, as Google's Connections is. */
 const CONNECTIONS: RendererPlugin = {
   info: { id: 'google', label: 'Google', default: true },
   settingsSections: [
@@ -167,7 +170,6 @@ const CONNECTIONS: RendererPlugin = {
   ],
 }
 
-/** The plugin that provides the agent, as far as Settings can tell. */
 const AGENT_PLUGIN = {
   info: { id: 'stand-in', label: 'Stand-in', default: true },
   agent: { name: 'Claude' },
@@ -356,17 +358,16 @@ test('closing the Settings tab gives the files back', async () => {
   expect(screen.getByText('Documents')).toBeTruthy()
 })
 
-/** Two app tabs, `second` used last, as the strip and its recency hold them. */
-const FIRST = tabKey({ kind: 'app', id: 'first' })
-const SECOND = tabKey({ kind: 'app', id: 'second' })
+const FIRST = tabKey({ kind: 'doc', path: 'first.txt' })
+const SECOND = tabKey({ kind: 'doc', path: 'second.txt' })
 function openTwoTabs(store: ReturnType<typeof createStore>) {
-  act(() => store.set(openTabAtom, { kind: 'app', id: 'first' }))
-  act(() => store.set(openTabAtom, { kind: 'app', id: 'second' }))
+  act(() => store.set(openTabAtom, { kind: 'doc', path: 'first.txt' }))
+  act(() => store.set(openTabAtom, { kind: 'doc', path: 'second.txt' }))
 }
 
 async function clickBack() {
-  const nav = await screen.findByRole('navigation', { name: 'Settings' })
-  fireEvent.click(within(nav).getByRole('button', { name: 'Back' }))
+  await screen.findByRole('navigation', { name: 'Settings' })
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
 }
 
 test('Back from Settings as the only tab opens a New tab, Settings staying open', async () => {
@@ -460,7 +461,7 @@ test("an agent's Edit opens on that agent, every time, and saves it", async () =
 
   const claude = await editOf('Claude Code')
   expect(within(claude).getByLabelText('Program')).toHaveValue('claude')
-  // Claude Code's supervisor reads neither, so neither is offered.
+
   expect(within(claude).queryByLabelText('Arguments')).toBeNull()
   expect(within(claude).queryByLabelText('Environment')).toBeNull()
   fireEvent.click(within(claude).getByRole('button', { name: 'Cancel' }))

@@ -1,8 +1,3 @@
-/**
- * An open task's properties write its file: a field is a patch, saved after the
- * editor's pending write, and a project is a move whose new path is reported.
- * Sharing is a rename too, and making a task private asks first.
- */
 import { DEFAULT_STATUSES, emptyVaultSnapshot, type Task, type VaultSnapshot } from '@holi/shared'
 import userEvent from '@testing-library/user-event'
 import { createStore, Provider } from 'jotai'
@@ -38,7 +33,6 @@ function snapshotOf(tasks: Task[]): VaultSnapshot {
 
 vi.mock('@/lib/trpc', () => ({
   trpc: {
-    // The tasks plugin's verbs, as `capClient` sends them.
     cap: {
       run: {
         mutate: ({
@@ -147,7 +141,6 @@ test('a project moves the file into its folder and reports the new path', async 
   move.mockResolvedValue({ ...TASK, path: 'web/task.write-brief.md' })
   const { onMoved } = setup()
   await userEvent.click(screen.getByRole('button', { name: 'Project' }))
-  // Dot-folders are Holi's and git's, never a project.
   expect(screen.queryByText('.holi')).not.toBeInTheDocument()
   await userEvent.click(await screen.findByRole('option', { name: 'web' }))
   await waitFor(() =>

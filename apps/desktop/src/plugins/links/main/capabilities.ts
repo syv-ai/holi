@@ -1,10 +1,3 @@
-/**
- * Links' capabilities: a page's preview, which every card shows, and a new
- * link file named after its page, which New Link and `holi links create`
- * make.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { readFile } from 'node:fs/promises'
 import { vaultRelPath, type VaultRelPath } from '@holi/shared'
 import {
@@ -41,12 +34,6 @@ function safe(path: string): VaultRelPath {
   }
 }
 
-/**
- * `text` written to the first free name for `title` in `folder`: the title
- * itself, then "title 2", "title 3". Each name is checked and written under
- * its file's lock, so two saves of one page take two names and neither is
- * overwritten.
- */
 async function createLinkFile(
   ctx: CapabilityContext,
   folder: string,

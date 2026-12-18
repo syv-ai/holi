@@ -1,13 +1,8 @@
-/**
- * The Agents mode's sidebar. Other plugins contribute their generic navigation
- * and sections; the agent's Inbox, History and Memory live with Sessions.
- */
 import { useAtomValue } from 'jotai'
 import { SidebarMenu } from '@/components/ui/sidebar'
 import { agentsSlotsAtom } from '@/plugin-api'
 import { SessionList } from '../sessions/session-list'
 
-/** Where the agent's own sessions sit among the slots' sections. */
 const SESSIONS_ORDER = 100
 
 export function AgentsNavigation(): React.JSX.Element {

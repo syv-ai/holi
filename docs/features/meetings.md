@@ -1,16 +1,16 @@
 # Meetings
 
-A meeting in Holi ends with its work already started. While people talk, the Meetings tab shows
+A meeting in Holi ends with its work already started. While people talk, the Meetings destination shows
 live captions and the meeting cut into **groups** (topics): contiguous stretches about one
 subject, each with a title, a short summary, keywords, its decisions and open questions, and
 **suggestions** (features and to-dos that came up in it). A background agent session, the
 **scribe**, draws the groups and writes them every few minutes; the minutes are rendered from the
 groups by code. A person presses **Send** on a group or a suggestion, says what should be done,
-ticks what else in the meeting belongs with it, and Holi starts an agent run (the vault's chosen
-agent, or one of the vault's [Holis](holis.md)) with every one of those lines as its brief, while
-the meeting is still going. Everything on screen is the person's to correct: a caption's words, where a group
-starts, every field of a group. The tab calls the scribe **the assistant**, whichever agent runs it, and the work sent **Tasks**;
-this page keeps the code's words (a task is a `Card`).
+ticks what else in the meeting belongs with it, and Holi starts an agent run on the vault's chosen
+agent with every one of those lines as its brief, while the meeting is still going. Everything on
+screen is the person's to correct: a caption's words, where a group starts, every field of a group.
+The view calls the scribe **the assistant**, and the work sent **Tasks**; this page keeps the
+code's words (a task is a `Card`).
 
 Meetings are the plugin `transcribe` (`src/plugins/transcribe/`), off until a vault turns it on.
 They require the `agent` and `tasks` plugins. Speech goes to the speech service this machine chose,
@@ -57,7 +57,6 @@ edits ─ segment.edit, group.* ────► corrections, locks, stale ──
 Summarise now ── summarise ───────► the next batch, as soon as it is idle ────► scribe session
 Ask the assistant ─ tell (minutes) ► at once ─────────────────────────────────► scribe session
 Send ── related (BM25), task.create, build ► tasks.create + the vault's agent ► build session
-                                     or holis.send (the task) ──────────────► a Holi's run
 ```
 
 **Capture** runs in the renderer (`renderer/audio/`): the microphone on the left channel and the
@@ -75,8 +74,18 @@ gets after that (the meeting, the capture) is let go as it arrives. Meetings is 
 sidebar's apps, after Mail and Calendar (the plugin's `sidebarApps`), and is also reached from ⌘K:
 **Meetings** under Go to, or **Start meeting**, which also starts recording with the picked profile
 (the Default without one); and from the vault's tree (**Files**, below). The app and the status
-bar's timer open the same tab, which folds the files sidebar as Mail does; a meeting folder from
-the tree is a tab of its own.
+bar's timer open the same tab. While it is in front the shell's sidebar is Meetings' own
+(`meetings-sidebar.tsx`), and it holds the whole setup with the one Record: Record, or Stop with
+the time, in its header; under it the next meeting's title, the profile with its menu (edit, new,
+speech service), the audio to record, how a recording meeting is doing, and the notice when
+transcription is not set up (`MeetingHeader` stacked). The title, profile and audio are shared
+state (`recordTitleAtom`, `selectedProfileIdAtom`, `recordSourcesAtom`), so Record starts the meeting
+as set wherever it is pressed. Below that, what is still under way (recording, finishing, failed),
+then the history by Today, This week and Earlier (`groupMeetings`). The view shows the picked
+meeting. While the sidebar is folded, the view keeps the setup and Record in its header
+(`useSidebarShown`), so recording stays in reach; on a phone, in a meeting folder's tab, and in a
+Meetings list opened as a surface tab, the view keeps its header too, and the inline list keeps
+All meetings to go back to it.
 
 **Transcription** happens in main, per chunk. The WAV is written to
 `userData/meetings/<id>/chunk-<n>.wav` before anything else, so a crash or a failed upload loses no
@@ -272,7 +281,7 @@ was made but sending it failed, a retry makes it again in place from the form as
 (`cardId`), so edits to the ask, the kind or the ticked lines are what goes.
 
 `meeting.build` (the name is kept) creates the task's file in the meeting's folder, or writes it
-again from the task as it now reads (when that write fails nothing is sent: a Holi reads the file
+again from the task as it now reads (when that write fails nothing is sent: the agent reads the file
 as its instructions, and would carry out what it said before), and starts a session named
 `Build · <title>` (`Action ·` for a to-do) on the vault's chosen agent: Claude Code as a background
 session with the profile's model and MCP config, Pi as its background run, any other in a session
@@ -284,18 +293,6 @@ repository and the minutes' path. A to-do's session is asked to do or prepare it
 gather the material) and to ask before sending anything, not to build software. The task's status
 becomes `building`, and the UI shows its run from the agent's sessions: **Sent**, **Running**,
 **Needs you** or **Done**, with **Open session**.
-
-**Sending to a Holi.** Beside Send, a picker lists the vault's agent and its Holis only
-when shared `HOLIS_READY` metadata marks the feature ready and the plugin offers
-`holis.send` (`useHasCapability`). Otherwise Send goes to the agent alone. A Holi takes
-work as a document, so main writes how the person wants it done into the task and calls
-`holis.send` with the task's path; the Holi's own soul, rules, model and approval apply, and the
-task records the session that answers. A Holi this machine has not approved, or approved before it
-changed, is listed but cannot be picked: approving is the Holis view's, a UI door of its own. A Holi
-whose `accepts` globs leave out the meeting's folder refuses the task, and the panel says so. The
-pick is remembered. When the picker is unavailable, a saved Holi choice is kept but
-sending falls back to the agent; hiding an unfinished entry point does not erase the
-choice or disable the backend capability.
 
 **Corrections.** A caption's words open for editing at a click: Enter saves, Escape puts it back,
 and a corrected line is marked `edited` (`meeting.segment.edit`, at most 2000 characters). Main
@@ -502,8 +499,6 @@ sends it as a change to the groups (above).
   the boundaries, and groups stay contiguous.
 - **Quotes are never the model's text.** Suggestions and tasks cite segment numbers; main supplies
   the words, a person's correction included.
-- **A Holi's work is its task, not a message.** `holis.send` takes a document and nothing else, so
-  how the person wants it done goes into the task, where the person can read it too.
 
 ## Quality
 

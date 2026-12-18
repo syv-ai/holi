@@ -182,6 +182,7 @@ async function runCredentialSimulator() {
           SIMCTL_CHILD_HOLI_CREDENTIAL_DIAGNOSTIC: '1',
           SIMCTL_CHILD_HOLI_COMPAT_RUN_ID: runId,
           SIMCTL_CHILD_HOLI_CREDENTIAL_PHASE: phase,
+          SIMCTL_CHILD_HOLI_MOBILE_LAUNCH: 'compatibility',
         },
       })
       const pid = Number(output.match(/: (\d+)$/)?.[1])
@@ -208,8 +209,6 @@ async function runCredentialSimulator() {
     failure = { stage, ...credentialFailure(error, signal) }
     throw error
   } finally {
-    // Simulator shutdown drains its installed app too. Reconcile ownership first;
-    // a failed create or launch may have changed the device before replying.
     let simulatorCleanup
     let buildCleanup = 'not-created'
     try {

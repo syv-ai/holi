@@ -1,20 +1,3 @@
-/**
- * The agent inbox's capabilities (docs/features/agent-inbox.md), under the
- * agent's own namespace: `holi agent notify` and `holi agent log` for the
- * agent, and the inbox's list, dismiss and seen for the renderer.
- *
- * `notify` is the agent telling the person something worth their attention;
- * `log` is a line in the work log and nothing else, for what is worth
- * remembering but not an interruption. Both are harmless (a banner and a line
- * on this machine), so the seed allows them without a prompt; the quiet is in
- * the inbox's rules, not a gate.
- *
- * Both need Holi to have the vault open: the `holi` command finds Holi through
- * the vault's bridge file, which Holi deletes when it leaves the vault. A
- * session that outlives a switch away from its vault reaches nothing.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import {
   cap,
   CapabilityError,
@@ -31,14 +14,11 @@ import { appendWorkLog, workLogPath } from './work-log'
 
 export interface InboxCapabilitiesDeps {
   inbox: Inbox
-  /** The open vault's remote, or null with none open. */
   liveRemote(): string | null
   now?: () => Date
-  /** Admit the complete durable operation into activation teardown. */
   trackMutation?<T>(work: () => Promise<T>): Promise<T>
 }
 
-/** Long enough for a sentence, short enough for a banner. */
 const MAX_TITLE = 120
 const MAX_LINE = 400
 const NOTIFY_SESSION_ID = /^(?:[0-9a-f]{8}|[pj][0-9a-f]{12})$/
@@ -60,7 +40,6 @@ export const inboxCapabilities = (deps: InboxCapabilitiesDeps) => {
   const now = deps.now ?? (() => new Date())
   const trackMutation = <T>(work: () => Promise<T>): Promise<T> =>
     deps.trackMutation?.(work) ?? work()
-  /** Best-effort where a notice is the point: the person has been told. */
   const logQuietly = (root: string, text: string): Promise<void> =>
     appendWorkLog(root, now(), text).catch((err: unknown) =>
       console.error(`[agent] ${workLogPath(now())}:`, err),
@@ -82,8 +61,6 @@ export const inboxCapabilities = (deps: InboxCapabilitiesDeps) => {
         if (session !== undefined && !NOTIFY_SESSION_ID.test(session)) {
           throw new CapabilityError('BAD_REQUEST', `not a session id: ${session}`)
         }
-        // What the entry opens is shown to the person, so it is held to what
-        // `holi docs open` may show: never machine state or a secret file.
         const rel = path === undefined ? undefined : shownPath(path)
         return {
           title: bounded(p, 'title', MAX_TITLE),

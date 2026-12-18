@@ -15,7 +15,6 @@ const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const evidence = resolve(process.argv[2] ?? '/tmp/holi-563-evidence')
 const generatedOutput = resolve(desktop, 'out')
 const root = await mkdtemp(join(tmpdir(), 'holi-563-native-'))
-// Never allow a smoke run to touch the desktop app's generated output tree.
 assert(
   evidence !== generatedOutput && !evidence.startsWith(`${generatedOutput}/`),
   'evidence must be outside apps/desktop/out',
@@ -239,7 +238,6 @@ try {
   await evaluate(
     `window.__mailVimEvents=[];window.__mailVimTrusted=[];document.addEventListener('keydown',e=>{window.__mailVimTrusted.push(e.isTrusted);const record={type:'keydown',key:e.key,isTrusted:e.isTrusted,defaultPreventedAtCapture:e.defaultPrevented};window.__mailVimEvents.push(record);setTimeout(()=>record.defaultPreventedAfterDispatch=e.defaultPrevented,0)},true);for(const type of ['beforeinput','input'])document.addEventListener(type,e=>window.__mailVimEvents.push({type,inputType:e.inputType,data:e.data,isTrusted:e.isTrusted,target:e.target?.getAttribute?.('aria-label')??e.target?.tagName}),true)`,
   )
-  // Edit actual text beside a committed chip; Tab/Enter semantics remain native.
   await click('[aria-label="To"]')
   await insertText('alice@example.test')
   await key('Enter')
@@ -281,7 +279,7 @@ try {
     `[...document.querySelectorAll('[data-testid="chip"]')].some(chip=>chip.textContent.includes('charlie@example.test'))`,
     'insert-mode recipient commit',
   )
-  await click('button') // host action; then refocus recipient field
+  await click('button')
   await clickText('Cc')
   await until(`!!document.querySelector('[aria-label="Cc"]')`, 'Cc editable recipient field')
   await click('[aria-label="Cc"]')
@@ -367,7 +365,6 @@ try {
   await click('[aria-label="Subject"]')
   await key('Escape')
   await key('d')
-  // Invoke the toggle without moving focus, so only its identity change can reset Vim.
   await evaluate(
     `[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='Preview').click()`,
   )
@@ -659,7 +656,6 @@ try {
     )
   }
 
-  // Retained same-document hide is intentionally isolated from context replacement.
   const hideKey = await startNativeSession('Fixture external link')
   await evaluate(
     `window.__mailVim.reader(false,'fixture-account-a','thread-a','synthetic/mail-vim-vault')`,
@@ -688,7 +684,6 @@ try {
     'same-document hide restores selection',
   )
 
-  // Account, vault and thread changes each get a fresh independently active session.
   const accountKey = await startNativeSession('Fixture external link')
   await evaluate(
     `window.__mailVim.reader(true,'fixture-account-b','thread-a','synthetic/mail-vim-vault')`,

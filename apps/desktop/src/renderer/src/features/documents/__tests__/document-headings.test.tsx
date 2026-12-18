@@ -1,8 +1,3 @@
-/**
- * A document's headings as Holi links name them: the caret's heading is
- * GitHub's anchor, a repeated one suffixed, and a link lands on its heading
- * by anchor or by words.
- */
 import { Editor } from '@tiptap/react'
 import { afterEach, describe, expect, it } from 'vitest'
 

@@ -1,4 +1,4 @@
-#import "HoliGitIntegrationJournal.h"
+#import "HoliGitCommitInternal.h"
 #import "HoliManagedIdentity.h"
 #import "HoliGitSafety.h"
 #import <CommonCrypto/CommonDigest.h>
@@ -16,6 +16,11 @@ static const NSUInteger HGIManifestLimit = 8 * 1024 * 1024;
 static const NSUInteger HGIArtifactLimit = 16 * 1024 * 1024;
 static NSString *HGIBaseName(BOOL commit) { return commit ? @"holi-commit" : @"holi-integration"; }
 static NSString *HGIProofName(BOOL commit) { return commit ? @"holi-commit-reclaim.json" : @"holi-integration-reclaim.json"; }
+BOOL HGIIsPrivateJournalName(NSString *name) {
+  NSString *folded = name.lowercaseString;
+  return [folded isEqual:HGIBaseName(NO)] || [folded isEqual:HGIBaseName(YES)] ||
+         [folded isEqual:HGIProofName(NO)] || [folded isEqual:HGIProofName(YES)];
+}
 
 static BOOL HGIFail(NSError **error, int code, NSString *message) {
   if (error)
@@ -94,15 +99,12 @@ static BOOL HGIJournalIdentity(BOOL commit, int gitFD, NSDictionary *manifest) {
       [actual[@"branch"] isEqual:manifest[@"branch"]] &&
       (!commit || (fstatat(gitFD, "holi-managed.json", &after, AT_SYMLINK_NOFOLLOW) == 0 && HGIUnchanged(before, after)));
 }
-// Directory generations fence a complete enumeration, not just its inode.
 static BOOL HGIDirectoryGeneration(struct stat a, struct stat b) {
   return HGISame(a, b) && a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec &&
          a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec &&
          a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec &&
          a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec;
 }
-// The proof is the existing active manifest, byte for byte. Never reconstruct
-// ownership from a locator name or accept a permissively parsed JSON variant.
 static NSDictionary *HGIStableManifest(int fd, int parent, const char *name,
                                       NSData **bytes, NSError **error) {
   struct stat before, after, named;
@@ -193,9 +195,6 @@ static int HGINoFollowPath(NSString *path) {
 - (void)dealloc { if (_gitFD >= 0) close(_gitFD); }
 @end
 
-// System-managed, same-volume scratch; never scanned or adopted on replay.
-// A process dying before its first durable ownership record leaves only an
-// isolated temporary directory for the OS, not ambiguous checkout evidence.
 @interface HGIStaging : NSObject
 @property(nonatomic, readonly) int fd;
 - (instancetype)initNear:(NSString *)root error:(NSError **)error;
@@ -211,12 +210,9 @@ static int HGINoFollowPath(NSString *path) {
                                          appropriateForURL:[NSURL fileURLWithPath:root isDirectory:YES]
                                                     create:YES error:error];
   if (!url) return nil;
-  // The replacement directory can be returned with the /var alias on Darwin.
   char physical[PATH_MAX];
   if (realpath(url.fileSystemRepresentation, physical)) {
     _path = [NSString stringWithUTF8String:physical];
-    // Darwin may permit search but prohibit opening the TemporaryItems
-    // parent for reading. Foundation allocated this leaf, not the checkout.
     _fd = open(physical, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   }
   struct stat st;
@@ -228,12 +224,11 @@ static int HGINoFollowPath(NSString *path) {
   if (_fd < 0) return;
   struct stat held, named;
   if (!fstat(_fd, &held) && !lstat(_path.fileSystemRepresentation, &named) && HGISame(held, named))
-    rmdir(_path.fileSystemRepresentation); // Only empty directories; never delete an unknown child.
+    rmdir(_path.fileSystemRepresentation);
   close(_fd);
 }
 @end
 
-// Commit has at most one active transaction (or its transferred proof).
 static NSArray<NSString *> *HGICommitNames(int baseFD) {
   int scan = openat(baseFD, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   DIR *dir = scan >= 0 ? fdopendir(scan) : NULL;
@@ -254,7 +249,6 @@ static NSArray<NSString *> *HGICommitNames(int baseFD) {
   closedir(dir);
   return ok ? names : nil;
 }
-// Bind a retained checkout namespace and, after installation, its journal.
 static BOOL HGIBootstrapFence(BOOL commit, NSString *root, int rootFD, int gitFD, int baseFD, NSString *name,
                               int txnFD, int leaseFD, NSError **error) {
   int r = HGINoFollowPath(root),
@@ -475,6 +469,10 @@ static BOOL HGIReserved(NSString *name) {
         !HNGParseUnsigned(identity[@"type"], S_IFMT, NULL))
       return HGIFail(error, EINVAL, @"Missing immutable journal owner");
   }
+  id coordinator = m[@"progress"][@"coordinator"];
+  if (!_commit && [coordinator isKindOfClass:NSDictionary.class] && [coordinator[@"phase"] isEqual:@"completing"] &&
+      !HGCValidateRetainedCommit(m))
+    return HGIFail(error, EINVAL, @"Invalid prospective retained completion");
   return YES;
 }
 - (BOOL)loadManifest:(NSError **)error {
@@ -524,7 +522,6 @@ static BOOL HGIReserved(NSString *name) {
       !S_ISREG(inactive.st_mode) || inactive.st_nlink != 1 ||
       !HGIMatches(inactive, inactiveOwner) || HGISame(a, inactive))
     return HGIFail(error, EPERM, @"Inactive manifest owner changed; retained");
-  // Once opened, every immutable field must remain identical on every reload.
   if (_manifest)
     for (NSString *key in @[
            @"version", @"uuid", @"root", @"rootDev", @"rootIno", @"gitDev", @"gitIno", @"nativeId",
@@ -693,8 +690,6 @@ static BOOL HGIReserved(NSString *name) {
     l = openat(d, "lease", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     ok = l >= 0 && fstat(l, &ls) == 0 && flock(l, LOCK_EX | LOCK_NB) == 0 && fsync(l) == 0;
   }
-  // Two preclaimed manifest inodes rotate atomically. A partial inactive write
-  // is reconstructible; no unrecorded random temporary files accumulate.
   if (ok)
     ok = HGIBootstrapFence(commit, r, rfd, gfd, bfd, nil, -1, -1, error);
   if (ok) {
@@ -785,6 +780,7 @@ static BOOL HGIReserved(NSString *name) {
   owned[@"lease"] = owners[@"lease"];
   for (NSDictionary *artifact in state[@"artifacts"]) {
     unsigned long long device, inode;
+    if ([state[@"artifactProgress"][artifact[@"name"]] isEqual:@"cleaned"]) continue;
     if (!HNGParseUnsigned(artifact[@"dev"], ULLONG_MAX, &device) ||
         !HNGParseUnsigned(artifact[@"ino"], ULLONG_MAX, &inode))
       return HGIFail(error, EINVAL, @"Invalid artifact ownership");
@@ -947,7 +943,6 @@ static BOOL HGIReserved(NSString *name) {
     for (NSDictionary *other in _manifest[@"artifacts"])
       if ([other[@"name"] caseInsensitiveCompare:name] == NSOrderedSame)
         return HGIFail(error, EINVAL, @"Aliased artifact name");
-    // Check the manifest's maximum record size before reserving even scratch.
     if ([NSJSONSerialization dataWithJSONObject:_manifest options:0 error:error].length + 1024 >
         HGIManifestLimit)
       return HGIFail(error, EFBIG, @"Artifact record exceeds journal budget");
@@ -1064,14 +1059,36 @@ static BOOL HGIReserved(NSString *name) {
   }
   return data;
 }
+- (BOOL)replaceProgress:(NSDictionary *)progress forgettingCleanedArtifactsWithPrefix:(NSString *)prefix error:(NSError **)error {
+  if (_commit || ![prefix hasPrefix:@"completion-"] || ![self readState:error]) return NO;
+  NSMutableDictionary *m = [_manifest mutableCopy], *phases = [m[@"artifactProgress"] mutableCopy],
+    *cleanup = [m[@"artifactCleanup"] mutableCopy];
+  NSMutableArray *kept = [NSMutableArray array];
+  for (NSDictionary *record in m[@"artifacts"]) {
+    NSString *name = record[@"name"];
+    if (![name hasPrefix:prefix]) { [kept addObject:record]; continue; }
+    struct stat st;
+    if (![phases[name] isEqual:@"cleaned"] || fstatat(_directoryFD,name.fileSystemRepresentation,&st,AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT)
+      return HGIFail(error,EPERM,@"Unretired completion evidence retained");
+    [phases removeObjectForKey:name];
+    [cleanup removeObjectForKey:name];
+  }
+  m[@"artifacts"] = kept;
+  m[@"artifactProgress"] = phases;
+  m[@"artifactCleanup"] = cleanup;
+  m[@"progress"] = progress;
+  return [self publish:m error:error];
+}
 - (BOOL)cleanupRecordedArtifacts:(NSError **)error {
+  return [self cleanupRecordedArtifactsWithPrefix:nil error:error];
+}
+- (BOOL)cleanupRecordedArtifactsWithPrefix:(NSString *)prefix error:(NSError **)error {
   if (![self readState:error])
     return NO;
-  // Keep immutable owner records after unlink. Only the per-artifact phase
-  // advances, so an absent entry is authorized by that entry's durable intent.
   NSArray *records = [_manifest[@"artifacts"] copy];
   for (NSDictionary *record in records) {
     NSString *name = record[@"name"], *phase = _manifest[@"artifactProgress"][name];
+    if (prefix && ![name hasPrefix:prefix]) continue;
     struct stat st;
     BOOL exists =
         fstatat(_directoryFD, name.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) == 0;
@@ -1111,7 +1128,6 @@ static BOOL HGIReserved(NSString *name) {
       if (_checkpoint)
         _checkpoint(@"artifact-cleaned", [[HGIBaseName(_commit) stringByAppendingPathComponent:_transactionPath.lastPathComponent] stringByAppendingPathComponent:name]);
     } else if (errno == ENOENT && [phase isEqual:@"writing"] && [record[@"preclaimed"] isEqual:@YES]) {
-      // A claim can be durable before its exclusive installation from scratch.
       NSMutableDictionary *m = [_manifest mutableCopy], *cleanup = [m[@"artifactCleanup"] mutableCopy];
       cleanup[name] = @NO;
       m[@"artifactCleanup"] = cleanup;
@@ -1131,8 +1147,6 @@ static BOOL HGIReserved(NSString *name) {
 }
 + (BOOL)hasFinalizedOwnershipInDirectory:(int)directoryFD base:(int)baseFD
                               manifest:(NSDictionary *)manifest commit:(BOOL)commit error:(NSError **)error {
-  // Reuse the manifest reader's private schema and rotating-slot checks without
-  // opening the mutable adapter or acquiring its lease. Only metadata is read.
   HoliGitIntegrationJournal *reader = [HoliGitIntegrationJournal new];
   reader.commit = commit;
   reader.uuid = manifest[@"uuid"];
@@ -1158,7 +1172,6 @@ static BOOL HGIReserved(NSString *name) {
         errno != ENOENT)
       return HGIFail(error, EPERM, @"Recorded artifact is not cleaned and absent; retained");
   }
-  // openat, not dup: a directory stream must not share another caller's offset.
   int scan = openat(directoryFD, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   DIR *contents = scan >= 0 ? fdopendir(scan) : NULL;
   if (!contents) {
@@ -1177,8 +1190,6 @@ static BOOL HGIReserved(NSString *name) {
     }
   }
   closedir(contents);
-  // Re-fence both manifest names and the namespace after scanning. Changes
-  // during enumeration cannot turn a partial directory view into an all-clear.
   struct stat finalTransaction, finalLease, finalBase;
   ok = ok && [reader loadManifest:error] && [reader.manifest isEqual:manifest] &&
        fstat(directoryFD, &finalTransaction) == 0 && HGISame(transaction, finalTransaction) &&
@@ -1193,8 +1204,6 @@ static BOOL HGIReserved(NSString *name) {
        HGIUnchanged(lease, finalLease);
   return ok ? YES : HGIFail(error, EPERM, @"Unknown or changed finalized remnants retained");
 }
-// Only a complete coordinator and already absent artifacts can authorize the
-// transfer. This never examines (or restores) historical working/Git images.
 - (BOOL)reclamationState:(NSError **)error {
   if (![self validManifest:_manifest error:error]) return NO;
   id progress = _manifest[@"progress"];
@@ -1234,8 +1243,6 @@ static BOOL HGIReserved(NSString *name) {
     return HGIFail(error, EPERM, @"Proof must own exactly one distinct manifest inode");
   return YES;
 }
-// Unlike validateFence, the transfer itself durably authorizes missing leaves
-// and eventually the missing transaction. All surviving names remain strict.
 - (BOOL)reclamationFence:(NSError **)error {
   if (![self reclamationState:error]) return NO;
   NSString *root = _manifest[@"root"];
@@ -1267,8 +1274,6 @@ static BOOL HGIReserved(NSString *name) {
            fstat(_directoryFD, &held) == 0 && HGISame(named, held);
     else {
       ok = errno == ENOENT;
-      // APFS can retain a positive directory link count after rmdir. A held
-      // directory may disappear only after this operation's successful removal.
       if (ok && _directoryFD >= 0)
         ok = _transactionDirectoryRemoved && fstat(_directoryFD, &held) == 0 &&
              HGIMatches(held, o[@"transaction"]);
@@ -1300,7 +1305,6 @@ static BOOL HGIReserved(NSString *name) {
     ok = ok && fstat(_directoryFD, &after) == 0 && HGIDirectoryGeneration(generation, after) &&
          fstatat(b, _transactionPath.lastPathComponent.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
          HGIDirectoryGeneration(after, named);
-    // A held lease remains an owner even after its authorized unlink.
     if (ok && _leaseFD >= 0) {
       BOOL leasePresent = fstatat(_directoryFD, "lease", &named, AT_SYMLINK_NOFOLLOW) == 0;
       int saved = errno;
@@ -1439,7 +1443,6 @@ static BOOL HGIReserved(NSString *name) {
 - (BOOL)retireReclamation:(NSError **)error {
   NSString *txn = [HGIBaseName(_commit) stringByAppendingPathComponent:_transactionPath.lastPathComponent];
   if (![self reclamationFence:error]) return NO;
-  // Also on cold replay, persist the transfer before consuming any evidence.
   if (fsync(_gitFD) || (_directoryFD >= 0 && fsync(_directoryFD)))
     return HGIFail(error, errno, @"Reclamation transfer is not durable");
   [self reclamationCheckpoint:@"journal-proof-durable" path:HGIProofName(_commit)];
@@ -1469,7 +1472,6 @@ static BOOL HGIReserved(NSString *name) {
   BOOL present = fstatat(_baseFD, _transactionPath.lastPathComponent.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0;
   if (!present && errno != ENOENT) return HGIFail(error, errno, @"Cannot inspect reclaimed transaction");
   if (present) {
-    // reclamationFence permits only the two leaves; both must now be absent.
     for (NSString *leaf in @[@"manifest.tmp", @"lease"])
       if (fstatat(_directoryFD, leaf.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT)
         return HGIFail(error, EPERM, @"Journal directory is not empty");
@@ -1489,8 +1491,6 @@ static BOOL HGIReserved(NSString *name) {
     return HGIFail(error, errno, @"Cannot unlink still-owned reclamation proof");
   [self reclamationCheckpoint:@"journal-proof-unlinked" path:HGIProofName(_commit)];
   if (fsync(_gitFD)) return HGIFail(error, errno, @"Proof retirement is not durable");
-  // A callback or noncooperative writer cannot replace the just-retired names
-  // and turn a successful reclamation into an all-clear for unknown evidence.
   if (fstat(_proofFD, &named) || named.st_nlink != 0 ||
       fstatat(_gitFD, HGIProofName(_commit).fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT ||
       fstatat(_baseFD, _transactionPath.lastPathComponent.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT ||
@@ -1512,8 +1512,6 @@ static BOOL HGIReserved(NSString *name) {
   if (![self cleanupRecordedArtifacts:error] ||
       ![HoliGitIntegrationJournal hasFinalizedOwnershipInDirectory:_directoryFD base:_baseFD manifest:_manifest commit:_commit error:error] ||
       ![self validateFence:error]) return NO;
-  // The original completion checkpoint must still see the old strict layout.
-  // The coordinator delegates this event here, before the manifest is moved.
   if (_checkpoint) _checkpoint(@"finalized", @"");
   if (![self validateFence:error] ||
       ![HoliGitIntegrationJournal hasFinalizedOwnershipInDirectory:_directoryFD base:_baseFD manifest:_manifest commit:_commit error:error]) return NO;

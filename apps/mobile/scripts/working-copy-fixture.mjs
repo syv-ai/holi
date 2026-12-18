@@ -304,7 +304,6 @@ export async function createWorkingCopyFixture(parent, runId, libraryRoot, selec
     if (selectedNames && !selectedNames.includes(name)) continue
     if (name.startsWith('pending-') && !libraryRoot) continue
     const root = await mkdtemp(join(parent, `holi-${runId}-${name}-`))
-    // A local clone copies objects into its own object database (unlike alternates).
     await git(parent, 'clone', '--no-hardlinks', base, root)
     await git(root, 'config', 'user.name', 'Holi fixture')
     await git(root, 'config', 'user.email', 'fixture@invalid')

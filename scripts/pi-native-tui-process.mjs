@@ -7,7 +7,6 @@ import { join } from 'node:path'
 const worker = fileURLToPath(new URL('./pi-native-tui-process-worker.py', import.meta.url))
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Own a PTY, native producer and session anchor until verified drainage. */
 export async function startOwnedPty({
   command,
   args,
@@ -123,6 +122,8 @@ export async function startOwnedPty({
           nativePid = event.pid
         } else if (event.type === 'native-exit') {
           nativeExit = { code: event.code, signal: event.signal }
+          for (const ack of acknowledgements.values()) ack.reject(new Error('Native PTY is closed'))
+          acknowledgements.clear()
           resolveNative(nativeExit)
           resolveObserved(nativeExit)
         } else if (event.type === 'drained') {
@@ -132,6 +133,9 @@ export async function startOwnedPty({
           fail(new Error(`PTY supervisor interrupted by signal ${event.signal}`))
         } else if (event.type === 'input-ack') {
           acknowledgements.get(event.id)?.resolve()
+          acknowledgements.delete(event.id)
+        } else if (event.type === 'resize-ack') {
+          acknowledgements.get(event.id)?.resolve({ columns: event.columns, rows: event.rows })
           acknowledgements.delete(event.id)
         } else throw new Error('Unknown supervisor event')
         writeFileSync(
@@ -205,9 +209,16 @@ export async function startOwnedPty({
     })()
     return closePromise
   }
+  const waitForNativePid = async (readinessTimeoutMs = 5000) => {
+    if (!Number.isFinite(readinessTimeoutMs) || readinessTimeoutMs <= 0)
+      throw new TypeError('Invalid native readiness timeout')
+    const deadline = Date.now() + readinessTimeoutMs
+    while (!nativePid && !closed && !failure && !nativeExit && Date.now() < deadline) await delay(5)
+    if (!nativePid) throw failure ?? new Error('Native PTY readiness timed out or closed')
+    return nativePid
+  }
   return {
     async write(bytes) {
-      // The anchor establishes raw mode before reporting the native PID.
       while (!nativePid && !closed && !failure && !nativeExit) await delay(5)
       if (closed || failure || nativeExit) throw failure ?? new Error('Native PTY is closed')
       const id = ++serial
@@ -219,10 +230,40 @@ export async function startOwnedPty({
       })
       await ack
     },
+    async resize(columns, rows, canResize = () => true) {
+      if (
+        !Number.isInteger(columns) ||
+        columns < 1 ||
+        columns > 1000 ||
+        !Number.isInteger(rows) ||
+        rows < 1 ||
+        rows > 1000
+      )
+        throw new TypeError('Invalid terminal size')
+      while (!nativePid && !closed && !failure && !nativeExit) await delay(5)
+      if (closed || failure || nativeExit) throw failure ?? new Error('Native PTY is closed')
+      if (!canResize()) return null
+      const id = ++serial
+      const ack = new Promise((resolve, reject) => acknowledgements.set(id, { resolve, reject }))
+      ack.catch(() => {})
+      if (!canResize()) {
+        acknowledgements.delete(id)
+        return null
+      }
+      await send({ type: 'resize', id, columns, rows }).catch((error) => {
+        fail(error)
+        throw error
+      })
+      return await ack
+    },
     async waitForExit() {
       const result = await nativePromise
       if (failure) throw failure
       return result
+    },
+    waitForNativePid,
+    get nativePid() {
+      return nativePid
     },
     get output() {
       return Buffer.from(output)

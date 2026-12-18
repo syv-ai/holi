@@ -37,7 +37,6 @@ export function CompareView({
   commits,
 }: {
   path: string
-  /** The exact full object id of the opened commit; this is always To. */
   after: string
   commits: readonly FileCommit[]
 }) {

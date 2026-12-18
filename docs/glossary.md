@@ -91,9 +91,7 @@ which pauses autosave, re-runs the merge and hands it to an agent session.
 
 ### 3-way reload
 
-What the editor does when its file changes on disk. A clean buffer reloads; a dirty buffer takes a
-text 3-way merge whose **base** is the text the editor last loaded or saved; an overlap goes to
-reconcile.
+Combining the last loaded or saved text (the **base**), local edits and incoming disk text. Non-overlapping rich-text note edits combine automatically. Overlaps stay in the same saved note with conflict markers until an optional tools-disabled agent answer or a person resolves them. See [editor](features/editor.md).
 
 ### Wiki-link
 
@@ -121,46 +119,14 @@ A rule that rolls a completed task forward to its next occurrence by rewriting i
 
 ### Agent
 
-Claude Code, run by the vault's own Claude Code supervisor, with the vault clone as its cwd. "The
-agent" is the set of a vault's sessions.
+A coding agent Holi can run: Claude Code, Codex, Pi or a custom CLI harness. The selected
+provider comes from machine settings, with an optional vault default.
 
 ### Session
 
-One Claude Code background session in a vault, named by its job id: one conversation, run
-by the supervisor whether or not a window shows it. Holi's **agent tabs** are terminals onto
-sessions: the agent list, or one session attached. Its name and its state (`needs-you`, `working`,
-`idle`) come from Claude Code itself. Closing a tab detaches; switching the displayed
-vault leaves it running. Stop, removal of its vault or quitting stops it, and it stays in
-the agent list. Holi adds a **message** to a running session through its inbox
-socket, never through a terminal. See [agent-sessions](features/agent-sessions.md).
-
-### Schedule
-
-Also **automation**. One person's `.local.md` file in `.holi/schedules/` whose frontmatter says
-when (`cron`, one or more, or `at`, local time, or `on`, its **triggers**), which Holi carries it out
-(`holi`) and what the run may do without asking, and whose body is a prompt. Holi starts it as a
-session at those times, or when one of its triggers hears an event, while the vault is open, on a
-machine that turned it on: **on** approves its current prompt, model, `allow` list and triggers and
-its Holi's soul and rules, and any change to those reads **changed** until approved again. See
-[scheduled-agents](features/scheduled-agents.md).
-
-### Trigger
-
-One entry in a schedule's `on` list: something that starts a run when it happens rather than at a
-time. A `file` added (or changed) under a glob, a `task` due or overdue, a `calendar` event about to
-start, or a `mail` that a query finds. Each source is a plugin's; the automations plugin's trigger
-router dedupes and batches their events into runs. See
-[scheduled-agents](features/scheduled-agents.md).
-
-### Holi
-
-An agent that belongs to the vault: a folder in `.holi/holis/` with a name and a face
-(`holi.yaml`), a **soul** (`SOUL.md`, its standing instructions) and a **memory** (`MEMORY.md`, dated
-facts its runs keep), the documents it takes and what it may do without asking. A person sends it a
-document from the menu beside the document's Agent button, or gives it **habits**: automations that
-name it. The first run on a machine, and the first after its soul or rules changed, asks that
-machine's person to approve it. See
-[holis](features/holis.md).
+A run of a provider in a vault. Claude Code owns its background sessions; Codex and Pi
+runs are owned by Holi. Agent tabs provide terminal access. Switching the displayed vault
+does not stop sessions. See [agent-sessions](features/agent-sessions.md).
 
 ### Inbox
 
@@ -172,7 +138,7 @@ sidebar's Agents mode. See
 ### Work log
 
 `.holi/state/log/<YYYY-MM-DD>.local.md`: one line per thing the agent did that day, written by
-`holi agent log`, `holi agent notify` and the scheduler. Machine-local, kept 30 days. See
+`holi agent log` and `holi agent notify`. Machine-local, kept 30 days. See
 [agent-inbox](features/agent-inbox.md).
 
 ### Expiring memory
@@ -209,8 +175,8 @@ hooks and its terminal's signals, never its text.
 
 ### Agent surface
 
-The files that configure the agent rather than hold content: `AGENTS.md`, `CLAUDE.md`, `MEMORY.md`,
-`.holi/memory/`, `.holi/schedules/`, `.holi/holis/`, `USER.local.md`, and all of `.claude/`. Writing them changes what the agent does next, so anything
+The files that configure the agent rather than hold content: `AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `.holi/memory/`, `USER.local.md`, and all of
+`.claude/`. Writing them changes what the agent does next, so anything
 less trusted than the user (a vault app, a hook) is kept off them.
 
 ### Link file

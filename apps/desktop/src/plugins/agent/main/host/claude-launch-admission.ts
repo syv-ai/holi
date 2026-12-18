@@ -19,7 +19,6 @@ export type Unconfirmed = {
   missingProviderReceipt?: true
 }
 
-/** The session host's inventory, not a second listing or a current-vault lookup. */
 interface LaunchInventory {
   rows: readonly ClaudeRow[]
   listed: ReadonlySet<string>
@@ -54,9 +53,6 @@ export function unconfirmed(
   }
 }
 
-/** Admission policy for receipts from one provider and one vault activation.
- * The host owns discovery, reservation and publication. This module queues
- * discovery, rejects collisions on their own lease and fences uncertainty. */
 export function createClaudeLaunchAdmission(
   inventory: LaunchInventory,
   lateCleanup: ReturnType<typeof createLateSessionCleanup>,
@@ -85,8 +81,6 @@ export function createClaudeLaunchAdmission(
     next(release)
   }
 
-  /** Take a turn until the receipt is published or cleanup has settled. A
-   * waiting request owns no process and can leave without joining the holder. */
   async function acquire(): Promise<Release | null> {
     if (signal.aborted) return null
     if (admitting) return new Promise((resolve) => waiters.add(resolve))
@@ -94,22 +88,13 @@ export function createClaudeLaunchAdmission(
     return release
   }
 
-  // The CLI may have already joined revocation before rejecting its receipt.
   const receiptRevocations = new WeakSet<OwnedProgramCleanupLease>()
-  // This ledger belongs to the admitting activation, not the displayed vault
-  // or its transient listing. Host teardown retains the original errors.
   let creationFailure: Unconfirmed | undefined
   let occupiedReceiptFailure: Unconfirmed | undefined
   let listingFailure: Unconfirmed | undefined
 
   function inventoryFailure(): Unconfirmed | undefined {
-    // A collision must not transfer a new process into the existing inventory.
     if (occupiedReceiptFailure) return listingFailure ?? occupiedReceiptFailure
-    // An unconfirmed launch with no verified id may appear in a later
-    // listing. Without knowing which row is still native-owned, keep the
-    // preexisting inventory and join cleanup on the original lease alone for
-    // the failed launch. Neither the candidate id nor a new listing can
-    // transfer that ownership.
     if (
       creationFailure?.sessionId === undefined &&
       creationFailure?.error instanceof UnconfirmedOwnedProgramError
@@ -139,9 +124,7 @@ export function createClaudeLaunchAdmission(
       return
     try {
       await lateCleanup.revoke(error.lease)
-    } catch {
-      // Keep the first uncertainty and its lease, not a later revoke error.
-    }
+    } catch {}
   }
 
   function retainFailedReceipt(
@@ -155,8 +138,6 @@ export function createClaudeLaunchAdmission(
       error.lease !== undefined
     )
       receiptRevocations.add(error.lease)
-    // A failing adapter's candidate cannot quarantine a session: it may
-    // name an existing shutdown owner. Record only the launch uncertainty.
     return retainFailure(
       {
         ok: false,
@@ -178,8 +159,6 @@ export function createClaudeLaunchAdmission(
     })
   }
 
-  /** A past row still owns its id, but is not shutdown work. Check again
-   * after any host preparation, before the receipt can reserve its id. */
   function rejectCollision(
     { id, lease }: CreatedSession,
     associated = false,
@@ -204,8 +183,6 @@ export function createClaudeLaunchAdmission(
     error: Error,
     lease: CreatedSession['lease'],
   ): Promise<Failure | Unconfirmed> {
-    // The id is already someone else's. The new launch has only its own
-    // lease: never issue a provider verb or attribute uncertainty to this id.
     let failure = error
     if (lease !== undefined) {
       try {
@@ -227,8 +204,6 @@ export function createClaudeLaunchAdmission(
     return occupiedReceiptFailure
   }
 
-  /** The host must first join revocation of the receipt's own lease. Only
-   * confirmed cleanup frees this reservation; always reject with the commit error. */
   function rejectCommit(
     id: string,
     lease: NonNullable<CreatedSession['lease']>,

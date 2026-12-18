@@ -84,7 +84,6 @@ test('failed archive commands cannot leave prior success artifacts advertised', 
     await writeFile(join(output, 'receipt.json'), '{"gitSha":"old"}')
     await writeFile(join(output, 'Holi.xcarchive.tar.gz'), 'old archive')
     await mkdir(join(root, 'scripts'))
-    // A real child process models a native dependency build that fails before Xcode.
     await writeFile(join(root, 'scripts/build-libgit2-ios.mjs'), 'process.exit(7)')
     await expect(archiveIos(root)).rejects.toThrow(/exited 7/)
     for (const file of ['receipt.json', 'Holi.xcarchive', 'Holi.xcarchive.tar.gz'])

@@ -176,7 +176,6 @@ function message(invite: Invite, mailbox: Mailbox, sent?: SentReply) {
       mimeType: 'multipart/mixed',
       headers: [
         header('Content-Type', 'multipart/mixed; boundary=fixture'),
-        // A local-only sender domain keeps the mail list on its initials avatar.
         header('From', sent ? mailbox.email : `${organizer.name} <${organizer.email}>`),
         header('To', sent?.to ?? mailbox.email),
         header('Subject', sent ? `Re: ${invite.subject}` : invite.subject),
@@ -273,8 +272,6 @@ function readReply(raw: string, invite: Invite, mailbox: Mailbox) {
   }
 }
 
-/** Synthetic Google owns the authoritative attendee state and persisted Sent message.
- * The same thread ID in the other mailbox belongs to a different event. */
 export function createInvitationTransport() {
   const originalAttendee = {
     email: mailboxA.email,
@@ -302,12 +299,10 @@ export function createInvitationTransport() {
     answer: InviteAnswer
     status: number | 'transport error'
     uid: string
-  } &
-    // Calendar's organizer identifies the event; the fixture does not observe notifications.
-    (
-      | { method: 'PATCH'; organizerEmail: string; sendUpdates: 'all'; ifMatch: string }
-      | { method: 'POST'; to: string; messageId?: string }
-    ))[] = []
+  } & (
+    | { method: 'PATCH'; organizerEmail: string; sendUpdates: 'all'; ifMatch: string }
+    | { method: 'POST'; to: string; messageId?: string }
+  ))[] = []
   const rejected: string[] = []
   let attachmentReads = 0
   let sentReceiptMisses = 0
@@ -319,12 +314,9 @@ export function createInvitationTransport() {
   let pendingReceiptIndex = false
   const calendarReadbackVersions = new Set<number>()
   const requestCounts: Record<string, number> = {}
-  // Hidden invitations are filtered before events.list pagination, for both
-  // expanded and unexpanded reads. Exact event/instance resources are unaffected.
   const hiddenInvitationIds = new Set([eventId, occurrenceId, `${seriesId}-2`, `${seriesId}-3`])
   const event = (id: string) => {
     const { invite, version, attendee } = targets.get(id)!
-    // Calendar serializes instants and separately names the series expansion zone.
     const zone = invite.attached || invite.scope ? { timeZone: zoneId } : {}
     return {
       kind: 'calendar#event',
@@ -449,8 +441,6 @@ export function createInvitationTransport() {
           }
           assert.equal(query.get('singleEvents'), 'false')
           assert.equal(query.get('showDeleted'), 'true')
-          // The inline invitation is hidden on a visible primary calendar.
-          // Without opt-in, events.list returns no such row (events.get still can).
           if (mailbox === mailboxA && uid === inline.uid) {
             if (!visibleInvitation({ id: eventId })) return eventItems()
             const version = targets.get(eventId)!.version
@@ -485,8 +475,6 @@ export function createInvitationTransport() {
           assert.equal(Date.parse(query.get('originalStart') ?? ''), Date.parse(occurrenceSlot))
           return eventItems([event(occurrenceId)])
         }
-        // A collection denial isn't an empty list; a missing exact event isn't
-        // a collection response at all. Keep both distinct from typed empties.
         if (resource.startsWith(`${calendar}/calendars/`) && resource.endsWith('/events'))
           return notFound()
         if (resource.startsWith(`${primary}/`)) {
@@ -564,7 +552,6 @@ export function createInvitationTransport() {
           assert.equal(format, 'full')
           assert(!query.has('fields'))
           if (pendingReceiptIndex) {
-            // The accepted receipt can briefly precede the message resource.
             pendingReceiptIndex = false
             sentReceiptMisses++
             return notFound()
@@ -623,9 +610,6 @@ export function createInvitationTransport() {
           if (selected && format === 'full') {
             const fields = query.get('fields')
             if (fields === null) return Response.json(selected)
-            // This fixture only serves the production headers-only MIME probe.
-            // Do not invent support for other field masks, or return fields
-            // (e.g. filename/body) the probe could not obtain from Gmail.
             const headersOnly = 'mimeType,headers(name,value)'
             assert.equal(
               fields,
@@ -694,7 +678,6 @@ export function createInvitationTransport() {
         target.version++
         if (losePatchAcknowledgement) {
           losePatchAcknowledgement = false
-          // Google applied the PATCH; the connection closed before the client saw a response.
           return Promise.reject(
             new Error('Fixture Calendar connection closed after applying PATCH'),
           )
@@ -745,13 +728,10 @@ export function createInvitationTransport() {
         pendingReceiptIndex = true
         writes.push({ ...evidence, status: 200, messageId: sent.id })
         await heldSentAcknowledgement
-        // Gmail owns the final grouping. The reply still references the original
-        // invitation but its message is never available from that thread's GET.
         return Response.json({ id: sent.id, threadId: sentThreadId, labelIds: ['SENT'] })
       }
       throw new Error('Unhandled fixture endpoint')
     } catch (error) {
-      // Even helpers that catch Google read errors must not hide an unsupported request.
       rejected.push(`${summary}: ${String(error)}`)
       throw error
     }

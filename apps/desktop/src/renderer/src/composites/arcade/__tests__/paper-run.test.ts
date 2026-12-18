@@ -1,15 +1,12 @@
 /**
- * Paper run's rules. The harness (run a board for a while at a fixed frame,
- * watch what it stamps and says) follows MonoCode's arcade tests
- * (https://github.com/hardbeat920/monocode), MIT License, Copyright (c) 2026
- * Nick; see license in this folder.
+ * Follows MonoCode's arcade tests (https://github.com/hardbeat920/monocode), MIT
+ * License, Copyright (c) 2026 Nick; see license in this folder.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ArcadeSprite, GridArcade } from '../grid-arcade'
 import { DEFAULT_CAST, MAX_CAST, TILE, createPaperRun, stackScore } from '../paper-run'
 
-/** A wide pane: 7px cells over roughly 1100×700, a whole number of tiles. */
 const COLS = 156
 const ROWS = 100
 const FRAME_MS = 33
@@ -19,7 +16,6 @@ const CAST = [
   { id: 'assistant', name: 'Assistant', mascot: 'champion', color: '#7ee0b5' },
 ]
 
-/** A seeded `Math.random`, so a board plays the same way every run. */
 function seed(start: number) {
   let state = start >>> 0
   return () => {
@@ -125,11 +121,9 @@ describe('paper run', () => {
     const end = holis(arcade).map((sprite) => `${sprite.cx},${sprite.cy}`)
     expect(end).not.toEqual(start)
     expect(said.size).toBeGreaterThanOrEqual(3)
-    // Every line is in a Holi of the cast's own colour.
     for (const accent of accents) {
       expect(CAST.map((member) => member.color)).toContain(accent)
     }
-    // Idle play never scores: the score is the player's.
     expect(arcade.score()).toBe(0)
   })
 
@@ -236,7 +230,6 @@ describe('paper run', () => {
   })
 })
 
-/** Where the player's Holi stands, in tiles. */
 function playerTile(arcade: GridArcade) {
   const me = holis(arcade).find((sprite) => sprite.player)!
   return {
@@ -266,12 +259,10 @@ describe('paper run player control', () => {
     expect(arcade.controlled()).toBe(true)
     run(arcade, 1000)
     const start = playerTile(arcade)
-    // Standing still until told otherwise.
     run(arcade, 1000)
     expect(playerTile(arcade)).toEqual(start)
 
     arcade.steer(0, 1)
-    // Mid speed: 150ms a tile.
     run(arcade, 150 * 3 + 20)
     const moved = playerTile(arcade)
     expect(moved.x).toBe(start.x)
@@ -319,8 +310,6 @@ describe('paper run player control', () => {
       return Math.abs(direct) <= Math.abs(around) ? direct : around
     }
 
-    // The outbox's arrow is the only top-left tile lit at (3, 0) and dark
-    // at (0, 0); found once the board has faded in.
     run(arcade, 500)
     stamp.fill(0)
     arcade.stamp(stamp, COLS, ROWS)
@@ -335,7 +324,6 @@ describe('paper run player control', () => {
     }
     expect(outbox).not.toBeNull()
 
-    // A plain bot: the nearest paper, and the outbox once it holds three.
     let peak = 0
     run(arcade, 120_000, () => {
       peak = Math.max(peak, arcade.carrying())

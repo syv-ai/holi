@@ -1,16 +1,3 @@
-/**
- * The whole chain, with nothing faked but Electron.
- *
- * A real `git commit` in a real repo fires the real generated hook, which curls
- * the real bridge server, which routes to the real git route, which runs the
- * real transforms against the real staged set — and the assertion is on the
- * commit git actually made.
- *
- * Every piece here is unit-tested in isolation already. This exists because the
- * pieces are joined by a shell script, a loopback port and a file of two lines,
- * and none of those three shows up in a unit test. It is the test that would
- * have caught the sed backreference that produced a script matching nothing.
- */
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -35,8 +22,6 @@ afterEach(async () => {
 
 const git = (dir: string, args: string[]) => exec('git', ['-C', dir, ...args])
 
-/** A vault with Holi's hook installed and a live endpoint pointing at a real
- *  server running the real transforms. */
 async function vault(settings: Record<string, boolean> = {}): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'holi-e2e-'))
   dirs.push(dir)
@@ -54,7 +39,6 @@ async function vault(settings: Record<string, boolean> = {}): Promise<string> {
 
   resetBreaker()
   const server = createBridgeServer({ log: () => {} })
-  // One vault in these; the server routes by the caller's token.
   registerGitRoutes(server, {
     rootFor: async () => dir,
     claims: async () => [taskClaim],
@@ -68,7 +52,6 @@ async function vault(settings: Record<string, boolean> = {}): Promise<string> {
   return dir
 }
 
-/** What the commit actually contains at `rel`. */
 async function committed(dir: string, rel: string): Promise<string> {
   const { stdout } = await git(dir, ['show', `HEAD:${rel}`])
   return stdout
@@ -76,9 +59,6 @@ async function committed(dir: string, rel: string): Promise<string> {
 
 describe('relink, through a real commit', () => {
   it('rewrites the referring note IN the same commit as the rename', async () => {
-    // The whole point of restaging. A commit that ships the move with the links
-    // still pointing at the old path is a broken commit, whatever the next one
-    // does.
     const dir = await vault()
     await mkdir(join(dir, 'projects'), { recursive: true })
     await writeFile(join(dir, 'projects/roadmap.md'), '# Roadmap\n', 'utf8')
@@ -90,7 +70,6 @@ describe('relink, through a real commit', () => {
     await git(dir, ['commit', '-q', '-m', 'rename'])
 
     expect(await committed(dir, 'notes.md')).toBe('see [[projects/plan.md]]\n')
-    // And the working tree is clean: the rewrite was staged, not left behind.
     const { stdout } = await git(dir, ['status', '--porcelain'])
     expect(stdout.trim()).toBe('')
   })
@@ -146,7 +125,6 @@ describe('nothing here can stop a commit', () => {
     await git(dir, ['config', 'user.email', 'test@holi.invalid'])
     await git(dir, ['config', 'user.name', 'Holi Test'])
 
-    // A route that throws outside its own handling: the server answers 500.
     const server = createBridgeServer({ log: () => {} })
     server.route('/hooks/pre-commit', {
       body: 'discard',
@@ -164,7 +142,7 @@ describe('nothing here can stop a commit', () => {
 
   it('commits fine when Holi has quit and the endpoint is gone', async () => {
     const dir = await vault()
-    await writeVaultEnv(dir, null) // what close() does
+    await writeVaultEnv(dir, null)
     await writeFile(join(dir, 'a.md'), '# a\n', 'utf8')
     await git(dir, ['add', '-A'])
     await expect(git(dir, ['commit', '-q', '-m', 'x'])).resolves.toBeDefined()

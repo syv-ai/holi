@@ -29,15 +29,11 @@ export interface RichTextSlashItem {
   id: string
   group: string
   title: string
-  /** One line under the title: what the block is for. */
   hint: string
   keywords: readonly string[]
-  /** The Markdown that makes the same block, where one exists. */
   markdown?: string
   icon: ReactNode
-  /** Hides the item where the command would be refused (headings in lists). */
   can: (editor: Editor) => boolean
-  /** Runs after the typed "/query" range is removed. */
   run: (editor: Editor, range: Range) => void
 }
 
@@ -51,7 +47,6 @@ export const RICH_TEXT_BASIC_SLASH_ITEMS: RichTextSlashItem[] = [
     hint: 'Plain paragraph',
     keywords: ['paragraph', 'plain'],
     icon: <TypeIcon aria-hidden="true" />,
-    // Already a paragraph counts too, so the item never vanishes mid-query.
     can: (editor) => editor.isActive('paragraph') || editor.can().setParagraph(),
     run: (editor, range) => editor.chain().focus().deleteRange(range).setParagraph().run(),
   },
@@ -197,7 +192,6 @@ function SlashMenu({ ref, editor, items, loading, command, labelSource, query }:
     labelSource?.get ?? (() => 'AI'),
     labelSource?.get ?? (() => 'AI'),
   )
-  // The first lookup is still running: nothing to show yet.
   if (loading && items.length === 0) return null
   const needle = query.trim().toLowerCase()
   const visibleItems = items
@@ -234,15 +228,11 @@ const RICH_TEXT_SLASH_KEY = new PluginKey('richTextSlash')
 interface RichTextSlashOptions {
   items: readonly RichTextSlashItem[]
   labelSource?: SlashAgentLabelSource
-  /** Items that come and go while the editor is open (a plugin's
-   *  commands), asked on every query and listed after `items`. */
   more?: () => readonly RichTextSlashItem[]
 }
 
-/** "/" opens a block picker at the caret; items come from configure({ items }). */
 export const RichTextSlashCommand = Extension.create<RichTextSlashOptions>({
   name: 'richTextSlash',
-  // Above StarterKit's 100, so Enter picks a command before a list item splits.
   priority: 200,
 
   addOptions() {
@@ -257,7 +247,6 @@ export const RichTextSlashCommand = Extension.create<RichTextSlashOptions>({
         editor: this.editor,
         char: '/',
         pluginKey: RICH_TEXT_SLASH_KEY,
-        // The placeholder already paints .is-empty lines.
         decorationEmptyClass: 'is-query-empty',
         allow: ({ editor, state, range }) =>
           editorActivity(editor).focused && !state.doc.resolve(range.from).parent.type.spec.code,

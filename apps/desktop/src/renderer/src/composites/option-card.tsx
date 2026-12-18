@@ -5,21 +5,6 @@ import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/cn'
 import { IconTile } from '@/components/ui/icon-tile'
 
-/**
- * One option among several, as a card you tick (after ReUI's `settings-1`):
- * its mark on an `IconTile`, its name with an optional badge, a sentence on
- * what it is, and a checkbox in the corner. The whole card is the label, so a
- * press anywhere on it toggles; the checkbox is the one control, and carries
- * the name for a screen reader.
- *
- * A ticked card lifts its fill a step, and only its fill: state is a
- * background, never an edge or a ring (`docs/ui-system.md`, Rules), and in a
- * grid of them the ticked ones should read as "in", not as "selected right
- * now". A card that cannot change (`disabled`) dims and says
- * why in `note`.
- *
- * Lay them in a grid (`grid gap-3 sm:grid-cols-2`); each sizes to its row.
- */
 export function OptionCard({
   mark,
   title,
@@ -36,7 +21,6 @@ export function OptionCard({
   title: string
   badge?: ReactNode
   description?: ReactNode
-  /** A line under the description: why it cannot change, or what off means. */
   note?: ReactNode
   checked: boolean
   disabled?: boolean

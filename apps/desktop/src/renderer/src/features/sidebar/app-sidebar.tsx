@@ -14,13 +14,17 @@ import { runningPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
 import { activeSurfaceIdAtom } from '@/state/surfaces'
 import type { Move } from '@/lib/tree-actions'
-import { SidebarApps } from './sidebar-apps'
+import { RailShortcutHint, SidebarApps } from './sidebar-apps'
 import { FrontPageButton } from './front-page-button'
 import { railTooltip } from './rail-tooltip'
 import { FilesSection } from './files-section'
 import { AccountMenu } from './account-menu'
 import { BrandMark } from '@/composites/brand-mark'
 import { VaultSwitcher } from './vault-switcher'
+import { SidebarStack } from './sidebar-stack'
+import { APPS, FILES, SETTINGS } from './sidebar-front'
+import { SettingsNavBody, SettingsNavHeader } from '@/features/settings/settings-nav'
+import { AppsSidebarBody, AppsSidebarHeader } from '@/features/apps/apps-sidebar'
 import { PlusIcon, PanelLeftIcon, SearchIcon } from 'lucide-react'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { useGlobalPanelLayout } from '@/state/preferences'
@@ -28,6 +32,7 @@ import { useGlobalPanelLayout } from '@/state/preferences'
 export function AppSidebar({
   activeId,
   collapsed = false,
+  navigation = 'foot',
   onOpen,
   onMoved,
   onOpenSearch,
@@ -37,11 +42,15 @@ export function AppSidebar({
   activeApp,
   onOpenApp,
   onOpenFrontPage,
+  front = FILES,
+  ownApps = [],
+  onLeaveSettings,
 }: {
-  /** The open tab: a vault path, or the board. */
   activeId: string | null
-  /** Rail mode: the list is closed but the shell keeps its spine. */
+
   collapsed?: boolean
+
+  navigation?: 'foot' | 'rail'
   onOpen: (id: string) => void
   onMoved: (moves: Move[]) => void
   onOpenSearch: () => void
@@ -50,8 +59,14 @@ export function AppSidebar({
   onToggle: () => void
   activeApp: string | null
   onOpenApp: (id: string) => void
-  /** The front page forward, or beside what is in front (`useFrontPage`). */
+
   onOpenFrontPage: (beside: boolean) => void
+
+  front?: string
+
+  ownApps?: readonly string[]
+
+  onLeaveSettings?: () => void
 }) {
   const remote = useAtomValue(activeRemoteAtom)
   const activeAgentTabId = useAtomValue(activeSurfaceIdAtom('agent'))
@@ -67,39 +82,46 @@ export function AppSidebar({
           <div className="px-1 pt-2">
             <SidebarMenu className="mt-2">
               <SidebarMenuItem>
-                <SidebarMenuButton
-                  tooltip={railTooltip(
-                    'New document',
-                    undefined,
-                    activeAgentTabId !== null ? undefined : 'document.new',
-                  )}
-                  onClick={onNewDocument}
-                  aria-label="New document"
-                  variant="fill"
-                  size="rail"
+                <RailShortcutHint
+                  shortcutId={activeAgentTabId === null ? 'document.new' : undefined}
                 >
-                  <PlusIcon aria-hidden="true" />
-                  <span>New document</span>
-                </SidebarMenuButton>
+                  <SidebarMenuButton
+                    tooltip={railTooltip(
+                      'New document',
+                      undefined,
+                      activeAgentTabId !== null ? undefined : 'document.new',
+                    )}
+                    onClick={onNewDocument}
+                    aria-label="New document"
+                    variant="fill"
+                    size="rail"
+                  >
+                    <PlusIcon aria-hidden="true" />
+                    <span>New document</span>
+                  </SidebarMenuButton>
+                </RailShortcutHint>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton
-                  tooltip={railTooltip('Search', undefined, 'search.open')}
-                  onClick={onOpenSearch}
-                  aria-label="Search"
-                  variant="fill"
-                  size="rail"
-                >
-                  <SearchIcon aria-hidden="true" />
-                  <span>Search</span>
-                </SidebarMenuButton>
+                <RailShortcutHint shortcutId="search.open">
+                  <SidebarMenuButton
+                    tooltip={railTooltip('Search', undefined, 'search.open')}
+                    onClick={onOpenSearch}
+                    aria-label="Search"
+                    variant="fill"
+                    size="rail"
+                  >
+                    <SearchIcon aria-hidden="true" />
+                    <span>Search</span>
+                  </SidebarMenuButton>
+                </RailShortcutHint>
               </SidebarMenuItem>
             </SidebarMenu>
           </div>
         </SidebarContent>
         <SidebarFooter>
           <SidebarApps
-            lead={<FrontPageButton activeId={activeId} onOpen={onOpenFrontPage} />}
+            hintSide="right"
+            lead={<FrontPageButton activeId={activeId} onOpen={onOpenFrontPage} hintSide="right" />}
             activeId={activeId}
             activeApp={activeApp}
             onOpen={onOpen}
@@ -110,6 +132,49 @@ export function AppSidebar({
       </Sidebar>
     )
   }
+
+  const files = (
+    <>
+      {agentsMode?.sidebar ? (
+        <>
+          <ResizablePanelGroup
+            orientation="vertical"
+            id="sidebar-files-sessions"
+            defaultLayout={layout.defaultLayout ?? { files: 75, sessions: 25 }}
+            onLayoutChanged={layout.onLayoutChanged}
+            className="min-h-0 flex-1"
+          >
+            <ResizablePanel id="files" minSize={160} className="min-h-0">
+              <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                <FilesSection
+                  activeId={activeId}
+                  onOpen={onOpen}
+                  onMoved={onMoved}
+                  onOpenSearch={onOpenSearch}
+                />
+              </div>
+            </ResizablePanel>
+            <ResizableHandle variant="grip" />
+            <ResizablePanel id="sessions" minSize={96} className="min-h-0">
+              <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                <agentsMode.sidebar />
+              </div>
+            </ResizablePanel>
+          </ResizablePanelGroup>
+          {running.map(({ info, sidebarSection: Section }) =>
+            Section === undefined ? null : <Section key={info.id} />,
+          )}
+        </>
+      ) : (
+        <FilesSection
+          activeId={activeId}
+          onOpen={onOpen}
+          onMoved={onMoved}
+          onOpenSearch={onOpenSearch}
+        />
+      )}
+    </>
+  )
 
   return (
     <Sidebar collapsible="none" className="h-full w-full">
@@ -127,63 +192,48 @@ export function AppSidebar({
         </SidebarHeader>
       ) : null}
       <SidebarContent className="min-h-0">
-        {/* 4px around the 48px vault row: 56px, the document header's
-            height, so the two centre on one line. */}
-        <div className="flex shrink-0 flex-col gap-3 px-2 py-1">
-          <VaultSwitcher onAddVault={onAddVault} />
-          {agentsMode?.navigation ? <agentsMode.navigation /> : null}
-        </div>
-        <div key={remote} className="flex min-h-0 flex-1 flex-col">
-          {agentsMode?.sidebar ? (
-            <>
-              <ResizablePanelGroup
-                orientation="vertical"
-                id="sidebar-files-sessions"
-                defaultLayout={layout.defaultLayout ?? { files: 75, sessions: 25 }}
-                onLayoutChanged={layout.onLayoutChanged}
-                className="min-h-0 flex-1"
-              >
-                <ResizablePanel id="files" minSize={160} className="min-h-0">
-                  <div className="flex h-full min-h-0 flex-col overflow-hidden">
-                    <FilesSection
-                      activeId={activeId}
-                      onOpen={onOpen}
-                      onMoved={onMoved}
-                      onOpenSearch={onOpenSearch}
-                    />
+        <SidebarStack
+          front={front}
+          apps={ownApps}
+          core={{
+            [FILES]: {
+              header: <VaultSwitcher onAddVault={onAddVault} />,
+              body: (
+                <>
+                  {agentsMode?.navigation ? (
+                    <div className="shrink-0 px-2 pt-3">
+                      <agentsMode.navigation />
+                    </div>
+                  ) : null}
+                  <div key={remote} className="flex min-h-0 flex-1 flex-col">
+                    {files}
                   </div>
-                </ResizablePanel>
-                <ResizableHandle variant="grip" />
-                <ResizablePanel id="sessions" minSize={96} className="min-h-0">
-                  <div className="flex h-full min-h-0 flex-col overflow-hidden">
-                    <agentsMode.sidebar />
-                  </div>
-                </ResizablePanel>
-              </ResizablePanelGroup>
-              {running.map(({ info, sidebarSection: Section }) =>
-                Section === undefined ? null : <Section key={info.id} />,
-              )}
-            </>
-          ) : (
-            <FilesSection
-              activeId={activeId}
-              onOpen={onOpen}
-              onMoved={onMoved}
-              onOpenSearch={onOpenSearch}
-            />
-          )}
-        </div>
-      </SidebarContent>
-      <SidebarFooter>
-        <SidebarApps
-          lead={<FrontPageButton activeId={activeId} onOpen={onOpenFrontPage} />}
-          activeId={activeId}
-          activeApp={activeApp}
-          onOpen={onOpen}
-          onOpenApp={onOpenApp}
+                </>
+              ),
+            },
+            [SETTINGS]: {
+              header: <SettingsNavHeader onBack={onLeaveSettings ?? (() => {})} />,
+              body: <SettingsNavBody />,
+            },
+            [APPS]: {
+              header: <AppsSidebarHeader onOpen={onOpen} />,
+              body: <AppsSidebarBody activeId={activeId} onOpen={onOpen} />,
+            },
+          }}
         />
-        <AccountMenu />
-      </SidebarFooter>
+      </SidebarContent>
+      {navigation === 'foot' ? (
+        <SidebarFooter>
+          <SidebarApps
+            lead={<FrontPageButton activeId={activeId} onOpen={onOpenFrontPage} />}
+            activeId={activeId}
+            activeApp={activeApp}
+            onOpen={onOpen}
+            onOpenApp={onOpenApp}
+          />
+          <AccountMenu />
+        </SidebarFooter>
+      ) : null}
     </Sidebar>
   )
 }

@@ -4,6 +4,7 @@ import {
   firstHeading,
   headingAnchors,
   headingSlug,
+  renderedHeadingAnchors,
   setFirstHeading,
 } from '../src/headings'
 
@@ -14,8 +15,6 @@ describe('firstHeading', () => {
   })
 
   test('takes the FIRST heading, not the biggest', () => {
-    // "Regardless of level" cuts both ways: a body that opens with `###` and
-    // later carries an `#` is named by the one you wrote first.
     expect(firstHeading('### Call the plumber\n\n# Notes')).toBe('Call the plumber')
   })
 
@@ -29,8 +28,6 @@ describe('firstHeading', () => {
   })
 
   test('skips fenced code, backtick and tilde alike', () => {
-    // The reason this is not a one-line regex. A shell block would otherwise
-    // name the task after a comment someone pasted.
     expect(firstHeading('```sh\n# not a heading\n```\n\n# The heading')).toBe('The heading')
     expect(firstHeading('~~~\n# nope\n~~~\n\n## Yes')).toBe('Yes')
   })
@@ -54,7 +51,6 @@ describe('firstHeading', () => {
   })
 
   test('a hash with no space is not a heading', () => {
-    // `#tag` is a tag, and naming a task after one would be a surprise.
     expect(firstHeading('#tag not a heading')).toBeNull()
   })
 })
@@ -66,7 +62,6 @@ describe('setFirstHeading', () => {
   })
 
   test('replaces the text of an existing heading, keeping its level', () => {
-    // `##` was a choice about the document, not about the title.
     expect(setFirstHeading('## Old\n\nbody', 'New')).toBe('## New\n\nbody')
   })
 
@@ -129,5 +124,39 @@ describe('findHeadingLine', () => {
     expect(headingSlug(nfd)).toBe(headingSlug('Caf\u00e9'))
     expect(findHeadingLine(`# ${nfd}`, 'caf\u00e9')).toBe(1)
     expect(findHeadingLine('# Caf\u00e9', nfd)).toBe(1)
+  })
+})
+
+describe('renderedHeadingAnchors', () => {
+  test('slugs rendered text without interpreting markdown a second time', () => {
+    expect(
+      renderedHeadingAnchors([
+        { id: '', text: '_literal_' },
+        { id: '', text: '[label](destination)' },
+        { id: '', text: '<tag> words' },
+        { id: '', text: 'Cafe\u0301' },
+        { id: '', text: 'Café' },
+      ]).map(({ slug }) => slug),
+    ).toEqual(['_literal_', 'labeldestination', 'tag-words', 'café', 'café-1'])
+  })
+
+  test('reserves explicit ids and allocates colliding suffixes in document order', () => {
+    expect(
+      renderedHeadingAnchors([
+        { id: '', text: 'Notes' },
+        { id: '', text: 'Notes' },
+        { id: '', text: 'Notes-1' },
+        { id: '', text: 'Notes' },
+        { id: 'notes-2', text: 'Other words' },
+        { id: 'Cafe\u0301', text: 'Explicit Unicode' },
+      ]),
+    ).toEqual([
+      { id: '', slug: 'notes' },
+      { id: '', slug: 'notes-1' },
+      { id: '', slug: 'notes-1-1' },
+      { id: '', slug: 'notes-3' },
+      { id: 'notes-2', slug: 'notes-2' },
+      { id: 'Cafe\u0301', slug: 'Café' },
+    ])
   })
 })

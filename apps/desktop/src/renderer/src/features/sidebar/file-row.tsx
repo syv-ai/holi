@@ -9,14 +9,11 @@ import { FolderDocumentMark } from '@/composites/marks'
 import { megabytes } from '@/lib/megabytes'
 import type { TreeItemData } from '@/lib/tree-data'
 
-/** A held-back file as main pushes it (`HeldBackFile`): its size and the
- *  limit it was held back against. */
 interface Held {
   bytes: number
   limit: number
 }
 
-/** A row in a hover card when its claim draws one; the row alone otherwise. */
 export function RowHover({
   card: Card,
   path,
@@ -37,8 +34,6 @@ export function RowHover({
   )
 }
 
-/** A row's name. Notes and folder documents omit their structural extension;
- *  other files keep theirs so formats sharing an icon remain distinguishable. */
 export function displayName(item: ItemInstance<TreeItemData>): string {
   const name = item.getItemName()
   if (item.isFolder() && !item.getItemData()?.isDocument) return name
@@ -48,8 +43,6 @@ export function displayName(item: ItemInstance<TreeItemData>): string {
   return dot > 0 ? name.slice(0, dot) : name
 }
 
-/** A row's icon from the one VS Code set `FileType` draws: a folder open or
- *  shut, a file by its kind, a folder document (a deck, an app) by its kind. */
 export function FileGlyph({ item }: { item: ItemInstance<TreeItemData> }) {
   const data = item.getItemData()
   if (data?.isDocument === true) return <FolderDocumentMark name={item.getItemName()} />
@@ -64,9 +57,6 @@ export function FileGlyph({ item }: { item: ItemInstance<TreeItemData> }) {
   )
 }
 
-/** Why a held-back file is not syncing, or a closed folder holding some:
- *  the size against the limit main held it back at. One commit tick holds
- *  them all against the same limit. */
 function heldBackReason([first, ...rest]: readonly Held[]): string {
   if (first === undefined) return ''
   const over = `over the ${megabytes(first.limit)} limit`
@@ -74,9 +64,6 @@ function heldBackReason([first, ...rest]: readonly Held[]): string {
   return `Not synced: ${rest.length + 1} files ${over}`
 }
 
-/** The warning right after a row's name on a file the large-file gate held
- *  back, and on a folder holding some: `held` is what the row holds, if
- *  anything. A long name truncates before it, so the mark always shows. */
 export function HeldBackMark({ held }: { held: readonly Held[] | undefined }) {
   if (held === undefined || held.length === 0) return null
   const reason = heldBackReason(held)

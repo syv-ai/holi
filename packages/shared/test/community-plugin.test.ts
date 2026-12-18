@@ -113,7 +113,6 @@ describe('parsePluginManifest', () => {
       run: ['node', 'bin/modelokale.mjs', '--vault', '{vault}'],
       verbs: { login: 'Sign in to the booking site', 'free-rooms': ' Rooms free in a window ' },
     }
-    // A plugin of verbs alone does something.
     expect(parsePluginManifest({ ...modelokale, cli })).toEqual({
       ok: true,
       value: {
@@ -141,6 +140,83 @@ describe('parsePluginManifest', () => {
       expect(isCommandName(name)).toBe(true)
     for (const name of ['holi', 'a/b', '-x', 'Dash', 'a b', '$(x)', ''])
       expect(isCommandName(name)).toBe(false)
+  })
+
+  it('preserves a sidebar shortcut and rejects non-string shortcuts', () => {
+    const plugin = {
+      id: 'news',
+      name: 'News',
+      version: '1.0.0',
+      sidebar: {
+        label: 'News',
+        serve: ['node', 'server.mjs', '{port}'],
+        shortcut: '⇧⌘N',
+      },
+    }
+    expect(parsePluginManifest(plugin)).toEqual({
+      ok: true,
+      value: { ...plugin, opens: [], sidebar: { ...plugin.sidebar, icon: 'plug' } },
+    })
+    expect(problems({ ...plugin, sidebar: { ...plugin.sidebar, shortcut: 42 } })).toContain(
+      'sidebar.shortcut must be a string',
+    )
+  })
+
+  it('accepts sidebar-only plugins and defaults their icon', () => {
+    const plugin = {
+      id: 'mailbox',
+      name: 'Mailbox',
+      version: '1.0.0',
+      sidebar: { label: 'Mail', serve: ['node', 'server.mjs', '{vault}', '{port}'] },
+    }
+    expect(parsePluginManifest(plugin)).toEqual({
+      ok: true,
+      value: { ...plugin, opens: [], sidebar: { ...plugin.sidebar, icon: 'plug' } },
+    })
+    expect(
+      problems({
+        ...plugin,
+        sidebar: { ...plugin.sidebar, serve: ['node', 'server.mjs', '{vault}'] },
+      }),
+    ).toContain('sidebar.serve must pass {port}')
+    expect(problems({ ...plugin, sidebar: { ...plugin.sidebar, icon: 'external-url' } })).toContain(
+      'sidebar.icon must be a supported bundled icon',
+    )
+  })
+
+  it('preserves explicit background opt-ins and legacy omissions through manifests and pins', () => {
+    const plugin = {
+      id: 'mailbox',
+      name: 'Mailbox',
+      version: '1.0.0',
+      opens: [],
+      sidebar: { label: 'Mail', icon: 'plug', serve: ['node', 'server.mjs', '{port}'] },
+    }
+    for (const background of [true, false]) {
+      const manifest = { ...plugin, sidebar: { ...plugin.sidebar, background } }
+      expect(parsePluginManifest(manifest)).toEqual({ ok: true, value: manifest })
+      const pin = { ...manifest, repo: 'owner/mailbox', path: '', commit: 'a'.repeat(40) }
+      expect(parsePluginPin(JSON.parse(JSON.stringify(pin)))).toEqual({ ok: true, value: pin })
+    }
+    expect(parsePluginManifest(plugin)).toEqual({ ok: true, value: plugin })
+    for (const background of [null, 'true', 1, [], {}])
+      expect(
+        parsePluginManifest({ ...plugin, sidebar: { ...plugin.sidebar, background } }).ok,
+      ).toBe(false)
+  })
+
+  it('validates static agent delegation rules', () => {
+    const plugin = {
+      id: 'mailbox',
+      name: 'Mailbox',
+      version: '1.0.0',
+      sidebar: { label: 'Mail', serve: ['node', 'server.mjs', '{port}'] },
+      agent: { allow: ['Read inbox messages'] },
+    }
+    expect(parsePluginManifest(plugin).ok).toBe(true)
+    expect(problems({ ...plugin, agent: { allow: [3] } })).toContain(
+      'agent.allow must be a list of one-line rules',
+    )
   })
 
   it('needs semver and a kebab-case id', () => {

@@ -8,7 +8,7 @@ import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/plugin-api'
 import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
 import type { TimeFormat } from '../calendar/calendar-format'
 import { useTimeFormat } from '../calendar/calendar-settings'
-import { googleEventUrl, httpsLink, providerConferenceUrl } from '../../shared/meeting-links'
+import { httpsLink, providerConferenceUrl } from '../../shared/meeting-links'
 import type { ThreadMessage } from '../mail-types'
 import { useErrorToast } from '../use-error-toast'
 import { EventFacts, eventDate } from './event-facts'
@@ -35,8 +35,6 @@ const answerButtons = [
   ['declined', 'Decline'],
 ] as const satisfies readonly (readonly [InvitationAnswer, string])[]
 
-/** Use the list's invite hint or the full thread's calendar MIME evidence.
- * Opening ordinary mail does not incur an invitation lookup. */
 export function MailInvitation({
   thread,
   hasInvite,
@@ -79,8 +77,6 @@ function InvitationScope({
     { action: { label: 'Retry', onClick: refresh } },
   )
   if (remote === null) return null
-  // The shared read can hold the last good subject through refresh and failure.
-  // Do not mount an actionable reader until the current read verifies it again.
   if (loading || readError) {
     return (
       <section aria-label="Calendar invitation" className="flex min-w-0 flex-col gap-3 pt-4">
@@ -130,9 +126,6 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
   useErrorToast('mail-events-read', shared.readError, {
     action: { label: 'Retry', onClick: () => void shared.read() },
   })
-  // An event main offers to add is not an invitation to this person, so its
-  // card stands in for the invitation reader's card of the same UID. Hold the
-  // invitation cards until the events have answered, so none shows and goes.
   const added = new Set(shared.events.map((event) => event.uid))
   const cards = shared.settled
     ? invitations.cards.filter(
@@ -155,8 +148,7 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
 
   return (
     <section aria-label="Calendar invitation" className="flex min-w-0 flex-col gap-3 pt-4">
-      {/* A re-read keeps the cards in place with their actions disabled; only a
-          first read has nothing to show yet. */}
+      {}
       {reading && cards.length === 0 && shared.events.length === 0 && (
         <div role="status" aria-label="Loading calendar invitation" className="flex flex-col gap-2">
           <Skeleton className="h-5 w-1/2" />
@@ -235,8 +227,6 @@ function InvitationCard({
   const { organizer, location } = invitation
   const status =
     action === 'responding' ? 'Sending your response…' : responseNotice(card, canRespond)
-  // An accepted write and a provider's reason for withholding the current
-  // answer are separate facts. Only suppress a repeated notice.
   const reason =
     invitation.unavailableReason ??
     (!refreshPending || status === null
@@ -347,18 +337,15 @@ function InvitationLink({
   open: (url: string) => void
 }) {
   const hostId = useId()
-  // A Calendar match is not proof that the organizer's description contained a
-  // real conference link. Reclassify by destination, not by the source label.
   const conference =
     providerConferenceUrl(invitation.conferenceUrl) ?? providerConferenceUrl(invitation.htmlLink)
-  const event = googleEventUrl(invitation.htmlLink)
   const email =
     (invitation.conferenceLinkSource === 'mail' ? httpsLink(invitation.conferenceUrl) : null) ??
     (invitation.htmlLinkSource === 'mail' ? httpsLink(invitation.htmlLink) : null)
-  const url = conference ?? event ?? email
+  const url = conference ?? email
   if (!url) return null
   const host = new URL(url).hostname
-  if (!conference && !event) {
+  if (!conference) {
     return (
       <>
         <p id={hostId} className="min-w-0 type-label wrap-anywhere">
@@ -387,7 +374,7 @@ function InvitationLink({
           disabled={blocked}
           onClick={() => open(url)}
         >
-          {conference ? 'Join meeting' : 'Open in Google Calendar'}
+          Join meeting
         </Button>
       </TooltipTrigger>
       <TooltipContent>

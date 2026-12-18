@@ -44,13 +44,11 @@ function CommandDialog({
   description?: string
   className?: string
   onEscapeKeyDown?: React.ComponentProps<typeof DialogContent>['onEscapeKeyDown']
-  /** Holi: `tall` sits centred at a fixed height its list fills, so the
-   *  palette does not jump as results filter. */
   size?: React.ComponentProps<typeof DialogContent>['size']
 }) {
   return (
     <Dialog {...props}>
-      {/* Holi: a palette closes on Esc and has no ✕. */}
+      { }
       <DialogHeader className="sr-only" showCloseButton={false}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
@@ -96,7 +94,6 @@ function CommandList({
   return (
     <CommandPrimitive.List
       data-slot="command-list"
-      // Holi: in a tall dialog the list takes the height the dialog leaves it.
       className={cn(
         "no-scrollbar max-h-72 in-[[data-slot=dialog-content][data-size=tall]]:max-h-none in-[[data-slot=dialog-content][data-size=tall]]:flex-1 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none supports-[animation-timeline:scroll()]:scroll-fade-y",
         className

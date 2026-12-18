@@ -5,15 +5,21 @@ import { expect, test } from 'vitest'
 
 import { agentsSelectionAtom } from '@/state/agents-slots'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
-import { allTabs, focusedTab, openInSplit, openTab, stepMember } from '@/state/shell-workspace'
+import {
+  allTabs,
+  focusedTab,
+  focusedView,
+  openInSplit,
+  openTab,
+  stepMember,
+} from '@/state/shell-workspace'
 import { AGENTS_HOME_KEY, sessionKey } from '@/state/tab-descriptor'
 
 import { useSessionTabs } from '../use-session-tabs'
 
-/** The hook as the shell mounts it: fed the focused tab. */
 function useShellSide() {
   const ws = useAtomValue(shellWorkspaceAtom)
-  useSessionTabs(focusedTab(ws))
+  useSessionTabs(focusedView(ws))
   return ws
 }
 
@@ -39,7 +45,6 @@ test('picking it again after looking elsewhere focuses its tab, not a copy', () 
   const { store } = setup()
   act(() => store.set(agentsSelectionAtom, { ...ONE }))
   act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'Notes/A.md')))
-  // The focused document clears the selection, so the row reads as unopened.
   expect(store.get(agentsSelectionAtom)).toBeNull()
   act(() => store.set(agentsSelectionAtom, { ...ONE }))
   const ws = store.get(shellWorkspaceAtom)
@@ -69,4 +74,15 @@ test('inside a split the selection follows the focused member', () => {
   expect(store.get(agentsSelectionAtom)).toEqual(ONE)
   act(() => store.set(shellWorkspaceAtom, (ws) => stepMember(ws, 1)))
   expect(store.get(agentsSelectionAtom)).toBeNull()
+})
+
+test('visiting a destination preserves the hidden session selection and workspace', () => {
+  const { store } = setup()
+  act(() => store.set(agentsSelectionAtom, { ...ONE }))
+  const before = store.get(shellWorkspaceAtom)
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'holi:app:mail')))
+  expect(store.get(agentsSelectionAtom)).toEqual(ONE)
+  expect(allTabs(store.get(shellWorkspaceAtom))).toEqual(allTabs(before))
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, sessionKey(ONE))))
+  expect(focusedView(store.get(shellWorkspaceAtom))).toBe(sessionKey(ONE))
 })

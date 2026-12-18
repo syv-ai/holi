@@ -24,7 +24,6 @@ export interface ConnectionFixtureReceipt {
   userData: string
 }
 
-/** Seed encrypted fake connections and a committed local vault for an upgrade inspector. */
 export async function seedConnections(
   userData: string,
   vaultRoot: string,
@@ -55,13 +54,10 @@ export async function seedConnections(
       email: 'holi-upgrade-fixture@example.invalid',
       refreshToken: 'holi-upgrade-fixture-refresh-never-valid',
       accessToken: 'holi-upgrade-fixture-access-never-valid',
-      expiresAt: Date.now() + 365 * 24 * 60 * 60 * 1000,
+      expiresAt: Date.now() - 1,
       scopes: [...GOOGLE_SCOPES],
     },
   })
-  // The installed v0.8.1-dev.275 reader accepts only envelope v1. Seed that
-  // exact historical format rather than asking today's writer (v2) to create
-  // data the installed app cannot read. Encryption remains native safeStorage.
   const clientPath = join(userData, 'google-client.enc')
   await writeFile(
     clientPath,
@@ -78,7 +74,11 @@ export async function seedConnections(
     }),
     { mode: 0o600 },
   )
-  await createVaultAccounts(join(userData, 'google-vault-accounts.json')).link(remote, fixtureSub)
+  await writeFile(
+    join(userData, 'google-vault-accounts.json'),
+    JSON.stringify({ [remote]: fixtureSub }),
+    { mode: 0o600 },
+  )
   await createSpeechKeyStore(join(userData, 'speech-key.enc'), safeStorage).write({
     key: fixtureSpeechKey,
     service: null,
@@ -113,8 +113,6 @@ export async function seedConnections(
   return { remote, path: clonePath, userData }
 }
 
-/** Readers executed inside the updated Electron return fixture decryption compatibility outcomes. */
-// Reads stored account state with checkout-bundled readers; this does not restore shipped readers.
 export async function inspectConnections(userData: string, remote: string) {
   if (!app.isReady() || !safeStorage.isEncryptionAvailable()) {
     throw new Error('Native credential inspection is unavailable')

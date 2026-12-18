@@ -1,28 +1,5 @@
-/**
- * `window.holi` — the shim injected into a vault app's entry document.
- *
- * It is a **string**, not a module: the app runs in a frame with an opaque
- * origin and no bundler, so the only way it can have an API is for the served
- * document to carry one. Nothing typechecks it against `APP_METHODS`, so a test
- * asserts every method appears here verbatim.
- *
- * **This is not the renderer's `window.holi`.** That one is the preload bridge
- * (`window.holi.trpc`), in a different document, in a trusted origin. The two
- * objects never meet.
- *
- * `postMessage(..., '*')` is correct rather than lazy: the frame's origin is
- * opaque, so there is no origin string it could target instead. Identity is
- * verified on the other side, by the renderer, which knows which frame it
- * mounted and therefore which app is speaking.
- *
- * A message with `push` and no `id` is the renderer saying something changed;
- * it carries no data, so the app reads it again through the bridge and every
- * refusal still applies.
- */
 import { APP_LOG_MAX_TEXT } from '../shared/store'
 
-/** Log entries a frame may send a second: info (console.log and console.info),
- *  and everything else. */
 const INFO_PER_SECOND = 20
 const OTHER_PER_SECOND = 50
 
@@ -296,12 +273,6 @@ export const APP_HINTS_JS = `(() => {
   new MutationObserver(()=>{if(!activating)invalidate()}).observe(document,{subtree:true,childList:true,attributes:true,characterData:true})
 })()`
 
-/**
- * The runner document's own script, after the bridge: `holi.command(fn)`
- * registers the command, and the renderer's one `{ run: input }` runs it. The
- * answer goes back once, as `{ command: outcome }`; the renderer checks it
- * (`commandActionOf`), since it came out of the app's code.
- */
 export const COMMAND_JS = `(() => {
   const nonce = document.querySelector('meta[name="holi-app-document-nonce"]')?.content
   if (!nonce) return

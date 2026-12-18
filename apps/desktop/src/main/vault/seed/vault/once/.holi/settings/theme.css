@@ -22,7 +22,7 @@
 [data-theme='dark'] {
 
   /* Surfaces — The page and the things that sit on it. */
-  --background: #0a0a0b;
+  --background: #1e1e20;
   --foreground: var(--color-zinc-100);
   --card: color-mix(in oklab, var(--background) 96.5%, var(--color-white));
   --card-foreground: var(--color-zinc-100);

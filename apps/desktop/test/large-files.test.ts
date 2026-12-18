@@ -1,8 +1,3 @@
-/**
- * The large-file gate's pure core: which dirty paths commit, which are held back.
- * Pinned here so the size boundary and the deletions-always-commit rule can't
- * drift (docs/features/vaults-sync.md).
- */
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,7 +17,7 @@ describe('partitionBySize', () => {
   const sizes: Record<string, number | null> = {
     'big.mp4': 20_000_000,
     'small.md': 100,
-    'exactly.bin': THRESHOLD, // at the threshold, not over it
+    'exactly.bin': THRESHOLD,
     'gone.md': null,
   }
   const sizeOf = (p: string) => sizes[p] ?? null
@@ -33,8 +28,6 @@ describe('partitionBySize', () => {
       sizeOf,
       THRESHOLD,
     )
-    // exactly-at-threshold commits (only strictly-over is held); a null size is a
-    // deletion and always commits (it shrinks history, never grows it).
     expect(commit.sort()).toEqual(['exactly.bin', 'gone.md', 'small.md'])
     expect(heldBack).toEqual([{ path: 'big.mp4', bytes: 20_000_000, limit: THRESHOLD }])
   })
@@ -67,7 +60,7 @@ describe('installGitHook (the agent-facing pre-commit gate)', () => {
     const dir = await repo()
     await installGitHook(dir, 1024)
     const mode = (await stat(join(dir, '.git', 'hooks', 'pre-commit'))).mode
-    expect(mode & 0o111).toBeGreaterThan(0) // some executable bit is set
+    expect(mode & 0o111).toBeGreaterThan(0)
   })
 
   it('rejects a commit that stages a file over the threshold', async () => {
@@ -75,7 +68,6 @@ describe('installGitHook (the agent-facing pre-commit gate)', () => {
     await installGitHook(dir, 100)
     await writeFile(join(dir, 'big.bin'), 'x'.repeat(200), 'utf8')
     await exec('git', ['-C', dir, 'add', 'big.bin'])
-    // git returns the hook's non-zero exit; the message names the offending file.
     await expect(exec('git', ['-C', dir, 'commit', '-m', 'x'])).rejects.toMatchObject({
       code: 1,
       stderr: expect.stringContaining('big.bin'),

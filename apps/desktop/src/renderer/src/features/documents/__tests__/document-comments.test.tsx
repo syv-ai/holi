@@ -1,9 +1,3 @@
-/**
- * A thread's anchor quotes the file's markdown, the editor holds rich text:
- * a selection becomes a quote the file has, and a thread's quote becomes the
- * editor's range over the same words, through formatting, headings, lists
- * and the frontmatter kept aside.
- */
 import { anchorAt, type CommentThread } from '@holi/shared'
 import { Editor } from '@tiptap/react'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -42,7 +36,6 @@ function open(body: string): Editor {
   return editor
 }
 
-/** The editor's range over the first `words`. */
 function rangeOf(ed: Editor, words: string): { from: number; to: number } {
   let found: { from: number; to: number } | null = null
   ed.state.doc.descendants((node, pos) => {
@@ -174,7 +167,6 @@ describe('placeThreads', () => {
     const { from } = rangeOf(ed, 'two')
     expect(threadsAt(ed.state, from)).toEqual(['a'])
     expect(threadsAt(ed.state, from - 2)).toEqual([])
-    // An edit before the passage moves the tint with it.
     ed.commands.insertContentAt(1, 'zero ')
     expect(threadsAt(ed.state, from + 5)).toEqual(['a'])
   })
@@ -435,7 +427,6 @@ describe('selectionLines', () => {
     const { from } = rangeOf(ed, 'the beta')
     const { to } = rangeOf(ed, 'the launch')
     ed.commands.setTextSelection({ from, to })
-    // The head is lines 1 to 4; "# Plan" is line 5.
     expect(selectionLines(ed, head)).toEqual({ startLine: 7, endLine: 9 })
   })
 

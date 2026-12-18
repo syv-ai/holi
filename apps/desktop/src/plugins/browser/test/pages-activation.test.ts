@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
@@ -61,10 +62,31 @@ const native = vi.hoisted(() => ({
   menus: [] as any[],
   pageZoom: 1,
   shellZoom: 1,
+  blockingInstalled: false,
+  externalDebugger: false,
+  commandGate: null as Promise<void> | null,
 }))
 vi.mock('electron', () => {
   class WebContentsView {
     webContents = Object.assign(new EventTarget(), {
+      debugger: Object.assign(new EventEmitter(), {
+        attached: native.externalDebugger,
+        isAttached() {
+          return this.attached
+        },
+        attach() {
+          this.attached = true
+        },
+        detach() {
+          this.attached = false
+          EventEmitter.prototype.emit.call(this, 'detach')
+        },
+        async sendCommand(method: string) {
+          await native.commandGate
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: '1' }
+          return {}
+        },
+      }),
       isDestroyed: () => false,
       isFocused: vi.fn(() => true),
       getZoomFactor: () => native.pageZoom,
@@ -81,10 +103,18 @@ vi.mock('electron', () => {
       copy: vi.fn(),
       paste: vi.fn(),
       reload: vi.fn(),
+      stop: vi.fn(),
       loadURL: vi.fn(async () => {}),
       executeJavaScriptInIsolatedWorld: vi.fn(
         async (_world: number, scripts: { code: string }[]) => {
           const code = scripts.at(-1)?.code ?? ''
+          if (code.includes('__holiPage.read('))
+            return {
+              title: 'Popup',
+              url: 'https://example.com/new',
+              text: 'loaded popup',
+              truncated: false,
+            }
           if (code.includes('__holiPage.vim.rearm()')) return 'document-nonce'
           if (code.includes('__holiPage.vim.mode()')) return { revision: 1, mode: 'insert' }
           if (code.includes('__holiPage.hints.discover('))
@@ -102,8 +132,18 @@ vi.mock('electron', () => {
         this.listeners ??= new Map()
         this.listeners.set(event, callback)
       }),
+      off: vi.fn(function (this: any, event: string) {
+        this.listeners?.delete(event)
+      }),
       emit: function (this: any, event: string, ...args: any[]) {
-        this.listeners?.get(event)?.({ preventDefault: vi.fn() }, ...args)
+        const nativeEvent = {
+          defaultPrevented: false,
+          preventDefault() {
+            this.defaultPrevented = true
+          },
+        }
+        this.listeners?.get(event)?.(nativeEvent, ...args)
+        return nativeEvent
       },
     })
     setBackgroundColor = vi.fn()
@@ -114,6 +154,7 @@ vi.mock('electron', () => {
     getBounds = vi.fn(() => ({ ...this.bounds }))
     constructor() {
       native.views.push(this)
+      Object.assign(this, { blockingWasInstalled: native.blockingInstalled })
     }
   }
   return {
@@ -125,6 +166,11 @@ vi.mock('electron', () => {
         getUserAgent: () => 'test',
         setPermissionRequestHandler: vi.fn(),
         setPermissionCheckHandler: vi.fn(),
+        webRequest: {
+          onBeforeRequest: vi.fn(() => {
+            native.blockingInstalled = true
+          }),
+        },
       }),
     },
     Menu: {
@@ -152,12 +198,10 @@ const win = () => {
         if (at >= 0) children.splice(at, 1)
       },
     },
-    webContents: {
+    webContents: Object.assign(new EventEmitter(), {
       focus: vi.fn(),
       getZoomFactor: () => native.shellZoom,
-      on: vi.fn(),
-      off: vi.fn(),
-    },
+    }),
   } as any
 }
 
@@ -168,6 +212,49 @@ describe('browser page activation', () => {
     native.menus.length = 0
     native.pageZoom = 1
     native.shellZoom = 1
+    native.externalDebugger = false
+    native.blockingInstalled = false
+  })
+
+  it('installs request filtering before creating the first guest', async () => {
+    const { createPages } = await import('../main/pages')
+    const pages = createPages({
+      window: () => win(),
+      presentationLease: () => () => true,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+      vimMode: () => {},
+      hints: () => {},
+    })
+    await pages.open({ id: 'first', reveal: false })
+    expect(native.views[0].blockingWasInstalled).toBe(true)
+    pages.dispose()
+  })
+
+  it('keeps ordinary navigation working without taking over an external debugger', async () => {
+    const { createPages } = await import('../main/pages')
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    native.externalDebugger = true
+    const pages = createPages({
+      window: () => null,
+      presentationLease: () => () => true,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+      vimMode: () => {},
+      hints: () => {},
+    })
+    try {
+      await pages.open({ url: 'https://example.com/', reveal: false })
+      expect(native.views[0].webContents.loadURL).toHaveBeenCalledWith('https://example.com/')
+      expect(native.views[0].webContents.debugger.isAttached()).toBe(true)
+    } finally {
+      pages.dispose()
+      warning.mockRestore()
+    }
   })
 
   it('requires an exact live native capture before handing focus to a split pane', async () => {
@@ -630,7 +717,6 @@ describe('browser page activation', () => {
         } else if (change === 'focus') {
           wc.focusedFrame = { detached: false }
         } else if (change === 'document') {
-          // Dispatch Electron's public navigation event contract.
           wc.listeners.get('did-start-navigation')({ isMainFrame: true, isSameDocument: false })
         } else {
           native.views[0].webContents = undefined
@@ -754,6 +840,62 @@ describe('browser page activation', () => {
     pages.place('source', { x: 0, y: 0, width: 100, height: 100 })
     expect(guards[0]!()).toBe(false)
     pages.dispose()
+  })
+
+  it('cancels a navigation stopped during cookie preflight and permits a later navigation', async () => {
+    const { createPages } = await import('../main/pages')
+    const pages = createPages({
+      window: () => null,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+    })
+    let release!: () => void
+    native.commandGate = new Promise<void>((resolve) => (release = resolve))
+    try {
+      const opening = pages.open({ id: 'stopped', url: 'https://example.com/stop', reveal: false })
+      pages.stop('stopped')
+      release()
+      await opening
+      expect(native.views[0].webContents.loadURL).not.toHaveBeenCalled()
+      await pages.navigate('stopped', 'https://example.com/later')
+      expect(native.views[0].webContents.loadURL).toHaveBeenCalledWith('https://example.com/later')
+    } finally {
+      native.commandGate = null
+      pages.dispose()
+    }
+  })
+
+  it('reads a native popup only after its initial navigation finishes', async () => {
+    const { createPages } = await import('../main/pages')
+    const pages = createPages({
+      window: () => null,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+    })
+    await pages.open({ id: 'source', reveal: false })
+    let release!: () => void
+    native.commandGate = new Promise<void>((resolve) => (release = resolve))
+    try {
+      const popup = native.views[0].webContents.setWindowOpenHandler.mock.calls[0][0]
+      popup({ url: 'https://example.com/new' })
+      const id = pages.list()[1]!.id
+      const read = pages.read(id)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(native.views[1].webContents.loadURL).not.toHaveBeenCalled()
+      release()
+      await expect(read).resolves.toMatchObject({
+        url: 'https://example.com/new',
+        text: 'loaded popup',
+      })
+      expect(native.views[1].webContents.loadURL).toHaveBeenCalledWith('https://example.com/new')
+    } finally {
+      native.commandGate = null
+      pages.dispose()
+    }
   })
 
   it('keeps hidden page popups vault-bound without granting presentation authority', async () => {
@@ -987,6 +1129,114 @@ describe('production browser activation and host event queues', () => {
     },
   )
 
+  it('admits exact split focus from the authenticated live shell report and revokes queued revisions and departures', async () => {
+    const h = await hostRig()
+    await h.call('A', 'open', { reopen: 'same', shown: true })
+    await h.tick()
+    h.place('A', box)
+    await h.tick()
+    const view = native.views[0]
+    const input = {
+      ...command,
+      key: 'ArrowRight',
+      code: 'ArrowRight',
+      meta: false,
+      control: false,
+      alt: true,
+      isComposing: false,
+      isAutoRepeat: true,
+    }
+    const report = (revision: string, keys: ('⌥→' | '⌥L')[] = ['⌥→']) =>
+      h.host.report('A', {
+        focusedPath: null,
+        selection: null,
+        openPaths: [],
+        shownPaths: [],
+        recents: [],
+        splitFocus: { revision, keys, members: ['holi:surface:browser:same', 'two.md'] },
+      })
+    expect(view.webContents.emit('before-input-event', input).defaultPrevented).toBe(false)
+    report('one')
+    expect(
+      view.webContents.emit('before-input-event', { ...input, shift: true }).defaultPrevented,
+    ).toBe(false)
+    expect(
+      view.webContents.emit('before-input-event', { ...input, isComposing: true }).defaultPrevented,
+    ).toBe(false)
+    expect(view.webContents.emit('before-input-event', input).defaultPrevented).toBe(true)
+    await h.tick()
+    expect(h.sent.filter((event) => event.name === 'key')).toMatchObject([
+      {
+        payload: {
+          splitFocus: {
+            source: 'holi:surface:browser:same',
+            revision: 'one',
+            input: { repeat: true, isComposing: false },
+          },
+        },
+      },
+    ])
+    h.sent.length = 0
+    const gate = h.block()
+    view.webContents.emit('before-input-event', input)
+    await gate.waiting
+    report('two', ['⌥L'])
+    gate.release()
+    await h.tick()
+    expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+    expect(view.webContents.emit('before-input-event', input).defaultPrevented).toBe(false)
+    expect(
+      view.webContents.emit('before-input-event', { ...input, key: '¬', code: 'KeyL' })
+        .defaultPrevented,
+    ).toBe(true)
+    h.window.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    await h.tick()
+    expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+    expect(
+      view.webContents.emit('before-input-event', { ...input, key: '¬', code: 'KeyL' })
+        .defaultPrevented,
+    ).toBe(false)
+    report('three', ['⌥L'])
+    expect(
+      view.webContents.emit('before-input-event', { ...input, key: '¬', code: 'KeyL' })
+        .defaultPrevented,
+    ).toBe(true)
+    h.host.setDisplayed('B')
+    h.host.setDisplayed('A')
+    h.place('A', box)
+    await h.tick()
+    expect(view.webContents.emit('before-input-event', input).defaultPrevented).toBe(false)
+    expect(
+      view.webContents.emit('before-input-event', { ...input, key: '¬', code: 'KeyL' })
+        .defaultPrevented,
+    ).toBe(false)
+    expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+  })
+
+  it('leaves plain command-W to the native menu and routes modified command-W', async () => {
+    const h = await hostRig()
+    await h.call('A', 'open', { reopen: 'same', shown: true })
+    await h.tick()
+    h.place('A', box)
+    await h.tick()
+    const view = native.views[0]
+
+    const plain = view.webContents.emit('before-input-event', command)
+    await h.tick()
+    expect(plain.defaultPrevented).toBe(false)
+    expect(h.window.webContents.focus).not.toHaveBeenCalled()
+    expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+
+    const closeAll = view.webContents.emit('before-input-event', {
+      ...command,
+      alt: true,
+    })
+    await h.tick()
+    expect(closeAll.defaultPrevented).toBe(true)
+    expect(h.window.webContents.focus).toHaveBeenCalledTimes(1)
+    expect(h.sent.filter((event) => event.name === 'key')).toHaveLength(1)
+  })
+
   it('does not steal focus for a bare command modifier and preserves shortcut routing', async () => {
     const h = await hostRig()
     await h.call('A', 'open', { reopen: 'same', shown: true })
@@ -1007,7 +1257,7 @@ describe('production browser activation and host event queues', () => {
     expect(focus).not.toHaveBeenCalled()
     expect(h.sent.filter((event) => ['key', 'address'].includes(event.name))).toEqual([])
 
-    view.webContents.emit('before-input-event', command)
+    view.webContents.emit('before-input-event', { ...command, key: 'k' })
     await h.tick()
     expect(focus).toHaveBeenCalledTimes(1)
     expect(h.sent.filter((event) => event.name === 'key')).toHaveLength(1)
@@ -1026,18 +1276,17 @@ describe('production browser activation and host event queues', () => {
     await h.tick()
     const view = native.views[0]
     const gate = h.block()
-    view.webContents.emit('before-input-event', command)
+    view.webContents.emit('before-input-event', { ...command, key: 'k' })
     view.webContents.emit('before-input-event', { ...command, key: 'l' })
     await gate.waiting
     h.place('A', null)
-    // Display departure synchronously hides independently of the blocked event queue.
     h.host.setDisplayed('B')
     h.host.setDisplayed('A')
     gate.release()
     await h.tick()
     expect(h.sent.filter((e) => ['key', 'address'].includes(e.name))).toEqual([])
     expect(h.window.children).toEqual([])
-    view.webContents.emit('before-input-event', command)
+    view.webContents.emit('before-input-event', { ...command, key: 'k' })
     expect(h.window.webContents.focus).toHaveBeenCalledTimes(2)
     h.host.setDisplayed('B')
     await h.call('A', 'open', { reopen: 'hidden', shown: true })

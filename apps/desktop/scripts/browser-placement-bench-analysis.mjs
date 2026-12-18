@@ -31,7 +31,6 @@ export function assertPlacementCounters(stats) {
     if (!Number.isInteger(stats[name]) || stats[name] < 0)
       throw new Error(`invalid ${name} counter`)
   }
-  // Zero overlay reads are valid; a single scan can inspect several overlay elements.
 }
 
 export function cpuFor(appMetrics, predicate) {

@@ -1,4 +1,3 @@
-/** Holi's types for the parts of foliate-js's `view.js` it uses (vendored.md). */
 export interface TocItem {
   label: string
   href: string

@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// Commit message check: a single subject line, `type: subject` or `type(scope): subject`,
-// with type one of feat, fix, chore, doc, refac, and no attribution trailers.
-//
-//   commit-msg hook:  node scripts/check-commit-msg.mjs "$1"        (path of the message file)
-//   CI, a range:      node scripts/check-commit-msg.mjs --range <base>..<head>
-//   a string:         node scripts/check-commit-msg.mjs --message "feat: add x"
-//
-// Registered in .agents/skills/holi-rules/SKILL.md (rule `commit-msg/format`).
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
@@ -19,10 +11,8 @@ const ATTRIBUTION = [
 ]
 const AUTOMATED = /^(Merge |Revert "|fixup! |squash! )/
 
-/** Problems in one commit message, each saying what is wrong, the fix, and why. */
 export function problemsIn(message) {
   const lines = message.replace(/\r\n/g, '\n').split('\n')
-  // `git commit` leaves its own comment lines in the editor buffer.
   const text = lines
     .filter((l) => !l.startsWith('#'))
     .join('\n')
@@ -57,10 +47,7 @@ function main(argv) {
   if (argv[0] === '--range') {
     const range = argv[1]
     if (!range) throw new Error('--range needs <base>..<head>')
-    // Revisions after the range narrow it further: CI passes `^origin/main`, so a
-    // merge from main is not judged by commits main made under its own rules.
     const exclude = argv.slice(2)
-    // %x00 separates commits, %H the hash; the body follows after a blank line.
     const out = execFileSync(
       'git',
       ['log', '--no-merges', '--format=%H%x01%B%x00', range, ...exclude],

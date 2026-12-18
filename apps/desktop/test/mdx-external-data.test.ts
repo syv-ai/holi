@@ -56,13 +56,19 @@ afterEach(async () => {
 })
 
 const fetchResource = (
-  kind: 'module' | 'css' | 'asset',
+  kind: 'module' | 'css' | 'asset' | 'image' | 'media',
   overrides: Partial<Parameters<typeof fetchMdxExternalData>[0]> = {},
 ) =>
   fetchMdxExternalResourceData({
     url: network.entryURL.replace(
       '.js',
-      kind === 'css' ? '.css' : kind === 'asset' ? '.png' : '.js',
+      kind === 'css'
+        ? '.css'
+        : kind === 'asset' || kind === 'image'
+          ? '.png'
+          : kind === 'media'
+            ? '.mp4'
+            : '.js',
     ),
     signal: new AbortController().signal,
     assertAccess: () => true,
@@ -111,6 +117,21 @@ function expectNoContact() {
 }
 
 describe('fetchMdxExternalResourceData', () => {
+  it('sends an explicit empty query over TLS without including the fragment', async () => {
+    const url = 'https://one.example/module.js'
+    network.routes.respond = (req, res) => {
+      res.end(req.url === '/module.js?' ? 'export default 1' : 'export default 2')
+    }
+    const withQuery = await fetchResource('module', { url: `${url}?#fragment` })
+    const withoutQuery = await fetchResource('module', { url })
+
+    expect(network.requests.map((req) => req.url)).toEqual(['/module.js?', '/module.js'])
+    expect(withQuery.url).toBe(`${url}?`)
+    expect(Buffer.from(withQuery.bytes).toString()).toBe('export default 1')
+    expect(withoutQuery.url).toBe(url)
+    expect(Buffer.from(withoutQuery.bytes).toString()).toBe('export default 2')
+  })
+
   it('returns CSS text and exact non-UTF8 asset bytes, rejecting mismatched MIME', async () => {
     network.routes.respond = (_, res) => {
       res.setHeader('Content-Type', 'text/css')
@@ -131,6 +152,62 @@ describe('fetchMdxExternalResourceData', () => {
       res.end('not css')
     }
     await expect(fetchResource('css')).rejects.toMatchObject({ code: 'unsupported-format' })
+  })
+
+  it.each(['image', 'media'] as const)(
+    'rejects fragments on document %s before contacting the resource',
+    async (kind) => {
+      const extension = kind === 'image' ? '.png' : '.wav'
+      await expect(
+        fetchResource(kind, { url: `${network.entryURL.replace('.js', extension)}#crop` }),
+      ).rejects.toMatchObject({ code: 'unsafe-url' })
+      expectNoContact()
+    },
+  )
+
+  it.each(['image', 'media'] as const)(
+    'rejects fragment-bearing redirect destinations for document %s',
+    async (kind) => {
+      const target = kind === 'image' ? 'image.png' : 'sound.wav'
+      network.routes.respond = (_, res) => redirectTo(res, `https://two.example/${target}#crop`)
+      await expect(fetchResource(kind)).rejects.toMatchObject({ code: 'unsafe-url' })
+      expect(network.requests).toHaveLength(1)
+    },
+  )
+
+  it('fetches document images as images without allowing stylesheet assets', async () => {
+    network.routes.respond = (_, res) => {
+      res.setHeader('Content-Type', 'image/png')
+      res.end(Buffer.from([0, 255, 128]))
+    }
+    await expect(fetchResource('image')).resolves.toMatchObject({
+      bytes: new Uint8Array([0, 255, 128]),
+    })
+    await expect(
+      fetchMdxExternalResourceData({
+        url: network.entryURL.replace('.js', '.woff2'),
+        signal: new AbortController().signal,
+        assertAccess: () => true,
+        kind: 'image',
+      }),
+    ).rejects.toMatchObject({ code: 'unsupported-format' })
+  })
+
+  it('accepts only the media MIME associated with the requested suffix', async () => {
+    network.routes.respond = (_, res) => {
+      res.setHeader('Content-Type', 'video/mp4')
+      res.end(Buffer.from([0, 1, 2]))
+    }
+    await expect(fetchResource('media')).resolves.toMatchObject({
+      bytes: new Uint8Array([0, 1, 2]),
+      url: expect.stringContaining('.mp4'),
+    })
+
+    network.routes.respond = (_, res) => {
+      res.setHeader('Content-Type', 'video/x-unknown')
+      res.end(Buffer.from([0]))
+    }
+    await expect(fetchResource('media')).rejects.toMatchObject({ code: 'unsupported-format' })
   })
 
   it('revalidates redirected responses using the requested resource kind', async () => {
@@ -418,7 +495,6 @@ describe('fetchMdxExternalData', () => {
       network.routes.respond = (_, res) => {
         if (contentType === undefined) res.removeHeader('Content-Type')
         else res.setHeader('Content-Type', contentType)
-        // Keep the body open: a reader would stall here, not receive an unsupported-format error.
         res.write('42 /* private-body-secret */')
       }
       const error = await fetchText({

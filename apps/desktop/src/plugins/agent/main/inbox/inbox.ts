@@ -1,16 +1,3 @@
-/**
- * The agent inbox of one vault (docs/features/agent-inbox.md): what the agent
- * (`holi agent notify`) and Holi (a session that needs you) want the person
- * to see, kept in `.holi/state/inbox.local.json` on this machine.
- *
- * Every notice that is not a repeat becomes an entry; it is a native banner
- * too only while no Holi window has focus and no banner went up in the last
- * `BANNER_GAP_MS` (`rules.ts`). Clicking the banner opens the entry, as
- * clicking it in the inbox does. The whole inbox is told to the renderer as
- * the agent's `inbox` event on every change.
- *
- * No Electron import: this loads under plain Node like the rest of the plugin.
- */
 import { randomUUID } from 'node:crypto'
 import {
   JsonFileUpdateCancelledError,
@@ -30,9 +17,7 @@ import {
 
 export interface InboxDeps {
   store: JsonFileStore<InboxFile>
-  /** A native banner, raised only while no Holi window has focus. */
   notify(notice: Notice): boolean
-  /** Tell the renderer the inbox. */
   changed(view: InboxView): void
   now?: () => Date
   enabled?: () => boolean | Promise<boolean>
@@ -44,14 +29,11 @@ export interface Inbox {
   raise(notice: InboxNotice): Promise<RaiseResult>
   view(): Promise<InboxView>
   dismiss(id: string): Promise<InboxView>
-  /** The person looked: everything in it is read. */
   seen(): Promise<InboxView>
 }
 
 export function createInbox(deps: InboxDeps): Inbox {
   const now = deps.now ?? (() => new Date())
-  /** When the last banner went up, epoch ms. Per run of Holi: a restart may
-   *  show one banner sooner than the gap. */
   let lastBanner: number | null = null
 
   const enabled = async (): Promise<boolean> => (await deps.enabled?.()) ?? true
@@ -69,7 +51,6 @@ export function createInbox(deps: InboxDeps): Inbox {
     async raise(notice) {
       if (!(await enabled())) return 'disabled'
       const at = now()
-      // Decided inside the queued update, against the file as it is then.
       const outcome: { entry: InboxEntry | null; banner: boolean } = { entry: null, banner: false }
       const file = await deps.store.read()
       if (!(await enabled())) return 'disabled'

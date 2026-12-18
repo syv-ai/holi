@@ -46,8 +46,6 @@ vi.mock('@xterm/xterm', async (original) => {
     Terminal: class {
       constructor(options: ConstructorParameters<typeof NativeTerminal>[0]) {
         const term = new NativeTerminal(options)
-        // jsdom has no canvas layout. Only replace the DOM adapter; xterm's
-        // actual parser, options, buffer, writes and onData remain untouched.
         const textarea = document.createElement('textarea')
         Object.defineProperty(term, 'textarea', { get: () => textarea })
         term.open = (mount) => {
@@ -252,8 +250,6 @@ test('provider returns only links intersecting the queried row for xterm link pr
     expect(links.every((link) => link.range.start.y <= y && link.range.end.y >= y)).toBe(true)
     expect(xtermPrune(y, links)).toEqual(links)
   }
-  // xterm's overlap-pruner compares x coordinates on the requested row even
-  // for ranges on other rows; these two full-line ranges collide at row 3.
   expect(xtermPrune(3, [firstRow![1][0]!, secondRow![1][0]!])).toHaveLength(1)
   expect(firstRow![1][0]!.range.start.y).toBe(firstRow![0])
   expect(secondRow![1][0]!.range.start.y).toBe(secondRow![0])
@@ -380,8 +376,8 @@ test('Pi fullscreen wheel routing sends accumulated native SGR events only in mo
   expect(disposed.defaultPrevented).toBe(false)
 })
 
-test.each(['pi', 'claude', 'unknown'] as const)(
-  'only a proven Pi session exposes HTTP links, not native-looking prose (%s)',
+test.each(['pi', 'codex', 'claude', 'unknown'] as const)(
+  'only a proven session exposes HTTP links, not native-looking prose (%s)',
   async (provider) => {
     vi.stubGlobal('holi', { plugin: { send: fixture.send }, openExternal: fixture.openExternal })
     const store = createStore()
@@ -425,7 +421,7 @@ test.each(['pi', 'claude', 'unknown'] as const)(
         (target) => target.label === 'https://example.test/pi-link',
       )
     }
-    if (provider === 'pi') {
+    if (provider === 'pi' || provider === 'codex' || provider === 'claude') {
       await waitFor(() => expect(discover()).toHaveLength(1))
       const target = discover()[0]!
       expect(activateHostHint(target)).toBe(true)
@@ -441,6 +437,23 @@ test.each(['pi', 'claude', 'unknown'] as const)(
         ])
       })
       expect(activateHostHint(next)).toBe(false)
+      act(() =>
+        store.set(agentSessionsAtom, [
+          {
+            id: 'hint-session',
+            name: 'Other provider',
+            provider: provider === 'claude' ? 'pi' : provider === 'pi' ? 'codex' : 'pi',
+            state: 'idle',
+          },
+        ]),
+      )
+      expect(discover()).toHaveLength(0)
+      act(() =>
+        store.set(agentSessionsAtom, [
+          { id: 'hint-session', name: 'Closed', provider, state: 'idle', closed: true },
+        ]),
+      )
+      expect(discover()).toHaveLength(0)
     } else {
       expect(discover()).toHaveLength(0)
       expect(fixture.openExternal).not.toHaveBeenCalled()

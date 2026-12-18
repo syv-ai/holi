@@ -176,7 +176,7 @@ describe('owned launch facade', () => {
     expect(lease.revoke()).toBe(revoke)
     await controlClosed
     expect(f.kill).toHaveBeenCalledExactlyOnceWith('SIGKILL')
-    f.child.emit('close', 125, null) // Stdio and control close do not prove helper exit.
+    f.child.emit('close', 125, null)
     await vi.advanceTimersByTimeAsync(0)
     expect(settled).not.toHaveBeenCalled()
 
@@ -233,14 +233,14 @@ describe('owned spawn timeout', () => {
     const settled = vi.fn()
     void f.launched.ownedCompletion.then(settled, settled)
     expect(vi.mocked(spawn).mock.calls[0]?.[2]).not.toHaveProperty('timeout')
-    options.timeout = 1 // The admitted budget is independent of later option mutations.
+    options.timeout = 1
     await vi.advanceTimersByTimeAsync(2000)
     f.setup()
     f.send({ type: 'root-created', rootPid })
     f.commands()
     expect(f.launched.kill(0)).toBe(true)
     expect(ownedLaunchControl(f.launched)?.stopped).toBe(false)
-    expect(f.kill).toHaveBeenCalledExactlyOnceWith(0) // Mocked prototype, no OS probe of a fake PID.
+    expect(f.kill).toHaveBeenCalledExactlyOnceWith(0)
     f.kill.mockClear()
     await vi.advanceTimersByTimeAsync(17_999)
     expect(f.commands()).toEqual([])
@@ -299,7 +299,6 @@ describe('owned spawn timeout', () => {
     const commands = f.commands()
     expect(commands.map((command) => command.type)).toEqual(['auth', 'registered'])
     expect(commands.at(-1)).toMatchObject({ type: 'registered', stop: 'SIGKILL' })
-    // The STOP was queued, not a signal sent to the synthetic helper process.
     expect(f.kill).not.toHaveBeenCalled()
     f.send({
       type: 'empty',
@@ -376,7 +375,7 @@ describe('owned spawn timeout', () => {
     await vi.advanceTimersByTimeAsync(100)
     f.child.emit('exit', 1, null)
     f.child.emit('close', 1, null)
-    f.candidate.emit('end') // A normal helper exit without EMPTY is not proof of Job zero.
+    f.candidate.emit('end')
     await expect(f.launched.ownedCompletion).rejects.toMatchObject({
       cause: expect.objectContaining({ message: 'owned control ended without terminal receipt' }),
     })
@@ -402,8 +401,6 @@ describe('owned spawn timeout', () => {
   it('clears the timeout on definitive async spawn failure', async () => {
     const f = fixture({ timeout: 100_000 }, false, null)
     const [helperFile] = vi.mocked(spawn).mock.calls[0]!
-    // Node can expose a stdin wrapper for a failed spawn. Writing to it can
-    // report EPIPE first and mask the actual asynchronous ENOENT at the join.
     expect(f.spec === undefined).toBe(true)
     const error = Object.assign(new Error('failed to spawn'), {
       code: 'ENOENT',
@@ -558,8 +555,7 @@ describe('retained EMPTY resource join', () => {
       { type: 'grant', action: 'revoke', ...binding },
     ])
     const cause = new Error('broker lost the close receipt')
-    if (lost)
-      broker.emit('error', cause) // After grant; EOF must not force-kill the broker.
+    if (lost) broker.emit('error', cause)
     else {
       broker.stdout.write(wire.encode({ type: 'drained', ...binding }))
       const eof = once(broker.stdout, 'end')
@@ -595,8 +591,6 @@ describe('retained launch registration recovery', () => {
   it.each(['before-first-dup', 'after-first-dup', 'after-both-dups'])(
     'starts the same pending cleanup on control failure %s',
     async () => {
-      // None of these kernel states has a SETUP receipt. The broker, not Node,
-      // distinguishes 0, 1 and 2 copies by comparing the actual native objects.
       const f = fixture({}, true)
       const brokerSpec = observeCleanup()
       f.authenticate()
@@ -608,11 +602,11 @@ describe('retained launch registration recovery', () => {
       expect(failure).toMatchObject({ cause: first, lease })
       expect(f.kill).toHaveBeenCalledExactlyOnceWith('SIGKILL')
       expect(f.candidate.destroyed).toBe(true)
-      f.child.emit('close', 125, null) // Stdio close does not certify producer death.
+      f.child.emit('close', 125, null)
       expect(spawn).toHaveBeenCalledTimes(1)
       f.child.emit('exit', 125, null)
       await vi.advanceTimersByTimeAsync(0)
-      expect(spawn).toHaveBeenCalledTimes(2) // Automatic, before any caller revoke.
+      expect(spawn).toHaveBeenCalledTimes(2)
       const spec = brokerSpec()
       expect(spec).toMatchObject({
         action: 'recover',
@@ -686,7 +680,7 @@ describe('retained launch registration recovery', () => {
     f.authenticate()
     const { lease } = ownedLaunchControl(f.launched)!
     const revoke = lease.revoke()
-    f.send(f.setupRecord) // No await: SETUP raced the revoke request, not its join.
+    f.send(f.setupRecord)
     expect(f.commands().some(({ type }) => type === 'registered')).toBe(false)
     await expect(f.launched.ownedCompletion).rejects.toMatchObject({ lease })
     expect(spawn).toHaveBeenCalledTimes(1)

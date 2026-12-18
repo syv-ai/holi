@@ -1,8 +1,3 @@
-/**
- * Settings, General: the vault's front page (docs/features/home.md), yours
- * and the vault's, each picked from the vault's notes, files, apps and views
- * and each reset on its own. Yours wins; with neither, a New tab.
- */
 import { useAtomValue } from 'jotai'
 import { useState } from 'react'
 import { ChevronsUpDownIcon } from 'lucide-react'
@@ -26,11 +21,8 @@ import { snapshotAtom } from '@/state/vaults'
 import { SettingsFieldRow } from '../settings-kit'
 import type { SettingsWrite } from '../use-vault-settings'
 
-/** A choice: the value written, and what the picker calls it. */
 type Choice = { value: string | null; label: string }
 
-/** Everything that can be a front page in this vault, in the picker's
- *  groups: the default and the views, then the vault's apps and files. */
 function useChoices(): { views: Choice[]; files: Choice[] } {
   const candidate = useAtomValue(frontPageCandidateAtom)
   const snapshot = useAtomValue(snapshotAtom)

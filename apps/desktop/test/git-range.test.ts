@@ -1,15 +1,3 @@
-/**
- * `head()` and `rangeFiles()` — the two git questions an agent turn asks.
- *
- * A turn is a commit range, so what it changed is `git diff base..end` and
- * nothing else. That is the whole reason it is a range rather than a tool-level
- * record: git catches the files the agent changed through `Bash` — a `sed`, an
- * `mv`, a script — that a `Write|Edit|MultiEdit` matcher never sees.
- *
- * Real repositories, no mocks, for the reason `git.test.ts` gives: a mock would
- * test this file's idea of git rather than git. Two of the cases here exist
- * *because* git surprised us — see `--numstat` below.
- */
 import { chmod, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -24,7 +12,6 @@ import { openRepo } from '../src/main/git'
 
 afterAll(cleanupFixtures)
 
-/** A clone with one seeded commit, plus its repo handle. */
 async function repoAt(): Promise<{ dir: string; repo: ReturnType<typeof openRepo> }> {
   const dir = await makeClone(await makeRemote())
   return { dir, repo: openRepo(dir) }
@@ -112,9 +99,6 @@ describe('rangeFiles()', () => {
   })
 
   it('reports a rename once, at its new path', async () => {
-    // `--name-status -z` spends THREE fields on a rename (`R100`, old, new)
-    // where everything else spends two. Parsed as two, the next file's status
-    // reads as a path and the list quietly goes wrong from there.
     const { dir, repo } = await repoAt()
     await commitFile(dir, 'before.md', 'one\ntwo\nthree\n')
     const base = (await repo.head())!
@@ -123,7 +107,6 @@ describe('rangeFiles()', () => {
     const files = await repo.rangeFiles(base, (await repo.head())!)
     expect(files).toHaveLength(1)
     expect(files[0]!.path).toBe('after.md')
-    // `R100` for an exact rename; the number is the similarity score.
     expect(files[0]).toMatchObject({ status: expect.stringMatching(/^R/), added: 0, removed: 0 })
   })
 
@@ -247,8 +230,6 @@ describe('rangeFiles()', () => {
   })
 
   it('is empty when a sha is unreachable, because a dropped range is not an error', async () => {
-    // A turn record outlives the commits it names — a reset, a re-clone. The
-    // panel says "this turn's history is gone"; it must not be handed a throw.
     const { repo } = await repoAt()
     const sha = (await repo.head())!
     expect(await repo.rangeFiles('0'.repeat(40), sha)).toEqual([])

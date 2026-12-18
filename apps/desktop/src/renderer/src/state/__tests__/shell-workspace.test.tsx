@@ -16,6 +16,8 @@ import {
   entriesByRecency,
   entryIds,
   focusedTab,
+  focusedView,
+  presentedEntry,
   focusMember,
   insertIntoActive,
   isSplit,
@@ -23,6 +25,7 @@ import {
   MAX_SPLIT,
   moveEntry,
   moveOut,
+  normalizeDestinations,
   openInSplit,
   pairDocumentSession,
   openNewTab,
@@ -62,12 +65,10 @@ function split(ws: ShellWorkspace): ShellSplit {
 
 const isNew = (key: string) => parseTabKey(key)?.kind === 'new'
 
-/** The strip as views: a tab's key, a split's keys. */
 function strip(ws: ShellWorkspace): (string | string[])[] {
   return ws.entries.map((e) => (isSplit(e) ? e.views : e))
 }
 
-/** A, B and C as tabs, A and B then made one split. */
 function pair(): ShellWorkspace {
   return openInSplit(selectEntry(withTabs(A, B, C), A), B)
 }
@@ -203,8 +204,8 @@ describe('making a split', () => {
     expect(strip(ws)).toEqual([[A, B, C]])
   })
 
-  test('opening tasks repeatedly beside a board preserves it in a full split', () => {
-    const board = tabKey({ kind: 'board' })
+  test('opening documents repeatedly beside graph preserves it in a full split', () => {
+    const board = tabKey({ kind: 'graph' })
     const first = openInSplit(selectEntry(withTabs(board, A, B, C), board), A)
     let ws = openInSplit(openInSplit(first, B), C)
     expect(split(ws).views).toContain(board)
@@ -402,12 +403,73 @@ describe('inside a split', () => {
 })
 
 describe('closing and reopening', () => {
-  test('closing the active tab hands over to the next, else the previous', () => {
-    let ws = selectEntry(withTabs(A, B, C), B)
-    ws = closeTab(ws, B)
-    expect(ws.active).toBe(C)
-    ws = closeTab(ws, C)
+  test('closing a tab behind a destination keeps the regular selection valid', () => {
+    const mail = tabKey({ kind: 'app', id: 'mail' })
+    let ws = withTabs(A, B)
+    ws = selectEntry(ws, A)
+    ws = openTab(ws, mail)
+    ws = closeTab(ws, A)
+    expect(ws.active).toBe(B)
+    expect(focusedView(ws)).toBe(mail)
+  })
+
+  test('a background entry close does not replace the displayed destination', () => {
+    const mail = tabKey({ kind: 'app', id: 'mail' })
+    let ws = withTabs(A, B)
+    ws = openTab(ws, mail)
+    ws = closeEntry(ws, B)
     expect(ws.active).toBe(A)
+    expect(focusedView(ws)).toBe(mail)
+  })
+
+  test('closing an unfocused split member preserves split focus', () => {
+    const c = selectEntry(withTabs(A, B, C), C)
+    const ws = openInSplit(openInSplit(c, A), B)
+    const splitId = entryIds(ws)[0]!
+    const focused = focusMember(ws, splitId, B)
+    const closed = closeTab(focused, A)
+    expect(focusedView(closed)).toBe(B)
+  })
+
+  test('moving a split member preserves recency when the split collapses', () => {
+    let ws = openInSplit(selectEntry(withTabs(A, B, D, E), A), B)
+    const source = ws.entries.find((entry) => isSplit(entry)) as ShellSplit
+    ws = trackRecent(selectEntry(ws, source.id))
+    ws = trackRecent(selectEntry(ws, D))
+    const before = ws.recent.indexOf(source.id)
+    const beforeD = ws.recent.indexOf(D)
+    ws = moveOut(ws, A)
+    expect(entryIds(ws)).toContain(B)
+    expect(ws.recent.indexOf(D)).toBeLessThan(ws.recent.indexOf(B))
+    expect(beforeD).toBeLessThan(before)
+  })
+
+  test('destination migration preserves alias recency without making it active', () => {
+    const old = 'holi:split:9'
+    const mail = tabKey({ kind: 'app', id: 'mail' })
+    const source = {
+      ...withTabs(A, B, C),
+      entries: [{ id: old, views: [A, mail, B], shares: [1, 1, 1], focused: B } as ShellSplit, C],
+      active: old,
+      destination: null,
+      recent: [old, C],
+    }
+    const migrated = normalizeDestinations(source)
+    expect(migrated.active).toBe(source.entries[0] && (migrated.entries[0] as ShellSplit).id)
+    expect(migrated.recent[0]).toBe(migrated.active)
+    expect(focusedView(migrated)).toBe(B)
+  })
+
+  test('closing the active tab returns to the most recently active open entry', () => {
+    let ws = withTabs(A, B, C)
+    ws = selectEntry(ws, A)
+    ws = trackRecent(ws)
+    ws = selectEntry(ws, B)
+    ws = trackRecent(ws)
+    ws = closeTab(ws, B)
+    expect(ws.active).toBe(A)
+    ws = closeTab(ws, A)
+    expect(ws.active).toBe(C)
   })
 
   test('close others and close to the right', () => {
@@ -440,8 +502,39 @@ describe('closing and reopening', () => {
 })
 
 describe('recency', () => {
+  test.each([closeTab, closeEntry])(
+    'closing from a destination keeps a usable regular workspace',
+    (close) => {
+      const mail = tabKey({ kind: 'app', id: 'mail' })
+      let ws = trackRecent(openTab(withTabs(A), mail))
+      ws = trackRecent(openTab(ws, B))
+      ws = trackRecent(close(ws, B))
+      expect(focusedView(ws)).toBe(mail)
+      expect(ws.active).toBe(A)
+      ws = selectEntry(ws, A)
+      expect(focusedView(ws)).toBe(A)
+    },
+  )
+
+  test('closing a whole split returns to the preceding destination', () => {
+    const mail = tabKey({ kind: 'app', id: 'mail' })
+    let ws = trackRecent(openTab(pair(), mail))
+    const id = ws.active!
+    ws = trackRecent(selectEntry(ws, id))
+    ws = closeEntry(ws, id)
+    expect(focusedView(ws)).toBe(mail)
+    expect(ws.active).toBe(C)
+  })
+  test('closing a tab opened from a destination restores that destination', () => {
+    const mail = tabKey({ kind: 'app', id: 'mail' })
+    let ws = openTab(withTabs(A), mail)
+    ws = openTab(ws, B)
+    ws = closeTab(ws, B)
+    expect(focusedView(ws)).toBe(mail)
+    expect(allTabs(ws)).toEqual([A])
+  })
+
   test('the tab in front comes first, then the one before it; a closed one drops out', () => {
-    // As the shell's atom does: every write passes through trackRecent.
     const write = (ws: ShellWorkspace, change: (w: ShellWorkspace) => ShellWorkspace) =>
       trackRecent(change(ws))
     let ws = [A, B, C].reduce((w, key) => write(w, (x) => openTab(x, key)), emptyWorkspace())
@@ -651,8 +744,6 @@ describe('sticky views', () => {
     ws = splitActive(ws)
     expect(isSticky(ws, split(ws).id)).toBe(true)
     ws = replaceWithNew(ws, A)
-    // Moving A to the front established A→B drag order. Replacing its
-    // member keeps A sticky; the now-ordinary split follows both sticky tabs.
     expect(strip(ws).slice(0, 2)).toEqual([A, B])
     expect(isSticky(ws, A)).toBe(true)
     expect(isSticky(ws, B)).toBe(true)
@@ -732,4 +823,64 @@ describe('pairDocumentSession', () => {
     const original = withTabs(B)
     expect(pairDocumentSession(original, A, session)).toBe(original)
   })
+})
+
+test('sidebar destinations suspend a split without becoming tabs and selecting its member resumes it', () => {
+  const original = setShares(pair(), pair().active!, [0.25, 0.75])
+  for (const destination of ['holi:board', 'holi:apps', 'holi:app:mail']) {
+    const visited = openInSplit(original, destination)
+    expect(visited.entries).toEqual(original.entries)
+    expect(visited.active).toBe(original.active)
+    expect(visited.closed).toEqual(original.closed)
+    expect(allTabs(visited)).toEqual(allTabs(original))
+    expect(visited).toMatchObject({ destination })
+    expect(focusedView(visited)).toBe(destination)
+    expect(presentedEntry(visited)).toBe(destination)
+    expect(focusedTab(visited)).toBe(focusedTab(original))
+    expect(openTab(visited, focusedTab(original)!)).toMatchObject({
+      entries: original.entries,
+      active: original.active,
+      destination: null,
+      recent: [destination],
+    })
+    expect(selectEntry(visited, original.active!)).toMatchObject({
+      entries: original.entries,
+      active: original.active,
+      destination: null,
+      recent: [destination],
+    })
+  }
+})
+
+test('maintenance changes a suspended workspace without leaving its destination', () => {
+  const ws = openTab(openInSplit(withTabs(A), S), 'holi:app:mail')
+  const resized = setShares(ws, ws.active!, [0.2, 0.8])
+  const moved = retargetTabs(resized, [{ from: A, to: B }])
+  const closed = closeTab(moved, S, true)
+  expect(focusedView(closed)).toBe('holi:app:mail')
+  expect(allTabs(closed)).toEqual([B])
+  expect(focusedView(openTab(closed, B))).toBe(B)
+})
+
+test('destination drops cannot join, replace, combine or reorder workspace tabs', () => {
+  const ws = pair()
+  const destination = 'holi:board'
+  for (const result of [
+    dropTab(ws, destination, A, 'center'),
+    dropTab(ws, destination, A, 'left'),
+    insertIntoActive(ws, destination, 0),
+    dropOnStrip(ws, destination, 0),
+    combineOnStrip(ws, destination, ws.active!),
+  ]) {
+    expect(result).toEqual(ws)
+  }
+})
+
+test('opening a regular file from a destination does not fill a hidden split launcher', () => {
+  const saved = splitActive(withTabs(A))
+  const visited = openTab(saved, 'holi:board')
+  const next = openInSplit(visited, B)
+  expect(next.destination).toBeNull()
+  expect(next.entries).toEqual([...saved.entries, B])
+  expect(focusedView(next)).toBe(B)
 })

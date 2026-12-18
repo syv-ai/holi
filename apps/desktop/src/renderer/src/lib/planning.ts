@@ -1,8 +1,3 @@
-/**
- * The planning view's pure rules (docs/features/planning.md): narrowing,
- * ordering and grouping tasks by the vault's statuses, and the numbers the
- * Overview shows. No state and no clock: the caller passes `now`.
- */
 import {
   columnFor,
   isOverdue,
@@ -18,12 +13,9 @@ import { sortCell } from './board-order'
 
 export interface PlanningFilter {
   search: string
-  /** GitHub logins: a task assigned to any of them. */
   people: string[]
   projects: string[]
-  /** A task carrying every one. */
   tags: string[]
-  /** A task with any of them; `none` is a task with no priority. */
   priorities: (Priority | 'none')[]
 }
 
@@ -45,7 +37,6 @@ export const PLANNING_SORTS: readonly { id: PlanningSort; name: string }[] = [
   { id: 'title', name: 'Title' },
 ]
 
-/** Highest first, the way the menus list them. */
 export const PRIORITIES: readonly { id: Priority; name: string }[] = [
   { id: 'urgent', name: 'Urgent' },
   { id: 'high', name: 'High' },
@@ -98,8 +89,6 @@ export function matchesPlanningFilter(task: Task, filter: PlanningFilter): boole
   return true
 }
 
-/** Absent sorts last, whatever the key; ties by title so a rescan never
- *  reshuffles. */
 function byKey<K>(
   key: (task: Task) => K | undefined,
   compare: (a: K, b: K) => number,
@@ -139,8 +128,6 @@ function sortTasks(tasks: Task[], sort: PlanningSort): Task[] {
   }
 }
 
-/** Every task under the status it shows in (`columnFor`), each status
- *  present, in the vault's order. */
 export function groupByStatus(
   tasks: Iterable<Task>,
   statuses: readonly StatusDef[],
@@ -152,12 +139,6 @@ export function groupByStatus(
   return groups
 }
 
-/**
- * The board's columns: the vault's statuses, less the ones this person hid,
- * in the vault's order. An id the vault no longer lists hides nothing, and a
- * set that would hide every column shows them all: a board is never empty
- * because of a preference.
- */
 export function boardColumns(
   statuses: readonly StatusDef[],
   hidden: readonly string[],
@@ -169,7 +150,6 @@ export function boardColumns(
 export interface ProgressSummary {
   total: number
   done: number
-  /** Whole percent of tasks in a completed status. */
   percent: number
   overdue: number
   byStatus: { status: StatusDef; count: number }[]
@@ -199,7 +179,6 @@ export function progressSummary(
   }
 }
 
-/** The next `limit` open tasks that have a due date, soonest first. */
 export function comingUp(
   tasks: readonly Task[],
   statuses: readonly StatusDef[],
@@ -213,9 +192,6 @@ export function comingUp(
   ).slice(0, limit)
 }
 
-/** Whole days from `today` to the day of `stamp`: negative once past, null
- *  for a stamp that is not a date. */
-/** A stamp's day as a local Date, for a calendar. */
 export function stampDay(stamp: string | undefined): Date | undefined {
   const match = stamp?.match(/^(\d{4})-(\d{2})-(\d{2})/)
   if (!match) return undefined
@@ -230,7 +206,6 @@ export function daysUntil(today: string, stamp: string): number | null {
   return Math.round((to - from) / DAY_MS)
 }
 
-/** `2026-10-23` → `Oct 23`, with the year only when it is not this one. */
 export function shortDate(stamp: string, today: string): string {
   const day = stampDate(stamp)
   if (day === null) return stamp
@@ -243,8 +218,6 @@ export function shortDate(stamp: string, today: string): string {
   })
 }
 
-/** A GitHub login's avatar, served by GitHub. Falls back to initials when
- *  offline or for a name that is not a login. */
 export function avatarUrl(login: string): string {
   return `https://github.com/${encodeURIComponent(login)}.png?size=64`
 }
@@ -258,8 +231,6 @@ export function initials(name: string): string {
   return letters.toUpperCase()
 }
 
-/** A status category's identity colour: its dot and its column's tint. Raw
- *  palette only where a token has no meaning to borrow. */
 export const CATEGORY_DOT: Record<StatusCategory, string> = {
   backlog: 'bg-muted-foreground/70',
   unstarted: 'bg-muted-foreground',

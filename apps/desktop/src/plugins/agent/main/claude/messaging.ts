@@ -1,14 +1,6 @@
-/**
- * Adding a message to a running Claude Code session through its inbox socket.
- * See docs/features/agent-sessions.md for the wire protocol.
- *
- * This module has no Electron dependency and keeps socket lifecycle rules
- * behind postToSession's small interface.
- */
 import { createConnection, type Socket } from 'node:net'
 import { CapabilityError } from '../../../../main/plugin-api'
 
-/** Where one session takes messages, as its hooks were told. */
 export interface SessionChannel {
   socket: string
   token: string
@@ -37,12 +29,6 @@ function refusal(error: NodeJS.ErrnoException): CapabilityError {
   )
 }
 
-/**
- * Send exactly once. Settlement joins the socket's physical close: write/end
- * callbacks alone cannot establish that the connection has been torn down.
- * A cancellation or timeout after end() is deliberately not described as safe
- * to retry, since the session may already have received the message.
- */
 export function postToSession(
   channel: SessionChannel,
   text: string,
@@ -52,7 +38,7 @@ export function postToSession(
   return postToSessionWithSocketFactory(channel, text, timeoutMs, signal, createConnection)
 }
 
-/** @public Test seam: inject deterministic sockets to verify inbox lifecycle behavior. */
+/** @public */
 export function postToSessionWithSocketFactory(
   channel: SessionChannel,
   text: string,
@@ -105,7 +91,6 @@ export function postToSessionWithSocketFactory(
       )
     }
 
-    // Set timer state before socket construction/listener callbacks can fire.
     timer = setTimeout(() => {
       failAndClose(
         new CapabilityError(
@@ -131,7 +116,6 @@ export function postToSessionWithSocketFactory(
         return
       }
       if (outcome || closing) return
-      // Set sent before end(): synchronous adapters may emit callbacks inline.
       sent = true
       try {
         conn.end(messageLines(channel, text))
@@ -143,7 +127,6 @@ export function postToSessionWithSocketFactory(
       }
     })
     signal?.addEventListener('abort', onAbort, { once: true })
-    // Cover abort between the initial check and listener registration.
     if (signal?.aborted) onAbort()
   })
 }

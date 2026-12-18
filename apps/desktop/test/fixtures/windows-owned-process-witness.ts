@@ -16,11 +16,8 @@ export type WitnessOptions = {
 export type PinRequest = {
   pid: number
   expectedImage: string
-  /** Synthetic command-line nonce; checked with Win32_Process while the handle is held. */
   nonce?: string
-  /** Expected native creation FILETIME, decimal string, when already captured. */
   birth?: string
-  /** Cross-check a producer's creator while the producer handle is held. */
   parentPid?: number
 }
 
@@ -34,7 +31,6 @@ export type WitnessProcess = {
 export type WindowsOwnedProcessWitness = {
   pin(request: PinRequest): Promise<WitnessProcess>
   exited(id: string): Promise<boolean>
-  /** DWORD read from the held process only after its kernel handle is signaled. */
   exitCode(id: string): Promise<number>
   terminate(id: string): Promise<void>
   close(): Promise<void>
@@ -358,12 +354,10 @@ finally {
 type Response = Record<string, unknown>
 type NativeCleanup = { reason: string; drained: boolean }
 
-/** Starts a Windows-only private observer. All operations are serialized and deadline-bound. */
 export function startWitness(options: WitnessOptions = {}): Promise<WindowsOwnedProcessWitness> {
   return launchWitness(options, process.pid, false)
 }
 
-/** Only for native self-tests of a disconnected client or a blocked command thread. */
 export async function startWitnessSelfTest(options: WitnessOptions & { parentPid?: number } = {}) {
   const witness = await launchWitness(options, options.parentPid ?? process.pid, true)
   return {
@@ -445,8 +439,6 @@ class WitnessClient implements WindowsOwnedProcessWitness {
       this.closed.settle({ value: undefined })
       if (!this.nativeCleanup)
         this.drainFinished.settle({ error: new Error('witness exited without a drain result') })
-      // Unexpected death must reject any current command, but an expected
-      // native close is not a new client error.
       if ((!this.closing && !this.joining) || this.pending || !this.ready.current)
         this.fail(
           this.nativeCommandFailure ?? new Error(`witness closed (${code ?? signal ?? 'unknown'})`),
@@ -510,8 +502,6 @@ class WitnessClient implements WindowsOwnedProcessWitness {
     this.stalled.settle({ error })
     this.pending?.settle({ error })
     this.pending = undefined
-    // Closing admission is separate from native cleanup; the dedicated reader
-    // sees broken pipe/EOF even if the command thread never returns.
     this.child.stdin.destroy()
     return error
   }
@@ -705,7 +695,6 @@ class WitnessClient implements WindowsOwnedProcessWitness {
       this.pinInFlight = undefined
       return outcome
     } catch (error) {
-      // No kill: closing the only verified handles would mask an incomplete drain.
       this.child.unref()
       this.child.stdin.destroy()
       this.child.stdout.destroy()
@@ -783,7 +772,6 @@ function decodeSurvey({ main, guard, knownSlotsMatch }: Response) {
   }
 }
 
-/** Synthetic fixture nonce helper; never use for production processes. */
 export function fixtureNonce(): string {
   return randomUUID().replace(/-/g, '')
 }

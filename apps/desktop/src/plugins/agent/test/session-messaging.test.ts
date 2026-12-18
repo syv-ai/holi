@@ -1,7 +1,3 @@
-/**
- * The writer into a Claude Code session's inbox socket, against a real Unix
- * socket standing in for the session.
- */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
 import { createServer, type Server, type Socket } from 'node:net'
@@ -25,7 +21,6 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** A session's inbox: hands back every connection's bytes once it closes. */
 async function inbox(): Promise<{ socket: string; received: Promise<string> }> {
   const socket = join(dir, 's.sock')
   let deliver!: (bytes: string) => void

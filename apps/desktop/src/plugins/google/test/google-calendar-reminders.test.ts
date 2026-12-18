@@ -66,7 +66,7 @@ describe('Google calendar reminder receipts', () => {
         ctx: {
           vaults: async () => [{ remote: 'a/b', root: '/vault' }],
           notify: notice,
-          openExternal: vi.fn(),
+          navigate: vi.fn(),
         },
         accounts: {
           list: () => [{ sub: 'c' }],
@@ -108,7 +108,7 @@ describe('Google calendar reminder receipts', () => {
   it('interprets floating timed and all-day starts in their declared calendar zones', async () => {
     const root = await tempDir()
     const notice = vi.fn()
-    const openExternal = vi.fn()
+    const navigate = vi.fn()
     let current = true
     let at = new Date('2026-01-01T18:00:00Z')
     const binding = {
@@ -117,7 +117,7 @@ describe('Google calendar reminder receipts', () => {
       isCurrent: () => current,
     }
     const handle = startCalendarReminders({
-      ctx: { vaults: async () => [{ remote: 'a/b', root: '/v' }], notify: notice, openExternal },
+      ctx: { vaults: async () => [{ remote: 'a/b', root: '/v' }], notify: notice, navigate },
       accounts: {
         list: () => [{ sub: 'c' }],
         bindingFor: async () => binding,
@@ -127,7 +127,11 @@ describe('Google calendar reminder receipts', () => {
       dataForSession: () =>
         ({
           fetchAgenda: async () => [
-            event({ start: '2026-01-01T10:00:00', startTimeZone: 'America/Los_Angeles' }),
+            event({
+              start: '2026-01-01T10:00:00',
+              startTimeZone: 'America/Los_Angeles',
+              htmlLink: undefined,
+            }),
             event({ id: 'floating-no-zone', start: '2026-01-01T10:00:00' }),
             event({
               id: 'all-day',
@@ -148,11 +152,33 @@ describe('Google calendar reminder receipts', () => {
     expect(click).toBeTypeOf('function')
     current = false
     click?.()
-    await vi.waitFor(() => expect(openExternal).not.toHaveBeenCalled())
+    await vi.waitFor(() => expect(navigate).not.toHaveBeenCalled())
     current = true
+    click?.()
+    await vi.waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith('a/b', 'open-calendar-event', {
+        expectedAccountSub: 'c',
+        expectedBindingRevision: '1',
+        calendarId: 'cal',
+        eventId: 'event-1',
+        start: '2026-01-01T18:00:00.000Z',
+        allDay: false,
+      }),
+    )
     at = new Date('2026-01-01T08:00:00Z')
     await handle.refresh()
     expect(notice).toHaveBeenCalledTimes(2)
+    notice.mock.calls[1]?.[0].onClick?.()
+    await vi.waitFor(() =>
+      expect(navigate).toHaveBeenLastCalledWith('a/b', 'open-calendar-event', {
+        expectedAccountSub: 'c',
+        expectedBindingRevision: '1',
+        calendarId: 'cal',
+        eventId: 'all-day',
+        start: '2026-01-01',
+        allDay: true,
+      }),
+    )
     await handle.close()
   })
 
@@ -165,7 +191,7 @@ describe('Google calendar reminder receipts', () => {
       ctx: {
         vaults: async () => [{ remote: 'a/b', root: '/v' }],
         notify: notice,
-        openExternal: vi.fn(),
+        navigate: vi.fn(),
       },
       accounts: {
         list: () => [{ sub: 'c' }],
@@ -206,7 +232,7 @@ describe('Google calendar reminder receipts', () => {
       { remote: 'a/two', root: '/two' },
     ]
     const handle = startCalendarReminders({
-      ctx: { vaults: async () => vaults, notify: notice, openExternal: vi.fn() },
+      ctx: { vaults: async () => vaults, notify: notice, navigate: vi.fn() },
       accounts: {
         list: () => [{ sub: 'c' }],
         bindingFor: async (remote: string) => ({
@@ -240,7 +266,7 @@ describe('Google calendar reminder receipts', () => {
     ]
     const receipts = createCalendarReminderReceipts(root)
     const handle = startCalendarReminders({
-      ctx: { vaults: async () => vaults, notify: notice, openExternal: vi.fn() },
+      ctx: { vaults: async () => vaults, notify: notice, navigate: vi.fn() },
       accounts: {
         list: () => [{ sub: 'c' }],
         bindingFor: async () => ({
@@ -285,7 +311,7 @@ describe('Google calendar reminder receipts', () => {
     const receipts = createCalendarReminderReceipts(root)
     const start = () =>
       startCalendarReminders({
-        ctx: { vaults: async () => vaults, notify: notice, openExternal: vi.fn() },
+        ctx: { vaults: async () => vaults, notify: notice, navigate: vi.fn() },
         accounts: {
           list: () => [{ sub: 'c' }],
           bindingFor: async () => ({
@@ -347,7 +373,7 @@ describe('Google calendar reminder receipts', () => {
       ctx: {
         vaults: async () => [{ remote: 'a/b', root: '/v' }],
         notify: notice,
-        openExternal: vi.fn(),
+        navigate: vi.fn(),
       },
       accounts: {
         list: () => [{ sub: 'c' }],
@@ -377,7 +403,7 @@ describe('Google calendar reminder receipts', () => {
       ctx: {
         vaults: async () => [{ remote: 'a/b', root: '/v' }],
         notify: notice,
-        openExternal: vi.fn(),
+        navigate: vi.fn(),
       },
       accounts: {
         list: () => [{ sub: 'c' }],
@@ -443,7 +469,7 @@ describe('Google calendar reminder receipts', () => {
       ctx: {
         vaults: async () => [{ remote: 'a/b', root: '/v' }],
         notify: notice,
-        openExternal: vi.fn(),
+        navigate: vi.fn(),
       },
       accounts: {
         list: () => [{ sub: 'c' }],

@@ -104,6 +104,7 @@ it.each(['default', 'custom', 'unreadable'] as const)(
       scan: async (path) => snapshots.get(path)!,
       viewerLogin: () => null,
       notify,
+      navigate: vi.fn(),
       open,
     }
     stop = startReminders(ctx)
@@ -140,6 +141,7 @@ it('does not scan or notify for a vault excluded by the plugin host', async () =
     vaults: async () => [],
     scan,
     notify,
+    navigate: vi.fn(),
     open: vi.fn(),
     viewerLogin: () => null,
   })

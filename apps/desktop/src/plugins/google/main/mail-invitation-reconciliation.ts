@@ -94,7 +94,6 @@ export type InvitationFacts = {
   source: InvitationCardSource
   responseFacts: ResponseFacts
   responseUnverified: boolean
-  /** A candidate from this snapshot, not authorization to write. */
   reply: Reply | null
   exactNoopAnswer: InviteAnswer | null
   response: Revision['mailboxResponse']
@@ -102,7 +101,6 @@ export type InvitationFacts = {
   visibleMaterialSources: CalendarMaterialSource[]
   priorSent: SentEvidence | null
   absentTargets: Set<string>
-  /** Recheck durable revision evidence atomically with reservation. */
   blocksReservation: (journal: Journal) => boolean
   navigation: () => Promise<() => InvitationNavigation>
 }
@@ -118,8 +116,6 @@ type Confirmation = { attempt: InvitationAttempt; mail: Mail | null; disputedPar
 type LineageMatch = (attempt: InvitationAttempt) => 'linked' | 'disputed' | null
 
 type SentAddress = { organizer: string; mailbox: string }
-// Journal updates deserialize anchors again. Bind proof to the recorded
-// context, not to the object instance or to the RFC ID alone.
 const anchorProofKey = ({
   accountSub,
   revision,
@@ -170,8 +166,6 @@ async function latestByScope({ messages, owners }: Thread, mailbox: string) {
       if (part.method === null && !mail.sent)
         throw new CalendarScanError('Gmail could not verify the calendar MIME declaration')
       if (mail.sent && part.method === 'REPLY' && !part.alternatives.length) continue
-      // Only possible replies may defer a leaf-local failure. Concrete
-      // revision declarations and shared scan limits still fail closed.
       const possibleReply = mail.sent && (part.method === undefined || part.method === 'REPLY')
       const source =
         part.method === null ? null : await (possibleReply ? readPossibleReply(part) : part.read())
@@ -187,8 +181,6 @@ async function latestByScope({ messages, owners }: Thread, mailbox: string) {
           ((organizer || identityOf(candidate).materialKey) && organizer !== mail.organizerSender))
       ) {
         rejectedOrganizer = rejectedRendition = true
-        // A rejected branch is not revision evidence, but it still disagrees
-        // with any authoritative calendar alternative in the same delivery.
         renditions.push({
           alternatives: part.alternatives,
           candidate: null,
@@ -214,12 +206,8 @@ async function latestByScope({ messages, owners }: Thread, mailbox: string) {
     for (const rendition of renditions) {
       if (!rendition.candidate) continue
       if (verified(rendition)) candidates.push(rendition.candidate)
-      // A recognizable sibling cannot authenticate a disputed alternative.
-      // Keep the envelope for parent- and date-scoped Sent reconciliation.
       else disputedSent.add(mail)
     }
-    // This pass compares event revisions, not REPLYs. Only the latter can
-    // be reconciled by Sent envelope, scope, and timestamp.
     if ((!mail.sent && !rejectedRendition) || renditions.some(({ candidate }) => candidate)) {
       const known = renditions.filter(verified)
       if (hasConflictingAlternatives(known))
@@ -228,9 +216,6 @@ async function latestByScope({ messages, owners }: Thread, mailbox: string) {
         disputedEmbedded.add(occurrence)
     }
   }
-  // A malformed part with no organizer cannot enter revision history. Keep
-  // the existing malformed-mail refusal for a known organizer's delivery (or
-  // a standalone unreadable invitation), not for an unrelated sender's part.
   const organizers = new Set(
     candidates.flatMap((candidate) => {
       const organizer = candidate.value.details.organizer?.email
@@ -245,9 +230,6 @@ async function latestByScope({ messages, owners }: Thread, mailbox: string) {
     rejectedOrganizer = true
     return false
   })
-  // A UID hint supplies no organizer or revision to arbitrate any REQUEST
-  // or CANCEL on that UID (including rejected or ambiguous renditions). Do
-  // not let it replace an unresolved invitation or join a sibling series slot.
   const navigationHints = new Map<string, Candidate>()
   for (const candidate of admitted) {
     if (!candidate.value.navigationOnly) continue
@@ -290,8 +272,6 @@ async function sentAnswer(
     addresses.to[0] !== organizer
   )
     return { answers: [], unresolved: false }
-  // Holi sends only to the organizer. Extra or unknown recipients in the
-  // full snapshot cannot corroborate Holi's exact dispatch.
   if (requireOrganizerOnly && (addresses.cc?.length !== 0 || addresses.bcc?.length !== 0))
     return { answers: [], unresolved: true }
   const answers = new Set<InviteAnswer>()
@@ -299,8 +279,6 @@ async function sentAnswer(
   let unrelated = false
   let unresolved = disputedSent.has(mail)
   for (const part of mail.parts) {
-    // The caller established a known parent separately. A malformed calendar
-    // body cannot corroborate that relation, but cannot disprove it either.
     const method = part.method
     const source =
       method === null
@@ -316,15 +294,10 @@ async function sentAnswer(
       representations.push({ alternatives: part.alternatives, signature: answer })
     } else unrelated = true
   }
-  // Reply renditions are compared only after verifying the same envelope and
-  // iTIP scope; prose and encoding differences do not change an answer. A
-  // conflicting alternative or a mix of matching and unrelated material is
-  // uncertain evidence, not a positive answer or a conversation-wide error.
   unresolved ||= answers.size > 0 && (unrelated || hasConflictingAlternatives(representations))
   return { answers: unresolved ? [] : [...answers], unresolved }
 }
 
-/** Receipts and compacted anchors must prove the same envelope and iTIP scope. */
 async function assessReply(
   mail: Mail,
   revision: Revision,
@@ -363,12 +336,8 @@ async function sentResponse(
     const older = timestamp !== 0 && timestamp < newest
     const couldObscureReceipt =
       protectReceiptSince !== undefined && (timestamp === 0 || timestamp >= protectReceiptSince)
-    // A newer disputed answer is not independent proof that an older
-    // unreadable reply may be ignored when settling a dispatch reservation.
     if (older && (!couldObscureReceipt || (!contested && answers.size === 1))) continue
     const matched = await sentAnswer(message, revision, address, disputedSent)
-    // A matching REPLY to a possible-only parent can contest the current
-    // answer, but neither its contents nor its envelope prove that parent.
     const unverified = matched.unresolved || (matched.answers.length > 0 && !parents.has(parent))
     if (unverified && (protectReceiptSince === undefined || couldObscureReceipt)) unresolved = true
     if (older || (!unverified && !matched.answers.length)) continue
@@ -431,8 +400,6 @@ function durableMaterialSources(journal: Journal, target: InvitationReadTarget) 
           : calendarTargetIsMailbox(delivery.target, email)
       return matches ? [materialSourceForAttempt(attempt, email)] : []
     }),
-    // A legacy compacted anchor has an opaque material key but no per-field
-    // digests. Do not infer equal material if its REQUEST is no longer visible.
     ...journal.parentAnchors
       .filter((anchor) => anchor.accountSub === accountSub && anchor.mailbox === email)
       .map(({ accountSub, mailbox, organizer, revision }): CalendarMaterialSource => ({
@@ -488,8 +455,6 @@ function calendarRevision(
   const fields = embedded?.fields ?? value.request
   if (entry.reason || !fields || !revisionMaterial || !details.organizer) return null
   const evidence = invitationMaterialEvidence({ details, material: revisionMaterial })
-  // Only strictly earlier sources at this sequence impose extra comparisons.
-  // None of them can supply an answer, parent, target, or positive write proof.
   const earlier = sources.filter((source) => isMaterialPredecessor(source, entry))
   const proved = new Set(
     earlier.filter(({ evidence }) => evidence).map((source) => materialSourceKey(source, false)),
@@ -540,13 +505,10 @@ function responseTargetKey(
     .digest('hex')
 }
 
-/** Reconcile provider observations and the local journal without dispatching a reply. */
 export function createMailInvitationReconciler(
   store: ReturnType<typeof createMailInvitationStore>,
   dispatching: ReadonlySet<string>,
 ) {
-  // Only failed journal writes survive here. The journal reserves space for
-  // every such dispatch, and a dispatch without a durable outcome cannot be compacted.
   const gmailOutcomes = new Map<
     string,
     { state: 'unresolved' | 'accepted'; receipt: CalendarReplyReceipt }
@@ -594,11 +556,7 @@ export function createMailInvitationReconciler(
     const scopes = selection
       ? incoming.filter((entry) => sameGroup(identityOf(entry.selected), selection))
       : incoming
-    // Calendar verification needs the REQUEST material that was durable when
-    // the lookup began. New same-sequence predecessors invalidate that snapshot.
     const beforeCalendar = await store.read()
-    // A REQUEST that left the conversation between the two preflight reads
-    // still imposes the comparisons proved by the first read.
     const observedSources = [...durableMaterialSources(beforeCalendar, target), ...carriedSources]
     const observedMaterialKeys = new Set(observedSources.map((source) => materialSourceKey(source)))
     const hasUnseenPredecessor = (entry: Scope, sources: CalendarMaterialSource[]) =>
@@ -646,22 +604,16 @@ export function createMailInvitationReconciler(
     for (const entry of scopes) await observeCopy(entry)
     const durable = await store.read()
     target.assertBinding()
-    // Use the same locator for dispatch exclusion, Sent evidence, and readback,
-    // even when a known outcome could not be written to the journal.
     const journal = { ...durable, attempts: durable.attempts.map(withGmailOutcome) }
     const resources = createInvitationCalendarResourceLookup(api, email, discovery)
     async function observeCalendarAbsence(details: Candidate['value']['details']) {
       const absent = new Set<string>()
       const evidence = store.lookupCalendarEvidence(journal, target, details)
       let contradicted = evidence.incomplete
-      // Keep observing the bounded exact resources even after one prevents
-      // Gmail fallback: another may supply negative evidence for series Join.
       for (const locator of evidence.targets) {
         if ((await resources(locator)).kind === 'gone') absent.add(locator)
         else contradicted = true
       }
-      // A footprint (or another exact target) may have arrived during the
-      // provider reads. It cannot be discharged by an earlier resource miss.
       const current = store.lookupCalendarEvidence(journal, target, details)
       contradicted ||=
         current.incomplete || [...current.targets].some((locator) => !absent.has(locator))
@@ -694,8 +646,6 @@ export function createMailInvitationReconciler(
         if (delivery.channel === 'calendar')
           return calendarTargetIsMailbox(delivery.target, email) ? 'linked' : null
         if (delivery.organizer !== organizer?.email || delivery.mailbox !== email) return null
-        // A contradictory visible owner invalidates parent proof, not the
-        // fact that we already dispatched a response on this lineage.
         const parentOwner = owners.get(delivery.parent)
         return (entry.provenParents.has(delivery.parent) && parentOwner !== null) ||
           parentOwner === undefined
@@ -738,10 +688,6 @@ export function createMailInvitationReconciler(
       if (state !== 'prepared' && lineages.get(scope)?.(attempt))
         latestDeliveries.set(scope, delivery)
     }
-    // A visible REQUEST can prove its own parent ID, not the full envelope of
-    // a historical Holi reply. When the latest dispatch is through Calendar,
-    // reverify the in-thread replies it recorded as predecessors before hiding
-    // them as superseded. Do not re-read every compacted reply.
     for (const anchor of [...journal.parentAnchors].reverse()) {
       if (!anchor.reply) continue
       const scope = scopeKey(anchor.revision)
@@ -795,8 +741,6 @@ export function createMailInvitationReconciler(
             verified.add(anchor.parent)
         }
       }
-      // A write's known scope and envelope can relate an unreadable REPLY
-      // even when its parent cannot authorize positive Sent evidence.
       for (const attempt of relevant) {
         if (attempt.state === 'prepared' || scopeKey(attempt.revision) !== key) continue
         if (attempt.delivery.channel === 'gmail' && lineages.get(key)?.(attempt))
@@ -840,8 +784,6 @@ export function createMailInvitationReconciler(
         mail: Mail | null
       }[] = []
       const confirmations = new Map<string, Confirmation>()
-      // Journal order is dispatch order for a scope. Verify unresolved writes,
-      // but do not read old confirmations once a newer one owns the lineage.
       for (const attempt of [...relevant].reverse()) {
         const { id, delivery, revision, answer } = attempt
         const key = scopeKey(revision)
@@ -881,8 +823,6 @@ export function createMailInvitationReconciler(
           match !== 'disputed' ||
           delivery.confirmedSentTimestamp === undefined
         ) {
-          // A bare reservation (including legacy null receipts) cannot say
-          // whether no ID was received or a known ID was lost before persistence.
           if (delivery.receipt === null) {
             unverifiedReceipts.add(id)
             pending.push(attempt)
@@ -918,8 +858,6 @@ export function createMailInvitationReconciler(
         if (match !== null && !confirmations.has(key))
           confirmations.set(key, { attempt: confirmed, mail, disputedParent: match === 'disputed' })
       }
-      // Every exact lookup contributes claims before any new receipt can become
-      // durable. A later lookup in this read can contradict an earlier receipt.
       for (const { attempt, prior, mail } of corroborated) {
         const key = scopeKey(attempt.revision)
         if (mail && (!receipts.ownsSent(mail) || (await receiptObscured(attempt, mail)))) {
@@ -936,8 +874,6 @@ export function createMailInvitationReconciler(
           matchLineage?.(entry) === 'linked' &&
           mail !== null &&
           receipts.hasVerifiedFullReply(mail)
-        // Compaction may retain an existing anchor without proving it again.
-        // This does not grant parent evidence; a known contradiction keeps the dispatch.
         const hasStoredAnchor = (entry: InvitationAttempt) => {
           const { delivery } = entry
           return (
@@ -963,9 +899,6 @@ export function createMailInvitationReconciler(
         latestJournal = await store.confirmAttempt(
           attempt,
           (entry) => {
-            // Compaction must preserve the durable revision frontier, distinct
-            // predecessor material and the old locator. Only the same lineage
-            // can replace a confirmation; dispatch order alone is not enough.
             const order = revisionOrder(attempt.revision, entry.revision)
             return (
               (order === 0 || order === 1) &&
@@ -1008,8 +941,6 @@ export function createMailInvitationReconciler(
               reason: 'Calendar verification is out of date; reload this invitation',
             }
           : copy
-      // Join-only mail does not get any link without a verified
-      // owned/self Calendar copy. An incoming REQUEST never falls into this path.
       if (joinOnly && calendar?.kind !== 'verified') continue
       const verifiedCopy = calendar?.kind === 'verified' ? calendar : null
       const occurrenceRevisionBlocked = identity.recurrenceId !== null && Boolean(entry.reason)
@@ -1017,8 +948,6 @@ export function createMailInvitationReconciler(
         occurrenceRevisionBlocked ||
         (calendar?.kind === 'blocked' && calendar.navigationUnverified === true)
       const responseFacts: ResponseFacts = {
-        // A disputed CANCEL can be the displayed rendition, but arrival order
-        // alone doesn't confirm cancellation or remove the read-only Retry.
         cancelled:
           !verifiedCopy &&
           ((details.cancelled && !entry.reason) ||
@@ -1094,7 +1023,6 @@ export function createMailInvitationReconciler(
           !disputedParent && observedReceipt && receipts.ownsSent(observedReceipt)
             ? observedReceipt
             : null
-        // A verified latest receipt from an older journal can also prove its parent.
         if (delivery?.channel === 'gmail' && receipt) {
           responseParents.add(delivery.parent)
           relatedParents.add(delivery.parent)
@@ -1117,8 +1045,6 @@ export function createMailInvitationReconciler(
           disputedSent,
         )
         priorSent = sent.evidence
-        // Only evidence that preceded this verified Calendar dispatch can be
-        // superseded by it. Fresh Sent evidence is never hidden by the journal.
         const earlier = delivery?.channel === 'calendar' ? delivery.priorSent : null
         const superseded =
           earlier &&
@@ -1135,14 +1061,10 @@ export function createMailInvitationReconciler(
         let absenceContradicted = false
         let exactConfirmed = false
         if (calendar.kind === 'absent') {
-          // Any known target for this scope must be gone before Gmail can write.
           const absence = await observeCalendarAbsence(details)
           absenceContradicted = absence.contradicted
           absentTargets = absence.absent
           if (absenceContradicted && delivery?.channel === 'calendar' && historical) {
-            // Only a confirmation on the selected lineage reaches here. The
-            // exact resource must still distinguish the current material;
-            // it corroborates an answer, not a current write target.
             const revision = revisionFor(entry)
             exactConfirmed =
               revision !== null &&
@@ -1174,8 +1096,6 @@ export function createMailInvitationReconciler(
             }
           }
         }
-        // A receipt that lost ownership still records a dispatch and may
-        // establish its order. It cannot supply the current answer or a parent.
         const receiptTimestamp =
           delivery?.channel === 'gmail'
             ? receipt?.timestamp ||
@@ -1206,8 +1126,6 @@ export function createMailInvitationReconciler(
           calendarStatus !== null && otherAnswer !== null && calendarStatus !== otherAnswer
         if (answersDiffer)
           conflictingAnswerReason = `Calendar records ${calendarStatus}, but the other confirmed response is ${otherAnswer}.`
-        // Two verified answers can differ without making the current write target ambiguous.
-        // Only a writable Calendar copy and actual Sent evidence allow resolving that difference.
         const canResolveDifference = reply?.channel === 'calendar' && sentStatus !== null
         const calendarUnverified = calendar.kind === 'verified' && calendarObserved === null
         responseUnverified =
@@ -1223,8 +1141,6 @@ export function createMailInvitationReconciler(
           responseFacts.status =
             calendarStatus ??
             sentStatus ??
-            // A confirmed Calendar write is history, not a substitute for
-            // the current state of that same verified copy (including a reset).
             (sameTarget
               ? calendarObserved
               : (historical ??
@@ -1234,8 +1150,6 @@ export function createMailInvitationReconciler(
                 attendee?.responseStatus ??
                 null))
         }
-        // This exact read can establish a read-only no-op for the confirmed
-        // answer; it is not the selected collection copy or a writable target.
         if (
           exactConfirmed &&
           historical !== null &&
@@ -1268,8 +1182,6 @@ export function createMailInvitationReconciler(
             calendarObserved,
           ])
       }
-      // Off-lineage confirmation is negative version evidence only. It must
-      // not supply a status, parent, or target for the revision being shown.
       const blockedByConfirmation = (attempt: InvitationAttempt) =>
         attempt.state === 'confirmed' &&
         bindsConfirmation(attempt, target, details) &&
@@ -1279,9 +1191,6 @@ export function createMailInvitationReconciler(
         reply = null
         exactNoop = null
         responseFacts.targetKey = null
-        // Even an answer linked to this older revision is not the current
-        // response. An independently verified Calendar answer remains only
-        // as recorded-copy evidence, never a no-op or dispatch target.
         responseFacts.status = null
         responseFacts.sentStatus = null
         responseFacts.unavailableReason = 'This invitation does not match a confirmed revision'
@@ -1290,8 +1199,6 @@ export function createMailInvitationReconciler(
         if (!sameGroup(attempt.revision, identity) || supersedes(entry, attempt.revision, email))
           return false
         const floor = contested.get(attempt.id)
-        // Keep the reservation durable. Only an independently proven answer
-        // after the contested dispatch can settle the current read.
         const settled =
           currentSent &&
           attempt.delivery.channel === 'gmail' &&
@@ -1321,8 +1228,6 @@ export function createMailInvitationReconciler(
                 : 'The response could not be confirmed. Check its status before sending again.'
         }
       }
-      // Exact rechecks for another card and lazy navigation can both restrict
-      // this card's authority. Neither can introduce a response target or no-op.
       const roleRefusal = () => {
         if (!joinOnly && verifiedCopy && !verifiedCopy.canEdit)
           return verifiedCopy.unavailableReason
@@ -1375,8 +1280,6 @@ export function createMailInvitationReconciler(
         navigation: async () => {
           if (navigationWithheld) return () => ({ kind: 'withheld' })
           if (!verifiedCopy) return () => ({ kind: 'default' })
-          // A selected series readback still needs the direct slots' negative
-          // proof before picking a link. Do not add sibling lookups to write preflight.
           if (selection && identity.recurrenceId === null && details.recurring) {
             const siblings = incoming.filter((sibling) => {
               const slot = sibling.selected.value.details
@@ -1389,8 +1292,6 @@ export function createMailInvitationReconciler(
             for (const sibling of siblings) await observeCopy(sibling)
             for (const sibling of siblings) {
               const slot = sibling.selected.value.details
-              // An unconfirmed response may require an exact resource read.
-              // Observe it without reconciling that sibling's write.
               for (const attempt of journal.attempts) {
                 if (
                   attempt.delivery.channel === 'calendar' &&
@@ -1414,9 +1315,6 @@ export function createMailInvitationReconciler(
             }
           }
           if (identity.recurrenceId === null && details.recurring && verifiedCopy.canNavigate) {
-            // A child can disappear from the collection and from the thread
-            // before its known resource loses its relevance to series Join.
-            // Read only this series' possible children on the selected calendar.
             const evidence = store.lookupCalendarEvidence(journal, target, details, true)
             for (const locator of evidence.targets) {
               if (discovery.sameCalendar(locator, verifiedCopy.target)) await resources(locator)
@@ -1433,8 +1331,6 @@ export function createMailInvitationReconciler(
         },
       })
     }
-    // Read-only hints do not enter revision selection, readback or dispatch
-    // preflight. Their card identity is from the mail, not from the Calendar row.
     const meetings: ReadResult['meetings'] = []
     if (!selection) {
       for (const { value } of navigationHints) {
@@ -1461,7 +1357,7 @@ export function createMailInvitationReconciler(
             details: {
               ...details,
               title: 'Meeting invitation',
-              organizer: meeting.organizer, // Display only; not the mail's organizer.
+              organizer: meeting.organizer,
               start: null,
               end: null,
               recurring: meeting.recurring,

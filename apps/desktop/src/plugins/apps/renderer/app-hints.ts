@@ -18,7 +18,6 @@ type Message = {
 }
 type AppHintOptions = { current: () => boolean; authorize: () => Promise<boolean> }
 
-/** Request-scoped advisory targets from one leased, opaque app document. */
 export type AppHintAdapter = HostHintAdapter & { dispose(): void }
 
 export function createAppHintAdapter(
@@ -261,9 +260,6 @@ export function createAppHintAdapter(
     },
     cancelPrepare: () => stop(true),
     discover: () => targets.map(resultFor),
-    // A visible app frame can be registered while unfocused. Until it owns an
-    // active request it has no claim on ordinary host hints; an active request
-    // still validates both its lifetime and every adapted target.
     unchanged: () => (!requestId && targets.length === 0) || (current() && targets.every(painted)),
     subscribe: (invalidate, route) => {
       invalidateCurrent = invalidate

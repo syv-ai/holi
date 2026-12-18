@@ -1,4 +1,3 @@
-/** The Soul section of a Holi's settings: `SOUL.md`. */
 import { useEffect, useRef, useState } from 'react'
 import { holiCap } from './holis-cap'
 import { failed, type HoliSummary } from './state'
@@ -12,7 +11,6 @@ export function Soul({ holi, onError }: { holi: HoliSummary; onError: (m: string
   const [text, setText] = useState<string | null>(null)
   const [conflict, setConflict] = useState<{ text: string; hash: string } | null>(null)
   const opened = useRef<string | null>(null)
-  // A fresh read replaces the text only while nothing is typed over it.
   useEffect(() => {
     if (files === null) return
     if (text === null || text === files.soul) {

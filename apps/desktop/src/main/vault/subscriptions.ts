@@ -62,8 +62,6 @@ function parseSubscription(raw: unknown, text: string | null): SubscriptionFile 
   return result
 }
 
-/** Machine-local explicit scopes. Reads and updates always use the validated,
- * serialized JsonFileStore; enabling only captures HEAD when not already saved. */
 export function createSubscriptions(file: string) {
   const store = jsonFileStore<SubscriptionFile>(file, parseSubscription)
 
@@ -85,7 +83,6 @@ export function createSubscriptions(file: string) {
   }
 
   return {
-    /** Stable synchronous snapshot of saved scopes, including scopes no longer on disk. */
     snapshotNow(remote: string): { scopes: SubscriptionScope[]; isCurrent: () => boolean } | null {
       if (!isRemote(remote)) return null
       try {
@@ -113,7 +110,6 @@ export function createSubscriptions(file: string) {
         return null
       }
     },
-    /** Fail closed at a synchronous publication point, never from an async snapshot. */
     hasExplicitNow(remote: string): boolean {
       if (!isRemote(remote)) return false
       try {
@@ -297,9 +293,7 @@ function parseSeenState(raw: unknown, text: string | null): State {
   return result
 }
 
-/** Durable per-vault displayed-revision checkpoints. A supplied revision is recorded as-is; HEAD is never sampled here.
- * @public Storage interface exercised by tests; displayed-content integration uses this seam.
- */
+/** @public */
 export function createSeenRevisions(file: string) {
   const store = jsonFileStore<State>(file, parseSeenState, { mode: 0o600 })
   async function read(remote: string): Promise<ReadonlyMap<string, SeenRevision>> {

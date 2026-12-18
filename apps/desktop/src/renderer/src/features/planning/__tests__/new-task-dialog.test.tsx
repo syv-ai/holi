@@ -1,7 +1,3 @@
-/**
- * New task is private unless Sharing says otherwise, as every new task is
- * (docs/features/tasks.md), and the choice rides along with the create.
- */
 import { DEFAULT_STATUSES, emptyVaultSnapshot } from '@holi/shared'
 import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
@@ -12,7 +8,6 @@ import { snapshotAtom } from '@/state/vaults'
 import { vimCodeEditingAtom } from '@/state/preferences'
 import { NewTaskDialog } from '../new-task-dialog'
 
-// ProseMirror measures the caret; jsdom has no layout.
 Range.prototype.getBoundingClientRect ??= () => new DOMRect()
 Range.prototype.getClientRects ??= () =>
   ({
@@ -138,8 +133,6 @@ test('an unedited open draft follows the asynchronously loaded default status', 
   )
 
   expect(screen.getByRole('button', { name: 'Status: To do' })).toBeInTheDocument()
-  // The project/status snapshot can arrive after this always-mounted dialog.
-  // An untouched draft adopts its new default.
   rerender(
     <Provider store={store}>
       <NewTaskDialog

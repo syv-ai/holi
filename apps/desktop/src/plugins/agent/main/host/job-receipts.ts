@@ -23,8 +23,6 @@ interface WindowsRecovery {
   stopTree(pid: number): void
 }
 
-// The pinned Windows sweep uses the command line only after the tree-root
-// probe. POSIX never uses argv or a legacy PID receipt as ownership evidence.
 const windowsRecovery: WindowsRecovery = {
   probePid: (pid) => defaultProbePid(pid, 'win32'),
   commandOf(pid) {
@@ -73,10 +71,6 @@ async function sweepWindows(root: string, adapter: WindowsRecovery | undefined) 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
 type Phase = 'PENDING' | 'ACTIVE' | 'FINALIZING' | 'SETTLED'
 
-// ACTIVE is a fully published admission, before any caller teardown. It
-// permits cold discard after native EOF proves all owners absent. PENDING and
-// FINALIZING record interrupted work, so even native SETTLED cannot bypass
-// unfinished output, release, copy-back, or bracket persistence.
 const callerFrame = (id: string, phase: Phase) => `HOLI-JOB-1 ${id}\n${phase}\n`
 
 function syncDir(dir: string) {
@@ -142,8 +136,6 @@ export function jobScratch({
         if (!missing(error)) throw error
       },
     )
-    // Observe the namespace asynchronously before the registry's all-or-nothing
-    // inspection. The registry enumerates it again at the point of deletion.
     return readdir(root).catch((error: unknown) => {
       if (!missing(error)) throw error
       return []
@@ -178,9 +170,6 @@ export function jobScratch({
     forJob(id: string) {
       const pid = join(root, `${id}.pid`)
       const caller = join(root, `${id}.turn`)
-      // A vault's job state stays resumable between turns. Keep each unique
-      // link until that shared state is deleted; a native settled link cannot
-      // stand in for the next turn's fresh physical proof.
       const turns: LaunchOwnership[] = []
       return {
         turn() {
@@ -209,8 +198,6 @@ export function jobScratch({
             },
             settle(scoped: boolean) {
               if (record) publishCaller(caller, callerFrame(id, 'SETTLED'))
-              // Vault jobs can resume; their idle PID is diagnostic and the
-              // next turn replaces it. Scoped jobs are done after this turn.
               if (windows || scoped) rmSync(pid, { force: true })
             },
             nonLaunch() {

@@ -4,7 +4,6 @@ import { FrameAddressingScenario } from './browser-frame-addressing-scenario'
 import { fixtureEmbeddingId, fixtureFrames } from './browser-frame-addressing-fixture'
 import { resetFixture, type Check, type PhaseInput } from './browser-frame-addressing-phase-fixture'
 
-/** Native proof that capture churn and adapter lifetimes do not allocate per-capture worlds. */
 export async function runBoundedCaptureChurn(input: PhaseInput): Promise<void> {
   const { contents, port } = input
   const check: Check = input.check
@@ -120,8 +119,6 @@ export async function runBoundedCaptureChurn(input: PhaseInput): Promise<void> {
       staleLeases.push({ lease, scenario })
     }
 
-    // Named-world commands can repeat across attachments without allocating a world.
-    // Count browser-authenticated native identities for both target and owner roles.
     const expectedWorlds = targets.length + new Set(targets.map(({ frame }) => frame!.parent)).size
     const bounded =
       observedWorlds.size === expectedWorlds &&

@@ -18,7 +18,6 @@ import { activeRemoteAtom, vaultsAtom } from '@/state/vaults'
 
 import { BOARD_KEY } from '@/state/tab-descriptor'
 
-/** "Friday 23 October", from the clock's `YYYY-MM-DD`. */
 const DAY = new Intl.DateTimeFormat(undefined, {
   weekday: 'long',
   day: 'numeric',
@@ -30,21 +29,12 @@ function dayLabel(today: string): string {
   return DAY.format(new Date(year, month - 1, day))
 }
 
-/**
- * What the view shows when nothing is open, or in a New tab
- * (docs/features/tabs-panes.md): where you are (the vault, the day and the
- * open tasks, which open the board), the mark, and the three things you
- * would start: a document, today's note, an agent session. Behind it, the
- * Holis' arcade (docs/features/tabs-panes.md, The arcade).
- */
 export function NewTabView({
   visible = true,
   onOpen,
   onNewDocument,
 }: {
-  /** Whether this launcher is displayed in a pane. */
   visible?: boolean
-  /** Open a vault path or the board, in place of a New tab. */
   onOpen: (id: string) => void
   onNewDocument: () => void
 }) {
@@ -54,17 +44,13 @@ export function NewTabView({
   const openTasks = useAtomValue(openTaskCountAtom)
   const ensureDaily = useSetAtom(ensureTodaysDailyAtom)
   const newAgentSession = useSetAtom(newAgentSessionAtom)
-  /** A new agent session only where the agent can start one. */
   const hasAgents = useAtomValue(runningPluginsAtom).some(
     (plugin) => plugin.agentsMode?.newSession !== undefined,
   )
 
   const arcadeOn = useAtomValue(gridArcadeAtom)
   const cast = useAtomValue(arcadeCastAtom)
-  /** While someone plays, the board covers the pane and the content steps
-   *  out; Escape or Release brings it back, focus on the take-control pill. */
   const [playing, setPlaying] = useState(false)
-  /** The pointer is over the board's free ground, not over the content. */
   const [overBoard, setOverBoard] = useState(false)
   const columnRef = useRef<HTMLDivElement>(null)
   const takeControlRef = useRef<HTMLButtonElement>(null)
@@ -79,8 +65,6 @@ export function NewTabView({
     wasPlaying.current = playing
   }, [arcadeOn, playing, visible])
 
-  /** Over the board when the pointer is on the scroller or the column itself
-   *  (the gaps between things), or on the take-control pill's own row. */
   function trackBoard(event: React.PointerEvent<HTMLDivElement>) {
     const target = event.target as Element
     const free =
@@ -106,10 +90,7 @@ export function NewTabView({
       data-slot="empty-view"
       className="@container relative isolate flex min-h-0 flex-1 flex-col"
     >
-      {/* The Holis' arcade, under everything and melting into the pane:
-          content wins, so it takes no pointer until someone takes control,
-          and then it covers the pane. Gone below a 48rem pane;
-          machine-local, on by default (`gridArcade`). */}
+      {}
       {arcadeOn ? (
         <HoliArcade
           cast={cast}
@@ -119,8 +100,7 @@ export function NewTabView({
           className="hidden @3xl:block"
         />
       ) : null}
-      {/* The content scrolls over a board that stays put, and steps out
-          while a game is on. */}
+      {}
       <div
         data-slot="empty-view-content"
         inert={playing}
@@ -132,8 +112,7 @@ export function NewTabView({
           playing && 'opacity-0',
         )}
       >
-        {/* Centred in the pane; no entrance, since a New tab opens many times
-          a day and lands at once everywhere else. */}
+        {}
         <div
           ref={columnRef}
           className="mx-auto my-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-8"
@@ -143,8 +122,7 @@ export function NewTabView({
             <h1 className="text-2xl leading-tight font-semibold tracking-tight">
               {dayLabel(today)}
             </h1>
-            {/* One sentence: the word that opens the board is a link inside
-                it, with no padding of its own. */}
+            {}
             <p className="type-label">
               <span className="text-foreground font-medium tabular-nums">
                 {openTasks === 0 ? 'No' : openTasks}
@@ -162,9 +140,7 @@ export function NewTabView({
             </p>
           </header>
 
-          {/* The arcade keeps clear of the mark (`data-arcade-keepout`). The
-              mark is the view's one point of colour: the vault's brand, so a
-              vault that sets its own sees itself here. */}
+          {}
           <div data-arcade-keepout="" className="w-fit">
             <BrandMark size="xl" className="text-brand" />
           </div>
@@ -190,9 +166,7 @@ export function NewTabView({
             </div>
           </section>
 
-          {/* MonoCode's take-control pill, in the band under the content
-            rather than over it: shown while the pointer is on the board's
-            free ground, or on keyboard focus. */}
+          {}
           {arcadeOn ? (
             <div data-arcade-free="" className="hidden justify-center py-2 @3xl:flex">
               <ArcadeTakeControl
@@ -217,12 +191,10 @@ function StartCard({
 }: {
   icon: React.ReactNode
   label: string
-  /** Its shortcut, shown at the card's end. */
   keys?: string
   onClick: () => void
 }) {
   return (
-    // The group is a list; the card's button keeps its own role inside it.
     <div role="listitem">
       <Button
         type="button"

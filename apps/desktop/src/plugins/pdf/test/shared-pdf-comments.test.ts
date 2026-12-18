@@ -223,8 +223,6 @@ describe('glyphRuns', () => {
   const box = (x: number, y: number) => ({ x, y, width: 4, height: 10 })
 
   it('takes the characters whose centre lies under a rect, as runs of consecutive indices', () => {
-    // Two lines of five characters; the mark covers the tail of the first and
-    // the head of the second.
     const glyphs = [0, 1, 2, 3, 4].map((i) => box(i * 5, 0))
     glyphs.push(...[0, 1, 2, 3, 4].map((i) => box(i * 5, 20)))
     const rects = [

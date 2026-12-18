@@ -1,10 +1,3 @@
-/**
- * Where Claude Code's sessions are, and where it listens, on Windows
- * (docs/features/agent-sessions.md): a session's folder compared with the OS
- * separator, and a named pipe accepted as its inbox. The platform is injected,
- * so each case runs the same on any OS (a folder's own shape says which
- * kind of path it is).
- */
 import { describe, expect, it } from 'vitest'
 import { parseListing } from '../main/claude/listing'
 import { registerAgentRoutes } from '../main/claude/routes'

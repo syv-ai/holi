@@ -1,8 +1,3 @@
-/**
- * What is wrong with the vault's planning files, said above the tasks: the
- * statuses file that could not be read or understood, and task files that
- * could not be parsed. Null when there is nothing to say.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { FileWarningIcon, TriangleAlertIcon } from 'lucide-react'
 

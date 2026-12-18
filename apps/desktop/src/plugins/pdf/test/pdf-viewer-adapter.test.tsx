@@ -75,8 +75,6 @@ test('initializes the native viewer once, preserves moves, and disposes real rem
   expect(ref.current!.registry).toBe(lifecycle.registry)
   expect(element.isConnected).toBe(true)
 
-  // Chromium captures this callback at registration and invokes it for a
-  // connected moveBefore, instead of disconnecting/reconnecting the viewer.
   const definition = customElements.get('holi-pdf-container')!
   expect(definition.prototype.connectedMoveCallback).toBeTypeOf('function')
   definition.prototype.connectedMoveCallback.call(element)
@@ -99,6 +97,100 @@ test('a disposed viewer cannot publish a late registry', async () => {
   await act(async () => settle({}))
   expect(onReady).not.toHaveBeenCalled()
   expect(lifecycle.disconnected).toHaveBeenCalledTimes(1)
+})
+
+test('acknowledges a decoded base-page image inside the visible document content', async () => {
+  const mounted = render(<PdfViewerAdapter />)
+  const element = document.querySelector('holi-pdf-container')!
+  const root = element.shadowRoot!
+  const presented = vi.fn()
+  root.addEventListener('holi:pdf-page-presented', presented)
+  vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({
+    top: 0,
+    bottom: 700,
+    left: 0,
+    right: 1000,
+    width: 1000,
+    height: 700,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  })
+  const viewport = document.createElement('div')
+  viewport.className = 'bg-bg-app'
+  viewport.setAttribute('style', 'overflow: auto')
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({
+    top: 100,
+    bottom: 700,
+    left: 0,
+    right: 1000,
+    width: 1000,
+    height: 600,
+    x: 0,
+    y: 100,
+    toJSON: () => ({}),
+  })
+  const thumbnail = document.createElement('img')
+  Object.defineProperties(thumbnail, {
+    complete: { value: true },
+    naturalWidth: { value: 10 },
+    naturalHeight: { value: 10 },
+  })
+  const tiles = document.createElement('div')
+  tiles.className = 'page-tiles'
+  tiles.append(thumbnail)
+  const documentContent = document.createElement('div')
+  documentContent.id = 'document-content'
+  const baseImage = document.createElement('img')
+  Object.defineProperties(baseImage, {
+    complete: { value: true },
+    naturalWidth: { value: 800 },
+    naturalHeight: { value: 1000 },
+  })
+  Object.defineProperty(baseImage, 'src', { value: 'blob:pdf-page' })
+  const imageBounds = vi.spyOn(baseImage, 'getBoundingClientRect').mockReturnValue({
+    top: 10,
+    bottom: 90,
+    left: 10,
+    right: 510,
+    width: 500,
+    height: 500,
+    x: 10,
+    y: 10,
+    toJSON: () => ({}),
+  })
+  await waitFor(() => expect(element.isConnected).toBe(true))
+  await act(async () => root.append(tiles))
+  expect(presented).not.toHaveBeenCalled()
+  await act(async () => root.append(viewport))
+  await act(async () => viewport.append(documentContent))
+  expect(presented).not.toHaveBeenCalled()
+  const page = document.createElement('div')
+  page.style.position = 'absolute'
+  page.style.transformOrigin = '0 0'
+  page.style.transform = 'matrix(1, 0, 0, 1, 0, 0)'
+  const layer = document.createElement('div')
+  layer.style.position = 'relative'
+  page.append(layer)
+  await act(async () => {
+    documentContent.append(page)
+    layer.append(baseImage)
+  })
+  expect(presented).not.toHaveBeenCalled()
+  imageBounds.mockReturnValue({
+    top: 110,
+    bottom: 510,
+    left: 10,
+    right: 510,
+    width: 500,
+    height: 400,
+    x: 10,
+    y: 110,
+    toJSON: () => ({}),
+  })
+  await act(async () => root.dispatchEvent(new Event('holi:pdf-check-presentation')))
+  await waitFor(() => expect(presented).toHaveBeenCalledOnce())
+  mounted.unmount()
 })
 
 function viewportFixture() {
@@ -204,8 +296,6 @@ function viewportFixture() {
     resize: () => resized(),
     zoomAndResize: (nextScale: number) => {
       scale = nextScale
-      // Simulate layout's own approximate scroll adjustment before the adapter
-      // settles; preserving the old raw pixels would move this to another page.
       metrics.scrollTop = 2700
       metrics.scrollLeft = 40
       updatePageFromOffset()
@@ -264,7 +354,6 @@ test('restores the last reading position when a move resets metrics before its c
   await waitFor(() => expect(ready).toHaveBeenCalled())
   const element = ref.current!.container!
   act(() => {
-    // Chromium reports connectedMoveCallback after layout has reset the viewer.
     viewport.resetBeforeMove()
     customElements.get('holi-pdf-container')!.prototype.connectedMoveCallback.call(element)
   })
@@ -285,9 +374,7 @@ test('restores the reading position after responsive resize without a connected 
   const mounted = render(<PdfViewerAdapter ref={ref} onReady={ready} />)
   await waitFor(() => expect(ready).toHaveBeenCalled())
   act(() => {
-    // Split layout reuses the host; only a viewport resize is reported.
     viewport.resize()
-    // The remounted search sidebar scrolls to its selected hit afterwards.
     viewport.searchHitScroll()
   })
   await waitFor(() =>
@@ -311,8 +398,6 @@ test('keeps the same page-relative point when responsive layout changes scale', 
   act(() => viewport.zoomAndResize(2))
   await waitFor(() => expect(viewport.scrollTo).toHaveBeenCalled())
 
-  // Page 3 starts at 2 * (500 + 20); retain the original 413.5-point
-  // in-page offset at the current scale instead of restoring old screen pixels.
   expect(viewport.getRectPositionForPage).toHaveBeenCalledWith(
     2,
     { origin: { x: 20, y: 413.5 }, size: { width: 0, height: 0 } },

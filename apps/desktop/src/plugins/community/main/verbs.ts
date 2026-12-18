@@ -1,27 +1,11 @@
-/**
- * `holi plugin <id> <verb> …` (docs/features/community-plugins.md): the verbs
- * a running plugin gives Holi's own command. Main reads only the plugin and
- * the verb, and refuses before anything runs when either is not there; every
- * word after the verb is the plugin's own grammar, handed to its `cli.run` as
- * typed. The `holi` script then runs it in its own place (`CliRun`), so the
- * plugin's stdin, output and exit code are the caller's.
- *
- * Nothing may come before the verb: an ask or allow rule reads
- * `Bash(holi plugin <id> <verb>:*)`, which matches only while the verb is the
- * third word.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import type { PluginCli } from '@holi/shared'
 import { CapabilityError, type CliRun } from '../../../main/plugin-api'
 import { expandCommand } from './setup'
 
-/** A plugin that runs in the vault, with its verbs if it has any. */
 export interface RunningPlugin {
   id: string
   name: string
   cli?: PluginCli
-  /** The plugin's code on this machine, where its verbs run. */
   codeDir: string
 }
 
@@ -46,8 +30,6 @@ function block(plugin: RunningPlugin & { cli: PluginCli }): string[] {
 
 const hasVerbs = (p: RunningPlugin): p is RunningPlugin & { cli: PluginCli } => p.cli !== undefined
 
-/** Read `argv`, the words after `holi plugin`, against the plugins that run
- *  in the vault at `root`. */
 export function resolveVerb(
   argv: readonly string[],
   running: readonly RunningPlugin[],

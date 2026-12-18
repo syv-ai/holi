@@ -13,30 +13,17 @@ import { googleCap } from '../google-cap'
 import type { MailAttachment } from '../mail-types'
 import { buildAttachmentPrompt } from '../summarize-prompt'
 
-/** One attachment of an open message: its message and its place among that
- *  message's attachments, which is how main finds its bytes. */
 export interface AttachmentRef {
   messageId: string
   index: number
   attachment: MailAttachment
 }
 
-/** What an attachment offers in the reader. Each rejects with the reason
- *  when it could not be done. */
 export interface AttachmentActions {
-  /** Save it into the vault as a local file, then open it in Holi. */
   open: (ref: AttachmentRef) => Promise<void>
-  /** Save it, then start an agent session on it. Null while no plugin
-   *  provides an agent. */
   startSession: ((ref: AttachmentRef) => Promise<void>) | null
 }
 
-/**
- * The reader's attachment actions (docs/features/google.md, Mail). Main
- * fetches the bytes and writes `attachments/<name>.local.<ext>`; only the
- * path comes back. An attachment saved once opens that file again while the
- * vault still holds it, rather than saving a numbered copy on every click.
- */
 export function useAttachmentActions(): AttachmentActions {
   const remote = useAtomValue(activeRemoteAtom)
   const revision = useAtomValue(activeRemoteRevisionValueAtom)
@@ -50,7 +37,6 @@ export function useAttachmentActions(): AttachmentActions {
   const store = useStore()
   const openDocument = useSetAtom(openDocumentAtom)
   const agent = useAgentService()
-  /** Saved paths by vault, message and place. */
   const saved = useRef(new Map<string, string>())
 
   function currentRemote(): string {

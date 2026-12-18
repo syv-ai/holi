@@ -1,7 +1,3 @@
-/**
- * Updates: the app's own updates, each release's notes and start, with where
- * the open vault's skills stand against this release.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -19,7 +15,6 @@ import { OpenAtLoginRow } from './open-at-login-row'
 import { ReleaseNotesRow } from './release-notes-row'
 import { VaultSkillsCard } from './vault-skills-card'
 
-/** "just now", "12m ago", "3h ago", "yesterday", "4d ago". */
 function checkedAgo(at: number, now: number = Date.now()): string {
   const minutes = Math.floor((now - at) / 60_000)
   if (minutes < 1) return 'just now'

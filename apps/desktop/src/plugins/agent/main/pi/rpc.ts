@@ -30,18 +30,12 @@ export interface PiRpcOptions {
   bin: string
   cwd: string
   env?: NodeJS.ProcessEnv
-  /** A fresh record path under a trusted private parent, used only by native POSIX spawn. */
   ownershipRecordPath?: string
   activationSignal?: AbortSignal
-  /** Reports the first drainage failure even while physical cleanup is still pending. */
   onDrainFailure?: (error: unknown) => void
-  /** Publish the caller phase synchronously before POSIX physical drain. */
   beforeDrain?: () => void
   model?: string
   system?: string
-  /** A run with no tools at all, and nothing from the folder that could
-   *  give it some: no extensions, skills, prompt templates, context files,
-   *  MCP servers or project settings. It can only answer. */
   noTools?: boolean
   maxOutputBytes?: number
   maxLineBytes?: number
@@ -58,7 +52,6 @@ export interface PiRpcOptions {
 interface PiChild {
   readonly ownedCompletion?: ManagedOwnedChild['ownedCompletion']
   pid?: number
-  /** Spawn adapters must provide their own drain receipt; stdio close is not proof. */
   [ownedProcessDrain]?: ProcessGroupSupervision
   stdin: Writable
   stdout: Readable
@@ -69,13 +62,7 @@ interface PiChild {
   kill(signal?: NodeJS.Signals): boolean
 }
 
-/**
- * Pi's flags for a run that can only answer (`PiRpcOptions.noTools`): every
- * tool off, and none of what could bring one back or steer the run from the
- * folder (docs: Pi's `cli.md`, Tools and Resource options).
- *
- * @public exported for its test
- */
+/** @public */
 export const NO_TOOLS = [
   '--no-tools',
   '--no-extensions',
@@ -86,7 +73,6 @@ export const NO_TOOLS = [
   '--no-approve',
 ] as const
 
-/** One RPC interface; each native adapter owns its physical proof and output join. */
 export class PiRpcRun {
   private readonly run: PosixPiRpcRun | WindowsPiRpcRun
 
@@ -128,7 +114,6 @@ export class PiRpcRun {
   }
 }
 
-/** One stock Pi RPC process per managed run; messages are JSON records, never shell text. */
 class PosixPiRpcRun {
   private readonly child: PiChild
   private readonly onStats?: PiRpcOptions['onStats']
@@ -138,7 +123,6 @@ class PosixPiRpcRun {
   private readonly supervision?: ProcessGroupSupervision
   private closeSeen = false
   private drainStarted = false
-  /** POSIX lease receipt, independent of output. */
   readonly physicalDrain: Promise<void>
   private resolvePhysical!: () => void
   private rejectPhysical!: (error: unknown) => void
@@ -183,7 +167,6 @@ class PosixPiRpcRun {
     return !this.exited && !this.closed && !this.outputEnded && !this.drainStarted
   }
 
-  /** The native adapter reported positive pre-GO non-admission. */
   get wasNotAdmitted(): boolean {
     return this.notAdmitted
   }
@@ -193,14 +176,11 @@ class PosixPiRpcRun {
       this.resolvePhysical = resolve
       this.rejectPhysical = reject
     })
-    // Reading this receipt never starts a drain; only the owner or root exit can.
     void this.physicalDrain.catch(() => {})
     this.drained = new Promise((resolve, reject) => {
       this.resolveDrained = resolve
       this.rejectDrained = reject
     })
-    // A natural root exit can reject drainage before the activation owner calls
-    // close; observe it now while preserving rejection for every owner await.
     void this.drained.catch(() => {})
     this.maxOutputBytes = options.maxOutputBytes ?? 1024 * 1024
     this.maxLineBytes = options.maxLineBytes ?? 1024 * 1024
@@ -243,7 +223,6 @@ class PosixPiRpcRun {
     this.supervision = this.child[ownedProcessDrain]
     if (!this.supervision) {
       if (options.spawn === undefined && process.platform === 'win32') {
-        // Windows uses the helper's exit/output join, not a POSIX lease.
         this.physicalComplete = true
       } else {
         this.drainStarted = true
@@ -259,8 +238,6 @@ class PosixPiRpcRun {
       this.pending = ''
       clearTimeout(this.statsTimer)
       this.statsTimer = undefined
-      // END and EXIT can arrive in either order. An incomplete final
-      // record invalidates the output receipt, even between turns.
       if (tail.trim() !== '') this.readRecord(tail, true)
       if (this.outputError) return
       if (this.pendingStats) {
@@ -273,8 +250,6 @@ class PosixPiRpcRun {
       }
       this.finishExitedTurn()
       if (process.platform !== 'win32' && !this.exited && !this.drainStarted) {
-        // EOF ends admission for the whole run, including between turns or
-        // while history is pending. An existing drain owns its own deadline.
         this.rootExitTimer = setTimeout(() => {
           this.failOutput(new Error('Pi RPC timed out waiting for root exit after stdout end.'))
         }, ROOT_EXIT_MS)
@@ -285,8 +260,6 @@ class PosixPiRpcRun {
       if (!this.outputEnded && !this.outputError)
         this.failOutput(new Error('Pi RPC stdout closed before end.'))
     })
-    // A destroy(error) emits error before close. Keep listening even after
-    // failure; the later close (or another error) must not replace its cause.
     this.child.stdout.on('error', (error: Error) => {
       if (!this.outputEnded) this.failOutput(error)
     })
@@ -318,7 +291,6 @@ class PosixPiRpcRun {
     this.active = true
     this.started = false
     this.lastError = undefined
-    // Each turn's result is that turn's answer, not every answer so far.
     this.output = ''
     this.phase = this.configuredModel === undefined || this.modelSet ? 'prompt' : 'setting-model'
     this.resultPromise = new Promise((resolve, reject) => {
@@ -337,13 +309,11 @@ class PosixPiRpcRun {
 
   private pendingPrompt?: string
 
-  /** Queue an instruction while active; Pi delivers it after the current turn. */
   steer(message: string): void {
     this.requireActive()
     this.send({ type: 'prompt', message, streamingBehavior: 'steer' })
   }
 
-  /** Queue an instruction for after Pi finishes its current work. */
   followUp(message: string): void {
     this.requireActive()
     if (!this.isAlive) throw new Error('Pi RPC process exited before the follow-up')
@@ -355,9 +325,7 @@ class PosixPiRpcRun {
     if (this.isAlive) {
       try {
         this.send({ type: 'abort' })
-      } catch {
-        /* process may already be closing */
-      }
+      } catch {}
     }
     this.closed = true
     this.finish({ status: 'aborted' })
@@ -379,8 +347,6 @@ class PosixPiRpcRun {
     this.windowsStopTimer = undefined
     this.exitError ??= `Pi RPC exited (${code ?? signal ?? 'unknown'})`
     this.startDrain()
-    // EXIT starts physical drain, but buffered JSON records still belong to
-    // this turn. After EXIT, stdout EOF replaces the optional stats deadline.
     if (this.statsTimer) clearTimeout(this.statsTimer)
     this.statsTimer = undefined
     this.finishExitedTurn()
@@ -402,8 +368,6 @@ class PosixPiRpcRun {
       if (this.drainFailure) this.failDrain(this.drainFailure.cause)
       else this.resolveDrained()
     } else {
-      // Native owns the physical deadline. This budget is only for the
-      // output events that can lag behind its successful receipt.
       this.outputTimer ??= setTimeout(() => {
         const missing = !this.outputEnded ? 'stdout end' : 'child close'
         this.failOutput(new Error(`Pi RPC output drain timed out waiting for ${missing}.`))
@@ -420,8 +384,6 @@ class PosixPiRpcRun {
       try {
         this.beforeDrain?.()
       } catch (error) {
-        // Record the caller fault, but never let it keep native admission
-        // open or stand in for the independent physical receipt.
         this.rememberDrainFailure(error)
       }
     }
@@ -456,10 +418,7 @@ class PosixPiRpcRun {
       if (this.exited) return
       try {
         this.child.kill(name)
-      } catch {
-        // A stop-file write can fail while the helper is still live. Let the
-        // retry or the actual exit/output events determine settlement.
-      }
+      } catch {}
     }
     signal('SIGTERM')
     if (!this.exited) {
@@ -497,8 +456,6 @@ class PosixPiRpcRun {
     clearTimeout(this.outputTimer)
     this.outputTimer = undefined
     this.rejectDrained(cause)
-    // A failed physical receipt can leave stdout open forever. Reject the
-    // turn with that same reason rather than waiting for a natural outcome.
     this.takeCompletion()?.reject(cause)
   }
 
@@ -542,7 +499,6 @@ class PosixPiRpcRun {
     if (this.oversizedWhitespace || Buffer.byteLength(this.pending) > this.maxLineBytes) {
       const whitespace = this.pending.trim() === ''
       this.pending = ''
-      // Bound even a stream of blank bytes, without treating whitespace at EOF as a record.
       this.oversizedWhitespace = whitespace
       if (!whitespace) this.failOutput(new Error('Pi RPC emitted an oversized record'))
     }
@@ -627,9 +583,6 @@ class PosixPiRpcRun {
           request.streamingBehavior === undefined &&
           !this.started
         ) {
-          // Pi's handled disposition means an extension consumed this prompt;
-          // no agent_start or agent_settled will follow. Queued steer/follow-up
-          // prompts must never complete the active run.
           this.finishNaturally({ status: 'completed' })
         }
       }
@@ -666,7 +619,6 @@ class PosixPiRpcRun {
         try {
           this.pendingOutcome = outcome
           const id = this.send({ type: 'get_session_stats' })
-          // A spawn adapter may emit a response or exit within stdin.write.
           if (this.isAlive && this.pendingOutcome === outcome) {
             this.statsTimer = setTimeout(() => {
               this.commands.delete(id)
@@ -674,9 +626,7 @@ class PosixPiRpcRun {
             }, 1000)
           }
           return
-        } catch {
-          // Completion does not depend on optional usage data.
-        }
+        } catch {}
       }
       this.finishNaturally(outcome)
     }

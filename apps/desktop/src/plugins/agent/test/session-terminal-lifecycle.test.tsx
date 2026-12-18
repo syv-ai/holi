@@ -34,8 +34,6 @@ vi.mock('@/lib/terminal-theme', () => ({
   suppressTerminalColorQueries: () => mocks.stopQueries,
 }))
 
-// Keep callbacks available after dispose deliberately: an already queued browser
-// callback must be harmless even if cancellation lost the race.
 const { XtermDouble, FitDouble } = vi.hoisted(() => {
   class XtermDouble {
     static instances: XtermDouble[] = []
@@ -111,8 +109,6 @@ const { XtermDouble, FitDouble } = vi.hoisted(() => {
     registerLinkProvider() {
       return this.subscribe()
     }
-    // The disabled textarea gates keyboard/paste; onData also carries automatic
-    // device replies, which must keep flowing while hidden.
     nativeInput(text: string) {
       if (!this.textarea.disabled) this.data(text)
     }
@@ -251,7 +247,7 @@ test.each(['claude', 'codex', 'pi'] as const)(
     const fit = FitDouble.instances[0]!
     term.selection = 'selected output'
     term.selected()
-    term.selection = '' // TUI redraw clears xterm's current selection, not our copy cache.
+    term.selection = ''
     ui.rerender(view(false))
     expect(term.textarea.disabled).toBe(true)
     term.focus.mockClear()
@@ -265,7 +261,7 @@ test.each(['claude', 'codex', 'pi'] as const)(
       expect(term.key(key('KeyV'))).toBe(false)
       expect(term.key(key('KeyC'))).toBe(false)
       expect(term.key(key('ArrowUp'))).toBe(false)
-      observers[0]!.callback() // Even a stale nonzero report must not fit a hidden host.
+      observers[0]!.callback()
     })
     expect(term.write).toHaveBeenCalledWith('background output')
     expect(term.focus).not.toHaveBeenCalled()
@@ -293,6 +289,59 @@ test.each(['claude', 'codex', 'pi'] as const)(
       payload: { id: ID, data: 'visible input' },
     })
     expect(sent('pty-resize').at(-1)).toMatchObject({ payload: { cols: 120, rows: 30 } })
+  },
+)
+
+test.each(['claude', 'codex', 'pi'] as const)(
+  '%s refuses a clipboard read from before a hidden presentation visit',
+  async (provider) => {
+    const store = fixture()
+    const paste = deferred<string>()
+    const uninterruptedPaste = deferred<string>()
+    readText.mockReturnValueOnce(paste.promise).mockReturnValueOnce(uninterruptedPaste.promise)
+    const view = (visible: boolean) => (
+      <Provider store={store}>
+        <SessionTerminal terminalId={ID} provider={provider} visible={visible} />
+      </Provider>
+    )
+    const ui = render(view(true))
+    await flush()
+    const term = XtermDouble.instances[0]!
+    term.key(key('KeyV'))
+    term.key(key('KeyV'))
+    act(() => terminals.receivePtyData({ id: ID, data: 'ordinary output' }))
+    await act(async () => uninterruptedPaste.resolve('uninterrupted clipboard'))
+    expect(sent('pty-write')).toEqual([
+      {
+        remote: REMOTE,
+        name: 'pty-write',
+        payload: { id: ID, data: 'uninterrupted clipboard' },
+      },
+    ])
+    mocks.send.mockClear()
+    ui.rerender(view(false))
+    ui.rerender(view(true))
+    await act(async () => paste.resolve('stale clipboard'))
+    expect(sent('pty-write')).toEqual([])
+
+    const freshPaste = deferred<string>()
+    readText.mockReturnValueOnce(freshPaste.promise)
+    term.key(key('KeyV'))
+    await act(async () => freshPaste.resolve('fresh clipboard'))
+    expect(sent('pty-write')).toEqual([
+      {
+        remote: REMOTE,
+        name: 'pty-write',
+        payload: { id: ID, data: 'fresh clipboard' },
+      },
+    ])
+
+    const hiddenPaste = deferred<string>()
+    readText.mockReturnValueOnce(hiddenPaste.promise)
+    term.key(key('KeyV'))
+    ui.rerender(view(false))
+    await act(async () => hiddenPaste.resolve('hidden clipboard'))
+    expect(sent('pty-write')).toHaveLength(1)
   },
 )
 
@@ -334,15 +383,15 @@ test.each(['close', 'vault departure'] as const)(
     const oldHandle = register.mock.calls[0]![1]
     const oldTheme = mocks.theme.mock.calls[0]![0] as (theme: object) => void
     const oldFit = FitDouble.instances[0]!
-    act(() => frames.shift()?.(0)) // Leave the second layout frame queued at teardown.
+    act(() => frames.shift()?.(0))
     old.key(key('KeyV'))
     if (departure === 'close') ui.unmount()
     else {
       ui.rerender(view(false))
       act(() => store.set(activeRemoteAtom, 'fixture/second'))
-      ui.rerender(view(true)) // Same id, another vault, visible again before clipboard resolves.
+      ui.rerender(view(true))
       await flush()
-      runFrames() // The replacement's valid first layout is not an old callback.
+      runFrames()
     }
     oldFit.fit.mockClear()
     old.write.mockClear()
@@ -376,7 +425,6 @@ test.each(['close', 'vault departure'] as const)(
     old.subscriptions.slice(0, 3).forEach((dispose) => expect(dispose).toHaveBeenCalledTimes(1))
     expect(mocks.stopTheme).toHaveBeenCalledTimes(1)
     expect(mocks.stopQueries).toHaveBeenCalledTimes(1)
-    // Close the replacement too, then the shared cache must have no handle.
     ui.unmount()
     expect(terminals.focusSessionTerminal(ID)).toBe(false)
     old.write.mockClear()
@@ -410,7 +458,7 @@ test('first show focuses the active terminal, not an unfocused split or a foregr
   const control = document.createElement('input')
   document.body.append(control)
   ui.rerender(view(true))
-  control.focus() // A deliberate focus change after show must win the pending handoff.
+  control.focus()
   runFrames()
   expect(document.activeElement).toBe(control)
   expect(term.focus).not.toHaveBeenCalled()
@@ -458,8 +506,6 @@ test('native tab focus after mouse-down selection completes the pending handoff'
         <SessionTerminal terminalId={ID} visible />
       </Provider>,
     )
-    // Radix updates the workspace in mouse-down; the browser's default focus
-    // follows, after React has already committed the visible terminal.
     trigger.focus()
     await flush()
     runFrames()
@@ -550,7 +596,6 @@ test('Pi RPC views do not build terminals and are not retained by the terminal p
   expect(policy({ owner: 'agent', id: `session:${ID}` })).toBe(true)
   expect(policy({ owner: 'agent', id: 'history' })).toBe(false)
   expect(policy({ owner: 'other', id: `session:${ID}` })).toBe(false)
-  // An eight-character Claude id is still a native terminal.
   expect(policy({ owner: 'agent', id: 'session:abcd1234' })).toBe(true)
   act(leave)
 })

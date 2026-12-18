@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { rm } from 'node:fs/promises'
 import { removeAfterDrain } from './upgrade-installer.mjs'
 
-/** Release the fixture only after both runtime and native installer drainage are proven. */
 export async function cleanupUpgradeFixture({ resources, owned, command, runtimePids }) {
   const {
     installerGuardReady,

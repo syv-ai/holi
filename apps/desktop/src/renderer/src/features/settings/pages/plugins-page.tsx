@@ -1,13 +1,3 @@
-/**
- * Which plugins the vault runs: a switch per plugin this build has, writing
- * `plugins` in the committed `.holi/settings/plugins.yaml`, then each running
- * plugin's own settings about plugins (`within: 'plugins'`, the community
- * plugins it installs) as cards of their own.
- *
- * Turning one off stops it at once, and whatever requires it, so the switch
- * asks first while any of those has something to lose (its `leaveGuard`, the
- * agent's busy sessions).
- */
 import { useAtomValue } from 'jotai'
 import { useEffect, useState } from 'react'
 import {
@@ -36,7 +26,6 @@ export function PluginsPage({
   remote,
   visible = true,
 }: {
-  /** Running plugins' settings about plugins, each drawn as its own card. */
   nested: readonly SettingsSection[]
   remote: string
   visible?: boolean
@@ -61,15 +50,12 @@ function PluginSwitches() {
   const installed = useAtomValue(installedPluginsAtom)
   const reasons = useAtomValue(leaveReasonByPluginAtom)
   const remote = useAtomValue(activeRemoteAtom)
-  /** A turn-off waiting on its question: the write, and what it would cost. */
   const [asking, setAsking] = useState<{
     vault: Record<string, boolean>
     off: PluginInfo
     reasons: string[]
   } | null>(null)
 
-  // Main's answer to why a running plugin did not start, read again after
-  // every write: the write starts and stops what it changed before it returns.
   const [failures, setFailures] = useState<Record<string, string>>({})
   const plugins = resolved?.plugins
   useEffect(() => {
@@ -156,7 +142,6 @@ function PluginSwitches() {
           >
             <Switch
               id={id}
-              // The vault's answer. This machine's own off is the note.
               checked={plugins.vault[info.id] ?? info.default}
               onCheckedChange={(on) => flip(info, on)}
             />

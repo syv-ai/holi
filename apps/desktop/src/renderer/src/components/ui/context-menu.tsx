@@ -67,7 +67,6 @@ function ContextMenuContent({
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
-        // Holi: grows from its trigger and shrinks back on the house motion (docs/ui-system.md, Motion).
         className={cn("z-50 max-h-(--radix-context-menu-content-available-height) min-w-36 origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 data-open:motion-in-origin data-closed:motion-out-origin", className )}
         {...props}
       />
@@ -90,8 +89,6 @@ function ContextMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        // Holi: a destructive row keeps the neutral focus fill and only its text is
-        // red, never red on a red tint (docs/ui-system.md#colour).
         "group/context-menu-item relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:text-destructive data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-destructive",
         className
       )}
@@ -129,11 +126,9 @@ function ContextMenuSubContent({
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.SubContent>) {
   return (
-    // Holi: portalled, so a parent menu's overflow cannot clip it.
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.SubContent
         data-slot="context-menu-sub-content"
-        // Holi: grows from its trigger and shrinks back on the house motion (docs/ui-system.md, Motion).
         className={cn("z-50 min-w-32 origin-(--radix-context-menu-content-transform-origin) overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg data-open:motion-in-origin data-closed:motion-out-origin", className )}
         {...props}
       />

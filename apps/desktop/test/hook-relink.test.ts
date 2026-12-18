@@ -1,10 +1,3 @@
-/**
- * `relink` — rewrite inbound `[[links]]` for a file that moved outside Holi.
- *
- * `AGENTS.md` tells the agent to grep and rewrite by hand before moving a file.
- * That instruction is followed inconsistently and silently produces dangling
- * links. This makes the vault's own commit do it.
- */
 import { execFile as execFileCallback } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
@@ -55,8 +48,6 @@ const exists = (rel: string) =>
 
 describe('relink', () => {
   it("moves a moved note's comment threads with it, and keeps a deleted note's", async () => {
-    // A deletion may be a rename git did not pair (moved and rewritten in one
-    // commit): deleting the threads then would delete every comment on it.
     await file('sub/b.md', '# moved\n')
     await file('.holi/comments/a.md.json', '{"threads":{}}\n')
     await file('.holi/comments/gone.md.json', '{"threads":{}}\n')
@@ -155,7 +146,6 @@ describe('relink', () => {
     await execFile('git', ['mv', SCRATCHPAD_PATH, 'personal.md'], { cwd: root })
     await execFile('git', ['mv', 'target.md', 'renamed.md'], { cwd: root })
 
-    // Breaking a complete rewrite exposes both original file identities.
     const { stdout: names } = await execFile(
       'git',
       ['diff', '--cached', '--name-status', '-B', '-M', '-z'],
@@ -195,9 +185,6 @@ describe('relink', () => {
   })
 
   it('resolves a chain in one pass rather than double-rewriting', async () => {
-    // a→b and b→c in the same commit. `[[a.md]]` must land on `b.md` and STOP:
-    // chaining it on to `c.md` is what N sequential single-target rewrites do,
-    // and it is why this reuses `rewriteWikiLinksMulti` (see move.ts).
     await file('notes.md', '[[a.md]] and [[b.md]]\n')
     await file('b.md', '# was a\n')
     await file('c.md', '# was b\n')
@@ -268,12 +255,6 @@ describe('relink', () => {
   })
 
   it('rewrites a link inside a fenced code block, exactly as an in-app rename does', async () => {
-    // NOT a feature — `parseWikiLinks` has never skipped fences, so `moveNotes`
-    // rewrites them too. Matching that is the point: if this transform were the
-    // one place that spared fences, the same move would produce different files
-    // depending on whether it happened in Holi or in a terminal, which is a far
-    // worse bug than a rewritten link in a code sample. Changing it belongs in
-    // the shared parser, for both callers at once.
     await file('doc.md', 'text\n\n```md\n[[a.md]]\n```\n')
     await file('b.md', '# moved\n')
 
@@ -284,12 +265,7 @@ describe('relink', () => {
 
 describe('a second actor doing the same job', () => {
   it('is a no-op, not a double rewrite', async () => {
-    // The plan feared that an agent grepping and fixing links by hand, then
-    // committing, would have them rewritten twice. It cannot: the map is keyed
-    // on the OLD path, and after a hand-fix that path appears nowhere, so the
-    // rewrite matches nothing. Worth an assertion because the fear shaped the
-    // AGENTS.md wording.
-    await file('c.md', 'see [[b.md]]\n') // already fixed by hand
+    await file('c.md', 'see [[b.md]]\n')
     await file('b.md', '# moved\n')
 
     const result = await relink(root, staged([{ from: 'a.md', to: 'b.md' }]))

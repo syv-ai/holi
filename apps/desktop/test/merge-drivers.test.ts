@@ -47,7 +47,6 @@ describe('installMergeDrivers', () => {
     expect(
       attributes.split('\n').filter((l) => l === attributesLine(MERGE_DRIVERS[0]!)),
     ).toHaveLength(1)
-    // Someone else's line survives: the file is appended to, never replaced.
     expect(attributes).toContain('*.psd binary')
 
     const attr = async (path: string) =>
@@ -62,11 +61,8 @@ describe('installMergeDrivers', () => {
 
 describe('the driver, end to end through git', () => {
   let server: Server
-  /** The routes git's driver asked, in order. */
   let asked: string[]
 
-  /** Holi's side, answering as the `/merge/record` and `/merge/comments`
-   *  routes do. */
   async function listen(): Promise<number> {
     asked = []
     server = createServer((req, res) => {

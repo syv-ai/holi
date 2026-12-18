@@ -14,7 +14,7 @@ function signalChildGroup(child, signal) {
     if (process.platform === 'win32') child.kill(signal)
     else process.kill(-child.pid, signal)
   } catch {
-    // A child may have exited; keep draining the remaining owned groups.
+    void 0
   }
 }
 

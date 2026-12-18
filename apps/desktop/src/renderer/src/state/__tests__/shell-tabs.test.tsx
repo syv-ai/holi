@@ -2,7 +2,9 @@ import { createStore } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
   openTabAtom,
+  openTabDescriptorsAtom,
   shellWorkspaceAtom,
+  subscribeToWorkspaces,
   updateWorkspaceAtom,
   workspaceOfAtom,
 } from '../shell-tabs'
@@ -18,7 +20,9 @@ import {
   type ShellWorkspace,
 } from '../shell-workspace'
 import { tabKey, type TabDescriptor } from '../tab-descriptor'
+import { navigationEpochAtom } from '../navigation'
 import { activeRemoteAtom } from '../vaults'
+import { installedPluginsAtom } from '@/state/plugins'
 
 beforeEach(() => localStorage.clear())
 afterEach(() => vi.restoreAllMocks())
@@ -32,17 +36,33 @@ function launch(selected = remote) {
   return store
 }
 
+test('live per-vault inventory subscribers observe committed tab removal', () => {
+  const store = launch()
+  const descriptor: TabDescriptor = { kind: 'session', owner: 'agent', id: 'running' }
+  store.set(openTabAtom, descriptor)
+  const inventory = openTabDescriptorsAtom(remote)
+  const changes: Array<readonly TabDescriptor[]> = []
+  const off = store.sub(inventory, () => changes.push(store.get(inventory)))
+  try {
+    store.set(shellWorkspaceAtom, (ws) => closeTab(ws, tabKey(descriptor)))
+    expect(changes).toEqual([[]])
+    expect(store.get(inventory)).toEqual([])
+  } finally {
+    off()
+  }
+})
+
 test('a fresh store restores every tab kind, sticky split metadata and exact strip order before its first write', () => {
   const descriptors: TabDescriptor[] = [
     { kind: 'doc', path: 'holi:notes.md' },
     { kind: 'vault-app', path: 'Apps/Budget.app' },
-    { kind: 'board' },
+    { kind: 'catch-up' },
     { kind: 'graph' },
-    { kind: 'apps' },
+    { kind: 'doc', path: 'Launcher.md' },
     { kind: 'new', n: 40 },
     { kind: 'agents-home' },
     { kind: 'session', owner: 'claude', id: 'session:one' },
-    { kind: 'app', id: 'mail' },
+    { kind: 'surface', surface: 'mail', id: 'thread' },
     { kind: 'surface', surface: 'terminal', id: 'run:one' },
     { kind: 'settings' },
   ]
@@ -63,19 +83,15 @@ test('a fresh store restores every tab kind, sticky split metadata and exact str
   expect(restarted.get(shellWorkspaceAtom)).toEqual({ ...saved, closed: [] })
   expect(allTabs(restarted.get(shellWorkspaceAtom))).toEqual(allTabs(saved))
 
-  // No read or subscription first: an early open must extend restoration,
-  // not overwrite it with an initially empty workspace.
   const early = launch()
   early.set(openTabAtom, { kind: 'doc', path: 'Early.md' })
-  // Closing Closed.md selected the first ordinary document. A plain open
-  // belongs immediately after that active entry, not at the strip's end.
-  expect(saved.active).toBe(keys[0])
+  expect(saved.active).toBe(splitId)
   expect(allTabs(early.get(shellWorkspaceAtom))).toEqual([
     keys[10],
     'Beside.md',
     keys[2],
-    keys[0],
     'Early.md',
+    keys[0],
     keys[1],
     ...keys.slice(3, 10),
   ])
@@ -83,12 +99,36 @@ test('a fresh store restores every tab kind, sticky split metadata and exact str
   expect(allTabs(early.get(shellWorkspaceAtom))).toContain('holi:new:42')
 })
 
+test('destination migration restores surviving split recency per vault', () => {
+  const splitId = 'holi:split:9'
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify({
+      entries: [
+        { id: splitId, views: ['A.md', 'holi:app:mail'], shares: [1, 1], focused: 'holi:app:mail' },
+        'B.md',
+      ],
+      active: splitId,
+      destination: null,
+      recent: [splitId, 'B.md'],
+      seq: 9,
+    }),
+  )
+  const store = launch()
+  expect(store.get(shellWorkspaceAtom)).toMatchObject({
+    entries: ['A.md', 'B.md'],
+    active: 'A.md',
+    destination: 'holi:app:mail',
+    recent: ['holi:app:mail', 'A.md', 'B.md'],
+  })
+  expect(launch('demo/second').get(shellWorkspaceAtom)).toEqual(emptyWorkspace())
+})
+
 test('explicit remote updates and A→B→A switches keep each vault isolated across restart', () => {
   const store = launch()
   store.set(openTabAtom, { kind: 'doc', path: 'First.md' })
   store.set(activeRemoteAtom, 'demo/second')
   store.set(openTabAtom, { kind: 'doc', path: 'Second.md' })
-  // A plugin finishing work for the now inactive vault names its remote.
   store.set(updateWorkspaceAtom, remote, (ws) => openTab(ws, 'Later.md'))
   expect(allTabs(store.get(shellWorkspaceAtom))).toEqual(['Second.md'])
   store.set(activeRemoteAtom, remote)
@@ -164,6 +204,7 @@ test('malformed layouts preserve useful views without aliases, invalid focus, sh
       'Sixth.md',
     ],
     active: 'Plan.md',
+    destination: null,
     seq: 20,
     recent: ['Plan.md'],
     sticky: ['Other.md'],
@@ -183,7 +224,10 @@ test('storage refusal retains live updates and a later successful write saves th
   expect(store.get(shellWorkspaceAtom).entries).toEqual(['holi:graph'])
   write.mockRestore()
   store.set(openTabAtom, { kind: 'board' })
-  expect(launch().get(shellWorkspaceAtom).entries).toEqual(['holi:graph', 'holi:board'])
+  expect(launch().get(shellWorkspaceAtom)).toMatchObject({
+    entries: ['holi:graph'],
+    destination: 'holi:board',
+  })
 
   vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
     throw new DOMException('denied', 'SecurityError')
@@ -192,4 +236,137 @@ test('storage refusal retains live updates and a later successful write saves th
   expect(unavailable.get(shellWorkspaceAtom)).toEqual(emptyWorkspace())
   expect(() => unavailable.set(openTabAtom, { kind: 'settings' })).not.toThrow()
   expect(unavailable.get(shellWorkspaceAtom).entries).toEqual(['holi:settings'])
+})
+
+test('legacy destinations leave surviving MRU tabs and mixed split proportions intact', () => {
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify({
+      entries: [
+        'Older.md',
+        {
+          id: 'holi:split:7',
+          views: ['A.md', 'holi:app:mail', 'B.md'],
+          shares: [0.2, 0.2, 0.6],
+          focused: 'B.md',
+        },
+        'holi:board',
+      ],
+      active: 'holi:board',
+      recent: ['holi:board', 'holi:split:7', 'Older.md'],
+      sticky: ['holi:board', 'A.md'],
+    }),
+  )
+  const ws = launch().get(shellWorkspaceAtom)
+  expect(ws).toMatchObject({
+    destination: 'holi:board',
+    active: 'holi:split:7',
+    sticky: ['A.md'],
+    closed: [],
+  })
+  expect(ws.entries).toMatchObject([
+    'Older.md',
+    { id: 'holi:split:7', views: ['A.md', 'B.md'], focused: 'B.md' },
+  ])
+  const split = ws.entries[1] as { shares: number[] }
+  expect(split.shares[0]).toBeCloseTo(0.25)
+  expect(split.shares[1]).toBeCloseTo(0.75)
+})
+
+test('destination navigation persists per vault and hidden maintenance does not advance navigation', () => {
+  const store = launch()
+  store.set(openTabAtom, { kind: 'doc', path: 'A.md' })
+  store.set(openTabAtom, { kind: 'session', owner: 'agent', id: 'one' })
+  const active = store.get(shellWorkspaceAtom).active
+  const before = store.get(navigationEpochAtom)
+  store.set(openTabAtom, { kind: 'board' }, { beside: true })
+  expect(store.get(navigationEpochAtom)).toBeGreaterThan(before)
+  const visited = store.get(navigationEpochAtom)
+  store.set(shellWorkspaceAtom, (ws) => closeTab(ws, active!, true))
+  expect(store.get(navigationEpochAtom)).toBe(visited)
+  expect(launch().get(shellWorkspaceAtom)).toMatchObject({
+    destination: 'holi:board',
+    entries: ['A.md'],
+  })
+  store.set(openTabAtom, { kind: 'doc', path: 'A.md' })
+  expect(store.get(shellWorkspaceAtom).destination).toBeNull()
+  expect(store.get(navigationEpochAtom)).toBeGreaterThan(visited)
+})
+
+test('recognized sidebar aliases stay migrated after removal and restart without navigation', () => {
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify({
+      entries: ['Note.md', 'holi:surface:meetings'],
+      active: 'holi:surface:meetings',
+      recent: ['holi:surface:meetings', 'Note.md'],
+    }),
+  )
+  const store = launch()
+  const off = subscribeToWorkspaces(store)
+  const glyph = () => null
+  try {
+    expect(allTabs(store.get(shellWorkspaceAtom))).toContain('holi:surface:meetings')
+    expect(store.get(shellWorkspaceAtom).recent).toContain('holi:surface:meetings')
+    store.set(installedPluginsAtom, [
+      {
+        info: { id: 'example', label: 'Example', default: true, description: '', whenOff: '' },
+        sidebarApps: [{ id: 'meetings', label: 'Meetings', icon: glyph, order: 1, render: glyph }],
+      },
+    ])
+    expect(store.get(shellWorkspaceAtom)).toMatchObject({
+      entries: ['Note.md'],
+      active: 'Note.md',
+      destination: 'holi:app:meetings',
+      recent: ['holi:app:meetings', 'Note.md'],
+    })
+    store.set(installedPluginsAtom, [])
+    expect(store.get(shellWorkspaceAtom)).toMatchObject({
+      entries: ['Note.md'],
+      active: 'Note.md',
+      destination: 'holi:app:meetings',
+    })
+    expect(launch().get(shellWorkspaceAtom)).toMatchObject({
+      entries: ['Note.md'],
+      active: 'Note.md',
+      destination: 'holi:app:meetings',
+    })
+    store.set(openTabAtom, { kind: 'doc', path: 'Note.md' })
+    expect(store.get(shellWorkspaceAtom)).toMatchObject({
+      entries: ['Note.md'],
+      active: 'Note.md',
+      destination: null,
+    })
+  } finally {
+    off()
+  }
+})
+
+test('migration collapses a destination split without closing survivors or losing MRU selection', () => {
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify({
+      entries: [
+        'First.md',
+        {
+          id: 'holi:split:3',
+          views: ['holi:apps', 'Last.md'],
+          shares: [0.7, 0.3],
+          focused: 'Last.md',
+        },
+        'holi:app:calendar',
+      ],
+      active: 'holi:app:calendar',
+      recent: ['holi:app:calendar', 'holi:split:3', 'First.md'],
+      sticky: ['holi:apps', 'Last.md'],
+    }),
+  )
+  expect(launch().get(shellWorkspaceAtom)).toMatchObject({
+    entries: ['First.md', 'Last.md'],
+    active: 'Last.md',
+    destination: 'holi:app:calendar',
+    recent: ['holi:app:calendar', 'Last.md', 'First.md'],
+    sticky: ['Last.md'],
+    closed: [],
+  })
 })

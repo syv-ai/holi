@@ -134,8 +134,6 @@ describe.skipIf(process.platform !== 'win32')(
               const { commitHandoff } = await fixture.retained('ignore')
               await fixture.release(0)
               await commitHandoff()
-              // Hold the same committed descendant in both witnesses. The outer
-              // one never stalls, so it can independently verify physical exit.
               const watched = await fixture.pinDescendant(test.witness)
               expect(await test.witness.exited(watched.id)).toBe(false)
 
@@ -147,11 +145,10 @@ describe.skipIf(process.platform !== 'win32')(
               )
               expect(firstError).toMatchObject({ message: 'witness stall deadline exceeded' })
               await expect(test.witness.terminate(watched.id)).rejects.toBe(firstError)
-              // Close retains the client failure, but only settles after the separate native join.
               await expect(test.witness.close()).rejects.toBe(firstError)
               expect(await test.join()).toEqual({ reason: 'eof', drained: true })
               await fixture.observeExit('grandchild')
-              expect(performance.now() - launchedAt).toBeLessThan(45_000) // exclude the fixture backstop
+              expect(performance.now() - launchedAt).toBeLessThan(45_000)
             },
             () => test.disconnect(),
           )

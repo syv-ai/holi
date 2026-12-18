@@ -17,7 +17,6 @@ async function scratch(): Promise<string> {
   return d
 }
 
-/** Reversible, and deliberately not the identity function — see the token-store suite. */
 const storage: SafeStorageLike = {
   isEncryptionAvailable: () => true,
   encryptString: (plain) => Buffer.from(`enc:${Buffer.from(plain, 'utf8').toString('base64')}`),
@@ -30,11 +29,6 @@ interface Scripted {
   headers?: Record<string, string>
 }
 
-/**
- * A `fetch` routed by pathname, so the device flow (github.com) and the API
- * (api.github.com) can be scripted together and the real URLs stay under test.
- * Each route's last response repeats.
- */
 function fakeNet(routes: Record<string, Scripted[]>) {
   const requests: string[] = []
   const cursor = new Map<string, number>()
@@ -89,7 +83,6 @@ const stored = (over: Partial<StoredAuth> = {}): StoredAuth => ({
   ...over,
 })
 
-/** A session over a real TokenStore in a tmpdir and a scripted network. */
 async function session(
   routes: Record<string, Scripted[]>,
   seed?: StoredAuth,
@@ -103,7 +96,6 @@ async function session(
     store,
     clientId: 'Iv1.test0client0id',
     fetch: net.fetch,
-    // The flow's sleeps cost nothing and never advance a real clock.
     sleep: async () => {},
   })
   return { s, store, ...net }
@@ -123,9 +115,6 @@ describe('GitHubSession', () => {
   })
 
   it('loads the cached viewer offline', async () => {
-    // Identity is cached for offline display, and a vault opens
-    // with no network at all. So load() must not reach for the network — the
-    // assertion is that it made no request, not that it recovered from one.
     const t = await session({}, stored())
 
     expect(t.s.viewer).toEqual({
@@ -154,8 +143,6 @@ describe('GitHubSession', () => {
     expect(result.kind).toBe('granted')
     expect(t.s.token()).toBe(TOKEN)
     expect(t.s.viewer?.accountId).toBe(583231)
-    // Persisted *before* wait() settled: a caller that navigates on resolution
-    // must not be able to beat the write.
     expect((await t.store.read())?.token).toBe(TOKEN)
     expect((await t.store.read())?.scopes).toEqual(['repo', 'read:user', 'read:org'])
   })
@@ -350,16 +337,12 @@ describe('GitHubSession', () => {
     const t = await session(SIGN_IN_ROUTES, stored())
     await t.s.signOut()
 
-    // Immediately, not after a reload — the getter is what git holds.
     expect(t.s.token()).toBeNull()
     expect(t.s.viewer).toBeNull()
     expect(await t.store.read()).toBeNull()
   })
 
   it('does not touch the clone paths on sign-out', async () => {
-    // Deleting someone's files — which may hold unpushed commits — is
-    // not a sign-out side effect. The session does not even know the registry
-    // exists, and this is the test that keeps it that way.
     const dir = await scratch()
     const registry = new VaultRegistry(join(dir, 'vaults.json'))
     await registry.add({
@@ -425,8 +408,6 @@ describe('GitHubSession', () => {
     const s = await GitHubSession.load({ store, fetch, sleep: async () => {} })
     const pendingRequest = s.api.repos()
 
-    // The same bearer can be validated again and adopted as a new credential
-    // instance; a delayed 401 from its earlier use must not erase that result.
     await expect((await s.signIn()).wait()).resolves.toMatchObject({ kind: 'granted' })
     resolveResponse(new Response(JSON.stringify({ message: 'Bad credentials' }), { status: 401 }))
     await expect(pendingRequest).rejects.toMatchObject({ kind: 'unauthorized' })
@@ -479,8 +460,6 @@ describe('GitHubSession', () => {
   })
 
   it('does NOT sign the session out on a 403 from the api', async () => {
-    // The mirror of the test above, and the one that will regress. A 403 is a
-    // repo you cannot read, a rate limit, or SAML — none mean the token died.
     const t = await session(
       { '/user/repos': [{ status: 403, body: { message: 'Must have admin rights' } }] },
       stored(),
@@ -529,8 +508,6 @@ describe('GitHubSession', () => {
   })
 
   it('exposes token() as a live getter', async () => {
-    // Precisely the shape openRepo(root, { token: () => session.token() }) will
-    // hold, captured before sign-in, so a sign-in takes effect without rewiring.
     const t = await session(SIGN_IN_ROUTES)
     const getToken = () => t.s.token()
 

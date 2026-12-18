@@ -16,7 +16,6 @@ import {
 } from '@/lib/native-field-vim'
 import { supportsNativeFieldSelection, type NativeField } from '@/lib/native-field-edit'
 
-/** Controlled native field binding. State is local to the focused field and never changes its value. */
 export function useVimField(
   identity?: string | number,
   controlledValue?: string,
@@ -96,7 +95,6 @@ export function useVimField(
     if (domValue.current !== field.value) {
       if (acceptedNativeValue.current !== field.value) reset()
       domValue.current = field.value
-      // Explicit value reconciliation runs after layout and still needs this native edit marker.
       if (controlledValue === undefined) acceptedNativeValue.current = null
     }
   })
@@ -122,7 +120,6 @@ export function useVimField(
       const field = fieldRef.current
       if (!field || nativeEvent.target !== field || document.activeElement !== field) return
       if (composing.current || nativeEvent.isComposing || nativeEvent.keyCode === 229) {
-        // Keep the IME's default action, not dialog dismissal or a field's submit handler.
         if (nativeEvent.key === 'Escape' || nativeEvent.key === 'Enter')
           nativeEvent.stopImmediatePropagation()
         return

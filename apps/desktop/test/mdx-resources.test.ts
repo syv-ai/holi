@@ -21,8 +21,6 @@ vi.mock('electron', async () => {
     setDisplayMediaRequestHandler = noop
   }
 
-  // Replace native window loading, not the request/result protocol or the parser.
-  // Session isolation and bootstrap request policy are covered in mdx-compiler.test.ts.
   const guest = globalThis as typeof globalThis & {
     __holiMdxReceive(encoded: string): void
     __holiMdxTakeResult(): (MdxInspectResult & { id: string }) | null
@@ -69,13 +67,11 @@ it('keeps consent offers and independent diagnostics alongside multiple oversize
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   const root = await realpath(dir)
   const path = 'page.mdx'
-  // The window adapter loads the real guest module directly, but main still checks its assets.
   await Promise.all([
     writeFile(join(root, 'guest.html'), '<html></html>'),
     writeFile(join(root, 'guest.js'), ''),
     writeFile(join(root, path), '# Page'),
   ])
-  // Keep the production consent and URL checks but never reach a real DNS resolver.
   const dns4 = vi.spyOn(Resolver.prototype, 'resolve4').mockRejectedValue({ code: 'ENODATA' })
   const dns6 = vi.spyOn(Resolver.prototype, 'resolve6').mockRejectedValue({ code: 'ENODATA' })
   onTestFinished(() => {
@@ -106,8 +102,6 @@ it('keeps consent offers and independent diagnostics alongside multiple oversize
   }
   const long = atLength('long.example', 4096)
   const overRaw = atLength('raw-limit.example', 4097)
-  // Each raw URL fits; percent encoding expands it past 4096 and the combined raw
-  // UTF-8 reply is already over the old 32 KiB cap before main can vet individual URLs.
   const overCanonical = Array.from({ length: 5 }, (_, index) =>
     atLength(`canonical-limit-${index}.example`, 4096, 'é'),
   )

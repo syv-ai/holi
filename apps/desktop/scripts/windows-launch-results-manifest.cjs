@@ -1,5 +1,3 @@
-// Native fixtures write to proof-workspace/native. Extend the manifest alongside the
-// producer when adding a native case; exact sets intentionally reject unlisted records.
 const lifecycle = [
   [
     'retained-success',
@@ -508,7 +506,6 @@ const nativeStatus = {
   'preserves native ExitProcess DWORD 0x80000017': exitStatus(0x80000017),
 }
 
-// These status fixtures live alongside the raw producer in the core test file.
 const coreStatus = {
   'authenticates EMPTY when a spawn timeout stops a live native tree': statusCase(
     {
@@ -539,7 +536,6 @@ const coreStatus = {
   ),
   'revokes the original Job when the helper dies before-clear': handoffFault('before-clear'),
   'revokes the original Job when the helper dies after-clear': handoffFault('after-clear'),
-  // This fixture starts an inline root only; there is no grandchild to witness.
   'proves EMPTY without waiting for blocked provider stderr or its retained relay': statusCase(
     {
       kind: 'blocked-stderr',

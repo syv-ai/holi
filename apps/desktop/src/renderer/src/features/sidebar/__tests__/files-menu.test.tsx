@@ -1,11 +1,3 @@
-/**
- * The Files menu's New items make things where the menu was opened: a
- * folder row's menu makes them in that folder, the empty space's at the root.
- * Its Delete asks first, then deletes a file, or a folder with what is in it.
- * What a New item made opens its name field once the vault has it, and a
- * plugin's folder document (a deck) opens from its row and expands from its
- * chevron. A note's menu has Create vault app, as the document's own does.
- */
 import { atom, Provider, createStore } from 'jotai'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
@@ -28,13 +20,12 @@ import {
   vaultsAtom,
 } from '@/state/vaults'
 import { SidebarProvider } from '@/components/ui/sidebar'
-// This integration test installs Tasks' real renderer contribution through the
-// normal plugin-resolution path; production core remains plugin-free.
 // eslint-disable-next-line no-restricted-imports
 import { tasksRenderer } from '../../../../../plugins/tasks/renderer'
 import { FilesSection } from '../files-section'
 import { installFakeHoli } from '@/test/fake-holi'
 import { subscribeToUnread } from '@/state/unread'
+import { sessionAtom } from '@/state/session'
 import { revealInFilesAtom } from '@/state/reveal-in-files'
 import { activateHostHint, discoverHostHintTargets } from '@/lib/host-hints'
 import { installHintLayout } from '@/test/host-hint-layout'
@@ -158,6 +149,7 @@ function mount({
   subscriptionSet.mockClear()
   const store = createStore()
   store.set(activeRemoteAtom, 'mara/notes')
+  store.set(openedRemoteAtom, 'mara/notes')
   store.set(showHiddenByVaultAtom, {})
   store.set(showTasksByVaultAtom, {})
   snapshotQuery.mockImplementation(async () => store.get(snapshotAtom))
@@ -253,6 +245,51 @@ function mount({
   return { run, makeLink, onOpen, store }
 }
 
+test('the New menu starts a session through the running agent', async () => {
+  const { store } = mount()
+  render(<textarea aria-label="Session terminal" />)
+  const terminal = screen.getByRole('textbox', { name: 'Session terminal' })
+  const start = vi.fn(async () => {
+    await Promise.resolve()
+    terminal.focus()
+  })
+  act(() =>
+    store.set(installedPluginsAtom, [
+      {
+        info: { id: 'agent', label: 'Agent', builtIn: true, default: true },
+        agentsMode: {
+          sidebar: () => null,
+          main: () => null,
+          status: atom({ needsYou: 0, working: 0 }),
+          newSession: atom(null, start),
+        },
+      },
+    ]),
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'New' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'New agent session' }))
+  expect(start).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(terminal).toHaveFocus())
+  await userEvent.click(screen.getByRole('button', { name: 'New' }))
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.getByRole('button', { name: 'New' })).toHaveFocus())
+})
+
+test('the New menu omits session creation without a running agent capability', async () => {
+  mount()
+  await userEvent.click(screen.getByRole('button', { name: 'New' }))
+  expect(screen.queryByRole('menuitem', { name: 'New agent session' })).toBeNull()
+  expect(screen.getByRole('menuitem', { name: 'New document' })).toBeInTheDocument()
+})
+
+test('files stay in their loading state until the selected vault is open', async () => {
+  const { store } = mount()
+  act(() => store.set(openedRemoteAtom, null))
+
+  expect(screen.getByLabelText('Loading files')).toBeInTheDocument()
+  expect(screen.queryByText('No files yet. Drop some here, or start one.')).toBeNull()
+})
+
 test('unread files and closed folders expose their status to assistive technology', async () => {
   unreadQuery.mockResolvedValue({
     paths: ['kunder/brief.md'],
@@ -260,6 +297,7 @@ test('unread files and closed folders expose their status to assistive technolog
     histories: [{ path: 'kunder/brief.md', complete: true, history: 'ok' }],
   })
   const { store } = mount()
+  act(() => store.set(sessionAtom, { login: 'mara' }))
   const fake = installFakeHoli()
   const stop = subscribeToUnread(store)
   await screen.findByRole('treeitem', { name: 'kunder, contains unread changes' })
@@ -409,8 +447,6 @@ test('folder subscription actions keep a trailing slot and reveal on pointer or 
 
   expect(shortLabel).toHaveClass('w-full')
   expect(longLabel).toHaveClass('w-full')
-  // The action's own auto margin places it at the row's trailing edge;
-  // opacity-based reveal keeps that slot and the name's layout stable.
   expect(shortAction).toHaveClass('ms-auto')
   expect(longAction).toHaveClass('ms-auto')
   expect(shortAction.parentElement).toHaveClass('flex', 'flex-1', 'min-w-0')
@@ -425,8 +461,6 @@ test('folder subscription actions keep a trailing slot and reveal on pointer or 
   expect(shortLabel.className).toContain(
     '[@media(hover:none)]:[&_[data-tree-row-action]]:opacity-100',
   )
-  // The action occupies the trailing flex slot beside the truncating name in
-  // both short and long rows; revealing it cannot reflow the name.
   expect(shortLabel.querySelector('.truncate')?.parentElement).toBe(shortAction.parentElement)
   expect(longLabel.querySelector('.truncate')?.parentElement).toBe(longAction.parentElement)
   expect(shortAction).toHaveAttribute('aria-label', 'Subscribe kunder')
@@ -444,8 +478,6 @@ test('folder subscription actions keep a trailing slot and reveal on pointer or 
   expect(short.querySelector('[data-tree-row-action]')).toBe(shortAction)
 })
 
-// Rendered geometry, pointer reveal, and focus visibility are exercised by
-// scripts/run-folder-subscriptions-native-smoke.mjs in native Electron.
 test('individual file subscription controls persist and are keyboard operable', async () => {
   const { store } = mount()
   await screen.findByRole('button', { name: 'Subscribe this vault' })
@@ -642,6 +674,8 @@ test('background refresh preserves the usable tree while genuine folder changes 
   )
   await admitted
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Subscribe this vault' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Subscribe kunder' })).toBeEnabled()
   expect(folder).toHaveAttribute('aria-expanded', 'true')
   expect(note).toHaveFocus()
   expect(note).toHaveAttribute('aria-selected', 'true')
@@ -733,12 +767,18 @@ test('an earlier activation is discarded across an A-B-A vault switch', async ()
     resolveFirst = resolve
   })
   subscriptionList.mockImplementationOnce(async () => firstResponse)
-  act(() => store.set(activeRemoteAtom, 'other/repo'))
+  act(() => {
+    store.set(activeRemoteAtom, 'other/repo')
+    store.set(openedRemoteAtom, 'other/repo')
+  })
   await waitFor(() => expect(subscriptionList).toHaveBeenCalledTimes(2))
   subscriptionScopes.values = [
     { path: '', explicit: true, coveredBy: null, baseline: 'f'.repeat(40) },
   ]
-  act(() => store.set(activeRemoteAtom, 'mara/notes'))
+  act(() => {
+    store.set(activeRemoteAtom, 'mara/notes')
+    store.set(openedRemoteAtom, 'mara/notes')
+  })
   await waitFor(() => expect(subscriptionList).toHaveBeenCalledTimes(3))
   expect(await screen.findByRole('button', { name: 'Unsubscribe this vault' })).toBeInTheDocument()
   resolveFirst([])
@@ -772,8 +812,6 @@ test.each(['header New', 'More file actions', 'context menu'])(
     try {
       fireEvent.click(item)
 
-      // Radix restores focus from a macrotask after the menu unmounts. The
-      // asking dialog must not mount until that lifecycle has released focus.
       expect(screen.queryByPlaceholderText('Task title')).toBeNull()
       await act(async () => vi.runOnlyPendingTimers())
       const field = screen.getByPlaceholderText('Task title') as HTMLInputElement
@@ -1046,7 +1084,6 @@ test("New app on a folder's menu makes the app in that folder", async () => {
     }),
   )
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith('kunder/Untitled.app'))
-  // Opened from a scan that has it, not the one from before it was made.
   const scanned = snapshotQuery.mock.invocationCallOrder.filter(
     (at) => at > run.mock.invocationCallOrder[0]!,
   )
@@ -1193,8 +1230,6 @@ test('a made app keeps landing through snapshots that precede its row', async ()
       { path: 'kunder/unrelated.md', title: 'unrelated', updatedAt: '2026-10-23T10:00:00Z' },
     ] as never,
   })
-  // Show the parent so the intervening scan's unrelated row proves the
-  // snapshot has rendered before the target arrives.
   fireEvent.click(await screen.findByText('kunder'))
   await screen.findByText('unrelated')
   expect(screen.queryByText('Untitled.app')).toBeNull()
@@ -1254,7 +1289,6 @@ test('a made app opens its name field once the vault has it', async () => {
 test("a deck's row opens it, and its chevron shows the files inside", async () => {
   const { onOpen } = mount()
   const row = (await screen.findByText('talk')).closest('[data-slot=tree-item-label]')!
-  // The chevron is the label's first glyph; jsdom lays everything at 0.
   fireEvent.click(row, { clientX: 40 })
   expect(onOpen).toHaveBeenCalledWith('talk.deck')
   expect(screen.queryByText('slides')).toBeNull()
@@ -1268,7 +1302,6 @@ test("a note's menu creates a vault app from it once the agent can, and opens th
   const { store, onOpen } = mount()
   fireEvent.click(await screen.findByText('kunder'))
   fireEvent.contextMenu(await screen.findByText('brief'))
-  // This machine's agent is not read yet: offered, not enabled.
   expect(await screen.findByRole('menuitem', { name: 'Create vault app' })).toHaveAttribute(
     'aria-disabled',
     'true',
@@ -1310,7 +1343,10 @@ test('a delayed app creation cannot land in a different keyed vault', async () =
   run.mockImplementationOnce(() => new Promise<string>((resolve) => (finish = resolve)))
   fireEvent.contextMenu(await screen.findByText('kunder'))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
-  act(() => store.set(activeRemoteAtom, 'other/vault'))
+  act(() => {
+    store.set(activeRemoteAtom, 'other/vault')
+    store.set(openedRemoteAtom, 'other/vault')
+  })
   await act(async () => finish('kunder/Untitled.app/index.html'))
   expect(onOpen).not.toHaveBeenCalled()
   expect(screen.queryByLabelText('Rename Untitled.app')).toBeNull()
@@ -1332,7 +1368,10 @@ test('a delayed task creation cannot land in a different keyed vault', async () 
     target: { value: 'Delayed task' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  act(() => store.set(activeRemoteAtom, 'other/vault'))
+  act(() => {
+    store.set(activeRemoteAtom, 'other/vault')
+    store.set(openedRemoteAtom, 'other/vault')
+  })
   await act(async () => finish('task.created.md'))
   expect(onOpen).not.toHaveBeenCalled()
 })
@@ -1348,7 +1387,10 @@ test('a delayed New document cannot land in a different keyed vault', async () =
   )
   fireEvent.contextMenu(screen.getByRole('tree'))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'New document' }))
-  act(() => store.set(activeRemoteAtom, 'other/vault'))
+  act(() => {
+    store.set(activeRemoteAtom, 'other/vault')
+    store.set(openedRemoteAtom, 'other/vault')
+  })
   await act(async () => finish())
   expect(onOpen).not.toHaveBeenCalled()
   expect(screen.queryByLabelText('Rename Untitled.md')).toBeNull()
@@ -1664,7 +1706,9 @@ test('a pending directory reveal cannot return after leaving and revisiting its 
   )
   act(() => {
     store.set(activeRemoteAtom, 'other/vault')
+    store.set(openedRemoteAtom, 'other/vault')
     store.set(activeRemoteAtom, 'mara/notes')
+    store.set(openedRemoteAtom, 'mara/notes')
     store.set(snapshotAtom, { ...store.get(snapshotAtom), dirs: ['kunder', 'later'] })
   })
   const row = await screen.findByRole('treeitem', { name: 'later' })

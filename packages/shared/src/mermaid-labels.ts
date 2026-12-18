@@ -1,7 +1,6 @@
 export type MermaidLabel = { id: string; label: string; from: number; to: number }
 export type MinimalTextChange = { from: number; to: number; insert: string }
 
-/** Return one minimal replacement range that transforms oldText into newText. */
 export function minimalTextChange(oldText: string, newText: string): MinimalTextChange {
   let prefix = 0
   while (prefix < oldText.length && prefix < newText.length && oldText[prefix] === newText[prefix])
@@ -70,7 +69,6 @@ function encodeMermaidLabel(value: string): string {
   )
 }
 
-/** Analyse a deliberately bounded, round-trippable graph/flowchart source grammar. */
 export function analyseMermaidLabels(source: string): MermaidLabelAnalysis {
   const labels: MermaidLabel[] = []
   const declared = new Set<string>()
@@ -94,7 +92,6 @@ export function analyseMermaidLabels(source: string): MermaidLabelAnalysis {
     return true
   }
 
-  // Comments may precede the one required header.
   while (i < source.length) {
     skipSpace()
     if (lineBreak()) continue

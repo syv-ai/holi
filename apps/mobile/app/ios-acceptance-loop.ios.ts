@@ -10,7 +10,6 @@ import { nativeIO } from './native-posix.ios'
 const MAX_MESSAGE_BYTES = 256 * 1024
 const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 25))
 
-/** Owns and services the app-private mailbox for a persistent Simulator process. */
 export function createIOSAcceptanceMailbox(runId: string, generation: number) {
   const documents = knownFolders.documents().path
   const root = path.join(documents, 'ios-acceptance')

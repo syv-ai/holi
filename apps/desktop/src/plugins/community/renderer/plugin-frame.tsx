@@ -1,14 +1,5 @@
-/**
- * A file a community plugin opens, as its tab: the plugin's own server for
- * that file, framed (docs/features/community-plugins.md).
- *
- * The tab holds the server while it is mounted: it acquires on mount and
- * releases on unmount, and main stops the server when the last tab on the
- * file lets go. While the server starts the tab shows its output, and if it
- * fails or stops, the output and a way to start it again.
- */
 import { useAtomValue, useStore } from 'jotai'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { pluginServerOrigin, servedFile } from '@holi/shared'
 import {
   activeRemoteAtom,
@@ -20,6 +11,7 @@ import {
 import { communityFramePaneFocused, createCommunityHintAdapter } from './community-hints'
 import { Button } from '@/components/ui/button'
 import { communityCap } from './community-cap'
+import { useRenderedSource } from './use-rendered-source'
 import {
   refreshRows,
   rowsAtom,
@@ -38,7 +30,7 @@ type Phase =
       lease: string
       remote: string
       remoteRevision: number
-      path: string
+      target: { kind: 'file'; path: string } | { kind: 'sidebar'; id: string }
       rowId: string
       rowIdentity: string
       attempt: number
@@ -48,9 +40,11 @@ type Phase =
 
 export function PluginFrame({
   path,
-  visible = true,
+  sidebarId,
+  visible,
 }: {
-  path: string
+  path?: string
+  sidebarId?: string
   visible?: boolean
 }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
@@ -59,12 +53,26 @@ export function PluginFrame({
   const vimEnabled = useAtomValue(vimCodeEditingAtom)
   const rowsError = useAtomValue(rowsErrorAtom)
   const store = useStore()
-  const server: ServerState | undefined = useAtomValue(serversAtom)[path]
+  const target = useMemo(
+    () =>
+      sidebarId === undefined
+        ? { kind: 'file' as const, path: path! }
+        : { kind: 'sidebar' as const, id: sidebarId },
+    [path, sidebarId],
+  )
+  const targetKey = target.kind === 'file' ? target.path : `\0sidebar\0${target.id}`
+  const server: ServerState | undefined = useAtomValue(serversAtom)[targetKey]
   const currentRows = rows?.remote === remote ? rows.rows : []
-  const row = servingRow(currentRows, path)
-  // Non-running claims explain unavailability, but never choose the lease's owner.
+  const row =
+    target.kind === 'sidebar'
+      ? (currentRows.find((item) => item.id === target.id && item.running) ?? null)
+      : servingRow(currentRows, target.path)
   const unavailableRow =
-    row === null ? (currentRows.find((item) => servedFile(item, path) !== null) ?? null) : null
+    row === null
+      ? target.kind === 'sidebar'
+        ? (currentRows.find((item) => item.id === target.id) ?? null)
+        : (currentRows.find((item) => servedFile(item, target.path) !== null) ?? null)
+      : null
   const rowId = row?.id
   const rowIdentity = JSON.stringify([
     row?.pin,
@@ -77,7 +85,6 @@ export function PluginFrame({
   const eligible =
     remote !== null && row !== null && row.on && row.running && row.status === 'ready'
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' })
-  /** Bumped by Restart: a fresh acquire, and a fresh document. */
   const [attempt, setAttempt] = useState(0)
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null)
@@ -89,7 +96,7 @@ export function PluginFrame({
     phase.kind === 'running' &&
     phase.remote === remote &&
     phase.remoteRevision === remoteRevision &&
-    phase.path === path &&
+    JSON.stringify(phase.target) === JSON.stringify(target) &&
     phase.rowId === row?.id &&
     phase.rowIdentity === rowIdentity &&
     phase.attempt === attempt
@@ -115,7 +122,7 @@ export function PluginFrame({
       !frame ||
       !loaded ||
       !vimEnabled ||
-      !visible ||
+      visible === false ||
       !running ||
       !remote ||
       !communityFramePaneFocused(frame)
@@ -152,7 +159,10 @@ export function PluginFrame({
     let live = true
     setPhase({ kind: 'starting' })
     setLoadedKey(null)
-    const acquired = communityCap.acquire(remote, { path })
+    const acquired =
+      target.kind === 'file'
+        ? communityCap.acquire(remote, { path: target.path })
+        : communityCap.sidebarAcquire(remote, { id: target.id })
     acquired.then(
       ({ port, lease }) =>
         live &&
@@ -162,7 +172,7 @@ export function PluginFrame({
           lease,
           remote,
           remoteRevision,
-          path,
+          target,
           rowId,
           rowIdentity,
           attempt,
@@ -173,16 +183,23 @@ export function PluginFrame({
     )
     return () => {
       live = false
-      // Released once its acquire answers, never before: a release that
-      // overtook its acquire would leave the server held.
       void acquired
         .then(({ lease }) => communityCap.release(remote, { lease }))
         .catch(() => undefined)
     }
-  }, [remote, path, attempt, eligible, rowId, rowIdentity, remoteRevision])
+  }, [remote, target, attempt, eligible, rowId, rowIdentity, remoteRevision])
 
-  // A server that stops on its own while the tab shows it.
   const exited = server?.state === 'exited' ? server : null
+  useRenderedSource({
+    frame,
+    origin: running ? pluginServerOrigin(running.port) : null,
+    lease: running?.lease ?? null,
+    entry: target.kind === 'file' && row ? servedFile(row, target.path) : null,
+    targetPath: target.kind === 'file' ? target.path : null,
+    displayed: visible === true && eligible && running !== null && exited === null && loaded,
+    frameGeneration: documentGeneration + 1,
+    version: rows,
+  })
   const name = row?.name ?? unavailableRow?.name ?? 'The plugin'
   const log = server?.log ?? []
 
@@ -192,17 +209,15 @@ export function PluginFrame({
         ref={setFrame}
         key={documentKey!}
         src={`${pluginServerOrigin(running.port)}/`}
-        aria-label={`${name}: ${path}`}
-        inert={!visible}
-        // `allow-same-origin` is safe here, unlike a vault app's frame: the
-        // server's loopback origin is never the renderer's, so the frame
-        // cannot reach Holi's document with it. It is needed because a dev
-        // server's module scripts fail CORS from an opaque origin.
+        aria-label={`${name}: ${target.kind === 'file' ? target.path : 'sidebar'}`}
+        inert={visible === false}
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
         allow="fullscreen; clipboard-read; clipboard-write"
+        onError={() => {
+          setLoadedKey(null)
+          setPhase({ kind: 'failed', message: 'The plugin frame could not load.' })
+        }}
         onLoad={() => {
-          // Invalidate synchronously at every document replacement, even when
-          // the lease key is unchanged (reload and same-URL navigation).
           adapterRef.current?.invalidate?.()
           setDocumentGeneration((generation) => generation + 1)
           setLoadedKey(documentKey)
@@ -229,7 +244,7 @@ export function PluginFrame({
           ) : stopped === null ? (
             <>
               Starting <span className="text-foreground">{name}</span> for{' '}
-              <span className="font-mono">{path}</span>…
+              <span className="font-mono">{target.kind === 'file' ? target.path : 'sidebar'}</span>…
             </>
           ) : (
             <>
@@ -273,7 +288,6 @@ export function PluginFrame({
   )
 }
 
-/** Use a non-running claim only to explain the next step, not to select a server. */
 function unavailableReason(row: PluginRow | null): string {
   if (row === null) return 'No installed or pinned plugin claims this file.'
   if (!row.on) return `${row.name} is turned off in this vault.`

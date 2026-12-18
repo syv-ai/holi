@@ -1,23 +1,15 @@
-/**
- * Link files as a path claim (docs/features/links.md): New Link in the files
- * list and a web address dropped on it from a browser, the card on their
- * rows in the tree and at the top of their tab, and Open in Browser in their
- * row menu.
- */
 import { atom, useAtomValue } from 'jotai'
-import { snapshotAtom, trpc, openExternal } from '@/plugin-api'
+import { snapshotAtom, openExternal } from '@/plugin-api'
 import type { PathClaim } from '@/plugin-api/types'
 import { isLinkFilePath, linkTitle, parseLinkFile, snapshotLinks } from '../shared/link-file'
 import { isWebUrl } from '../shared/preview'
 import { PreviewCard } from './preview-card'
-import { linksCap } from './links-cap'
+import { readLinkFile, linksCap } from './links-cap'
 
-/** The vault's link files, by path. */
 const linksAtom = atom(
   (get) => new Map(snapshotLinks(get(snapshotAtom)).items.map((l) => [l.path, l])),
 )
 
-/** A saved link's page, or nothing for a file that names none. */
 function LinkCard({ path, floating }: { path: string; floating: boolean }) {
   const link = useAtomValue(linksAtom).get(path)
   if (link === undefined) return null
@@ -28,10 +20,9 @@ export const LINK_PATH_CLAIM: PathClaim = {
   match: isLinkFilePath,
   create: {
     id: 'link',
-    label: 'New Link',
+    label: 'New link',
     placeholder: 'Paste a web address',
     asksName: true,
-    // A link dragged in from a browser is saved where it lands.
     fromUrl: true,
     run: async ({ remote, parent, name }) => {
       const url = name.trim()
@@ -45,9 +36,8 @@ export const LINK_PATH_CLAIM: PathClaim = {
     {
       label: 'Open in Browser',
       when: (path, snapshot) => snapshotLinks(snapshot).items.some((l) => l.path === path),
-      // Read when chosen, so it opens what the file says now.
       run: ({ remote, path }) =>
-        void trpc.notes.read.query({ remote, path }).then((text) => {
+        void readLinkFile(remote, path).then((text) => {
           const { url } = parseLinkFile(text, path)
           openExternal(url)
         }),

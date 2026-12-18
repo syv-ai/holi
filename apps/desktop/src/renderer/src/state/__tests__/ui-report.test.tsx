@@ -1,10 +1,8 @@
-import { emptyWorkspace } from '@/state/shell-workspace'
-/**
- * What the agent is told the person looks at: the focused note, the lines
- * selected in it once the selection holds still, and nothing of another
- * note's selection or of the vault before. In a split, typing to the agent
- * keeps the note beside it.
- */
+import { useShortcutHandlers } from '@/hooks/use-shortcuts'
+import { render } from '@/test/render'
+import { Provider } from 'jotai'
+import { vimCodeEditingAtom } from '../preferences'
+import { emptyWorkspace, openTab } from '@/state/shell-workspace'
 import { createStore } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { shellWorkspaceAtom } from '../shell-tabs'
@@ -32,7 +30,6 @@ function setup() {
   return { store, off }
 }
 
-/** The strip as `entries`, with `active` in front. */
 function show(store: ReturnType<typeof createStore>, entries: ShellEntry[], active: string) {
   store.set(shellWorkspaceAtom, { ...emptyWorkspace(), entries, active, seq: 1 })
 }
@@ -122,5 +119,66 @@ test('open notes are counted once, across tabs and splits', async () => {
   show(store, ['notes/plan.md', split(['a.md', 'holi:graph'], 'a.md')], 'notes/plan.md')
   await vi.advanceTimersByTimeAsync(0)
   expect(last().openPaths).toEqual(['notes/plan.md', 'a.md'])
+  off()
+})
+
+test('a destination reports files as open but not displayed or focused', async () => {
+  const { store, off } = setup()
+  show(store, [split(['notes/plan.md', SESSION], SESSION)], 'holi:split:1')
+  await vi.advanceTimersByTimeAsync(0)
+  const saved = store.get(shellWorkspaceAtom)
+  store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'holi:app:mail'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(last()).toMatchObject({
+    openPaths: ['notes/plan.md'],
+    shownPaths: [],
+    focusedPath: null,
+    selection: null,
+  })
+  store.set(shellWorkspaceAtom, (ws) => ({ ...ws, destination: null }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(store.get(shellWorkspaceAtom).entries).toEqual(saved.entries)
+  expect(last()).toMatchObject({ shownPaths: ['notes/plan.md'], focusedPath: 'notes/plan.md' })
+  off()
+})
+
+test('split focus admission follows live bindings, mode, modal state and destination visits without reviving a revision', async () => {
+  const { store, off } = setup()
+  function SplitHandlers() {
+    useShortcutHandlers({ 'split.next': () => {}, 'split.previous': () => {} })
+    return null
+  }
+  const handlers = render(
+    <Provider store={store}>
+      <SplitHandlers />
+    </Provider>,
+  )
+  show(store, [split(['one.html', 'two.md'], 'two.md')], 'holi:split:1')
+  await vi.advanceTimersByTimeAsync(0)
+  const admission = () => report.mock.calls.at(-1)![0].splitFocus
+  expect(admission()).toMatchObject({ members: ['one.html', 'two.md'], keys: ['⌥→', '⌥←'] })
+  const revision = admission().revision
+  store.set(vimCodeEditingAtom, true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission().keys).toEqual(['⌥L', '⌥H'])
+  expect(admission().revision).not.toBe(revision)
+  store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'holi:apps'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission()).toBeNull()
+  store.set(shellWorkspaceAtom, (ws) => ({ ...ws, destination: null }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission().revision).not.toBe(revision)
+  const modal = document.createElement('div')
+  modal.setAttribute('role', 'dialog')
+  modal.setAttribute('data-state', 'open')
+  document.body.append(modal)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission()).toBeNull()
+  modal.remove()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission()).not.toBeNull()
+  handlers.unmount()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission()).toBeNull()
   off()
 })

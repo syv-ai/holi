@@ -1,5 +1,4 @@
 import { vaultSettingsAtom } from '@/state/settings'
-/** Real text editors exercise the shell's connected retention and buffer ownership. */
 import { EditorSelection } from '@codemirror/state'
 import { useEffect, useState } from 'react'
 import { undo } from '@codemirror/commands'
@@ -18,7 +17,7 @@ import {
   vaultsAtom,
 } from '@/state/vaults'
 import { installFakeHoli } from '@/test/fake-holi'
-import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { AGENTS_HOME_KEY, tabKey } from '@/state/tab-descriptor'
 import {
   activeSplit,
@@ -80,7 +79,6 @@ vi.mock('@/lib/trpc', () => {
     ),
   }
 })
-// jsdom has no layout; retain the real shell, routing, editor and history modules.
 vi.mock('@/components/ui/resizable', () => ({
   ResizablePanelGroup: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   ResizablePanel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -182,8 +180,9 @@ test('mobile split launchers are parked unless their member is focused', async (
 })
 
 test('visited Apps retains its archive selection across shell tabs', async () => {
-  const store = fixture(['src/one.ts', 'holi:apps'])
-  focusTab(store, 'holi:apps')
+  const store = fixture(['src/one.ts'])
+  const saved = store.get(shellWorkspaceAtom)
+  act(() => store.set(openTabAtom, { kind: 'apps' }))
   act(() =>
     store.set(coreContributionAtom, {
       surfaces: [
@@ -204,7 +203,9 @@ test('visited Apps retains its archive selection across shell tabs', async () =>
   expect(screen.getByRole('heading', { name: 'Archived apps' })).toBeInTheDocument()
 
   focusTab(store, 'src/one.ts')
-  focusTab(store, 'holi:apps')
+  expect(store.get(shellWorkspaceAtom)).toEqual({ ...saved, recent: ['src/one.ts', 'holi:apps'] })
+  expect(screen.queryByRole('heading', { name: 'Archived apps' })).not.toBeInTheDocument()
+  act(() => store.set(openTabAtom, { kind: 'apps' }))
   expect(screen.getByRole('heading', { name: 'Archived apps' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Show the apps' })).toHaveAttribute('data-state', 'on')
 })
@@ -264,7 +265,6 @@ test('visited launchers retain scroll, close fresh, and dispose when the vault c
   expect(afterVaultChange).not.toBe(reopened)
 })
 
-// Change-marker reads of unvisited files are existing shared-state work, not editor mounts.
 test('markdown document editors remain mounted across tabs and retain editor state', async () => {
   const store = fixture(['notes/one.md', 'src/one.ts'])
   await waitFor(() => expect(document.querySelector('[aria-label="one document"]')).not.toBeNull())
@@ -681,6 +681,7 @@ test('failed navigation flush retains the dirty editor during recovery without a
       platform.pushNavigate({
         remote: 'owner/other',
         plugin: 'agent',
+        provenance: 'user',
         name: 'focus',
         payload: null,
       }),

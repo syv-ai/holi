@@ -1,12 +1,3 @@
-/**
- * `GoogleSession` — the sole token authority.
- *
- * The tests that matter here are the ones protecting properties you cannot see
- * by reading a happy path: that N concurrent callers cause **one** refresh
- * (because Google rotates refresh tokens and a race invalidates the grant),
- * that a rotated refresh token is persisted, and that only a genuinely dead
- * grant disconnects the account.
- */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,7 +10,6 @@ import {
 } from '../main/session'
 import { GoogleTokenStore, type StoredGoogleAuth } from '../main/token-store'
 
-/** `safeStorage`'s shape, with encryption that is just a reversible marker. */
 const storage = {
   isEncryptionAvailable: () => true,
   encryptString: (plain: string) => Buffer.from(`enc:${plain}`),
@@ -52,14 +42,6 @@ function auth(overrides: Partial<StoredGoogleAuth> = {}): StoredGoogleAuth {
   }
 }
 
-/**
- * An `AccountRef` over the real store.
- *
- * A session no longer holds the accounts map — N sessions each holding a copy
- * would clobber each other on `write` — so it is handed a reference to its own
- * record. This mirrors what `accounts.ts` does in production, deliberately, so
- * the assertions below can keep reading the store to check what was persisted.
- */
 function refFor(sub: string, seeded: StoredGoogleAuth | null = null): AccountRef {
   let current: StoredGoogleAuth | null = seeded
   let generation = 0
@@ -93,18 +75,15 @@ function sessionOver(account: AccountRef, fetchImpl?: typeof globalThis.fetch): 
   })
 }
 
-/** A session over a pre-seeded store. */
 async function connected(seed: StoredGoogleAuth, fetchImpl?: typeof globalThis.fetch) {
   await store.write({ [seed.sub]: seed })
   return sessionOver(refFor(seed.sub, seed), fetchImpl)
 }
 
-/** A session for an account that is not there. */
 function disconnected(): GoogleSession {
   return sessionOver(refFor('sub-1'))
 }
 
-/** A token endpoint that counts its calls and answers with `body`. */
 function refreshFetch(body: Record<string, unknown>, delayMs = 0) {
   const fn = vi.fn(async () => {
     if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs))
@@ -176,7 +155,6 @@ describe('loading', () => {
     const session = await connected(auth())
 
     expect(session.account).toEqual({ email: 'ada@syv.ai' })
-    // The renderer-facing projection carries no token, by construction.
     expect(JSON.stringify(session.account)).not.toContain('rt-1')
     expect(JSON.stringify(session.account)).not.toContain('at-1')
   })
@@ -193,18 +171,7 @@ describe('loading', () => {
   })
 })
 
-/**
- * A grant older than the scopes the build now asks for.
- *
- * `scopes` has been written on every connect since the connector landed and,
- * until this, read by nothing. That is the whole hazard: widening
- * `GOOGLE_SCOPES` does not invalidate a stored grant, so the refresh token
- * keeps minting tokens for the OLD scopes, every write 403s with `scope`, and
- * the user has no route back but disconnecting by hand. Comparing the two is
- * what turns that into a reconnect prompt.
- */
 describe('missingScopes', () => {
-  /** The four the connector originally shipped with, before mail could write. */
   const OLD_GRANT = [
     'openid',
     'email',
@@ -224,15 +191,6 @@ describe('missingScopes', () => {
     ])
   })
 
-  /**
-   * The grant widening for sending, on its own.
-   *
-   * Widening `GOOGLE_SCOPES` does not invalidate an existing grant: the refresh
-   * token keeps minting tokens for the old scopes, so mail and the agenda go on
-   * working and only the calendar *writes* 403. That reads as a broken feature
-   * rather than a missing consent, and no amount of retrying fixes it — this is
-   * the one thing that makes it visible.
-   */
   it('names calendar.events on a grant that predates the calendar writes', async () => {
     const beforeD70 = GOOGLE_SCOPES.filter(
       (scope) => scope !== 'https://www.googleapis.com/auth/calendar.events',
@@ -243,9 +201,6 @@ describe('missingScopes', () => {
   })
 
   it('does not alias calendar.events — it comes back exactly as it was asked for', async () => {
-    // SCOPE_ALIASES covers only the short forms (`email`, `profile`). A full
-    // .../auth/… URL is returned verbatim, so if this ever needed an alias the
-    // symptom would be settings demanding a reconnect that never clears.
     const session = await connected(auth({ scopes: [...GOOGLE_SCOPES] }))
 
     expect(session.missingScopes()).toEqual([])
@@ -258,17 +213,6 @@ describe('missingScopes', () => {
   })
 
   it('understands the scopes as GOOGLE returns them, not as we asked for them', async () => {
-    // The bug this exists for, reported from real use: reconnecting cleared
-    // nothing and settings went on demanding new permissions forever.
-    //
-    // Google does not echo the strings you sent. `email` is granted as
-    // `.../auth/userinfo.email` (and `profile` likewise); the rest come back
-    // verbatim. Comparing the request against the grant therefore reports
-    // `email` missing on a grant that is completely correct — and no amount of
-    // reconnecting can fix a mismatch that is in the comparison.
-    //
-    // The original test seeded `[...GOOGLE_SCOPES]`, which encoded what this
-    // code assumed rather than what Google sends, so it passed throughout.
     const session = await connected(
       auth({
         scopes: [
@@ -288,8 +232,6 @@ describe('missingScopes', () => {
   })
 
   it('still catches a genuinely missing scope on a grant in Google’s own form', async () => {
-    // The alias must not become a blanket "close enough" that stops the guard
-    // noticing the thing it exists to notice.
     const session = await connected(
       auth({
         scopes: [
@@ -304,9 +246,6 @@ describe('missingScopes', () => {
       }),
     )
 
-    // The auto-collected contacts need their OWN scope — `contacts.readonly`
-    // covers saved contacts and nothing else. A grant carrying only the first
-    // reads as complete until `otherContacts` quietly answers 403.
     expect(session.missingScopes()).toEqual([
       'https://www.googleapis.com/auth/contacts.other.readonly',
     ])
@@ -337,7 +276,6 @@ describe('getAccessToken', () => {
   })
 
   it('refreshes inside the skew margin rather than waiting for exact expiry', async () => {
-    // Expires in 30s — still "valid", but inside the 60s margin.
     const fetchImpl = refreshFetch({ access_token: 'at-2', expires_in: 3600 })
     const session = await connected(auth({ expiresAt: NOW + 30_000 }), fetchImpl)
 
@@ -356,8 +294,6 @@ describe('getAccessToken', () => {
     ])
 
     expect(tokens).toEqual(['at-2', 'at-2', 'at-2'])
-    // The whole reason main is the sole authority: a second refresh here would
-    // race a rotating refresh token and could invalidate the grant.
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
@@ -436,7 +372,6 @@ describe('a dead grant', () => {
     const session = await connected(auth({ expiresAt: NOW - 1 }), fetchImpl)
 
     await expect(session.getAccessToken()).rejects.toThrow()
-    // A flaky network must never cost the user their connection.
     expect(session.account).toEqual({ email: 'ada@syv.ai' })
     expect(await store.read()).not.toEqual({})
   })

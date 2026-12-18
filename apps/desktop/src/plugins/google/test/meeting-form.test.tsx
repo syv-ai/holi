@@ -23,7 +23,6 @@ const cap = vi.hoisted(() => ({
 }))
 vi.mock('../renderer/google-cap', () => ({ googleCap: cap }))
 
-// Errors are toasts, never inline: the test reads what was raised.
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('sonner', async (original) => {
   const actual = await original<typeof import('sonner')>()
@@ -409,7 +408,7 @@ it('Close parks a durable operation; Done clears it for the next editor', async 
   expect(cap.createMeeting).toHaveBeenCalledTimes(1)
 })
 
-it('accepted Meet failure has status recovery and an external action, never a create retry', async () => {
+it('accepted Meet failure has status recovery and a conference link, never a Google Calendar shortcut or create retry', async () => {
   const accepted = {
     ...op,
     accepted: true,
@@ -421,8 +420,7 @@ it('accepted Meet failure has status recovery and an external action, never a cr
   const r = card()
   expect(await screen.findByText(/Google Meet failed/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Retry same meeting' })).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Open in Google Calendar' }))
-  expect(r.external).toHaveBeenCalledWith(accepted.htmlLink)
+  expect(screen.queryByRole('button', { name: 'Open in Google Calendar' })).not.toBeInTheDocument()
   cap.checkMeeting.mockResolvedValue({
     ...accepted,
     conference: 'success',

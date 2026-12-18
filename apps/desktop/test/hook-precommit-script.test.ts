@@ -1,15 +1,3 @@
-/**
- * The seeded `pre-commit`, driven as a real git hook.
- *
- * One script does two jobs, and they have opposite powers. The large-file guard
- * **vetoes** — git history is permanent and push is automatic, so an oversized
- * blob committed once is published to everyone, forever. The transforms
- * **never** veto: Holi's auto-commit is the user's save, and an opinion about
- * formatting does not outrank their words.
- *
- * The guarantee the whole design rests on is the exit code, so that is what
- * these assert, against a real `git commit`.
- */
 import { execFile } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -37,7 +25,6 @@ async function repo(): Promise<string> {
   return dir
 }
 
-/** Commit, and report the exit code plus stderr rather than throwing. */
 async function commit(dir: string): Promise<{ code: number; stderr: string }> {
   try {
     const { stderr } = await exec('git', ['-C', dir, 'commit', '-m', 'x'])
@@ -63,9 +50,6 @@ describe('the installed script', () => {
   })
 
   it('is never committed — .git/ is machine-local by construction', async () => {
-    // The whole reason the hook lives here rather than in the tracked tree: a
-    // teammate cannot push a pre-commit that runs on your laptop, because there
-    // is no path by which this file travels.
     const dir = await repo()
     await installGitHook(dir, 1024)
     await stage(dir, 'a.md', '# a\n')
@@ -96,7 +80,6 @@ describe('the large-file guard still vetoes', () => {
 
 describe('the transform half never vetoes', () => {
   it('exits 0 when Holi is not running at all', async () => {
-    // Committing from a terminal with the app closed is a normal thing to do.
     const dir = await repo()
     await installGitHook(dir, 1024)
     await stage(dir, 'a.md', '# a\n')
@@ -106,7 +89,6 @@ describe('the transform half never vetoes', () => {
   it('exits 0 when the endpoint file points nowhere', async () => {
     const dir = await repo()
     await installGitHook(dir, 1024)
-    // A stale endpoint from a previous run: the port is closed now.
     await writeVaultEnv(dir, bridgeLines(1, 'abc'))
     await stage(dir, 'a.md', '# a\n')
     expect((await commit(dir)).code).toBe(0)
@@ -121,11 +103,9 @@ describe('the transform half never vetoes', () => {
   })
 
   it('does not hang waiting for an unreachable Holi', async () => {
-    // A commit that blocks for 30 seconds is a commit that failed, from the
-    // user's point of view. The curl gets a hard timeout.
     const dir = await repo()
     await installGitHook(dir, 1024)
-    await writeVaultEnv(dir, bridgeLines(9, 'ab')) // discard port: accepts, never answers
+    await writeVaultEnv(dir, bridgeLines(9, 'ab'))
     await stage(dir, 'a.md', '# a\n')
 
     const started = Date.now()

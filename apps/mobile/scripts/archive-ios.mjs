@@ -87,7 +87,6 @@ export async function archiveIos(root = resolve(import.meta.dirname, '..')) {
   run('xcodebuild', [...args, '-archivePath', archive, 'archive'])
   const compressedArchive = join(output, 'Holi.xcarchive.tar.gz')
   run('tar', ['-czf', compressedArchive, '-C', output, 'Holi.xcarchive'])
-  // Extract XML before JSON so the archive root's Date stays out of conversion.
   const propertiesPath = join(output, 'application-properties.plist')
   run('plutil', [
     '-extract',

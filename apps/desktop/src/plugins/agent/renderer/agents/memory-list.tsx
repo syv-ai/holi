@@ -1,20 +1,13 @@
-/**
- * What the agents remember (docs/features/agent-memory.md): every memory in
- * `.holi/memory/`, shared and personal, grouped by type as the index groups
- * them. A row opens its file, where it can be read and corrected.
- *
- * Read from the files rather than from `index.md`, which lists shared
- * memories only and is rewritten only on a commit that touches memory.
- */
 import { isExpiredMemory, isLocalOnlyPath, isMemoryPath, readMemoryEntry } from '@holi/shared'
 import type { MemoryEntry } from '@holi/shared'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Brain, SquarePen } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { activeRemoteAtom, openDocumentAtom, snapshotAtom, trpc } from '@/plugin-api'
+import { activeRemoteAtom, openDocumentAtom, snapshotAtom } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import { IconStackEmpty } from '@/components/ui/icon-stack-empty'
 import { Skeleton } from '@/components/ui/skeleton'
+import { readAgentMemory } from '../agent-cap'
 import { newSessionAtom } from '../state/session-list'
 
 type Memory = MemoryEntry & { personal: boolean; expired: boolean }
@@ -59,7 +52,6 @@ export function MemoryList(): React.JSX.Element {
   const [read, setRead] = useState<Read>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
 
-  // Read again when a memory file is added, removed or changed, and only then.
   const files = useMemo(
     () => (snapshot?.docs ?? []).filter((doc) => isMemoryPath(doc.path)),
     [snapshot],
@@ -70,11 +62,9 @@ export function MemoryList(): React.JSX.Element {
     if (remote === null) return
     let live = true
     const now = new Date()
-    // One file that will not read (a personal memory the expiry sweep just
-    // deleted, which the watcher does not report) drops its row, not the list.
     void Promise.allSettled(
       files.map(async ({ path }): Promise<Memory> => {
-        const text = await trpc.notes.read.query({ remote, path })
+        const text = await readAgentMemory(remote, path)
         return {
           ...readMemoryEntry(path, text),
           personal: isLocalOnlyPath(path),
@@ -93,7 +83,6 @@ export function MemoryList(): React.JSX.Element {
     return () => {
       live = false
     }
-    // `stamp` stands for `files`: a new snapshot with the same memories reads nothing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remote, stamp, attempt])
 
@@ -138,7 +127,7 @@ export function MemoryList(): React.JSX.Element {
       {types.map((type) => (
         <section key={type} aria-label={type} className="flex flex-col gap-2">
           <h2 className="type-eyebrow">
-            {/* Sentence case, as the Inbox's headings: types are written lowercase. */}
+            {}
             {type.charAt(0).toUpperCase() + type.slice(1)}
           </h2>
           <ul className="flex flex-col gap-1">

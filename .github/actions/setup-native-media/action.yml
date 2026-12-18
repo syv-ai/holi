@@ -1,0 +1,37 @@
+name: Set up native acceptance media tools
+description: Provision checksum-pinned FFmpeg for macOS Intel CI
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "x86_64" ]]; then
+          echo 'Native media setup requires macOS Intel' >&2
+          exit 1
+        fi
+        media_dir="$(mktemp -d "$RUNNER_TEMP/holi-media.XXXXXXXX")"
+        archive="$media_dir/ffmpeg.tar.gz"
+        cleanup() {
+          local status=$?
+          if [[ $status -ne 0 ]]; then
+            rm -rf -- "$media_dir"
+          fi
+          exit "$status"
+        }
+        trap cleanup EXIT
+        curl --fail --location --silent --show-error --retry 3 --retry-delay 2 \
+          --connect-timeout 10 --max-time 60 --retry-max-time 90 \
+          --proto '=https' --proto-redir '=https' \
+          'https://github.com/federicocarboni/setup-ffmpeg/releases/download/ffmpeg-6.1-20231201/ffmpeg-darwin-x64.tar.gz' \
+          --output "$archive"
+        printf '%s  %s\n' \
+          '96f28fd21410e42dfb5c4255fe841f3dd5295a799855f607918233d0d45850f6' \
+          "$archive" | shasum -a 256 --check --status
+        tar -xzf "$archive" -C "$media_dir" ffmpeg ffprobe
+        [[ -x "$media_dir/ffmpeg" && -x "$media_dir/ffprobe" ]]
+        "$media_dir/ffmpeg" -version >/dev/null
+        "$media_dir/ffprobe" -version >/dev/null
+        "$media_dir/ffmpeg" -hide_banner -encoders | grep -F 'libvpx-vp9'
+        printf '%s\n' "$media_dir" >> "$GITHUB_PATH"
+        trap - EXIT

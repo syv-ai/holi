@@ -1,5 +1,6 @@
 import { Resolver } from 'node:dns/promises'
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { MDX_RESOURCE_PURPOSE } from '@holi/shared'
 import { expect, it, vi } from 'vitest'
 import { createMdxConsentStore } from '../src/main/mdx-consent'
 import { createMdxExternalNetworkFixture } from './fixtures/mdx-external-network'
@@ -8,6 +9,32 @@ import { REMOTE, gate, resourceRig } from './fixtures/mdx-router'
 
 const entry = 'https://one.example/entry.js'
 const externalSource = `import '${entry}?opaque=value'\n`
+
+it('requires a new purpose-specific approval after a legacy data grant', async () => {
+  const { mdx, acquire, consentFile, root } = await resourceRig()
+  const owner = await acquire()
+  const legacyScope = {
+    root: await realpath(root),
+    remote: REMOTE,
+    accountId: '42',
+    origin: new URL(entry).origin,
+  }
+  await writeFile(consentFile, JSON.stringify({ version: 1, grants: [legacyScope] }))
+  try {
+    await mdx.compile({ ...owner, generation: 1, source: externalSource })
+    const request = (await mdx.externalResources(owner)).pending[0]!
+    expect(request).toMatchObject({ origin: legacyScope.origin, purpose: MDX_RESOURCE_PURPOSE })
+    expect((await mdx.externalResources(owner)).approved).toEqual([])
+
+    await mdx.approveExternalResource({ ...owner, requestId: request.id })
+    const approval = (await mdx.externalResources(owner)).approved[0]!
+    expect(approval).toMatchObject({ origin: legacyScope.origin, purpose: MDX_RESOURCE_PURPOSE })
+    await mdx.revokeExternalResource({ ...owner, grantId: approval.id })
+    expect(await createMdxConsentStore(consentFile).allows(legacyScope)).toBe(false)
+  } finally {
+    await mdx.releaseDiagnosticsLease(owner)
+  }
+})
 
 it('opens a consent request for the production fetcher without resolving DNS', async () => {
   const { acquire, mdx } = await resourceRig(true)
@@ -78,8 +105,6 @@ it('publishes the first grant read across compile startup and can revoke while i
   }
   await createMdxConsentStore(consentFile).grant(scope)
   const owner = await acquire()
-  // Start both routes in the same turn: the first grant read must await real
-  // filesystem I/O while compile retires the source, before native inspection.
   const reading = mdx.externalResources(owner)
   const compiling = mdx.compile({ ...owner, generation: 1, source: externalSource }).then(
     () => 'completed',
@@ -124,7 +149,7 @@ it('closes a streaming HTTPS response on revoke and retains the same blocked gra
       requestId: (await mdx.externalResources(owner)).pending[0]!.id,
     })
     const failedSave = await approval()
-    await mkdir(consentFile) // A real filesystem failure, even if tests are run as root.
+    await mkdir(consentFile)
     await expect(mdx.approveExternalResource(failedSave)).rejects.toThrow()
     await rm(consentFile, { recursive: true })
     await compile(2)
@@ -141,14 +166,12 @@ it('closes a streaming HTTPS response on revoke and retains the same blocked gra
     }
     const compiling = expect(compile(3)).rejects.toThrow()
     await within(receiving.promise, 3_000, 'receive first HTTPS chunk')
-    // Make the store unreadable during revocation; the old grant remains on disk.
     const backup = `${consentFile}.backup`
     await rename(consentFile, backup)
     await mkdir(consentFile)
     const revoke = { ...other, grantId: grant.id }
     await Promise.all([
       expect(mdx.revokeExternalResource(revoke)).rejects.toThrow(/revocation could not be saved/),
-      // An eventual transport timeout is not evidence of revocation-driven cancellation.
       within(closed.promise, 2_000, 'disconnect revoked HTTPS response'),
       compiling,
     ])
@@ -220,13 +243,11 @@ it('keeps both origins revocable after saving an MDX document while the grant li
     expect(retiredIds).not.toContain(newB!.id)
     await expect(revoke(replacement, a!)).rejects.toThrow(/grant unavailable/)
     await expect(revoke(replacement, b!)).rejects.toThrow(/grant unavailable/)
-    // B can be revoked now, even though only A had a captured removal at lease acquisition.
     await expect(revoke(replacement, newB!)).rejects.toThrow(/revocation could not be saved/)
 
     await writeFile(consentFile, disk)
     expect(await stored.allows(first)).toBe(true)
     expect(await stored.allows(second)).toBe(true)
-    // Repair alone must not resume access to either origin, before either retry saves.
     expect(await mdx.compile({ ...replacement, generation: 2, source })).toHaveLength(2)
     expect(await mdx.externalResources(replacement)).toMatchObject({
       pending: [],
@@ -239,7 +260,6 @@ it('keeps both origins revocable after saving an MDX document while the grant li
     expect(dns4).not.toHaveBeenCalled()
     expect(dns6).not.toHaveBeenCalled()
 
-    // Saved removals retire known origins without waiting for another complete list.
     const repairedDisk = await readFile(consentFile)
     await writeFile(consentFile, '{')
     expect(await mdx.externalResources(replacement)).toMatchObject({
@@ -267,7 +287,6 @@ it('does not resurrect an origin omitted by a complete grant read', async () => 
   const owner = await acquire()
   try {
     expect((await mdx.externalResources(owner)).approved).toMatchObject([{ origin: grant.origin }])
-    // Simulate an out-of-band repair that removes the grant without a router notification.
     await stored.revoke(grant)
     const complete = await mdx.externalResources(owner)
     expect(complete.listError).toBeUndefined()
@@ -300,8 +319,6 @@ it('refreshes a second split after a grant read queued behind a revocation becom
       return {
         ...store,
         revoke(scope) {
-          // Model a held write, not a stalled OS call. The real store still
-          // persists the removal and notifies listeners before releasing reads.
           saving = finishWrite.promise
             .then(() => store.revoke(scope))
             .finally(() => {
@@ -343,8 +360,6 @@ it('refreshes a second split after a grant read queued behind a revocation becom
     onChange = () => {
       const next = ++generation
       const read = next === 1 ? initialRead : freshRead
-      // The second split reads on diagnostic completion. Local-only diagnostics
-      // can finish while the grant list still has to wait for the store queue.
       refreshes.push(
         mdx
           .compile({ ...split, generation: next, source: '# Local diagnostics' })
@@ -363,7 +378,6 @@ it('refreshes a second split after a grant read queued behind a revocation becom
 
     await expect(removal).resolves.toEqual({ ok: true })
     await expect(initialRead.wait(3_000, 'discard the pre-save read')).rejects.toThrow()
-    // Only the router push can start this refresh; there is no manual Retry.
     const refreshed = await freshRead.wait(3_000, 'refresh the second split after saving')
     expect(refreshed.approved).toEqual([independentGrant])
     expect(await stored.allows(revoked)).toBe(false)

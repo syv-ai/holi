@@ -1,13 +1,3 @@
-/**
- * The Calendar section of the settings tab: the plugin's `timeFormat` and
- * `weekNumbers`, the vault's answers (`plugins.yaml`), which
- * `plugins.local.yaml` may override on one machine.
- *
- * Each control shows what the files resolve to, not its own copy: the write
- * goes through core's validated settings write and the settings cache re-reads
- * when the file changes on disk, so a machine's override keeps showing as the
- * answer it is.
- */
 import { toast } from 'sonner'
 import { SettingsList, SettingsRow } from '@/composites/settings-ui'
 import { Switch } from '@/components/ui/switch'
@@ -54,7 +44,6 @@ export function CalendarSettingsSection({ remote }: { remote: string }): React.J
             spacing={0}
             size="sm"
             value={clock}
-            // Pressing the current pick reports '', which a pick never is here.
             onValueChange={(next) => next !== '' && write('timeFormat', next as TimeFormat)}
           >
             {CLOCKS.map((option) => (

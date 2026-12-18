@@ -12,19 +12,12 @@ import { ChannelTag } from './channel-mark'
 import { BADGE_MENU, FACE_MENU, faceValue } from './log-search'
 import { LevelBadge } from './log-table'
 
-/**
- * The Output's Filters schema, after the audit log's in ReUI's
- * `solution-dev-ops-2`: channel, level, vault and message. The evaluator is
- * `shownEntries` in `state/activity.ts`, beside the query it reads.
- */
-
 const CHANNELS = Object.keys(ACTIVITY_CHANNEL_LABELS) as ActivityChannel[]
 const LEVELS = Object.keys(ACTIVITY_LEVEL_LABELS) as ActivityEntry['level'][]
 
 const isChannel = (value: string): value is ActivityChannel => value in ACTIVITY_CHANNEL_LABELS
 const isLevel = (value: string): value is ActivityEntry['level'] => value in ACTIVITY_LEVEL_LABELS
 
-/** The fields, with the vaults the log has named as Vault's options. */
 export function outputFilterFields(remotes: readonly string[]): FilterField[] {
   return [
     {

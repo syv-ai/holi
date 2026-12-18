@@ -5,6 +5,8 @@ import {
   selectIOSCommitCases,
   selectIOSReclamationCases,
   selectIOSRetainedCases,
+  selectIOSMergeCompletionCases,
+  verifyIOSAcceptanceAccounting,
 } from '../scripts/ios-acceptance-plan.mjs'
 
 const integration = [
@@ -32,7 +34,6 @@ test('physical iOS plan contains the approved checkpoint and death budget', () =
   }
   assert.equal(plan.integration.length, 8)
   assert.equal(plan.reclamation.length, 4)
-  // Two acquisition deaths and a second death in the recovery-interruption case.
   assert.equal(
     2 +
       plan.integration.length +
@@ -152,4 +153,40 @@ test('retained acceptance selects publication, inverse and cold recovery from na
     () => selectIOSRetainedCases([...publication, publication[0]], inverse),
     /retained native barrier/,
   )
+})
+
+test('death plan selects observed sides of ref publication plus the published cold recovery window', () => {
+  const prepared = { phase: 'merge-completion-prepared', path: '' }
+  const published = { phase: 'commit-ref-published', path: '' }
+  const interrupted = selectIOSMergeCompletionCases([
+    prepared,
+    published,
+    { phase: 'commit-index-published', path: '' },
+  ])
+  assert.deepEqual(interrupted, [
+    { name: 'before-ref-retry', initial: prepared },
+    {
+      name: 'after-ref-reinterrupted',
+      initial: published,
+      cold: { phase: 'merge-completion-recovering' },
+    },
+  ])
+  assert.throws(() => selectIOSMergeCompletionCases([prepared]), /commit-ref-published/)
+  assert.throws(
+    () => selectIOSMergeCompletionCases([prepared, prepared, published]),
+    /merge-completion-prepared/,
+  )
+})
+
+test('accepted death accounting rejects an extra launch or an unverified interruption', () => {
+  const accepted = { storage: 1, mergeCompletion: 3 }
+  const observed = {
+    verifiedDeaths: 4,
+    interruptedRequests: 4,
+    launchAttempts: 5,
+    confirmedLaunches: 5,
+  }
+  assert.equal(verifyIOSAcceptanceAccounting(observed, accepted), 4)
+  assert.throws(() => verifyIOSAcceptanceAccounting({ ...observed, launchAttempts: 6 }, accepted))
+  assert.throws(() => verifyIOSAcceptanceAccounting({ ...observed, verifiedDeaths: 3 }, accepted))
 })

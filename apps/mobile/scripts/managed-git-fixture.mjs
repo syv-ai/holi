@@ -2,12 +2,22 @@ import { createServer } from 'node:https'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomBytes } from 'node:crypto'
-import { mkdir, writeFile, readFile, chmod, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  chmod,
+  rm,
+  lstat,
+  copyFile,
+  rename,
+  symlink,
+} from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
 const exec = promisify(execFile)
 
-/** Disposable authenticated smart-HTTP Git service; never forwards credentials to Git. */
 export async function createManagedGitFixture(parent) {
   const root = join(parent, 'managed-fixture')
   await mkdir(join(root, 'repos/fixture'), { recursive: true })
@@ -112,7 +122,9 @@ export async function createManagedGitFixture(parent) {
   const requests = [],
     listenerSockets = new Set(),
     collectorSockets = new Set(),
-    children = new Set()
+    children = new Set(),
+    stalledResponses = new Set(),
+    transports = new Map()
   let collectorRequests = 0,
     backendFailures = 0
   let collectorConnections = 0
@@ -127,14 +139,30 @@ export async function createManagedGitFixture(parent) {
     socket.on('close', () => collectorSockets.delete(socket))
   })
   await new Promise((resolve) => collector.listen(0, '127.0.0.1', resolve))
+  const additionalRemotes = new Map()
   const server = createServer(tls, (request, response) => {
     const url = new URL(request.url, 'https://127.0.0.1')
     if (url.pathname.startsWith('/fixture/drop.git/')) {
       request.socket.destroy()
       return
     }
+    const repositoryPath = url.pathname.replace(
+      /\/(?:info\/refs|git-upload-pack|git-receive-pack)$/,
+      '',
+    )
+    const additionalRemote = additionalRemotes.get(repositoryPath)
     const authenticated = request.headers.authorization === authorization
-    requests.push({ path: url.pathname, method: request.method, authenticated })
+    const observed = {
+      path: url.pathname,
+      service: url.searchParams.get('service'),
+      method: request.method,
+      authenticated,
+      closed: false,
+    }
+    requests.push(observed)
+    request.socket.once('close', () => {
+      observed.closed = true
+    })
     if (url.pathname.startsWith('/fixture/redirect.git/')) {
       response.writeHead(302, {
         Location: `https://127.0.0.1:${collector.address().port}/fixture/collector.git/info/refs${url.search}`,
@@ -147,17 +175,41 @@ export async function createManagedGitFixture(parent) {
       response.end()
       return
     }
+    const transport = additionalRemote?.transport ?? transports.get(repositoryPath) ?? 'normal'
+    const stalled =
+      (transport === 'stall-advertisement' && url.pathname.endsWith('/info/refs')) ||
+      (transport === 'stall-pack' && url.pathname.endsWith('/git-upload-pack')) ||
+      (transport === 'stall-push' && url.pathname.endsWith('/git-receive-pack'))
+    if (transport === 'drop') {
+      request.socket.destroy()
+      return
+    }
+    if (stalled) {
+      stalledResponses.add(response)
+      response.once('close', () => stalledResponses.delete(response))
+      request.resume()
+      return
+    }
     if (url.pathname.startsWith('/fixture/forbidden.git/')) {
       response.writeHead(403)
       response.end()
       return
     }
     if (
-      !/^\/fixture\/vault\.git\/(info\/refs|git-upload-pack|git-receive-pack)$/.test(url.pathname)
+      !/^\/fixture\/vault\.git\/(info\/refs|git-upload-pack|git-receive-pack)$/.test(
+        url.pathname,
+      ) &&
+      !additionalRemote
     ) {
       response.writeHead(404)
       response.end()
       return
+    }
+    const withholdPushResult =
+      transport === 'stall-push-result' && url.pathname.endsWith('/git-receive-pack')
+    if (withholdPushResult) {
+      stalledResponses.add(response)
+      response.once('close', () => stalledResponses.delete(response))
     }
     const child = spawn('git', ['http-backend'], {
       detached: true,
@@ -176,11 +228,25 @@ export async function createManagedGitFixture(parent) {
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     children.add(child)
+    const truncate =
+      (transport === 'partial' || additionalRemote?.partial) &&
+      url.pathname.endsWith('/git-upload-pack')
+    let truncated = false
+    const send = (chunk) => {
+      if (!truncate) {
+        response.write(chunk)
+        return
+      }
+      if (truncated || !chunk.length) return
+      truncated = true
+      response.write(chunk.subarray(0, Math.min(8, chunk.length)), () => response.destroy())
+    }
     let headers = Buffer.alloc(0),
       sent = false
     child.stdout.on('data', (chunk) => {
+      if (withholdPushResult) return
       if (sent) {
-        response.write(chunk)
+        send(chunk)
         return
       }
       headers = Buffer.concat([headers, chunk])
@@ -201,7 +267,7 @@ export async function createManagedGitFixture(parent) {
         else fields[name] = value
       }
       response.writeHead(status, fields)
-      response.write(headers.subarray(boundary + 4))
+      send(headers.subarray(boundary + 4))
       sent = true
     })
     child.stderr.resume()
@@ -212,8 +278,11 @@ export async function createManagedGitFixture(parent) {
     child.on('close', (code) => {
       children.delete(child)
       if (code !== 0) backendFailures++
+      observed.backendCompleted = code === 0
+      if (withholdPushResult) return
       if (!sent && !response.headersSent) response.writeHead(502)
-      response.end()
+      if (!truncate) response.end()
+      else response.destroy()
     })
     child.stdin.on('error', () => {})
     request.pipe(child.stdin)
@@ -250,11 +319,10 @@ export async function createManagedGitFixture(parent) {
   }
   const port = server.address().port
   const origin = `https://127.0.0.1:${port}`
+  const endpoint = `${origin}/fixture/vault.git`
   let available = true
   const offline = async () => {
     if (!available) return
-    // Close the actual listener, not merely an HTTP refusal route. A recovery
-    // that accidentally fetches now has no fixture service to fall back on.
     const listenerClosed = new Promise((resolve, reject) => {
       server.close((error) => (error ? reject(error) : resolve()))
     })
@@ -286,15 +354,124 @@ export async function createManagedGitFixture(parent) {
     env,
     git,
     gitBytes,
+    async addRemote(remote, { partial = false } = {}) {
+      if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(remote) || additionalRemotes.has(`/${remote}.git`))
+        throw new Error('Invalid disposable remote alias')
+      const target = join(root, 'repos', `${remote}.git`)
+      await mkdir(dirname(target), { recursive: true })
+      await symlink(bare, target)
+      additionalRemotes.set(`/${remote}.git`, {
+        partial,
+        transport: partial ? 'partial' : 'normal',
+      })
+      return `${origin}/${remote}.git`
+    },
+    setTransport(remote, mode) {
+      if (
+        ![
+          'normal',
+          'partial',
+          'drop',
+          'stall-advertisement',
+          'stall-pack',
+          'stall-push',
+          'stall-push-result',
+        ].includes(mode)
+      )
+        throw new Error('Invalid disposable Git transport mode')
+      const repositoryPath = remote === 'fixture/vault' ? '/fixture/vault.git' : `/${remote}.git`
+      if (repositoryPath !== '/fixture/vault.git' && !additionalRemotes.has(repositoryPath))
+        throw new Error('Unknown disposable remote alias')
+      transports.set(repositoryPath, mode)
+      const additionalRemote = additionalRemotes.get(repositoryPath)
+      if (additionalRemote) additionalRemote.transport = mode
+    },
+    async withCanonicalOrigin(
+      { root: checkout, remote },
+      action,
+      { managedIdentity = false } = {},
+    ) {
+      const expectedEndpoint = additionalRemotes.has(`/${remote}.git`)
+        ? `${origin}/${remote}.git`
+        : endpoint
+      const config = join(checkout, '.git/config')
+      const info = await lstat(config)
+      if (
+        !info.isFile() ||
+        info.nlink !== 1 ||
+        (await git(checkout, 'config', '--file', config, '--get-all', 'remote.origin.url')) !==
+          expectedEndpoint
+      )
+        throw new Error('Expected the disposable managed fixture origin')
+      const scratch = await mkdtemp(join(dirname(checkout), '.holi-ordinary-origin-'))
+      const previous = join(scratch, 'original')
+      const edited = join(scratch, 'config')
+      const identityPath = join(checkout, '.git/holi-managed.json')
+      const previousIdentity = join(scratch, 'original-identity')
+      const editedIdentity = join(scratch, 'identity')
+      let originalMoved = false
+      let identityMoved = false
+      const restore = async () => {
+        if (identityMoved) {
+          await rename(previousIdentity, identityPath)
+          identityMoved = false
+        }
+        if (originalMoved) {
+          await rename(previous, config)
+          originalMoved = false
+        }
+      }
+      try {
+        if (managedIdentity) {
+          const identityInfo = await lstat(identityPath)
+          if (!identityInfo.isFile() || identityInfo.nlink !== 1)
+            throw new Error('Expected the disposable managed fixture identity')
+          const identity = JSON.parse(await readFile(identityPath, 'utf8'))
+          if (identity.endpoint !== expectedEndpoint)
+            throw new Error('Expected the disposable managed fixture endpoint')
+          await writeFile(
+            editedIdentity,
+            JSON.stringify({ ...identity, endpoint: `https://github.com/${remote}.git` }),
+            { flag: 'wx', mode: identityInfo.mode & 0o7777 },
+          )
+        }
+        await copyFile(config, edited)
+        await git(
+          checkout,
+          'config',
+          '--file',
+          edited,
+          'remote.origin.url',
+          `https://github.com/${remote}.git`,
+        )
+        await chmod(edited, info.mode & 0o7777)
+        await rename(config, previous)
+        originalMoved = true
+        try {
+          await rename(edited, config)
+          if (managedIdentity) {
+            await rename(identityPath, previousIdentity)
+            identityMoved = true
+          }
+          try {
+            if (managedIdentity) await rename(editedIdentity, identityPath)
+            return await action(restore)
+          } finally {
+            await restore()
+          }
+        } finally {
+          await restore()
+        }
+      } finally {
+        if (!originalMoved && !identityMoved) await rm(scratch, { recursive: true, force: true })
+      }
+    },
     offline,
     online,
     get available() {
       return available
     },
-    // This repository is the independent second client. Only it authors and
-    // pushes incoming history; the managed iOS clone is never host-integrated.
-    async divergentHistory() {
-      const branch = 'review/divergent'
+    async divergentHistory(branch = 'review/divergent') {
       await git(seed, 'checkout', '-B', branch, selectedHead)
       await writeFile(join(seed, 'peer.md'), 'peer contribution\n')
       await git(seed, 'add', 'peer.md')
@@ -304,8 +481,7 @@ export async function createManagedGitFixture(parent) {
       await git(bare, 'update-ref', `refs/heads/${branch}`, selectedHead)
       return { branch, base: selectedHead, peerTip: tip }
     },
-    async retainedHistory() {
-      const branch = 'review/retained'
+    async retainedHistory(branch = 'review/retained', oursBranch = 'retained-ours') {
       await git(seed, 'checkout', '-B', branch, selectedHead)
       const baseFiles = {
         'note.md': 'base text\n',
@@ -359,7 +535,7 @@ export async function createManagedGitFixture(parent) {
         'push',
         bare,
         `${incoming}:refs/heads/${branch}`,
-        `${ours}:refs/heads/retained-ours`,
+        `${ours}:refs/heads/${oursBranch}`,
       )
       await git(bare, 'update-ref', `refs/heads/${branch}`, ours)
       const trees = await Promise.all(
@@ -398,6 +574,114 @@ export async function createManagedGitFixture(parent) {
         .sort()
       return { branch, base, ours, incoming, stages, index, oursEntries: trees[1] }
     },
+    async retainedRenameHistory() {
+      const branch = 'review/retained-renames'
+      await git(seed, 'checkout', '-B', branch, selectedHead)
+      await writeFile(join(seed, 'original-name.md'), 'same contents through the rename\n')
+      await git(seed, 'add', 'original-name.md')
+      await git(seed, 'commit', '-m', 'rename baseline')
+      const base = await git(seed, 'rev-parse', 'HEAD')
+      await git(seed, 'mv', 'original-name.md', 'ours-name.md')
+      await git(seed, 'commit', '-m', 'ours rename')
+      const ours = await git(seed, 'rev-parse', 'HEAD')
+      await git(seed, 'checkout', '--detach', base)
+      await git(seed, 'mv', 'original-name.md', 'theirs-name.md')
+      await git(seed, 'commit', '-m', 'peer rename')
+      const incoming = await git(seed, 'rev-parse', 'HEAD')
+      await git(
+        seed,
+        'push',
+        bare,
+        `${ours}:refs/heads/${branch}`,
+        `${incoming}:refs/heads/rename-peer`,
+      )
+      return { branch, base, ours, incoming }
+    },
+    async retainedResolution(history, variant) {
+      const oracle = await mkdtemp(join(root, 'resolution-oracle-'))
+      try {
+        await git(oracle, 'clone', '--no-hardlinks', '--no-checkout', bare, '.')
+        await git(oracle, 'checkout', '--detach', history.ours)
+        const replacements = []
+        const select = async (path, side) => {
+          const bytes = await gitBytes(oracle, 'show', `${side}:${path}`)
+          const mode = (await git(oracle, 'ls-tree', side, '--', path)).split(' ')[0]
+          replacements.push({ path, bytes, mode: Number.parseInt(mode, 8) })
+        }
+        let deleted
+        switch (variant) {
+          case 'mixed':
+            deleted = ['deleted.md', 'shape-dir', 'shape-file']
+            replacements.push({
+              path: 'note.md',
+              bytes: Buffer.from('edited resolution\n'),
+              mode: 0o100644,
+            })
+            for (const path of [
+              'conflict.bin',
+              'absent.md',
+              'shape-dir',
+              'shape-file/base.md',
+              'clean.md',
+            ])
+              await select(path, history.incoming)
+            break
+          case 'rename':
+            deleted = ['ours-name.md', 'theirs-name.md']
+            replacements.push({
+              path: 'chosen-name.md',
+              bytes: Buffer.from('chosen rename\n'),
+              mode: 0o100644,
+            })
+            break
+          case 'empty':
+            deleted = [
+              'ours-name.md',
+              'theirs-name.md',
+              'main.md',
+              'selected.md',
+              'assets/binary.bin',
+              'run.sh',
+            ]
+            break
+          default:
+            throw new Error(`Unknown retained resolution: ${variant}`)
+        }
+        const apply = async (checkout) => {
+          for (const path of deleted)
+            await rm(join(checkout, path), { recursive: true, force: true })
+          for (const { path, bytes, mode } of replacements) {
+            const leaf = join(checkout, path)
+            await mkdir(dirname(leaf), { recursive: true })
+            await writeFile(leaf, bytes)
+            await chmod(leaf, mode & 0o777)
+          }
+        }
+        await apply(oracle)
+        await git(oracle, 'add', '-A')
+        const treeOID = await git(oracle, 'write-tree')
+        const treeRecords = (await gitBytes(oracle, 'ls-tree', '-rz', treeOID))
+          .toString()
+          .split('\0')
+          .filter(Boolean)
+        const entries = Object.fromEntries(
+          treeRecords.map((record) => {
+            const [, mode, oid, path] = record.match(
+              /^(100(?:644|755)) blob ([0-9a-f]{40})\t(.*)$/s,
+            )
+            return [path, { oid, mode: Number.parseInt(mode, 8) }]
+          }),
+        )
+        const bytes = Object.fromEntries(
+          await Promise.all(
+            Object.keys(entries).map(async (path) => [path, await readFile(join(oracle, path))]),
+          ),
+        )
+        return { apply, entries, treeOID, treeRecords, bytes }
+      } finally {
+        await rm(oracle, { recursive: true, force: true })
+      }
+    },
     async integrationHistory() {
       const branch = 'review/interruption'
       await git(seed, 'checkout', '-B', branch, selectedHead)
@@ -419,8 +703,6 @@ export async function createManagedGitFixture(parent) {
       await git(seed, 'add', '-A')
       await git(seed, 'commit', '-m', 'independent peer incoming changes')
       const tip = await git(seed, 'rev-parse', 'HEAD')
-      // Install objects in the disposable server, then leave its selected ref
-      // at base until each managed client has acquired its own clone.
       await git(seed, 'push', bare, `HEAD:refs/heads/${branch}`)
       await git(bare, 'update-ref', `refs/heads/${branch}`, base)
       return { branch, base, tip }
@@ -430,7 +712,7 @@ export async function createManagedGitFixture(parent) {
     selectedHead,
     protectedBranches,
     requests,
-    endpoint: `${origin}/fixture/vault.git`,
+    endpoint,
     origin,
     get collectorConnections() {
       return collectorConnections
@@ -443,6 +725,20 @@ export async function createManagedGitFixture(parent) {
     },
     async close() {
       const owned = [...children]
+      for (const response of stalledResponses) response.destroy()
+      stalledResponses.clear()
+      for (const socket of [...listenerSockets, ...collectorSockets]) socket.destroy()
+      await Promise.all(
+        [server, collector]
+          .filter((item) => item.listening)
+          .map(
+            (item) =>
+              new Promise((resolve, reject) =>
+                item.close((error) => (error ? reject(error) : resolve())),
+              ),
+          ),
+      )
+      available = false
       for (const child of owned) {
         try {
           process.kill(-child.pid, 'SIGTERM')
@@ -482,15 +778,6 @@ export async function createManagedGitFixture(parent) {
       while (owned.some(groupAlive) && Date.now() < drainDeadline)
         await new Promise((resolve) => setTimeout(resolve, 25))
       if (owned.some(groupAlive)) throw new Error('Managed Git backend process group did not drain')
-      for (const socket of [...listenerSockets, ...collectorSockets]) socket.destroy()
-      await Promise.all(
-        [...(available ? [server] : []), collector].map(
-          (item) =>
-            new Promise((resolve, reject) =>
-              item.close((error) => (error ? reject(error) : resolve())),
-            ),
-        ),
-      )
       await rm(key, { force: true })
     },
   }

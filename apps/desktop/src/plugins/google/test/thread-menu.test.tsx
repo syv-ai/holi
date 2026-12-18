@@ -35,6 +35,7 @@ test('retires an open thread menu when retained mail becomes hidden', async () =
     keys: '[MouseRight]',
   })
   expect(await screen.findByRole('menu')).toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: 'Open in Gmail' })).not.toBeInTheDocument()
 
   view.rerender(<ThreadMenu {...props} visible={false} />)
   await act(async () => {})

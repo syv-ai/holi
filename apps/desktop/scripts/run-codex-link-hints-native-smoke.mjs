@@ -1,0 +1,633 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { stripVTControlCharacters } from 'node:util'
+import { createRequire } from 'node:module'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium } from '@playwright/test'
+import { build } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+import { externalizeDepsPlugin } from 'electron-vite'
+import { verifyCodexTuiProvenance } from '../../../scripts/codex-tui-provenance.mjs'
+
+const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const repository = resolve(desktop, '../..')
+const [installation, expectedVersion, destination] = process.argv.slice(2)
+assert(
+  installation && expectedVersion && destination,
+  'usage: node run-codex-link-hints-native-smoke.mjs INSTALLATION VERSION OUTSIDE_EVIDENCE',
+)
+const provenance = verifyCodexTuiProvenance(installation)
+assert.equal(provenance.version, expectedVersion)
+assert.equal(process.platform, 'darwin')
+const source = {
+  commit: spawnSync('git', ['rev-parse', 'HEAD'], {
+    cwd: repository,
+    encoding: 'utf8',
+  }).stdout.trim(),
+  dirty: spawnSync('git', ['status', '--porcelain'], {
+    cwd: repository,
+    encoding: 'utf8',
+  }).stdout.trim(),
+}
+assert.equal(source.dirty, '', 'Native acceptance requires committed clean source')
+await mkdir(destination, { recursive: true })
+const evidence = await realpath(destination)
+assert(relative(repository, evidence).startsWith('..'), 'Evidence must be outside repository')
+assert.deepEqual(await readdir(evidence), [])
+const root = await realpath(await mkdtemp(join(tmpdir(), 'holi-1192-native-')))
+let application,
+  page,
+  child,
+  childClosed,
+  connection,
+  cancelled,
+  outcome = 'unverified',
+  failure,
+  shutdown
+const cases = [],
+  logs = [],
+  frames = []
+const ensureActive = () => {
+  if (cancelled) throw new Error('Cancelled: ' + cancelled)
+}
+const onSignal = (signal) => {
+  cancelled ??= signal
+  child?.kill('SIGTERM')
+}
+process.on('SIGINT', onSignal)
+process.on('SIGTERM', onSignal)
+const bounded = async (work, label) => {
+  let timer
+  try {
+    return await Promise.race([
+      work,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label + ' deadline')), 10000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+try {
+  const rendererBuild = await build({
+    configFile: false,
+    root: desktop,
+    base: './',
+    resolve: { alias: { '@': join(desktop, 'src/renderer/src') } },
+    plugins: [react(), tailwindcss()],
+    build: {
+      target: 'chrome140',
+      outDir: join(root, 'renderer'),
+      rollupOptions: {
+        input: fileURLToPath(new URL('./codex-link-hints-native-smoke.tsx', import.meta.url)),
+      },
+    },
+  })
+  ensureActive()
+  const rendererOutput = [rendererBuild].flat().flatMap((result) => result.output)
+  const entry = rendererOutput.find((item) => item.type === 'chunk' && item.isEntry)
+  assert(entry, 'native renderer entry missing')
+  const styles = rendererOutput
+    .filter((item) => item.fileName.endsWith('.css'))
+    .map((item) => `<link rel="stylesheet" href="./${item.fileName}">`)
+    .join('')
+  await writeFile(
+    join(root, 'renderer/index.html'),
+    `<!doctype html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'"><title>Codex link acceptance</title>${styles}</head><body><div id="root"></div><script type="module" src="./${entry.fileName}"></script></body></html>`,
+  )
+  for (const [input, name] of [
+    [
+      fileURLToPath(new URL('./codex-link-hints-native-smoke-main.ts', import.meta.url)),
+      'main.cjs',
+    ],
+    [fileURLToPath(new URL('../src/preload/index.ts', import.meta.url)), 'preload.cjs'],
+  ]) {
+    ensureActive()
+    await build({
+      configFile: false,
+      root: desktop,
+      plugins: [externalizeDepsPlugin({ exclude: ['@holi/shared'] })],
+      build: {
+        ssr: true,
+        target: 'node24',
+        outDir: root,
+        emptyOutDir: false,
+        rollupOptions: {
+          input,
+          external: ['electron'],
+          output: {
+            format: 'cjs',
+            entryFileNames: name,
+            banner:
+              name === 'main.cjs'
+                ? `module.paths.unshift(${JSON.stringify(join(desktop, 'node_modules'))});`
+                : '',
+          },
+        },
+      },
+    })
+  }
+  await writeFile(
+    join(root, 'package.json'),
+    JSON.stringify({ name: 'holi-codex-link-hints-1192', main: 'main.cjs' }),
+  )
+
+  ensureActive()
+  await mkdir(join(root, 'frames'))
+  child = spawn(createRequire(import.meta.url)('electron'), [root, '--remote-debugging-port=0'], {
+    env: {
+      PATH: process.env.PATH,
+      LANG: 'en_US.UTF-8',
+      HOME: join(root, 'home'),
+      TMPDIR: tmpdir(),
+      HOLI_1192_ROOT: root,
+      HOLI_1192_EVIDENCE: evidence,
+      HOLI_1192_BIN: provenance.executable,
+      HOLI_1192_HELPER: join(repository, 'scripts/pi-native-tui-process.mjs'),
+      HOLI_1192_NODE: process.execPath,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let endpointText = ''
+  const endpoint = new Promise((resolve, reject) => {
+    for (const stream of [child.stdout, child.stderr])
+      stream.on('data', (chunk) => {
+        endpointText += chunk
+        logs.push(chunk.toString())
+        const address = endpointText.match(
+          /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/[^\s]+)/,
+        )?.[1]
+        if (address) resolve(address)
+      })
+    child.once('error', reject)
+    child.once('exit', () => reject(new Error('Electron exited before debugging endpoint')))
+  })
+  childClosed = new Promise((resolve) =>
+    child.once('close', (code, signal) => resolve({ code, signal })),
+  )
+  application = {
+    close: async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
+      const closed = await bounded(childClosed, 'Electron closure')
+      assert.equal(closed.code, 0, 'Electron fixture exited unsuccessfully')
+    },
+  }
+  connection = await chromium.connectOverCDP(await bounded(endpoint, 'Electron startup'), {
+    noDefaults: true,
+  })
+  const browserContext = connection.contexts()[0]
+  page =
+    browserContext.pages()[0] ?? (await browserContext.waitForEvent('page', { timeout: 10000 }))
+  page.on('console', (message) => logs.push(message.text()))
+  page.on('pageerror', (error) => logs.push(String(error)))
+  const captureFrame = async () => {
+    const encoded = await request('fixture.capture')
+    const bytes = Buffer.from(encoded, 'base64')
+    assert(bytes.length > 100, 'Native capture was empty')
+    const native = await proof()
+    assert.equal(native.native.visible, false, 'Native window became visible')
+    assert.equal(native.native.focused, false, 'Native window received focus')
+    assert.deepEqual(native.native.events, [], 'Native window activation was observed')
+    frames.push({ at: Date.now(), bytes })
+    return bytes
+  }
+  const snapshot = async (name) => writeFile(join(evidence, name + '.png'), await captureFrame())
+  const request = (path, input) =>
+    page.evaluate(
+      async ({ path, input }) => {
+        const response = await window.holi.trpc({ path, ...(input === undefined ? {} : { input }) })
+        if (!response.ok) throw new Error(response.message)
+        return response.data
+      },
+      { path, input },
+    )
+  const proof = () => request('fixture.proof')
+  const until = async (predicate, label, timeout = 10000) => {
+    const deadline = Date.now() + timeout
+    while (Date.now() < deadline) {
+      ensureActive()
+      const current = await proof()
+      assert(!current.error, current.error)
+      if (await predicate(current)) return current
+      await pause(40)
+    }
+    await writeFile(
+      join(evidence, 'failure-state.json'),
+      JSON.stringify(
+        {
+          label,
+          proof: await proof(),
+          state: await page.evaluate(() => window.codexHintFixtureState?.()),
+        },
+        null,
+        2,
+      ),
+    )
+    throw new Error('Native deadline: ' + label)
+  }
+  await page.waitForFunction(() => typeof window.codexHintFixture === 'function')
+  const controls = (value) => page.evaluate((value) => window.codexHintFixture(value), value)
+  const geometry = (await until((proof) => proof.geometry?.cols > 0, 'measured xterm geometry'))
+    .geometry
+  const start = async (mode) => {
+    const native = await request('fixture.start', { ...geometry, mode })
+    await controls({ restart: true, path: 'surface', visible: true, native })
+    await until(
+      (proof) => proof.snapshot.native[0]?.fixtureConsents.length === 2,
+      'approved native setup',
+    )
+  }
+  const compact = (value) => stripVTControlCharacters(value).replace(/\s+/g, '').toLowerCase()
+  const link = page.locator('[data-hint-target="https://example.invalid/fixture"]')
+  const cancel = async () => {
+    await page.keyboard.press('Escape')
+    await page.locator('[data-host-hints]').waitFor({ state: 'detached' })
+  }
+  const hints = async (deadline = Date.now() + 10000) => {
+    assert(Date.now() < deadline, 'Native hint discovery did not settle')
+    let last = -1
+    await until(async (proof) => {
+      const stable = proof.offset === last
+      last = proof.offset
+      return stable
+    }, 'native output stable')
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    )
+    await page.locator('#host-focus').focus()
+    await page.keyboard.press('f')
+    await link.waitFor({ state: 'visible', timeout: Math.max(1, deadline - Date.now()) })
+    const key = await link.getAttribute('data-hint-key')
+    const before = await proof()
+    await captureFrame()
+    const currentKey = await link.evaluateAll((nodes) => nodes[0]?.getAttribute('data-hint-key'))
+    const after = await proof()
+    if (
+      currentKey !== key ||
+      before.offset !== after.offset ||
+      before.resizeReceipts.length !== after.resizeReceipts.length
+    ) {
+      if (await page.locator('[data-host-hints]').count()) await cancel()
+      return hints(deadline)
+    }
+    const targets = await page
+      .locator('[data-hint-target]')
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-hint-target')))
+    assert(
+      !targets.some((label) => /Allow this tool|Yes|No\.|command example/.test(label)),
+      'Transcript became permission control',
+    )
+    return key
+  }
+  await start('success')
+  await until(
+    (proof) => proof.snapshot.consumed.some((event) => event.admitted),
+    'native completed turn',
+  )
+  console.log('PI_PROGRESS: contained native Codex ready')
+  for (const path of ['surface', 'agents']) {
+    await controls({ path })
+    if (path === 'agents')
+      await page.locator('[data-agents-main="session"] [data-session-terminal]').waitFor()
+    for (const theme of ['light', 'dark']) {
+      await controls({ theme })
+      const label = await hints(),
+        before = await proof()
+      await snapshot(path + '-' + theme)
+      await page.keyboard.type(label)
+      await captureFrame()
+      const after = await until(
+        (proof) => proof.opened.length === before.opened.length + 1,
+        'original external callback',
+      )
+      assert.deepEqual(
+        after.writes.slice(before.writes.length),
+        [],
+        'Hint keys leaked to native input',
+      )
+      cases.push({ path, theme, action: 'native-link-activation', status: 'pass' })
+    }
+  }
+  for (const [path, theme] of [
+    ['surface', 'light'],
+    ['agents', 'dark'],
+  ]) {
+    await controls({ path, theme })
+    const stale = await hints()
+    const before = await until((current) => {
+      const applied = current.resizeReceipts.at(-1)?.applied
+      return applied?.columns === current.geometry?.cols && applied?.rows === current.geometry?.rows
+    }, path + ' settled starting geometry')
+    const nativePid = before.nativePids.at(-1)
+    const settledA = before.resizeReceipts.at(-1).applied
+    assert(
+      Number.isInteger(nativePid) && nativePid > 1,
+      'Native terminal pid missing before resize',
+    )
+    const receiptCount = before.resizeReceipts.length
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
+    await controls({ layout: 'compact' })
+    const compact = await until((current) => {
+      const receipt = current.resizeReceipts.at(-1)
+      return (
+        current.resizeReceipts.length > receiptCount &&
+        receipt.applied.columns !== settledA.columns &&
+        receipt.applied.rows !== settledA.rows &&
+        receipt.requested.cols === current.geometry?.cols &&
+        receipt.requested.rows === current.geometry?.rows &&
+        current.offset > receipt.outputBefore
+      )
+    }, path + ' compact kernel resize and native redraw')
+    const compactReceipt = compact.resizeReceipts.at(-1)
+    assert.equal(compactReceipt.nativePid, nativePid)
+    assert.equal(compactReceipt.terminalId, before.terminalId)
+    assert.deepEqual(compactReceipt.applied, {
+      columns: compactReceipt.requested.cols,
+      rows: compactReceipt.requested.rows,
+    })
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
+    await page.locator('[data-host-hints]').waitFor({ state: 'detached' })
+    await snapshot(path + '-' + theme + '-compact')
+    const compactCount = compact.resizeReceipts.length
+    await controls({ layout: 'normal' })
+    const restored = await until((current) => {
+      const receipt = current.resizeReceipts.at(-1)
+      return (
+        current.resizeReceipts.length > compactCount &&
+        receipt.applied.columns === settledA.columns &&
+        receipt.applied.rows === settledA.rows &&
+        receipt.requested.cols === current.geometry?.cols &&
+        receipt.requested.rows === current.geometry?.rows &&
+        current.offset > receipt.outputBefore
+      )
+    }, path + ' restored kernel geometry and native redraw')
+    const restoredReceipt = restored.resizeReceipts.at(-1)
+    assert.equal(restoredReceipt.nativePid, nativePid)
+    assert.equal(restoredReceipt.terminalId, before.terminalId)
+    assert.deepEqual(restoredReceipt.applied, settledA)
+    assert.deepEqual(restoredReceipt.applied, {
+      columns: restoredReceipt.requested.cols,
+      rows: restoredReceipt.requested.rows,
+    })
+    await snapshot(path + '-' + theme + '-restored')
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
+    assert.equal(restored.nativePids.at(-1), nativePid)
+    const staleInputCount = (await proof()).writes.length
+    await page.keyboard.type(stale)
+    assert.deepEqual((await proof()).writes.slice(staleInputCount), [], 'Stale hint key leaked')
+    assert.equal(
+      (await proof()).opened.length,
+      before.opened.length,
+      'Old hint revived after resize',
+    )
+    await cancel()
+    const fresh = await hints()
+    const prior = await proof()
+    await page.keyboard.type(fresh)
+    await until(
+      (current) => current.opened.length === prior.opened.length + 1,
+      'fresh hint callback',
+    )
+    assert.deepEqual((await proof()).writes.slice(prior.writes.length), [], 'Hint key leaked')
+    cases.push({
+      action: path + '-native-resize-and-hint-rediscovery',
+      status: 'pass',
+      nativePid,
+      terminalId: before.terminalId,
+      geometry: { normal: settledA, compact: compactReceipt, restored: restoredReceipt },
+    })
+  }
+  await controls({ path: 'surface' })
+  for (const [name, away, back] of [
+    ['provider', { provider: 'claude' }, { provider: 'codex' }],
+    ['owner', { owner: null }, { owner: 'p0123456789ab' }],
+    ['account', { account: 'other' }, { account: 'isolated-native-fixture' }],
+    ['vault', { remote: 'other/vault' }, { remote: 'fixture/codex-links' }],
+    ['hidden', { visible: false }, { visible: true }],
+    ['disposed-view', { path: 'agents' }, { path: 'surface' }],
+  ]) {
+    const label = await hints(),
+      before = (await proof()).opened.length
+    await controls(away)
+    await controls(back)
+    await page.keyboard.type(label)
+    await captureFrame()
+    assert.equal((await proof()).opened.length, before, name + ' revived stale target')
+    await cancel()
+    cases.push({ action: name + '-a-b-a-rejected', status: 'pass' })
+  }
+  let label = await hints(),
+    before = await proof()
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
+  await request('fixture.redraw')
+  await until((proof) => proof.offset > before.offset, 'real native redraw')
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
+  await link.waitFor({ state: 'detached' })
+  await page.keyboard.type(label)
+  await captureFrame()
+  assert.equal((await proof()).opened.length, before.opened.length)
+  await cancel()
+  cases.push({ action: 'native-output-invalidates', status: 'pass' })
+  await page.locator('.xterm-helper-textarea').focus()
+  before = await proof()
+  await page.keyboard.press('f')
+  await captureFrame()
+  await until(
+    (proof) => proof.writes.slice(before.writes.length).some(({ data }) => data === 'f'),
+    'plain native f',
+  )
+  await page.keyboard.press('Control+c')
+  await captureFrame()
+  await until(
+    (proof) => proof.writes.slice(before.writes.length).some(({ data }) => data === '\u0003'),
+    'native interrupt',
+  )
+  cases.push({ action: 'native-input-passthrough', status: 'pass' })
+  await writeFile(join(evidence, 'link-proof.json'), JSON.stringify(await proof(), null, 2))
+  await start('approval')
+  await until(
+    (proof) =>
+      compact(proof.output).includes('wouldyouliketo') &&
+      compact(proof.output).includes('holi-528-fixture'),
+    'genuine native approval',
+  )
+  await page.locator('#host-focus').focus()
+  before = await proof()
+  await page.keyboard.press('f')
+  await captureFrame()
+  const approvalTargets = await page
+    .locator('[data-hint-target]')
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-hint-target')))
+  assert(!approvalTargets.some((label) => /Yes|proceed|printf|cancel/.test(label)))
+  assert.deepEqual((await proof()).writes.slice(before.writes.length), [])
+  await snapshot('native-approval')
+  await cancel()
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.press('Escape')
+  await captureFrame()
+  await until(
+    (proof) => compact(proof.output).includes('youcanceledtherequest'),
+    'native approval cancellation',
+  )
+  await snapshot('native-cancelled')
+  cases.push({ action: 'native-approval-cancelled-not-hinted', status: 'pass' })
+  await request('fixture.quit')
+  await application.close()
+  application = undefined
+  shutdown = true
+  outcome = 'pass'
+} catch (error) {
+  failure = String(error)
+  console.error(error)
+  if (page && !page.isClosed())
+    await page.screenshot({ path: join(evidence, 'failure.png') }).catch(() => {})
+} finally {
+  if (application) {
+    try {
+      if (page && !page.isClosed())
+        await bounded(
+          page.evaluate(() => window.holi.trpc({ path: 'fixture.quit' })),
+          'Native quit',
+        )
+    } catch (error) {
+      failure = [failure, 'Native quit: ' + error].filter(Boolean).join('; ')
+    }
+    try {
+      await application.close()
+      shutdown = true
+    } catch (error) {
+      failure = [failure, 'Electron close: ' + error].filter(Boolean).join('; ')
+    }
+  }
+  if (child && child.exitCode === null && child.signalCode === null) {
+    child.kill('SIGKILL')
+    try {
+      await bounded(childClosed, 'Electron forced closure')
+      shutdown = true
+    } catch (error) {
+      failure = [failure, 'Electron forced closure: ' + error].filter(Boolean).join('; ')
+      shutdown = false
+    }
+  }
+  await connection?.close().catch(() => {})
+  try {
+    if (frames.length) {
+      const lines = ['ffconcat version 1.0']
+      for (let n = 0; n < frames.length; n++) {
+        const file = join(root, 'frames', n + '.png')
+        await writeFile(file, frames[n].bytes)
+        lines.push(
+          "file '" + file + "'",
+          'duration ' +
+            Math.max(0.04, ((frames[n + 1]?.at ?? frames[n].at + 500) - frames[n].at) / 1000),
+        )
+      }
+      await writeFile(join(root, 'frames.ffconcat'), lines.join('\n'))
+      const encoded = spawnSync(
+        'ffmpeg',
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          join(root, 'frames.ffconcat'),
+          '-vf',
+          'fps=12,format=yuv420p',
+          '-movflags',
+          '+faststart',
+          join(evidence, 'interaction.mp4'),
+        ],
+        { encoding: 'utf8', timeout: 60000 },
+      )
+      if (
+        encoded.status !== 0 ||
+        !(await readFile(join(evidence, 'interaction.mp4'))
+          .then((bytes) => bytes.length > 1000)
+          .catch(() => false))
+      ) {
+        failure =
+          'Interaction encoding failed: ' + (encoded.stderr || encoded.error || 'empty video')
+        outcome = 'unverified'
+      }
+    } else {
+      failure = 'Required interaction video has no captured frames'
+      outcome = 'unverified'
+    }
+    if (outcome === 'pass' && !frames.length) {
+      failure = 'Required interaction video missing'
+      outcome = 'unverified'
+    }
+  } catch (error) {
+    failure = 'Interaction recording failed: ' + error
+    outcome = 'unverified'
+  }
+  let native
+  try {
+    native = JSON.parse(await readFile(join(evidence, 'native-proof.json'), 'utf8'))
+  } catch {}
+  const drained =
+    !child ||
+    (native?.cleanup.ownersDrained &&
+      native?.cleanup.bridgeClosed &&
+      native?.errors.length === 0 &&
+      native.contexts.every((context) =>
+        context.native.every(({ receipt }) =>
+          ['supervisorPid', 'nativePid'].every((key) => {
+            try {
+              process.kill(receipt[key], 0)
+              return false
+            } catch (error) {
+              return error.code === 'ESRCH'
+            }
+          }),
+        ),
+      ))
+  shutdown ??= !child
+  if (!shutdown || !drained) {
+    outcome = 'unverified'
+    failure ??= 'Native cleanup not confirmed'
+  }
+  if (cancelled) {
+    outcome = 'cancelled'
+    failure ??= 'Cancelled: ' + cancelled
+  }
+  await writeFile(join(evidence, 'electron.log'), logs.join('\n'))
+  if (drained && shutdown) await rm(root, { recursive: true, force: true })
+  await writeFile(
+    join(evidence, 'result.json'),
+    JSON.stringify(
+      {
+        outcome,
+        failure,
+        provenance,
+        source,
+        cases,
+        evidence:
+          'Focused Electron fixture using real Codex plus production AgentSurface, AgentsView, SessionTerminal, preload and agentEvents; not full production application',
+        resize: 'xterm geometry receipts acknowledged by the owned native PTY',
+        cleanup: {
+          electronClosed: shutdown,
+          nativeDrained: drained,
+          scratchRemoved: Boolean(drained && shutdown),
+          ...(drained && shutdown ? {} : { retainedRoot: root }),
+        },
+      },
+      null,
+      2,
+    ),
+  )
+}
+process.off('SIGINT', onSignal)
+process.off('SIGTERM', onSignal)
+console.log(JSON.stringify({ outcome, evidence, cases: cases.length }))
+if (outcome !== 'pass') process.exitCode = 1

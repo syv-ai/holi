@@ -1,10 +1,3 @@
-/**
- * What a board card's right-click menu does, and what clearing a Done column
- * asks first (docs/features/planning.md). Every write is one the rest of
- * planning already makes (a field patch, a delete); this only puts them in a
- * menu. A delete is confirmed before anything is removed, and a failure is a
- * toast.
- */
 import { useState, type ReactNode } from 'react'
 import {
   columnFor,
@@ -42,18 +35,15 @@ import { deleteTasksAtom, patchTaskAtom } from '@/state/tasks'
 import { usePlanningVisible } from './planning-visibility'
 import { reportError } from './report-error'
 
-/** What a delete removes, and how the dialog names it. */
 interface Deleting {
   tasks: readonly Task[]
   title: string
 }
 
-/** A day `days` after `day`, both `YYYY-MM-DD`. */
 function daysAfter(day: string, days: number): string {
   return formatDate((parseDate(day) ?? 0) + days * DAY_MS)
 }
 
-/** `day`, keeping the time of day the task's due date had. */
 function dueOn(task: Task, day: string): string {
   const time = task.due === undefined ? null : stampTime(task.due)
   return (time === null ? null : withTime(day, time)) ?? day
@@ -78,17 +68,13 @@ export function useTaskMenu({
   onMove,
 }: {
   statuses: readonly StatusDef[]
-  /** Everyone a task can be assigned to. */
   people: readonly string[]
   today: string
   onOpenTask: (path: string) => void
   onMove: (task: Task, status: string) => void
 }): {
-  /** The card's menu. */
   actions: (task: Task) => MenuAction[]
-  /** Ask, then delete every one of `tasks`: a Done column's Clear. */
   clear: (tasks: readonly Task[], column: string) => void
-  /** The dialogs the menu opens, to render once beside the board. */
   dialogs: ReactNode
 } {
   const visible = usePlanningVisible()

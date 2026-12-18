@@ -11,13 +11,6 @@ import {
 import { useGoogleAccount } from '../account'
 import { initialsOf } from './data'
 
-// ── Nav User ──
-
-/**
- * The Google account connected to this vault. Account management stays in Connections.
- *
- * The full width of the list column, above the mailbox it reads.
- */
 export function NavUser({ onManage, visible }: { onManage: () => void; visible: boolean }) {
   const [open, setOpen] = useState(false)
   useEffect(() => {
@@ -46,7 +39,7 @@ export function NavUser({ onManage, visible }: { onManage: () => void; visible: 
         </Button>
       </DropdownMenuTrigger>
 
-      {/* Content */}
+      {}
       <DropdownMenuContent
         side="bottom"
         align="start"

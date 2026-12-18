@@ -1,15 +1,6 @@
-/**
- * The Google grant's state machine, with no browser and no socket.
- *
- * Everything the flow reaches for is injected, so these tests pin the parts
- * that are invisible until they break in production: the authorization URL's
- * parameters (a missing `prompt=consent` costs you the refresh token an hour
- * later), the state check, and the exchange.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { startLoopbackFlow, type LoopbackServer } from '../main/loopback-flow'
 
-/** A JWT-shaped id_token. Only the payload segment is ever read. */
 function idToken(claims: Record<string, unknown>): string {
   return `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`
 }
@@ -28,7 +19,6 @@ interface FakeServer extends LoopbackServer {
   closed: boolean
 }
 
-/** A token endpoint that always answers with `body`. */
 function tokenFetch(body: Record<string, unknown>): typeof globalThis.fetch {
   return vi.fn(async () => ({
     ok: true,
@@ -37,13 +27,6 @@ function tokenFetch(body: Record<string, unknown>): typeof globalThis.fetch {
   })) as unknown as typeof globalThis.fetch
 }
 
-/**
- * A flow whose redirect echoes back whatever `state` the authorization URL
- * carried — the honest simulation of a browser round-trip, and the only way to
- * exercise the happy path without hardcoding a state the flow invented.
- *
- * `redirect: null` means the browser never arrives.
- */
 async function flowWith(opts: {
   redirect: Record<string, string> | null
   fetch?: typeof globalThis.fetch
@@ -121,7 +104,6 @@ describe('the redirect', () => {
       refreshToken: 'rt-1',
       sub: IDENTITY.sub,
       email: IDENTITY.email,
-      // now() + expires_in
       expiresAt: 1_000_000 + 3_600_000,
     })
     expect(result.tokens.scopes).toContain('https://www.googleapis.com/auth/gmail.readonly')
@@ -152,7 +134,6 @@ describe('the redirect', () => {
     const server: FakeServer = {
       port: 1,
       closed: false,
-      // Deliberately does NOT echo the flow's state.
       waitForRedirect: async () => ({ code: 'c', state: 'not-the-state' }),
       close() {
         server.closed = true

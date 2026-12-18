@@ -1,10 +1,3 @@
-/**
- * Who spoke: a chunk with speech on both channels goes up as two mono
- * requests at once, the microphone's lines Me and the computer's Them, and a
- * chunk with speech on one side goes up once. The microphone's copy of the
- * computer's sound (echo) is not Me. Synthetic stereo PCM and a fake service
- * that hears where the uploaded audio is loud.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Fetch } from '../main/asr'
 import { encodeWav, parseWav, rms } from '../main/wav'
@@ -19,7 +12,6 @@ afterEach(() => {
 
 const RATE = 16_000
 
-/** A tone on one side of a stereo chunk, from one second to another. */
 interface Part {
   side: 'mic' | 'computer'
   from: number
@@ -39,9 +31,6 @@ function stereo(seconds: number, parts: Part[]): Uint8Array {
   return encodeWav(RATE, [left, right])
 }
 
-/** The service: a segment for each loud stretch of the file it is sent, so a
- *  mono mix of both sides is one long segment across every change of
- *  speaker. Counts the requests in flight at once. */
 function hearingService() {
   let inflight = 0
   let most = 0
@@ -113,7 +102,6 @@ describe('who spoke', () => {
       [2, 'Me', 4],
       [3, 'Them', 6],
     ])
-    // The next chunk's lines follow, in order, the earlier ones unchanged.
     await send(1, stereo(8, [{ side: 'computer', from: 1, to: 3, amp: 6000 }]))
     await until(() => m.chunks[1]?.state === 'done')
     expect(lines(m)).toEqual([
@@ -132,7 +120,6 @@ describe('who spoke', () => {
       0,
       stereo(8, [
         { side: 'computer', from: 0, to: 5, amp: 6000 },
-        // The speakers, heard by the microphone a little quieter.
         { side: 'mic', from: 0, to: 5, amp: 1500 },
         { side: 'mic', from: 6, to: 8, amp: 6000 },
       ]),

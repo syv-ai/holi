@@ -1,17 +1,6 @@
-/**
- * The captured audio as main reads it: 16-bit PCM WAV, stereo with the
- * microphone left and the computer's sound right (a mono file is all
- * microphone). Main uploads a mono mix, which halves the upload, or, when both
- * sides speak in a chunk, each channel on its own (`stitcher.ts` says which).
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
-
 export interface Pcm {
   rate: number
-  /** The microphone. */
   left: Int16Array
-  /** The computer's sound; the microphone again for a mono file. */
   right: Int16Array
   channels: 1 | 2
 }
@@ -20,7 +9,6 @@ function bad(why: string): never {
   throw new Error(`not a 16-bit PCM WAV: ${why}`)
 }
 
-/** Read a RIFF/WAVE file's `fmt ` and `data` chunks. */
 export function parseWav(bytes: Uint8Array): Pcm {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4))
@@ -42,7 +30,6 @@ export function parseWav(bytes: Uint8Array): Pcm {
       if (format === null) bad('data before fmt')
       if (format.bits !== 16) bad(`${format.bits}-bit`)
       if (format.channels !== 1 && format.channels !== 2) bad(`${format.channels} channels`)
-      // A recorder that stopped mid-write leaves a size past the end.
       const end = Math.min(body + size, bytes.byteLength)
       const frames = Math.floor((end - body) / (2 * format.channels))
       const left = new Int16Array(frames)
@@ -59,7 +46,6 @@ export function parseWav(bytes: Uint8Array): Pcm {
   return bad('no data chunk')
 }
 
-/** A 16-bit PCM WAV of `channels` interleaved. */
 export function encodeWav(rate: number, channels: Int16Array[]): Uint8Array {
   const frames = channels[0]?.length ?? 0
   const n = channels.length
@@ -87,7 +73,6 @@ export function encodeWav(rate: number, channels: Int16Array[]): Uint8Array {
   return bytes
 }
 
-/** The two channels averaged, as a mono WAV. */
 export function monoWav(pcm: Pcm): Uint8Array {
   if (pcm.channels === 1) return encodeWav(pcm.rate, [pcm.left])
   const mono = new Int16Array(pcm.left.length)
@@ -95,12 +80,10 @@ export function monoWav(pcm: Pcm): Uint8Array {
   return encodeWav(pcm.rate, [mono])
 }
 
-/** One channel as a mono WAV: the microphone (`left`) or the computer. */
 export function channelWav(pcm: Pcm, side: 'left' | 'right'): Uint8Array {
   return encodeWav(pcm.rate, [pcm[side]])
 }
 
-/** Root mean square of one channel between two times, in seconds. */
 export function rms(samples: Int16Array, rate: number, from: number, to: number): number {
   const a = Math.max(0, Math.floor(from * rate))
   const b = Math.min(samples.length, Math.ceil(to * rate))
@@ -110,7 +93,6 @@ export function rms(samples: Int16Array, rate: number, from: number, to: number)
   return Math.sqrt(sum / (b - a))
 }
 
-/** Seconds of audio in a WAV, or null when it cannot be read. */
 export function wavSeconds(bytes: Uint8Array): number | null {
   try {
     const pcm = parseWav(bytes)

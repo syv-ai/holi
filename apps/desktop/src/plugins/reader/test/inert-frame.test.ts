@@ -4,7 +4,6 @@ vi.mock('@/plugin-api', () => ({ openExternal: vi.fn() }))
 
 const { inertFrameDocument } = await import('../renderer/inert-frame')
 
-/** The policy, as the frame document spells it. */
 const INERT_CSP = /content="([^"]*)"/.exec(inertFrameDocument({ background: 'white' }))?.[1] ?? ''
 
 describe('the inert frame', () => {

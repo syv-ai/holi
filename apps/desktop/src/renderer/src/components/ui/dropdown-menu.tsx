@@ -38,10 +38,6 @@ function DropdownMenuContent({
   size = "default",
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
-  /** `wide` fits its items rather than its trigger, up to `max-w-md`: a
-   *  long list of titles opened from an icon (a book's contents). `roomy`
-   *  gives a short menu of plain choices room around each row (the mail
-   *  header's mailbox). */
   size?: "default" | "wide" | "roomy"
 }) {
   const closeAutoFocus = useOverlayAutoFocus(props.onCloseAutoFocus)
@@ -52,7 +48,6 @@ function DropdownMenuContent({
         data-size={size}
         sideOffset={sideOffset}
         align={align}
-        // Holi: grows from its trigger and shrinks back on the house motion (docs/ui-system.md, Motion).
         className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 data-[state=closed]:overflow-hidden data-open:motion-in-origin data-closed:motion-out-origin", size === "wide" && "w-max min-w-64 max-w-md", size === "roomy" && "min-w-48 p-1.5", className )}
         {...props}
         onCloseAutoFocus={closeAutoFocus}
@@ -76,8 +71,6 @@ function DropdownMenuItem({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & {
   inset?: boolean
-  /** Holi: `primary` is a menu's one call to act, filled in the brand
-   *  (Restart to update, docs/features/updates.md). */
   variant?: "default" | "destructive" | "primary"
 }) {
   return (
@@ -255,15 +248,12 @@ function DropdownMenuSubContent({
   size = "default",
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent> & {
-  /** As `DropdownMenuContent`'s `wide`, and scrolls when taller than the room. */
   size?: "default" | "wide"
 }) {
   return (
-    // Holi: portalled, so a parent menu's overflow cannot clip it.
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.SubContent
         data-slot="dropdown-menu-sub-content"
-        // Holi: grows from its trigger and shrinks back on the house motion (docs/ui-system.md, Motion).
         className={cn("z-50 min-w-[96px] origin-(--radix-dropdown-menu-content-transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10 data-open:motion-in-origin data-closed:motion-out-origin", size === "wide" ? "max-h-(--radix-dropdown-menu-content-available-height) w-max min-w-64 max-w-md overflow-x-hidden overflow-y-auto data-[state=closed]:overflow-hidden" : "overflow-hidden", className )}
         {...props}
       />

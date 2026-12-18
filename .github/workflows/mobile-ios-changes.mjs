@@ -11,7 +11,7 @@ const mobileRelevant = [
   /^patches\//,
   /^pnpm-workspace\.yaml$/,
   /^\.npmrc$/,
-  /^\.github\/workflows\/mobile-ios\.yml$/,
+  /^\.github\/workflows\/ci\.yml$/,
   /^\.github\/workflows\/mobile-ios-changes\.(mjs|test\.mjs)$/,
   /^\.node-version$/,
   /^\.nvmrc$/,
@@ -26,8 +26,10 @@ async function main() {
   if (!GITHUB_EVENT_NAME || !GITHUB_EVENT_PATH || !GITHUB_OUTPUT) {
     throw new Error('GitHub event environment is required for change detection')
   }
-  if (GITHUB_EVENT_NAME === 'push' || GITHUB_EVENT_NAME === 'workflow_dispatch') {
+  if (GITHUB_EVENT_NAME === 'push') {
     await appendFile(GITHUB_OUTPUT, 'run=true\n')
+  } else if (GITHUB_EVENT_NAME === 'workflow_dispatch') {
+    await appendFile(GITHUB_OUTPUT, `run=${process.env.INPUT_NATIVE_SUITE === 'mobile-ios'}\n`)
   } else if (GITHUB_EVENT_NAME === 'pull_request') {
     const event = JSON.parse(await readFile(GITHUB_EVENT_PATH, 'utf8'))
     if (!event.pull_request?.base?.sha || !event.pull_request?.head?.sha) {

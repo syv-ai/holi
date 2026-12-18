@@ -3,7 +3,6 @@ import { isAppBundlePath } from '@holi/shared'
 import { folderClaims, folderDocumentAt } from '@/state/folder-documents'
 import { buildTreeData, ROOT_ID } from '@/lib/tree-data'
 
-/** A claim's folder documents, as an app's claim makes them. */
 const apps = folderClaims([
   { match: isAppBundlePath, folder: { surface: 'app', entry: 'index.html' } },
 ])
@@ -13,7 +12,7 @@ const isDocument = (dir: string, has: (path: string) => boolean) =>
 describe('buildTreeData', () => {
   it('nests docs under folder ids and lists top-level under root', () => {
     const data = buildTreeData(['inbox.md', 'projects/roadmap.md', 'projects/ideas.md'])
-    expect(data[ROOT_ID]!.children).toEqual(['projects', 'inbox.md']) // folders first, then alpha
+    expect(data[ROOT_ID]!.children).toEqual(['projects', 'inbox.md'])
     expect(data['projects']!.isFolder).toBe(true)
     expect(data['projects']!.children).toEqual(['projects/ideas.md', 'projects/roadmap.md'])
     expect(data['projects/roadmap.md']!.isFolder).toBe(false)
@@ -21,9 +20,6 @@ describe('buildTreeData', () => {
   })
 
   it("does not filter hidden entries — that is the tree view's job now (isHiddenPath)", () => {
-    // buildTreeData is a pure projection of the paths it is given; FileTree filters
-    // dotfiles upstream via the per-vault show/hide toggle. MEMORY.md is never
-    // hidden (not dot-prefixed), so it stays regardless.
     const data = buildTreeData(['.holi/vault', 'MEMORY.md', 'note.md'])
     expect(data[ROOT_ID]!.children).toEqual(['.holi', 'MEMORY.md', 'note.md'])
   })

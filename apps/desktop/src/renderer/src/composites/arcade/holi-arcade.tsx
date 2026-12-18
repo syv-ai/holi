@@ -1,21 +1,7 @@
 /**
- * The empty view's arcade: a dot grid that melts into the pane behind its
- * content, where the vault's Holis play Paper run (`paper-run.ts`) by
- * themselves; and, once someone takes control (`ArcadeTakeControl`), the
- * same board over the whole pane at full brightness, with a thin HUD along
- * its top.
- *
  * Ported from MonoCode's `features/terminal/ui/TerminalGridBackground.tsx`
- * (https://github.com/hardbeat920/monocode), MIT License, Copyright (c) 2026
- * Nick; see license in this folder. The canvas renderer is theirs: the stamped
- * cells, the cell outlines blitted from a canvas of their own, the sprites,
- * the eased speech bubble, the frame-capped loop, take-control and Escape.
- * Holi's changes: one game, so no slider; its own cast drawn as the Holis'
- * pixel personas (normal in the light theme, the superhero in the dark); colours read off the theme's tokens; a keep-out the content
- * marks (`data-arcade-keepout`); no autoplay under reduced motion; the loop
- * parks while the view is hidden or off screen; the take-control pill lives
- * in the content's flow rather than over it; and the HUD and the pill are
- * Holi's own components.
+ * (https://github.com/hardbeat920/monocode), MIT License, Copyright (c) 2026 Nick;
+ * see license in this folder.
  */
 import { forwardRef, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 
@@ -46,32 +32,20 @@ import { useScoreboard } from './use-scoreboard'
 const CELL = 6
 const GAP = 1
 const PITCH = CELL + GAP
-/** The cell outlines: there, and no more. */
 const BORDER_OPACITY = 0.04
 const PEAK_OPACITY = 0.72
-/** Idle, the board sits behind what you read: this much of a game's light. */
 const IDLE_DIM = 0.3
-/** The Holis themselves are paint, so they dim harder than the cells. */
 const IDLE_SPRITE_DIM = 0.4
 const BUBBLE_OPACITY = 0.95
 const IDLE_BUBBLE_OPACITY = 0.7
 
-/**
- * Idle, the board melts into the pane rather than reading as a layer: it
- * holds the top two-fifths, fading out at their foot the way the files
- * sidebar's rows do, so the rest of the pane is the content's alone; and it
- * is softened at the sides.
- */
 const IDLE_STYLE = {
   '--idle-mask':
     'linear-gradient(to bottom, #000 calc(40% - 6rem), transparent 40%), linear-gradient(to right, transparent, #000 10%, #000 90%, transparent)',
   '--idle-blur': '0.6px',
 } as CSSProperties
-/** Under the logo (the keep-out): a whisper of the board. */
 const KEEP_DIM = 0.12
-/** Cells over which the keep-out's dimming eases back to the open board. */
 const KEEP_FEATHER = 6
-/** How hard the bubble chases its speaker; sprites move cell by cell. */
 const BUBBLE_EASE = 0.2
 const FRAME_MS = 33
 
@@ -86,7 +60,6 @@ const HEADING: Record<string, { x: number; y: number }> = {
   d: { x: 1, y: 0 },
 }
 
-/** A conflict, in pixels of a 5×5 box: a cross, the shape of "these disagree". */
 const CONFLICT_ART = ['#...#', '.#.#.', '..#..', '.#.#.', '#...#']
 
 const MODE_LABEL: Record<ArcadeMode, string> = {
@@ -95,9 +68,6 @@ const MODE_LABEL: Record<ArcadeMode, string> = {
   hard: 'Fast',
 }
 
-/** The theme's colours, as CSS colour strings the canvas takes directly.
- *  The tokens are oklch(), so they are never parsed into numbers: the canvas
- *  is handed the string, and opacity goes through `globalAlpha`. */
 type Ink = { fg: string; surface: string; alert: string }
 
 function readInk(probe: HTMLElement | null): Ink {
@@ -112,12 +82,6 @@ function readInk(probe: HTMLElement | null): Ink {
   }
 }
 
-/**
- * The personas, pre-drawn: one small canvas per character, frame and theme,
- * painted once from its runs the first time the board meets it, so a frame
- * only blits. A sprite pixel is one CSS pixel (whole device pixels at any
- * whole devicePixelRatio), which keeps the figure sharp and about a tile wide.
- */
 const FIGURE = cropBox('full')
 type Frames = Record<'rest' | 'walk' | 'talkA' | 'talkB', HTMLCanvasElement>
 const FRAMES: Record<keyof Frames, Frame> = {
@@ -126,7 +90,6 @@ const FRAMES: Record<keyof Frames, Frame> = {
   talkA: { pose: 'waveA', mouth: 'open', blink: false },
   talkB: { pose: 'waveB', mouth: 'smile', blink: false },
 }
-/** ms a waving frame holds while a Holi talks. */
 const WAVE_MS = 200
 const atlas = [new Map<string, Frames>(), new Map<string, Frames>()] as const
 
@@ -156,8 +119,6 @@ function figure(mascot: string, hero: boolean): Frames {
   return frames
 }
 
-/** A Holi's persona, centred on its tile: facing the way it walks, a pixel
- *  up mid-step, waving while it talks. */
 function drawHoli(
   ctx: CanvasRenderingContext2D,
   sprite: Extract<ArcadeSprite, { kind: 'holi' }>,
@@ -173,7 +134,6 @@ function drawHoli(
       : sprite.frame === 'walk'
         ? frames.walk
         : frames.rest
-  // Whole CSS pixels, so a sprite pixel never straddles two device pixels.
   const left = Math.round(sprite.cx * PITCH + CELL / 2 - 16)
   const top =
     Math.round(sprite.cy * PITCH + CELL / 2 - 16) + FIGURE.y - (sprite.frame === 'walk' ? 1 : 0)
@@ -188,8 +148,6 @@ function drawHoli(
   }
 }
 
-/** A carried paper, in its Holi's colour: a page with its corner turned, or
- *  a checkbox. */
 function drawPaper(
   ctx: CanvasRenderingContext2D,
   sprite: Extract<ArcadeSprite, { kind: 'paper' }>,
@@ -246,14 +204,9 @@ export function HoliArcade({
   onRelease,
   className,
 }: {
-  /** The vault's Holis; empty brings the board's default cast. */
   cast: readonly ArcadeCastMember[]
-  /** Someone has taken control (`ArcadeTakeControl`): the board covers the
-   *  pane at full brightness and takes the keys. */
   playing: boolean
-  /** Whether the owning launcher is displayed rather than parked. */
   displayed?: boolean
-  /** Escape or Release: the only ways out. */
   onRelease: () => void
   className?: string
 }) {
@@ -266,19 +219,14 @@ export function HoliArcade({
   displayedRef.current = displayed
   const scoreRef = useRef(0)
   const carryRef = useRef(0)
-  /** Wakes the loop from outside the effect (take control, say). */
   const kickRef = useRef<() => void>(() => undefined)
   const pauseRef = useRef<() => void>(() => undefined)
-  /** Measures the keep-out again: a game in play has none, since the
-   *  board covers the logo then. */
   const refreshRef = useRef<() => void>(() => undefined)
   const [score, setScore] = useState(0)
   const [carrying, setCarrying] = useState(0)
   const [mode, setMode] = useState<ArcadeMode>('mid')
   const modeRef = useRef(mode)
   modeRef.current = mode
-  /** The slowest speed this run has been played at: what it counts as on
-   *  the scoreboard (`slowerMode`). */
   const runModeRef = useRef<ArcadeMode>(mode)
   const board = useScoreboard()
   const recordRef = useRef(board.record)
@@ -286,19 +234,15 @@ export function HoliArcade({
   const onReleaseRef = useRef(onRelease)
   onReleaseRef.current = onRelease
 
-  // The cast follows the vault without restarting the loop.
   useEffect(() => {
     arcadeRef.current?.setCast(cast)
   }, [cast])
 
-  /** Hand the board over, or take it back: on the arcade, then wake the
-   *  loop. The keep-out goes while a game is on, since it covers the logo. */
   useEffect(() => {
     const arcade = arcadeRef.current
     if (playing === playingRef.current) return
     playingRef.current = playing
     refreshRef.current()
-    // A run ends on release: a new best goes on the vault's scoreboard.
     if (!playing) {
       const finished = scoreRef.current
       const runMode = runModeRef.current
@@ -336,8 +280,6 @@ export function HoliArcade({
     arcade.setCast(cast)
     arcadeRef.current = arcade
 
-    // The cell outlines never move, so they're stroked once here and
-    // blitted each frame instead of thousands of strokeRects per paint.
     const gridCanvas = document.createElement('canvas')
     const gridCtx = gridCanvas.getContext('2d')
     const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -349,7 +291,6 @@ export function HoliArcade({
     let width = 0
     let height = 0
     let stamp = new Float32Array(0)
-    /** 1 for a cell in the open, `KEEP_DIM` under the logo. */
     let shade = new Float32Array(0)
     let ink = readInk(probeRef.current)
     let lastFrame = 0
@@ -368,8 +309,6 @@ export function HoliArcade({
       gridCtx.strokeStyle = ink.fg
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++) {
-          // Faded out under the logo, so it keeps its own dots and the
-          // board has no hard edge around it.
           const under = shade[y * cols + x] ?? 1
           if (under <= KEEP_DIM) continue
           gridCtx.globalAlpha = BORDER_OPACITY * under
@@ -379,8 +318,6 @@ export function HoliArcade({
       gridCtx.globalAlpha = 1
     }
 
-    /** The cells under what the content marks `data-arcade-keepout`, with
-     *  a cell of margin: the board dims there and puts nothing in it. */
     const measureKeepOut = () => {
       const host = root.parentElement
       const box = root.getBoundingClientRect()
@@ -399,7 +336,6 @@ export function HoliArcade({
         const y1 = Math.min(rows, Math.ceil((r.bottom - box.top) / PITCH) + 1)
         if (x1 <= x0 || y1 <= y0) return
         rects.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
-        // Dim inside, easing back to full over `KEEP_FEATHER` cells out.
         const fx0 = Math.max(0, x0 - KEEP_FEATHER)
         const fy0 = Math.max(0, y0 - KEEP_FEATHER)
         const fx1 = Math.min(cols, x1 + KEEP_FEATHER)
@@ -419,8 +355,6 @@ export function HoliArcade({
 
     const still = () => reducedQuery.matches && !playingRef.current
 
-    // Hidden views collapse to zero size, so the loop parks itself there and
-    // the resize observer wakes it once the pane shows again.
     const start = () => {
       if (raf || document.hidden || !onScreen || !displayedRef.current) return
       if (width <= 0 || height <= 0) return
@@ -444,7 +378,6 @@ export function HoliArcade({
       width = rect.width
       height = rect.height
       if (width <= 0 || height <= 0) {
-        // Narrowed out of sight mid-game: give the view back.
         if (playingRef.current) onReleaseRef.current()
         return
       }
@@ -463,7 +396,6 @@ export function HoliArcade({
       start()
     }
 
-    /** Reduced motion and nobody playing: the grid, standing still. */
     const paintStill = () => {
       ctx.clearRect(0, 0, width, height)
       if (gridCanvas.width > 0) ctx.drawImage(gridCanvas, 0, 0, width, height)
@@ -520,8 +452,6 @@ export function HoliArcade({
       }
 
       const target = { x: bubble.x * PITCH, y: bubble.y * PITCH }
-      // Ease towards the speaker, but snap when they wrap round the edge
-      // so the bubble doesn't sail across the whole canvas to catch up.
       const wrapped =
         bubbleAt &&
         (Math.abs(target.x - bubbleAt.x) > width / 3 ||
@@ -558,7 +488,6 @@ export function HoliArcade({
       }
       raf = requestAnimationFrame(draw)
       if (time - lastFrame < FRAME_MS) return
-      // A long gap (a parked loop waking) counts as one frame, not a burst.
       const dt = lastFrame ? Math.min(time - lastFrame, 100) : FRAME_MS
       lastFrame = time
 
@@ -603,7 +532,6 @@ export function HoliArcade({
       ?.querySelectorAll('[data-arcade-keepout]')
       .forEach((el) => resizeObserver.observe(el))
 
-    // The content scrolls over a board that stays put, so the logo moves.
     const host = root.parentElement
     const onScroll = () => {
       measureKeepOut()
@@ -618,8 +546,6 @@ export function HoliArcade({
     })
     visibility.observe(root)
 
-    // The theme is a class and a `data-theme` on <html>; the glass is a
-    // `data-glass`. Any of them can change the tokens.
     const themeObserver = new MutationObserver(recolour)
     themeObserver.observe(document.documentElement, {
       attributes: true,
@@ -640,7 +566,6 @@ export function HoliArcade({
       themeObserver.disconnect()
       arcadeRef.current = null
     }
-    // The cast is handed over by its own effect; this one runs once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -649,8 +574,6 @@ export function HoliArcade({
       kickRef.current()
       return
     }
-    // Park the loop immediately; a later display starts with a fresh frame
-    // timestamp, so time spent hidden is never simulated as a burst.
     pauseRef.current()
   }, [displayed])
 
@@ -661,9 +584,6 @@ export function HoliArcade({
     rootRef.current?.focus()
   }, [])
 
-  // Playing: the board takes the keys while it has the focus. Focus going
-  // elsewhere (the sidebar, say) leaves the game running and the keys alone;
-  // only Escape or Release ends it.
   useEffect(() => {
     if (!playing || !displayed) return
     const root = rootRef.current
@@ -709,15 +629,13 @@ export function HoliArcade({
         className,
       )}
     >
-      {/* The theme's ink, read by the canvas: foreground, the bubble's
-          surface, and the conflicts' colour. */}
+      {}
       <span
         ref={probeRef}
         aria-hidden="true"
         className="text-foreground bg-popover border-destructive hidden"
       />
-      {/* The pane's own ground under a game: opaque on the glass, fading in
-          and out with taking control. */}
+      {}
       <div
         aria-hidden="true"
         className={cn(
@@ -737,7 +655,6 @@ export function HoliArcade({
       </div>
 
       {playing ? (
-        // MonoCode's thin row: the score, the speed, the way out.
         <div className="motion-in-fade absolute inset-x-0 top-0 z-10 grid grid-cols-3 items-center gap-4 px-4 py-3">
           <p className="type-caption flex gap-3 tabular-nums">
             <span>
@@ -772,7 +689,6 @@ export function HoliArcade({
         </div>
       ) : null}
       {playing ? (
-        // The vault's best runs at this speed, the run in play ranked live.
         <ArcadeScoreboard
           players={board.players}
           me={board.me}
@@ -786,20 +702,10 @@ export function HoliArcade({
   )
 }
 
-/**
- * MonoCode's `[ take control · pac-man ]`, as a Button: shown while the
- * pointer is over the board's free ground (`show`) or the button has the
- * keyboard's focus, and in the content's flow, so it never sits on a row.
- * It carries no cursor block and no Enter hint: the game starts when the
- * button is activated, not on Enter anywhere on the page. A filled button,
- * not an outline; once pressed (`taking`) it holds pressed with a spinner
- * while the board fades in over it, so the click is answered at once.
- */
 export const ArcadeTakeControl = forwardRef<
   HTMLButtonElement,
   {
     show: boolean
-    /** Control has been taken: the hand-over is under way or the game is on. */
     taking?: boolean
     onClick: () => void
     className?: string

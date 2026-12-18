@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -86,7 +86,8 @@ try {
     bridge.once('error', reject)
     bridge.listen(0, '127.0.0.1', resolve)
   })
-  for (const name of ['home', 'profile', 'session', 'frames']) await mkdir(join(root, name))
+  for (const name of ['home', 'app-data', 'profile', 'session', 'frames'])
+    await mkdir(join(root, name))
   const rendererBuild = await build({
     configFile: false,
     root: desktop,
@@ -144,7 +145,6 @@ try {
     join(root, 'package.json'),
     JSON.stringify({ name: 'holi-pi-link-hints-805', main: 'main.cjs' }),
   )
-  // Let Electron allocate its own isolated debugging endpoint; no shared fixed port.
   const electron = createRequire(import.meta.url)('electron')
   const env = {
     PATH: process.env.PATH,
@@ -184,20 +184,10 @@ try {
     ws.addEventListener('open', resolve, { once: true })
     ws.addEventListener('error', reject, { once: true })
   })
-  let serial = 0
   const pending = new Map()
   ws.addEventListener('message', (event) => {
     const message = JSON.parse(event.data)
-    if (message.method === 'Page.screencastFrame') {
-      frames.push({ at: Date.now(), bytes: Buffer.from(message.params.data, 'base64') })
-      ws.send(
-        JSON.stringify({
-          id: --serial,
-          method: 'Page.screencastFrameAck',
-          params: { sessionId: message.params.sessionId },
-        }),
-      )
-    } else if (pending.has(message.id)) {
+    if (pending.has(message.id)) {
       const call = pending.get(message.id)
       pending.delete(message.id)
       clearTimeout(call.timer)
@@ -250,12 +240,11 @@ try {
       ...(key.length === 1 && !modifiers ? { text: key } : {}),
     })
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...fields })
+    if (terminal) await captureFrame()
   }
   const proof = () => evaluate(`window.holi.trpc({path:'fixture.proof'}).then(r=>r.data)`)
   const link = `document.querySelector('[data-hint-target="https://example.invalid/fixture"]')`
   const hints = async () => {
-    // The producer's recovery prefix precedes its final redraw. Request only once
-    // that native redraw has reached the renderer and its paint has settled.
     let ready = false
     for (let n = 0; n < 100; n++) {
       const bytes = terminal.output.length
@@ -270,27 +259,52 @@ try {
       'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
     )
     await evaluate(`document.getElementById('host-focus').focus()`)
-    await key('f')
-    const label = await waitFor(`${link}?.getAttribute('data-hint-key')`, 'native link hint')
-    await evaluate(
-      'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
-    )
-    const labels = await evaluate(
-      `Array.from(document.querySelectorAll('[data-hint-target]')).map(e=>e.getAttribute('data-hint-target'))`,
-    )
-    assert(
-      !labels.some((label) => /allow this tool|Yes|No\./.test(label)),
-      'native-looking prose became a target',
-    )
-    return label
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const targets = await evaluate('window.piHintFixtureState().targets')
+      const generation = JSON.stringify(targets)
+      await key('f')
+      const prepared = await waitFor(
+        `(() => {
+          const changed = JSON.stringify(window.piHintFixtureState().targets) !== ${JSON.stringify(generation)};
+          const label = ${link}?.getAttribute('data-hint-key');
+          return changed ? {invalidated:true} : label ? {label} : null;
+        })()`,
+        'native link hint or observed presentation invalidation',
+      )
+      await evaluate(
+        'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+      )
+      const current = await evaluate('window.piHintFixtureState().targets')
+      if (prepared.invalidated || JSON.stringify(current) !== generation) {
+        await cancel()
+        continue
+      }
+      const label = await evaluate(`${link}?.getAttribute('data-hint-key')`)
+      assert.equal(label, prepared.label, 'unchanged native hint request disappeared')
+      const labels = await evaluate(
+        `Array.from(document.querySelectorAll('[data-hint-target]')).map(e=>e.getAttribute('data-hint-target'))`,
+      )
+      assert(
+        !labels.some((label) => /allow this tool|Yes|No\./.test(label)),
+        'native-looking prose became a target',
+      )
+      return label
+    }
+    throw new Error('native hint preparation repeatedly changed presentation')
   }
   const cancel = async () => {
     await key('Escape')
     await waitFor(`!document.querySelector('[data-host-hints]')`, 'cancel hints')
   }
+  const captureFrame = async () => {
+    const image = await evaluate(`window.holi.trpc({path:'fixture.capture'}).then(r=>r.data)`)
+    const bytes = Buffer.from(image, 'base64')
+    assert(bytes.length > 100, 'native capture was empty')
+    frames.push({ at: Date.now(), bytes })
+    return bytes
+  }
   const snapshot = async (name) => {
-    const image = await cdp('Page.captureScreenshot', { format: 'png' })
-    await writeFile(join(evidence, `${name}.png`), Buffer.from(image.data, 'base64'))
+    await writeFile(join(evidence, `${name}.png`), await captureFrame())
   }
   await cdp('Page.enable')
   await cdp('Runtime.enable')
@@ -306,12 +320,6 @@ try {
     terminalSize: { columns: initialGeometry.cols, rows: initialGeometry.rows },
     observeTerminal: async (handle) => {
       terminal = handle
-      await cdp('Page.startScreencast', {
-        format: 'jpeg',
-        quality: 75,
-        maxWidth: 980,
-        maxHeight: 680,
-      })
       for (const path of ['surface', 'agents']) {
         await evaluate(`window.piHintFixture({path:${JSON.stringify(path)}})`)
         if (path === 'agents')
@@ -323,12 +331,21 @@ try {
           await evaluate(`window.piHintFixture({theme:${JSON.stringify(theme)}})`)
           const label = await hints()
           await snapshot(`${path}-${theme}`)
-          const before = (await proof()).opened.length
+          const baseline = await proof()
+          const before = baseline.opened.length
           for (const character of label) await key(character)
           await waitFor(
             `window.holi.trpc({path:'fixture.proof'}).then(r=>r.data.opened.length===${before + 1})`,
             'original modifier-sensitive activation callback',
           )
+          const activated = await proof()
+          assert.equal(activated.opened.at(-1), 'https://example.invalid/fixture')
+          assert.deepEqual(
+            activated.writes,
+            baseline.writes,
+            'hint keys leaked into native PTY input',
+          )
+          await snapshot(`${path}-${theme}-activated`)
           cases.push({ path, theme, action: 'native-link-activation', status: 'pass' })
         }
       }
@@ -404,11 +421,16 @@ try {
       await cancel()
       cases.push({ action: 'plain-f-passthrough', status: 'pass' })
       await snapshot('native-input')
-      await cdp('Page.stopScreencast')
       const receipt = await proof()
+      const renderer = await evaluate('window.piHintFixtureState()')
+      const keyEvents = renderer.hintEvents.filter((event) => event.kind === 'keydown')
+      assert(keyEvents.length > 0 && keyEvents.every((event) => event.trusted === true))
+      assert.equal(receipt.native.visible, false, 'native window became visible')
+      assert.equal(receipt.native.focused, false, 'native window received focus')
+      assert.deepEqual(receipt.native.events, [], 'native window activation was observed')
       await writeFile(
         join(evidence, 'renderer-proof.json'),
-        JSON.stringify({ initialGeometry, ...receipt, cases, inputs }, null, 2),
+        JSON.stringify({ initialGeometry, ...receipt, cases, inputs, renderer }, null, 2),
       )
       return {
         renderer:
@@ -445,51 +467,85 @@ try {
   ws?.close()
   bridge.closeAllConnections()
   if (bridge.listening) await new Promise((resolve) => bridge.close(resolve))
-  if (frames.length) {
-    const lines = ['ffconcat version 1.0']
-    for (let n = 0; n < frames.length; n++) {
-      const file = join(root, 'frames', `${n}.jpg`)
-      await writeFile(file, frames[n].bytes)
-      lines.push(
-        `file '${file}'`,
-        `duration ${Math.max(0.04, ((frames[n + 1]?.at ?? frames[n].at + 250) - frames[n].at) / 1000)}`,
-      )
-    }
-    await writeFile(join(root, 'frames.ffconcat'), lines.join('\n'))
-    const rendered = spawnSync(
-      'ffmpeg',
-      [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-f',
-        'concat',
-        '-safe',
-        '0',
-        '-i',
-        join(root, 'frames.ffconcat'),
-        '-vf',
-        'fps=12,format=yuv420p',
-        '-movflags',
-        '+faststart',
-        join(evidence, 'interaction.mp4'),
-      ],
-      { encoding: 'utf8', timeout: 60000 },
-    )
-    if (rendered.status === 0)
-      video = {
-        file: 'interaction.mp4',
-        sha256: createHash('sha256')
-          .update(await readFile(join(evidence, 'interaction.mp4')))
-          .digest('hex'),
+  try {
+    if (frames.length) {
+      const lines = ['ffconcat version 1.0']
+      for (let n = 0; n < frames.length; n++) {
+        const file = join(root, 'frames', `${n}.png`)
+        await writeFile(file, frames[n].bytes)
+        lines.push(
+          `file '${file}'`,
+          `duration ${Math.max(0.04, ((frames[n + 1]?.at ?? frames[n].at + 250) - frames[n].at) / 1000)}`,
+        )
       }
-    else {
-      outcome = 'unverified'
-      error ??= new Error(`interaction encoding failed: ${rendered.stderr}`)
+      await writeFile(join(root, 'frames.ffconcat'), lines.join('\n'))
+      const rendered = spawnSync(
+        'ffmpeg',
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          join(root, 'frames.ffconcat'),
+          '-vf',
+          'fps=12,format=yuv420p',
+          '-movflags',
+          '+faststart',
+          join(evidence, 'interaction.mp4'),
+        ],
+        { encoding: 'utf8', timeout: 60000 },
+      )
+      if (
+        rendered.status === 0 &&
+        (await readFile(join(evidence, 'interaction.mp4'))).length > 1000
+      )
+        video = {
+          file: 'interaction.mp4',
+          sha256: createHash('sha256')
+            .update(await readFile(join(evidence, 'interaction.mp4')))
+            .digest('hex'),
+        }
+      else {
+        outcome = 'unverified'
+        error ??= new Error(`interaction encoding failed: ${rendered.stderr}`)
+      }
     }
+  } catch (caught) {
+    outcome = 'unverified'
+    error ??= caught
   }
-  await writeFile(join(evidence, 'electron.log'), log)
-  await rm(root, { recursive: true, force: true })
+  if (outcome === 'pass' && !video) {
+    outcome = 'unverified'
+    error ??= new Error('required native interaction video missing or empty')
+  }
+  try {
+    await writeFile(join(evidence, 'electron.log'), log)
+  } catch (caught) {
+    outcome = 'unverified'
+    error ??= caught
+  }
+  try {
+    await rm(root, { recursive: true, force: true })
+  } catch (caught) {
+    outcome = 'unverified'
+    error ??= caught
+  }
+  const scratchRemoved = await readdir(tmpdir()).then(
+    (entries) => !entries.includes(basename(root)),
+    (caught) => {
+      outcome = 'unverified'
+      error ??= caught
+      return false
+    },
+  )
+  if (outcome === 'pass' && (shutdown?.code !== 0 || bridge.listening || !scratchRemoved)) {
+    outcome = 'unverified'
+    error ??= new Error('Electron or isolated profile cleanup was not confirmed')
+  }
   await writeFile(
     join(evidence, 'result.json'),
     JSON.stringify(
@@ -499,7 +555,7 @@ try {
         nativeOutcome: native?.outcome,
         cases,
         video,
-        cleanup: { electron: shutdown, bridgeClosed: !bridge.listening, scratchRemoved: true },
+        cleanup: { electron: shutdown, bridgeClosed: !bridge.listening, scratchRemoved },
       },
       null,
       2,

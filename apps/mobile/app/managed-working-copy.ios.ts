@@ -1,13 +1,17 @@
-import { isRemote } from '@holi/shared/mobile-path-safety'
+import { isRemote, isValidWorkingCopyBranch } from '@holi/shared/mobile-path-safety'
 import {
   NativeGitFailure as TransportFailure,
   checkedNativeGit as checked,
   authorizeCommittedTree,
   integrateNativeWorkingCopy,
   abortNativeWorkingCopyMerge,
+  acknowledgeNativeWorkingCopyMerge,
+  completeNativeWorkingCopyMerge,
 } from './native-integration.ios'
 import { recoverGit } from './native-recovery.ios'
 import { nativeWorkingCopy } from './native-working-copy.ios'
+import { createNativeWorkingCopyCommit } from './native-recovery.ios'
+import { mobileGitPathPolicy } from '@holi/shared/mobile-path-safety'
 import { nativeFiles } from './native-files.ios'
 import { recoverMoves } from './storage-move'
 import { validateStoragePath } from './operation-gate'
@@ -16,6 +20,7 @@ import {
   createWorkingCopy,
   type ManagedWorkingCopyIdentity,
   type ManagedWorkingCopyNative,
+  type AcquisitionSignal,
 } from './working-copy'
 
 type Checkpoint = 'prepared' | 'fetched' | 'authorized' | 'before-publication' | 'after-publication'
@@ -23,8 +28,8 @@ type Options = {
   endpoint?: string
   username?: string
   runId?: string
-  /** Synchronous native checkpoint; never reenter the checkout from this callback. */
   onNativeIntegrationCheckpoint?: (phase: string, path: string) => void
+  onPublicationCheckpoint?: (phase: string, path: string) => void
   onCheckpoint?: (
     phase: Checkpoint,
     paths: { stage: string; container: string; target: string },
@@ -39,13 +44,14 @@ function identity(value: NSDictionary<string, NSObject>): ManagedWorkingCopyIden
   }
 }
 
-/** Composes the portable working-copy interface with the embedded iOS implementation. */
 export function createManagedWorkingCopyIOS(
   target: { remote: string; root: string; branch: string },
-  credential: string,
+  credential?: string | (() => string | undefined),
   options: Options = {},
 ) {
   const { remote, root, branch } = target
+  if (!isValidWorkingCopyBranch(branch))
+    throw new TransportFailure('rejected', 'Invalid vault branch')
   if (!isRemote(remote)) throw new TransportFailure('rejected', 'Invalid vault identity')
   const separator = remote.indexOf('/')
   const owner = remote.slice(0, separator)
@@ -104,20 +110,96 @@ export function createManagedWorkingCopyIOS(
         target: String(receipt.objectForKey('targetPath')),
       })
   }
-  const run = (operation: 'clone' | 'fetch', path: string, selected: string, token: string) =>
-    checked((error) =>
-      client.runSelectedBranchOperationRootRemoteOwnerRepositoryNameBranchUsernamePasswordError(
-        operation,
+  const transport = (
+    start: (
+      cancellation: HoliGitCancellation,
+      completion: (result: NSDictionary<string, NSObject> | null, error: NSError | null) => void,
+    ) => void,
+    signal?: AcquisitionSignal,
+  ) => {
+    const cancellation = HoliGitCancellation.alloc().init()
+    const cancel = () => cancellation.cancel()
+    signal?.addEventListener('abort', cancel)
+    if (signal?.aborted) cancel()
+    return new Promise<void>((resolve, reject) => {
+      try {
+        start(cancellation, (result, error) => {
+          try {
+            checked((ref) => {
+              if (error) ref.value = error
+              return result
+            })
+            resolve()
+          } catch (failure) {
+            reject(failure)
+          }
+        })
+      } catch (error) {
+        reject(error)
+      }
+    }).finally(() => signal?.removeEventListener('abort', cancel))
+  }
+  const acquireStage = (
+    path: string,
+    selected: string,
+    token: string,
+    signal?: AcquisitionSignal,
+  ) =>
+    transport((cancellation, completion) => {
+      client.acquireAtRootBranchUsernamePasswordCancellationCompletion(
         path,
-        endpoint,
-        owner,
-        repository,
         selected,
         username,
         token,
-        error,
-      ),
-    )
+        cancellation,
+        completion,
+      )
+    }, signal)
+  const finishReceipt = (receipt: NSDictionary<string, NSObject>, signal?: AcquisitionSignal) => {
+    const cancellation = HoliGitCancellation.alloc().init()
+    let checkpointFailure: unknown
+    let checkpointFailed = false
+    const checkpoint = options.onPublicationCheckpoint
+      ? (phase: string, path: string) => {
+          try {
+            options.onPublicationCheckpoint?.(phase as 'before-rename' | 'after-rename', path)
+          } catch (error) {
+            if (!checkpointFailed) checkpointFailure = error
+            checkpointFailed = true
+            if (phase === 'before-rename') cancellation.cancel()
+          }
+        }
+      : null
+    const cancel = () => cancellation.cancel()
+    signal?.addEventListener('abort', cancel)
+    if (signal?.aborted) cancel()
+    return new Promise<void>((resolve, reject) => {
+      try {
+        acquisition.finishReceiptCancellationCheckpointCompletion(
+          receipt,
+          cancellation,
+          checkpoint,
+          (result, error) => {
+            try {
+              if (checkpointFailed) {
+                reject(checkpointFailure)
+                return
+              }
+              checked((ref) => {
+                if (error) ref.value = error
+                return result
+              })
+              resolve()
+            } catch (failure) {
+              reject(failure)
+            }
+          },
+        )
+      } catch (error) {
+        reject(error)
+      }
+    }).finally(() => signal?.removeEventListener('abort', cancel))
+  }
   const native: ManagedWorkingCopyNative = {
     ...nativeWorkingCopy,
     async canonicalRoot(path) {
@@ -128,8 +210,6 @@ export function createManagedWorkingCopyIOS(
         if (expected.nativeId) throw new TransportFailure('stale', 'Managed checkout disappeared')
         return
       }
-      // Read only the binding before recovery; do not let a stale handle recover
-      // a replacement checkout, and do not access Git before storage recovery.
       const binding = identity(checked((error) => records.readIdentityAtRootError(path, error)))
       if (
         binding.remote !== expected.remote ||
@@ -148,23 +228,34 @@ export function createManagedWorkingCopyIOS(
           checked((error) => acquisition.finishReceiptError(receipt, error))
       }
     },
+    async commit(path, binding, metadata) {
+      return createNativeWorkingCopyCommit(
+        options.onNativeIntegrationCheckpoint,
+        client,
+      ).commitWorkingCopy(
+        path,
+        binding.remote,
+        binding.branch,
+        mobileGitPathPolicy,
+        metadata,
+        binding.nativeId,
+      )
+    },
     async identity(path) {
       const binding = reopen(path)
       return { remotes: [binding.remote], branch: binding.branch, attached: true }
     },
-    async prepare(path, requestedRemote, selected, token) {
+    async prepare(path, requestedRemote, selected, token, signal?: AcquisitionSignal) {
+      if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
       if (requestedRemote !== remote)
         throw new TransportFailure('rejected', 'Acquisition remote mismatch')
       const previous = receipts(path)
       for (const receipt of previous) {
         const record = receipt.objectForKey('receipt') as NSDictionary<string, NSObject>
-        if (
-          String(record.objectForKey('remote')) !== remote ||
-          String(record.objectForKey('branch')) !== selected
-        )
+        if (String(record.objectForKey('remote')) !== remote)
           throw new TransportFailure(
             'recovery-needed',
-            'Interrupted acquisition belongs to another selection',
+            'Interrupted acquisition belongs to another remote',
           )
       }
       if (exists(path)) {
@@ -176,8 +267,13 @@ export function createManagedWorkingCopyIOS(
         }
         return binding
       }
-      // Resume a complete metadata stage; incomplete network stages remain intact.
       let receipt = previous.find((item) => {
+        const record = item.objectForKey('receipt') as NSDictionary<string, NSObject>
+        if (
+          String(record.objectForKey('remote')) !== remote ||
+          String(record.objectForKey('branch')) !== selected
+        )
+          return false
         const stage = String(item.objectForKey('stagePath'))
         try {
           const binding = reopen(stage)
@@ -192,7 +288,7 @@ export function createManagedWorkingCopyIOS(
           acquisition.beginAtTargetRemoteBranchRunIdError(path, remote, selected, runId, error),
         )
         await checkpoint('prepared', receipt)
-        run('clone', String(receipt.objectForKey('stagePath')), selected, token)
+        await acquireStage(String(receipt.objectForKey('stagePath')), selected, token, signal)
       }
       const stage = String(receipt.objectForKey('stagePath'))
       await checkpoint('fetched', receipt)
@@ -210,7 +306,7 @@ export function createManagedWorkingCopyIOS(
           throw new TransportFailure('rejected', 'Acquisition checkpoint refused')
         await checkpoint('before-publication', receipt)
       }
-      checked((error) => acquisition.finishReceiptError(receipt, error))
+      await finishReceipt(receipt, signal)
       await checkpoint('after-publication', receipt)
       return reopen(path)
     },
@@ -220,9 +316,23 @@ export function createManagedWorkingCopyIOS(
     async reopen(path) {
       return reopen(path)
     },
-    async fetch(path, binding, token) {
+    async fetch(path, binding, token, signal) {
+      if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
       if (binding.remote !== remote) throw new TransportFailure('rejected', 'Fetch remote mismatch')
-      run('fetch', path, binding.branch, token)
+      const expected = NSDictionary.dictionaryWithObjectsForKeys(
+        [binding.remote, binding.branch, binding.nativeId],
+        ['remote', 'branch', 'nativeId'],
+      )
+      await transport((cancellation, completion) => {
+        client.fetchManagedIdentityUsernamePasswordCancellationCompletion(
+          path,
+          expected,
+          username,
+          token,
+          cancellation,
+          completion,
+        )
+      }, signal)
     },
     async integrate(path, binding, metadata) {
       integrateNativeWorkingCopy(
@@ -231,6 +341,27 @@ export function createManagedWorkingCopyIOS(
         binding,
         options.onNativeIntegrationCheckpoint,
         metadata,
+      )
+    },
+    async acknowledgeMerge(path, binding, mergeId, resultEntries) {
+      return acknowledgeNativeWorkingCopyMerge(
+        client,
+        path,
+        binding,
+        mergeId,
+        resultEntries,
+        options.onNativeIntegrationCheckpoint,
+      )
+    },
+    async completeMerge(path, binding, mergeId, acknowledgmentId, metadata) {
+      return completeNativeWorkingCopyMerge(
+        client,
+        path,
+        binding,
+        mergeId,
+        acknowledgmentId,
+        metadata,
+        options.onNativeIntegrationCheckpoint,
       )
     },
     async abortMerge(path, binding, mergeId) {
@@ -242,14 +373,25 @@ export function createManagedWorkingCopyIOS(
         options.onNativeIntegrationCheckpoint,
       )
     },
-    async publish(path, binding, token) {
+    async publish(path, binding, token, signal) {
+      if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
       if (binding.remote !== remote)
         throw new TransportFailure('rejected', 'Publication remote mismatch')
       const plan = checked((error) => client.committedEntriesHistoryError(path, true, error))
       authorizeCommittedTree(plan)
-      checked((error) =>
-        client.publishManagedPlanUsernamePasswordError(path, plan, username, token, error),
-      )
+      for (const key of ['remote', 'branch', 'nativeId'] as const)
+        if (String(plan.objectForKey(key)) !== binding[key])
+          throw new TransportFailure('stale', 'Publication plan identity changed')
+      await transport((cancellation, completion) => {
+        client.publishManagedPlanUsernamePasswordCancellationCompletion(
+          path,
+          plan,
+          username,
+          token,
+          cancellation,
+          completion,
+        )
+      }, signal)
     },
   }
   return {

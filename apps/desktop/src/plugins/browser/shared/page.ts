@@ -1,43 +1,28 @@
-/**
- * One browser tab as both sides see it (docs/features/browser.md), and the
- * rules for what a tab may show.
- *
- * Pure and browser-safe: main and the renderer read the same rules.
- */
-
-/** Why a page did not load, as Chromium said it. */
 export interface PageError {
   code: number
   description: string
   url: string
 }
 
-/** One tab, as main last saw it. */
 export interface PageInfo {
   id: string
-  /** Empty for a tab that has shown nothing yet. */
   url: string
   title: string
   loading: boolean
   canGoBack: boolean
   canGoForward: boolean
-  /** The site's icon, as the page names it. */
   favicon: string | null
   error: PageError | null
 }
 
-/** A page as the agent reads it (`holi browser read`). */
 export interface PageRead {
   id: string
   url: string
   title: string
-  /** Its text, each control numbered (`[3] button "Sign in"`). */
   text: string
-  /** The text was cut at the limit: scroll and read again for the rest. */
   truncated: boolean
 }
 
-/** A renderer-issued, presentation-scoped hint operation. */
 export interface PageHintScope {
   tab: string
   nonce: string
@@ -45,7 +30,6 @@ export interface PageHintScope {
   request: number
 }
 
-/** A discovered visible target in page CSS coordinates. */
 export interface PageHintTarget {
   id: string
   label: string
@@ -58,9 +42,6 @@ export interface PageHintSnapshot {
   targets: PageHintTarget[]
 }
 
-/** Main-owned identity for one hint snapshot and its lifetime. `origin` is an opaque
- * request token, never the page URL/origin; `snapshot` and `geometry` bind all
- * page-side effects to the exact discovery and layout that produced them. */
 export interface PageHintOwner extends PageHintScope {
   origin: string
   snapshot: number
@@ -86,15 +67,11 @@ export type PageHintEvent =
       shiftKey?: boolean
     })
 
-/** Where to scroll (`holi browser scroll`). */
 export type ScrollTo = 'down' | 'up' | 'top' | 'bottom'
 export const SCROLL_TO: readonly ScrollTo[] = ['down', 'up', 'top', 'bottom']
 
-/** The search a typed phrase that is not an address goes to. */
 const SEARCH = 'https://duckduckgo.com/?q='
 
-/** Whether a tab may show `url`: the web, and the blank page. Anything else
- *  (`file:`, Holi's own schemes, `javascript:`) is refused. */
 export function isPageUrl(url: string): boolean {
   if (url === 'about:blank') return true
   try {
@@ -105,12 +82,6 @@ export function isPageUrl(url: string): boolean {
   }
 }
 
-/**
- * What a typed address means: a web address as it is, a bare host
- * (`example.com`, `localhost:3000`) over https (http for this machine), and
- * anything else a search. Null for nothing typed, or a scheme a tab may not
- * show.
- */
 export function addressFor(typed: string): string | null {
   const text = typed.trim()
   if (text === '') return null
@@ -124,14 +95,11 @@ export function addressFor(typed: string): string | null {
   return SEARCH + encodeURIComponent(text)
 }
 
-/** A page's name for its tab: its title, else its host, else "New Tab". */
 export function pageLabel(page: Pick<PageInfo, 'title' | 'url'>): string {
   if (page.title.trim() !== '') return page.title.trim()
   try {
     const { host } = new URL(page.url)
     if (host !== '') return host.replace(/^www\./, '')
-  } catch {
-    // No address yet.
-  }
+  } catch {}
   return 'New Tab'
 }

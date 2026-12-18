@@ -29,9 +29,7 @@ const DEFAULT_VIEW_COMPONENTS: Record<CalendarView, ComponentType> = {
 }
 
 interface EventCalendarContentProps extends HTMLAttributes<HTMLDivElement> {
-  /** Swap individual view implementations. */
   components?: Partial<Record<CalendarView, ComponentType>>
-  /** Replaces the switchboard entirely; read useEventCalendarView() inside. */
   children?: ReactNode
   asChild?: boolean
 }
@@ -52,8 +50,6 @@ function EventCalendarContent({
     ...viewConfig.components,
     ...components,
   }
-  // A spread copies keys that hold `undefined`, so `components={{ month: isPro
-  // ? ProMonth : undefined }}` would erase the default and render <undefined />.
   const ActiveView = resolved[view] ?? DEFAULT_VIEW_COMPONENTS[view]
 
   const Comp = asChild ? Slot.Root : "div"

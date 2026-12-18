@@ -6,7 +6,6 @@ function ResizablePanelGroup({
   animateFirst = false,
   ...props
 }: ResizablePrimitive.GroupProps & {
-  /** Slide the first panel's width when it changes, except while its divider is dragged. */
   animateFirst?: boolean
 }) {
   return (
@@ -34,8 +33,6 @@ function ResizableHandle({
   ...props
 }: ResizablePrimitive.SeparatorProps & {
   withHandle?: boolean
-  /** Holi: `grip` is a wider hit area whose line darkens to the theme's quiet
-   *  neutral (`ring`) on hover and drag, never the accent. */
   variant?: "default" | "grip"
 }) {
   return (

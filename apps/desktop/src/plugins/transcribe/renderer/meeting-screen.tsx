@@ -1,8 +1,3 @@
-/**
- * The meeting the tab shows: fetched when opened, then kept current by main's
- * events. While it records it is the live view; once stopped, or opened from
- * the list, it is the review.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useCallback, useEffect, useState } from 'react'
 import { Skeleton } from '@/components/ui/skeleton'

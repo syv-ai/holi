@@ -3,7 +3,6 @@ import { Chunker, type ChunkerOptions, type ClosedChunk } from '../renderer/audi
 
 const RATE = 16_000
 
-/** A deterministic noise source, uniform in ±amplitude. */
 function noise(seconds: number, amplitude: number, seed = 1): Float32Array {
   const out = new Float32Array(Math.round(seconds * RATE))
   let s = seed
@@ -14,14 +13,12 @@ function noise(seconds: number, amplitude: number, seed = 1): Float32Array {
   return out
 }
 
-/** Speech stands in as a 300 Hz tone (6 whole cycles a frame, so every frame is equally loud). */
 function tone(seconds: number, amplitude = 0.1): Float32Array {
   const out = new Float32Array(Math.round(seconds * RATE))
   for (let i = 0; i < out.length; i++) out[i] = amplitude * Math.sin((2 * Math.PI * 300 * i) / RATE)
   return out
 }
 
-/** A quiet room: about -65 dBFS. */
 const hush = (seconds: number): Float32Array => noise(seconds, 0.001)
 
 function join(...parts: Float32Array[]): Float32Array {
@@ -34,7 +31,6 @@ function join(...parts: Float32Array[]): Float32Array {
   return out
 }
 
-/** Feeds a mono signal to the left (or right) channel in odd-sized blocks, then flushes. */
 function run(
   signal: Float32Array,
   options: Partial<ChunkerOptions> = {},
@@ -67,7 +63,6 @@ describe('Chunker', () => {
 
   it('cuts at the first 300 ms pause after minChunk, in the middle of the pause', () => {
     const chunks = run(join(tone(7), hush(1), tone(7), hush(1), tone(2)))
-    // The pause starts at 7 s and is a pause by 7.3 s; the cut leaves 140 ms of it to the next chunk.
     expect(shape(chunks)).toEqual([
       [0, 0, 7.16],
       [1, 7.16, 8],
@@ -101,7 +96,6 @@ describe('Chunker', () => {
   })
 
   it('makes a forced cut at the quietest place of the last two seconds', () => {
-    // Quieter speech (still speech) from 11.0 to 11.1 s: the cut lands at its end.
     const chunks = run(join(tone(11), tone(0.1, 0.02), tone(3)))
     expect(chunks[0]!.duration).toBeCloseTo(11.1, 6)
     expect(chunks[1]!.start).toBeCloseTo(11.1, 6)
@@ -119,7 +113,6 @@ describe('Chunker', () => {
   it('drops a chunk of silence mid-stream without leaving a gap in the numbers or the clock', () => {
     const chunks = run(join(tone(7), hush(20), tone(7)))
     expect(chunks.map((c) => c.n)).toEqual([0, 1])
-    // The second chunk starts once the long silence is over, true to the clock.
     expect(chunks[1]!.start).toBeGreaterThan(20)
     expect(chunks[1]!.start).toBeLessThanOrEqual(27)
   })
@@ -138,7 +131,6 @@ describe('Chunker', () => {
   })
 
   it('adapts its threshold to a noisy room', () => {
-    // A -40 dBFS hiss under speech 25 dB louder: the hiss alone still counts as a pause.
     const room = (seconds: number, seed: number): Float32Array => noise(seconds, 0.017, seed)
     const speech = (seconds: number, seed: number): Float32Array => {
       const out = room(seconds, seed)

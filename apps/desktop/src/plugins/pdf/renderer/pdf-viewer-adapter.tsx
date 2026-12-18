@@ -2,6 +2,7 @@ import { useEffect, useImperativeHandle, useRef, forwardRef } from 'react'
 import {
   EmbedPdfContainer,
   type PDFViewerProps,
+  type DocumentManagerCapability,
   type PDFViewerRef,
   type PluginRegistry,
   type ScrollCapability,
@@ -9,11 +10,6 @@ import {
   type ZoomCapability,
 } from '@embedpdf/react-pdf-viewer'
 
-/**
- * EmbedPDF's stock element disconnects its Preact tree whenever it is moved.
- * Electron's `moveBefore` preserves this adapter's native viewer by invoking
- * `connectedMoveCallback` instead; ordinary removal keeps the package cleanup.
- */
 class HoliPdfContainer extends EmbedPdfContainer {
   afterMove?: () => void
 
@@ -23,12 +19,9 @@ class HoliPdfContainer extends EmbedPdfContainer {
 }
 
 const TAG = 'holi-pdf-container'
-// Covers EmbedPDF's 300ms search-query rehydration and post-paint effects.
 const LAYOUT_QUIET_MS = 400
 if (!customElements.get(TAG)) customElements.define(TAG, HoliPdfContainer)
 
-/** Responsive search sidebars re-scroll their selected hit when they remount.
- * Keep the reading position while a resize or pane move settles, unless the person acts. */
 function preserveReadingPosition(
   element: HoliPdfContainer,
   registry: PluginRegistry,
@@ -50,8 +43,6 @@ function preserveReadingPosition(
     return {
       documentId,
       page,
-      // Express the viewport's top-left in the visible page's PDF coordinate
-      // space. EmbedPDF's layout/zoom owns the conversion back to scroll pixels.
       x: visible === undefined ? 0 : visible.original.pageX - visible.viewportX / scale,
       y: visible === undefined ? 0 : visible.original.pageY - visible.viewportY / scale,
     }
@@ -78,8 +69,6 @@ function preserveReadingPosition(
     const metrics = port.getMetrics()
     const pageChanged = page.getCurrentPage() !== target.page
     const scale = zoom.forDocument(target.documentId).getState().currentZoomLevel
-    // Rectangle lookup takes a zero-based index. Visibility coordinates already
-    // follow the rotated layout, so do not rotate the anchor a second time.
     const anchor = page.getRectPositionForPage(
       target.page - 1,
       { origin: { x: target.x, y: target.y }, size: { width: 0, height: 0 } },
@@ -96,8 +85,6 @@ function preserveReadingPosition(
   }
   const settle = () => {
     clearTimeout(timer)
-    // Sidebar effects run after paint, and its debounced query can start another
-    // smooth scroll. Wait for both viewport resizing and scrolling to go quiet.
     timer = setTimeout(() => {
       timer = undefined
       restore()
@@ -107,8 +94,6 @@ function preserveReadingPosition(
   element.afterMove = () => {
     const documentId = registry.getStore().getState().core.activeDocumentId
     if (documentId === null) return
-    // moveBefore invokes this after the DOM move, by which point layout may
-    // already have reset the viewer's page and viewport metrics.
     position ??= lastPosition ?? readPosition(documentId)
     settle()
   }
@@ -132,15 +117,10 @@ function preserveReadingPosition(
     if (position === null) {
       const documentId = registry.getStore().getState().core.activeDocumentId
       if (documentId === null || !hasLayout(documentId)) return
-      // The viewer reports zero-sized resize events while opening; those are
-      // initialization, not a layout change to undo. Establish a baseline once
-      // the viewport has real dimensions, then preserve it across later resizes.
       if (lastPosition === null) {
         lastPosition = readPosition(documentId)
         return
       }
-      // A responsive layout can reset the viewer without moving its host.
-      // Start from the position recorded before the resize, not the new metrics.
       position = lastPosition
     }
     settle()
@@ -149,7 +129,6 @@ function preserveReadingPosition(
   if (documentId !== null && hasLayout(documentId)) lastPosition = readPosition(documentId)
   const unsubscribeResize = viewport.onViewportResize(resized)
   const unsubscribeScroll = viewport.onScrollChange(changed)
-  // Window capture precedes Holi's document-level PDF shortcut guard.
   const userInput = (event: Event) => {
     const interactionHost = getInteractionHost() ?? element
     if (!event.composedPath().includes(interactionHost)) return
@@ -176,9 +155,28 @@ function preserveReadingPosition(
   }
 }
 
-/** Keeps EmbedPDF's viewer alive when Holi parks and reattaches a PDF pane. */
+function intersects(left: DOMRect, right: DOMRect): boolean {
+  return (
+    Math.min(left.right, right.right) > Math.max(left.left, right.left) &&
+    Math.min(left.bottom, right.bottom) > Math.max(left.top, right.top)
+  )
+}
+
+function isPdfPageRaster(image: HTMLImageElement): boolean {
+  const layer = image.parentElement
+  const page = layer?.parentElement
+  return (
+    image.closest('#document-content') !== null &&
+    image.src.startsWith('blob:') &&
+    layer?.firstElementChild === image &&
+    layer.style.position === 'relative' &&
+    page?.style.position === 'absolute' &&
+    (page.style.transformOrigin === '0px 0px' || page.style.transformOrigin === '0 0') &&
+    page.style.transform.startsWith('matrix(')
+  )
+}
+
 type PdfViewerAdapterProps = PDFViewerProps & {
-  /** The view that owns keyboard dispatch; defaults to the viewer element. */
   getInteractionHost?: () => HTMLElement | null
 }
 
@@ -217,13 +215,15 @@ export const PdfViewerAdapter = forwardRef<PDFViewerRef, PdfViewerAdapterProps>(
         )
       }
       const replaySurface = () => publishSurface(true)
-      // The shell may mount after a retained PDF pane. Keep this narrow plugin
-      // seam replayable rather than relying on React effect ordering.
       window.addEventListener('holi:vim-host-hint-surface-request', replaySurface)
       publishSurface(true)
       onInit?.(element)
       let live = true
       let releasePosition: (() => void) | undefined
+      let presentationObserver: MutationObserver | undefined
+      let presentationCheck: (() => void) | undefined
+      let releaseErrors: (() => void) | undefined
+      let imageError: ((event: Event) => void) | undefined
       const registry = element.registry
       void registry.then((ready) => {
         if (!live) return
@@ -233,16 +233,104 @@ export const PdfViewerAdapter = forwardRef<PDFViewerRef, PdfViewerAdapterProps>(
           getInteractionHost ?? (() => element),
         )
         onReady?.(ready)
+        const root = element.shadowRoot
+        if (!root) return
+        const manager = ready.getPlugin('document-manager')?.provides?.() as
+          DocumentManagerCapability | undefined
+        releaseErrors = manager?.onDocumentError(({ documentId, message }) => {
+          if (live && ready.getStore().getState().core.activeDocumentId === documentId)
+            root.dispatchEvent(new CustomEvent('holi:pdf-display-error', { detail: message }))
+        })
+        const checkRenderedPage = () => {
+          const documentContent = root.querySelector<HTMLElement>('#document-content')
+          if (documentContent === null) return
+          const viewport = root.querySelector<HTMLElement>('.bg-bg-app[style*="overflow: auto"]')
+          if (viewport === null) return
+          const viewportBounds = viewport.getBoundingClientRect()
+          for (const image of documentContent.querySelectorAll<HTMLImageElement>('img')) {
+            const imageBounds = image.getBoundingClientRect()
+            if (
+              !isPdfPageRaster(image) ||
+              viewportBounds.width <= 0 ||
+              viewportBounds.height <= 0 ||
+              !image.complete ||
+              image.naturalWidth <= 0 ||
+              image.naturalHeight <= 0 ||
+              imageBounds.width <= 0 ||
+              imageBounds.height <= 0 ||
+              !intersects(imageBounds, viewportBounds) ||
+              !intersects(imageBounds, element.getBoundingClientRect())
+            )
+              continue
+            let visibleBounds = {
+              top: Math.max(imageBounds.top, viewportBounds.top),
+              bottom: Math.min(imageBounds.bottom, viewportBounds.bottom),
+              left: Math.max(imageBounds.left, viewportBounds.left),
+              right: Math.min(imageBounds.right, viewportBounds.right),
+            }
+            for (
+              let ancestor = image.parentElement;
+              ancestor !== null;
+              ancestor = ancestor.parentElement
+            ) {
+              const style = getComputedStyle(ancestor)
+              if (
+                /(auto|scroll|hidden|clip)/.test(
+                  `${style.overflow} ${style.overflowX} ${style.overflowY}`,
+                )
+              ) {
+                const clip = ancestor.getBoundingClientRect()
+                visibleBounds = {
+                  top: Math.max(visibleBounds.top, clip.top),
+                  bottom: Math.min(visibleBounds.bottom, clip.bottom),
+                  left: Math.max(visibleBounds.left, clip.left),
+                  right: Math.min(visibleBounds.right, clip.right),
+                }
+              }
+              if (ancestor === viewport) break
+            }
+            if (
+              visibleBounds.bottom <= visibleBounds.top ||
+              visibleBounds.right <= visibleBounds.left
+            )
+              continue
+            if (!image.src.startsWith('blob:')) continue
+            root.dispatchEvent(new CustomEvent('holi:pdf-page-presented'))
+            return
+          }
+        }
+        presentationCheck = checkRenderedPage
+        const observer = new MutationObserver(checkRenderedPage)
+        presentationObserver = observer
+        observer.observe(root, { childList: true, subtree: true, attributes: true })
+        imageError = (event) => {
+          if (event.target instanceof HTMLImageElement && isPdfPageRaster(event.target))
+            root.dispatchEvent(
+              new CustomEvent('holi:pdf-display-error', {
+                detail: 'A PDF page could not be rendered.',
+              }),
+            )
+        }
+        root.addEventListener('error', imageError, true)
+        root.addEventListener('load', checkRenderedPage, true)
+        root.addEventListener('holi:pdf-check-presentation', checkRenderedPage)
+        checkRenderedPage()
       })
       return () => {
         live = false
+        presentationObserver?.disconnect()
+        releaseErrors?.()
+        if (imageError) element.shadowRoot?.removeEventListener('error', imageError, true)
+        if (presentationCheck !== undefined) {
+          element.shadowRoot?.removeEventListener('load', presentationCheck, true)
+          element.shadowRoot?.removeEventListener('holi:pdf-check-presentation', presentationCheck)
+        }
         releasePosition?.()
         window.removeEventListener('holi:vim-host-hint-surface-request', replaySurface)
         publishSurface(false)
         element.remove()
         elementRef.current = null
       }
-      // The stock wrapper initializes once. PdfDocument keys this adapter by src.
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
 

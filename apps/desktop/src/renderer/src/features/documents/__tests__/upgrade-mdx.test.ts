@@ -37,7 +37,6 @@ describe('mdxUpgradeMove', () => {
   })
 
   it('ignores additive row-menu claims but rejects owned source and destination paths', () => {
-    // PDF adds a conversion action to every Markdown row without owning those notes.
     const pdfRowMenuClaim: PathClaim = {
       match: (path) => path.endsWith('.md'),
       rowMenu: [{ label: 'Convert to PDF…', run: () => {} }],

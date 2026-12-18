@@ -1,4 +1,3 @@
-/** The Sessions header's + (docs/features/agent-sessions.md, The Agents view). */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { PlusIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'

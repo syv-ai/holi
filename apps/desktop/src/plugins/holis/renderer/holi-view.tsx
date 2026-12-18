@@ -1,10 +1,6 @@
 /**
- * A Holi's page in the Agents view (docs/features/holis.md, A Holi's page),
- * after MonoCode's `MonoHeader` and `MonoOverview` (MIT, Copyright (c) 2026
- * Nick; see NOTICE.md): its face, name and state; whether this machine
- * approved what it says now; then its Runs (what came of each send) and its
- * Habits (the automations it carries out). Its soul, memory and settings are
- * the settings dialog, after MonoCode's `MonoSettingsDialog`.
+ * After MonoCode's `MonoHeader`, `MonoOverview` and `MonoSettingsDialog` (MIT,
+ * Copyright (c) 2026 Nick; see NOTICE.md).
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Clock, Plus, Settings, Sparkles, StickyNote } from 'lucide-react'
@@ -34,8 +30,6 @@ import { habitsCap } from './habits-cap'
 
 const AUTOMATIONS = 'automations'
 
-/** A habit's state: running on its clock, waiting for a new approval,
- *  broken, or off. */
 const HABIT_STATUS_BADGE = {
   on: { variant: 'success', label: 'Active' },
   changed: { variant: 'warning', label: 'Changed' },
@@ -49,8 +43,6 @@ const nextLabel = new Intl.DateTimeFormat(undefined, {
   minute: '2-digit',
 })
 
-/** The automations this Holi carries out, after MonoCode's habits list: each
- *  opens in the Automations view, and + starts one already set to this Holi. */
 function Habits({ holi }: { holi: HoliSummary }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const epoch = useAtomValue(holisEpochAtom)

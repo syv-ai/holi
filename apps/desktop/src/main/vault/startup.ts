@@ -1,6 +1,5 @@
 export type RegisteredVault = { remote: string }
 
-/** Run the ordinary cold preparation and plugin-open path without selecting a vault. */
 export async function startRegisteredVaults<T>(
   remotes: readonly RegisteredVault[],
   start: (remote: string) => Promise<T>,

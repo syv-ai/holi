@@ -1,6 +1,3 @@
-/**
- * The link file format (docs/features/links.md).
- */
 import { describe, expect, it } from 'vitest'
 import {
   isLinkFilePath,

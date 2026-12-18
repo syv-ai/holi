@@ -11,8 +11,6 @@ import type { RetainedExecMetadata } from '../../src/main/owned-program-lifetime
 import { configureBrokerFixture } from '../owned-process-test-adapter'
 import { fixtureChild, fixtureResult, withFixtureCleanup, within } from './fixture-deadline'
 
-// This standalone Node parent owns the real control socket. Killing it cannot
-// accidentally leave a controller running in the Vitest worker.
 const [dir, nonce, mode] = process.argv.slice(2) as [string, string, string]
 assert(
   mode === 'ordinary' || mode === 'precommit' || mode === 'postcommit' || mode === 'duringcommit',
@@ -23,7 +21,7 @@ if (mode === 'duringcommit') {
   configureBrokerFixture(dir, Buffer.concat(input).toString('ascii'))
 }
 const aborted = () => !existsSync(dir) || existsSync(join(dir, 'abort'))
-const deadline = performance.now() + 45_000 // Fixture fail-safe, never used as evidence.
+const deadline = performance.now() + 45_000
 while (!aborted() && !existsSync(join(dir, 'start-parent')) && performance.now() < deadline)
   await delay(20)
 if (aborted() || performance.now() >= deadline) process.exit(2)
@@ -65,8 +63,6 @@ await withFixtureCleanup(
       'authenticated helper identity',
     )
     assert.equal(identity.pid, helper.pid)
-    // Only this driver can look up its launch; atomically pass the HELLO birth,
-    // PID and launch ID to the worker in the fixture's private ready record.
     publish('helper', identity)
     if (mode !== 'ordinary') {
       const ownership = await callback.wait(22_000, 'retained parent callback')
@@ -78,8 +74,6 @@ await withFixtureCleanup(
       assert(ownership?.kind === 'settled' && ownership.lease && control)
       assert.equal(ownership.lease, control.lease)
       if (mode === 'postcommit') await ownership.lease.commit()
-      // For precommit, this driver has no path that calls commit or revoke.
-      // Only the worker's held parent handle is used to end this process.
       publish('handoff', {
         receipt,
         helperExitCode,
@@ -88,8 +82,6 @@ await withFixtureCleanup(
         stage: mode,
       })
       if (mode === 'duringcommit') {
-        // The synthetic provider ID is already known and bound to the witness
-        // nonce before granting release. No worker can commit or revoke this lease.
         assert(nonce)
         await ownership.lease.commit()
         throw new Error('private commit barrier unexpectedly allowed commit')
@@ -98,8 +90,6 @@ await withFixtureCleanup(
     while (!aborted() && performance.now() < deadline) await delay(20)
   },
   async () => {
-    // Only a failure-path backstop. The controlled parent-loss case kills this
-    // driver before it can signal the helper itself.
     await withFixtureCleanup(
       async () => {
         if (helper.pid && helper.exitCode === null && helper.signalCode === null)

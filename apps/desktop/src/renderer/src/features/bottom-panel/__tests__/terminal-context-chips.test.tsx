@@ -1,8 +1,3 @@
-/**
- * The bottom panel terminal's context chips (docs/features/status-bar.md):
- * where the shell is, its branch and its changes, and how the picker names
- * a terminal.
- */
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { fireEvent, render, screen, waitFor } from '@/test/render'
@@ -122,7 +117,6 @@ describe('paths and names', () => {
     expect(folderName(String.raw`\\host\share\docs`)).toBe('docs')
     expect(folderName('C:/work/x')).toBe('x')
     expect(folderName('C:\\')).toBe('C:')
-    // On POSIX a backslash is part of a folder's name.
     expect(folderName(String.raw`~/dev/a\b`)).toBe(String.raw`a\b`)
     expect(withContext(list, 'c', context()).at(-1)!.context?.git?.files).toBe(16)
   })

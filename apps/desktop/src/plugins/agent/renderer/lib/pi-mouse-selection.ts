@@ -1,8 +1,3 @@
-/**
- * Pi enables xterm mouse reporting, which captures ordinary left drags. Filter
- * those DECSET parameters before xterm parses each PTY chunk, preserving all
- * other bytes and the terminal's parser state.
- */
 const MOUSE_TRACKING_MODES = new Set(['9', '1000', '1002', '1003'])
 const MAX_PENDING_CSI = 4096
 const CSI_CONTROLS = /[\x00-\x17\x19\x1c-\x1f\x7f]/g
@@ -32,8 +27,6 @@ export function createPiMouseSelectionFilter(): (data: string) => string {
     let output = ''
     for (const char of data) {
       const code = char.codePointAt(0)!
-      // ESC and CSI restart parsing even inside an unfinished control sequence
-      // or control string. Forward the old prefix, then inspect the new one.
       if (char === '\x1b' || char === '\x9b') {
         output += pending
         pending = char
@@ -68,8 +61,6 @@ export function createPiMouseSelectionFilter(): (data: string) => string {
             code > 0x9f ||
             pending.length > MAX_PENDING_CSI
           ) {
-            // Cancellation, invalid Unicode, and overlong sequences pass through
-            // unchanged; never retain an unbounded or cancelled PTY fragment.
             output += pending
             pending = ''
             state = 'ground'

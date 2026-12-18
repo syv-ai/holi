@@ -1,3 +1,9 @@
+import {
+  requireOnlyDestinations,
+  requireTransport,
+  requireRoutes,
+  requireResponse,
+} from './mdx-native-network-assertions.mjs'
 import { createMdxNativeResourceControls } from './mdx-native-resource-controls.mjs'
 import { assertMdxNativeApprovalOrder } from './mdx-native-approval-receipt.mts'
 import { createMdxSmokeClient } from './mdx-native-smoke-client.mjs'
@@ -72,25 +78,6 @@ export async function runExternalNativeAcceptance(
     )
     requireOnlyDestinations(after, before, [], label)
   }
-  const requireRoutes = (snapshot, start, allowed) => {
-    const sent = snapshot.requests.slice(start.requests.length)
-    assert(
-      sent.every(({ route, get, credentials }) => allowed.includes(route) && get && !credentials),
-      'An unapproved route or credential-bearing/non-GET request reached Node HTTPS',
-    )
-    assert.deepEqual(
-      [...new Set(sent.map(({ route }) => route))].sort(),
-      [...allowed].sort(),
-      'Expected production HTTPS requests were not observed',
-    )
-  }
-  const requireResponse = (snapshot, route, test) => {
-    assert(
-      snapshot.responses.some((entry) => entry.route === route && test(entry.status)),
-      `No expected public HTTPS response for ${route}`,
-    )
-  }
-
   let finished = false
   try {
     external.stage = 'pre-consent and denial'
@@ -305,8 +292,6 @@ export async function runExternalNativeAcceptance(
       'revocation cancels a held native compiler before transport; push restores the request without traffic and editing/saving still work',
     )
     external.stage = 'client-side HTTPS stream revocation'
-    // The FileView is on a clean local source; the probe lease streams using
-    // the same account/vault approval while the real revoke control stays ready.
     await openResources(revoke(cdnOrigin))
     if (video) await delay(700)
     lease = await probeLease()
@@ -364,7 +349,6 @@ export async function runExternalNativeAcceptance(
         'revocation-driven TLS socket close',
         { deadline: Math.min(performance.now() + 2000, started + 8000) },
       )
-      // Do not credit an AbortError/close from the independent 8-second fetch deadline.
       streamEvidence.closeObservedWithinMs = Math.ceil(performance.now() - started)
       assert(
         streamEvidence.closeObservedWithinMs < 8000,
@@ -423,7 +407,6 @@ export async function runExternalNativeAcceptance(
     }
     finished = true
   } finally {
-    // Keep the bounded receipt even on failure, without hiding the original error.
     const final = capture('finalObservation', lifecycle.length)
     if (finished) await final
     else await final.catch(() => {})
@@ -434,59 +417,6 @@ export async function runExternalNativeAcceptance(
   external.stage = 'complete'
 }
 
-function requireOnlyDestinations(current, baseline, allowed, label) {
-  const destinations = [...fixtureOrigins, 'unexpected', 'unattributed']
-  for (const destination of destinations) {
-    assert(current.destinations?.[destination], `${label}: destination observation unavailable`)
-    if (!allowed.includes(destination)) {
-      assert.deepEqual(
-        current.destinations[destination],
-        baseline.destinations[destination],
-        `${label}: unexpected Node network activity for ${destination}`,
-      )
-    }
-  }
-  for (const [field, total] of [
-    ['dnsResources', current.dns],
-    ['socketResources', current.socket],
-    ['httpStarted', current.requests.length],
-  ]) {
-    assert.equal(
-      destinations.reduce((sum, origin) => sum + current.destinations[origin][field], 0),
-      total,
-      `${label}: ${field} observations do not account for the aggregate`,
-    )
-  }
-}
-
-function requireTransport(current, baseline, origins) {
-  for (const origin of origins) {
-    for (const field of [
-      'resolve4',
-      'resolve6',
-      'dnsResources',
-      'socketResources',
-      'tls',
-      'verifiedPeer',
-      'httpCreated',
-      'httpStarted',
-    ]) {
-      assert(
-        current.destinations[origin]?.[field] > baseline.destinations[origin]?.[field],
-        `Actual ${field} observation unavailable for ${origin}`,
-      )
-    }
-    const now = current.destinations[origin]
-    const before = baseline.destinations[origin]
-    assert.equal(
-      now.verifiedPeer - before.verifiedPeer,
-      now.tls - before.tls,
-      `Not all TLS connections for ${origin} had a verified matching peer`,
-    )
-  }
-}
-
-/** Runs only after the original five-event consent receipt has been finalized. */
 export async function runNestedResourceNativeAcceptance(
   page,
   { fixtureSha, checks, report, editAndWaitForSave, captureScreenshot, record, ui },
@@ -593,8 +523,6 @@ export async function runNestedResourceNativeAcceptance(
     assert.equal(await page.evaluate('globalThis.__mdxSmokeExecuted === undefined'), true)
     report.stage = 'approved-origin guest probes'
     report.guestPolicy = await page.evaluate("window.holiSmoke.call('smoke:public-guest-policy')")
-    // The receipt is Chromium's enforcing production CSP, not a failed network
-    // operation. The counters below observe only Node's typed main transport.
     const guestPolicy = report.guestPolicy.policy
     for (const [name, evidence] of Object.entries(guestPolicy.evidence)) {
       assert.equal(guestPolicy.results[name], true, name)
@@ -604,7 +532,6 @@ export async function runNestedResourceNativeAcceptance(
     assert(guestPolicy.evidence.publicSocket, 'Missing approved-host WebSocket CSP evidence')
     noContact(approved, await capture('guestDenied', 2), 'Node transport during guest probes')
     report.stage = 'nested resource revocation'
-    // Block the root first, so an allowed parent cannot retry between revocations.
     await openResources(revoke(cdnOrigin))
     if (stopVideo) await delay(700)
     await click(revoke(cdnOrigin))
@@ -643,7 +570,6 @@ export async function runNestedResourceNativeAcceptance(
     )
     report.stage = 'complete'
   } finally {
-    // Retain the bounded observation even if recording finalization fails.
     report.finalObservation = await windowStatus(page).then(
       (status) => status.network,
       () => null,

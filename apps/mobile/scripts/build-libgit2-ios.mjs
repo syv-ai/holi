@@ -17,6 +17,7 @@ import { release } from 'node:os'
 import { pipeline } from 'node:stream/promises'
 import { spawnSync } from 'node:child_process'
 import https from 'node:https'
+import { patchCancellation } from './libgit2-cancellation-patch.mjs'
 
 const SOURCE_URL = 'https://github.com/libgit2/libgit2/archive/refs/tags/v1.9.7.tar.gz'
 const SOURCE_SHA256 = '1a4fbe7589e814777ae76b64734ad80f4ecad22cd33a22682a2aaea4ae5375e7'
@@ -36,7 +37,7 @@ export async function buildLibgit2(options = {}) {
   const prefix = join(generated, 'install')
   const url = options.sourceUrl ?? SOURCE_URL
   const sha256 = options.sourceSha256 ?? SOURCE_SHA256
-  const patchVersion = 'holi-isolated-config-strict-redirect-merge-v4'
+  const patchVersion = 'holi-isolated-config-strict-redirect-cancellation-v5'
   const simulator = !host && !device
   const rebuild = options.args.includes('--rebuild')
   const keyOnly = options.args.includes('--cache-key')
@@ -198,6 +199,7 @@ export async function buildLibgit2(options = {}) {
     return {
       sourceSha256: sha256,
       builderSha256: builderHash,
+      cancellationPatchSha256,
       patches: patchVersion,
       sdk: sdkName,
       sdkPath,
@@ -228,6 +230,9 @@ export async function buildLibgit2(options = {}) {
     }
   }
 
+  const cancellationPatchSha256 = await checksum(
+    fileURLToPath(new URL('./libgit2-cancellation-patch.mjs', import.meta.url)),
+  )
   const cacheIdentity = simulator ? await identity() : null
   const identityHash = cacheIdentity
     ? createHash('sha256').update(JSON.stringify(cacheIdentity)).digest('hex')
@@ -286,7 +291,7 @@ export async function buildLibgit2(options = {}) {
     }
   }
   const stamp = join(generated, 'build-stamp')
-  const expectedStamp = `${sha256}\n${patchVersion}\n`
+  const expectedStamp = `${sha256}\n${patchVersion}\n${cancellationPatchSha256}\n`
   if ((await readFile(stamp, 'utf8').catch(() => null)) !== expectedStamp) {
     await rm(source, { recursive: true, force: true })
     await rm(build, { recursive: true, force: true })
@@ -295,6 +300,7 @@ export async function buildLibgit2(options = {}) {
     run('tar', ['-xzf', archive, '--strip-components=1', '-C', source])
     await patchRepository(source)
     await patchRedirects(source)
+    await patchCancellation(source)
     await writeFile(stamp, expectedStamp)
   }
   if (!host) {

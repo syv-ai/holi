@@ -1,21 +1,7 @@
 # Third-party notice: MonoCode
 
-The Holis plugin is written after MonoCode's Monos, which MonoCode releases under the MIT License
-below. Each ported file says so in its header comment.
-
-Ported or adapted:
-
-- `packages/shared/src/holi-memory.ts` (from `features/monos/model/monoMemory.ts`: the dated
-  entries, the budget, the archive, the redaction and the search)
-- `main/holis.ts`'s system prompt (after `monoFiles.ts`'s mono context: the soul, the memory rules
-  and the memory)
-- `renderer/HoliPage.tsx`, `renderer/HoliSettings.tsx`, `renderer/MemoryPage.tsx`,
-  `renderer/HolisSection.tsx` (after `MonoSettingsDialog.tsx`, `MonoFilePages.tsx`,
-  `MonoIntro.tsx` and `MonoRailSection.tsx`)
-- The idea of a Holi itself: an agent of your own with a soul, a memory and habits
-
-The Holis' faces were MonoCode's pixel mascots; they are now syv.ai's own pixel personas
-(`apps/desktop/src/renderer/src/composites/pixel-persona/`), which owe MonoCode nothing.
+Some material in this plugin is adapted from MonoCode's Monos. MonoCode releases that work
+under the MIT License below. The applicable source attribution and license are retained here.
 
 MonoCode is not affiliated with Holi.
 

@@ -176,9 +176,9 @@ it('denies missing, corrupt, and malformed state, even beside a valid entry', as
   ]
   for (const text of [
     '{',
-    JSON.stringify({ version: 2, grants: [scope] }),
+    JSON.stringify({ version: 3, grants: [scope] }),
     ...invalid.map((fields) =>
-      JSON.stringify({ version: 1, grants: [scope, { ...scope, ...fields }] }),
+      JSON.stringify({ version: 2, grants: [scope, { ...scope, ...fields }] }),
     ),
   ]) {
     await writeFile(file, text)
@@ -189,16 +189,26 @@ it('denies missing, corrupt, and malformed state, even beside a valid entry', as
   expect(saved).toEqual([])
 })
 
+it('requires fresh approval when reopening diagnostics-only grants', async () => {
+  await writeFile(file, JSON.stringify({ version: 1, grants: [scope] }))
+  const store = createMdxConsentStore(file)
+  expect(await store.allows(scope)).toBe(false)
+  expect(await store.listGrants(scope)).toEqual({ complete: true, grants: [] })
+
+  await store.grant(scope)
+  expect(await createMdxConsentStore(file).allows(scope)).toBe(true)
+  await store.revoke(scope)
+  expect(await createMdxConsentStore(file).allows(scope)).toBe(false)
+})
+
 it('denies every grant when one otherwise valid record contains malformed UTF-8', async () => {
   const store = createMdxConsentStore(file)
   const foreign = { ...scope, root: join(dir, 'bad-\ufffd-vault'), origin: 'https://cdn.example' }
-  const text = JSON.stringify({ version: 1, grants: [scope, foreign] })
+  const text = JSON.stringify({ version: 2, grants: [scope, foreign] })
   await writeFile(file, text)
   expect(await store.allows(scope)).toBe(true)
   expect(await store.allows(foreign)).toBe(true)
 
-  // An invalid UTF-8 byte would silently turn back into the same legal path if
-  // readFile decoded the whole JSON document using replacement characters.
   const [before, after] = text.split('\ufffd')
   await writeFile(
     file,
@@ -216,7 +226,7 @@ it('allows canonical Windows drive and UNC paths but denies mixed files with mal
     const store = createMdxConsentStore(file)
     const control = { ...scope, root: 'C:\\old\\vault' }
     const save = (grants: (typeof scope)[]) =>
-      writeFile(file, JSON.stringify({ version: 1, grants }))
+      writeFile(file, JSON.stringify({ version: 2, grants }))
     for (const root of [
       'C:\\',
       '\\\\server\\share\\',
@@ -257,8 +267,6 @@ it('allows canonical Windows drive and UNC paths but denies mixed files with mal
   }
 })
 
-// A readable file in a non-writable directory exercises the actual write failure.
-// Windows chmod and POSIX root do not enforce this fixture's directory permissions.
 it.skipIf(process.getuid === undefined || process.getuid() === 0)(
   'denies failed grants and revocations even when the previous file survives',
   async () => {
@@ -358,7 +366,6 @@ it.skipIf(process.platform === 'win32')(
     const saved: (typeof scope)[] = []
     store.onSavedApproval((approval) => saved.push(approval))
 
-    // Both the approval and its rollback hit the same directory flush failure.
     storage.syncDirectory = refuseDirectoryFlush
     await expect(store.grant(scope)).rejects.toThrow()
     expect(saved).toEqual([])
@@ -421,7 +428,6 @@ it('publishes only saved removals, even when a drain partially succeeds', async 
   const stop = store.onRevocationSaved((removed) => {
     saved.push(removed)
     if (saved.length === 1) {
-      // Storage fails again as soon as one removal is published.
       renameSync(file, backup)
       mkdirSync(file)
     }

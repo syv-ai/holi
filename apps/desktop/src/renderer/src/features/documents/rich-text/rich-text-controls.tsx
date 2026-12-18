@@ -35,7 +35,6 @@ interface ControlProps {
   state: RichTextSnapshot
 }
 
-// Closing a menu hands the caret back to the text, not to the trigger.
 function focusEditor(editor: Editor | null) {
   return (event: Event) => {
     event.preventDefault()
@@ -43,7 +42,6 @@ function focusEditor(editor: Editor | null) {
   }
 }
 
-/** Undo and redo, as two icon buttons the header spaces with its own. */
 export function RichTextHistory({ editor, state }: ControlProps) {
   return (
     <>
@@ -74,7 +72,6 @@ interface BlockTypeOption {
   keys: readonly string[]
 }
 
-// Whole static glyphs per type, so the trigger can mirror the current block.
 const BLOCK_TYPES: BlockTypeOption[] = [
   {
     value: 'paragraph',
@@ -121,8 +118,6 @@ function MenuShortcut({ keys }: { keys: readonly string[] }) {
 export function RichTextBlockTypeMenu({ editor, state }: ControlProps) {
   const current = BLOCK_TYPES.find((option) => option.value === state.blockType) ?? BLOCK_TYPES[0]!
 
-  // Fixed width on desktop, so the bar never shifts as the label changes;
-  // the current block's glyph alone below sm, so the marks stay in view.
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

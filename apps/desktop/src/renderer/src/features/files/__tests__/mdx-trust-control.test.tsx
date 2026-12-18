@@ -86,6 +86,9 @@ test('confirmation explains vault-wide future changes and cancellation never gra
   expect(dialog).toHaveTextContent('including future documents and synced changes')
   expect(dialog).toHaveTextContent('Preview executes approved MDX offline in an isolated guest')
   expect(dialog).toHaveTextContent('Network access')
+  expect(dialog).toHaveTextContent(
+    'External modules and resources require separate origin approvals',
+  )
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(approve).not.toHaveBeenCalled()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

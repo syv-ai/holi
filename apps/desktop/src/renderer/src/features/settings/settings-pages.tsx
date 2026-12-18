@@ -1,9 +1,3 @@
-/**
- * Settings' pages, in the groups the nav shows them under: the vault's, then
- * every running plugin's own (Google's Connections), then this machine's and
- * the account's. The nav and the page both read `settingsGroupsAtom`, so a
- * page is one entry here, or a plugin's `settingsSections`, and nothing else.
- */
 import { atom } from 'jotai'
 import type { ComponentType } from 'react'
 
@@ -147,8 +141,6 @@ const ACCOUNT: SettingsGroup = {
   ],
 }
 
-/** Every group in the open vault: Plugins carries the switch per plugin and
- *  each running plugin's own pages. */
 export const settingsGroupsAtom = atom((get): readonly SettingsGroup[] => {
   const owned = get(runningPluginsAtom).flatMap((plugin) =>
     (plugin.settingsSections ?? []).map((section) => ({
@@ -171,8 +163,6 @@ export const settingsGroupsAtom = atom((get): readonly SettingsGroup[] => {
         Component: PluginsSettingsPage,
         nested,
       },
-      // A plugin's own page draws what it likes inside one card, titled with
-      // the plugin's name and what it is.
       ...owned
         .filter(({ section }) => section.within === undefined)
         .map(({ info, section }) => ({
@@ -192,8 +182,6 @@ export const settingsGroupsAtom = atom((get): readonly SettingsGroup[] => {
   return [VAULT, plugins, APP, ACCOUNT]
 })
 
-/** The page `id` names, or the first when it names none (a plugin turned off
- *  while its page was open). */
 export function pageFor(groups: readonly SettingsGroup[], id: string | null): SettingsPage {
   const pages = groups.flatMap((group) => group.pages)
   return pages.find((page) => page.id === id) ?? pages[0]!

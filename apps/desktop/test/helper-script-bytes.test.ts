@@ -16,7 +16,6 @@ import { VaultRegistry } from '../src/main/vault/registry'
 
 const exec = promisify(execFile)
 
-// These are native POSIX executions, not Windows Git Bash portability checks.
 it.skipIf(process.platform === 'win32').each(['darwin', 'linux'] as const)(
   'dispatches commands through the installed %s helper and requires its endpoint',
   async (platform) => {

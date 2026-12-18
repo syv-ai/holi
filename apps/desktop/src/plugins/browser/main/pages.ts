@@ -1,26 +1,4 @@
-import type { HintPresentation } from '@holi/shared'
-/**
- * The browser's pages: **the only file in `browser/` that imports Electron**,
- * loaded when a vault that runs the plugin opens (docs/features/browser.md).
- *
- * Each tab is a `WebContentsView` main lays over its tab's area of Holi's
- * window, where the renderer says that is (`place`). A page Holi is not
- * showing is taken out of the window and keeps running, so the agent can
- * work in a tab nobody is looking at.
- *
- * A page is the web, and nothing of Holi's: sandboxed, no preload, no Node,
- * Holi's IPC out of its reach, and only `http(s)` (a link to anything else
- * is refused, a `mailto:` handed to the system). A page that opens a window
- * gets a new tab instead. It asks for nothing: every permission is refused
- * but writing to the clipboard. Its logins are kept in one session for the
- * machine (`persist:holi-browser`), shared by every vault, so a site signed
- * in to once stays signed in.
- *
- * What the agent asks of a page runs in an isolated world
- * (`page-script.js`): the page's scripts never see it. A click lands as the
- * person's would, a real mouse event at the control's middle, when the page
- * is on screen and nothing covers the control; otherwise it is the script's.
- */
+import type { HintPresentation, SplitFocusContext, NativeSplitFocus } from '@holi/shared'
 import { randomUUID } from 'node:crypto'
 import {
   app,
@@ -34,7 +12,7 @@ import {
   type Session,
   type WebContents,
 } from 'electron'
-import { CapabilityError } from '../../../main/plugin-api'
+import { CapabilityError, createSplitFocusInput } from '../../../main/plugin-api'
 import {
   isPageUrl,
   type PageError,
@@ -48,25 +26,23 @@ import {
 } from '../shared/page'
 import type { Pages, Rect } from './capabilities'
 import PAGE_SCRIPT from './page-script.js?raw'
+import { COOKIE_BANNER_SCRIPT } from './cookie-banner-source'
 import { createChildFrameVim } from './child-frame-vim'
+import { installBrowserAdBlocking } from './ad-blocking'
+import { createCookieBanners } from './cookie-banners'
 
 const PARTITION = 'persist:holi-browser'
-/** The isolated world `page-script.js` runs in. Any id but 0, the page's. */
 const WORLD = 1017
-/** How long an open or a click waits for its page to load. */
 const LOAD_MS = 15_000
-/** And for a page's script to draw what an action changed. */
 const SETTLE_MS = 300
-/** What a read prints at most, under the CLI's 16 KiB spill. */
 const READ_MAX = 12_000
-/** A page that has never been on screen is laid out at this size. */
 const UNSEEN = { width: 1280, height: 800 }
-/** Chromium's "the load was replaced by another": not a failure. */
 const ERR_ABORTED = -3
 
-/** A shortcut pressed in a page that Holi's window should hear, as the
- *  renderer rebuilds its `KeyboardEvent`. */
 interface PageKey {
+  splitFocus?: NativeSplitFocus
+  isComposing?: boolean
+  repeat?: boolean
   key: string
   code: string
   meta: boolean
@@ -79,13 +55,9 @@ export interface PagesDeps {
   window(): BrowserWindow | null
   presentationLease?(): () => boolean
   onDisplayChange?(cb: (remote: string | null) => void): () => void
-  /** The tabs changed: their list, as the renderer draws them. */
   changed(list: PageInfo[]): void
-  /** Show tab `id` in Holi: one the agent or a page opened. */
   reveal(id: string, attachment?: () => boolean): void
-  /** The person asked the tab for its address bar (⌘L). */
   address(id: string, attachment?: () => boolean): void
-  /** A shortcut of Holi's, pressed while a page had the keyboard. */
   key(id: string, key: PageKey, attachment?: () => boolean): void
   vimMode?(
     id: string,
@@ -95,7 +67,6 @@ export interface PagesDeps {
   hints?(event: PageHintEvent, attachment?: () => boolean): void
 }
 
-/** A `mailto:` or `tel:` link, to the system. */
 const toSystem = (url: string): void => void shell.openExternal(url)
 
 type ChildHintWorld = Awaited<
@@ -132,7 +103,6 @@ interface Tab {
   view: WebContentsView
   error: PageError | null
   favicon: string | null
-  /** The window it is drawn in, or null while it is off screen. */
   shownIn: BrowserWindow | null
   shownLease: (() => boolean) | null
   attachment: symbol | null
@@ -148,6 +118,10 @@ interface Tab {
   vimLastSnapshot: string | null
   vimNavigationPending: boolean
   childVim: ReturnType<typeof createChildFrameVim> | null
+  cookieBanners: ReturnType<typeof createCookieBanners>
+  preflight: Promise<void>
+  preflightDone: boolean
+  navigationRevision: number
   vimEnabled: boolean
   vimFocusedFrame: object | null
   hintRequest: number
@@ -185,12 +159,9 @@ interface Tab {
 
 let shared: Session | null = null
 
-/** The machine's one browser session, set up once. */
 function browserSession(): Session {
   if (shared !== null) return shared
   const ses = session.fromPartition(PARTITION)
-  // Without Electron and Holi in it, the agent is a browser like any other,
-  // which some sites insist on.
   const own = new RegExp(` (?:Electron|${app.getName().replace(/\W/g, '\\$&')})/\\S+`, 'gi')
   ses.setUserAgent(ses.getUserAgent().replace(own, ''))
   const allowed = (permission: string): boolean => permission === 'clipboard-sanitized-write'
@@ -202,7 +173,6 @@ function browserSession(): Session {
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Resolves when `wc` stops loading, or after `ms`. */
 function stopped(wc: WebContents, ms: number): Promise<void> {
   if (!wc.isLoading()) return Promise.resolve()
   return new Promise((resolve) => {
@@ -216,8 +186,6 @@ function stopped(wc: WebContents, ms: number): Promise<void> {
   })
 }
 
-/** Electron's name for a key, from the DOM's (`ArrowDown`) or a person's
- *  (`down`, `esc`, `return`). */
 function keyCode(key: string): string {
   const named: Record<string, string> = {
     arrowdown: 'Down',
@@ -247,7 +215,6 @@ function keyCode(key: string): string {
 
 type Modifier = 'shift' | 'control' | 'alt' | 'meta'
 
-/** `Shift+Tab`, `Control+a` or `Enter`, as a key and its modifiers. */
 function parseKey(spec: string): { code: string; modifiers: Modifier[] } {
   const parts = spec.split('+').filter((p) => p !== '')
   const last = spec.endsWith('+') ? '+' : (parts.pop() ?? '')
@@ -274,10 +241,10 @@ const gone = (ref: number): CapabilityError =>
     'run holi browser read again and use its numbers',
   )
 
-/** The keys a page keeps for itself under ⌘ (Ctrl elsewhere): editing. */
 const PAGE_KEYS = new Set(['a', 'c', 'v', 'x', 'z', 'y'])
 
 export function createPages(deps: PagesDeps): Pages & {
+  setSplitFocus(context: SplitFocusContext | null): void
   place(id: string, rect: Rect | null): void
   placementGuard(id: unknown, presentation: () => boolean): () => boolean
   dispose(): void
@@ -302,7 +269,12 @@ export function createPages(deps: PagesDeps): Pages & {
   activateHint(owner: PageHintOwner, id: string): Promise<boolean>
 } {
   const tabs = new Map<string, Tab>()
-  const shellZoomListeners: { contents: WebContents; listener: () => void }[] = []
+  const shellZoomListeners: {
+    contents: WebContents
+    listener: () => void
+    navigation: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void
+    retired: () => void
+  }[] = []
   let current: string | null = null
   let telling = false
   let disposed = false
@@ -335,7 +307,6 @@ export function createPages(deps: PagesDeps): Pages & {
     return {
       id: tab.id,
       url: url === 'about:blank' ? '' : url,
-      // Chromium names a page without a title by its address.
       title: title === url || title === 'about:blank' ? '' : title,
       loading: wc.isLoading(),
       canGoBack: wc.navigationHistory.canGoBack(),
@@ -347,8 +318,6 @@ export function createPages(deps: PagesDeps): Pages & {
 
   const list = (): PageInfo[] => [...tabs.values()].map(info)
 
-  /** Tell the renderer once per turn of the event loop, however many of a
-   *  page's events fired in it. */
   const changed = (): void => {
     if (disposed || telling) return
     telling = true
@@ -358,8 +327,9 @@ export function createPages(deps: PagesDeps): Pages & {
     })
   }
 
-  /** Run `call` (`__holiPage.read(…)`) in the page's isolated world. */
   async function inPage<T>(tab: Tab, call: string): Promise<T> {
+    if (!tab.preflightDone) await tab.preflight
+    if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${tab.id}`)
     try {
       return (await tab.view.webContents.executeJavaScriptInIsolatedWorld(WORLD, [
         { code: `${PAGE_SCRIPT}\n${call}` },
@@ -695,9 +665,7 @@ export function createPages(deps: PagesDeps): Pages & {
       tab.hintRetiredCapture = null
       tab.vimRevision++
       reportVim(tab)
-    } catch {
-      // A document can be replaced while the isolated world is starting.
-    }
+    } catch {}
   }
 
   async function configureVim(
@@ -750,9 +718,7 @@ export function createPages(deps: PagesDeps): Pages & {
       if (!owns()) return
       tab.vimEnabled = enabled
       reportVim(tab)
-    } catch {
-      // Navigation owns the next initialization and mode snapshot.
-    }
+    } catch {}
   }
 
   const hintOwns = (tab: Tab, owner: PageHintOwner): boolean => {
@@ -1229,8 +1195,6 @@ export function createPages(deps: PagesDeps): Pages & {
       shellZoom === (deps.window()?.webContents.getZoomFactor() ?? 1) &&
       pageZoom === tab.view.webContents.getZoomFactor() &&
       JSON.stringify(bounds) === JSON.stringify(tab.view.getBounds())
-    // The awaited insert-mode transition can race placement, zoom, navigation,
-    // or revocation. Recheck the complete capture immediately before input.
     if (!stillCaptured()) return false
     wc.sendInputEvent({ type: 'mouseMove', ...at })
     if (!stillCaptured()) return false
@@ -1241,18 +1205,18 @@ export function createPages(deps: PagesDeps): Pages & {
     return true
   }
 
-  /** Wait for what an action set off: a load, then the page's own drawing. */
   async function settle(tab: Tab): Promise<void> {
     await delay(150)
     await stopped(tab.view.webContents, LOAD_MS)
     await delay(SETTLE_MS)
   }
 
-  /** Load `url` in `tab`, answering once it has loaded, failed or taken too
-   *  long. A failure is the tab's `error`, not a throw. */
   async function load(tab: Tab, url: string): Promise<PageInfo> {
     current = tab.id
-    await Promise.race([tab.view.webContents.loadURL(url).catch(() => {}), delay(LOAD_MS)])
+    const revision = ++tab.navigationRevision
+    await tab.preflight
+    if (isLive(tab) && revision === tab.navigationRevision)
+      await Promise.race([tab.view.webContents.loadURL(url).catch(() => {}), delay(LOAD_MS)])
     return info(tab)
   }
 
@@ -1398,8 +1362,6 @@ export function createPages(deps: PagesDeps): Pages & {
         revokeHints(tab)
         changed()
       }
-      // A stopped or failed navigation can leave the outgoing document alive.
-      // It needs a fresh nonce, even though no did-finish-load will follow.
       void initializeVim(tab)
     })
     wc.on('render-process-gone', (_event, details) => {
@@ -1430,8 +1392,6 @@ export function createPages(deps: PagesDeps): Pages & {
         if (isPresented(tab) && tab.vimEnabled) tab.childVim?.configure(true)
         return
       }
-      // History API and fragment changes retain the document, but relinquish
-      // its prior Vim owner and arm it again as insert mode.
       resetVimOwnership(tab)
       void initializeVim(tab)
       changed()
@@ -1449,18 +1409,22 @@ export function createPages(deps: PagesDeps): Pages & {
       const listener = () => {
         for (const candidate of tabs.values()) revokeHints(candidate)
       }
-      shellZoomListeners.push({ contents: shellContents, listener })
+      const retired = () => {
+        splitFocus = null
+      }
+      const navigation = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
+        if (details.isMainFrame && !details.isSameDocument) retired()
+      }
+      shellZoomListeners.push({ contents: shellContents, listener, navigation, retired })
       shellContents.on('zoom-changed', listener)
+      shellContents.on('did-start-navigation', navigation)
+      shellContents.on('render-process-gone', retired)
+      shellContents.on('destroyed', retired)
     }
     wc.on('context-menu', (_event, params) => contextMenu(tab, params))
-    // While a page has the keyboard, Holi's own shortcuts would go to it.
-    // ⌘L, ⌘R, ⌘[ and ⌘] are the tab's; editing keys are the page's; any
-    // other ⌘ key goes back to Holi's window as if pressed there.
     wc.on('before-input-event', (event, input) => {
       if (!isPresented(tab) || input.type !== 'keyDown') return
       setTimeout(() => reportVim(tab), 0)
-      const command = process.platform === 'darwin' ? input.meta : input.control
-      if (!command) return
       const win = deps.window()
       if (win === null) return
       const lease = tab.shownLease
@@ -1470,9 +1434,38 @@ export function createPages(deps: PagesDeps): Pages & {
         tab.shownLease === lease &&
         tab.attachment === attachment &&
         deps.window() === win
+      const handleSplit = createSplitFocusInput({
+        context: () => (live() ? splitFocus : null),
+        source: () => (live() ? `holi:surface:browser:${tab.id}` : null),
+        deliver: (split, valid) => {
+          win.webContents.focus()
+          deps.key(
+            tab.id,
+            {
+              key: input.key,
+              code: input.code,
+              meta: input.meta,
+              ctrl: input.control,
+              shift: input.shift,
+              alt: input.alt,
+              isComposing: input.isComposing,
+              repeat: input.isAutoRepeat,
+              splitFocus: split,
+            },
+            () => live() && valid(),
+          )
+        },
+      })
+      if (handleSplit(input)) {
+        event.preventDefault()
+        return
+      }
+      const command = process.platform === 'darwin' ? input.meta : input.control
+      if (!command) return
       const key = input.key.toLowerCase()
       if (['meta', 'control', 'shift', 'alt'].includes(key)) return
       if (PAGE_KEYS.has(key) && !input.alt) return
+      if (key === 'w' && !input.alt && !input.shift) return
       event.preventDefault()
       if (key === 'l') {
         if (live()) {
@@ -1495,6 +1488,8 @@ export function createPages(deps: PagesDeps): Pages & {
           ctrl: input.control,
           shift: input.shift,
           alt: input.alt,
+          isComposing: input.isComposing,
+          repeat: input.isAutoRepeat,
         },
         live,
       )
@@ -1514,15 +1509,16 @@ export function createPages(deps: PagesDeps): Pages & {
   }): Promise<PageInfo> {
     const known = id === undefined ? undefined : tabs.get(id)
     if (known !== undefined) return url === undefined ? info(known) : load(known, url)
+    const ses = browserSession()
+    installBrowserAdBlocking(ses)
     const view = new WebContentsView({
       webPreferences: {
-        session: browserSession(),
+        session: ses,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
         webSecurity: true,
         safeDialogs: true,
-        // The agent works in tabs nobody is looking at.
         backgroundThrottling: false,
       },
     })
@@ -1548,6 +1544,10 @@ export function createPages(deps: PagesDeps): Pages & {
       vimLastSnapshot: null,
       vimNavigationPending: false,
       childVim: null,
+      cookieBanners: createCookieBanners(view.webContents, COOKIE_BANNER_SCRIPT),
+      preflight: Promise.resolve(),
+      preflightDone: false,
+      navigationRevision: 0,
       vimEnabled: false,
       vimFocusedFrame: null,
       hintRequest: 0,
@@ -1578,13 +1578,21 @@ export function createPages(deps: PagesDeps): Pages & {
         if (win && !win.isDestroyed()) win.webContents.focus()
       },
     )
+    tab.preflight = Promise.race([tab.cookieBanners.ready, delay(1_000)])
+      .catch((error: unknown) => {
+        if (isLive(tab)) console.warn('[browser] cookie banner handling unavailable', error)
+      })
+      .then(() => {
+        tab.preflightDone = true
+      })
     tabs.set(tab.id, tab)
     current = tab.id
     watch(tab)
     changed()
     if (reveal && deps.window() !== null)
       deps.reveal(tab.id, () => isLive(tab) && (attachment === undefined || attachment()))
-    return url === undefined ? info(tab) : load(tab, url)
+    if (url !== undefined) return load(tab, url)
+    return info(tab)
   }
 
   function hide(tab: Tab): void {
@@ -1619,18 +1627,21 @@ export function createPages(deps: PagesDeps): Pages & {
     const { code, modifiers } = parseKey(spec)
     const wc = tab.view.webContents
     wc.sendInputEvent({ type: 'keyDown', keyCode: code, modifiers })
-    // The character is what types and what submits a form.
     const char = code === 'Enter' ? '\r' : code === 'Space' ? ' ' : code.length === 1 ? code : null
     if (char !== null) wc.sendInputEvent({ type: 'char', keyCode: char, modifiers })
     wc.sendInputEvent({ type: 'keyUp', keyCode: code, modifiers })
   }
 
+  let splitFocus: SplitFocusContext | null = null
   const offDisplay = deps.onDisplayChange?.(() => {
-    // A returning vault must receive fresh renderer placement messages.
+    splitFocus = null
     for (const tab of tabs.values()) hide(tab)
   })
 
   return {
+    setSplitFocus: (context) => {
+      splitFocus = context
+    },
     list,
     current: () => current,
     has: (id) => tabs.has(id),
@@ -1640,6 +1651,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async back(id) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       if (tab.view.webContents.navigationHistory.canGoBack()) {
         tab.view.webContents.navigationHistory.goBack()
@@ -1650,6 +1663,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async forward(id) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       if (tab.view.webContents.navigationHistory.canGoForward()) {
         tab.view.webContents.navigationHistory.goForward()
@@ -1660,6 +1675,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async reload(id) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       tab.view.webContents.reload()
       await settle(tab)
@@ -1668,6 +1685,7 @@ export function createPages(deps: PagesDeps): Pages & {
 
     stop(id) {
       const tab = tabOf(id)
+      tab.navigationRevision++
       tab.view.webContents.stop()
       return info(tab)
     },
@@ -1677,6 +1695,7 @@ export function createPages(deps: PagesDeps): Pages & {
       if (tab === undefined) return
       hide(tab)
       tab.childVim?.dispose()
+      void tab.cookieBanners.dispose()
       tabs.delete(id)
       if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
       if (current === id) current = [...tabs.keys()].at(-1) ?? null
@@ -1686,6 +1705,8 @@ export function createPages(deps: PagesDeps): Pages & {
     async read(id) {
       const tab = tabOf(id)
       current = id
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       await stopped(tab.view.webContents, LOAD_MS)
       const page = info(tab)
       if (page.url === '') return { id, url: '', title: '', text: '', truncated: false }
@@ -1724,8 +1745,6 @@ export function createPages(deps: PagesDeps): Pages & {
       const focused = await inPage<boolean>(tab, `__holiPage.focus(${ref})`)
       let typed = false
       if (focused && text !== '') {
-        // As if typed: the page hears the keys' input events, as it would
-        // the person's. A field typing does not reach is filled instead.
         await tab.view.webContents.insertText(text)
         const value = await inPage<string | null>(tab, `__holiPage.valueOf(${ref})`)
         typed = value !== null && value.includes(text)
@@ -1746,6 +1765,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async press(id, key) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       await press(tab, key)
       await settle(tab)
@@ -1763,6 +1784,8 @@ export function createPages(deps: PagesDeps): Pages & {
     async screenshot(id) {
       const tab = tabOf(id)
       current = id
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       await stopped(tab.view.webContents, LOAD_MS)
       const image = await tab.view.webContents.capturePage(undefined, { stayHidden: true })
       if (image.isEmpty()) {
@@ -1815,7 +1838,6 @@ export function createPages(deps: PagesDeps): Pages & {
         tab.hintPendingOwner = null
         tab.vimLastSnapshot = null
         tab.vimPoll = setInterval(() => reportVim(tab), 250)
-        // The tab the person brings up is the one "the page" means.
         current = id
       }
       const zoom = win.webContents.getZoomFactor()
@@ -1846,14 +1868,20 @@ export function createPages(deps: PagesDeps): Pages & {
     dispose() {
       if (disposed) return
       disposed = true
+      splitFocus = null
       offDisplay?.()
-      for (const { contents, listener } of shellZoomListeners)
+      for (const { contents, listener, navigation, retired } of shellZoomListeners) {
         contents.off('zoom-changed', listener)
+        contents.off('did-start-navigation', navigation)
+        contents.off('render-process-gone', retired)
+        contents.off('destroyed', retired)
+      }
       shellZoomListeners.length = 0
       for (const id of [...tabs.keys()]) {
         const tab = tabs.get(id)!
         hide(tab)
         tab.childVim?.dispose()
+        void tab.cookieBanners.dispose()
         if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
       }
       tabs.clear()

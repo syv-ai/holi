@@ -1,12 +1,3 @@
-/**
- * The recipient field.
- *
- * Almost everything here is behaviour people expect without being able to name,
- * and notice immediately when it is missing: commas commit, backspace deletes
- * backwards, a paste of six addresses becomes six chips. The one rule with real
- * consequences is that a typo is refused **where it was made**, which is why
- * sending never has to validate an address.
- */
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -15,7 +6,6 @@ import { ChipInput } from '../renderer/chip-input'
 import { recipientSuggestions } from '../renderer/recipient-suggestions'
 import type { MailAddress as ChipAddress } from '../renderer/mail-types'
 
-/** Controlled, the way the composer uses it. */
 function Harness({
   initial = [],
   suggestions,
@@ -41,7 +31,6 @@ function Harness({
 
 const field = (): HTMLElement => screen.getByRole('combobox', { name: /to/i })
 
-/** The chip labels alone — `chip` itself also contains the remove button. */
 function chips(): string[] {
   return screen.queryAllByTestId('chip-name').map((el) => el.textContent ?? '')
 }
@@ -118,8 +107,6 @@ describe('committing an address', () => {
 
 describe('refusing a typo where it was made', () => {
   it('keeps the text in the field instead of making an unmailable chip', async () => {
-    // The whole reason Send never validates addresses: a bad one cannot get
-    // past this field, so there is nothing left to check later.
     const user = userEvent.setup()
     render(<Harness />)
 
@@ -253,13 +240,9 @@ describe('suggestions', () => {
   })
 
   it('keeps the order it was given — contacts are already ranked', async () => {
-    // `google.contacts` ranks real senders ahead of address-book entries. A
-    // re-sort here would throw that away and put a stranger first.
     const user = userEvent.setup()
     render(<Harness suggestions={[...CONTACTS].reverse()} />)
 
-    // `ad`, not `a` — `a` legitimately matches `bo@ex(a)mple.com` too, and the
-    // point here is the ordering, not the filter.
     await user.type(field(), 'ad')
 
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([

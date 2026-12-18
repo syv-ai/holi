@@ -135,7 +135,6 @@ function TaskTitleCell({
   )
 }
 
-/** The status, and a menu that moves the task to another one. */
 function StatusCell({ row, context }: { row: TaskItemRow; context: TaskColumnsContext }) {
   return (
     <PlanningDropdownMenu>
@@ -169,7 +168,6 @@ function StatusCell({ row, context }: { row: TaskItemRow; context: TaskColumnsCo
   )
 }
 
-/** A cell that draws only on a task row. */
 function onTask(
   draw: (row: TaskItemRow) => React.ReactNode,
 ): ColumnDef<DataGridFeatures, TaskTableRow>['cell'] {

@@ -1,6 +1,5 @@
 import { createRequire } from 'node:module'
 
-/** Resolve the optional runtime without making it a requirement on other OSes. */
 export function resolveBundledWindowsNode(): string | null {
   try {
     const moduleRequire = typeof require === 'function' ? require : createRequire(import.meta.url)

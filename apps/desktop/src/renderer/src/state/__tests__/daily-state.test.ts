@@ -1,10 +1,3 @@
-/**
- * Daily notes, renderer side: the mechanism, not the policy.
- *
- * `ensureTodaysDailyAtom` mints today's daily and says where it is, and
- * decides nothing: that is what makes ⇧⌘D work in a vault whose `dailyNotes`
- * is off. Being offline is no case at all: there is no network call to fail.
- */
 import { createStore } from 'jotai'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -56,9 +49,6 @@ describe('ensureTodaysDailyAtom', () => {
   })
 
   it('mints one even in a vault that would not have auto-created it', async () => {
-    // This atom is what ⇧⌘D calls, and ⇧⌘D has to work in a vault whose
-    // `dailyNotes` is off: otherwise "off" means "the feature is gone" rather
-    // than "stop doing this behind my back". Nothing here consults a setting.
     holi = installFakeHoli((op) => {
       if (op.path === 'settings.read') return settings({ dailyNotes: false })
       if (op.path === 'notes.getOrCreateDaily') return { path: '21-07-2026.md', created: true }
@@ -73,8 +63,6 @@ describe('ensureTodaysDailyAtom', () => {
   })
 
   it('asks nobody anything before minting', async () => {
-    // Offline-complete is structural: there is no network call to fail, and
-    // no settings read on this path either.
     holi = installFakeHoli((op) => {
       if (op.path === 'notes.getOrCreateDaily') return { path: '21-07-2026.md', created: false }
       if (op.path === 'vaults.snapshot') return snap('21-07-2026.md')

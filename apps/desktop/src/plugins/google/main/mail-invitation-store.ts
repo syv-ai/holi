@@ -14,7 +14,6 @@ import {
 } from './mail-invitation-calendar-evidence'
 
 type Revision = Omit<MailInvitationIdentity, 'messageId'> & {
-  /** Absent on journals written before mailbox response was separate from event material. */
   mailboxResponse?: {
     responseStatus: 'needsAction' | 'delegated' | InviteAnswer
     rsvp: boolean | null
@@ -35,14 +34,11 @@ const calendarMaterialFields = [
   'end',
 ] as const
 
-/** Comparison inputs from the REQUEST, not a Calendar observation or a reply receipt. */
 export type CalendarMaterialEvidence = { version: 1 } & Record<
   (typeof calendarMaterialFields)[number],
   string
 >
 
-/** Negative source evidence only. An absent digest is a legacy source whose
- * material cannot be reconstructed from its opaque revision key. */
 export type CalendarMaterialSource = {
   accountSub: string
   mailbox: string
@@ -69,10 +65,7 @@ type Delivery =
       organizer: string
       mailbox: string
       priorSentTimestamp?: number
-      /** Verified provider order, not proof that the parent still belongs to this invitation. */
       confirmedSentTimestamp?: number
-      /** Null means the dispatch outcome is unknown. An observed no-ID
-       * outcome is a receipt object with null locator fields. */
       receipt: CalendarReplyReceipt | null
     }
 
@@ -81,21 +74,18 @@ export type InvitationAttempt = {
   accountSub: string
   threadId: string
   revision: Revision
-  /** Absent on older attempts. No message text or guest addresses are stored here. */
   calendarMaterial?: CalendarMaterialEvidence
   answer: InviteAnswer
   state: 'prepared' | 'unresolved' | 'accepted' | 'confirmed'
   delivery: Delivery
 }
 
-/** Correlation proven by a confirmed Gmail REPLY, independent of the latest answer. */
 export type ParentAnchor = {
   accountSub: string
   revision: Revision
   parent: string
   organizer: string
   mailbox: string
-  /** Legacy anchors without a receipt locator cannot provide independent proof. */
   reply?: { rfcId: string; messageId: string; threadId?: string | null; answer?: InviteAnswer }
 }
 
@@ -286,8 +276,6 @@ function verifyJournal(raw: unknown): Journal {
     record(raw) && raw.calendarLocators !== undefined ? raw.calendarLocators : []
   const calendarLocatorOverflow =
     record(raw) && raw.calendarLocatorOverflow !== undefined ? raw.calendarLocatorOverflow : false
-  // Legacy attempts and anchors remain available to reconciliation. A current
-  // journal missing its material history is damaged, not a legacy journal.
   const materialHistory = record(raw) && raw.version === 1 ? [] : record(raw) && raw.materialHistory
   if (
     !record(raw) ||
@@ -358,7 +346,6 @@ export function materialSourceKey(
   ])
 }
 
-/** A full registry cannot silently forget comparisons to make room for a write. */
 export function retainMaterialSources(
   journal: Journal,
   sources: CalendarMaterialSource[],
@@ -412,13 +399,10 @@ function anchorKey(
     materialKey,
     parent,
     mailboxResponse === undefined ? [] : [mailboxResponse?.responseStatus, mailboxResponse?.rsvp],
-    // Separate replies to the same REQUEST still have separate dispatch identities.
     dispatchRfcId,
   ])
 }
 
-/** An unreadable journal is not an empty journal: losing an attempt can send
- * another response. Store only correlation, never tokens or message bodies. */
 export function createMailInvitationStore(userData: string) {
   const store = jsonFileStore<Journal>(
     join(userData, 'google-mail-invitations.json'),
@@ -436,8 +420,6 @@ export function createMailInvitationStore(userData: string) {
     { mode: 0o600 },
   )
   const evidence = createCalendarEvidence(join(userData, 'google-mail-invitation-calendar.db'))
-  // Older versions retained these exact locators in the journal. New writes
-  // leave them intact; count their distinct keys against the same account cap.
   let legacyKeys: Map<string, Set<string>> | undefined
   const initLegacy = (journal: Journal) => {
     if (legacyKeys === undefined) {
@@ -472,8 +454,6 @@ export function createMailInvitationStore(userData: string) {
       const { uid, recurrenceId } = details.identity
       const scope = { ...target, uid, recurrenceId, organizer: details.organizer?.email }
       const targets = new Set<string>()
-      // A v2 overflow bit has no trustworthy attribution. Keep it as global
-      // uncertainty, but never create it for a new observation.
       let incomplete = !occurrencesOnly && journal.calendarLocatorOverflow
       const include = (copy: CalendarLocator) => {
         if (
@@ -508,8 +488,6 @@ export function createMailInvitationStore(userData: string) {
       })),
     async rememberCalendarLocator(locator: CalendarLocator, assertBinding: () => void) {
       assertBinding()
-      // Provider reads (including deferred Join) can outlive the journal
-      // snapshot. Validate the current journal even when legacy keys are loaded.
       const journal = await store.read().catch((cause) => {
         throw new CalendarEvidenceStoreError(cause)
       })
@@ -520,8 +498,6 @@ export function createMailInvitationStore(userData: string) {
     addAttempt: (attempt: InvitationAttempt) =>
       update((journal) => {
         const attempts = [...journal.attempts, attempt]
-        // Reserve space even for an uncertain Gmail write: its later confirmation
-        // must not evict an older parent or become impossible to record.
         const keys = new Set([
           ...journal.parentAnchors.map((anchor) => anchorKey(anchor)),
           ...attempts.flatMap((entry) => {
@@ -560,13 +536,10 @@ export function createMailInvitationStore(userData: string) {
         const attempts = journal.attempts.flatMap((entry, prior) => {
           if (prior === index) return confirmed
           if (prior < index && entry.state === 'confirmed' && replaces(entry)) {
-            // Compact old answers only when their independent evidence survives.
             const source = materialSourceForAttempt(entry, mailbox)
             const key = materialSourceKey(source)
             if (!materials.has(key) && materials.size >= MAX_MATERIAL_HISTORY) return entry
             const locator = calendarLocatorFor(entry)
-            // The replacement may already retain the same exact locator.
-            // Otherwise commit it first, or leave the old entry at capacity.
             if (
               locator &&
               calendarLocatorKey(locator) !== confirmedLocatorKey &&

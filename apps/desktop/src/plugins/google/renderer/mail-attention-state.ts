@@ -20,7 +20,6 @@ const EMPTY: AttentionState = {
 
 const mailAttentionStateAtom = atom<AttentionState>(EMPTY)
 
-/** A sidebar number is current only after a successful exact Gmail count. */
 export const mailUnreadAtom = atom((get): number | null => {
   const snapshot = get(mailAttentionStateAtom).snapshot
   const selected = get(selectedGoogleAccountIdAtom)
@@ -60,17 +59,12 @@ function reconcile(
   store.set(mailAttentionStateAtom, { ...current, snapshot })
 }
 
-/** Events are installed at app boot; the vault hook starts bootstrap afterwards. */
 export const mailAttentionChanged: PluginEventHandler = ({ remote, payload }, store) => {
   if (!isSnapshot(payload)) return
   const current = store.get(mailAttentionStateAtom)
   reconcile(store, remote, current.generation, payload)
 }
 
-/**
- * Own one open-vault attention lifecycle. A late A bootstrap cannot land after
- * A→B→A because each activation has a distinct generation, even for the same remote.
- */
 export function startMailAttention(remote: string, store: PluginStore): () => void {
   const generation = store.get(mailAttentionStateAtom).generation + 1
   store.set(mailAttentionStateAtom, {

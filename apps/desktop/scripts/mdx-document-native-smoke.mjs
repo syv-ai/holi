@@ -65,7 +65,6 @@ export async function runDocumentNativeAcceptance(
     'Provisional navigation did not retire the old lease',
     staleResource,
   )
-  // Reacquire as Retry does, without issuing status again (which could mint a new context).
   await call('releaseDiagnosticsLease', { lease: await probeLease(priorContext) })
   await openResources(runDiagnostics)
   await click(runDiagnostics)
@@ -91,7 +90,7 @@ export async function runDocumentNativeAcceptance(
   assert(errorPage?.ok, `Real error-page race failed: ${errorPage?.message}`)
   external.errorPage = errorPage.data
   const recoveredLease = await probeLease()
-  await pending(recoveredLease, 1) // Fresh request, no grant from the retired approval.
+  await pending(recoveredLease, 1)
   await call('releaseDiagnosticsLease', { lease: recoveredLease })
   await openResources(allow(rawOrigin))
   await assertNoTraffic('committedErrorPageRecovery', 'committed error-page race')

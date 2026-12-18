@@ -1,28 +1,9 @@
-/**
- * The vault registry: which repos this machine has cloned, and where.
- *
- * Machine-local by design (docs/features/auth.md). It is not an account fact and must
- * never be synced — a second laptop starts empty and adds its own vaults. The
- * identity of a vault is its `remote`; `path` is just where this machine put it.
- */
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { isRemote, type VaultEntry } from '@holi/shared'
 import { jsonFileStore, type JsonFileStore } from '../json-file-store'
 
-/**
- * The managed vault root: `~/Holi`, and every clone sits at `<root>/owner/repo`.
- *
- * `homedir()` rather than Electron's `app.getPath('home')` — they agree, and
- * this module is reached by the test suite, which must never load Electron.
- *
- * `HOLI_VAULT_ROOT` overrides it, and that is a necessity rather than a feature:
- * without it every `electron-vite dev` run and every headless test would clone
- * into the user's real `~/Holi`, beside their real vaults.
- */
 export function vaultRoot(): string {
-  // An empty override is treated as absent. `join('', 'syv/notes')` is a
-  // relative path, which would put vaults wherever the process happens to be.
   return process.env['HOLI_VAULT_ROOT'] || join(homedir(), 'Holi')
 }
 
@@ -30,24 +11,18 @@ export function repoName(remote: string): string {
   return remote.slice(remote.indexOf('/') + 1)
 }
 
-/** Where a remote is cloned under the managed root. */
 export function clonePathFor(root: string, remote: string): string {
   if (!isRemote(remote)) throw new Error(`not an owner/repo remote: ${remote}`)
   return join(root, ...remote.split('/'))
 }
 
-/** Most-recently-opened first: the switcher's order, and "your last vault" on
- *  launch is just the head of this list. */
 const newestFirst = (entries: readonly VaultEntry[]): VaultEntry[] =>
   [...entries].sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt))
 
 export class VaultRegistry {
-  // Cached: every path-taking procedure resolves its vault through `list`.
   #store: JsonFileStore<VaultEntry[]>
 
   constructor(file: string) {
-    // A corrupt registry must not brick the app into a blank vault list with
-    // no way back: drop what does not parse and keep what does.
     this.#store = jsonFileStore(file, (raw) => (Array.isArray(raw) ? raw.filter(isEntry) : []), {
       cache: true,
     })

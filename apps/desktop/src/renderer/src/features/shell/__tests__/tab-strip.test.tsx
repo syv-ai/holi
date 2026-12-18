@@ -19,6 +19,8 @@ import { activeRemoteRevisionValueAtom, activeRemoteAtom } from '@/state/vaults'
 import { installedPluginsAtom } from '@/state/plugins'
 import type { ConversationStart } from '@/state/plugin-types'
 import { tabDragAtom } from '../use-tab-drag'
+import { isMac } from '@/lib/platform'
+import { sessionKey } from '@/state/tab-descriptor'
 
 vi.mock('@/lib/trpc', () => {
   const procedure = {
@@ -28,6 +30,36 @@ vi.mock('@/lib/trpc', () => {
   }
   const router = () => new Proxy({}, { get: () => procedure })
   return { trpc: new Proxy({}, { get: () => router() }) }
+})
+
+test('a session tab keeps its input indicator when visited and clears it on resolution', () => {
+  const key = sessionKey({ owner: 'agent', id: 'session:pending' })
+  const { store } = setup(openTab(openTab(emptyWorkspace(), key), 'A.md'))
+  const status = atom<'working' | 'needs-you' | 'idle'>('working')
+  act(() =>
+    store.set(installedPluginsAtom, [
+      {
+        info: { id: 'agent', label: 'Agent', default: true },
+        agentsMode: {
+          tabLook: atom((get) => {
+            const state = get(status)
+            return () => ({ title: 'Native session', state })
+          }),
+        },
+      },
+    ] as never),
+  )
+  expect(screen.queryByLabelText('Needs input')).not.toBeInTheDocument()
+  act(() => store.set(status, 'needs-you'))
+  expect(screen.getByLabelText('Needs input')).toBeVisible()
+  fireEvent.click(screen.getByRole('tab', { name: /Native session/ }))
+  expect(screen.getByLabelText('Needs input')).toBeVisible()
+  fireEvent.click(screen.getByRole('tab', { name: 'A' }))
+  expect(screen.getByLabelText('Needs input')).toBeVisible()
+  act(() => store.set(status, 'working'))
+  expect(screen.queryByLabelText('Needs input')).not.toBeInTheDocument()
+  act(() => store.set(status, 'idle'))
+  expect(screen.queryByLabelText('Needs input')).not.toBeInTheDocument()
 })
 
 const MIME = 'application/x-holi-tab'
@@ -209,9 +241,18 @@ test.each([
   else expect(store.get(shellWorkspaceAtom).entries).toEqual([initial.entries[1], 'A.md'])
 })
 
+test('tab number hints follow the held platform modifier and disappear on release', () => {
+  setup()
+  const modifier = isMac() ? 'Meta' : 'Control'
+  const modifierKey = isMac() ? 'metaKey' : 'ctrlKey'
+  fireEvent.keyDown(window, { key: modifier, [modifierKey]: true })
+  expect(screen.getAllByText(/^[12]$/)).toHaveLength(2)
+  fireEvent.keyUp(window, { key: modifier, [modifierKey]: false })
+  expect(screen.queryByText(/^[12]$/)).toBeNull()
+})
+
 test('the strip drop target fills unused space without including its controls', () => {
   const { list } = setup()
-  // jsdom has no layout: lock down the flex contract as well as the drop behavior below.
   expect(list.classList.contains('flex-1')).toBe(true)
   expect(list.contains(screen.getByRole('button', { name: 'New tab' }))).toBe(false)
   expect(list.contains(screen.getByRole('button', { name: 'Tab options' }))).toBe(false)
@@ -220,7 +261,6 @@ test('the strip drop target fills unused space without including its controls', 
 
 test.each([205, 450, 900])('unused strip space at x=%s reorders to the end', (x) => {
   const { store, list, tabs, transfer } = setup()
-  // Leave a combine preview first: entering unused space must replace it with the end marker.
   fireEvent(list, dragEvent('dragover', transfer, 150))
   expect(tabs[1]!.dataset.combinePreview).toBe('true')
   const over = dragEvent('dragover', transfer, x)
@@ -528,7 +568,6 @@ test('combine targeting stays stable when the preview changes the measured footp
   const before = store.get(shellWorkspaceAtom)
   fireEvent(list, dragEvent('dragover', transfer, 25))
   expect(screen.getByRole('tab', { name: 'Split view: A, B' })).toBeInTheDocument()
-  // The presented group is wider, but the resting quarter/interior zones stay put.
   vi.mocked(tabs[0]!.getBoundingClientRect).mockReturnValue({
     left: 0,
     right: 240,
@@ -639,7 +678,6 @@ test('closing an originally open drag source cancels global drag state without d
   act(() => store.set(shellWorkspaceAtom, (workspace) => closeTab(workspace, 'A.md')))
   expect(store.get(tabDragAtom)).toBeNull()
 
-  // The native source was removed with the tab, so no dragend can arrive later.
   act(() => store.set(shellWorkspaceAtom, (workspace) => openTab(workspace, 'A.md')))
   expect(store.get(tabDragAtom)).toBeNull()
 })
@@ -866,8 +904,6 @@ test.each(['leave', 'end'])(
       }),
     )
     transfer.setData(MIME, 'D.md')
-    // A small layout adapter: a projected C/D group reduces the scroll extent,
-    // and reading or writing the viewport follows the browser's clamping contract.
     const extent = () =>
       [...list.querySelectorAll('[role="tab"]')].some((node) =>
         /[BC].*D/.test(node.getAttribute('aria-label') ?? ''),

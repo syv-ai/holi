@@ -1,8 +1,3 @@
-/**
- * An app's preview on this machine (`main/previews.ts`): kept per vault and
- * bundle, never under a path-shaped name, and served only while the app's
- * code is as it was when the picture was taken.
- */
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -61,7 +56,6 @@ describe('createAppPreviews', () => {
       `data:image/jpeg;base64,${JPEG.toString('base64')}`,
     )
     expect(await previews.read('bo/vault', root, 'Finance/Budget.app')).toBeNull()
-    // Nothing under userData is named after the app.
     for (const name of await readdir(store)) {
       expect(name).toMatch(/^[0-9a-f]{32}(\.[0-9a-f-]+)?\.(jpg|json)$/)
     }

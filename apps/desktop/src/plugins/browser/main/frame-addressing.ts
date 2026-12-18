@@ -3,7 +3,6 @@ import { createFrameAddressingRuntime, type FrameCapture } from './frame-context
 
 export type { FrameAddress, FrameCapture } from './frame-context-runtime'
 
-/** Main-private seam for resolving and using authenticated frame addresses. */
 export function createFrameAddressing(
   contents: WebContents,
   current: (capture: FrameCapture) => boolean,

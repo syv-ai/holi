@@ -1,16 +1,4 @@
-/**
- * The planning view (docs/features/planning.md): the vault as one ongoing
- * project. One toolbar over the tasks in the layout the person picks from
- * it: Board (the default), List, Table or Stats. A task opens beside the
- * view, in a split, so the board stays in sight.
- *
- * Tasks are the vault's task files and the columns are its statuses
- * (`.holi/statuses.yaml`); every write goes through the same task writes the
- * rest of Holi uses, then the vault is re-read. Nothing here keeps a copy of
- * a task: a drag keeps its arrangement only until its write lands.
- */
 import { useMemo, useRef, useState } from 'react'
-import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { columnFor, isOverdue, openingStatus, type Task } from '@holi/shared'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ListTodoIcon, PlusIcon } from 'lucide-react'
@@ -54,11 +42,8 @@ function PlanningViewContent({
   visible = true,
   focused = visible,
 }: {
-  /** Opens a vault path beside the view, in a split. */
   onOpenTask: (path: string) => void
-  /** Hidden retained tabs keep state but do not own active UI. */
   visible?: boolean
-  /** Displayed but unfocused split members must not take foreground focus. */
   focused?: boolean
 }) {
   const taskMap = useAtomValue(tasksAtom)
@@ -113,11 +98,9 @@ function PlanningViewContent({
   }
 
   const openNewTask = (status = openingStatus(statuses).id) => setNewTask({ status })
-  useShortcutHandlers({ 'tab.new': visible && focused ? () => openNewTask() : undefined })
   const menu = useTaskMenu({ statuses, people, today, onOpenTask, onMove: moveTo })
 
   const noTasks = loaded && tasks.length === 0
-  /** Tasks exist, but the search and filters hide every one. */
   const noMatches = loaded && !noTasks && shown.length === 0
   const toolbar = (extra?: React.ReactNode) => (
     <PlanningToolbar

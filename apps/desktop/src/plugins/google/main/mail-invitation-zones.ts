@@ -3,8 +3,6 @@ import ICAL from 'ical.js'
 import { canonicalIanaZone } from '../shared/time-zones'
 
 export function calendarInstant(value: string): number {
-  // Do not let Date.parse roll over invalid dates or truncate precision that
-  // could distinguish two revisions or invert an interval.
   const rfc3339 =
     /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3}0*)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(
       value,
@@ -21,8 +19,6 @@ export function calendarDate(value: unknown): value is string {
   )
 }
 
-// Both incoming parts and Sent evidence are untrusted. Bound work before calling
-// ical.js, including folding, nested components, and the separate timezone work.
 const MAX_BYTES = 256 * 1024
 const MAX_LINES = 4096
 const MAX_LINE_BYTES = 8192
@@ -57,9 +53,7 @@ const DURATION = /^\+?P(?:(\d+)W|(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)
 type RecurrenceTimeBasis = {
   kind: 'date' | 'floating' | 'utc' | 'iana' | 'custom'
   zone: string | null
-  /** ISO civil date or date-time, without a zone or offset (including for UTC). */
   wallStart: string
-  /** Complete supported VTIMEZONE rules, not just transitions near DTSTART. */
   customKey: string | null
 }
 
@@ -78,8 +72,6 @@ export type CalendarTimes = {
   }
 }
 
-// Validate wire values before ical.js can coerce a partial integer or normalize
-// a bad date. A local date-time is represented on a UTC axis for civil math only.
 function civilTime(value: string, kind: 'date' | 'local' | 'utc' | 'timed'): number | null {
   const parts = (kind === 'date' ? DATE : DATE_TIME).exec(value)
   if (!parts || (kind === 'local' && parts[7]) || (kind === 'utc' && !parts[7])) return null
@@ -96,8 +88,6 @@ function civilTime(value: string, kind: 'date' | 'local' | 'utc' | 'timed'): num
     : null
 }
 
-// Guard recurrence evidence before ICAL can discard duplicate rule parts,
-// coerce partial numeric fields, or slice an invalid date into a valid one.
 function eventRule(value: string): string {
   const seen = new Set<string>()
   const parts = value.split(';').map((part) => {
@@ -173,9 +163,6 @@ type ZoneInput = {
   wire: string[]
 }
 
-// Read the parameter section, never the property value. RFC 6868 encodes
-// parameter quotes as ^'; only literal double quotes delimit a parameter.
-// Backslash escapes in property values (e.g. a TEXT list) are ICAL's job.
 const INTERVAL_PROPERTIES = new Set(['DTSTART', 'DTEND', 'DURATION'])
 
 function contentLine(line: string, inEvent: boolean) {
@@ -192,16 +179,11 @@ function contentLine(line: string, inEvent: boolean) {
     if (!match) malformed()
     const key = match[1]!.toUpperCase()
     const raw = match[2]!
-    // VALUE is always a single type token, on standard and extension
-    // properties alike. ICAL would otherwise silently select the last one.
     if (key === 'VALUE' && (parameters.has(key) || !/^(?:[a-z\d-]+|"[a-z\d-]+")$/i.test(raw))) {
       if (!(inEvent && (name === 'STATUS' || INTERVAL_PROPERTIES.has(name))))
         throw new CalendarPartError('Calendar invitation has an ambiguous VALUE parameter')
       ambiguousValue = true
     }
-    // ICAL only consumes separately quoted lists for these address parameters.
-    // Reject mixed/unsupported quoting rather than letting ICAL see a different
-    // parameter boundary than the wire guard.
     if (
       raw.startsWith('"') &&
       /^"[^"]*",/.test(raw) &&
@@ -326,8 +308,6 @@ function inspectCalendar(lines: string[]) {
     if (parent === 'VEVENT') {
       const statusType = name === 'STATUS' ? parameters.get('VALUE') : undefined
       if (statusType && (ambiguousValue || statusType.length !== 1 || statusType[0] !== 'TEXT')) {
-        // Keep an explicit invalid STATUS for event-level validation. Do not
-        // let ICAL coerce its value or throw away the surrounding revision.
         body.push('STATUS:')
         continue
       }
@@ -361,12 +341,10 @@ function inspectCalendar(lines: string[]) {
           !repeated('RANGE') &&
           civilTime(value, valueType === 'DATE' ? 'date' : 'timed') !== null
         if (name === 'RECURRENCE-ID') {
-          if (!validDate()) malformed() // Never relax validation of the original slot.
+          if (!validDate()) malformed()
         } else {
           const interval = intervals.at(-1)!
           interval.fields.push({ name, line })
-          // Do not pass an unsupported value to ICAL (which can normalize it
-          // or throw), but retain its presence and raw material for this VEVENT.
           const valid =
             !ambiguousValue &&
             (name === 'DURATION'
@@ -402,11 +380,10 @@ type Offset = { wire: string; ms: number }
 
 function zoneOffset(value: string | undefined): Offset {
   const parts = /^([+-])([01]\d|2[0-3])([0-5]\d)(?:00)?$/.exec(value ?? '')
-  // ical.js represents minute-resolution offsets only.
   if (!parts || value?.startsWith('-0000')) unsupportedZone()
   const [, sign, hour, minute] = parts
   const minutes = (sign === '-' ? -1 : 1) * (+hour! * 60 + +minute!)
-  if (minutes < -720 || minutes > 840) unsupportedZone() // ICAL wraps out-of-range offsets.
+  if (minutes < -720 || minutes > 840) unsupportedZone()
   return { wire: `${sign}${hour}:${minute}`, ms: minutes * 60_000 }
 }
 
@@ -416,9 +393,6 @@ type AnnualRule = {
   pattern: [month: number, day: number] | [month: number, ordinal: number, weekday: number]
 }
 
-// Deliberately not a recurrence engine: one month and one guaranteed day each
-// year, at DTSTART's wall clock. Support the ordinal and BYSETPOS spellings of
-// common Outlook/Apple rules, plus one month-day. Never hand an RRULE to ICAL.
 function annualRule(value: string, anchor: number): AnnualRule {
   const rule = new Map<string, string>()
   for (const part of value.toUpperCase().split(';')) {
@@ -560,8 +534,6 @@ function zoneTransitions(
     }
     if (rule) {
       const anchorYear = new Date(anchor).getUTCFullYear()
-      // Jump straight to the window or to the year of a historical UNTIL. A
-      // neighbouring year covers UTC/local rollover and the prior season.
       const untilYear = Number.isFinite(rule.until)
         ? new Date(rule.until + from.ms).getUTCFullYear()
         : last + 1
@@ -577,8 +549,6 @@ function zoneTransitions(
   if (prior) known.unshift(prior)
   let offset = (known[0] ?? next)?.from
   if (!offset) unsupportedZone()
-  // Before its first known change, ICAL defaults to zero; VTIMEZONE instead
-  // specifies TZOFFSETFROM. Seed the bounded definition with that offset.
   known.unshift({
     kind: 'STANDARD',
     wall: Math.min(lower, known[0]?.wall ?? lower) - 2 * DAY_MS,
@@ -596,7 +566,6 @@ function materializeZones(scope: ReturnType<typeof inspectCalendar>): FiniteZone
   const zones: FiniteZones = new Map()
   if (!scope.zones.size) return zones
   if (scope.lastYear - scope.firstYear + 1 > MAX_ZONE_YEARS || scope.lastYear > 9996) tooLarge()
-  // Cover the prior season, up to a year of DURATION, and year crossings.
   const first = scope.firstYear - 1
   const last = scope.lastYear + 2
   let work = 0
@@ -642,7 +611,6 @@ function installZones(calendar: ICAL.Component, zones: FiniteZones) {
         definition.addSubcomponent(observance)
         groups.set(key, observance)
       }
-      // ICAL's timezone implementation consumes only the first value per RDATE.
       observance.addPropertyWithValue('rdate', date)
     }
     calendar.addSubcomponent(definition)
@@ -666,8 +634,6 @@ function recurrenceReferences(entry: ICAL.Component): Map<string, Years> {
       const tzid = property.getParameter('tzid')
       if (tzid === undefined) continue
       if (typeof tzid !== 'string' || !tzid) malformed()
-      // These civil dates (including PERIOD endpoints) were checked on the wire.
-      // Do not hydrate the properties or expand any event recurrence rules.
       const values: unknown[] = property.toJSON().slice(3)
       for (const value of values.flat()) {
         if (typeof value !== 'string') malformed()
@@ -688,7 +654,6 @@ function ianaOffsetReader(zone: string) {
       .formatToParts(instant)
       .find(({ type }) => type === 'timeZoneName')?.value
     if (offset === 'GMT') return 0
-    // Historical IANA offsets need not be rounded to a minute.
     const parts = /^GMT([+-])([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(offset ?? '')
     if (!parts) unsupportedZone()
     const [, sign, h, m, s = '0'] = parts
@@ -698,21 +663,16 @@ function ianaOffsetReader(zone: string) {
 
 function ianaInstant(wall: number, zone: string): number {
   const offsetAt = ianaOffsetReader(zone)
-  // Treat the wall clock as UTC only for arithmetic. Probe a day either way
-  // (beyond IANA's UTC offsets) to get candidates on either side of a change.
   const before = offsetAt(wall - DAY_MS)
   const after = offsetAt(wall + DAY_MS)
   const earlier = wall - Math.max(before, after)
   const later = wall - Math.min(before, after)
   const earlierOffset = offsetAt(earlier)
-  // If both candidates round-trip, RFC 5545 chooses the first occurrence.
   if (earlier + earlierOffset === wall) return earlier
   const laterOffset = offsetAt(later)
   if (later + laterOffset === wall) return later
 
   if (before < after && earlierOffset === before && laterOffset === after) {
-    // Prove the skipped wall clock straddles a forward transition at wire
-    // precision. RFC 5545 uses that transition's old offset (the later instant).
     let low = earlier
     let high = later
     while (high - low > 1000) {
@@ -733,10 +693,6 @@ function equivalentObservances(
   { first, last }: Years,
   charge: () => void,
 ): boolean {
-  // Compare from the first referenced civil year through eight full years
-  // beyond the latest reference, anchor, explicit change or rule expiry. The
-  // tail checks the continuing annual pattern, not future tzdb or civil law.
-  // Refuse definitions with a later regime that cannot fit this bounded check.
   let latest = Date.UTC(last, 0, 1)
   for (const { anchor, dates, rule, from } of observances) {
     latest = Math.max(latest, anchor - from.ms)
@@ -755,9 +711,6 @@ function equivalentObservances(
     charge()
     return offsetAt(at) === offset
   }
-  // Check both sides of every advertised transition at wire precision. Also
-  // scan daily for missing IANA seasons. Intl has no transition iterator; a
-  // paired IANA change entirely between daily probes is outside this policy.
   let sample = lower
   let offset = transitions[0]!.from.ms
   for (const transition of transitions) {
@@ -824,8 +777,6 @@ function resolvedTimes(zones: FiniteZones): CalendarTimes {
       malformed()
     const custom = zones.get(tzid)
     if (custom) return { kind: 'custom', zone: tzid, wallStart, customKey: custom.rulesKey }
-    // An embedded definition takes precedence even when it uses an IANA name.
-    // Without one, only trust names that Intl can canonicalize.
     const zone = knownZone(tzid)
     if (!zone) unsupportedZone()
     return { kind: zone === 'UTC' ? 'utc' : 'iana', zone, wallStart, customKey: null }
@@ -890,8 +841,6 @@ function resolvedTimes(zones: FiniteZones): CalendarTimes {
         if (typeof id === 'string') {
           const definition = zones.get(id)
           if (!definition) {
-            // DTSTART is optional in a REPLY, but RECURRENCE-ID is required
-            // to identify the occurrence and its TZID needs a definition.
             if (name === 'recurrence-id')
               unavailableReason =
                 'This occurrence cannot be answered by email without its time zone definition'
@@ -899,9 +848,6 @@ function resolvedTimes(zones: FiniteZones): CalendarTimes {
           }
           definitions.set(id, definition.wire)
         }
-        // Keep the original value and its TZID, not the hydrated ICAL.Time or
-        // arbitrary parameters from the organizer. Never serialize our finite
-        // conversion table in place of the original supported definition.
         return [[name, id === undefined ? {} : { tzid: id }, type, value]]
       })
       return {
@@ -917,15 +863,12 @@ function resolvedTimes(zones: FiniteZones): CalendarTimes {
       switch (basis.kind) {
         case 'date':
         case 'floating':
-          // A floating DATE-TIME names a wall clock, not an instant in the host zone.
           return basis.wallStart
         case 'utc':
           return new Date(basis.wallStart + 'Z').toISOString()
         case 'iana':
           return new Date(ianaInstant(Date.parse(basis.wallStart + 'Z'), basis.zone!)).toISOString()
         case 'custom': {
-          // RFC 5545 uses the offset before the change for either the repeated
-          // hour or the skipped hour. ICAL otherwise may prefer standard over DST.
           const wallTime = Date.parse(basis.wallStart + 'Z')
           for (const { wall, from, to } of zones.get(basis.zone!)!.transitions) {
             const after = wall + to.ms - from.ms
@@ -939,7 +882,6 @@ function resolvedTimes(zones: FiniteZones): CalendarTimes {
   }
 }
 
-/** Read only bounded calendar parts. Prepare zones after the caller recognizes the method. */
 export function openCalendarPart(source: string) {
   const scope = inspectCalendar(unfoldBounded(source))
   const calendar = new ICAL.Component(ICAL.parse(scope.body.join('\r\n')))

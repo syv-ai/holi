@@ -1,16 +1,5 @@
-/**
- * Topics a person joined: two or more groups from different parts of the
- * meeting, about one subject, read as one topic (docs/features/meetings.md).
- * A group stays the contiguous stretch the scribe wrote; joining only names
- * which group heads a set (`Topic.joinedTo`), so the scribe's writes, splits
- * and merges work as before and the join rides along.
- *
- * Pure and browser-safe: main keeps the joins tidy on every change, and the
- * renderer and the minutes read the sets from them.
- */
 import type { Topic } from './meeting'
 
-/** The id of the group heading `id`'s set: its own id when not joined. */
 function rootOf(byId: ReadonlyMap<string, Topic>, id: string): string {
   const seen = new Set<string>()
   let at = id
@@ -22,13 +11,6 @@ function rootOf(byId: ReadonlyMap<string, Topic>, id: string): string {
   }
 }
 
-/**
- * The joins made consistent: a join to a group that is gone, or to itself,
- * dropped; every member pointing straight at its set's head; the head the
- * set's earliest group, so a joined topic sits where it was first talked
- * about; and the open group never in a set, since it is still being
- * written.
- */
 export function tidyJoins(topics: readonly Topic[]): Topic[] {
   const byId = new Map(topics.map((t) => [t.id, t]))
   const sets = new Map<string, Topic[]>()
@@ -55,8 +37,6 @@ export function tidyJoins(topics: readonly Topic[]): Topic[] {
   })
 }
 
-/** The topics as a person reads them: each set in one place, its head
- *  first and the rest in meeting order, where its head is. */
 export function joinedSets(topics: readonly Topic[]): Topic[][] {
   const members = new Map<string, Topic[]>()
   for (const t of topics) {
@@ -67,18 +47,12 @@ export function joinedSets(topics: readonly Topic[]): Topic[][] {
     .map((t) => [t, ...(members.get(t.id) ?? [])])
 }
 
-/** A joined topic read as one group: the head's title and fields, every
- *  group's lines, bullets, keywords, decisions, questions and suggestions,
- *  each once, from the first's start to the last's end. A group not joined
- *  is itself. */
 export function asOne(topics: readonly Topic[], t: Topic): Topic {
   const head = t.joinedTo ?? t.id
   const set = joinedSets(topics).find((s) => s[0]!.id === head)
   return set === undefined || set.length < 2 ? t : merged(set)
 }
 
-/** The groups of one set (`joinedSets`) read as one: how the topic, the
- *  minutes and Send all read a joined topic. */
 export function merged(set: readonly Topic[]): Topic {
   const [first] = set as readonly [Topic, ...Topic[]]
   const all = <T>(pick: (x: Topic) => readonly T[]): T[] => [...new Set(set.flatMap(pick))]

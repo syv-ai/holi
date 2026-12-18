@@ -1,16 +1,3 @@
-// Writes the git hooks into the repository's hooks folder. Run by `prepare` on every
-// `pnpm install`.
-//
-// The folder is shared by every worktree of the repository (`git rev-parse
-// --git-common-dir`), and worktrees may be on older branches without rulecast or the
-// commit-message check, so each hook skips a tool the checked-out branch does not have
-// (docs/refactor/design-decisions.md). A worktree without `node_modules` cannot run
-// lint-staged at all, so the pre-commit hook says so instead of failing on a missing
-// command. `HOLI_SKIP_HOOKS=1` skips both hooks.
-//
-// A `core.hooksPath` set for this repository wins over `.git/hooks`, so the hooks go
-// there. A global one is left alone (it is someone's personal hooks folder) and the
-// script says that git will not run these hooks here.
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -24,7 +11,6 @@ pnpm exec lint-staged && { test ! -f .rulecast-config.yaml || pnpm exec rulecast
 const git = (...args) =>
   execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 
-// `git config --get` exits 1 when the key is unset; anything else is a real error.
 const gitConfig = (...args) => {
   try {
     return git('config', ...args)
@@ -55,7 +41,7 @@ try {
     console.warn('install-hooks: git not found; the hooks were not installed')
     process.exit(0)
   }
-  if (/not a git repository/.test(error.stderr ?? '')) process.exit(0) // a tarball install
+  if (/not a git repository/.test(error.stderr ?? '')) process.exit(0)
   console.warn(
     `install-hooks: ${(error.stderr ?? error.message).trim()}; the hooks were not installed`,
   )

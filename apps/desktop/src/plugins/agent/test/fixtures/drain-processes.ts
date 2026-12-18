@@ -38,8 +38,6 @@ vi.mock('node:crypto', async (original) => {
   const crypto = await original<typeof import('node:crypto')>()
   return {
     ...crypto,
-    // Pi takes only the first eight digits. Collide those across vaults, not
-    // the full UUIDs that identify individual durable ownership records.
     randomUUID: () => `abcdef01${crypto.randomUUID().slice(8)}`,
     randomBytes: (size: number) => (size === 6 ? Buffer.alloc(6, 0x67) : crypto.randomBytes(size)),
   }
@@ -61,8 +59,6 @@ vi.mock('../../main/codex', async (original) => {
     },
   }
 })
-// Let real finalizers mutate disk, but join their in-flight filesystem work
-// before removing a private fixture on assertion failure.
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
   return {
@@ -89,7 +85,6 @@ vi.mock('node:fs', async (original) => {
       const path = String(args[0])
       const error = native.fixture?.retirementRemovalError(path)
       if (error) {
-        // Recursive removal may already have unlinked part of the receipt.
         fs.unlinkSync(join(path, 'link'))
         throw error
       }
@@ -201,8 +196,6 @@ vi.mock('../../../../main/plugin-api', async (original) => {
     run.ptyOutput = output
     void output.outputSettled.then(run.emittedClose.resolve)
     if (run.launchError) {
-      // The helper was actually spawned, but callback installation fails
-      // before the runtime can bind the native process.
       output.pty.onExit = () => {
         throw run.launchError
       }
@@ -234,8 +227,6 @@ vi.mock('../../../../main/plugin-api', async (original) => {
       return child
     }) as typeof api.spawnOwnedProgram,
     defaultSpawnPty: Object.assign(spawnPty, {
-      // Match core's preflight/thunk seam. No native child exists during preflight;
-      // the thunk spawns the real lease helper and binds the output adapter.
       preload:
         () =>
         (...args: Parameters<typeof spawnPty>) =>
@@ -440,7 +431,6 @@ export function drainProcesses(ledger: Awaited<ReturnType<typeof posixFixtureLed
         syncingRetirement = true
     },
     beforeRetirementSync() {
-      // No other filesystem operation runs between rename and the parent sync.
       if (!syncingRetirement) return
       const error = retirementFault!.error
       syncingRetirement = false
@@ -582,7 +572,6 @@ export function drainProcesses(ledger: Awaited<ReturnType<typeof posixFixtureLed
       child.once('exit', run.exited.resolve)
       if (!gateClose) return
       if (run.kind === 'pi') {
-        // Gate stdout EOF independently of child close; data flows normally.
         const stdout = child.stdout!
         const emitOutput = stdout.emit.bind(stdout)
         let delivery: Promise<void> | undefined

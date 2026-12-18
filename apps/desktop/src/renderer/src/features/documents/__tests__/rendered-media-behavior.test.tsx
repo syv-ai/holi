@@ -1,3 +1,4 @@
+import { emptyVaultSnapshot } from '@holi/shared'
 import { Editor, EditorContent } from '@tiptap/react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -7,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createDocumentExtensions } from '../document-extensions'
 import { colorSchemeAtom } from '@/state/color-scheme'
+import { snapshotAtom } from '@/state/vaults'
 
 const draw = vi.hoisted(() => vi.fn())
 vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render: draw } }))
@@ -25,6 +27,7 @@ let store: ReturnType<typeof createStore>
 beforeEach(() => {
   store = createStore()
   store.set(colorSchemeAtom, 'light')
+  store.set(snapshotAtom, emptyVaultSnapshot())
   draw.mockReset().mockResolvedValue(svg('ready'))
 })
 afterEach(() => {
@@ -143,7 +146,6 @@ describe('rendered media inspection through the document editor', () => {
       draw.mockImplementationOnce(() => new Promise((_done, fail) => (reject = fail)))
       const e = mount(diagram, false)
       await waitFor(() => expect(draw).toHaveBeenCalledOnce())
-      // Finish editor initialization before measuring the inspection interaction.
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0))
       })
@@ -220,7 +222,6 @@ describe('rendered media inspection through the document editor', () => {
     await waitFor(() => expect(document.querySelector('[data-mermaid-diagram] svg')).toBeTruthy())
     await user.click(screen.getByRole('button', { name: 'Open Mermaid diagram' }))
     const dialog = await screen.findByRole('dialog')
-    // The body's: the header holds the close button's glyph.
     const drawing = dialog.querySelector('[data-slot="dialog-body"] svg')!
     expect(drawing).toBeTruthy()
     expect(drawing.hasAttribute('onload')).toBe(false)
@@ -266,6 +267,97 @@ describe('rendered media inspection through the document editor', () => {
     expect(e.getMarkdown()).not.toContain('![Map]')
     act(() => e.commands.undo())
     expect(e.getMarkdown()).toContain('![Map]')
+  })
+
+  it('reloads a failed inline image when its source is recreated or changed', async () => {
+    const e = mount('![Map](../assets/map.png)')
+    const image = await screen.findByRole('img', { name: 'Map' })
+    fireEvent.error(image)
+    expect(await screen.findByText(/Couldn.t load image/)).toBeTruthy()
+    act(() =>
+      store.set(snapshotAtom, {
+        ...emptyVaultSnapshot(),
+        files: [{ path: 'assets/map.png', updatedAt: '2026-01-01T00:00:00.000Z' }],
+      }),
+    )
+    expect(await screen.findByRole('img', { name: 'Map' })).toBeTruthy()
+    expect(e.getMarkdown()).toContain('![Map]')
+    expect(e.can().undo()).toBe(false)
+  })
+
+  it('refreshes inline and enlarged images after same-path writes without resetting for unrelated changes', async () => {
+    const user = userEvent.setup()
+    const meta = {
+      path: 'assets/map.png',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      contentVersion: 'first',
+    }
+    store.set(snapshotAtom, { ...store.get(snapshotAtom), files: [meta] })
+    const e = mount(picture)
+    const before = e.getMarkdown()
+    await user.click(screen.getByRole('button', { name: 'Open larger' }))
+    const original = screen.getAllByRole('img', { name: 'Map', hidden: true })
+    original.forEach((image) => fireEvent.load(image))
+    act(() =>
+      store.set(snapshotAtom, {
+        ...store.get(snapshotAtom),
+        files: [meta, { path: 'other.png', updatedAt: 'later' }],
+      }),
+    )
+    expect(screen.getAllByRole('img', { name: 'Map', hidden: true })).toEqual(original)
+    act(() =>
+      store.set(snapshotAtom, {
+        ...store.get(snapshotAtom),
+        files: [{ ...meta, contentVersion: 'second' }],
+      }),
+    )
+    await waitFor(() => {
+      const refreshed = screen.getAllByRole('img', { name: 'Map', hidden: true })
+      expect(refreshed).toHaveLength(2)
+      refreshed.forEach((image, i) => {
+        expect(image).not.toBe(original[i])
+        expect(image.getAttribute('src')).not.toBe(original[i]!.getAttribute('src'))
+      })
+    })
+    expect(e.getMarkdown()).toBe(before)
+    expect(e.can().undo()).toBe(false)
+  })
+
+  it.each(['https://example.test/100%.png', 'data:image/svg+xml,%broken'])(
+    'does not rewrite external image %s on vault updates',
+    async (source) => {
+      mount(`![Map](${source})`)
+      const image = await screen.findByRole('img', { name: 'Map' })
+      act(() =>
+        store.set(snapshotAtom, {
+          ...store.get(snapshotAtom),
+          files: [{ path: 'assets/map.png', updatedAt: 'later' }],
+        }),
+      )
+      expect(screen.getByRole('img', { name: 'Map' })).toBe(image)
+      expect(image.getAttribute('src')).toBe(source)
+    },
+  )
+
+  it('preserves the query and SVG fragment when refreshing a vault URL', async () => {
+    const meta = { path: 'assets/map.svg', updatedAt: 'first' }
+    store.set(snapshotAtom, { ...store.get(snapshotAtom), files: [meta] })
+    mount('![Map](holi-vault://vault/assets/map.svg?theme=light#icon)')
+    const source = new URL((await screen.findByRole('img', { name: 'Map' })).getAttribute('src')!)
+    expect(source.hash).toBe('#icon')
+    expect(source.searchParams.get('theme')).toBe('light')
+    act(() =>
+      store.set(snapshotAtom, {
+        ...store.get(snapshotAtom),
+        files: [{ ...meta, updatedAt: 'second' }],
+      }),
+    )
+    await waitFor(() => {
+      const refreshed = new URL(screen.getByRole('img', { name: 'Map' }).getAttribute('src')!)
+      expect(refreshed.hash).toBe('#icon')
+      expect(refreshed.searchParams.get('theme')).toBe('light')
+      expect(refreshed.search).not.toBe(source.search)
+    })
   })
 
   it('opens an image on double-click without changing note content', async () => {
@@ -338,7 +430,6 @@ describe('rendered media inspection through the document editor', () => {
     fireEvent.error(dialog.querySelector('img')!)
     expect(within(dialog).getByRole('status').textContent).toContain("Couldn't load image")
     await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
-    // Reload the failed inline request too, not just the enlarged image.
     expect(screen.getByRole('img', { name: 'Map' })).not.toBe(inline)
     fireEvent.load(dialog.querySelector('img')!)
     expect(within(dialog).queryByLabelText('Loading image')).toBeNull()

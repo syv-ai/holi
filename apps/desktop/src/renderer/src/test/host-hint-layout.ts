@@ -1,6 +1,5 @@
 import { vi } from 'vitest'
 
-/** jsdom has no layout; control rectangles and hit-testing form the browser seam. */
 export function installHintLayout() {
   class TestPointerEvent extends MouseEvent {
     readonly pointerId: number

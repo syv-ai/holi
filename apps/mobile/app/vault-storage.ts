@@ -20,42 +20,52 @@ export type Revision = string
 export type StoredDocument = { path: VaultRelPath; bytes: Uint8Array; revision: Revision }
 
 function revision(bytes: Uint8Array): Revision {
-  // The token encodes the full content, so even a hash collision cannot admit stale bytes.
   let encoded = `${bytes.length}:`
   for (const byte of bytes) encoded += byte.toString(16).padStart(2, '0')
   return encoded
 }
 
-/** Byte-preserving vault note storage. Revisions are checked under a per-root lock. */
 export function createVaultStorage(
   adapter: NativeFiles,
   vault: { remote: string; root: string },
-  options: { checkpoint?: StorageCheckpointCallback } = {},
+  options: { checkpoint?: StorageCheckpointCallback; createParents?: boolean } = {},
 ) {
   if (!isRemote(vault.remote)) throw new Error('Invalid vault identity')
   const serialize = <T>(work: (root: string) => Promise<T>, access: 'read' | 'write' = 'write') =>
     withVaultOperation(adapter, vault.root, work, options.checkpoint, access)
 
+  const publicEntries = (entries: Awaited<ReturnType<NativeFiles['list']>>) =>
+    entries.filter(({ path }) => {
+      const safe = shownPathOrNull(path)
+      return Boolean(
+        safe &&
+        !isSecretPath(path) &&
+        !isLocalOnlyPath(path) &&
+        !isInIgnoredDir(path) &&
+        !IGNORED_DIRS.has(path) &&
+        !path.split('/').some((part) => part.startsWith('.holi-storage-')),
+      )
+    })
+
   return {
+    async entries(): Promise<Array<{ path: VaultRelPath; kind: 'file' | 'directory' }>> {
+      return serialize(
+        async (resolved) =>
+          publicEntries(await adapter.list(resolved))
+            .map(({ path, kind }) => ({ path: vaultRelPath(path), kind }))
+            .sort((a, b) => a.path.localeCompare(b.path)),
+        'read',
+      )
+    },
     async list(): Promise<VaultRelPath[]> {
-      return serialize(async (resolved) => {
-        const entries = await adapter.list(resolved)
-        return entries
-          .filter(({ path, kind }) => {
-            if (kind !== 'file') return false
-            const safe = shownPathOrNull(path)
-            return Boolean(
-              safe &&
-              !isSecretPath(path) &&
-              !isLocalOnlyPath(path) &&
-              !isInIgnoredDir(path) &&
-              !IGNORED_DIRS.has(path) &&
-              !path.split('/').some((part) => part.startsWith('.holi-storage-')),
-            )
-          })
-          .map(({ path }) => vaultRelPath(path))
-          .sort()
-      }, 'read')
+      return serialize(
+        async (resolved) =>
+          publicEntries(await adapter.list(resolved))
+            .filter(({ kind }) => kind === 'file')
+            .map(({ path }) => vaultRelPath(path))
+            .sort(),
+        'read',
+      )
     },
     async read(rawPath: string): Promise<StoredDocument> {
       const path = validatePath(rawPath)
@@ -67,7 +77,9 @@ export function createVaultStorage(
     async create(rawPath: string, bytes: Uint8Array): Promise<StoredDocument> {
       const path = validatePath(rawPath)
       return serialize(async (resolved) => {
-        await adapter.create(resolved, path, bytes)
+        await adapter.create(resolved, path, bytes, {
+          createParents: options.createParents,
+        })
         const saved = await adapter.read(resolved, path)
         return { path, bytes: saved, revision: revision(saved) }
       })
@@ -104,6 +116,7 @@ export function createVaultStorage(
       return serialize(async (resolved) => {
         const current = await adapter.read(resolved, path)
         if (revision(current) !== expectedRevision) throw new Error('Stale document revision')
+        if (equalBytes(current, bytes)) return { path, bytes: current, revision: revision(current) }
         await adapter.publish(resolved, path, bytes, current)
         const saved = await adapter.read(resolved, path)
         if (!equalBytes(saved, bytes)) throw new Error('Published bytes did not verify')

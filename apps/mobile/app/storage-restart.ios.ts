@@ -15,7 +15,6 @@ const encode = (value: string) =>
   new Uint8Array(Array.from(unescape(encodeURIComponent(value)), (char) => char.charCodeAt(0)))
 const decode = (value: Uint8Array) => decodeURIComponent(escape(String.fromCharCode(...value)))
 
-/** Only fixed test-owned paths are selectable; no launch value is a filesystem path. */
 export async function runRestartPhase(
   phase: 'stage' | 'recovery',
   runId: string,

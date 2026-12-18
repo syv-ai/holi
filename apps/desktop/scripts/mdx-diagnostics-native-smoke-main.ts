@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { createMdxNavigationProbes } from './mdx-navigation-native-probes'
+import { scanVault } from '../src/main/vault/vault-store'
 import { exerciseRouterNativeRaces } from './mdx-router-native-races'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
@@ -27,6 +29,7 @@ import { createNativeMdxScenarios } from './mdx-diagnostics-native-scenarios'
 import { createMdxTrustStore } from '../src/main/mdx-trust'
 import { createMdxExecutionHost } from '../src/main/mdx-execution'
 import { createMdxExecutionProbes } from './mdx-execution-native-probes'
+import { classifyMdxFailure, observeMdxFailure } from './mdx-private-observation'
 
 const {
   HOLI_MDX_SMOKE_PROFILE,
@@ -35,8 +38,12 @@ const {
   HOLI_MDX_SMOKE_MODE: mode,
 } = process.env
 assert(HOLI_MDX_SMOKE_PROFILE && HOLI_MDX_SMOKE_VAULT, 'Dedicated fixture paths are required')
-const executionOnly = mode === 'execution' || mode === 'editor'
-const external = mode === 'external'
+const cssResources = mode === 'css-resources'
+const documentMedia = mode === 'document-media'
+const externalExecution = mode === 'external-execution' || cssResources || documentMedia
+const executionEnabled =
+  externalExecution || mode === 'execution' || mode === 'editor' || mode === 'navigation'
+const external = mode === 'external' || externalExecution
 assert(
   !external || (fixtureSha && /^[a-f0-9]{40}$/.test(fixtureSha)),
   'A pinned public fixture SHA is required',
@@ -55,7 +62,6 @@ const entry = join(app.getAppPath(), 'renderer/index.html')
 const entryDocument = pathToFileURL(entry).href
 const otherDocument = join(app.getAppPath(), 'renderer/other.html')
 const otherDocumentUrl = pathToFileURL(otherDocument).href
-// This never exists. Only the current fixture window can request this one local file.
 const missingDocument = pathToFileURL(join(profile, 'missing-navigation.html')).href
 const preload = join(app.getAppPath(), 'preload.cjs')
 let win: BrowserWindow | null = null
@@ -74,19 +80,19 @@ let ambientCookieHosts = 0
 const blockedRequests: string[] = []
 const guestProbes: Array<{ url: string; result: Record<string, unknown> }> = []
 let adversaries: Awaited<ReturnType<typeof createGuestProbes>> | null = null
-const executionHost = executionOnly ? createMdxExecutionHost(() => win) : undefined
+const executionHost = executionEnabled ? createMdxExecutionHost(() => win) : undefined
 const compiler = createMdxResources(join(app.getAppPath(), 'out/mdx-compiler'))
 const trustStore = createMdxTrustStore(join(profile, 'mdx-trust.json'))
+const navigation =
+  mode === 'navigation' && executionHost
+    ? createMdxNavigationProbes(executionHost, trustStore, () => win)
+    : null
 const consent = createMdxConsentStore(join(profile, 'mdx-consent.json'))
-// The store supports only the MDX dependency diagnostics purpose. Match the rest
-// of its scope here; the runner supplies the canonical isolated fixture root.
 const isFixtureScope = (scope: Parameters<typeof consent.grant>[0]) =>
   scope.root === vault && scope.remote === remote && scope.accountId === String(fixtureAccountId)
 const observedConsent: typeof consent = {
   ...consent,
   async grant(scope, stillOwned) {
-    // Pause a router-admitted approval at the consent seam. Forward its original
-    // ownership check to the real store; don't fabricate a write or a rejection.
     const race = missingNavigation
     if (race) {
       race.approvalAdmitted.resolve()
@@ -95,7 +101,6 @@ const observedConsent: typeof consent = {
     return consent.grant(scope, stillOwned)
   },
   revoke(scope) {
-    // The store blocks new access synchronously at admission, not at disk removal.
     const removal = consent.revoke(scope)
     if (isFixtureScope(scope)) observedNetwork.admittedRevocation(scope.origin)
     return removal
@@ -107,23 +112,83 @@ let inspectionHold: {
   claimed: boolean
 } | null = null
 
+const ownerOrdinals = new WeakMap<object, number>()
+let nextOwnerOrdinal = 0
+let pendingInspections = 0
+const diagnosticEvent = (event: Record<string, string | number | boolean | null>) => {
+  try {
+    console.error(`[holi-mdx-diagnostic] ${JSON.stringify(event)}`)
+  } catch {}
+}
 const observedCompiler: typeof compiler = {
   ...compiler,
+  createOwner(isCurrent) {
+    const ordinal = ++nextOwnerOrdinal
+    const owner = compiler.createOwner(async () => {
+      const current = await isCurrent()
+      if (!current) {
+        diagnosticEvent({ event: 'owner-currentness', ordinal, current: false })
+      }
+      return current
+    })
+    ownerOrdinals.set(owner, ordinal)
+    diagnosticEvent({ event: 'owner-created', ordinal })
+    return owner
+  },
+  retireOwner(owner) {
+    const ordinal = ownerOrdinals.get(owner) ?? 0
+    diagnosticEvent({ event: 'owner-retired', ordinal, retired: true })
+    compiler.retireOwner(owner)
+  },
+  invalidate() {
+    diagnosticEvent({ event: 'compiler-invalidated', ordinal: 0, current: false })
+    compiler.invalidate()
+  },
   async inspect(...args) {
     inspectedSources += 1
-    const result = await compiler.inspect(...args)
-    const held = inspectionHold
-    if (held && !held.claimed && args[3] === 'js') {
-      held.claimed = true
-      held.admitted.resolve()
-      await held.release.promise
+    const ordinal = ownerOrdinals.get(args[0]) ?? 0
+    const started = performance.now()
+    pendingInspections += 1
+    diagnosticEvent({
+      event: 'inspection-start',
+      ordinal,
+      mode: args[4]?.emitArtifact ? 'artifact' : 'diagnostics',
+      pending: pendingInspections,
+      elapsedMs: 0,
+    })
+    try {
+      const result = await compiler.inspect(...args)
+      const held = inspectionHold
+      if (held && !held.claimed && args[3] === 'js') {
+        held.claimed = true
+        held.admitted.resolve()
+        await held.release.promise
+      }
+      return result
+    } catch (error) {
+      observeMdxFailure(diagnosticEvent, () => ({
+        event: 'inspection-error',
+        ordinal,
+        mode: args[4]?.emitArtifact ? 'artifact' : 'diagnostics',
+        pending: pendingInspections,
+        elapsedMs: Math.round(performance.now() - started),
+        classification: classifyMdxFailure(error, args[2]),
+        aborted: args[2]?.aborted ?? false,
+      }))
+      throw error
+    } finally {
+      pendingInspections -= 1
+      diagnosticEvent({
+        event: 'inspection-end',
+        ordinal,
+        mode: args[4]?.emitArtifact ? 'artifact' : 'diagnostics',
+        pending: pendingInspections,
+        elapsedMs: Math.round(performance.now() - started),
+      })
     }
-    return result
   },
 }
 
-// Keep the original injected local graph/guest scenarios separate from the
-// application router. The FileView and external driver never call this instance.
 const legacyScenarios = createNativeMdxScenarios({
   vault,
   remote,
@@ -142,17 +207,19 @@ const invoke = (channel: string, handler: (input: unknown) => unknown) =>
     return Promise.resolve()
       .then(() => handler(input))
       .catch((error: unknown) => {
-        if (executionOnly) console.error(channel, error)
+        if (executionEnabled) console.error(channel, error)
         throw error
       })
   })
+
+if (navigation) invoke('smoke:navigation', (input) => navigation.probe(input))
 
 const observedNetwork = observeMdxNativeNetwork(fixtureSha ?? '')
 const stopObservingApprovals = consent.onSavedApproval((scope) => {
   if (isFixtureScope(scope)) observedNetwork.savedApproval(scope.origin)
 })
-invoke('smoke:arm-stream', () => observedNetwork.armStream())
-invoke('smoke:stream-status', () => observedNetwork.streamStatus())
+invoke('smoke:arm-stream', (kind) => observedNetwork.armStream(kind))
+invoke('smoke:stream-status', (kind) => observedNetwork.streamStatus(kind))
 
 invoke('smoke:status', async () => ({
   runtime: process.versions,
@@ -172,7 +239,13 @@ invoke('smoke:status', async () => ({
   blockedRequests,
   guestProbes,
   ...legacyScenarios.status(),
-  executionAsset: executionOnly ? await identifyRuntime() : null,
+  executionAsset: executionEnabled ? await identifyRuntime() : null,
+  ...(externalExecution
+    ? {
+        consentVersion: JSON.parse(await readFile(join(profile, 'mdx-consent.json'), 'utf8'))
+          .version,
+      }
+    : {}),
   compilerAssets: await Promise.all(
     ['guest.html', 'guest.js'].map(async (name) => ({
       name,
@@ -180,12 +253,10 @@ invoke('smoke:status', async () => ({
     })),
   ),
 }))
-// Use the same preload and a real local document in a different WebContents.
-// The production IPC guard must reject it even when handed valid current IDs.
 invoke('smoke:other-document', async (operation: unknown) => {
   const other = new BrowserWindow({ show: false, webPreferences })
   try {
-    await other.loadFile(executionOnly ? entry : otherDocument)
+    await other.loadFile(executionEnabled ? entry : otherDocument)
     return await other.webContents.executeJavaScript(
       `window.holi.trpc(${JSON.stringify(operation)})`,
     )
@@ -272,7 +343,7 @@ const webPreferences = {
   nodeIntegration: false,
   sandbox: true,
   webSecurity: true,
-  nodeIntegrationInSubFrames: executionOnly,
+  nodeIntegrationInSubFrames: executionEnabled && !externalExecution,
 }
 
 async function identifyRuntime() {
@@ -355,9 +426,6 @@ async function exerciseErrorPage(
     ])
     assert(senderCurrent(), 'The provisional load lost the current application sender')
     const input = { remote, path: 'notes/probe.mdx', context: priorContext }
-    // Use the real routes on the main side for these two outstanding results:
-    // Electron discards replies to the old renderer when its document commits away.
-    // The context came from the still-current renderer via the guarded IPC route.
     const { lease } = await routes.acquireDiagnosticsLease(input)
     const source = await readFile(file, 'utf8')
     assert((await routes.compile({ lease, generation: 1, source })).length > 0)
@@ -417,12 +485,17 @@ async function exerciseErrorPage(
   }
 }
 
+let cssQuitInspection: {
+  drained: ReturnType<typeof gate>
+  inspected: ReturnType<typeof gate>
+} | null = null
 let fixtureCleanup: Promise<void> | null = null
 const cleanupFixture = () => {
   if (fixtureCleanup) return fixtureCleanup
   fixtureCleanup = (async () => {
-    if (!executionOnly) mdxDocumentReady = () => false
+    if (!executionEnabled) mdxDocumentReady = () => false
     inspectionHold?.release.resolve()
+    navigation?.release()
     closeRouter()
     legacyScenarios.close()
     stopObservingApprovals()
@@ -438,11 +511,25 @@ const cleanupFixture = () => {
   return fixtureCleanup
 }
 
-if (executionOnly) app.on('window-all-closed', () => {})
+if (executionEnabled) app.on('window-all-closed', () => {})
 
 app
   .whenReady()
   .then(async () => {
+    if (externalExecution) {
+      await writeFile(
+        join(profile, 'mdx-consent.json'),
+        JSON.stringify({
+          version: 1,
+          grants: fixtureOrigins.map((origin) => ({
+            origin,
+            root: vault,
+            remote,
+            accountId: String(fixtureAccountId),
+          })),
+        }),
+      )
+    }
     const defaultSession = session.defaultSession
     defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
     defaultSession.setPermissionCheckHandler(() => false)
@@ -465,8 +552,6 @@ app
         details.resourceType === 'mainFrame'
       ) {
         race.requested.resolve()
-        // Let Chromium read the real missing file only after the original
-        // document has acquired fresh work during the provisional navigation.
         void race.releaseRequest.promise.then(() => callback({}))
         return
       }
@@ -474,16 +559,14 @@ app
       try {
         if (details.url.startsWith('file://'))
           localPath = decodeURIComponent(new URL(details.url).pathname)
-      } catch {
-        // Malformed URL, still denied below.
-      }
+      } catch {}
       if (details.method === 'GET' && rendererAssets.has(localPath)) callback({})
       else {
         blockedRequests.push(details.resourceType)
         callback({ cancel: true })
       }
     })
-    if (executionOnly) {
+    if (executionEnabled) {
       await defaultSession.cookies.set({
         url: 'https://mdx-execution.invalid',
         name: 'holi-native-default-credential-507',
@@ -502,12 +585,20 @@ app
         createMdxExecutionProbes({
           getWindow: () => win,
           shutdown: cleanupFixture,
+          pauseQuit: () => {
+            assert(cssResources && !cssQuitInspection)
+            const drained = gate()
+            const inspected = gate()
+            cssQuitInspection = { drained, inspected }
+            return { drained: drained.promise, resume: inspected.resolve }
+          },
           replaceOwner: async () => {
             assert(win && !win.isDestroyed())
             win.destroy()
             await createEditorWindow()
           },
           file: pathToFileURL(outside).href,
+          observeCss: cssResources,
         }),
       )
       invoke('smoke:subframe', async (operation) => {
@@ -541,14 +632,12 @@ app
       })
       if ((await defaultSession.cookies.get({ url, name })).length === 1) ambientCookieHosts += 1
     }
-    if (!executionOnly) adversaries = await createGuestProbes()
+    if (!executionEnabled) adversaries = await createGuestProbes()
     await mkdir(join(vault, 'notes'), { recursive: true })
-    if (!executionOnly) await writeFile(file, '# Café 🪿\n\nCafé 🪿 {1 + }\n')
+    if (!executionEnabled) await writeFile(file, '# Café 🪿\n\nCafé 🪿 {1 + }\n')
     await writeFile(join(vault, 'notes/probe.mdx'), '# Isolated diagnostics ownership probe\n')
     const registry = new VaultRegistry(join(profile, 'vaults.json'))
     await registry.add({ remote, path: vault, name: 'isolated-mdx', lastOpenedAt: '2026-01-01' })
-    // Synthetic, ephemeral credential only. Never open an OS keychain or allow
-    // the unrelated GitHub API to contact the network from the fixture.
     const token = new TokenStore(join(profile, 'synthetic-auth.enc'), {
       isEncryptionAvailable: () => true,
       encryptString: (plain) => Buffer.from(plain),
@@ -586,12 +675,26 @@ app
         throw new Error('Fixture GitHub API is offline for this request')
       },
     })
+    const selectAccount = async (id: unknown) => {
+      assert(id === 507 || id === 508)
+      syntheticAccount = id
+      const flow = await github.signIn()
+      const result = await flow.wait()
+      assert.equal(result.kind, 'granted')
+      assert.equal(github.viewer?.accountId, id)
+      return true
+    }
+    if (externalExecution) invoke('smoke:select-account', selectAccount)
+    let navigationSnapshot =
+      mode === 'navigation' ? await scanVault(vault, []) : emptyVaultSnapshot()
     const activeVault = {
       remote,
       root: vault,
       repo: { root: vault, log: async () => [] },
-      snapshot: async () => emptyVaultSnapshot(),
-      refresh: async () => {},
+      snapshot: () => navigationSnapshot,
+      refresh: async () => {
+        if (mode === 'navigation') navigationSnapshot = await scanVault(vault, [])
+      },
     } as unknown as ActiveVault
     const alternateRemote = 'fixture/isolated-mdx-b'
     const alternateRoot = join(dirname(vault), 'vault-b')
@@ -617,7 +720,7 @@ app
     const host = {
       active: () => active,
       get: (requested: string) => runtimes.get(requested) ?? null,
-      prepare: async () => {}, // The fixture vault already exists and never syncs.
+      prepare: async () => {},
       open: async (requested: string) => {
         const selected = runtimes.get(requested)
         assert(selected, 'Unknown synthetic vault')
@@ -628,10 +731,11 @@ app
       registry,
       session: github,
       host,
-      mdxTrust: trustStore,
+      mdxTrust: navigation?.trustStore ?? trustStore,
       mdxConsent: observedConsent,
       mdxCompiler: observedCompiler,
-      mdxExecutionHost: executionHost,
+      mdxExecutionHost: navigation?.executionHost ?? executionHost,
+      showPath: navigation?.showPath,
       mdxApplicationReady: () => mdxDocumentReady(),
       onMdxDiagnosticsInvalidate: (invalidate) => {
         retireDocument = invalidate
@@ -656,16 +760,47 @@ app
       },
       vaultRoot: dirname(vault),
       seed: async () => ({ written: [], merged: [], unchanged: [] }),
-      openExternal: async () => {
-        throw new Error('Fixture external navigation is disabled')
-      },
+      openExternal:
+        navigation?.openExternal ??
+        (async () => {
+          throw new Error('Fixture external navigation is disabled')
+        }),
       trashItem: async () => {
         throw new Error('Fixture system trash is disabled')
       },
       showItemInFolder: () => {},
     })
+    const observedRouter = new Proxy(router, {
+      get(target, property, receiver) {
+        if (property !== 'createCaller') return Reflect.get(target, property, receiver)
+        return (context: Parameters<typeof router.createCaller>[0]) =>
+          router.createCaller(context, {
+            onError({ error, path }) {
+              observeMdxFailure(diagnosticEvent, () => {
+                if (path !== 'mdxTrust.compileModules') return null
+                const code = error.code
+                return {
+                  event: 'procedure-error',
+                  procedure: 'mdxTrust.compileModules',
+                  classification: classifyMdxFailure(error),
+                  code:
+                    typeof code === 'string' &&
+                    ['BAD_REQUEST', 'FORBIDDEN', 'NOT_FOUND', 'INTERNAL_SERVER_ERROR'].includes(
+                      code,
+                    )
+                      ? code
+                      : 'unknown',
+                  ordinal: 0,
+                  pending: pendingInspections,
+                  elapsedMs: 0,
+                }
+              })
+            },
+          })
+      },
+    }) as typeof router
     registerIpc({
-      router,
+      router: observedRouter,
       rootFor: async (requested) => (requested === remote ? vault : null),
       authorizeSender,
     })
@@ -683,12 +818,7 @@ app
           fixtureSha +
           "/apps/desktop/scripts/fixtures/mdx-external/entry.js'\n",
         selectAccount: async (id) => {
-          assert([507, 508].includes(id))
-          syntheticAccount = id
-          const flow = await github.signIn()
-          const result = await flow.wait()
-          assert.equal(result.kind, 'granted')
-          assert.equal(github.viewer?.accountId, id)
+          await selectAccount(id)
         },
         holdExternal: () => {
           assert.equal(inspectionHold, null)
@@ -728,7 +858,11 @@ app.on('before-quit', (event) => {
   if (quitReady) return
   event.preventDefault()
   void cleanupFixture().then(
-    () => {
+    async () => {
+      if (cssQuitInspection) {
+        cssQuitInspection.drained.resolve()
+        await cssQuitInspection.inspected.promise
+      }
       quitReady = true
       app.quit()
     },

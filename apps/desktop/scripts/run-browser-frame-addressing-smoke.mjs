@@ -142,7 +142,6 @@ async function shutdown() {
         rootCreated = false
       }
     })
-    // Keep the supervisor alive and its signal handlers installed until cleanup has settled.
     if (signals.length) await new Promise((resolveWait) => setTimeout(resolveWait, 750))
   })()
   return shutdownPromise
@@ -156,7 +155,6 @@ try {
   await mkdir(root, { recursive: false })
   rootCreated = true
   ensureActive()
-  // Setup itself is drained before finally can start cleanup. Active process waits race cancellation.
   phase = 'build'
   await runBuild()
   ensureActive()
@@ -326,7 +324,6 @@ async function runBuild() {
   `,
   )
   ensureActive()
-  // The build runs in an isolated process group, so shutdown can reap its descendants.
   const processRef = spawn(process.execPath, [buildScript], {
     cwd: desktop,
     stdio: ['ignore', 'pipe', 'pipe'],

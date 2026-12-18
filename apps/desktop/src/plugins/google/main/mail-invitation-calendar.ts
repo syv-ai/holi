@@ -76,9 +76,7 @@ export type InvitationLinks = Pick<
 export type InvitationNavigation =
   | { kind: 'default' }
   | { kind: 'withheld' }
-  /** Calendar read access alone cannot vouch for links from the mail. */
   | { kind: 'calendar'; links: InvitationLinks }
-  /** Use the occurrence's links with a master page fallback, never the master’s room. */
   | { kind: 'series'; links?: InvitationLinks }
 
 type CalendarLookup =
@@ -164,11 +162,7 @@ async function invitationPageItems<T>(
   )
     throw new InvalidCalendarCollection('Invalid Calendar collection')
   const items = page.items ?? []
-  // Independently identified resources remain existence evidence even if a
-  // sibling, page token, or later request prevents using the collection.
   if (observe) for (const item of items) if (isCollectionRow(item)) await observe(item)
-  // An omitted role supplies no permission evidence. An explicit role on the
-  // Events page can show that access was lost since CalendarList was read.
   if (kind === 'calendar#events' && 'accessRole' in page) {
     const role = readableRole(page.accessRole) ? page.accessRole : 'unreadable'
     access?.constrain(role)
@@ -228,12 +222,10 @@ function validTime(value: RawEvent['start']): boolean {
 
 function coherentEventTimes(event: RawEvent): boolean {
   const { start, end, originalStartTime, endTimeUnspecified } = event
-  // Google can emit a placeholder end even when the end time is unspecified.
   if (!start || !end || (endTimeUnspecified !== undefined && endTimeUnspecified !== false))
     return false
   const allDay = start.date !== undefined
   if (originalStartTime && (originalStartTime.date !== undefined) !== allDay) return false
-  // Calendar's DATE end is exclusive. A timed event can have zero duration.
   return start.date !== undefined
     ? end.date !== undefined && end.date > start.date
     : start.dateTime !== undefined &&
@@ -241,12 +233,10 @@ function coherentEventTimes(event: RawEvent): boolean {
         instant(end.dateTime) >= instant(start.dateTime)
 }
 
-/** If-Match must bind to exactly one strong validator, never a wildcard or list. */
 function strongEventEtag(value: string | undefined): string | null {
   return value?.endsWith('"') && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(value) ? value : null
 }
 
-/** Call after validating the provider's event times. */
 function occurrenceSlot(event: RawEvent): string | null {
   const original = event.originalStartTime
   return original ? (original.date ?? new Date(instant(original.dateTime!)).toISOString()) : null
@@ -276,8 +266,6 @@ function isUidlessCancellation(event: RawEvent): boolean {
   return event.iCalUID === undefined && event.status === 'cancelled'
 }
 
-// A bound query can associate a sparse row with an invitation for
-// absence checks, but never supplies fields to the event itself.
 type QueryAssociation = { uid: string; mailbox: string } & (
   { kind: 'uid' } | { kind: 'parent'; parentId: string }
 )
@@ -294,8 +282,6 @@ function observeUidQuery(
     if (event.iCalUID === uid) return observe(event)
     if (!binding || event.iCalUID !== undefined) return
     const { mailbox, primary, parentId } = binding
-    // Expanded UID queries can omit the UID of an active child. A verified
-    // parent binds that row only as a possible copy.
     if (parentId !== undefined && event.recurringEventId === parentId)
       await observe(event, { kind: 'parent', uid, mailbox, parentId })
     else if (primary && isUidlessCancellation(event))
@@ -354,8 +340,6 @@ async function exactCopies(
       iCalUID: uid,
       singleEvents: 'false',
       showDeleted: 'true',
-      // events.list hides invitations by default, even on a visible calendar.
-      // RSVP needs those copies; legacy navigation keeps the provider default.
       showHiddenInvitations: context.includeHiddenInvitations ? 'true' : undefined,
     },
     async (event) => {
@@ -374,21 +358,13 @@ async function exactCopies(
   const listedIds = new Set(events.map(({ id }) => id))
   if (listedIds.size !== events.length) invalid('Calendar returned duplicate event rows')
   if (!readableRole(access.role)) invalid('Calendar could not verify event read access')
-  // Do not discard exception tombstones when preferring a master for RSVP.
-  // Only validated collection rows qualify here. Observation above retains
-  // possible locators without using the query itself as cancellation proof.
   for (const event of events) context.observeCancellation(event)
-  // The unexpanded list contains the series master and sometimes exception
-  // rows. No recurrence ID means the master, not any expanded occurrence.
   const possible = events.filter((event) =>
     calendarLocatorMayMatchScope(eventLocatorScope(event), identity),
   )
   const roots = possible.filter((event) => !event.recurringEventId && !event.originalStartTime)
-  // Any row for a floating series could occupy this wall-clock slot. An
-  // empty UID collection is still meaningful; never query instances in a guessed zone.
   if (floating) return result(possible)
   const requireScope = (copies: RawEvent[]) => {
-    // Even rows ruled out as locators don't make a nonempty list proof of absence.
     if (events.length && !copies.length)
       throw new Error('Calendar returned events but could not verify this recurrence scope')
     return copies
@@ -415,12 +391,9 @@ async function exactCopies(
     const responseParent = coherentParent && context.bindsResponseParent(series)
     const legacyParent = coherentParent && context.bindsLegacyParent?.(series)
     const responseParentVerified = responseParent && (series.sequence ?? 0) === sequence
-    // Read access can prove a legacy parent for navigation, not a response locator.
     const parentVerified =
       responseParentVerified ||
       (legacyParent && (context.navigationOnly || (series.sequence ?? 0) === sequence))
-    // Unmodified instances do not appear in events.list. Query for the original
-    // start (not timeMin or the displayed start, which miss moved occurrences).
     const parentId = series.id
     if (parentVerified) verifiedParent = series
     if (responseParentVerified) verifiedResponseParentId = parentId
@@ -435,8 +408,6 @@ async function exactCopies(
       async (event) => {
         if (event.recurringEventId === parentId) {
           observeCandidate(event)
-          // The row must match this exact original-slot request. Its parent
-          // still has to be independently verified before it can affect Join.
           const original = event.originalStartTime
           if (
             (responseParent || legacyParent) &&
@@ -448,9 +419,6 @@ async function exactCopies(
               responseParent ? 'association-only' : 'legacy-association-only',
             )
         }
-        // A fully identified child proves possible existence independently of
-        // the queried parent. Record the row's own scope before validating the
-        // collection; a wrong parent still makes this read inconclusive.
         const address = event.organizer?.email
         const organizer =
           typeof address === 'string' && address.trim() ? address.toLowerCase() : undefined
@@ -491,8 +459,6 @@ async function exactCopies(
           !sameOccurrence(event, recurrenceId),
       )
     ) {
-      // Wrong-parent rows were observed as locators but cannot prove a
-      // cancellation (or a live instance) of this parent.
       invalid('Invalid Calendar instance for this invitation')
     }
     for (const event of instances) context.observeCancellation(event)
@@ -508,10 +474,6 @@ async function exactCopies(
     }
   }
   const matches = [...matching.values()]
-  // A root may cover an occurrence even when Google removed its recurrence
-  // rules. A different recurringEventId on a listed row is not evidence that
-  // the cancellation is unrelated. Only a corroborated current parent and
-  // older, distinct tombstones can disambiguate it for RSVP or navigation.
   if (!matches.length) return result(requireScope(cancelledRoots))
   const cancelledParents = cancelledRoots.filter((root) =>
     matches.some((instance) => instance.recurringEventId === root.id),
@@ -605,17 +567,12 @@ function usableInvitationEvent(event: RawEvent): boolean {
 
 class CalendarObservationError extends Error {}
 
-/** CalendarList (including exact rechecks) and Events pages constrain access
- * within this read. Later evidence cannot restore permissions in the same snapshot. */
 export function createInvitationCalendarDiscovery(api: CalendarReadApi, mailbox: string) {
   let snapshot: Promise<CalendarListEntry[]> | undefined
   const roles = new Map<string, CalendarRole>()
   const order: CalendarRole[] = ['unreadable', 'reader', 'writer', 'owner']
   let primaryBase: string | undefined
   const key = (base: string) => (base === primaryBase ? PRIMARY_EVENTS : base)
-  // Current-read negative evidence only. Keep the newest bound tombstone per
-  // original slot, and keep sparse uncertainty separate: no revision order
-  // can be inferred for a row that cannot prove its own cancellation.
   const cancellationEvidence = () => ({
     full: new Map<string, RawEvent>(),
     sparse: new Set<string>(),
@@ -645,12 +602,9 @@ export function createInvitationCalendarDiscovery(api: CalendarReadApi, mailbox:
     const slot = occurrenceKey(base, row.recurringEventId, uid, organizer, occurrenceSlot(row)!)
     const sparse = uid === undefined || organizer === undefined || sequence === undefined
     const keepNewest = (full: Map<string, RawEvent>) => {
-      // A verified newer live occurrence can supersede an older full tombstone.
       const prior = full.get(slot)
       if (!prior || sequence! > prior.sequence!) full.set(slot, row)
     }
-    // A legacy read compares Calendar's own resources, not a received iTIP actor.
-    // Even then, a sparse row can only withhold a verified parent's original slot.
     if (sparse) legacyCancellations.sparse.add(slot)
     else if (!proof) keepNewest(legacyCancellations.full)
 
@@ -698,9 +652,6 @@ export function createInvitationCalendarDiscovery(api: CalendarReadApi, mailbox:
       bindsSparseChild: boolean,
     ) {
       const evidence = legacyJoinOnly ? legacyCancellations : responseCancellations
-      // Only the verified master associates sparse rows with this invitation,
-      // and only for navigation. Do not infer UID, organizer, self or revision
-      // for the child resource, even if the expanded view still shows it live.
       if (bindsSparseChild) {
         for (const childUid of [uid, undefined]) {
           for (const address of [organizer, undefined]) {
@@ -785,7 +736,6 @@ function primaryCalendar(calendars: CalendarListEntry[]): CalendarListEntry | un
   return entry
 }
 
-/** RSVP lookup is independent of agenda visibility, dates and RSVP state. */
 export function findInvitationCalendarCopy(
   api: CalendarReadApi,
   invitation: LegacyMeetingHint,
@@ -828,7 +778,6 @@ export async function findInvitationCalendarCopy(
   } catch (error) {
     if (error instanceof CalendarObservationError) throw error.cause
     if (error instanceof UnverifiedCalendarCancellation) return unverifiedCancellation()
-    // Neither a 404 nor incomplete/malformed results prove there is no copy.
     if (propagateCalendarRefusal(error)) throw error
     if (error instanceof GoogleApiError && error.status === 403)
       return { kind: 'blocked', reason: 'Calendar refused access to this invitation copy' }
@@ -891,9 +840,6 @@ async function lookupInvitationCalendarCopy(
         typeof observedAddress === 'string' && observedAddress.trim()
           ? observedAddress.toLowerCase()
           : undefined
-      // On the authenticated primary calendar, an exact-UID row with no
-      // organizer address is possible existence evidence, whatever its status.
-      // For a UID-less row, only the bound query can attest possible existence.
       const associated =
         event.iCalUID === undefined &&
         association?.uid === uid &&
@@ -902,15 +848,9 @@ async function lookupInvitationCalendarCopy(
           ? isUidlessCancellation(event)
           : association.parentId === event.recurringEventId)
       if (observedOrganizer !== undefined && observedOrganizer !== organizer) return
-      // The authenticated primary collection itself binds the resource to the
-      // mailbox. Elsewhere, require the provider's self marker, not just an
-      // attendee address on a shared calendar's copy.
       if (base === PRIMARY_EVENTS) {
         if (event.iCalUID !== uid && !associated) return
       } else if (!observedOrganizer || event.iCalUID === undefined) {
-        // Sparse secondary rows need both a UID (or verified parent association)
-        // and an unambiguous self attendee for the authenticated mailbox. An
-        // owned calendar ID is not in itself an alias for that mailbox.
         if (
           (event.iCalUID !== uid && !(associated && association.kind === 'parent')) ||
           !mailboxAttendee(event, mailbox)
@@ -934,12 +874,8 @@ async function lookupInvitationCalendarCopy(
           : Array.isArray(event.recurrence)
             ? event.recurrence.length > 0
             : undefined
-      // Retain the event's own scope, even if the current request is for a
-      // different occurrence. Filter by scope when using the locator instead.
       await remember({
         uid,
-        // A verified parent can associate a sparse child with a UID, but
-        // does not establish the child's organizer.
         organizer: observedOrganizer,
         ...eventLocatorScope(event),
         series,
@@ -972,13 +908,9 @@ async function lookupInvitationCalendarCopy(
   let sawIneligibleCopy = false
   const navigationCandidates = (events: RawEvent[]) => {
     if (!legacyJoinOnly) return events
-    // exactCopies has already observed resources, including those that will
-    // never supply links. Ineligibility is not proof of absence.
     const candidates = events.filter(
       (event) =>
         isAgendaEventVisible(event) ||
-        // A master still binds expanded occurrences. Their self status
-        // determines Join, not the status on the series template.
         ((series || (navigationOnly && recurrenceId === null)) &&
           event.status !== 'cancelled' &&
           event.recurrence?.length),
@@ -998,8 +930,6 @@ async function lookupInvitationCalendarCopy(
       readableRole(access.role) &&
       (!legacyJoinOnly || (calendar && enabled({ ...calendar, accessRole: access.role })) === true)
     if (legacyJoinOnly && !canRead()) return undefined
-    // Classify negative evidence independently of the preference for a live
-    // resource. An older or unrelated tombstone conveys no current status.
     const live = events.filter(({ status }) => status !== 'cancelled')
     const boundChild =
       legacyJoinOnly &&
@@ -1057,8 +987,6 @@ async function lookupInvitationCalendarCopy(
   }
   const calendars = await discovery.calendars()
   const declaredPrimary = primaryCalendar(calendars)
-  // The primary alias binds the mailbox, not a permission level.
-  // Apply CalendarList evidence even when the primary query finds the copy.
   if (declaredPrimary) discovery.observeEntry(declaredPrimary)
   if (
     !legacyJoinOnly ||
@@ -1132,8 +1060,6 @@ function uniqueSelfAttendee(event: RawEvent) {
   return self.length === 1 ? self[0] : undefined
 }
 
-/** Calendar's `self` identifies the copy; an RSVP must also identify exactly
- * one attendee for the connected mailbox, not a calendar ID or alias. */
 function mailboxAttendee(event: RawEvent, mailbox: string) {
   const self = uniqueSelfAttendee(event)
   return typeof self?.email === 'string' &&
@@ -1165,8 +1091,6 @@ function validCancellationTimes(event: RawEvent): boolean {
   )
 }
 
-/** A tombstone may omit start/end and recurrence rules, but anything supplied
- * must be consistent with its own scope. */
 function validCancellation(event: RawEvent): boolean {
   return (
     event.status === 'cancelled' &&
@@ -1177,8 +1101,6 @@ function validCancellation(event: RawEvent): boolean {
   )
 }
 
-/** Query associations, calendar IDs and shared visibility do not establish
- * whose cancellation this is. Require the actual mailbox's self attendee. */
 function provesCancellationActor(event: RawEvent, mailbox: string): boolean {
   return (
     mailbox !== event.organizer?.email?.toLowerCase() &&
@@ -1228,13 +1150,8 @@ function classifyCancellation(
     (isOccurrence && (expectedSlot === null || !sameOccurrence(event, expectedSlot)))
   )
     return 'unverified'
-  // Roots also cover their occurrences. A missing RRULE on a deleted root
-  // cannot distinguish a standalone tombstone from a cancelled series.
   if (expectedSlot === null && !details.recurring && event.recurrence?.length) return 'irrelevant'
   if (event.sequence! < sequence) return 'older'
-  // Calendar's `updated` is not an iTIP stamp. A strictly newer cancellation
-  // need not match obsolete live material. At the same sequence, compare
-  // only like scopes; master details do not describe a child's material.
   if (
     event.sequence === sequence &&
     (isOccurrence ? recurrenceId !== null : recurrenceId === null) &&
@@ -1272,7 +1189,6 @@ function legacySlotIsSuppressed(
       uid,
       organizer,
       legacyJoinOnly: true,
-      // Compare Calendar revisions, never the stamp in a UID-only export.
       classify: (row) => ((row.sequence ?? 0) < (live.sequence ?? 0) ? 'older' : 'unverified'),
     },
     true,
@@ -1296,8 +1212,6 @@ function classifyLegacyCancellation(
       : slot !== null && distinctSlots(slot, recurrenceId))
   )
     return 'irrelevant'
-  // Legacy mail cannot establish an attendee cancellation. A full tombstone
-  // can age out, but any applicable newer or sparse row only withholds links.
   return sequence !== undefined &&
     event.sequence !== undefined &&
     event.sequence < sequence &&
@@ -1337,7 +1251,7 @@ function legacyMeeting(
   )
     return { kind: 'blocked', reason: 'Calendar could not verify this meeting' }
 
-  const observe = async () => {} // A navigation hint must not register durable response locators.
+  const observe = async () => {}
   const suppressed = (master: string, slot: string, live: RawEvent) =>
     legacySlotIsSuppressed(discovery, base, master, slot, live, uid, organizer)
   const name = event.organizer?.displayName
@@ -1473,8 +1387,6 @@ function invitationCopy(
     : calendarRevisionMismatch(event, invitation, links, { requiresRoster })
   if (mismatch) return blocked(mismatch)
   const etag = strongEventEtag(event.etag)
-  // Only an explicit needsAction is a reset. An omitted status cannot
-  // corroborate a dispatch or make that response safe to send again.
   const responseStatus = joinOnly ? null : asRsvp(attendee?.responseStatus)
   const reason = joinOnly
     ? null
@@ -1485,8 +1397,6 @@ function invitationCopy(
         : null
   const url = calendarResponseUrl(base, event)
   const proof = calendarProof(event, requiresRoster)
-  // Preserve previously authorized existence observations. Newly readable
-  // legacy copies do not add response locators through deferred navigation.
   const observeNavigation = legacyJoinOnly && !allowed ? async () => {} : observe
   return {
     kind: 'verified',
@@ -1502,7 +1412,6 @@ function invitationCopy(
     allDay: event.start?.date !== undefined,
     location: event.location,
     ...links,
-    // Never fall back from an eligible legacy instance to a declined master.
     htmlLink: legacyJoinOnly && !isAgendaEventVisible(event) ? null : links.htmlLink,
     responseStatus,
     get canEdit() {
@@ -1574,8 +1483,6 @@ function invitationCopy(
               !membership.organizerConflict &&
               (Boolean(mailboxAttendee(instance, mailbox)) ||
                 (revision.joinOnly && membership.organizes)) &&
-              // A master establishes a baseline, not the actual date or room.
-              // A mailed slot instead supplies exact occurrence material.
               !calendarRevisionMismatch(instance, revision, links, {
                 expanded: slot === null,
                 navigationOnly: true,
@@ -1645,11 +1552,6 @@ function rosterChanged({ evidence, predecessors }: InvitationRevision) {
   return predecessors.some((prior) => prior.attendees !== evidence.attendees)
 }
 
-/** The organizer revised a live meeting after this mail: Calendar's copy is the
- * meeting now. Its own identity, organizer and the mailbox's place on it are
- * verified as for any copy; the card then shows Calendar's details and an RSVP
- * patches that copy by ID behind its ETag. Mail material cannot describe it, so
- * it is not compared. An occurrence or a join-only mail stays bound to its revision. */
 function calendarSupersedesMail(event: RawEvent, { details, joinOnly }: InvitationRevision) {
   const { sequence, recurrenceId } = details.identity
   return (
@@ -1660,7 +1562,6 @@ function calendarSupersedesMail(event: RawEvent, { details, joinOnly }: Invitati
   )
 }
 
-/** What a newer Calendar copy must still agree with: the card's scope and a coherent time. */
 function currentCalendarMismatch(event: RawEvent, details: Parsed['details']): string | null {
   if (Boolean(event.recurrence?.length) !== details.recurring)
     return 'The Calendar recurrence scope does not match this invitation'
@@ -1695,8 +1596,6 @@ function matchesCurrentMasterMaterial(
   )
 }
 
-/** Both an occurrence card and a series' Join must verify the same mail material.
- * Membership and permission to respond are separate from this comparison. */
 function calendarRevisionMismatch(
   event: RawEvent,
   invitation: InvitationRevision,
@@ -1759,8 +1658,6 @@ function calendarRevisionMismatch(
   const matchesCurrentMaster = materialMaster
     ? matchesCurrentMasterMaterial(materialMaster, event, calendarConference, invitation)
     : null
-  // An omitted DTEND/DURATION still gives an active REQUEST an effective end.
-  // Series Join's separate link lookup keeps its existing material requirements.
   const compareEnd =
     !expanded && (joinOnly || explicitFields.end || (!cancelled && !navigationOnly))
   if (
@@ -1807,9 +1704,6 @@ function calendarRevisionMismatch(
   return null
 }
 
-/** Calendar applies timeMin to the exclusive end in the calendar's zone.
- * Also check timed events against the precise cutoff; never guess a DATE's zone.
- * Only publications and exports get the legacy reader's one-hour grace. */
 function navigationWindow(legacyJoinOnly: boolean) {
   const cutoff = Date.now() - (legacyJoinOnly ? 60 * 60 * 1000 : 0)
   return {
@@ -1872,8 +1766,6 @@ async function legacyMeetingIsCurrent(
   }
 }
 
-/** Ask events.list to apply its exclusive end filter in the calendar's zone.
- * This read can corroborate the selected DATE occurrence, never replace it. */
 async function currentDateOccurrence(
   api: CalendarReadApi,
   base: string,
@@ -1886,8 +1778,6 @@ async function currentDateOccurrence(
 ): Promise<boolean> {
   const end = selected.end?.date
   if (!end) return false
-  // DATE ends are at midnight in the calendar's zone, less than a day
-  // either side of UTC midnight. Bound the search without choosing a zone.
   const latestEnd = Date.parse(end) + 24 * 60 * 60 * 1000
   if (Date.parse(timeMin) >= latestEnd) return false
   const rows = await invitationPages<RawEvent>(
@@ -1921,8 +1811,6 @@ async function currentDateOccurrence(
   )
 }
 
-/** Series Join uses the ordered, expanded view. Its instances never provide
- * RSVP material, a write validator, or proof of absence for the master. */
 async function upcomingInvitationLinks(
   api: CalendarReadApi,
   base: string,
@@ -1959,8 +1847,6 @@ async function upcomingInvitationLinks(
       )
         return null
       const instance = items[0]
-      // A verified page may still contain an ineligible occurrence. None of
-      // its links are usable, but a valid continuation may lead to a safe one.
       if (
         instance &&
         usableInvitationEvent(instance) &&
@@ -2003,9 +1889,6 @@ function materialDigest(value: string | number | null): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
-/** The same canonical comparison inputs for visible and durable predecessors.
- * Keep per-field digests so a material change can require the relevant Google
- * observation without persisting prose, guest addresses or exception rows. */
 export function invitationMaterialEvidence({
   details,
   material,
@@ -2027,9 +1910,6 @@ export function invitationMaterialEvidence({
   }
 }
 
-/** At the same sequence, omission is not proof of material that changed.
- * Demand a provider observation for each discriminator, while leaving normal
- * copy verification (including Google’s omitted optional fields) unchanged. */
 function provesChangedMaterial(
   { predecessors, evidence, details, material }: InvitationRevision,
   event: RawEvent,
@@ -2038,8 +1918,6 @@ function provesChangedMaterial(
   expanded: boolean,
 ): boolean {
   if (!predecessors.length) return true
-  // A series master cannot prove changes to embedded exception rows. A
-  // nonempty Calendar lookup must not authorize RSVP on that master or by mail.
   if (predecessors.some((prior) => prior.exceptions !== evidence.exceptions)) return false
   const proves = (
     field: Exclude<keyof CalendarMaterialEvidence, 'version'>,
@@ -2047,9 +1925,6 @@ function provesChangedMaterial(
   ) =>
     predecessors.every((prior) => prior[field] === evidence[field]) ||
     (observed !== undefined && materialDigest(observed) === evidence[field])
-  // Calendar can represent a bare join URL as structured conference data.
-  // That is not a substitute for changed prose, or for a URL already present
-  // (in any form) in a predecessor's description.
   const structured = providerConferenceUrl(structuredConference(event))
   const confirmsDescription =
     proves('description', textOf(event.description)) ||
@@ -2062,8 +1937,6 @@ function provesChangedMaterial(
       ))
   return Boolean(
     proves('title', textOf(event.summary)) &&
-    // An omitted STATUS is distinct in the mail's material hash. Neither
-    // an omitted provider status nor an assumed default proves a change.
     proves('status', event.status?.toUpperCase()) &&
     proves('location', textOf(event.location)) &&
     confirmsDescription &&
@@ -2092,12 +1965,8 @@ function sameRecurrenceStart(fields: CalendarRevisionFields, start: RawEvent['st
       start.date === basis.wallStart && fields.calendarRecurrenceZoneMatches(start.timeZone ?? null)
     )
   if (!start.dateTime || !fields.calendarRecurrenceZoneMatches(start.timeZone ?? null)) return false
-  // Calendar requires a named expansion zone for a timed recurring event.
-  // A serialized offset (even Z) alone only describes the first instant.
   const expectedZone = canonicalIanaZone(start.timeZone)
   if (!expectedZone) return false
-  // Use the declared recurrence zone, not the offset chosen to serialize the
-  // first instant (which may be serialized in UTC even for a zoned series).
   const local = new Intl.DateTimeFormat('sv-SE', {
     timeZone: expectedZone,
     dateStyle: 'short',
@@ -2108,9 +1977,6 @@ function sameRecurrenceStart(fields: CalendarRevisionFields, start: RawEvent['st
   return local === basis.wallStart.replace(/(?:\.000)?Z$/, '')
 }
 
-/** Compare descriptions, not expanded occurrences. Normalise unordered rule
- * terms and date sets, but do not infer equality across different time zones,
- * DATE vs DATE-TIME, or recurrence forms we cannot interpret. */
 function recurrenceSet(lines: string[]): string | null {
   if (lines.length > 4096) return null
   const terms = new Set<string>()
@@ -2188,8 +2054,6 @@ function propagateCalendarRefusal(error: unknown): boolean {
   )
 }
 
-/** A malformed or unavailable optional collection can withhold its links.
- * Account refusals and failures recording shared evidence fail the read. */
 function requireLocalNavigationFailure(error: unknown): void {
   if (error instanceof CalendarObservationError) throw error.cause
   if (
@@ -2209,8 +2073,6 @@ function mailConference(event: RawEvent) {
   return { url: prose, source: prose ? ('provider' as const) : null }
 }
 
-/** An omitted or anonymous attendee cannot distinguish two invitation rosters.
- * Like invitation material, this is a set of addresses, not roles or RSVPs. */
 function calendarRoster(event: RawEvent): string | undefined {
   if (
     (event.attendeesOmitted !== undefined && event.attendeesOmitted !== false) ||
@@ -2224,8 +2086,6 @@ function calendarRoster(event: RawEvent): string | undefined {
 }
 
 function matchesCalendarProof(event: RawEvent, stored: string) {
-  // Old journals can still prove an exact match to their recorded fields.
-  // New writes also bind the event status, not just the attendee's answer.
   const rosterKnown = calendarRoster(event) !== undefined
   return (
     stored === calendarProof(event) ||
@@ -2246,8 +2106,6 @@ function calendarProof(
   const description = words(event.description)
   const when = (time: RawEvent['start']) =>
     time?.date ?? (time?.dateTime ? instant(time.dateTime) : null)
-  // Ignore RSVP and ETag changes, but never mistake a different revision at the
-  // same resource URL for confirmation of an earlier write.
   return createHash('sha256')
     .update(
       JSON.stringify([
@@ -2256,8 +2114,6 @@ function calendarProof(
         event.sequence ?? 0,
         event.recurringEventId,
         when(event.originalStartTime),
-        // Use the same equality as verification. Keep raw unrecognized rules
-        // distinct rather than treating them as empty or equal to each other.
         version === 'legacy'
           ? event.recurrence
           : event.recurrence?.length
@@ -2273,8 +2129,6 @@ function calendarProof(
         ...(version === 'status' || version === 'prose'
           ? [conference && providerConferenceUrl(description) === conference ? '' : description]
           : []),
-        // If membership was needed to identify the copy, readback must still
-        // observe it even when falling back to a GET of the original resource.
         ...(roster ? [['attendees', calendarRoster(event)]] : []),
         ...(event.recurrence?.length && event.start?.timeZone !== undefined
           ? [canonicalIanaZone(event.start.timeZone) ?? event.start.timeZone]
@@ -2322,9 +2176,6 @@ type CalendarResource =
       confirms: (proof: string, answer: InviteAnswer, revision?: InvitationRevision) => boolean
     }
 
-/** Exact resources can corroborate earlier writes. A 404 proves absence
- * only with current read access to the containing calendar. Neither fact
- * authorizes a Calendar PATCH. */
 export function createInvitationCalendarResourceLookup(
   api: CalendarReadApi,
   mailbox: string,
@@ -2333,8 +2184,6 @@ export function createInvitationCalendarResourceLookup(
   const snapshots = new Map<string, Promise<CalendarResource>>()
   async function hasReadAccess(id: string): Promise<boolean> {
     try {
-      // Calendar masks some inaccessible events as 404. Recheck the exact
-      // subscription after the event read, never against the discovery snapshot.
       const entry = await api.get<CalendarListEntry>(
         `${BASE}/users/me/calendarList/${encodeURIComponent(id)}`,
       )
@@ -2358,8 +2207,6 @@ export function createInvitationCalendarResourceLookup(
   }: NonNullable<ReturnType<typeof calendarTargetResource>>): Promise<CalendarResource> {
     try {
       const event = await api.get<RawEvent>(url)
-      // The locator cannot grant write authority. The matching payload can
-      // contribute the same negative slot evidence as a collection row.
       if (event?.id === eventId)
         discovery.observeOccurrenceCancellation(calendarEventsUrl(id), event)
       return {
@@ -2392,7 +2239,6 @@ export function createInvitationCalendarResourceLookup(
     const { url } = resource
     let snapshot = snapshots.get(url)
     if (!snapshot) {
-      // Historical targets share a bounded budget within this snapshot.
       if (snapshots.size >= CALENDAR_RESOURCE_BUDGET) return Promise.resolve({ kind: 'unknown' })
       snapshot = read(resource)
       snapshots.set(url, snapshot)

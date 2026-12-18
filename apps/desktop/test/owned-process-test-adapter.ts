@@ -7,7 +7,6 @@ import type { SpawnOptions } from 'node:child_process'
 import type { Launch } from '../src/main/launch'
 import { launchOwned } from '../src/main/owned-process-launch'
 
-/** Exercises real query failure without providing a provider-controlled fault switch. */
 export function spawnOwnedLaunchWithNativeQueryFault(
   plan: Launch,
   options: SpawnOptions,
@@ -37,7 +36,6 @@ export function spawnOwnedLaunchWithRegistrationStopAudit(
   return launchOwned(plan, options, process.pid, retained, 'registration-stop-audit', fixture)
 }
 
-/** Fault before or during slot publication, or on the adopted side of REGISTERED. */
 export function spawnOwnedLaunchWithRegistrationFault(
   plan: Launch,
   options: SpawnOptions,
@@ -134,9 +132,6 @@ const registrationNativeSource = String.raw`
   }
 `
 
-// Only a fixture-built disposable Node driver includes this instrumentation.
-// Its credential travels on the two private stdin streams, not the launch
-// environment, provider argv, embedded PowerShell source, or readiness files.
 let fixtureSpec: { directory: string; key: string } | undefined
 
 export function configureBrokerFixture(directory: string, key: string) {
@@ -144,7 +139,7 @@ export function configureBrokerFixture(directory: string, key: string) {
   fixtureSpec = { directory, key }
 }
 
-/** @public Used by the instrumented disposable Node driver. */
+/** @public */
 export function brokerFixtureSpec() {
   assert(fixtureSpec, 'missing private broker fixture credential')
   return fixtureSpec

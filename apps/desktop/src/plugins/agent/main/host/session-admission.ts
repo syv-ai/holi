@@ -1,7 +1,5 @@
 import type { AgentSessions } from './sessions'
 
-/** Owns admitted asynchronous work until it settles; drain callers recheck the
- * set because an admitted operation can admit nested work before resolving. */
 export interface OwnedOperationTracker {
   admit<T>(operation: () => Promise<T>): Promise<T>
   readonly pending: ReadonlySet<Promise<unknown>>
@@ -26,9 +24,6 @@ export function createOwnedOperationTracker(canAdmit: () => boolean): OwnedOpera
   }
 }
 
-/** Presents the session interface with explicit revocation semantics. Async
- * operations reject without calling their implementation after revocation;
- * synchronous reads and notifications keep their declared return contracts. */
 export function admitAgentSessions(
   api: AgentSessions,
   tracker: OwnedOperationTracker,

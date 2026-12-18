@@ -1,15 +1,6 @@
 import { vaultWorkflow } from '@/test/vault-workflow'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { emptyVaultSnapshot } from '@holi/shared'
-/**
- * The composer.
- *
- * The tests that matter here are about *drafts that should not exist* and
- * *drafts that should not fork*: both surface later in Gmail as half-written
- * messages the user does not remember making.
- *
- * The body editor is exercised through its real CodeMirror contenteditable so
- * its document/history survive the composer busy-state transitions.
- */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Toaster } from 'sonner'
@@ -20,7 +11,7 @@ import { undo, redo } from '@codemirror/commands'
 import { getCM } from '@replit/codemirror-vim'
 import { EditorView } from '@codemirror/view'
 import { MailComposer, type MailComposerHandle } from '../renderer/mail-composer'
-import { activeRemoteAtom, vimCodeEditingAtom } from '@/plugin-api'
+import { activeRemoteAtom, snapshotAtom, saveBeforeClosing, vimCodeEditingAtom } from '@/plugin-api'
 import type { ComposeIntent } from '../renderer/compose-intent'
 import type { ThreadMessage } from '../renderer/mail-types'
 
@@ -28,8 +19,10 @@ const saveDraft = vi.fn()
 const send = vi.fn()
 const discardDraft = vi.fn()
 const draftQuery = vi.fn()
+const chooseMailAttachments = vi.fn()
+const attachVaultMailFiles = vi.fn()
+const forwardAttachments = vi.fn()
 
-// CodeMirror measures its selection; jsdom has no layout engine.
 Range.prototype.getBoundingClientRect ??= () => new DOMRect()
 Range.prototype.getClientRects ??= () =>
   ({
@@ -38,7 +31,6 @@ Range.prototype.getClientRects ??= () =>
     [Symbol.iterator]: [][Symbol.iterator],
   }) as unknown as DOMRectList
 
-/** Google's capabilities, by name, through the UI door. */
 const google: Record<string, (params: unknown) => unknown> = {
   'google.status': () => ({
     account: { email: 'ada@syv.ai' },
@@ -56,6 +48,9 @@ const google: Record<string, (params: unknown) => unknown> = {
   'google.send': (p) => send(p),
   'google.discardDraft': (p) => discardDraft(p),
   'google.draftBody': (p) => draftQuery(p),
+  'google.attachVaultMailFiles': (p) => attachVaultMailFiles(p),
+  'google.chooseMailAttachments': (p) => chooseMailAttachments(p),
+  'google.forwardAttachments': (p) => forwardAttachments(p),
 }
 
 vi.mock('@/lib/trpc', () => ({
@@ -73,7 +68,6 @@ vi.mock('@/lib/trpc', () => ({
   },
 }))
 
-/** The composer's own mail-image store reads preferences over IPC. */
 vi.mock('../renderer/mail-images', () => ({
   useRemoteContent: () => ({ allowed: false, allow: () => {} }),
 }))
@@ -109,18 +103,34 @@ async function mount(
   const store = createStore()
   store.set(activeRemoteAtom, 'syv-ai/vault')
   await vaultWorkflow(store).open('syv-ai/vault')
+  store.set(snapshotAtom, {
+    ...emptyVaultSnapshot(),
+    docs: [{ path: 'notes.md', kind: 'note', updatedAt: '' }],
+    claimed: {
+      tasks: {
+        items: [{ path: 'tasks/report.todo.md' }],
+        broken: [{ path: 'tasks/broken.todo.md', error: 'Invalid task metadata' }],
+      },
+    },
+    files: ['notes.txt', 'other.pdf', 'private.local.txt', '.env'].map((path) => ({
+      path,
+      updatedAt: '',
+    })),
+  })
   store.set(vimCodeEditingAtom, vimEnabled)
   const { unmount } = render(
     <Provider store={store}>
-      <MailComposer
-        intent={REPLY}
-        sendAs={['ada@syv.ai']}
-        accountSub="sub-1"
-        onSent={onSent}
-        onDiscarded={onDiscarded}
-        onClose={onClose}
-        {...props}
-      />
+      <TooltipProvider>
+        <MailComposer
+          intent={REPLY}
+          sendAs={['ada@syv.ai']}
+          accountSub="sub-1"
+          onSent={onSent}
+          onDiscarded={onDiscarded}
+          onClose={onClose}
+          {...props}
+        />
+      </TooltipProvider>
     </Provider>,
   )
   return { onSent, onDiscarded, onClose, unmount, store }
@@ -131,14 +141,13 @@ const saveState = (): string => screen.getByTestId('save-state').textContent ?? 
 
 beforeEach(async () => {
   vi.clearAllMocks()
-  // A failure is a toast with its fix (Retry, Reconnect) as its button.
   render(<Toaster />)
   saveDraft.mockResolvedValue({ id: 'd-1' })
   send.mockResolvedValue({ id: 'm-9' })
   discardDraft.mockResolvedValue(undefined)
-  // `shouldAdvanceTime` is what makes `userEvent` usable alongside fake timers:
-  // userEvent awaits a real-time tick between keystrokes, which a frozen clock
-  // never delivers, and every interaction test deadlocks instead of failing.
+  chooseMailAttachments.mockResolvedValue([])
+  attachVaultMailFiles.mockResolvedValue([])
+  forwardAttachments.mockResolvedValue([])
   vi.useFakeTimers({ shouldAdvanceTime: true })
 })
 
@@ -235,7 +244,11 @@ describe('composer focus', () => {
         </>
       )
     }
-    render(<Host />)
+    render(
+      <TooltipProvider>
+        <Host />
+      </TooltipProvider>,
+    )
     const trigger = screen.getByRole('button', { name: 'Compose' })
     await user.click(trigger)
     expect(screen.getByRole('combobox', { name: /to/i })).toHaveFocus()
@@ -244,10 +257,193 @@ describe('composer focus', () => {
   })
 })
 
+describe('forwarded attachment snapshots', () => {
+  it('does not replace originals after their load fails', async () => {
+    const user = setup()
+    const handle = createRef<MailComposerHandle>()
+    const original = { filename: 'original.txt', mimeType: 'text/plain', data: 'b3JpZ2luYWw=' }
+    const local = { filename: 'local.txt', mimeType: 'text/plain', data: 'bG9jYWw=' }
+    forwardAttachments
+      .mockRejectedValueOnce(new Error('Original attachments unavailable'))
+      .mockResolvedValueOnce([original])
+    chooseMailAttachments.mockResolvedValueOnce([local])
+    await mount({
+      ref: handle,
+      intent: { kind: 'forward', threadId: 't1', subject: 'Forward', parent: PARENT },
+    })
+
+    await screen.findByText('Original attachments unavailable')
+    expect(screen.getByRole('button', { name: 'Attach files' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Attach files' })).not.toBeDisabled(),
+    )
+    await user.click(screen.getByRole('button', { name: 'Attach files' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'From computer' }))
+    await screen.findByRole('button', { name: 'Remove local.txt' })
+    expect(await handle.current!.prepareToLeave()).toBe(true)
+    expect(saveDraft.mock.calls.at(-1)?.[0]).toMatchObject({
+      mail: { attachments: [original, local] },
+    })
+  })
+
+  it('keeps the original attachments when message text changes during their load', async () => {
+    const user = setup()
+    let resolveOriginal!: (parts: { filename: string; mimeType: string; data: string }[]) => void
+    forwardAttachments.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOriginal = resolve
+        }),
+    )
+    chooseMailAttachments.mockResolvedValueOnce([
+      { filename: 'local.txt', mimeType: 'text/plain', data: 'bG9jYWw=' },
+    ])
+    await mount({ intent: { kind: 'forward', threadId: 't1', subject: 'Forward', parent: PARENT } })
+    await waitFor(() => expect(forwardAttachments).toHaveBeenCalledOnce())
+    await user.type(subjectField(), ' latest')
+    await act(async () => {
+      resolveOriginal([{ filename: 'original.txt', mimeType: 'text/plain', data: 'b3JpZ2luYWw=' }])
+    })
+    await user.click(await screen.findByRole('button', { name: 'Attach files' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'From computer' }))
+    await user.click(screen.getByRole('combobox', { name: /to/i }))
+    await user.type(screen.getByRole('combobox', { name: /to/i }), 'ada@example.com{Enter}')
+    await user.click(await screen.findByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      mail: {
+        subject: 'Fwd: Forward latest',
+        attachments: [
+          { filename: 'original.txt', data: 'b3JpZ2luYWw=' },
+          { filename: 'local.txt', data: 'bG9jYWw=' },
+        ],
+      },
+    })
+  })
+})
+
+describe('vault attachments', () => {
+  const part = { filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }
+
+  async function openPicker() {
+    const user = setup()
+    await user.click(screen.getByRole('button', { name: 'Attach files' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'From vault' }))
+    return user
+  }
+
+  it('searches eligible files and sends copied bytes, not a link', async () => {
+    attachVaultMailFiles.mockResolvedValueOnce([part])
+    await mount()
+    const user = await openPicker()
+    expect(screen.queryByRole('option', { name: 'private.local.txt' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: '.env' })).not.toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText('Search vault files'), 'notes.txt')
+    expect(screen.queryByRole('option', { name: 'other.pdf' })).not.toBeInTheDocument()
+    await user.keyboard('{Enter}')
+    await screen.findByRole('button', { name: 'Remove notes.txt' })
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    expect(attachVaultMailFiles).toHaveBeenCalledWith({
+      paths: ['notes.txt'],
+      expectedAccountSub: 'sub-1',
+    })
+    expect(chooseMailAttachments).not.toHaveBeenCalled()
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      mail: { attachments: [part], body: expect.not.stringContaining('notes.txt') },
+    })
+  })
+
+  it.each(['notes.md', 'tasks/report.todo.md', 'tasks/broken.todo.md'])(
+    'attaches %s from the full vault inventory',
+    async (path) => {
+      const selected = { ...part, filename: path.split('/').pop()! }
+      attachVaultMailFiles.mockResolvedValueOnce([selected])
+      const handle = createRef<MailComposerHandle>()
+      await mount({ ref: handle })
+      const user = await openPicker()
+      await user.type(screen.getByPlaceholderText('Search vault files'), path)
+      await user.keyboard('{Enter}')
+      await screen.findByRole('button', { name: `Remove ${selected.filename}` })
+      expect(await handle.current!.prepareToLeave()).toBe(true)
+      expect(saveDraft.mock.calls.at(-1)?.[0]).toMatchObject({
+        mail: { attachments: [selected] },
+      })
+    },
+  )
+
+  it('reopens source selection after an attachment failure', async () => {
+    attachVaultMailFiles
+      .mockRejectedValueOnce(new Error('File cannot be attached'))
+      .mockResolvedValueOnce([part])
+    await mount()
+    const user = await openPicker()
+    await user.click(await screen.findByRole('option', { name: 'notes.txt' }))
+    await screen.findByText('File cannot be attached')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'From vault' }))
+    await user.click(await screen.findByRole('option', { name: 'notes.txt' }))
+    await screen.findByRole('button', { name: 'Remove notes.txt' })
+    expect(screen.queryByText('File cannot be attached')).not.toBeInTheDocument()
+  })
+
+  it('cancels without creating a draft or adding an attachment', async () => {
+    const handle = createRef<MailComposerHandle>()
+    await mount({ ref: handle })
+    const user = await openPicker()
+    await user.keyboard('{Escape}')
+    expect(await handle.current!.prepareToLeave()).toBe(true)
+    expect(attachVaultMailFiles).not.toHaveBeenCalled()
+    expect(saveDraft).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Remove notes.txt' })).not.toBeInTheDocument()
+  })
+
+  it('does not choose files from the next vault snapshot', async () => {
+    const { store } = await mount()
+    await openPicker()
+    act(() => store.set(activeRemoteAtom, 'other/vault'))
+    expect(screen.queryByRole('option', { name: 'notes.txt' })).not.toBeInTheDocument()
+    expect(attachVaultMailFiles).not.toHaveBeenCalled()
+  })
+
+  it('drops pending vault bytes when the originating vault departs', async () => {
+    let release!: (parts: (typeof part)[]) => void
+    attachVaultMailFiles.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve
+        }),
+    )
+    const handle = createRef<MailComposerHandle>()
+    const { store } = await mount({ ref: handle })
+    const user = await openPicker()
+    await user.click(await screen.findByRole('option', { name: 'notes.txt' }))
+    await waitFor(() => expect(attachVaultMailFiles).toHaveBeenCalledOnce())
+    await act(async () => {
+      store.set(activeRemoteAtom, 'other/vault')
+      release([part])
+    })
+    expect(await handle.current!.prepareToLeave()).toBe(true)
+    expect(saveDraft).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Remove notes.txt' })).not.toBeInTheDocument()
+  })
+
+  it('does not retain refused files', async () => {
+    attachVaultMailFiles.mockRejectedValueOnce(new Error('File cannot be attached'))
+    const handle = createRef<MailComposerHandle>()
+    await mount({ ref: handle })
+    const user = await openPicker()
+    await user.click(await screen.findByRole('option', { name: 'notes.txt' }))
+    await screen.findByText('File cannot be attached')
+    expect(await handle.current!.prepareToLeave()).toBe(true)
+    expect(saveDraft).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Remove notes.txt' })).not.toBeInTheDocument()
+  })
+})
+
 describe('the pristine guard', () => {
   it('creates no draft when the composer is opened and closed untouched', async () => {
-    // A reply composer opens pre-filled with a quote, so "has content" is not
-    // the same question as "the user wrote something".
     const { onClose } = await mount()
 
     await vi.advanceTimersByTimeAsync(10_000)
@@ -261,8 +457,6 @@ describe('the pristine guard', () => {
     const user = setup()
     const { onClose } = await mount()
 
-    // Focus has to be inside the composer: Escape is handled on the section, so
-    // an inline composer does not swallow the key for the reader around it.
     await user.click(subjectField())
     await user.keyboard('{Escape}')
 
@@ -271,6 +465,43 @@ describe('the pristine guard', () => {
 })
 
 describe('leaving the composer', () => {
+  it.each(['computer', 'vault'] as const)(
+    'flushes a %s selection admitted before departure',
+    async (source) => {
+      const handle = createRef<MailComposerHandle>()
+      let release!: (parts: { filename: string; mimeType: string; data: string }[]) => void
+      const select = source === 'computer' ? chooseMailAttachments : attachVaultMailFiles
+      select.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = resolve
+          }),
+      )
+      await mount({ ref: handle })
+
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Attach files' }))
+      await userEvent.setup().click(await screen.findByRole('menuitem', { name: `From ${source}` }))
+      if (source === 'vault')
+        await userEvent.setup().click(await screen.findByRole('option', { name: 'notes.txt' }))
+      await waitFor(() => expect(select).toHaveBeenCalledOnce())
+      const leaving = handle.current!.prepareToLeave()
+      expect(saveDraft).not.toHaveBeenCalled()
+
+      await act(async () => {
+        release([{ filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }])
+      })
+
+      expect(await leaving).toBe(true)
+      expect(saveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({
+          mail: expect.objectContaining({
+            attachments: [{ filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }],
+          }),
+        }),
+      )
+    },
+  )
+
   it('pristine leave creates no draft; dirty leave waits for the latest content', async () => {
     const user = setup()
     const handle = createRef<MailComposerHandle>()
@@ -398,6 +629,47 @@ describe('leaving the composer', () => {
     editor.dispatch({ changes: { from: editor.state.doc.length, insert: ' latest' } })
     expect(await handle.current!.prepareToLeave()).toBe(true)
     expect(saveDraft.mock.calls.at(-1)![0]).toMatchObject({ mail: { body: 'body latest' } })
+  })
+
+  it('allows an unrelated tab close after a real composer save failure but protects Mail close', async () => {
+    const user = setup()
+    saveDraft.mockRejectedValue(new Error('not found in Google'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mount()
+    await user.type(subjectField(), ' latest')
+    let unrelatedClosed = false
+    await saveBeforeClosing(
+      () => {
+        unrelatedClosed = true
+      },
+      true,
+      { remote: 'syv-ai/vault', paths: new Set(['Other.md']) },
+    )
+    expect(unrelatedClosed).toBe(true)
+    expect(subjectField()).toHaveValue('Re: Q2 budget latest')
+
+    await expect(
+      saveBeforeClosing(() => {}, true, {
+        remote: 'syv-ai/vault',
+        paths: new Set(['holi:app:mail']),
+      }),
+    ).rejects.toThrow('not found in Google')
+    expect(subjectField()).toHaveValue('Re: Q2 budget latest')
+    expect(subjectField()).toHaveValue('Re: Q2 budget latest')
+    error.mockRestore()
+  })
+
+  it('keeps dirty text when quit-time buffer flushing cannot save the draft', async () => {
+    const user = setup()
+    saveDraft.mockRejectedValue(new Error('not found in Google'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mount()
+    await user.type(subjectField(), ' latest')
+
+    await expect(saveBeforeClosing(() => {}, true)).rejects.toThrow('not found in Google')
+    expect(subjectField()).toHaveValue('Re: Q2 budget latest')
+    await waitFor(() => expect(saveState()).toBe('Not saved'))
+    error.mockRestore()
   })
 
   it('keeps the composer when the leave save fails', async () => {
@@ -533,8 +805,6 @@ describe('autosave', () => {
   })
 
   it('creates exactly one draft, never two', async () => {
-    // The fork. Without single-flight, a second edit landing while the create
-    // is in flight creates a SECOND draft, because `draftId` is not known yet.
     const user = setup()
     let resolve: ((value: { id: string }) => void) | undefined
     saveDraft.mockImplementationOnce(
@@ -549,7 +819,6 @@ describe('autosave', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(saveDraft).toHaveBeenCalledTimes(1)
 
-    // A further edit while the create is still in flight.
     await user.type(subjectField(), 'b')
     await vi.advanceTimersByTimeAsync(2000)
     expect(saveDraft).toHaveBeenCalledTimes(1)
@@ -557,13 +826,10 @@ describe('autosave', () => {
     resolve?.({ id: 'd-1' })
 
     await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(2))
-    // And the second call UPDATES the draft the first one created.
     expect(saveDraft.mock.calls[1]![0]).toMatchObject({ draftId: 'd-1' })
   })
 
   it('does not lose an edit made while a save was in flight', async () => {
-    // The subtle half of single-flight: marking the draft clean when the
-    // request returns would skip the queued save for text typed *during* it.
     const user = setup()
     let resolve: ((value: { id: string }) => void) | undefined
     saveDraft.mockImplementationOnce(
@@ -610,12 +876,6 @@ describe('autosave', () => {
     expect(saveDraft.mock.calls[0]![0]).toMatchObject({ threadId: 't1' })
   })
 
-  /**
-   * The thread a continued draft belongs to comes from the draft, not from the
-   * intent: `continueDraft` opens every draft as `new`. Without it every
-   * autosave rebuilds the draft with no `In-Reply-To`, moving a reply out of
-   * its conversation.
-   */
   it('keeps a continued draft in the thread it belongs to', async () => {
     const user = setup()
     draftQuery.mockResolvedValue({
@@ -782,8 +1042,6 @@ describe('sending', () => {
   })
 
   it('asks once before sending without a subject, then sends', async () => {
-    // A new message, not a reply: `composeFrom` prefixes a reply with `Re:`, so
-    // a reply can never actually reach Send with an empty subject.
     const user = setup()
     await mount({ intent: { kind: 'new' } })
     await user.type(screen.getByRole('combobox', { name: /to/i }), 'bo@example.com{Enter}')
@@ -801,8 +1059,6 @@ describe('sending', () => {
     const user = setup()
     await mount({ intent: { kind: 'new' }, sendAs: [] })
     await user.type(screen.getByRole('combobox', { name: /to/i }), 'bo@example.com{Enter}')
-    // A subject, so the empty-SUBJECT confirmation does not intercept the
-    // empty BODY this test is about.
     await user.type(subjectField(), 'Quick one')
 
     await user.click(screen.getByRole('button', { name: 'Send' }))
@@ -821,11 +1077,6 @@ describe('sending', () => {
     expect(saveDraft).toHaveBeenCalled()
   })
 
-  /**
-   * Send racing the autosave. If Send does not await the in-flight save chain,
-   * it goes out with `draftId` still unknown, main takes the compose branch,
-   * and the user gets a sent message AND an orphan draft.
-   */
   it('waits for an in-flight save, so the send is of the draft rather than a second message', async () => {
     const user = setup()
     let resolve: ((value: { id: string }) => void) | undefined
@@ -839,12 +1090,12 @@ describe('sending', () => {
 
     await user.type(subjectField(), 'a')
     await vi.advanceTimersByTimeAsync(2000)
-    expect(saveDraft).toHaveBeenCalledTimes(1) // the create is on the wire
+    expect(saveDraft).toHaveBeenCalledTimes(1)
 
-    await user.type(subjectField(), 'b') // dirty again, mid-flight
+    await user.type(subjectField(), 'b')
     const clicked = user.click(screen.getByRole('button', { name: 'Send' }))
     await vi.advanceTimersByTimeAsync(0)
-    expect(send).not.toHaveBeenCalled() // still waiting on the save
+    expect(send).not.toHaveBeenCalled()
 
     resolve?.({ id: 'd-1' })
     await clicked
@@ -867,7 +1118,6 @@ describe('sending', () => {
   })
 
   it('offers Retry for a rate limit, but never retries by itself', async () => {
-    // The failure mode of a send is a duplicate arriving at a real person.
     const user = setup()
     send.mockRejectedValue(
       Object.assign(new Error('slow down'), { data: { code: 'TOO_MANY_REQUESTS' } }),
@@ -935,7 +1185,6 @@ describe('an existing draft with Bcc recipients', () => {
 
 describe('a draft written outside Holi', () => {
   it('converts it, says so, and leaves it editable', async () => {
-    // No draft is ever read-only.
     draftQuery.mockResolvedValue({
       draftId: 'd-7',
       threadId: null,
@@ -955,7 +1204,6 @@ describe('a draft written outside Holi', () => {
   })
 
   it('shows the loaded body in the editor', async () => {
-    // The body arrives after the editor has mounted, so the editor has to take it.
     draftQuery.mockResolvedValue({
       draftId: 'd-7',
       threadId: null,
@@ -976,8 +1224,6 @@ describe('a draft written outside Holi', () => {
   })
 
   it('does not save a loaded draft back over itself before it is touched', async () => {
-    // Loading is not an edit: saving would replace a foreign draft's original
-    // formatting before the user did anything.
     draftQuery.mockResolvedValue({
       draftId: 'd-7',
       threadId: null,
@@ -996,11 +1242,6 @@ describe('a draft written outside Holi', () => {
     expect(saveDraft).not.toHaveBeenCalled()
   })
 
-  /**
-   * A draft with no `text/html` part at all, as a plain-text client writes.
-   * `html` and `markdown` are both null, so converting the html would open blank
-   * and the first keystroke would autosave that over the user's message.
-   */
   it('opens a plain-text foreign draft with its text, not blank', async () => {
     const user = setup()
     draftQuery.mockResolvedValue({
@@ -1084,10 +1325,6 @@ describe('discarding', () => {
     })
   })
 
-  /**
-   * A failed discard leaves the draft in Gmail, so the composer must stay open
-   * and show the failure rather than close as if the draft were gone.
-   */
   it('refuses to leave while discard is in flight', async () => {
     const user = setup()
     const handle = createRef<MailComposerHandle>()
@@ -1129,21 +1366,17 @@ describe('discarding', () => {
   })
 
   it('does not save the draft it just deleted back into existence', async () => {
-    // After a discard the unmount save would be a `create` for the message the
-    // user just threw away.
     const user = setup()
     const { onDiscarded, unmount } = await mount()
     await user.type(subjectField(), 'a')
     await vi.advanceTimersByTimeAsync(2000)
     await waitFor(() => expect(saveState()).toBe('Saved'))
-    await user.type(subjectField(), 'b') // dirty again
+    await user.type(subjectField(), 'b')
 
     await user.click(screen.getByRole('button', { name: 'Discard' }))
     await user.click(screen.getByRole('button', { name: 'Discard draft' }))
     await waitFor(() => expect(onDiscarded).toHaveBeenCalled())
 
-    // The parent removes the composer once it hears back — which is what runs
-    // the unmount save.
     saveDraft.mockClear()
     unmount()
     await vi.advanceTimersByTimeAsync(10_000)

@@ -1,9 +1,5 @@
 import { vaultWorkflow } from '@/test/vault-workflow'
 import { emptyVaultSnapshot } from '@holi/shared'
-/**
- * The calendar view (ReUI's event calendar over Google): what it asks Google
- * for, what it draws, and which writes it sends through which capability.
- */
 import { act, fireEvent, render as renderUi, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { createStore, Provider } from 'jotai'
@@ -13,6 +9,10 @@ import { activeRemoteAtom } from '@/plugin-api'
 import { ShellShortcutHost } from '@/test/shell-shortcut-host'
 import { Toaster } from '@/components/ui/sonner'
 import { CalendarView } from '../renderer/calendar/calendar-view'
+import { GoogleApi } from '../main/api'
+import { listAgenda, respondToEvent } from '../main/calendar'
+import { googleRenderer } from '../renderer'
+import { OPEN_CALENDAR_EVENT } from '../shared/types'
 import { refreshGoogleAtom } from '../renderer/account'
 import { requestNewEventAtom } from '../renderer/new-event-request'
 import { ConnectionsSection } from '../renderer/connections-section'
@@ -26,7 +26,6 @@ import type {
   EventAttachmentTarget,
 } from '../shared/event-attachments'
 
-/** The clock the view writes on when no settings file answers. */
 const clock = GOOGLE_INFO.settings?.find((s) => s.key === 'timeFormat')?.default as TimeFormat
 
 const renderCounts = vi.hoisted(() => ({ calendar: 0, timeSelect: 0 }))
@@ -60,8 +59,6 @@ vi.mock('../renderer/calendar/event-fields', async (importOriginal) => {
   }
   return {
     ...actual,
-    // Preserve the production memo boundary exactly; if production loses it,
-    // this adapter counts every parent-driven render instead.
     TimeSelect: isMemo ? React.memo(CountedTimeSelect) : CountedTimeSelect,
   }
 })
@@ -129,6 +126,7 @@ const SYNC = googleEvent({
   organizer: 'ada@example.com',
   conferenceUrl: 'https://meet.google.com/abc',
   myResponse: 'needsAction',
+  canRespond: true,
 })
 
 function deferred<T>() {
@@ -154,6 +152,7 @@ const agendaCachedMock = vi.fn()
 const scheduleMock = vi.fn()
 const rescheduleMock = vi.fn()
 const unscheduleMock = vi.fn()
+const respondMock = vi.fn()
 const setCalendarMock = vi.fn()
 const namesMock = vi.fn()
 const taskMock = vi.fn()
@@ -200,6 +199,7 @@ const google: Record<string, (params: Record<string, unknown>, remote: string) =
   'google.mailMarkerPreferences': () => ({ enabledOrder: ['yellow-star'] }),
   'google.reschedule': (p) => rescheduleMock(p),
   'google.unschedule': (p) => unscheduleMock(p),
+  'google.respond': (p, remote) => respondMock(p, remote),
   'google.imageSenders': () => ({ senders: [], allSenders: false }),
   'tasks.create': (p) => taskMock(p),
 }
@@ -227,8 +227,6 @@ vi.mock('@/lib/trpc', () => ({
   },
 }))
 
-// Errors are toasts, never inline: the tests read what was raised, and a
-// toast's Retry is its action.
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('sonner', async (original) => {
   const actual = await original<typeof import('sonner')>()
@@ -238,7 +236,6 @@ vi.mock('sonner', async (original) => {
   }
   return { ...actual, toast: Object.assign(vi.fn(), actual.toast, { error }) }
 })
-/** The options of the error toast whose message matches, once it is raised. */
 const raised = (text: RegExp) =>
   waitFor(() => {
     const call = toastError.mock.calls.find(([message]) => text.test(String(message)))
@@ -279,6 +276,7 @@ beforeEach(async () => {
     }))
   rescheduleMock.mockReset().mockResolvedValue({ ok: true })
   unscheduleMock.mockReset().mockResolvedValue({ ok: true })
+  respondMock.mockReset().mockResolvedValue({ ok: true })
   setCalendarMock.mockReset().mockResolvedValue({ ok: true })
   namesMock.mockReset().mockResolvedValue([])
   taskMock.mockReset().mockResolvedValue({ path: 'Tasks/focus.md' })
@@ -297,11 +295,12 @@ beforeEach(async () => {
   store.set(activeRemoteAtom, NOTES)
   await vaultWorkflow(store).open(NOTES)
   // @ts-expect-error — the preload bridge is not typed onto window in tests.
-  window.holi = { openExternal: vi.fn() }
+  window.holi = { openExternal: vi.fn(), plugin: { on: () => () => {} } }
 })
 afterEach(() => {
   // @ts-expect-error — as above.
   delete window.holi
+  localStorage.removeItem('holi.calendar.rail-collapsed')
 })
 
 describe('mapping Google onto the calendar', () => {
@@ -337,6 +336,316 @@ describe('mapping Google onto the calendar', () => {
 })
 
 describe('the calendar view', () => {
+  test('RSVP answers an invitation and lets the attendee change the confirmed response', async () => {
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    const card = within(await screen.findByRole('dialog', { name: 'Team sync' }))
+    for (const [label, answer] of [
+      ['Accept', 'accepted'],
+      ['Maybe', 'tentative'],
+      ['Decline', 'declined'],
+    ] as const) {
+      await user.click(card.getByRole('button', { name: label }))
+      await waitFor(() =>
+        expect(card.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true'),
+      )
+      expect(respondMock).toHaveBeenLastCalledWith(
+        { id: 'sync-1', calendarId: ME, answer, expectedAccountSub: '1' },
+        NOTES,
+      )
+    }
+  })
+
+  test('RSVP can reopen a declined invitation and accept it using provider-backed agenda state', async () => {
+    const invite = {
+      id: SYNC.id,
+      summary: SYNC.title,
+      start: { dateTime: SYNC.start },
+      end: { dateTime: SYNC.end },
+      organizer: { email: 'ada@example.com' },
+      attendees: [{ self: true, email: ME, responseStatus: 'needsAction' }],
+    }
+    const api = new GoogleApi({
+      accessToken: async () => 'synthetic',
+      fetch: async (input, init) => {
+        const path = new URL(String(input)).pathname
+        if (path.endsWith('/calendarList'))
+          return Response.json({
+            items: [{ id: ME, summary: 'Me', primary: true, accessRole: 'owner' }],
+          })
+        if (path.endsWith('/colors')) return Response.json({})
+        if (path.endsWith('/events')) return Response.json({ items: [invite] })
+        if (path.endsWith('/events/sync-1')) {
+          if (init?.method === 'PATCH') {
+            const patch = JSON.parse(String(init.body)) as { attendees: typeof invite.attendees }
+            invite.attendees = patch.attendees
+          }
+          return Response.json(invite)
+        }
+        throw new Error('Unexpected calendar request')
+      },
+    })
+    agendaMock.mockImplementation((p: { from: string; to: string }) =>
+      listAgenda(api, { timeMin: p.from, timeMax: p.to }),
+    )
+    respondMock.mockImplementation(
+      (p: { id: string; answer: 'accepted' | 'tentative' | 'declined'; calendarId: string }) =>
+        respondToEvent(api, p.id, p.answer, undefined, p.calendarId),
+    )
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    await user.click(screen.getByRole('button', { name: 'Decline' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Decline' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    )
+    await user.click(screen.getAllByRole('button', { name: 'Close' })[0]!)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    expect(screen.getByRole('button', { name: 'Decline' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'Accept' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Accept' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    )
+    expect(invite.attendees[0]?.responseStatus).toBe('accepted')
+  })
+
+  test('RSVP waits for confirmation, refuses duplicate clicks, and permits retry after failure', async () => {
+    const user = userEvent.setup()
+    let reject!: (error: Error) => void
+    respondMock.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, fail) => {
+          reject = fail
+        }),
+    )
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    const card = within(await screen.findByRole('dialog', { name: 'Team sync' }))
+    const accept = card.getByRole('button', { name: 'Accept' })
+    await user.click(accept)
+    expect(accept).toBeDisabled()
+    expect(accept).toHaveAttribute('aria-pressed', 'false')
+    await user.click(card.getByRole('button', { name: 'Maybe' }))
+    expect(respondMock).toHaveBeenCalledTimes(1)
+    await act(async () => reject(new Error('Response was refused')))
+    await raised(/Response was refused/)
+    expect(accept).toBeEnabled()
+    expect(accept).toHaveAttribute('aria-pressed', 'false')
+    await user.click(accept)
+    await waitFor(() => expect(accept).toHaveAttribute('aria-pressed', 'true'))
+    expect(respondMock).toHaveBeenCalledTimes(2)
+  })
+
+  test('RSVP completion cannot change an event in a vault entered while it was pending', async () => {
+    const user = userEvent.setup()
+    const write = deferred<{ ok: boolean }>()
+    respondMock.mockReturnValueOnce(write.promise)
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    await user.click(screen.getByRole('button', { name: 'Accept' }))
+    await act(async () => vaultWorkflow(store).open('git@github.com:syv-ai/other.git'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    const card = within(await screen.findByRole('dialog', { name: 'Team sync' }))
+    await act(async () => write.resolve({ ok: true }))
+    expect(card.getByRole('button', { name: 'Accept' })).toHaveAttribute('aria-pressed', 'false')
+    expect(card.getByRole('button', { name: 'Accept' })).toBeEnabled()
+  })
+
+  test.each([
+    ['organizer', { ...SYNC, canRespond: false, myResponse: 'accepted' as const }],
+    ['solo', FOCUS],
+    ['subscribed', { ...SYNC, canRespond: false, mine: false, calendarId: 'team' }],
+  ])('RSVP is not offered for an ineligible %s event', async (_kind, event) => {
+    agendaMock.mockResolvedValue([event])
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText(event.title))[0]!)
+    const card = within(await screen.findByRole('dialog', { name: event.title }))
+    expect(card.queryByRole('group', { name: 'Your response' })).not.toBeInTheDocument()
+  })
+
+  test('opens a connected notification account when the selected account is disconnected', async () => {
+    statusMock.mockResolvedValue({
+      ...statusResult(ME, 'disconnected'),
+      account: null,
+      accounts: [{ sub: 'origin-sub', email: ME, missingScopes: [] }],
+    })
+    agendaMock.mockResolvedValue([FOCUS])
+    render(<CalendarView />)
+    act(() => {
+      googleRenderer.events![OPEN_CALENDAR_EVENT]!(
+        {
+          remote: NOTES,
+          payload: {
+            expectedAccountSub: 'origin-sub',
+            expectedBindingRevision: 'opaque-revision',
+            calendarId: FOCUS.calendarId,
+            eventId: FOCUS.id,
+            start: FOCUS.start,
+            allDay: FOCUS.allDay,
+          },
+        },
+        store,
+      )
+    })
+    expect(await screen.findByRole('dialog', { name: FOCUS.title })).toBeVisible()
+  })
+
+  test('returns to ordinary calendar loading after a notification binding is retired', async () => {
+    let retired = false
+    agendaMock.mockImplementation(async (params: { expectedBindingRevision?: string }) => {
+      if (params.expectedBindingRevision !== undefined) {
+        retired = true
+        throw Object.assign(new Error('Google binding changed'), { data: { code: 'FORBIDDEN' } })
+      }
+      return retired ? [{ ...FOCUS, title: 'Ordinary calendar recovered' }] : [FOCUS]
+    })
+    render(<CalendarView />)
+    act(() => {
+      googleRenderer.events![OPEN_CALENDAR_EVENT]!(
+        {
+          remote: NOTES,
+          payload: {
+            expectedAccountSub: '1',
+            expectedBindingRevision: 'retired-revision',
+            calendarId: FOCUS.calendarId,
+            eventId: FOCUS.id,
+            start: FOCUS.start,
+            allDay: FOCUS.allDay,
+          },
+        },
+        store,
+      )
+    })
+    expect((await screen.findAllByText('Ordinary calendar recovered')).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('dialog', { name: FOCUS.title })).not.toBeInTheDocument()
+  })
+
+  test('opens a notified event from its originating account and calendar', async () => {
+    const origin = googleEvent({
+      id: 'shared-event',
+      title: 'Origin workshop',
+      start: '2031-04-15T10:00:00.000Z',
+      end: '2031-04-15T11:00:00.000Z',
+      calendarId: 'origin-calendar',
+    })
+    const duplicate = { ...origin, title: 'Wrong account duplicate', calendarId: 'wrong-calendar' }
+    statusMock.mockResolvedValue({
+      ...statusResult('wrong@example.com', 'wrong-sub'),
+      accounts: [
+        { sub: 'wrong-sub', email: 'wrong@example.com', missingScopes: [] },
+        { sub: 'origin-sub', email: 'origin@example.com', missingScopes: [] },
+      ],
+    })
+    agendaMock.mockImplementation(async (params) =>
+      (params as { expectedAccountSub?: string }).expectedAccountSub === 'origin-sub'
+        ? [duplicate, origin]
+        : [duplicate],
+    )
+    render(<CalendarView />)
+    act(() => {
+      googleRenderer.events![OPEN_CALENDAR_EVENT]!(
+        {
+          remote: NOTES,
+          payload: {
+            expectedAccountSub: 'origin-sub',
+            expectedBindingRevision: 'opaque-revision',
+            calendarId: 'origin-calendar',
+            eventId: 'shared-event',
+            start: origin.start,
+            allDay: false,
+          },
+        },
+        store,
+      )
+    })
+    const eventCard = await screen.findByRole('dialog', { name: 'Origin workshop' })
+    expect(within(eventCard).getByText('Origin workshop')).toBeVisible()
+    expect(within(eventCard).queryByText('Wrong account duplicate')).not.toBeInTheDocument()
+    expect(agendaMock).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedAccountSub: 'origin-sub' }),
+      NOTES,
+    )
+  })
+
+  test('view shortcut works after selecting a date in an expanded calendar rail', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <div data-state="open">
+        <CalendarView />
+      </div>,
+    )
+    await screen.findByRole('button', { name: 'Select view' })
+    const rail = within(container.querySelector('aside')!)
+    await user.click(rail.getByRole('button', { name: /today/i }))
+    const selectedDay = rail.getByRole('button', { name: /today/i })
+    selectedDay.focus()
+    expect(selectedDay).toHaveFocus()
+    await user.keyboard('m')
+    await user.click(screen.getByRole('button', { name: 'Select view' }))
+    expect(screen.getByRole('menuitem', { name: /Month/ })).toHaveAttribute('data-active', 'true')
+  })
+
+  test('view shortcut changes the calendar view without taking keys from inputs or hidden calendars', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<CalendarView />)
+    await screen.findByRole('button', { name: 'Select view' })
+
+    for (const [key, name] of [
+      ['m', /Month/],
+      ['w', /Week/],
+      ['a', /Agenda/],
+      ['d', /Day/],
+    ] as const) {
+      await user.keyboard(key)
+      await user.click(screen.getByRole('button', { name: 'Select view' }))
+      expect(screen.getByRole('menuitem', { name })).toHaveAttribute('data-active', 'true')
+      await user.keyboard('{Escape}')
+    }
+
+    const input = document.createElement('input')
+    document.body.append(input)
+    input.focus()
+    await user.keyboard('w')
+    expect(input).toHaveValue('w')
+    input.remove()
+    await user.click(screen.getByRole('button', { name: 'Select view' }))
+    expect(screen.getByRole('menuitem', { name: /Day/ })).toHaveAttribute('data-active', 'true')
+    await user.keyboard('{Escape}')
+
+    rerender(<CalendarView visible={false} />)
+    await user.keyboard('m')
+    rerender(<CalendarView />)
+    await user.click(screen.getByRole('button', { name: 'Select view' }))
+    expect(screen.getByRole('menuitem', { name: /Day/ })).toHaveAttribute('data-active', 'true')
+  })
+
+  test('keeps the calendar rail hidden after a fresh mount', async () => {
+    const user = userEvent.setup()
+    const first = render(<CalendarView />)
+    const toggle = await screen.findByRole('button', { name: 'Hide calendar rail' })
+    await user.click(toggle)
+    expect(screen.getByRole('button', { name: 'Show calendar rail' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+    first.unmount()
+
+    render(<CalendarView />)
+    expect(await screen.findByRole('button', { name: 'Show calendar rail' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+  })
+
   test('uses pane-width containers for the rail and toolbar controls', async () => {
     const { container } = render(<CalendarView />)
     const host = container.querySelector<HTMLElement>('[class*="@container/calendar-host"]')!
@@ -415,7 +724,6 @@ describe('the calendar view', () => {
     fireEvent.wheel(root, { deltaX: 120, ctrlKey: true })
     expect(title()).toBe(before)
 
-    // One input burst, even when a slow render delays handling its events.
     for (let i = 0; i < 12; i++) {
       const event = new WheelEvent('wheel', {
         bubbles: true,
@@ -476,9 +784,6 @@ describe('the calendar view', () => {
         root.dispatchEvent(event)
       }
 
-      // The first page blocks the renderer. Let the armed quiet timer expire
-      // before dispatching the browser-queued remainder, whose timestamps show
-      // it still belongs to the original gesture.
       vi.useFakeTimers()
       try {
         dispatch(0, 30)
@@ -494,7 +799,6 @@ describe('the calendar view', () => {
         expect(Math.round((from - first) / 86_400_000)).toBe(7)
       })
 
-      // A later independent gesture has a timestamp gap after the busy period.
       dispatch(11 * 16 + stall + 1, 60)
       await waitFor(() => {
         const from = Date.parse((agendaMock.mock.calls.at(-1)![0] as { from: string }).from)
@@ -514,8 +818,199 @@ describe('the calendar view', () => {
     const window = agendaMock.mock.calls.at(-1)![0] as { from: string; to: string }
     expect(Date.parse(window.from)).toBeLessThanOrEqual(Date.parse(FOCUS.start))
     expect(Date.parse(window.to)).toBeGreaterThan(Date.parse(SYNC.end))
-    // The week starts on a Monday.
     expect(new Date(window.from).getDay()).toBe(1)
+  })
+
+  test('preserves the viewed date until a hidden absence reaches thirty seconds', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const user = userEvent.setup()
+    const { rerender } = render(<CalendarView visible />)
+    try {
+      await screen.findAllByText('Focus block')
+      const initial = agendaMock.mock.calls.at(-1)![0] as { from: string }
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() => {
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+      })
+
+      vi.useFakeTimers()
+      rerender(<CalendarView visible={false} />)
+      await act(async () => vi.advanceTimersByTimeAsync(29_999))
+      rerender(<CalendarView visible />)
+      vi.useRealTimers()
+      expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+
+      vi.useFakeTimers()
+      rerender(<CalendarView visible={false} />)
+      await act(async () => vi.advanceTimersByTimeAsync(30_000))
+      rerender(<CalendarView visible />)
+      vi.useRealTimers()
+      await waitFor(() => {
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).toBe(initial.from)
+      })
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+    }
+  })
+
+  test('resets after a long blur or hidden-document absence', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    try {
+      await screen.findAllByText('Focus block')
+      const initial = agendaMock.mock.calls.at(-1)![0] as { from: string }
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from),
+      )
+      vi.useFakeTimers()
+
+      focused.mockReturnValue(false)
+      fireEvent.blur(window)
+      await act(async () => vi.advanceTimersByTimeAsync(30_000))
+      focused.mockReturnValue(true)
+      fireEvent.focus(window)
+      vi.useRealTimers()
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).toBe(initial.from),
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from),
+      )
+      vi.useFakeTimers()
+      visibility.mockReturnValue('hidden')
+      fireEvent(document, new Event('visibilitychange'))
+      await act(async () => vi.advanceTimersByTimeAsync(30_000))
+      visibility.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+      vi.useRealTimers()
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).toBe(initial.from),
+      )
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+      visibility.mockRestore()
+    }
+  })
+
+  test('keeps one absence open across overlapping blur and hidden signals', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const user = userEvent.setup()
+    const { rerender } = render(<CalendarView />)
+    try {
+      await screen.findAllByText('Focus block')
+      const initial = agendaMock.mock.calls.at(-1)![0] as { from: string }
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from),
+      )
+      vi.useFakeTimers()
+
+      focused.mockReturnValue(false)
+      fireEvent.blur(window)
+      visibility.mockReturnValue('hidden')
+      fireEvent(document, new Event('visibilitychange'))
+      rerender(<CalendarView visible={false} />)
+      await act(async () => vi.advanceTimersByTimeAsync(20_000))
+      rerender(<CalendarView visible />)
+      fireEvent.blur(window)
+      fireEvent(document, new Event('visibilitychange'))
+      focused.mockReturnValue(true)
+      fireEvent.focus(window)
+      expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+      await act(async () => vi.advanceTimersByTimeAsync(20_000))
+      expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+      rerender(<CalendarView visible={false} />)
+      visibility.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+      expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+      rerender(<CalendarView visible />)
+      vi.useRealTimers()
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).toBe(initial.from),
+      )
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+      visibility.mockRestore()
+    }
+  })
+
+  test('a focused visible idle period does not count toward a later short absence', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    try {
+      await screen.findAllByText('Focus block')
+      const initial = agendaMock.mock.calls.at(-1)![0] as { from: string }
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from),
+      )
+      vi.useFakeTimers()
+      await act(async () => vi.advanceTimersByTimeAsync(40_000))
+      focused.mockReturnValue(false)
+      fireEvent.blur(window)
+      await act(async () => vi.advanceTimersByTimeAsync(10_000))
+      focused.mockReturnValue(true)
+      fireEvent.focus(window)
+      vi.useRealTimers()
+      expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+    }
+  })
+
+  test('returns to the new today across midnight without changing the selected view', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 13, 23, 59, 50))
+    const user = userEvent.setup()
+    const { rerender } = render(<CalendarView />)
+    try {
+      await user.click(await screen.findByRole('button', { name: 'Select view' }))
+      await user.click(screen.getByText('Day', { exact: true }))
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect(screen.getByRole('group', { name: /Tuesday.*15.*2026/ })).toBeVisible()
+      rerender(<CalendarView visible={false} />)
+      vi.setSystemTime(new Date(2026, 11, 14, 0, 0, 20))
+      rerender(<CalendarView visible />)
+      expect(screen.getByRole('group', { name: /Monday.*14.*2026/ })).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Select view' })).toHaveTextContent('Day')
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+    }
+  })
+
+  test('keeps an unsent event draft when returning to today', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const user = userEvent.setup()
+    const { rerender } = render(<CalendarView />)
+    try {
+      await user.click(await screen.findByRole('button', { name: 'Next' }))
+      await user.click(screen.getByRole('button', { name: 'New event' }))
+      await user.type(await screen.findByRole('textbox', { name: 'Title' }), 'Unsent workshop')
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const departed = new Date().getTime()
+      rerender(<CalendarView visible={false} />)
+      vi.setSystemTime(departed + 30_000)
+      rerender(<CalendarView visible />)
+      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Unsent workshop')
+      expect(scheduleMock).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+    }
   })
 
   test('hiding the calendar cancels its in-flight and blocked gestures', async () => {
@@ -530,7 +1025,6 @@ describe('the calendar view', () => {
     const columns = container.querySelectorAll<HTMLElement>('[data-ec-day][data-ec-bounds-start]')
     const focusDay = new Date(FOCUS.start).setHours(0, 0, 0, 0)
     for (const column of columns) {
-      // Only the event's actual day sits under the pointer, regardless of weekday.
       const left = Number(column.dataset.ecDay) === focusDay ? 100 : 1000
       vi.spyOn(column, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, 0, 100, 1440))
     }
@@ -563,8 +1057,6 @@ describe('the calendar view', () => {
       }
     }
 
-    // A pending press is owner-scoped too: hiding before activation removes
-    // its global listeners, including the chip's trailing-click marker.
     dispatchPointer(focus, 'pointerdown', 31, 130, 540)
     rerender(<CalendarView visible={false} />)
     expectPointerListenersRemoved()
@@ -573,8 +1065,6 @@ describe('the calendar view', () => {
     expect(document.querySelector('[data-slot="event-calendar-drag-carry"]')).toBeNull()
     expect(rescheduleMock).not.toHaveBeenCalled()
 
-    // A real drag creates the body-level carry and proposal. Hiding cleans both;
-    // a release after the calendar becomes visible again is stale and inert.
     rerender(<CalendarView visible />)
     dispatchPointer(focus, 'pointerdown', 32, 130, 540)
     dispatchPointer(window, 'pointermove', 32, 130, 600)
@@ -589,8 +1079,6 @@ describe('the calendar view', () => {
     dispatchPointer(window, 'pointerup', 32, 130, 600)
     expect(rescheduleMock).not.toHaveBeenCalled()
 
-    // Blocked gestures (e.g. an event with guests) own cleanup even though no
-    // normal drag proposal is created.
     dispatchPointer(sync, 'pointerdown', 33, 130, 540)
     dispatchPointer(window, 'pointermove', 33, 130, 550)
     expect(document.body).toHaveClass('ec-drag-blocked')
@@ -599,7 +1087,6 @@ describe('the calendar view', () => {
     expect(document.body).not.toHaveClass('ec-drag-blocked')
     dispatchPointer(window, 'pointerup', 33, 130, 550)
 
-    // A fresh gesture on the redisplayed calendar still works.
     rerender(<CalendarView visible />)
     dispatchPointer(focus, 'pointerdown', 34, 130, 540)
     dispatchPointer(window, 'pointermove', 34, 130, 900)
@@ -694,7 +1181,6 @@ describe('the calendar view', () => {
     expect(Date.parse(sent['start'] as string)).toBe(Date.parse(FOCUS.start))
     expect(Date.parse(sent['end'] as string)).toBe(Date.parse(FOCUS.end))
     expect(sent['all-day']).toBeUndefined()
-    // Read again, so the grid shows what Google holds.
     await waitFor(() => expect(agendaMock).toHaveBeenCalled())
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
@@ -757,7 +1243,6 @@ describe('the calendar view', () => {
 
     const title = await form.findByRole('textbox', { name: 'Title' })
     await user.clear(title)
-    // Per-key rendering is covered above; this test exercises draft discard.
     await user.paste('Changed title')
     await user.click(form.getByRole('combobox', { name: 'From' }))
     await user.keyboard('{ArrowDown}{ArrowDown}{Enter}')
@@ -813,11 +1298,19 @@ describe('the calendar view', () => {
     render(<CalendarView />)
     await user.click((await screen.findAllByText('Focus block'))[0]!)
     const card = await screen.findByRole('dialog')
+    expect(
+      within(card).queryByRole('button', { name: 'Open in Google Calendar' }),
+    ).not.toBeInTheDocument()
     await user.click(await within(card).findByRole('button', { name: 'Task' }))
     await raised(/Task refused/)
     await user.click(within(card).getByRole('button', { name: 'Task' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(taskMock).toHaveBeenCalledTimes(2)
+    expect(taskMock).toHaveBeenLastCalledWith({
+      title: 'Focus block',
+      folder: '',
+      description: '',
+    })
   })
 
   test('deleting your own event unschedules it', async () => {
@@ -870,8 +1363,6 @@ describe('the calendar view', () => {
       expect(screen.queryByRole('dialog', { name: shared.title })).not.toBeInTheDocument()
       expect(eventAttachmentsMock).not.toHaveBeenCalled()
 
-      // Both accounts can see the same calendar and event ID. Only the row
-      // returned for this account may open its attachment actions.
       await act(async () => newAgenda.resolve([shared]))
       await user.click((await screen.findAllByText(shared.title))[0]!)
       expect(await screen.findByRole('dialog', { name: shared.title })).toBeInTheDocument()
@@ -914,7 +1405,6 @@ describe('the calendar view', () => {
       }
     })
 
-    // Main learns of the new mapping while the renderer still holds account 1.
     mappedSub = '2'
     allAccountsMock.mockResolvedValue({
       accounts: [{ sub: mappedSub, email: ME }],
@@ -1195,7 +1685,7 @@ describe('the calendar view', () => {
     const search = picker.getByRole('searchbox')
 
     await user.click(search)
-    await user.tab() // Search button.
+    await user.tab()
     await user.tab()
     expect(agenda).toHaveFocus()
     await user.tab()
@@ -1276,7 +1766,6 @@ describe('the calendar view', () => {
       ...statusResult(ME, '1', ['https://www.googleapis.com/auth/drive']),
     })
     await user.click(within(partial).getByRole('button', { name: 'Open Connections' }))
-    // Mirror the shell parking Calendar when the Settings tab takes focus.
     view.rerender(shell(true))
     expect(partial).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Team sync' })).not.toBeInTheDocument()
@@ -1444,7 +1933,6 @@ describe('the calendar view', () => {
       screen.queryByRole('button', { name: /revise selection|review sharing retry/i }),
     ).not.toBeInTheDocument()
 
-    // Google removes the file before the follow-up action; Holi can only read.
     current = []
     await user.click(screen.getByRole('button', { name: 'Check guest access' }))
     expect(await screen.findByText('No attachments')).toBeInTheDocument()
@@ -1638,7 +2126,6 @@ describe('the calendar view', () => {
 
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog', { name: 'Team sync' })).not.toBeInTheDocument()
-    // Drive access changes independently of the attachment list.
     hasGuestAccess = false
     await user.click((await screen.findAllByText('Team sync'))[0]!)
     expect(await screen.findByRole('button', { name: BRIEF.name })).toBeInTheDocument()
@@ -1696,7 +2183,6 @@ describe('the calendar view', () => {
     await confirmDriveFiles(user, [BRIEF.name])
     expect(await screen.findByText('Files attached')).toBeInTheDocument()
 
-    // Someone replaces the attachment in Calendar while the event card is closed.
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog', { name: 'Team sync' })).not.toBeInTheDocument()
     current = [attachmentOf(AGENDA)]
@@ -1785,8 +2271,6 @@ describe('the calendar view', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
 
     current = [HANDOUT]
-    // The first check still asks about both files from the visible list. Google
-    // confirms the new set, but not that all requested files are still present.
     checkEventFileAccessMock.mockResolvedValueOnce({
       attachments: current,
       attachmentsVerified: true,
@@ -1842,7 +2326,6 @@ describe('the calendar view', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(reason)
     expect(screen.queryByRole('button', { name: BRIEF.name })).not.toBeInTheDocument()
 
-    // Another writer attached the file; Calendar presence alone says nothing about guests.
     await act(async () => refreshed.resolve(current))
     expect(await screen.findByRole('button', { name: BRIEF.name })).toBeInTheDocument()
     const outcome = screen.getByRole('alert')
@@ -1931,8 +2414,6 @@ describe('the calendar view', () => {
       .mockResolvedValueOnce({ attachments: [], canAttach: true })
       .mockResolvedValue({ attachments, canAttach: true })
     driveFilesMock.mockResolvedValue({ files: [BRIEF] })
-    // Main refused the selection without writing because the exact Drive URL
-    // was already on the event without an ID.
     attachEventFilesMock.mockResolvedValue({
       attachments,
       attachmentStatus: 'failed',
@@ -2091,7 +2572,6 @@ describe('the calendar view', () => {
     await user.click(await screen.findByRole('button', { name: 'Add from Drive' }))
     const picker = within(await screen.findByRole('dialog', { name: 'Add from Google Drive' }))
     await user.click(await picker.findByRole('button', { name: 'Open Connections' }))
-    // Mirror the shell switching to Connections.
     view.rerender(<ConnectionsSection />)
     expect(await screen.findByText('What Holi may do')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reconnect' }))
@@ -2275,6 +2755,18 @@ describe('the calendar view', () => {
     await waitFor(() => expect(event).toHaveFocus())
   })
 
+  test('an invited event has one close control that restores its event trigger', async () => {
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    const event = (await screen.findAllByText('Team sync'))[0]!.closest('button')!
+    await user.click(event)
+    const card = await screen.findByRole('dialog', { name: 'Team sync' })
+    const close = within(card).getByRole('button', { name: 'Close' })
+    await user.click(close)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(event).toHaveFocus()
+  })
+
   test('nested date picker Escape preserves the card; card Escape restores its event trigger', async () => {
     const user = userEvent.setup()
     render(<CalendarView />)
@@ -2438,7 +2930,6 @@ describe('the calendar view', () => {
 
     fireEvent.pointerDown(viewButton, { button: 0, pointerId: 1 })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    // Native pointer activation focuses the outside target after pointer-down.
     viewButton.focus()
     expect(viewButton).toHaveFocus()
   })

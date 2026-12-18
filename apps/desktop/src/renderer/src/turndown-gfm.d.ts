@@ -1,8 +1,3 @@
-/**
- * `turndown-plugin-gfm` ships no typings and has no `@types` package. Only
- * what the composer needs is declared: `gfm` bundles tables, strikethrough,
- * task lists and fenced code.
- */
 declare module 'turndown-plugin-gfm' {
   import type TurndownService from 'turndown'
 

@@ -1,7 +1,3 @@
-/**
- * Whether an element is wide enough for the meeting's three columns. A width
- * not measured yet (no layout, as in tests) counts as wide.
- */
 import { useLayoutEffect, useState, type RefObject } from 'react'
 
 export function useWide(ref: RefObject<HTMLElement | null>, min: number): boolean {

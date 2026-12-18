@@ -1,12 +1,3 @@
-/**
- * The disk half of the vault's settings, and the large-file gate's view of it.
- *
- * The parsing/merging/defaulting itself is `@holi/shared`'s `resolveVaultSettings`
- * and is tested there on strings. What is tested here is the part that only
- * exists on disk: that BOTH files are read, that the local one wins per key, and
- * that `readMaxCommittedFileBytes` still answers exactly as it did when it had
- * its own hand-rolled `JSON.parse`.
- */
 import { parse as parseYaml } from 'yaml'
 import {
   PLUGINS_FILE,
@@ -111,7 +102,6 @@ describe('readVaultSettings', () => {
       await vault('{"editorFont":"serif","dailyNotes":false}', '{"editorFont":"mono"}'),
     )
     expect(s.editorFont).toBe('mono')
-    // Untouched by a local file that says nothing about it.
     expect(s.dailyNotes).toBe(false)
   })
 
@@ -121,7 +111,6 @@ describe('readVaultSettings', () => {
   })
 
   it('survives a directory where .holi is a file, not a folder', async () => {
-    // Degrade, never throw: an unreadable path is the same as an absent one.
     const root = await mkdtemp(join(tmpdir(), 'holi-vs-'))
     dirs.push(root)
     await writeFile(join(root, '.holi'), 'not a directory', 'utf8')
@@ -130,14 +119,6 @@ describe('readVaultSettings', () => {
 })
 
 describe('a machine-local hooks override', () => {
-  // NEW behaviour, and the one thing folding the readers together changed.
-  // `readHookSettings` used to read `.holi/settings/app.yaml` alone, so the hooks
-  // block was the only setting the `.local` layering did not reach.
-  //
-  // It is not a hook-security concern: a local file is written by YOU, never pushed to
-  // anyone, and can still only say *whether* one of Holi's own transforms runs —
-  // never what one is. What it buys is keeping `archive-done` off on your laptop
-  // while the vault you share with four other people says on.
   it('turns a transform off on this machine only', async () => {
     const root = await vault('{"hooks":{"archive-done":true}}', '{"hooks":{"archive-done":false}}')
     expect((await readVaultSettings(root)).hooks['archive-done']).toBe(false)
@@ -270,8 +251,6 @@ describe('writeVaultSettings', () => {
   })
 
   it('leaves siblings it knows nothing about alone', async () => {
-    // The reminder delivery watermark lives in the local file. A settings write
-    // that dropped it would re-fire every reminder the vault has ever fired.
     const root = await vault(undefined, '{"reminders":{"a.md":"2026-08-22T09:00"}}')
     await writeVaultSettings(root, { local: { colorScheme: 'dark' } })
     expect(await settingsAt(root, SETTINGS_LOCAL_FILE)).toEqual({
@@ -353,8 +332,6 @@ describe('writeVaultSettings', () => {
   })
 
   it('leaves no .tmp file behind', async () => {
-    // Atomic rename, copied from reminders/delivered-log.ts. A surviving .tmp
-    // in `.holi` would be committed and synced to everyone.
     const root = await vault('{"dailyNotes":true}')
     await writeVaultSettings(root, { committed: { dailyNotes: false } })
     const entries = await readdir(join(root, '.holi'))

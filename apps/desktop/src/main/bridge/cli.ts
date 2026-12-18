@@ -1,31 +1,3 @@
-/**
- * `holi`: the command the agent (or a person, in a vault's terminal) types to
- * ask Holi something. `holi <namespace> <verb> [arguments]`.
- *
- * **The script is generic.** It posts its argv to the bridge's `/cli` route
- * and prints what comes back; every command is a capability open at the CLI
- * door, and `resolveArgv` below reads argv against the `cli` spec each one
- * declares. A feature adds a command by registering a capability, never shell.
- *
- * A generated shell script rather than a shipped binary: no build step or
- * packaging entry, readable by the person whose machine it is on, and it finds
- * the running Holi afresh at every invocation, so it survives an app restart,
- * which moves the ephemeral port.
- *
- * **Nothing here is gated.** Almost every command is reversible or read-only
- * (opening a tab, scaffolding a directory, a record write that is a file
- * change in git history). Those that reach another person, `holi google
- * send|reply|respond` and any `holi google api` that is not a GET, are asked
- * about by the agent's send gate, a hook that matches the command line;
- * `resolveArgv` refuses any word before the verb, and a `positionalOnly`
- * command's arguments given as options, so that match stays sound.
- *
- * **A command can hand the script a program to run in its place** (`cliRun`):
- * `holi plugin <id> <verb> …` is resolved here and run by the script, so the
- * plugin's own arguments, stdin, output and exit code pass straight through.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { installWindowsCli } from './cli-windows'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -34,36 +6,25 @@ import type { CliCommand, CliRun } from '../capabilities/registry'
 import { isRemote } from '@holi/shared'
 import { shellJobId } from './env-file'
 
-/** What argv asks for. */
 export type CliRequest =
-  /** Run `name`; a refusal is printed after `label`, and a BAD_REQUEST one
-   *  with `usage`, the command's line. */
   | {
       kind: 'run'
       name: string
       label: string
       usage: string
-      /** A `many` param is a list; every other is one string. */
       params: Record<string, string | string[]>
       json: boolean
-      /** Selected own-property paths for JSON output, when requested. */
       fields?: readonly (readonly string[])[]
       vault: string | null
     }
-  /** Not a command: the text says why and what is (exit 2). */
   | { kind: 'usage'; text: string }
-  /** Asked for usage, bare or with --help: the text is the answer (exit 0). */
   | { kind: 'help'; text: string; vault: string | null }
-  /** The command reads a param from stdin and it was not given: ask the
-   *  script for stdin, and run nothing yet. */
   | { kind: 'stdin'; vault: string | null }
 
-/** `--name`: a param's name, as a capability spells it. */
 const OPTION_NAME = /^[a-zA-Z][a-zA-Z0-9_-]*$/
 
 const argName = (arg: string): string => arg.replace(/\?$/, '')
 
-/** One command's line: `holi store put <bundle> <collection> <value> [<id>]`. */
 function commandLine({ name, cli }: CliCommand): string {
   if (cli.rest === true) return `holi ${name.slice(0, name.indexOf('.'))} [<arguments>...]`
   const words = [
@@ -78,10 +39,8 @@ function commandLine({ name, cli }: CliCommand): string {
   return words.join(' ')
 }
 
-/** `--help` or `-h`: asks for usage, whichever command it follows. */
 const HELP = new Set(['--help', '-h'])
 
-/** Every command and its summary, for bare `holi`. */
 function usageText(commands: readonly CliCommand[]): string {
   return [
     'usage: holi <namespace> <verb> [arguments] [--vault owner/repo] [--json]',
@@ -95,14 +54,6 @@ function usageText(commands: readonly CliCommand[]): string {
   ].join('\n')
 }
 
-/**
- * Read argv against the commands. The namespace and the verb come first, and
- * nothing may come before the verb: a gate that matches `holi <ns> <verb>`
- * stays sound only if no option can sit in front of it.
- *
- * `stdin` is what the script sent on its second leg, or null on the first.
- * `job` is the calling session's job id, or null outside a background one.
- */
 export function resolveArgv(
   argv: readonly string[],
   commands: readonly CliCommand[],
@@ -113,8 +64,6 @@ export function resolveArgv(
     kind: 'usage',
     text: `${why}\n\n${usageText(commands)}`,
   })
-  // A command that is its namespace reads every word itself, `--help` too:
-  // what follows `holi plugin <id> <verb>` is the plugin's grammar.
   const whole =
     argv[0] === undefined
       ? undefined
@@ -130,8 +79,6 @@ export function resolveArgv(
       vault: null,
     }
   }
-  // Asking for usage is not an error: bare `holi` and any `--help` before a
-  // `--` answer it and run nothing, the one command's line when one is named.
   const standalone = commands.filter((c) => c.cli.standalone === true)
   const standaloneByNamespace = new Map<string, CliCommand>()
   for (const command of standalone) {
@@ -256,8 +203,6 @@ export function resolveArgv(
         name === cli.stdin ||
         name === cli.stdinUnless ||
         name === cli.job
-      // `values` opts a command into strict option validation. Older commands
-      // rely on undeclared named values, so leave their grammar unchanged.
       if (cli.values !== undefined && !isFlag && !takesValue)
         return wrong(`unknown option --${name}`)
       if (Object.hasOwn(params, name) && !cli.many?.includes(name))
@@ -298,9 +243,6 @@ export function resolveArgv(
   if (positionals.length > 0) return wrong(`unexpected argument: ${positionals[0]}`)
   if (fieldsGiven && !json) return wrong('--fields requires --json')
   if (cli.job !== undefined && job !== null && job !== '') {
-    // Inside a session, the command is that session's: naming another one
-    // would let any session act as the one a verb trusts (a meeting's
-    // scribe). The flag is for a person at a terminal outside any session.
     if (Object.hasOwn(params, cli.job) && params[cli.job] !== job) {
       return wrong(
         `--${cli.job} names another session; run inside one, this command is always its own`,
@@ -332,7 +274,6 @@ export function resolveArgv(
 const FIELD_SEGMENT = /^[A-Za-z_$][A-Za-z0-9_$-]*$/
 const FORBIDDEN_FIELD_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype'])
 
-/** Parse a deliberately small field selector grammar: comma-separated dotted own keys. */
 function parseFieldPaths(raw: string): readonly (readonly string[])[] | string {
   const entries = raw.split(',').map((entry) => entry.trim())
   if (entries.some((entry) => entry.length === 0)) return '--fields contains an empty path'
@@ -351,16 +292,6 @@ function parseFieldPaths(raw: string): readonly (readonly string[])[] | string {
   return paths
 }
 
-/**
- * A failed command, as the agent reads it on stderr. A refusal names its code
- * and the next step, since that step is what the agent acts on:
- *
- *     holi google search: UNAUTHORIZED: Google needs reconnecting
- *     next: ask the person to press Reconnect for Google in Holi's vault settings
- *
- * Anything else that throws is a failure inside Holi, with no step to name, so
- * it prints its message alone.
- */
 export function refusalText(request: { label: string; usage: string }, error: unknown): string {
   if (!(error instanceof CapabilityError)) {
     return `${request.label}: ${error instanceof Error ? error.message : String(error)}`
@@ -377,7 +308,6 @@ const shellWord = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
 
-/** Build the shell run by the CLI script when a capability hands off a program. */
 export function runScript(run: CliRun): string {
   if (!isAbsolute(run.cwd)) throw new Error(`a run's folder must be absolute: ${run.cwd}`)
   if (run.argv.length === 0) throw new Error('a run needs a program')
@@ -478,13 +408,6 @@ esac
 `
 }
 
-/**
- * Write the script and make it executable. Returns its absolute path, which
- * becomes `$HOLI_BIN` in the agent's env.
- *
- * Rewritten on every launch rather than written once: it is generated content,
- * so an app update must not leave an older copy in place.
- */
 export async function installHoliCli(
   userDataDir: string,
   platform: NodeJS.Platform = process.platform,
@@ -500,7 +423,6 @@ export async function installHoliCli(
     SCRIPT(binding?.descriptorPath ?? join(userDataDir, 'cli-endpoint.json'), platform, !!binding),
     { mode: 0o755 },
   )
-  // `writeFile`'s mode is ignored when the file already exists.
   await chmod(path, 0o755)
   return path
 }

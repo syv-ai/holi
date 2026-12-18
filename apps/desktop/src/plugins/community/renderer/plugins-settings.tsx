@@ -1,23 +1,16 @@
-/**
- * The Community plugins section of the settings tab
- * (docs/features/community-plugins.md). Two scopes, kept apart as the Google
- * section keeps them: whether a plugin runs in **this vault** is the vault's
- * `plugins:` switch and its pin, shared with everyone in it; what is
- * **installed on this machine**, and agreed to, is this person's alone.
- */
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import { SettingsHeading, SettingsList, SettingsNote, SettingsRow } from '@/composites/settings-ui'
-import { closePluginDialogAtom, openDialogAtom } from '@/plugin-api'
+import { activeRemoteAtom, closePluginDialogAtom, openDialogAtom } from '@/plugin-api'
 import { communityCap, setPluginSwitch } from './community-cap'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { askToRun, installAndAsk, updatePlugin, type InstallFlow } from './install-flow'
 import { PluginSearch } from './plugin-search'
+import { AgentConsent } from './agent-consent'
 import { refreshRows, refreshUpdates, rowsAtom, updatesAtom, type PluginRow } from './state'
 
-/** A row's state, in words. */
 const STATUS: Record<PluginRow['status'], string> = {
   'not-installed': 'Not installed on this machine',
   'pin-differs': 'This machine has another version',
@@ -42,8 +35,6 @@ function BusyLabel({ busy, children }: { busy: boolean; children: React.ReactNod
   )
 }
 
-/** Turn a plugin on or off for the vault: its `plugins.<id>` switch, beside
- *  the vault's other plugins, and its pin when it is a release. */
 async function setOn(remote: string, row: PluginRow, on: boolean): Promise<void> {
   if (on && row.install?.kind === 'release' && row.pin?.commit !== row.install.commit)
     await communityCap.pin(remote, { id: row.id })
@@ -51,9 +42,6 @@ async function setOn(remote: string, row: PluginRow, on: boolean): Promise<void>
   await setPluginSwitch(remote, row.id, on)
 }
 
-/** Once a plugin added here is set up, use it in this vault too: settings is
- *  always inside an open vault, and installing from it is asking for that.
- *  One already on stays as the vault has it. */
 async function turnOnHere(remote: string, id: string): Promise<void> {
   const row = (await communityCap.list(remote)).find((r) => r.id === id)
   if (row !== undefined && !row.on) await setOn(remote, row, true)
@@ -77,7 +65,6 @@ export function PluginsSettings({
   const rows = useAtomValue(rowsAtom)?.rows ?? []
   const updates = useAtomValue(updatesAtom)
 
-  // Opening the section asks GitHub now rather than trusting the hourly check.
   useEffect(() => {
     if (visible) {
       void refreshUpdates(remote, store, true)
@@ -95,6 +82,7 @@ export function PluginsSettings({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [acting, setActing] = useState<string | null>(null)
+  const [agentRevokeFailedId, setAgentRevokeFailedId] = useState<string | null>(null)
   const actionLock = useRef(false)
 
   const flow: InstallFlow = {
@@ -127,13 +115,10 @@ export function PluginsSettings({
     }
   }
 
-  /** The one next step a row needs before it can run here. */
   const nextStep = (row: PluginRow) => {
     switch (row.status) {
       case 'not-installed':
       case 'pin-differs':
-        // Either side can be the one wanted: this machine's release (an
-        // update, once allowed, pinned for everyone) or the vault's.
         return (
           <span className="flex items-center gap-2">
             {row.install?.kind === 'release' && (
@@ -225,6 +210,22 @@ export function PluginsSettings({
                     STATUS[row.status]
                   )}
                   {row.install?.kind === 'dev' && <> · from {row.install.folder}</>}
+                  {row.sidebar !== undefined && (
+                    <>
+                      {' '}
+                      Sidebar command:{' '}
+                      <span className="font-mono">{row.sidebar.serve.join(' ')}</span>.
+                    </>
+                  )}
+                  {row.sidebar?.background && (
+                    <>
+                      {' '}
+                      Runs in the background while Holi and this vault are active, even with its
+                      view closed. Disable the plugin to stop it. Agent access requires separate
+                      approval.
+                    </>
+                  )}
+
                   {row.commandsNote !== null && (
                     <span className="text-destructive"> {row.commandsNote}</span>
                   )}
@@ -297,6 +298,59 @@ export function PluginsSettings({
                       </Button>
                     )}
                   {nextStep(row)}
+                  {row.running && row.agent !== undefined && (
+                    <Button
+                      size="xs"
+                      variant={row.agentApproval?.approved ? 'ghost' : 'default'}
+                      disabled={busy}
+                      onClick={() => {
+                        if (row.agentApproval?.approved) {
+                          void act(`${row.id}:agent-revoke`, async () => {
+                            try {
+                              await communityCap.agentRevoke(remote, { id: row.id })
+                              setAgentRevokeFailedId(null)
+                            } catch {
+                              setAgentRevokeFailedId(row.id)
+                              return 'Could not revoke agent access.'
+                            }
+                          })
+                          return
+                        }
+                        const generation = visibilityGeneration.current
+                        actionGeneration.current = generation
+                        const snapshot = row
+                        flow.openDialog((close) => (
+                          <AgentConsent
+                            remote={remote}
+                            row={snapshot}
+                            store={store}
+                            close={close}
+                            isCurrent={() =>
+                              visibleRef.current &&
+                              visibilityGeneration.current === generation &&
+                              actionGeneration.current === generation &&
+                              store.get(activeRemoteAtom) === remote &&
+                              store.get(rowsAtom)?.remote === remote &&
+                              store
+                                .get(rowsAtom)
+                                ?.rows.some(
+                                  (current) =>
+                                    current.id === snapshot.id &&
+                                    current.agentApproval?.token ===
+                                      snapshot.agentApproval?.token &&
+                                    current.agentApproval?.provider ===
+                                      snapshot.agentApproval?.provider &&
+                                    JSON.stringify(current.agent?.allow) ===
+                                      JSON.stringify(snapshot.agent?.allow),
+                                ) === true
+                            }
+                          />
+                        ))
+                      }}
+                    >
+                      {row.agentApproval?.approved ? 'Revoke agent access' : 'Allow agent…'}
+                    </Button>
+                  )}
                   <Switch
                     aria-label={`Use ${row.name} in this vault`}
                     checked={row.on}
@@ -352,9 +406,30 @@ export function PluginsSettings({
 
       <AddPlugin flow={flow} busy={busy} acting={acting} visible={visible} act={act} />
       {error !== null && (
-        <p role="alert" className="mt-2 text-xs text-pretty break-words text-destructive">
-          {error}
-        </p>
+        <div className="mt-2 flex items-center gap-2">
+          <p role="alert" className="text-xs text-pretty break-words text-destructive">
+            {error}
+          </p>
+          {agentRevokeFailedId !== null && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              onClick={() =>
+                void act(`${agentRevokeFailedId}:agent-revoke`, async () => {
+                  try {
+                    await communityCap.agentRevoke(remote, { id: agentRevokeFailedId })
+                    setAgentRevokeFailedId(null)
+                  } catch {
+                    return 'Could not revoke agent access.'
+                  }
+                })
+              }
+            >
+              Retry
+            </Button>
+          )}
+        </div>
       )}
     </section>
   )

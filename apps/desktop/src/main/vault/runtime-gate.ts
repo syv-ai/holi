@@ -1,4 +1,3 @@
-/** Guards vault work against runtime replacement, independently of UI selection. */
 export function createRuntimeGate<T>(deps: { get(remote: string): T | null }) {
   return {
     capture(remote: string): T | null {

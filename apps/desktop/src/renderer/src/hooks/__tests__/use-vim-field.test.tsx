@@ -229,7 +229,6 @@ describe('plugin-consumed native field binding', () => {
           <Field onSubmit={vi.fn()} />
         </Provider>,
       )
-      // Installed after the field's capture listener, like AppShell's dispatcher.
       window.addEventListener('keydown', onShortcutCapture, true)
       const field = screen.getByRole('textbox', { name: 'search' })
       await userEvent.click(field)

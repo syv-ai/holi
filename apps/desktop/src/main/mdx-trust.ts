@@ -17,7 +17,6 @@ export interface MdxTrustStore {
 
 type State = { version: typeof VERSION; grants: string[] }
 
-/** Canonicalize GitHub HTTPS/SSH remotes and owner/repo spellings to one key. */
 export function canonicalGitHubRemote(value: string): string {
   const match =
     /^(?:(?:https?:\/\/github\.com\/)|(?:git@github\.com:))?([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(
@@ -57,7 +56,6 @@ function parseState(value: unknown): State {
   return { version: VERSION, grants: [...new Set((value as { grants: string[] }).grants)] }
 }
 
-/** Machine-local, fail-closed grants. Mutations serialize and atomically replace state. */
 export function createMdxTrustStore(file: string): MdxTrustStore {
   let queue: Promise<unknown> = Promise.resolve()
   async function read(): Promise<State> {
@@ -92,8 +90,6 @@ export function createMdxTrustStore(file: string): MdxTrustStore {
       try {
         await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
         if (!stillOwned()) throw new Error('MDX trust context changed')
-        // Do not yield between the final ownership guard and the atomic commit.
-        // An async rename can still be waiting in libuv after ownership expires.
         renameSync(temporary, file)
       } finally {
         await rm(temporary, { force: true }).catch(() => undefined)

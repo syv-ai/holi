@@ -87,8 +87,6 @@ it('binds a generated vault CLI despite cwd changes and refuses foreign selector
         'probe',
         remote,
       )
-      // Real legacy vault credentials make the baseline exercise the CWD patch,
-      // not a missing-credential or missing-module setup failure.
       await mkdir(join(root, '.holi', 'state'), { recursive: true })
       await writeFile(join(root, '.holi', 'vault'), remote)
     }
@@ -159,8 +157,6 @@ it('binds a generated vault CLI despite cwd changes and refuses foreign selector
       expect((await run(scoped, dir, ['probe', 'read'])).code).not.toBe(0)
       await chmod(descriptor, 0o600)
     }
-    // A recording curl adapter faithfully delegates HTTP to the installed curl.
-    // Only argv and config file metadata are retained, never credentials.
     const curl = (await exec('which', ['curl'])).stdout.trim()
     const tools = join(dir, 'tools'),
       scratch = join(dir, 'scratch'),

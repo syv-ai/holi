@@ -1,17 +1,5 @@
-/**
- * A closing PDF sidebar slides out (`PDF_SIDEBAR_MOTION_CSS`).
- *
- * The viewer unmounts a sidebar in the same render that closes it, so there is
- * no element left to animate, and its sidebar component is not replaceable.
- * What leaves is a stand-in: a copy of the panel as it was, put back where it
- * stood, marked `PDF_SIDEBAR_LEAVING` so the leave animation plays on it, and
- * removed when that ends. It is `inert`: a picture of the panel, which nothing
- * reads or types into. Fed the shadow root's mutation records, from the
- * observer `PdfDocument` already keeps there.
- */
 import { PDF_SIDEBAR_LEAVING } from './pdf-viewer-config'
 
-/** A sidebar docked beside the pages; the narrow-pane bottom sheet is neither. */
 const DOCKED = '[data-sidebar-id]:is(.border-l, .border-r)'
 
 function isDocked(node: Node): node is Element {
@@ -25,8 +13,6 @@ function leaving(node: Node): boolean {
 export function playSidebarLeaves(records: readonly MutationRecord[]): void {
   for (const record of records) {
     const parent = record.target
-    // A sidebar opening where one is still leaving takes its place at once,
-    // rather than the two sharing the row for the rest of the leave.
     if ([...record.addedNodes].some((node) => isDocked(node) && !leaving(node))) {
       for (const child of [...parent.childNodes]) if (leaving(child)) (child as Element).remove()
     }
@@ -38,7 +24,6 @@ export function playSidebarLeaves(records: readonly MutationRecord[]): void {
       stand.setAttribute('aria-hidden', 'true')
       const next = record.nextSibling?.parentNode === parent ? record.nextSibling : null
       parent.insertBefore(stand, next)
-      // No animation (reduced motion, or a runtime without them): gone now.
       const animations = typeof stand.getAnimations === 'function' ? stand.getAnimations() : []
       if (animations.length === 0) {
         stand.remove()

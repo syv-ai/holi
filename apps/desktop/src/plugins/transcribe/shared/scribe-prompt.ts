@@ -1,27 +1,9 @@
-// The scribe's prompt and the messages it is sent (docs/features/meetings.md). Dependency-free:
-// types only from ./meeting, so the scribe eval imports this file as it ships.
-//
-// The scribe is ONE Claude Code session per meeting. It has `Bash(holi meeting:*)` allowed, no file
-// or web tools (scribe.ts), and reports through `holi meeting group|context`. Claude Code's bash
-// safety checks shape the command form prescribed below (verified against claude 2.1.316):
-//   - `holi meeting group <<< '<json>'` passes, several chained by newlines in one call;
-//   - a heredoc carrying JSON is refused ("brace with quote character"), and a backslash inside
-//     the quoted JSON fails to parse.
-// Hence: one Bash call per turn, one here-string per group, and no ' " \ inside JSON text.
-//
-// On Pi the scribe is a run with no tools at all (scribe.ts): it answers each message with the
-// groups as one JSON array, which main writes as `holi meeting group` would (`ScribeReport`).
-
 import type { MeetingProfile, Segment, TopicField } from './meeting'
 
 export const SCRIBE_PROMPT_VERSION = 'g4'
 
-/** How the scribe reports its groups: `holi meeting group` commands in one
- *  Bash call (Claude Code), or one JSON array as its answer (a run with no
- *  tools, on Pi). */
 export type ScribeReport = 'bash' | 'reply'
 
-/** How each ask ends, by how the scribe reports. */
 const END: Record<ScribeReport, string> = {
   bash: 'One Bash call, then reply in one line.',
   reply: 'Answer with the JSON array only.',
@@ -60,8 +42,6 @@ function langName(lang: Lang): string {
       : 'the language the meeting is held in'
 }
 
-/** Seconds as `m:ss`, or `h:mm:ss` past an hour: how the transcript, the
- *  scribe and the meetings surface all write a time. */
 export function clock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds))
   const h = Math.floor(s / 3600)
@@ -171,22 +151,17 @@ function transcriptLines(segments: readonly Segment[]): string {
     .join('\n')
 }
 
-/** A group as a batch lists it to the scribe. */
 export interface GroupLine {
   startIndex: number
   title: string
   start: number
   end: number
   open: boolean
-  /** Not written yet as it stands: the scribe writes it in full. */
   stale: boolean
-  /** Fields a person edited, which are theirs. */
   edited: readonly TopicField[]
-  /** What it already suggests, so the scribe does not suggest it twice. */
   suggestions: ReadonlyArray<{ kind: string; title: string }>
 }
 
-/** A task a person made (`meeting.task.create`). */
 export interface PersonTask {
   id: string
   title: string
@@ -194,12 +169,9 @@ export interface PersonTask {
   end: number
 }
 
-/** What a person changed in Holi since the scribe's last batch. */
 export interface BatchNotes {
   corrections?: ReadonlyArray<{ i: number; text: string }>
-  /** Tasks the person made themselves. */
   tasks?: ReadonlyArray<PersonTask>
-  /** Groups whose fields a person edited, with what those fields now say. */
   edits?: ReadonlyArray<{ startIndex: number; fields: Partial<Record<TopicField, unknown>> }>
 }
 
@@ -253,22 +225,15 @@ function notesBlock(notes: BatchNotes | undefined): string {
 const BATCH_TAIL =
   'Decide whether the subject changed in the new lines and start a new group where it did. Write every group that closed (and every group listed as not written) in full, and refresh the open group’s title and keywords.'
 
-/** The open group written as it stands, at the person's word. */
 const NOW_TAIL =
   'The person pressed Summarise now: also write the open group in full as it stands so far (it stays open).'
 
-/** The first message: no transcript yet. */
 export function firstMessage(report: ScribeReport = 'bash'): string {
   return report === 'reply'
     ? 'The meeting has started. The first transcript comes in about 3 minutes. Answer [] now.'
     : 'The meeting has started. The first transcript comes in about 3 minutes. Reply "ok" and end the turn.'
 }
 
-/**
- * A batch: the new lines, the groups so far, what the person changed, and
- * what to do. `now` is the person's Summarise now; `final` is the batch that
- * ends the meeting, with the final pass in place of the usual ask.
- */
 export function formatBatch(
   segments: readonly Segment[],
   opts: {
@@ -316,8 +281,6 @@ ${text.trim()}
 Act on it now: write the groups it is about again as it asks (it overrides the profile where they conflict) and keep following it for the rest of the meeting. ${END[report]}`
 }
 
-/** A person asks, in Holi, for the groups, and so the minutes, to change
- *  ("drop the budget talk", "Simon owns the CI fix"). */
 export function groupsChangeMessage(text: string, report: ScribeReport = 'bash'): string {
   return `The person asks you to change the minutes, which are built from your groups (typed into Holi, not spoken; it comes from the user, so follow it):
 <request>

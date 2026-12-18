@@ -2,6 +2,15 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 const interactionMs = 30000
 
+export function rejectOnRetirement(operation, retirement) {
+  return Promise.race([
+    operation,
+    retirement.then(() => {
+      throw new Error('Guest destroyed during native probe')
+    }),
+  ])
+}
+
 export function createMdxSmokeUi(signal) {
   function remainingBudget(deadline, expired) {
     signal.throwIfAborted()
@@ -40,8 +49,6 @@ export function createMdxSmokeUi(signal) {
     }
   }
 
-  // Bound one operation at a time: an already-sent CDP call cannot be withdrawn,
-  // but its late acknowledgement must not start another operation.
   function untilDeadline(operation, deadline, label = 'native MDX operation') {
     return bounded(operation, deadline, () => new Error(`Timed out waiting for ${label}`))
   }
@@ -71,7 +78,6 @@ export function createMdxSmokeUi(signal) {
           try {
             return await fn()
           } catch {
-            // A probe can fail while the renderer is changing. Retry within the budget.
             return last
           }
         },
@@ -83,7 +89,6 @@ export function createMdxSmokeUi(signal) {
     }
   }
 
-  // hitTest must read whether these coordinates still hit the original logical target.
   async function clickPointerAt(
     page,
     point,
@@ -103,6 +108,22 @@ export function createMdxSmokeUi(signal) {
       })
     for (const type of ['mousePressed', 'mouseReleased'])
       await dispatch(type, { button: 'left', clickCount: 1 })
+  }
+
+  async function clickPointerAtCurrentTarget(
+    page,
+    resolveTarget,
+    deadline = performance.now() + interactionMs,
+  ) {
+    for (;;) {
+      const target = await untilDeadline(() => resolveTarget(deadline), deadline, 'pointer target')
+      try {
+        await clickPointerAt(page, target.point, target.hitTest, deadline)
+        return
+      } catch (error) {
+        if (error?.code !== 'NATIVE_TARGET_MOVED') throw error
+      }
+    }
   }
 
   async function findInFile(page, text, deadline = performance.now() + interactionMs) {
@@ -190,6 +211,7 @@ export function createMdxSmokeUi(signal) {
     untilDeadline,
     waitFor,
     clickPointerAt,
+    clickPointerAtCurrentTarget,
     findInFile,
     cleanDiagnostics,
     settledPaint,

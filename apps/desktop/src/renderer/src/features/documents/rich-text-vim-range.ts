@@ -86,8 +86,6 @@ export function logicalLineDeletion(
   if (!first || !last) return null
   const previous = lines[firstIndex - 1]
   const next = lines[lastIndex + 1]
-  // First-line deletion consumes its following separator so the next line
-  // joins in its place; change leaves it to preserve the empty insertion line.
   return {
     from: previous ? previous.to : first.from,
     to: next && !previous && consumeFollowingSeparator ? next.from : last.to,
@@ -97,7 +95,6 @@ export function logicalLineDeletion(
   }
 }
 
-/** Keep the replacement line on the preceding separator and retain the trailing separator. */
 export function logicalLineChange(
   lines: ReturnType<typeof logicalLines>,
   firstIndex: number,

@@ -1,8 +1,5 @@
-/** What Google is, for both of its sides. */
 import type { PluginInfo } from '@holi/shared'
 
-/** On by default: nothing shows until a person connects an account on their
- *  own machine, so a vault that never does costs nothing. */
 export const GOOGLE_INFO: PluginInfo = {
   id: 'google',
   label: 'Google',
@@ -12,8 +9,6 @@ export const GOOGLE_INFO: PluginInfo = {
     'Mail and Calendar, for you and for the agent, once you connect a Google account on this machine.',
   whenOff:
     'Mail and Calendar stop, including Calendar reminders. A connected account stays connected on this machine, unused.',
-  // Choices about your own account are per vault and per machine: pushed to
-  // teammates they would be a disclosure, not a preference.
   settings: [
     {
       key: 'calendars',
@@ -28,6 +23,15 @@ export const GOOGLE_INFO: PluginInfo = {
       key: 'mailNotifications',
       label: 'New mail notifications',
       explanation: 'Show a desktop notification when new mail arrives in this vault.',
+      type: { kind: 'boolean' },
+      default: false,
+      target: 'local',
+      localOnly: true,
+    },
+    {
+      key: 'anonymizeMailNotifications',
+      label: 'Hide email details in notifications',
+      explanation: 'Show only an arrival count, without sender or subject.',
       type: { kind: 'boolean' },
       default: false,
       target: 'local',
@@ -53,8 +57,6 @@ export const GOOGLE_INFO: PluginInfo = {
       target: 'local',
       localOnly: true,
     },
-    // How the Calendar reads is the vault's, so a team answers it once;
-    // `plugins.local.yaml` still overrides it on one machine.
     {
       key: 'timeFormat',
       label: 'Clock',

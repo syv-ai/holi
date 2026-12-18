@@ -1,16 +1,3 @@
-/**
- * How the agent merges `.claude/settings.json`: its own base keys, plus the
- * hooks and permission rules every seed contribution adds as fragments.
- *
- * **Merged rather than create-if-missing, and that is a security property.**
- * Most vaults already have a `settings.json`, so write-if-absent would ship
- * the Google send gate as a hook script nothing invokes.
- *
- * Key-wise, the way `.gitignore` is line-wise: an adopted vault's own hooks,
- * rules and keys are not Holi's to replace. Holi adds what is absent, takes
- * out only what a fragment names as retired and touches nothing else, so a vault that sets a default back (here or in
- * `settings.local.json`) keeps its choice.
- */
 import { createHash } from 'node:crypto'
 import type { SettingsFragment } from '../../../../main/plugin-api'
 
@@ -24,8 +11,6 @@ type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-/** `target` with every key of `base` it lacks, recursing into objects both
- *  have. A value the vault set, whatever it is, stays. */
 function fillAbsent(target: Json, base: Json): void {
   for (const [key, value] of Object.entries(base)) {
     if (target[key] === undefined) target[key] = structuredClone(value)
@@ -33,7 +18,6 @@ function fillAbsent(target: Json, base: Json): void {
   }
 }
 
-/** Take out what a fragment retired: the only thing the merge ever removes. */
 function removeRetired(
   settings: Json,
   fragments: readonly SettingsFragment[],
@@ -72,19 +56,6 @@ function removeRetired(
   }
 }
 
-/**
- * The `settings.json` this vault should have, or **null** if it already
- * carries everything (or cannot be parsed).
- *
- * A malformed file returns `null`: it is the user's, and unparseable JSON is
- * not something to "fix" by overwriting. The cost is an ungated vault.
- *
- * **A file-backed hook goes in only where its script is** (`has`, by vault
- * path). Inline commands are maintained with the merged settings itself and
- * need no shipped file. A hook is present when its event has an entry with the
- * same matcher running the same command, so a vault that reordered or
- * annotated the entry does not get a duplicate.
- */
 export function mergeClaudeSettings(
   existing: string | null,
   base: Json,

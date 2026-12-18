@@ -1,11 +1,3 @@
-/**
- * PKCE — small enough to read, load-bearing enough to pin.
- *
- * The properties here are the ones RFC 7636 depends on: a verifier long enough
- * to be unguessable, a challenge that is genuinely the SHA-256 of it, and
- * output in the URL-safe alphabet (a `+` or `/` in a query parameter is a
- * corrupted challenge and an inscrutable `invalid_grant`).
- */
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { challengeFor, createVerifier, randomState } from '../main/pkce'

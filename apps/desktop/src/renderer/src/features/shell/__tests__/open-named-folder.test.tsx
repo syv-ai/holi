@@ -1,9 +1,3 @@
-/**
- * A folder document a New item made, named in place in the Files tree, opens
- * as its own surface at the new name, through the shell's own open: the
- * shell resolves the path from the snapshot as it is when it opens, not as it
- * was at its last render.
- */
 import { Provider, createStore } from 'jotai'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
@@ -12,7 +6,7 @@ import {
   emptyVaultSnapshot,
   type ResolvedVaultSettings,
 } from '@holi/shared'
-import { act, fireEvent, render, screen, waitFor } from '@/test/render'
+import { act, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import { coreContributionAtom } from '@/state/plugins'
 import { vaultSettingsAtom } from '@/state/settings'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
@@ -35,8 +29,6 @@ const vault = vi.hoisted(() => ({
   store: null as unknown as ReturnType<typeof createStore>,
 }))
 
-// The vault's own procedures act on the store's snapshot; anything else the
-// shell asks answers nothing.
 vi.mock('@/lib/trpc', () => {
   const snapshot = async () => vault.store.get((await import('@/state/vaults')).snapshotAtom)
   const move = async ({ moves }: { moves: { from: string; to: string }[] }) => {
@@ -109,22 +101,31 @@ vi.mock('motion-panels/react', () => ({
   Separator: () => <div role="separator" />,
 }))
 
-// The sidebar is the Files tree alone, given the shell's own open and move.
 vi.mock('@/features/sidebar/app-sidebar', async () => {
   const { FilesSection } = await import('@/features/sidebar/files-section')
+  const { SettingsNavBody, SettingsNavHeader } = await import('@/features/settings/settings-nav')
   return {
     AppSidebar: ({
       collapsed,
       activeId,
       onOpen,
       onMoved,
+      front,
+      onLeaveSettings,
     }: {
       collapsed?: boolean
       activeId: string | null
       onOpen: (id: string) => void
       onMoved: (moves: Move[]) => void
+      front?: string
+      onLeaveSettings?: () => void
     }) =>
-      collapsed ? null : (
+      collapsed ? null : front === 'settings' ? (
+        <>
+          <SettingsNavHeader onBack={onLeaveSettings ?? (() => {})} />
+          <SettingsNavBody />
+        </>
+      ) : (
         <FilesSection
           activeId={activeId}
           onOpen={onOpen}
@@ -251,6 +252,38 @@ test('a directory link from Settings exposes Files without replacing Settings or
   expect(store.get(shellWorkspaceAtom)).toEqual(workspace)
 })
 
+test('Reveal in Files from a page with its own sidebar brings the files forward', async () => {
+  const store = directoryShell()
+  await screen.findByRole('navigation', { name: 'Settings' })
+
+  act(() => store.set(revealInFilesAtom, 'kunder'))
+  expect(await screen.findByRole('treeitem', { name: 'kunder' })).toBeInTheDocument()
+  expect(screen.queryByRole('navigation', { name: 'Settings' })).toBeNull()
+})
+
+test.each([
+  [
+    'Show vault',
+    () => fireEvent.keyDown(window, { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true }),
+  ],
+  ['Reveal in Files', () => act(() => vault.store.set(revealInFilesAtom, 'kunder'))],
+])('%s keeps Settings navigation usable while Files is shown', async (_name, showFiles) => {
+  const store = directoryShell()
+  await screen.findByRole('navigation', { name: 'Settings' })
+  showFiles()
+  expect(await screen.findByRole('treeitem', { name: 'kunder' })).toBeInTheDocument()
+  const settings = document.querySelector<HTMLElement>('[data-pane="holi:settings"]')!
+  expect(settings).toBeVisible()
+  const picker = within(settings).getByRole('combobox', { name: 'Settings page' })
+  await userEvent.click(picker)
+  await userEvent.keyboard('{ArrowDown}{Enter}')
+  expect(picker).not.toHaveTextContent('General')
+
+  await userEvent.click(await screen.findByRole('tab', { name: 'Preview' }))
+  act(() => store.set(openTabAtom, { kind: 'settings' }))
+  expect(await screen.findByRole('navigation', { name: 'Settings' })).toBeInTheDocument()
+})
+
 test('an ordinary strip-tab click retires a directory awaiting its snapshot', async () => {
   const store = directoryShell()
   act(() =>
@@ -272,7 +305,7 @@ test('an ordinary strip-tab click retires a directory awaiting its snapshot', as
   expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('holi:surface:preview')
 })
 
-test('a directory arrival supersedes an older queued file before shell delivery', async () => {
+test('a user directory arrival supersedes an older queued file before shell delivery', async () => {
   const fake = installFakeHoli()
   const store = directoryShell()
   const off = subscribeToVault(store)
@@ -285,8 +318,18 @@ test('a directory arrival supersedes an older queued file before shell delivery'
   )
   try {
     act(() => {
-      fake.pushOpen({ remote: 'mara/notes', path: 'earlier.md', heading: 'earlier' })
-      fake.pushOpen({ remote: 'mara/notes', path: 'kunder', kind: 'directory' })
+      fake.pushOpen({
+        remote: 'mara/notes',
+        path: 'earlier.md',
+        heading: 'earlier',
+        provenance: 'user',
+      })
+      fake.pushOpen({
+        remote: 'mara/notes',
+        path: 'kunder',
+        kind: 'directory',
+        provenance: 'user',
+      })
     })
     const row = await screen.findByRole('treeitem', { name: 'kunder' })
     await waitFor(() => expect(row).toHaveFocus())

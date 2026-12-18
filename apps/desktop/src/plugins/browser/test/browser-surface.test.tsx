@@ -1,7 +1,3 @@
-/**
- * A browser tab (docs/features/browser.md): its address bar, its states, and
- * telling main where the page goes, and that it goes away when hidden.
- */
 import { act, render, screen, waitFor } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'

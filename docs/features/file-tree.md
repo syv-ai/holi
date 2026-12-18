@@ -79,8 +79,25 @@ without inferring ownership from author strings. Unread file names and their clo
 ancestor folders are bold. File, folder and vault mark-read actions use a captured
 query receipt, so later arrivals remain unread. Ordinary file viewing acknowledges
 only a proved committed revision actually displayed in a visible, unlocked view.
+Rendered HTML matches a native-completed document’s served-byte fingerprint; MDX
+Preview matches the exact compiled source of its ready native presentation. Hidden
+source buffers, iframe load alone and obsolete publications cannot acknowledge
+newer changes ([rendered-source receipts](../adr/0021-rendered-html-source-receipts.md)).
 Subscriptions and retained seen revisions are machine-local main-process state,
 keyed by vault remote; the shell-mounted unread projection follows the active vault.
+Cached subscription controls stay usable during background snapshot refreshes; initial
+loading, error retries and pending subscription writes remain guarded.
+
+Subscribed history uses bulk local Git traversal rather than a recent-commit window
+or endpoint net diff. It retains early edits, reverts, deletions and changes against
+every merge parent, deduplicating only identical commit/path pairs. Seen revisions
+suppress only their own ancestors, not incomparable sibling edits. Queries share a
+five-second, 8 MiB cumulative Git-output budget, with explicit incomplete outcomes
+rather than truncated success or a reset baseline. The history warning stays visible
+while background retries are pending in the same context; a complete response clears
+it, and changing vault, account or subscriptions retires it. Commit and path-pair
+counts are not limits. Replacement objects and lazy fetching are disabled; historical
+symlink and gitlink records are excluded without reading their content.
 
 **Catch up.** Files → More file actions → Catch up opens a guided tab, also available
 in the command menu. Previous file and Next file traverse a captured queue of
@@ -111,6 +128,8 @@ later changes remain unread across restart. See [History](history.md).
 **Not built:** the icon map is not applied in the fresh sidebar (no Edit Icon, no emoji on a row or a tab) and folders take no colour; the Icons paragraph above and the Colours paragraph below describe the design ([not-built](../not-built.md)).
 
 **Colours and counts.** A folder can be given a colour from its row menu (Colour, eight categorical hues and No colour). Its glyph takes the hue with a light fill of it, so a person finds their folders at a glance, as a knowledge base's coloured folders do. Colours are per vault and machine-local (local storage, keyed by remote), as pins are: how one person marks their folders is not a decision about the vault. A colour names a path, so a renamed folder loses it until it is coloured again, and an undone rename brings it back. An emoji from the icon map still wins over the glyph. Every folder also shows, at its row's end, how many files it holds at any depth, of those the tree shows.
+
+Path identity and filesystem access follow [canonical path authority](../adr/0017-canonical-path-authority.md).
 
 ## Rules
 

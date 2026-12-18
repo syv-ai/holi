@@ -1,29 +1,3 @@
-/**
- * A small JSON file in `userData` that main reads and rewrites: the vault
- * registry, Google's per-vault accounts and calendar and image choices, app
- * approvals.
- *
- * Two things every one of them needs and each used to get half of:
- *
- * - **Written aside and renamed.** A crash mid-write must not leave a
- *   truncated file, which a read would discard along with every entry in it.
- * - **One change at a time.** An update reads the file, changes it and writes
- *   it back; two at once would each read the same file, and the second rename
- *   would drop the first's change. Updates from every handle in this main
- *   process queue, and each sees the file as the one before it left it. Paths
- *   are matched lexically; symlinks and other processes do not share ordering.
- *
- * `parse` validates what is on disk and is handed `null` for a file that is
- * missing or not JSON, so each store decides what its empty state is and what
- * a hand edit gone wrong costs. Its second argument is the file's text (null
- * when there is no file), for a store that tells a broken file from none.
- *
- * Read from disk every time unless `cache` is set: these are files a developer
- * may open and fix, and a read that ignores the fix is a confusing bug. Main is
- * the only writer, so handles invalidate each other's caches after completed
- * writes. A cache is safe where reads are hot (the registry is read by every
- * path-taking procedure).
- */
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { renameSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -54,10 +28,6 @@ function stateFor(path: string): FileState {
 
 export interface JsonFileStore<T> {
   read(): Promise<T>
-  /** Replace contents via a queued change; a false ownership guard cancels publication.
-   *  The async guard checks after preparation; the sync guard checks immediately
-   *  before rename without yielding. `change` returns a new value rather than editing
-   *  `current`, which may be the cached one. */
   update(
     change: (current: T) => T | Promise<T>,
     stillOwned?: () => boolean | Promise<boolean>,

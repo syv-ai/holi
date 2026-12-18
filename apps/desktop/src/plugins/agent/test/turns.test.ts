@@ -1,11 +1,3 @@
-/**
- * The agent turn under review.
- *
- * A turn is a commit range, so everything here is a question asked of git at the
- * moment it is asked. What that leaves worth testing is the ordering: a turn
- * whose range has gone, a file selected while another is still in flight, and a
- * vault switched underneath a panel that is still showing the last one's turn.
- */
 import { createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
@@ -38,8 +30,6 @@ vi.mock('../renderer/agent-cap', () => ({
   },
 }))
 
-// The registry stays real; these only watch it (a plugin may not import core's
-// `lib`, so the watch goes through the mock).
 const flushed = vi.hoisted(() => vi.fn())
 const saved = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/buffer-registry', async (importOriginal) => {
@@ -78,7 +68,6 @@ test('takes the newest turn PER SESSION, which is the one each tab shows', async
 })
 
 test('skips a record from before a vault could run two sessions', async () => {
-  // It names no session, so there is no tab for its chip to sit under.
   const s = store()
   list.mockResolvedValue([{ base: 'x', end: 'y', at: '2026-09-08T10:00:00Z' }])
   await s.set(loadLatestTurnsAtom)
@@ -103,9 +92,6 @@ test('leaves the map empty for a vault that has never run a turn', async () => {
 })
 
 test('counts a turn’s files once per range, however often it is asked', async () => {
-  // Two sessions that shared a settle commit share an `end` and differ only in
-  // `base`, so the range is the identity and the same range asked twice is one
-  // query.
   const s = store()
   await s.set(loadTurnCountAtom, TURN)
   await s.set(loadTurnCountAtom, TURN)
@@ -146,8 +132,6 @@ test('consumes a diff resource failure and leaves the loading state', async () =
 })
 
 test('an unreachable range is an empty file list, not a throw', async () => {
-  // A turn record outlives the commits it names. The panel says so; it must not
-  // be handed an error.
   const s = store()
   files.mockResolvedValue([])
   s.set(reviewTurnAtom, TURN)
@@ -165,7 +149,6 @@ test('loads the diff for the file that was picked', async () => {
 })
 
 test('does not stamp one file’s diff over another’s', async () => {
-  // Two rows clicked in quick succession: the slower answer must not win.
   const s = store()
   s.set(reviewTurnAtom, TURN)
   let releaseSlow: (v: unknown) => void = () => {}
@@ -191,7 +174,6 @@ test('reverting writes the resolved text and re-asks what is left', async () => 
     text: 'mine\n',
     base: 'agent\n',
   })
-  // The revert just made a commit of its own, so the range's file list is stale.
   expect(files).toHaveBeenCalled()
 })
 
@@ -202,7 +184,6 @@ test('reverting does nothing without a vault', async () => {
 })
 
 test('a reset clears the last turn off the screen', async () => {
-  // Switching vault must not leave the previous one's turn under review.
   const s = store()
   s.set(reviewTurnAtom, TURN)
   await s.set(loadTurnFilesAtom)
@@ -212,8 +193,6 @@ test('a reset clears the last turn off the screen', async () => {
   s.set(resetTurnReviewAtom)
   expect(s.get(reviewTurnAtom)).toBeNull()
   expect(s.get(latestTurnsAtom)).toEqual({})
-  // The counts go too: a range from the vault you just left is one this git has
-  // never heard of.
   expect(s.get(turnCountsAtom)).toEqual({})
   expect(s.get(turnFilesAtom)).toEqual([])
   expect(s.get(selectedTurnPathAtom)).toBeNull()
@@ -221,9 +200,6 @@ test('a reset clears the last turn off the screen', async () => {
 })
 
 test('does not flush the open buffer before reverting', async () => {
-  // Unlike History's Restore: a turn revert takes back what the AGENT did, and
-  // flushing would write the reader's unsaved edits to disk only to overwrite
-  // them. Left alone, `decideReload` 3-way merges them instead.
   await store().set(revertFileAtom, { path: 'a.md', text: 'mine\n', base: 'agent\n' })
   expect(revert).toHaveBeenCalled()
   expect(flushed).not.toHaveBeenCalled()

@@ -11,6 +11,33 @@ const phaseNames = new Set([
 ])
 const outcomes = new Set(['completed', 'failed', 'timed-out', 'interrupted'])
 
+export function validateManagedCheckpoint(marker, expected, now = Date.now()) {
+  if (
+    !marker ||
+    marker.runId !== expected.runId ||
+    marker.caseId !== expected.caseId ||
+    marker.pid !== expected.pid ||
+    marker.generation !== expected.generation ||
+    marker.action !== expected.action ||
+    marker.root !== expected.root ||
+    marker.mergeId !== (expected.mergeId ?? null) ||
+    marker.acknowledgmentId !== (expected.acknowledgmentId ?? null) ||
+    marker.phase !== expected.phase ||
+    typeof marker.path !== 'string' ||
+    (expected.path !== undefined && marker.path !== expected.path) ||
+    marker.held !== true ||
+    marker.occurrence !== (expected.occurrence ?? 1) ||
+    !Number.isSafeInteger(marker.observedAt) ||
+    marker.observedAt < expected.startedAt ||
+    marker.observedAt > now ||
+    !Number.isSafeInteger(marker.holdDeadline) ||
+    marker.holdDeadline <= now ||
+    marker.holdDeadline > marker.observedAt + 30_000
+  )
+    throw new Error('Unowned, stale or invalid managed iOS checkpoint')
+  return marker
+}
+
 export function phaseOutcomeForError(error, interrupted = false) {
   return interrupted ? 'interrupted' : error?.timedOut === true ? 'timed-out' : 'failed'
 }

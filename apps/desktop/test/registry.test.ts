@@ -29,7 +29,6 @@ describe('isRemote', () => {
   })
 
   it('rejects anything that would escape the managed root', () => {
-    // The remote becomes a filesystem path under ~/Holi.
     expect(isRemote('../../etc/passwd')).toBe(false)
     expect(isRemote('owner/../../etc')).toBe(false)
     expect(isRemote('a/b/c')).toBe(false)
@@ -48,14 +47,10 @@ describe('vaultRoot', () => {
 
   it('defaults to ~/Holi', () => {
     delete process.env['HOLI_VAULT_ROOT']
-    // Asserted against homedir() rather than a literal: the point is that it
-    // sits in the user's home where Finder and a terminal can both reach it.
     expect(vaultRoot()).toBe(join(homedir(), 'Holi'))
   })
 
   it('honours HOLI_VAULT_ROOT', () => {
-    // Not a feature — a necessity. Without it every `electron-vite dev` run and
-    // every headless test clones into the real ~/Holi beside real vaults.
     process.env['HOLI_VAULT_ROOT'] = '/tmp/holi-dev'
     expect(vaultRoot()).toBe('/tmp/holi-dev')
   })
@@ -130,7 +125,6 @@ describe('VaultRegistry', () => {
   })
 
   it('survives a corrupt registry instead of bricking the vault list', async () => {
-    // No way back from a blank switcher, so a bad file must degrade, not throw.
     const path = await file()
     await writeFile(path, 'not json at all', 'utf8')
     await expect(new VaultRegistry(path).list()).resolves.toEqual([])

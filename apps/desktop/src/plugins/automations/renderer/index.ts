@@ -1,8 +1,3 @@
-/**
- * The automations plugin's renderer side (docs/features/scheduled-agents.md):
- * its row under the Agents Inbox and its view, the list beside the editor
- * (the agent's slot).
- */
 import type { RendererPlugin } from '@/plugin-api'
 import { AUTOMATIONS_INFO, AUTOMATIONS_READY } from '../info'
 import { AutomationsSection } from './automations-section'
@@ -23,7 +18,6 @@ export const automationsRenderer: RendererPlugin = {
     order: 10,
     ...(AUTOMATIONS_READY ? { nav: AutomationsSection } : {}),
     main: AutomationsView,
-    // Its runs, in the agent's one session list.
     sessions: {
       items: automationSessionItemsAtom,
       status: automationsLoadedAtom,

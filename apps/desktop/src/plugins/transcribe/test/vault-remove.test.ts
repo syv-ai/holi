@@ -1,8 +1,3 @@
-/**
- * Removing a deleted meeting's files from the vault: its own files go, a task
- * made from it keeps the folder, and an emptied folder goes too. A path
- * outside the vault is refused.
- */
 import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

@@ -23,8 +23,6 @@ function childWorld() {
   worlds.push(world)
   const { document } = world.window
   const nativeAdd = document.addEventListener.bind(document)
-  // Model native trusted key delivery, without simulating browser default
-  // typing. Assertions below cover only interception and script-owned motion.
   document.addEventListener = ((
     type: string,
     listener: EventListenerOrEventListenerObject,
@@ -73,7 +71,6 @@ it('edits supported child fields without capturing frame-wide hint keys', () => 
   expect(h.key('w').defaultPrevented).toBe(true)
   expect(field.selectionStart).toBe(6)
   expect(field.value).toBe('alpha beta')
-  // Printable keys stay blocked inside field normal mode, not re-routed to hints.
   expect(h.key('f').defaultPrevented).toBe(true)
   expect(h.page.hints.poll()).toEqual([])
   h.document.body.tabIndex = 0

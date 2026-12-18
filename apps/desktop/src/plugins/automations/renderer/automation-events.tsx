@@ -1,7 +1,3 @@
-/**
- * The automation editor's event triggers (`on:`): each a sentence ("When a
- * file is [added] in [inbox/**]").
- */
 import { CalendarClock, FileText, ListTodo, Mail, X, type LucideIcon } from 'lucide-react'
 import { parseTriggers, triggerYaml, type Trigger } from '@holi/shared'
 import { IconButton } from '@/composites/icon-button'
@@ -9,8 +5,6 @@ import { Input } from '@/components/ui/input'
 import { AutomationAccount } from './automation-account'
 import { Pill } from './automation-triggers'
 
-/** The events an automation can start on, for Add trigger, with a first
- *  value each that reads. */
 export const EVENTS: { label: string; trigger: Trigger }[] = [
   { label: 'When a file arrives', trigger: { source: 'file', glob: 'inbox/**', changed: false } },
   { label: 'When a task is due', trigger: { source: 'task', when: 'due', before: 0 } },
@@ -25,8 +19,6 @@ const EVENT_ICON: Record<Trigger['source'], LucideIcon> = {
   mail: Mail,
 }
 
-/** How long before, as the sources offer it; a lead the file names that is
- *  not here is offered as written. */
 const LEADS = [0, 5, 15, 30, 60, 120, 1440]
 
 function leadLabel(minutes: number, zero: string): string {
@@ -41,13 +33,11 @@ function leadOptions(current: number, zero: string): { value: string; label: str
   return all.map((m) => ({ value: String(m), label: leadLabel(m, zero) }))
 }
 
-/** Why a trigger does not read, the way main would refuse it. */
 export function eventError(t: Trigger): string | undefined {
   const parsed = parseTriggers([triggerYaml(t)])
   return parsed.ok ? undefined : parsed.error.replace(/^on: /, '')
 }
 
-/** One `on:` trigger as a sentence: "When a file is [added] in [inbox/**]". */
 export function EventRow({
   trigger,
   onChange,

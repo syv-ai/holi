@@ -29,8 +29,6 @@ describe('moveNotes', () => {
     const root = await vault({ 'c.md': 'see [[z.md]]', 'z.md': 'Z' })
     let open!: () => void
     const gate = new Promise<void>((r) => (open = r))
-    // Someone holds c.md; a delete of both queues behind it, then the move
-    // takes z.md, which the delete wants next.
     const holder = withFileLock((await exactPath(root, 'c.md'))!, () => gate)
     const removal = withFileLocks(root, ['c.md', 'z.md'].map(vaultRelPath), async () => {})
     await new Promise((r) => setTimeout(r, 20))
@@ -56,7 +54,6 @@ describe('moveNotes', () => {
   })
 
   it('lets no writer that checks one moving file write another between the two', async () => {
-    // A meeting's minutes are written only while its transcript is there.
     const root = await vault({ 'm/minutes.md': 'minutes', 'm/transcript.md': 'mine' })
     const key = async (rel: string) => (await exactPath(root, rel))!
     let release!: () => void
@@ -81,8 +78,6 @@ describe('moveNotes', () => {
 
   it('waits for a write that holds the file by its canonical path', async () => {
     const root = await vault({ 'old.md': 'body' })
-    // On macOS the temp folder is reached through a link: the canonical path
-    // and the one built from `root` differ, and the lock has to be the same.
     const key = (await exactPath(root, 'sub/new.md'))!
     let release!: () => void
     const held = withFileLock(key, () => new Promise<void>((r) => (release = r)))
@@ -176,8 +171,6 @@ describe('moveNotes', () => {
   })
 
   it('rewrites a moved file’s OWN outbound link when its target also moved', async () => {
-    // b.md links a.md, and both move in the same batch. b's own [[a.md]] must
-    // land as [[x/a.md]] at b's new home — the map covers moved files too.
     const root = await vault({
       'a.md': 'A',
       'b.md': 'see [[a.md]]',
@@ -190,8 +183,6 @@ describe('moveNotes', () => {
   })
 
   it('resolves a chain in one pass — a link to a shifted name is NOT double-rewritten', async () => {
-    // a→b and b→c together. keep.md’s [[a.md]] must become [[b.md]] (a’s new
-    // name), never [[c.md]]. Sequential renames would chain it to c.
     const root = await vault({
       'a.md': 'A',
       'b.md': 'B',
@@ -201,17 +192,12 @@ describe('moveNotes', () => {
       { from: 'a.md', to: 'b.md' },
       { from: 'b.md', to: 'c.md' },
     ])
-    // a’s content is now at b.md; b’s content is now at c.md.
     expect(await read(root, 'b.md')).toBe('A')
     expect(await read(root, 'c.md')).toBe('B')
     expect(await read(root, 'keep.md')).toBe('to a: [[b.md]]  to b: [[c.md]]')
   })
 
   it('carries a non-markdown file across instead of deleting it', async () => {
-    // The trap this exists to prevent: the link-rewrite pass only reads `.md`,
-    // so a non-markdown file never reached the write list — while the removal
-    // pass deleted every `from` unconditionally. A moved image was a deleted
-    // image, with nothing at the destination.
     const root = await vault({
       'notes/logo.svg': '<svg/>',
       'notes/app.js': 'export const x = 1\n',
@@ -228,8 +214,6 @@ describe('moveNotes', () => {
   })
 
   it('copies non-markdown bytes verbatim — no text decoding on the way', async () => {
-    // Read and written as a Buffer, so a PNG survives the trip. Decoding as
-    // utf8 and writing the string back would corrupt every byte above 0x7f.
     const root = await mkdtemp(join(tmpdir(), 'holi-mv-'))
     dirs.push(root)
     const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0xfe, 0x01])

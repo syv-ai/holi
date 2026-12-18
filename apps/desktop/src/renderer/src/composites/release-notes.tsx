@@ -1,9 +1,3 @@
-/**
- * A release's notes as they stand (docs/features/updates.md): loading, GitHub
- * not answering, no release, or the notes themselves, formatted but never as
- * HTML (`MarkdownText`). Settings → Updates and the ready update's dialog
- * show them alike.
- */
 import { ExternalLinkIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -43,7 +37,6 @@ export function ReleaseNotes({
   if (answer.notes.body.trim() === '') {
     return <p className="type-label">No notes for this version.</p>
   }
-  // Long notes scroll within the dialog rather than push its actions away.
   return (
     <div className="type-body max-h-80 min-h-0 overflow-y-auto">
       <MarkdownText body={answer.notes.body} />
@@ -51,7 +44,6 @@ export function ReleaseNotes({
   )
 }
 
-/** The release's page on GitHub, once the notes found one with an openable link. */
 export function ReleaseNotesLink({
   answer,
 }: {

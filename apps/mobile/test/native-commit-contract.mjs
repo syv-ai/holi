@@ -48,8 +48,11 @@ async function inventoryPolicy(root, ancestry, gitRoot = root) {
   return json
 }
 
-async function run(binary, args, { timeout = processTimeoutMs, onLine } = {}) {
-  const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+async function run(binary, args, { timeout = processTimeoutMs, onLine, endpoint } = {}) {
+  const child = spawn(binary, args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, HOLI_NATIVE_COMMIT_ENDPOINT: endpoint ?? '' },
+  })
   let stdout = '',
     stderr = '',
     settled = false,
@@ -123,7 +126,6 @@ async function run(binary, args, { timeout = processTimeoutMs, onLine } = {}) {
   }
 }
 
-/** Execute the native public interface and supply production path-policy decisions. */
 export async function runNativeCommit(
   binary,
   { root, remote, branch, base },
@@ -136,6 +138,7 @@ export async function runNativeCommit(
     const policyFile = join(directory, 'policy.json')
     await writeFile(policyFile, policy, { mode: 0o600 })
     const args = ['commit', root, remote, branch, JSON.stringify(metadata), policyFile]
+    if (options.expectedNativeId) args.push('--expected-native-id', options.expectedNativeId)
     if (options.checkpoint) args.push(JSON.stringify(options.checkpoint))
     return await run(binary, args, options)
   } finally {

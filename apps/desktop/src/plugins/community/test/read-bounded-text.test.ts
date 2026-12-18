@@ -12,10 +12,6 @@ async function tempRoot() {
   return root
 }
 
-/**
- * A file symlink, or null where this machine may not create one (Windows without the right).
- * CI's Windows runner is an administrator and may, so there a refusal fails the test instead.
- */
 async function fileLink(target: string, path: string): Promise<string | null> {
   try {
     await symlink(target, path, 'file')
@@ -48,7 +44,6 @@ describe('readBoundedRegularText', () => {
     await writeFile(outside, 'outside contents\n')
     const link = await fileLink(outside, join(root, '.gitignore'))
     if (link === null) return context.skip('this machine may not create symlinks')
-    // POSIX refuses at open (O_NOFOLLOW: ELOOP); Windows has no O_NOFOLLOW and refuses before it.
     await expect(readBoundedRegularText(link, '.gitignore')).rejects.toThrow(
       process.platform === 'win32' ? '.gitignore is not a bounded regular file' : /ELOOP/,
     )

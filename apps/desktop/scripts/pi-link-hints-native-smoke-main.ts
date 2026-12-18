@@ -10,10 +10,14 @@ const evidence = process.env.HOLI_805_EVIDENCE!
 const remote = 'native-fixture/pi-links'
 const terminalId = 'native-pi-hint-terminal'
 app.setName('Holi Pi link acceptance 805')
+app.setPath('home', join(root, 'home'))
+app.setPath('appData', join(root, 'app-data'))
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
 app.setPath('userData', join(root, 'profile'))
 app.setPath('sessionData', join(root, 'session'))
 let window: BrowserWindow
 let stopped = false
+const nativeEvents: string[] = []
 let offset = 0
 let mirror = ''
 const decoder = new StringDecoder('utf8')
@@ -63,10 +67,31 @@ ipcMain.on('plugin:agent', (event, value) => {
     void request('/geometry', { cols: value.payload.cols, rows: value.payload.rows })
   }
 })
-ipcMain.handle('holi:trpc', (event, operation) => {
+ipcMain.handle('holi:trpc', async (event, operation) => {
   checkSender(event)
   if (operation.path === 'fixture.proof')
-    return { ok: true, data: { offset, writes, opened, operations } }
+    return {
+      ok: true,
+      data: {
+        offset,
+        writes,
+        opened,
+        operations,
+        native: {
+          visible: window.isVisible(),
+          focused: window.isFocused(),
+          events: nativeEvents,
+        },
+      },
+    }
+  if (operation.path === 'fixture.capture') {
+    const image = await window.webContents.capturePage(undefined, {
+      stayHidden: true,
+      stayAwake: true,
+    })
+    if (image.isEmpty()) throw new Error('native capture was empty')
+    return { ok: true, data: image.toPNG().toString('base64') }
+  }
   if (operation.path === 'fixture.quit') {
     stopped = true
     setTimeout(() => app.quit(), 100)
@@ -86,7 +111,6 @@ ipcMain.handle('holi:trpc', (event, operation) => {
       return { ok: true, data: mirror }
     case 'agent.open':
       return { ok: true, data: { ok: true, terminalId } }
-    // The native fixture owns this session's PTY; closing its UI window does not stop it.
     case 'agent.detach':
       return { ok: true, data: null }
     case 'agent.turns':
@@ -101,7 +125,7 @@ ipcMain.handle('holi:openExternal', (event, url) => {
   opened.push(url)
   writeFileSync(join(evidence, 'opened-links.json'), JSON.stringify(opened))
 })
-ipcMain.handle('window:is-visible', () => true)
+ipcMain.handle('window:is-visible', () => window && !window.isDestroyed() && window.isVisible())
 app.on('window-all-closed', () => app.quit())
 app
   .whenReady()
@@ -117,15 +141,26 @@ app
     window = new BrowserWindow({
       width: 980,
       height: 680,
-      show: true,
+      show: false,
+      focusable: false,
       webPreferences: {
         preload: join(root, 'preload.cjs'),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
         webSecurity: true,
+        backgroundThrottling: false,
       },
     })
+    window.on('show', () => {
+      nativeEvents.push('show')
+      app.exit(1)
+    })
+    window.on('focus', () => {
+      nativeEvents.push('focus')
+      app.exit(1)
+    })
+    window.on('blur', () => nativeEvents.push('blur'))
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', (event) => event.preventDefault())
     window.webContents.on('will-redirect', (event) => event.preventDefault())

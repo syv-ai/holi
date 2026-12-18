@@ -117,7 +117,6 @@ test('a watcher hint during a delayed hash discards it; queued scans cannot publ
   const first = code.scan()
   await entered.promise
   await put('node_modules/lib/index.js', 'v2')
-  // Deliver a filesystem hint deterministically; scan/hash/signal are real.
   watcher().emit('all', 'change', join(root, bundle, 'node_modules/lib/index.js'))
   const second = code.scan()
   release.resolve()

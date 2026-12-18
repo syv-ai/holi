@@ -82,13 +82,10 @@ it('allows Retry after prevention or abort but retires leases when a new documen
   let prevented = false
   contents.emit('will-navigate', { url: away, preventDefault: () => (prevented = true) }, away)
   expect(prevented).toBe(true)
-  // Electron does not emit did-navigate for the cancelled attempt.
   await expect(compile(initial)).rejects.toThrow()
   const retried = await acquire(trusted)
   await expect(compile(retried)).resolves.toHaveLength(1)
 
-  // A programmatic reload has no cancellable will-navigate. Model a retry from
-  // the still-committed document before Chromium commits the replacement.
   start(appUrl)
   await expect(compile(retried)).rejects.toThrow()
   const provisional = await acquire(trusted)
@@ -102,7 +99,6 @@ it('allows Retry after prevention or abort but retires leases when a new documen
   const missing = 'file:///holi/missing.html'
   start(missing)
   await expect(compile(replacement)).rejects.toThrow()
-  // A loadURL rejected with ERR_ABORTED without commit only stops loading.
   contents.emit('did-stop-loading')
   const stillCommitted = await acquire(replacementContext)
   await expect(compile(stillCommitted)).resolves.toHaveLength(1)
@@ -140,7 +136,6 @@ it('drains a revocation accepted before document retirement and denies new admis
     origin: grant.origin,
   }
   const accepted = gate<boolean>()
-  // Close admission synchronously on the revocation's invalidation push, before its write can start.
   onChange = () =>
     accepted.resolve(
       shutdown(async () => {
@@ -211,8 +206,6 @@ it('retires drained grant IDs in every split when a failed buffer flush vetoes q
     ).resolves.toBe(false)
 
     await approve(other, 1)
-    // Don't refresh either split before trying its old ID: the views can still
-    // hold IDs issued before the quit attempt.
     await expect(mdx.revokeExternalResource(revoke)).rejects.toThrow()
     await expect(
       mdx.revokeExternalResource({ ...observing, grantId: observed.id }),
@@ -266,7 +259,6 @@ it('retries an unsaved revocation on quit even after sign-out and vault removal'
     await expect(shutdown(quit, reportBlocked)).resolves.toBe(false)
     expect(reportBlocked).toHaveBeenCalledOnce()
     expect(quit).not.toHaveBeenCalled()
-    // The failed quit restored admission, but the grant stayed blocked.
     await expect(mdx.externalResources(owner)).resolves.toMatchObject({
       approved: [{ ...grant, revocationPending: true }],
     })

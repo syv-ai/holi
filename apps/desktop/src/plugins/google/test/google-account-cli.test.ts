@@ -1,4 +1,3 @@
-/** Account selection through the public Google CLI and capability registry. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { emptyVaultSnapshot } from '@holi/shared'
 import { resolveArgv } from '../../../main/bridge/cli'
@@ -211,6 +210,8 @@ function rig() {
   }
   return {
     run,
+    respondFromUi: (params: Record<string, unknown>) =>
+      registry.run('google.respond', 'ui', context, params),
     calls,
     tokenReads: () => tokenReads,
     accounts,
@@ -263,6 +264,65 @@ describe('Google CLI account selection', () => {
       rigged.dispose()
     }
   })
+  it('UI RSVP uses the selected account and exact calendar instead of the vault default', async () => {
+    const rigged = rig()
+    try {
+      await rigged.respondFromUi({
+        id: 'invitation',
+        calendarId: 'invites@example.test',
+        answer: 'tentative',
+        expectedAccountSub: 'connection-secondary',
+      })
+      expect(rigged.calls).toEqual([
+        {
+          method: 'GET',
+          url: 'https://www.googleapis.com/calendar/v3/calendars/invites%40example.test/events/invitation',
+          authorization: 'Bearer secondary-token',
+        },
+        {
+          method: 'PATCH',
+          url: 'https://www.googleapis.com/calendar/v3/calendars/invites%40example.test/events/invitation?sendUpdates=all',
+          authorization: 'Bearer secondary-token',
+        },
+      ])
+    } finally {
+      rigged.dispose()
+    }
+  })
+
+  it('UI RSVP refuses an unbound account before contacting Google', async () => {
+    const rigged = rig()
+    try {
+      await expect(rigged.respondFromUi({ id: 'invitation', answer: 'accepted' })).rejects.toThrow(
+        /expectedAccountSub/,
+      )
+      expect(rigged.calls).toEqual([])
+    } finally {
+      rigged.dispose()
+    }
+  })
+
+  it('UI RSVP cannot dispatch after its account binding was removed during token retrieval', async () => {
+    const rigged = rig()
+    rigged.hold()
+    const response = rigged.respondFromUi({
+      id: 'invitation',
+      answer: 'accepted',
+      expectedAccountSub: 'connection-secondary',
+    })
+    const refused = expect(response).rejects.toThrow(/account changed/i)
+    try {
+      await rigged.started
+      rigged.revoke()
+      rigged.release()
+      await refused
+      expect(rigged.calls).toEqual([])
+    } finally {
+      rigged.release()
+      rigged.dispose()
+    }
+  })
+
   it('selects by opaque ID or case-insensitive email and otherwise uses the target remote default', async () => {
     const rigged = rig()
     try {

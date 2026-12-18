@@ -18,23 +18,25 @@ import {
 import { runWorkingCopyCommitCheck } from './working-copy-commit-check.ios'
 import { runManagedGitCheck } from './managed-git-check.ios'
 import { runCredentialCheck } from './credential-check.ios'
-import { foundationModelsAvailability } from './foundation-models.ios'
+import {
+  foundationModelsAvailability,
+  createFoundationModelsTextSession,
+  startFoundationModelsText,
+  type FoundationModelsEvent,
+} from './foundation-models.ios'
 import { createIOSAcceptanceMailbox } from './ios-acceptance-loop.ios'
 import type { IOSAcceptanceCommand, IOSAcceptanceRequest } from './ios-acceptance-protocol'
 
-// Foundation must encode the original spelling, not normalize NFC/NFD for us.
 function nativeUtf8(text: string): Uint8Array {
   const data = NSString.stringWithString(text).dataUsingEncoding(NSUTF8StringEncoding)
   if (!data) throw new Error('Foundation could not encode UTF-8')
   return new Uint8Array(interop.bufferFromData(data))
 }
 
-/** The only iOS adapter: launch identity, native encoding and sandbox evidence. */
-export async function checkCompatibility(context?: {
-  runId: string
-  command: IOSAcceptanceCommand
-  credential?: string
-}): Promise<string> {
+export async function checkCompatibility(
+  context?: { runId: string; command: IOSAcceptanceCommand; credential?: string },
+  observeStatus?: (status: string) => void,
+): Promise<string> {
   const startedAt = Date.now()
   const environment = NSProcessInfo.processInfo.environment
   if (!context) {
@@ -52,11 +54,10 @@ export async function checkCompatibility(context?: {
       void mailbox.run(async (request: IOSAcceptanceRequest, credential?: string) => {
         if (request.command.phase === 'working-copy-commit')
           return runWorkingCopyCommitCheck(request)
-        const status = await checkCompatibility({
-          runId: request.runId,
-          command: request.command,
-          credential,
-        })
+        const status = await checkCompatibility(
+          { runId: request.runId, command: request.command, credential },
+          observeStatus,
+        )
         const report = JSON.parse(
           File.fromPath(
             path.join(knownFolders.documents().path, 'vault-format-report.json'),
@@ -107,6 +108,7 @@ export async function checkCompatibility(context?: {
   let prefixNamespace: Record<string, unknown>
   let git: Awaited<ReturnType<typeof runGitCompatibilityCheck>> | undefined
   let foundationModels: string | undefined
+  let foundationModelsDiagnostic: Record<string, unknown> | undefined
   let workingCopy:
     | (Awaited<ReturnType<typeof runWorkingCopyCheck>> & {
         cases?: Awaited<ReturnType<typeof runWorkingCopyCheck>>[]
@@ -134,7 +136,14 @@ export async function checkCompatibility(context?: {
     if (launchPhase === 'managed-git') {
       phase = 'managed-git'
       operation = 'runManagedGitCheck'
-      if (context && (!context.command.managedRequest || !context.credential))
+      const request = context?.command.managedRequest
+      const offline = [
+        'integrate-fetched',
+        'coordinator-integrate-fetched',
+        'coordinator-draft-state',
+        'coordinator-prepare-draft',
+      ].includes(String(request?.action))
+      if (context && (!request || (!offline && !context.credential)))
         throw new Error('Missing request-scoped managed Git request or credential')
       const managedGit = await runManagedGitCheck(
         runId,
@@ -142,12 +151,88 @@ export async function checkCompatibility(context?: {
         context?.credential,
       )
       persist({ managedGit })
-      return managedGit.ok ? 'Managed Git request completed' : 'Managed Git request refused'
+      const result = 'result' in managedGit ? managedGit.result : undefined
+      const checkpoint = result && 'checkpoint' in result ? result.checkpoint : undefined
+      const merge =
+        result && 'merge' in result
+          ? result.merge
+          : 'status' in managedGit
+            ? managedGit.status?.merge
+            : undefined
+      const mergeId =
+        merge && typeof merge === 'object' && 'id' in merge ? String(merge.id) : undefined
+      const summary = !managedGit.ok
+        ? 'Request refused'
+        : checkpoint
+          ? `Checkpoint ${checkpoint.commit.outcome === 'committed' ? checkpoint.commit.commitOID.slice(0, 8) : checkpoint.commit.outcome}\n${mergeId ? `Retained conflict ${mergeId}` : managedGit.action === 'coordinator-publish-draft' ? 'Managed publication complete' : 'Fetched integration complete'}`
+          : mergeId
+            ? `Recovered retained conflict ${mergeId}`
+            : 'Managed Git request completed'
+      const status = `Managed Git request ${managedGit.caseId}\n${summary}`
+      observeStatus?.(status)
+      return status
     }
     if (launchPhase === 'normal') {
       phase = 'foundation-models-availability'
       operation = 'foundationModelsAvailability'
       foundationModels = foundationModelsAvailability()
+      phase = 'foundation-models-text-diagnostic'
+      operation = 'startFoundationModelsText'
+      foundationModelsDiagnostic = { runId }
+      const probe = (name: 'blank' | 'cancelled', start = startFoundationModelsText) =>
+        new Promise<void>((resolve, reject) => {
+          let request: ReturnType<typeof startFoundationModelsText> | undefined
+          let settled = false
+          const timer = setTimeout(() => {
+            settled = true
+            request?.cancel()
+            reject(new Error('Foundation Models diagnostic callback timed out'))
+          }, 5000)
+          try {
+            request = start(
+              name === 'blank' ? ' \n' : 'Compatibility cancellation probe',
+              (event: FoundationModelsEvent) => {
+                if (settled) return
+                settled = true
+                clearTimeout(timer)
+                try {
+                  const mainThread = NSThread.isMainThread
+                  foundationModelsDiagnostic![name] = {
+                    requestId: request!.requestId,
+                    event,
+                    mainThread,
+                  }
+                  if (
+                    mainThread !== true ||
+                    event.requestId !== request!.requestId ||
+                    (name === 'blank'
+                      ? event.kind !== 'error' || event.code !== 'blank-prompt'
+                      : event.kind !== 'cancelled')
+                  ) {
+                    request!.cancel()
+                    reject(new Error('Foundation Models diagnostic returned invalid evidence'))
+                  } else resolve()
+                } catch (error) {
+                  request!.cancel()
+                  reject(error)
+                }
+              },
+            )
+            if (name === 'cancelled') request.cancel()
+          } catch (error) {
+            clearTimeout(timer)
+            reject(error)
+          }
+        })
+      operation = 'createFoundationModelsTextSession'
+      const session = createFoundationModelsTextSession()
+      try {
+        await probe('blank', (prompt, onEvent) => session.start(prompt, onEvent))
+      } finally {
+        session.dispose()
+      }
+      operation = 'startFoundationModelsText'
+      await probe('cancelled')
     }
     phase = 'note-metadata'
     operation = 'persist/reconstruct/remove'
@@ -436,6 +521,49 @@ export async function checkCompatibility(context?: {
     const storage = await runVaultStorageCheck(nativeFiles, storageRoot, secondRoot, (fault) =>
       createNativeFiles({ fault }),
     )
+    phase = 'existing-parent-creation'
+    operation = 'verifyCreationAfterStaging'
+    const removedParent = `${storageRoot}/removed-during-create`
+    nativeIO.mkdir(removedParent)
+    const removedParentStore = createVaultStorage(
+      createNativeFiles({
+        staged: async () => {
+          const error = new interop.Reference<NSError>()
+          if (!NSFileManager.defaultManager.removeItemAtPathError(removedParent, error))
+            throw new Error('Could not remove selected fixture folder')
+        },
+      }),
+      { remote: 'holi/removed-parent', root: storageRoot },
+      { createParents: false },
+    )
+    let removedParentRejected = false
+    try {
+      await removedParentStore.create('removed-during-create/note.md', nativeUtf8('no'))
+    } catch {
+      removedParentRejected = true
+    }
+    if (!removedParentRejected || nativeIO.kind(removedParent) !== null)
+      throw new Error('Creation recreated a folder removed during staging')
+    const collisionPath = `${storageRoot}/racing-create.md`
+    const collisionStore = createVaultStorage(
+      createNativeFiles({
+        staged: async () => nativeIO.writeExclusive(collisionPath, nativeUtf8('other writer')),
+      }),
+      { remote: 'holi/create-collision', root: storageRoot },
+      { createParents: false },
+    )
+    let collisionRejected = false
+    try {
+      await collisionStore.create('racing-create.md', nativeUtf8('must not overwrite'))
+    } catch {
+      collisionRejected = true
+    }
+    if (
+      !collisionRejected ||
+      String.fromCharCode(...nativeIO.read(collisionPath)) !== 'other writer'
+    )
+      throw new Error('Creation overwrote a racing destination')
+    Object.assign(storage, { removedParentRejected, collisionRejected })
     phase = 'native-filename-spellings'
     operation = 'verifyHostCreatedRawFilenameSpellings'
     status = `${corpus.passed}/${corpus.total} format cases and storage passed; ${corpus.failed} failed`
@@ -458,6 +586,12 @@ export async function checkCompatibility(context?: {
       ...(git ? { git } : {}),
     }
   }
-  persist({ rawNames, workingCopy, ...(foundationModels ? { foundationModels } : {}), ...evidence })
+  persist({
+    rawNames,
+    workingCopy,
+    ...(foundationModels ? { foundationModels } : {}),
+    ...(foundationModelsDiagnostic ? { foundationModelsDiagnostic } : {}),
+    ...evidence,
+  })
   return status
 }

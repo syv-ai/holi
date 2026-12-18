@@ -20,7 +20,6 @@ vi.mock('node:net', async (importOriginal) => {
   }
 })
 
-// Never substitutes a helper, receipt producer or OS result off Windows.
 describe.skipIf(process.platform !== 'win32')('Windows owned-process native control', () => {
   function acceptance(
     caseName: string,
@@ -95,7 +94,7 @@ describe.skipIf(process.platform !== 'win32')('Windows owned-process native cont
     const result = await fixture.result()
     fixture.originalUnconfirmed(result.verdict)
     const helperFrames = await fixture.wrongAuthClosure()
-    expect(helperFrames).toBe(1) // Authenticated HELLO only, no SETUP or ERROR.
+    expect(helperFrames).toBe(1)
     expect(fixture.tap.parentConnections).toBe(1)
     expect(fixture.tap.injected).toBe(1)
     expect(result.exit).toEqual({ code: 125, signal: null })
@@ -122,8 +121,6 @@ describe.skipIf(process.platform !== 'win32')('Windows owned-process native cont
     expect(fixture.tap.parentConnections).toBe(1)
     expect(fixture.tap.injected).toBe(1)
     const { cause } = fixture.originalUnconfirmed(result.verdict)
-    // This cause comes from the original controller verifying the native ERROR
-    // frame. A generic unconfirmed rejection or helper exit 125 is insufficient.
     if (!(cause instanceof Error) || cause.message !== 'owned helper reported protocolFailure')
       throw new Error('original completion lacks authenticated replay failure', { cause })
     expect(result.exit).toEqual({ code: 125, signal: null })
@@ -179,7 +176,7 @@ describe.skipIf(process.platform !== 'win32')('Windows owned-process native cont
     expect(fixture.tap.parentConnections).toBe(1)
     const peer = await fixture.compete('second')
     expect(peer.connected).toBe(false)
-    expect(peer.openError).toBe(231) // ERROR_PIPE_BUSY on the actual Win32 CreateFileW call.
+    expect(peer.openError).toBe(231)
     expect(await fixture.rootAlive()).toBe(true)
     expect(fixture.current()).toBe('pending')
     expect(fixture.stop()).toBe(true)

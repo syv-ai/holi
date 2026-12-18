@@ -7,8 +7,6 @@ describe('lineHunks', () => {
   })
 
   it('reports an insertion as a zero-width hunk', () => {
-    // start === end is what tells the merge walk "this goes between two base
-    // lines" rather than "this replaces one".
     expect(lineHunks(['a', 'c'], ['a', 'b', 'c'])).toEqual([{ start: 1, end: 1, lines: ['b'] }])
   })
 
@@ -23,8 +21,6 @@ describe('lineHunks', () => {
   })
 
   it('reports two separate edits as two hunks', () => {
-    // Coalescing these into one hunk spanning the middle would make every
-    // top-and-bottom edit conflict with everything.
     const base = ['a', 'b', 'c', 'd', 'e']
     expect(lineHunks(base, ['A', 'b', 'c', 'd', 'E'])).toEqual([
       { start: 0, end: 1, lines: ['A'] },
@@ -41,7 +37,6 @@ describe('lineHunks', () => {
   })
 
   it('returns ordered, non-overlapping hunks', () => {
-    // The merge walk consumes base left to right and relies on both.
     const base = ['1', '2', '3', '4', '5', '6', '7', '8']
     const other = ['1', 'x', '3', '4', '5', 'y', 'z', '7', '8']
     const hunks = lineHunks(base, other)!
@@ -56,8 +51,6 @@ describe('lineHunks', () => {
   })
 
   it('applies its own hunks back onto base to reproduce other', () => {
-    // The property that matters, stated once instead of asserted shape by
-    // shape: hunks are a complete description of the edit.
     const cases: [string[], string[]][] = [
       [
         ['a', 'b', 'c'],
@@ -95,7 +88,6 @@ describe('lineHunks', () => {
 
 const T = (...lines: string[]) => lines.join('\n')
 
-/** Unwraps a merge that must have been clean, so a failure names the case. */
 function merged(base: string, mine: string, theirs: string): string {
   const result = merge3(base, mine, theirs)
   if (result.kind !== 'merged') {
@@ -108,8 +100,6 @@ describe('merge3 — clean', () => {
   const BASE = T('one', 'two', 'three', 'four', 'five')
 
   it('returns theirs when only theirs changed', () => {
-    // The clean-buffer reload, arrived at by the general path rather than a
-    // special case the caller has to remember.
     const theirs = T('one', 'TWO', 'three', 'four', 'five')
     expect(merged(BASE, BASE, theirs)).toBe(theirs)
   })
@@ -124,16 +114,12 @@ describe('merge3 — clean', () => {
   })
 
   it('merges edits to different regions', () => {
-    // The case features/editor.md says to write a test against first: a pull
-    // landing on the open note while you type.
     const mine = T('ONE', 'two', 'three', 'four', 'five')
     const theirs = T('one', 'two', 'three', 'four', 'FIVE')
     expect(merged(BASE, mine, theirs)).toBe(T('ONE', 'two', 'three', 'four', 'FIVE'))
   })
 
   it('merges when both sides made the identical change', () => {
-    // Common: you save, and the same content arrives from a pull. A banner
-    // here would sit on a file that is already right.
     const same = T('one', 'TWO', 'three', 'four', 'five')
     expect(merged(BASE, same, same)).toBe(same)
   })
@@ -147,16 +133,12 @@ describe('merge3 — clean', () => {
   })
 
   it('merges adjacent but non-overlapping edits', () => {
-    // THE documented divergence from git, which conflicts this case because
-    // its merge needs an unchanged line between two hunks. Someone typing at
-    // line 3 while the agent edits line 4 should not get a banner.
     const mine = T('one', 'two', 'THREE', 'four', 'five')
     const theirs = T('one', 'two', 'three', 'FOUR', 'five')
     expect(merged(BASE, mine, theirs)).toBe(T('one', 'two', 'THREE', 'FOUR', 'five'))
   })
 
   it('preserves a trailing newline', () => {
-    // Dropping it makes git show a diff on a line nobody touched.
     const base = 'a\nb\n'
     expect(merged(base, 'A\nb\n', 'a\nB\n')).toBe('A\nB\n')
   })
@@ -181,7 +163,6 @@ describe('merge3 — clean', () => {
   })
 })
 
-/** Unwraps a merge that must have conflicted, so a failure names the case. */
 function conflicted(base: string, mine: string, theirs: string) {
   const result = merge3(base, mine, theirs)
   if (result.kind !== 'conflict') {
@@ -201,8 +182,6 @@ describe('merge3 — conflict', () => {
     )
 
     expect(result.kind).toBe('conflict')
-    // No text, at all. The caller must not be able to write a resolved buffer
-    // over the user's, and the absence of the field is what guarantees it.
     expect(result).not.toHaveProperty('text')
   })
 
@@ -216,9 +195,6 @@ describe('merge3 — conflict', () => {
   })
 
   it('conflicts on two different insertions at the same position', () => {
-    // Both are zero-width in base, so the range test says no — but there is no
-    // defensible order to put them in, and inventing one interleaves two
-    // people's text. Git calls this add/add and so do we.
     const regions = conflicted(
       BASE,
       T('one', 'two', 'MINE', 'three', 'four', 'five'),
@@ -248,9 +224,6 @@ describe('merge3 — conflict', () => {
   })
 
   it("reports offsets into each side's own lines", () => {
-    // Built so the three offsets genuinely differ: mine gains two lines above
-    // the conflict, theirs loses one. A test where they coincide would pass
-    // for the wrong reason.
     const base = T('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h')
     const mine = T('a', 'X', 'Y', 'b', 'c', 'd', 'e', 'f', 'g', 'MINE')
     const theirs = T('a', 'c', 'd', 'e', 'f', 'g', 'THEIRS')
@@ -260,7 +233,6 @@ describe('merge3 — conflict', () => {
     expect(region!.mine.start).toBe(9)
     expect(region!.theirs.start).toBe(6)
 
-    // And the offsets actually point at the right line in each array.
     expect(mine.split('\n')[region!.mine.start]).toBe('MINE')
     expect(theirs.split('\n')[region!.theirs.start]).toBe('THEIRS')
   })
@@ -278,9 +250,6 @@ describe('merge3 — conflict', () => {
   })
 
   it('reports only the genuine overlap when the rest merged cleanly', () => {
-    // One mergeable edit and one overlap. The document is a conflict overall,
-    // but the report must not name the region that was never in dispute — it
-    // is what the reconcile prompt is built from.
     const base = T('a', 'b', 'c', 'd', 'e')
     const regions = conflicted(
       base,
@@ -291,13 +260,10 @@ describe('merge3 — conflict', () => {
     expect(regions).toHaveLength(1)
     expect(regions[0]!.base.lines).toEqual(['d'])
     expect(regions[0]!.mine.lines).toEqual(['OURS'])
-    // 'MINE' was never in dispute and must not appear in the report.
     expect(JSON.stringify(regions)).not.toContain('MINE')
   })
 
   it('conflicts when one side deletes a region the other edited', () => {
-    // delete/modify. A naive overlap test misses it because one hunk has no
-    // lines to compare.
     const regions = conflicted(
       BASE,
       T('one', 'four', 'five'),
@@ -411,19 +377,6 @@ describe('merge3 — the scenarios this exists for', () => {
       'The body.',
     )
 
-    // Adjacent lines, different fields — and it MERGES.
-    //
-    // `git merge` refuses this exact case (features/tasks.md, and
-    // git.test.ts pins it both ways), because its merge needs an unchanged
-    // line between two changes to call them independent hunks. That is a
-    // property of git's three-line context model, not a claim about meaning:
-    // whoever changed `status` and whoever changed `due` both want both, and
-    // the result is unambiguous.
-    //
-    // "One conflict story" is a claim about the UI path — the same banner and
-    // the same Ask Claude to reconcile, whatever produced the conflict — not
-    // a requirement that the two mergers disagree in the same places. This one
-    // being the more permissive is a feature.
     expect(merged(base, mine, theirs)).toBe(
       T('---', 'title: Review', 'status: doing', 'due: 2026-09-09', '---', '', 'The body.'),
     )
@@ -437,7 +390,6 @@ describe('merge3 — the scenarios this exists for', () => {
       T('---', 'title: Review', 'status: done', '---'),
     )
 
-    // The genuine disagreement, and the one nothing should resolve for you.
     expect(region!.mine.lines).toEqual(['status: doing'])
     expect(region!.theirs.lines).toEqual(['status: done'])
   })

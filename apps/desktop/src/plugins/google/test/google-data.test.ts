@@ -1,11 +1,3 @@
-/**
- * The UI's cached Google data, and the line the agent stays on the other side
- * of.
- *
- * Three properties, and the first is the one that would be a broken promise
- * rather than a bug: Disconnect already revokes at Google and clears the
- * keychain, so mail left on disk afterwards would make the button a lie.
- */
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -17,14 +9,6 @@ import { createGoogleData, threadsCacheKey, type GoogleData } from '../main/data
 
 const CAL_LIST = 'https://www.googleapis.com/calendar/v3/users/me/calendarList'
 const WINDOW = { timeMin: '2026-08-04T00:00:00Z', timeMax: '2026-08-11T00:00:00Z' }
-/**
- * The plain inbox's cache entry.
- *
- * Derived rather than spelled out. It was `'||'`, which broke the moment
- * `cacheKey` grew a fourth segment for the mailbox — and a test that hardcodes
- * a key is asserting the key's *format*, which is nobody's contract, instead of
- * "the thing the cache wrote under is the thing this reads back".
- */
 const INBOX_KEY = `${threadsCacheKey({})}|identity:unknown`
 
 let dir: string
@@ -32,7 +16,6 @@ let path: string
 let cache: GoogleCache
 let data: GoogleData
 
-/** A fake Google with one calendar holding one event, and one mail thread. */
 function google() {
   const seen: string[] = []
   const fetchImpl = vi.fn(async (url: string) => {
@@ -134,8 +117,6 @@ describe('createGoogleData', () => {
 
     data.forget()
 
-    // The one that matters. Disconnect revokes the grant and clears the
-    // keychain; leaving a readable inbox on disk would make the button a lie.
     expect(existsSync(path)).toBe(false)
   })
 
@@ -354,8 +335,6 @@ describe('createGoogleData', () => {
 
     await data.agenda(WINDOW, {})
 
-    // Synchronous and request-free: this is what the panel paints while the
-    // live fetch is still in flight, instead of an empty day.
     const painted = data.cachedAgenda(WINDOW, {})
     expect(painted?.map((e) => e.title)).toEqual(['Stand-up'])
   })
@@ -366,8 +345,6 @@ describe('createGoogleData', () => {
     expect(
       data.cachedAgenda({ timeMin: '2026-08-11T00:00:00Z', timeMax: '2026-08-18T00:00:00Z' }, {}),
     ).toBeNull()
-    // A colleague switched on since the cache was written is a different
-    // question, and the old answer does not contain their events.
     expect(data.cachedAgenda(WINDOW, { jane: true })).toBeNull()
   })
 
@@ -388,8 +365,6 @@ describe('createGoogleData', () => {
       }
     }) as unknown as typeof globalThis.fetch
     const cached = createGoogleData({
-      // Mirrors the per-account cache's lookup: retain the account identity,
-      // but resolve its replaceable session whenever a request is created.
       api: () => new GoogleApi({ accessToken: async () => session.accessToken, fetch: fetchImpl }),
       cache,
     })
@@ -412,23 +387,11 @@ describe('createGoogleData', () => {
 
     await cached.threads({})
 
-    // threads.list + threads.get + labels + profile, then a single
-    // history.list. This is the twenty-six-to-one the whole phase is for.
     expect(g.seen.length - before).toBe(1)
     expect(g.seen[before]).toContain('/history')
   })
 
-  /**
-   * The address book is fetched once, not once per mount.
-   *
-   * Mail asks on every mount, and the People API is paged — so without a
-   * hold, opening and closing the mail tab three times spent a dozen requests
-   * against a rate-limited API to populate a dropdown. An address book is also
-   * the least time-sensitive thing this connector holds: a contact saved today
-   * is not why completion missed someone.
-   */
   describe('contacts', () => {
-    /** A People API that counts how many times it was actually asked. */
     function peopleApi() {
       let calls = 0
       const fetchImpl = vi.fn(async (url: string) => {
@@ -463,13 +426,10 @@ describe('createGoogleData', () => {
 
       expect(first).toEqual([{ name: 'Jane', email: 'jane@syv.ai' }])
       expect(second).toEqual(first)
-      // Two collections, one round. A second `contacts()` costs nothing.
       expect(calls()).toBe(2)
     })
 
     it('two callers racing produce one fetch, not two', async () => {
-      // A promise is held rather than a value precisely for this: two messages
-      // mounting together used to be two round trips.
       const { data: subject, calls } = peopleApi()
       subject.ensureShape()
 
@@ -479,10 +439,6 @@ describe('createGoogleData', () => {
     })
 
     it('never reaches another account, because that account is another instance', async () => {
-      // This used to be `useAccount` dropping the memoized address book. Now
-      // one GoogleData serves one account (its own cache file, its own
-      // sessions), so a second account cannot see the first's contacts for the
-      // stronger reason that it was never handed the object holding them.
       const mine = peopleApi()
       const theirs = peopleApi()
       await mine.data.contacts()
@@ -490,8 +446,8 @@ describe('createGoogleData', () => {
 
       await theirs.data.contacts()
 
-      expect(mine.calls()).toBe(2) // fetched once, memoized after
-      expect(theirs.calls()).toBe(2) // and asked for itself, not served mine
+      expect(mine.calls()).toBe(2)
+      expect(theirs.calls()).toBe(2)
     })
 
     it('does not serve contacts from a retired account handle', async () => {
@@ -507,16 +463,7 @@ describe('createGoogleData', () => {
   })
 })
 
-/**
- * The writes, and the ordering that keeps disk honest.
- *
- * **Google first, cache only on success.** Patching optimistically and then
- * discovering the request failed leaves a lie on disk that survives a restart —
- * and it is the one divergence a delta sync cannot repair, because from Gmail's
- * side nothing ever changed and `history.list` has nothing to report.
- */
 describe('mutations', () => {
-  /** A Gmail whose reads work and whose writes can be told to fail. */
   function mutable({ writesFail = false } = {}) {
     const posts: string[] = []
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
@@ -550,7 +497,6 @@ describe('mutations', () => {
             {
               id: 'm1',
               internalDate: '1000000000000',
-              // Unread and unstarred, so every write below has somewhere to go.
               labelIds: ['INBOX', 'UNREAD'],
               payload: { headers: [{ name: 'Subject', value: 'Q2 budget' }] },
             },
@@ -595,8 +541,6 @@ describe('mutations', () => {
 
     await expect(subject.setRead('t1', true)).rejects.toThrow()
 
-    // Still unread on disk. A cache that recorded a write Google refused is a
-    // divergence no later sync can find.
     expect(cache.readThreads(INBOX_KEY)![0]!.unread).toBe(true)
   })
 
@@ -630,16 +574,7 @@ describe('mutations', () => {
   })
 })
 
-/**
- * The composer's writes.
- *
- * §7 earns itself here. A sent *message* is not a label delta and `patchThread`
- * cannot express one — but a draft appearing and disappearing **is** one, which
- * is what makes the thread's *Continue draft* chip arrive and leave without a
- * refetch.
- */
 describe('composer writes', () => {
-  /** A Gmail that records what was asked of it and can be told to refuse. */
   function composer({ writesFail = false } = {}) {
     const calls: { method: string; url: string }[] = []
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
@@ -741,8 +676,6 @@ describe('composer writes', () => {
   })
 
   it('does not record a draft Google refused', async () => {
-    // The ordering the whole module exists for. A cache that records a write
-    // Google refused is the one divergence a delta sync can never repair.
     const { data: subject } = composer({ writesFail: true })
 
     await expect(subject.saveDraft({ mail: MAIL, threadId: 't1' })).rejects.toMatchObject({
@@ -786,8 +719,6 @@ describe('composer writes', () => {
     })
 
     it('is never another account aliases, because that account is another instance', async () => {
-      // As with contacts: the memoized aliases belong to the instance, and each
-      // account has its own.
       const mine = composer()
       const theirs = composer()
       await mine.data.sendAs()
@@ -800,9 +731,6 @@ describe('composer writes', () => {
     })
 
     it('does not latch a failure, unlike the address book', async () => {
-      // `listContacts` never rejects, so `contacts()` can memoise safely. This
-      // one can reject, and a memoised rejection would keep every reply-all
-      // copying the user on their own messages until the account changed.
       const failing = composer({ writesFail: true })
       await expect(failing.data.sendAs()).rejects.toMatchObject({ code: 'scope' })
 
@@ -813,12 +741,6 @@ describe('composer writes', () => {
   })
 })
 
-/**
- * Forwarding attachments through the write surface.
- *
- * The renderer names a message; main fetches the bytes. These assert that the
- * fetch happens on the write path and that the empty case stays empty.
- */
 describe('forwarded attachments', () => {
   function forwarding(attachmentCount: number) {
     const urls: string[] = []
@@ -878,8 +800,6 @@ describe('forwarded attachments', () => {
   })
 
   it('takes the alternative path when the original had no attachments', async () => {
-    // An empty multipart/mixed displays as a message with a mysteriously
-    // missing attachment.
     const { data: subject, sent } = forwarding(0)
 
     await subject.sendMail({
@@ -893,7 +813,6 @@ describe('forwarded attachments', () => {
   })
 
   it('carries the attachments onto a saved draft too, not only a send', async () => {
-    // A forward saved as a draft and sent later must still have its files.
     const { data: subject, sent } = forwarding(1)
 
     await subject.saveDraft({ mail: MAIL, forwardOf: { messageId: 'src-1' } })
@@ -902,13 +821,6 @@ describe('forwarded attachments', () => {
     expect(Buffer.from(message.raw, 'base64url').toString('utf8')).toContain('filename="f0.pdf"')
   })
 
-  /**
-   * The autosave runs every 2s of idle typing, and each run rebuilt the whole
-   * message — which for a forward meant downloading the original's attachments
-   * again. A 20MB forward re-fetched and re-uploaded 20MB per pause, against a
-   * rate-limited API, holding it all in main's heap each time. The bytes cannot
-   * change while the source message id does not.
-   */
   it('fetches a forwarded message’s bytes once, not once per autosave', async () => {
     const { data: subject, urls } = forwarding(1)
 
@@ -920,7 +832,6 @@ describe('forwarded attachments', () => {
   })
 
   it('fetches again for a different message, and after a failure', async () => {
-    // Memoising a rejection would strand every later forward of that message.
     const { data: subject, urls } = forwarding(1)
 
     await subject.saveDraft({ mail: MAIL, forwardOf: { messageId: 'src-1' } })

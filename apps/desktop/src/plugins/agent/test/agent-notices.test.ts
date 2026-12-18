@@ -18,12 +18,9 @@ describe('agentIndicator', () => {
   })
 
   it('says what a session is waiting for, because the reason is the whole point', () => {
-    // 'needs you' without a reason is a dot that sends you to the terminal to
-    // find out. The listing carries it, so the row can print it.
     const waiting = agentIndicator({ state: 'needs-you', waitingFor: 'permission prompt' })
     expect(waiting.state).toBe('needs you')
     expect(waiting.title).toContain('permission prompt')
-    // A steady amber dot with its light pair: nothing breathes.
     expect(waiting.dot).toBe('bg-amber-600 dark:bg-amber-400')
   })
 
@@ -47,8 +44,6 @@ describe('sessionsWorthAsking', () => {
   const live = (state: 'needs-you' | 'working' | 'idle') => ({ state })
 
   it('is empty when every session is idle', () => {
-    // Stopping still happens. An idle conversation stops quietly and picks up
-    // again from the agents list, so there is nothing to ask about.
     expect(sessionsWorthAsking([live('idle'), live('idle')])).toEqual([])
   })
 

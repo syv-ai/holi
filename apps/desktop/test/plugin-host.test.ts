@@ -1,7 +1,3 @@
-/**
- * The plugin host with test-only plugins: enablement gates dispatch and
- * seeding, and what is started follows the open vault's settings.
- */
 import { request } from 'node:http'
 import { mkdtemp, readFile, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -25,6 +21,7 @@ import { readSeedState } from '../src/main/vault/seed/state'
 import { readVaultSettings, writeVaultSettings } from '../src/main/vault/settings'
 import { createPtySessions } from '../src/plugins/agent/main/host/pty-sessions'
 import { createAgentTerminals } from '../src/plugins/agent/main/host/terminals'
+import { prepareWindowClose } from '../src/main/window-close'
 import {
   createManagedTurnBrackets,
   createTurnCoordinator,
@@ -45,7 +42,6 @@ async function tempDir(prefix = 'holi-plugin-host-'): Promise<string> {
   return dir
 }
 
-/** An open vault the test drives: what `host.open` would have made active. */
 function openVault(
   remote: string,
   root: string,
@@ -80,6 +76,7 @@ function rig(
     frameOrigin?: (origin: string) => () => void
     navigate?: (plugin: string, remote: string, name: string, payload: unknown) => void
     notify?: (notice: import('../src/main/plugin-api').Notice) => boolean
+    background?: Parameters<typeof createPluginHost>[0]['background']
   } = {},
 ) {
   const calls = { started: 0, stopped: 0 }
@@ -145,6 +142,7 @@ function rig(
     focused: () => false,
     window: opts.window,
     activity: (entry) => activity.push(entry),
+    background: opts.background,
     call:
       opts.call ??
       (async (remote, name, params, beforeInvoke, finalization) =>
@@ -181,11 +179,9 @@ function rig(
       params: {},
     })
   }
-  /** What the renderer sends the plugin's main side. */
   const fromRenderer = (message: unknown) => {
     for (const handler of listeners.get('plugin:fake') ?? []) handler(message)
   }
-  /** Make `vault` the open one and reconcile, as the router does after `host.open`. */
   const enter = async (vault: OpenVault | null) => {
     root = vault?.root ?? ''
     const previous = open
@@ -224,7 +220,6 @@ describe('quit coordination with plugin shutdown', () => {
     let starts = 0
     let backgroundStarts = 0
     let backgroundStops = 0
-    const backgroundChanged = vi.fn()
     const plugin: MainPlugin = {
       info: { id: 'fake', label: 'Fake', default: true },
       activate() {
@@ -259,7 +254,6 @@ describe('quit coordination with plugin shutdown', () => {
         open() {},
         viewerLogin: () => null,
         notify() {},
-        onChange: backgroundChanged,
       },
     })
     const vault = openVault('o/r', root)
@@ -279,7 +273,6 @@ describe('quit coordination with plugin shutdown', () => {
     })
     await expect(quit.request()).resolves.toBe(false)
 
-    // A recovery renderer opens the same vault through the normal open path.
     await host.reconcile(vault, 'open')
     await host.syncBackground()
     expect(starts).toBe(1)
@@ -438,7 +431,6 @@ describe('app frame activation leases', () => {
   })
 })
 
-/** A plugin that logs its start and stop. */
 function logged(
   log: string[],
   id: string,
@@ -494,6 +486,41 @@ describe('the plugin host', () => {
       ['fake', 'o/r', 'inbox-open', { session: 'p0123456789ab' }],
       ['legacy callback'],
     ])
+  })
+
+  it('forwards notice lifecycle metadata and denies stale guarded clicks', async () => {
+    const navigations: unknown[][] = []
+    let notice: import('../src/main/plugin-api').Notice | null = null
+    let resolveGuard: (allowed: boolean) => void = () => {}
+    const guard = vi.fn(() => new Promise<boolean>((resolve) => (resolveGuard = resolve)))
+    const onRetire = vi.fn()
+    const r = rig({
+      navigate: (...args) => void navigations.push(args),
+      notify: (value) => {
+        notice = value
+        return true
+      },
+    })
+    await r.enter(openVault('o/r', await tempDir()))
+    const key = {}
+    r.ctx().notify({
+      title: 'Needs you',
+      body: 'A decision is waiting.',
+      replaceKey: key,
+      onRetire,
+      navigate: { name: 'inbox-open', payload: {}, guard },
+      onClick: () => navigations.push(['legacy callback']),
+    })
+
+    expect(notice).toMatchObject({ replaceKey: key, onRetire })
+    notice!.onClick?.()
+    await r.host.stop('o/r')
+    resolveGuard(true)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(guard).toHaveBeenCalledOnce()
+    expect(navigations).toEqual([])
   })
 
   it('tags plugin log lines and activation failures with actual ids, not labels', async () => {
@@ -577,8 +604,6 @@ describe('the plugin host', () => {
         return async () => {
           const result = await ctx.call('probe.final', {})
           expect(result).toEqual({ head: 'sha', nested: 'sha' })
-          // Keep the owner draining while detached work tries the provider:
-          // the awaited call ended, even though its disposer has not.
           await lateProviderRead
         }
       },
@@ -1082,7 +1107,6 @@ describe('the lifecycle', () => {
     host.setDisplayed('B')
     expect(a.window()).toBeNull()
     const bRoot = await tempDir()
-    // Keep both plugin contexts alive without changing selected-vault lifetime.
     await host.reconcile(openVault('B', bRoot), 'open')
     const b = contexts[1]!
     expect(b.window()).toBe(win)
@@ -1625,8 +1649,6 @@ describe('the lifecycle', () => {
         ctx.register(['fake'], {
           'fake.ping': cap({ doors: ['ui'], params: noParams, run: async () => 'pong' }),
         })
-        // A meeting's recording: the renderer is told, and its last calls
-        // still land, before the disposer lets go.
         return async () => {
           ctx.emit(ctx.remote, 'stop-recording', null)
           going()
@@ -1718,7 +1740,6 @@ describe('the lifecycle', () => {
         return () => {}
       }),
       logged(log, 'stranger', {}, (c) => {
-        // Not built on base: hearing it is refused, so the plugin does not start.
         c.hear('base', 'news', () => {})
         return () => {}
       }),
@@ -1750,7 +1771,6 @@ describe('the lifecycle', () => {
     await enter(openVault('o/r', root, log))
     expect([ctx!.remote, ctx!.root]).toEqual(['o/r', root])
 
-    // Holds stack: the loop runs again only when the last is released.
     const first = ctx!.pauseSync('one')
     const second = ctx!.pauseSync('two')
     first()
@@ -1953,7 +1973,6 @@ describe('seeding by enablement', () => {
     const root = await tempDir()
     await host.seed(root)
     await unlink(join(root, SKILL))
-    // Another machine: the vault exists, this machine has no seed state.
     await rm(join(root, '.holi/state'), { recursive: true })
 
     await host.seed(root)
@@ -1972,7 +1991,6 @@ describe('seeding by enablement', () => {
     await host.seed(root)
     expect(await readFile(join(root, SKILL), 'utf8')).toBe('# fake\n')
 
-    // The team deleted it: it stays deleted, and off and on again changes nothing.
     await unlink(join(root, SKILL))
     await turn(root, false)
     await host.seed(root)
@@ -1998,7 +2016,6 @@ describe('an owned prefix', () => {
       info: { id: 'fake', label: 'Fake', default: true, addsTo: ['owner'] },
       seed: { id: 'fake', once: {}, shipped: { [SKILL]: '# fake\n', 'fake.md': '# fake\n' } },
     }
-    // Saying nothing of the owner, it may not seed there at all.
     expect(() => install([owner, { ...fake, info: { ...fake.info, addsTo: [] } }])).toThrow(
       'without adding to it',
     )
@@ -2034,7 +2051,6 @@ describe('an owned prefix', () => {
     expect(await readFile(join(root, SKILL), 'utf8')).toBe('# fake\n')
     expect((await readSeedState(root)).plugins).toContain('fake@owner')
 
-    // Deleted while the owner runs: it stays deleted.
     await unlink(join(root, SKILL))
     await host.seed(root)
     await expect(readFile(join(root, SKILL), 'utf8')).rejects.toThrow()
@@ -2123,7 +2139,6 @@ describe('activation cancellation and teardown failures', () => {
           await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined])
           expect(sessions.has(started.sessionId)).toBe(false)
         } else {
-          // No public exit: known physical failure must win immediately.
           await vi.advanceTimersByTimeAsync(0)
           expect(settled).toHaveBeenCalledOnce()
           const failure = await first
@@ -2466,8 +2481,6 @@ describe('overlapping cancellation cohorts', () => {
     })
     const vault = openVault('A', root)
     await h.host.reconcile(vault, 'open')
-    // An enabled stale read must not restart a stopped vault; a disabled
-    // stale read must not cancel an enabled replacement activation.
     await turn(root, !reopen)
     holdNext = true
     const stale = h.host.reconcile(vault, why)
@@ -2567,7 +2580,6 @@ describe('overlapping cancellation cohorts', () => {
         await disposing.promise
         await outbound.promise
         pending.push(h.host.stopAll(), h.host.stop('A'), h.host.stopAll())
-        // All newly stopped remotes are cancelled before any held disposer.
         expect(contexts.get('B')!.activationSignal.aborted).toBe(true)
         releaseOutbound.resolve()
         await vi.waitFor(() =>
@@ -2651,7 +2663,6 @@ describe('overlapping cancellation cohorts', () => {
     try {
       await starting.promise
       await writeVaultSettings(root, { committed: { plugins: { base: false } } })
-      // Consume rejection immediately, so a failed disposer never leaks one.
       const disabling = h.host.reconcile(vault, 'settings').then(
         () => null,
         (err: unknown) => err,
@@ -2979,8 +2990,6 @@ describe('stopped lifetimes and superseded configuration admission', () => {
 })
 
 describe('agent turn sync holds', () => {
-  // The native adapter supplies an explicit physical receipt. No PIDs or OS
-  // processes stand in for proof in these host/coordinator integration tests.
   function openWriter(ctx: PluginCtx) {
     const brackets = createManagedTurnBrackets()
     const coordinator = createTurnCoordinator({
@@ -3055,7 +3064,6 @@ describe('agent turn sync holds', () => {
       const failure = await stopping
       if (mode === 'reports') expect(failure).toBe(cause)
       else expect(failure).toMatchObject({ errors: [expect.objectContaining({ errors: [cause] })] })
-      // Cleanup drops the ordinary hold and restores the surviving reason.
       expect(aSync).toEqual([
         'pause the assistant is working',
         'pause ordinary hold on the same activation',
@@ -3075,8 +3083,6 @@ describe('agent turn sync holds', () => {
       expect(await openTurnLog(roots.B).list()).toMatchObject([{ sessionId: 'writer' }])
       expect(aSync).toHaveLength(3)
 
-      // If the owner later obtains positive proof, its release still works
-      // against the same hold stack without reopening the failed activation.
       await forgetA(async () => {})
       await forgetA(async () => {})
       expect(aSync.slice(3)).toEqual(['resume'])
@@ -3332,11 +3338,9 @@ describe('work across vaults', () => {
   it('runs while some registered vault runs the plugin, and says why', async () => {
     const [a, b] = [await tempDir(), await tempDir()]
     const log: string[] = []
-    const whys: (readonly string[])[] = []
     const across: MainPlugin = {
       info: { id: 'fake', label: 'Fake', default: false },
       background: {
-        why: 'reminders',
         start: async (ctx) => {
           log.push(`start ${(await ctx.vaults()).map((v) => v.remote).join(' ')}`)
           return () => void log.push('stop')
@@ -3368,22 +3372,18 @@ describe('work across vaults', () => {
         },
         open: () => {},
         viewerLogin: () => null,
-        onChange: (now) => void whys.push(now),
       },
     })
 
     await host.syncBackground()
     expect(log).toEqual([])
-    expect(whys.at(-1)).toEqual([])
 
     await turn(b, true)
     await host.syncBackground()
     expect(log).toEqual(['start o/b'])
-    expect(whys.at(-1)).toEqual(['reminders'])
 
     await turn(b, false)
     await host.syncBackground()
     expect(log).toEqual(['start o/b', 'stop'])
-    expect(whys.at(-1)).toEqual([])
   })
 })

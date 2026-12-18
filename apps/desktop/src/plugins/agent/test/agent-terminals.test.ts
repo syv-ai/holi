@@ -35,8 +35,6 @@ const lease = () => true
 
 const TARGET = { root: '/Users/ada/Holi/syv/vault', configDir: '/cfg/vault', binDir: '/holi/bin' }
 
-/** What a background session's terminal is opened with: Claude Code's list,
- *  or one session. */
 const on = (attach?: string, bin: string | null = '/usr/local/bin/claude') => ({
   lease,
   remote: 'syv/vault',
@@ -56,7 +54,6 @@ function setup() {
       spawns.push({ pty, file, args, opts })
       return pty
     },
-    // Never probe the real OS for a fake pid: it may be someone else's.
     probePid: () => 'alive',
     killGraceMs: 5,
     killBackstopMs: 10,
@@ -72,6 +69,17 @@ afterEach(() => {
 })
 
 describe('agent terminals', () => {
+  it('answers native status discovery directly without treating it as user input', async () => {
+    const t = setup()
+    const onInput = vi.fn()
+    const opened = t.terminals.open({ ...on('pi-status'), onInput })
+    if (!opened.ok) throw new Error(opened.message)
+    t.spawns[0]!.pty.emit('\x1b]7501;?\x1b\\')
+    expect(t.spawns[0]!.pty.writes).toContain('\x1b]7501;?\x1b\\')
+    expect(onInput).not.toHaveBeenCalled()
+    t.spawns[0]!.pty.exit()
+    await t.terminals.closeAll()
+  })
   it('reclaims a retained exited transcript after returning without reopening input', async () => {
     let epoch = 0
     const original = () => epoch === 0
@@ -204,7 +212,6 @@ describe('agent terminals', () => {
       } finally {
         finishCallback()
       }
-      // Let natural exit finish before Stop or the activation disposer joins it.
       await new Promise((resolve) => setImmediate(resolve))
       expect(onExit).toHaveBeenCalledOnce()
       expect(atRetirement).toHaveBeenCalledExactlyOnceWith(opened.id)

@@ -5,13 +5,6 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { cn } from '@/lib/cn'
 
-/**
- * A document's Properties above its text: a quiet "Properties" toggle that
- * folds the rows under it. A task's fields and a note's frontmatter both sit
- * in one, so the two read as the same thing. `failed` turns the chevron
- * destructive: the last write did not land (the toast says why), until one
- * does.
- */
 export function PropertiesSection({
   open,
   onOpenChange,
@@ -44,15 +37,12 @@ export function PropertiesSection({
   )
 }
 
-/** A property's value, or a muted Empty while it has none. A long value ends
- *  in an ellipsis rather than leaving its row. */
 export function PropertyValue({
   set,
   icon,
   children,
 }: {
   set: boolean
-  /** Leads the value: a status's icon, the people. */
   icon?: ReactNode
   children?: ReactNode
 }) {
@@ -65,11 +55,6 @@ export function PropertyValue({
   )
 }
 
-/**
- * One property as a row: its name on the left, its value on the right, the
- * whole line one ghost button tinted under the pointer that opens whatever
- * edits it. Trigger props land on the button itself, so a picker anchors to it.
- */
 export function PropertyRow({
   label,
   icon,
@@ -79,7 +64,6 @@ export function PropertyRow({
   ...props
 }: {
   label: ReactNode
-  /** The property's mark before its name. */
   icon?: ReactNode
   set: boolean
   valueIcon?: ReactNode

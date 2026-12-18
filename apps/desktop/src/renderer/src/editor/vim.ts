@@ -7,8 +7,6 @@ import { requestHostHints } from '@/lib/host-hints'
 type VimMode = 'normal' | 'insert' | 'visual'
 type ModeChange = (mode: VimMode | '') => void
 
-// Host hints own normal f; insert mode remains ordinary text input. The
-// capture adapter below routes it before the Vim engine's character-find.
 Vim.map('f', '<Esc>', 'normal')
 
 function modeFor(view: EditorView): VimMode {
@@ -68,12 +66,14 @@ function vimExtensions(onModeChange: ModeChange): Extension[] {
         destroy() {
           this.live = false
           this.pendingReport++
+          delete this.view.dom.dataset.vimMode
           this.cm?.off('vim-mode-change', this.handleModeChange)
         }
 
         private report(mode: VimMode) {
           if (mode === this.reported) return
           this.reported = mode
+          this.view.dom.dataset.vimMode = mode
           const pendingReport = ++this.pendingReport
           queueMicrotask(() => {
             if (this.live && pendingReport === this.pendingReport) onModeChange(mode)
@@ -84,7 +84,6 @@ function vimExtensions(onModeChange: ModeChange): Extension[] {
   ]
 }
 
-/** Owns Vim's compartment, mode lifecycle and keyboard routing for one editor. */
 export function useVimEditor(
   view: EditorView | null,
   enabled: boolean,
@@ -101,16 +100,49 @@ export function useVimEditor(
 
   useLayoutEffect(() => {
     if (view === null) return
+    let live = true
     view.dispatch({
       effects: editor.compartment.reconfigure(
-        enabled ? vimExtensions((mode) => callbacks.current.onModeChange(mode)) : [],
+        enabled
+          ? vimExtensions((mode) => {
+              if (live) callbacks.current.onModeChange(mode)
+            })
+          : [],
       ),
     })
     callbacks.current.onModeChange(enabled ? modeFor(view) : '')
+    return () => {
+      live = false
+    }
   }, [view, enabled, editor])
 
   const routeKeyDown: KeyboardEventHandler<HTMLDivElement> = (event) => {
     if (event.defaultPrevented) return
+    if (
+      enabled &&
+      view !== null &&
+      event.target instanceof Node &&
+      view.contentDOM.contains(event.target) &&
+      getCM(view)?.state.vim?.visualMode &&
+      !getCM(view)?.state.vim?.expectLiteralNext &&
+      getCM(view)?.state.vim?.inputState.keyBuffer.length === 0 &&
+      !getCM(view)?.state.vim?.inputState.selectedCharacter &&
+      !getCM(view)?.state.vim?.inputState.operatorShortcut &&
+      event.key.toLowerCase() === 'y' &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      const selection = view.state.selection.main
+      const text = view.state.doc.sliceString(selection.from, selection.to)
+      if (text && typeof navigator !== 'undefined' && navigator.clipboard) {
+        void Promise.resolve()
+          .then(() => navigator.clipboard!.writeText(text))
+          .catch((error: unknown) => console.error(error))
+      }
+    }
     if (
       enabled &&
       view !== null &&

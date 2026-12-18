@@ -147,7 +147,6 @@ describe('automations', () => {
     )
     expect(def).toMatchObject({ holi: 'assistant', catchUpMinutes: 120 })
     expect(describeScheduleWhen(def.when!)).toBe('Weekdays at 09:00 · Fridays at 16:00')
-    // Friday 10:00: the next is Friday 16:00, the earlier of the two.
     expect(nextRun(def.when!, new Date(2026, 9, 23, 10, 0))).toEqual(new Date(2026, 9, 23, 16, 0))
     expect(parseScheduleFile("---\ncron: '0 9 * * *'\ncatch-up: soon\n---\nx\n", 'x').ok).toBe(
       false,

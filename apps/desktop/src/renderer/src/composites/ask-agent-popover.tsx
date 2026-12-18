@@ -6,19 +6,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useVimField } from '@/hooks/use-vim-field'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 
-/** What a new session is called in the picker, as in the note popover. */
 const NEW_SESSION = 'New session'
 
-/**
- * An ask for the agent, opened against a point on the screen rather than a
- * trigger it owns: the PDF viewer's top-bar button lives in the viewer's shadow
- * root, where Radix cannot reach, so the caller hands over that button's box.
- *
- * The same shape as the note popover: the sessions to
- * send to (live ones in tab order, then New session), one field, ⌘↵ to send,
- * and a refusal kept under the field with the text still in it. The caller
- * builds the message; `instruction` is what was typed, possibly empty.
- */
 export function AskAgentPopover({
   anchor,
   label,
@@ -26,9 +15,7 @@ export function AskAgentPopover({
   onSend,
   onClose,
 }: {
-  /** Where to open, or null for closed. */
   anchor: DOMRect | null
-  /** Says what the ask is about, for a screen reader. */
   label: string
   targets: AskTargets
   onSend: (instruction: string, target: string | 'new') => Promise<AskResult>
@@ -45,14 +32,12 @@ export function AskAgentPopover({
   const [target, setTarget] = useState<string | 'new'>('new')
   const sending = useRef(false)
 
-  // Chosen as it opens; a default that has ended falls back to a new session.
   useEffect(() => {
     if (!open) return
     const { sessions, initial } = targets
     setTarget(initial !== 'new' && sessions.some((s) => s.id === initial) ? initial : 'new')
     setText('')
     setNotice('')
-    // Only on opening: a session list that moves while it is open keeps the choice.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
@@ -103,7 +88,6 @@ export function AskAgentPopover({
               key={choice.value}
               value={choice.value}
               className="max-w-36 font-normal"
-              // Picking keeps the caret in the field.
               onMouseDown={(e) => e.preventDefault()}
             >
               <span className="truncate">{choice.label}</span>
@@ -122,7 +106,6 @@ export function AskAgentPopover({
             onKeyDown={(e) => {
               vim.vimFieldProps.onKeyDown?.(e)
               if (e.defaultPrevented || e.nativeEvent.isComposing) return
-              // ⌘/Ctrl + Enter, so a plain Enter is still a newline.
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault()
                 void send()

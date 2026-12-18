@@ -1,10 +1,3 @@
-/**
- * The rich-text block's format bubble for a document: block type, marks,
- * highlight and link over a selection, without alignment (markdown cannot
- * keep it), and an Ask AI menu: quick commands, or the person's own
- * instruction, that hand the selected passage to the document agent to
- * rewrite, and Start chat, a new agent session about the passage.
- */
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { EditorState } from '@tiptap/pm/state'
 import { isTextSelection, type Editor } from '@tiptap/react'
@@ -49,8 +42,6 @@ const FORMAT_BUBBLE_KEY = 'documentFormatBubble'
 
 const FORMAT_BUBBLE_OPTIONS = { placement: 'top', offset: 8 } as const
 
-/** The quick commands: what the menu says, and the instruction the agent is
- *  given for the passage, as a person would have typed it. */
 const QUICK_COMMANDS = [
   {
     id: 'improve',
@@ -82,12 +73,9 @@ interface DocumentFormatBubbleProps {
   editor: Editor
   linkOpen: boolean
   onLinkOpenChange: (open: boolean) => void
-  /** Null when there is no agent to ask. */
   onQuickCommand: ((instruction: string, passage: string) => void) | null
   onAddToBatch?: ((instruction: string, passage: string) => void) | null
-  /** Start a conversation about the passage; null when none can start. */
   onStartChat?: ((passage: string) => void) | null
-  /** Start a comment thread on the selection; null when the note takes none. */
   onComment?: (() => void) | null
 }
 
@@ -109,10 +97,7 @@ export function DocumentFormatBubble({
     const { $from, $to } = current.state.selection
     return $from.parent.isTextblock && $from.sameParent($to)
   })
-  /** The passage the person's own instruction is for, taken when its prompt
-   *  opened; null while it is closed. */
   const [customPassage, setCustomPassage] = useState<string | null>(null)
-  /** Set as the menu closes into the prompt, so it leaves focus to the prompt. */
   const openingCustomRef = useRef(false)
   const [addingToBatch, setAddingToBatch] = useState(false)
   const batchTargetRef = useRef<{
@@ -130,7 +115,6 @@ export function DocumentFormatBubble({
     }) => {
       const target = batchTargetRef.current
       if (!target || !transaction.docChanged) return
-      // Like queued requests, a disk snapshot cannot prove which duplicate survived.
       if (transaction.getMeta('externalDocumentReload') === true) {
         setBatchTargetChanged(true)
       }
@@ -154,11 +138,7 @@ export function DocumentFormatBubble({
       editor.off('transaction', updateTarget)
     }
   }, [editor])
-  /** Set when the prompt closes because the person clicked elsewhere, so
-   *  focus stays where they clicked rather than going back to the text. */
   const dismissedOutsideRef = useRef(false)
-  // With no agent to ask the prompt is gone, so its passage must not keep
-  // the bubble held open.
   if (onQuickCommand === null && customPassage !== null) setCustomPassage(null)
   const holdOpen = linkOpen || customPassage !== null
   const holdOpenRef = useRef(holdOpen)
@@ -167,14 +147,11 @@ export function DocumentFormatBubble({
     holdOpenRef.current = holdOpen
   }, [holdOpen])
 
-  // Stable identity: a new function would re-register the plugin options.
   const shouldShow = useCallback(
     ({ editor: current, element, state: doc, from, to }: ShouldShowProps) => {
-      // The bubble's debounced check can outlive the editor (a closed tab).
       if (!activity.focused || current.isDestroyed || !current.isEditable) return false
       if (holdOpenRef.current) return true
       if (!isTextSelection(doc.selection) || doc.selection.empty) return false
-      // Marks would reach only the newest of several ⌘D selections.
       if (extraSelections(doc).length > 0) return false
       if (!doc.doc.textBetween(from, to).trim()) return false
       if (current.isActive('codeBlock') || current.isActive('table') || current.isActive('link')) {
@@ -289,7 +266,6 @@ export function DocumentFormatBubble({
                   align="start"
                   className="w-56"
                   onCloseAutoFocus={(event) => {
-                    // The prompt takes focus, not the trigger.
                     if (openingCustomRef.current) event.preventDefault()
                     openingCustomRef.current = false
                   }}
@@ -347,14 +323,12 @@ export function DocumentFormatBubble({
                 }}
                 onCloseAutoFocus={(event) => {
                   event.preventDefault()
-                  // Back to the text, the passage still selected, unless the
-                  // person clicked somewhere else.
                   if (!dismissedOutsideRef.current && !editor.isDestroyed && activity.focused) {
                     editor.view.focus()
                   }
                 }}
               >
-                {/* Mounts per open, so the field always starts empty. */}
+                {}
                 {batchTargetError ? (
                   <p role="alert">
                     The passage changed. Reselect it and add it to the batch again.

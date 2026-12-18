@@ -1,12 +1,4 @@
-/**
- * Community plugins' capabilities, nearly all at the UI door only: installing,
- * consenting to and running code is the person's own act in the settings
- * tab, never something an app or the agent can ask for. At the CLI door are
- * a running plugin's folder (`holi community path`) and its verbs
- * (`holi plugin`, `verbs.ts`), each only for a plugin someone allowed here.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
+import type { createRenderDisplays } from './render-displays'
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, realpath, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -31,6 +23,7 @@ import {
   paramsObject,
   flagParam,
   readVaultSettings,
+  installedInfos,
   writeVaultSettings,
   withFileLock,
   stringParam,
@@ -40,6 +33,7 @@ import {
   type CapabilityTable,
 } from '../../../main/plugin-api'
 import type { Checks, CheckResult } from './checks'
+import type { createCommunityAgentDelegation, AgentDelegationGrant } from './agent-delegation'
 import type { ConsentStore } from './consent'
 import {
   listReleases,
@@ -65,6 +59,7 @@ import {
 import { COMMUNITY_INFO } from '../info'
 import { linkCommands, linkedIn, unlinkCommands, type LinkedCommands } from './commands'
 import { installCommit, installOf, installTransactions } from './install-transactions'
+import type { createBackgroundServers } from './background-servers'
 import { serverAuthorization } from './server-authorization'
 import {
   assertInstallLaunchable,
@@ -79,105 +74,74 @@ import { resolveVerb, type RunningPlugin, type VerbAnswer } from './verbs'
 
 export const COMMUNITY_NAMESPACES = ['community', 'plugin'] as const
 
-/** Where a plugin stands, for this vault on this machine, in the order the
- *  settings tab walks someone through. */
 type PluginStatus =
-  /** The vault pins it and this machine has nothing of it. */
-  | 'not-installed'
-  /** This machine has another release than the one the vault pins. */
-  | 'pin-differs'
-  /** Fetched, but nobody here has agreed to run this commit. */
-  | 'needs-consent'
-  | 'needs-setup'
-  | 'setup-failed'
-  | 'ready'
+  'not-installed' | 'pin-differs' | 'needs-consent' | 'needs-setup' | 'setup-failed' | 'ready'
 
 export interface PluginRow {
-  /** A failed automatic guide/pin update, retained until a later successful refresh. */
+  agentApproval?: AgentDelegationGrant
   syncError?: string
   syncBackups?: string[]
   id: string
   name: string
   description: string
   opens: string[]
-  /** The folders it opens as one document (`.deck` holding `slides.md`). */
   folder?: { suffix: string; entry: string }
   status: PluginStatus
-  /** The vault's `plugins.<id>` says on. */
+  sidebar?: PluginManifest['sidebar']
+  agent?: PluginManifest['agent']
   on: boolean
-  /** On, and able to serve here: its files open in its tab. */
   running: boolean
-  /** `path` is where in `repo` the plugin is: `''` for its root. */
   pin: { repo: string; path: string; version: string; commit: string } | null
   install:
     | { kind: 'release'; repo: string; path: string; version: string; commit: string }
     | { kind: 'dev'; folder: string; version: string }
     | null
-  /** Opaque displayed-snapshot identity required to adopt a folder over a pin. */
   folderAdoptionToken?: string
-  /** What it will run, for the consent dialog. */
   setup: string[] | null
-  /** Null for a plugin that only ships apps and skills. */
   serve: string[] | null
-  /** The vault apps it ships. */
   apps: string[]
-  /** The commands it adds to the agent's `PATH`, for the consent dialog. */
   bin: string[]
-  /** What `holi plugin <id> <verb>` runs and its verbs, for the consent
-   *  dialog; null for a plugin without verbs. */
   cli: { run: string[]; verbs: string[] } | null
-  /** Running, which of its commands the agent did not get and why, as the
-   *  vault's last rebuild left them; null when it has them all. */
   commandsNote: string | null
-  /** The readiness check's last answer (`checks.ts`), or a retained cleanup
-   *  failure. Null when there is nothing to report. */
   check: CheckResult | null
 }
 
 export interface CommunityDeps {
+  servers?: ReturnType<typeof serverAuthorization>
+  background?: ReturnType<typeof createBackgroundServers>
+  delegation?: ReturnType<typeof createCommunityAgentDelegation>
   store: InstallStore
   consent: ConsentStore
   supervisor: Supervisor
   git: GitAccess
   token(): string | null
-  /** The ids built into Holi, which no community plugin may take. */
   firstPartyIds(): readonly string[]
-  /** Tell the renderer something about the vault `remote`. */
   emit(remote: string, name: string, payload: unknown): void
-  /** The bridge script a plugin's server may inject, for the app door. */
   bridgeScript(): string | null
-  /** Staging for fetches. */
+  renderBridgeScript?(): string | null
+  renderDisplays?: ReturnType<typeof createRenderDisplays>
   scratch: string
-  /** The plugins' readiness checks' last answers. */
   checks: Checks
-  /** Serialize machine mutations and then notify attachments. */
   mutate<T>(work: () => Promise<T>): Promise<T>
-  /** Serialize resource reads with machine-wide mutations. */
   admit?<T>(work: () => Promise<T>): Promise<T>
   forgetChecks?(id: string): Promise<void>
   notifyMutation?(): Promise<void>
   context?: { root: string; remote: string }
-  /** The admitting attachment's lifetime, including host activation revocation. */
   signal?: AbortSignal
   live?: () => boolean
   run?<T>(work: () => Promise<T>): Promise<T>
-  /** The `PATH` the vault's agent inherits, before Holi's own folders: a
-   *  plugin's command may not take a name already on it. By default
-   *  `toolPath()`: a Dock-launched Holi's own `PATH` lacks the folders the
-   *  person's shell, and so the agent's commands, have. */
   searchPath?(): string
+  drainAgents?(id: string): Promise<void>
 }
 
 export interface AttachmentAdmission {
   admit: NonNullable<CommunityDeps['admit']>
-  ensureContext(ctx: CapabilityContext): void
-  /** The original attachment's activation, even if the vault is later reopened. */
+  ensureContext(ctx: Pick<CapabilityContext, 'root' | 'remote' | 'assertCurrent'>): void
   signal?: AbortSignal
 }
 
 const pinIds = (root: string) => readdir(join(root, PLUGIN_PINS_DIR)).catch(() => [] as string[])
 
-/** The vault's pins, by id; an unreadable one is left out. */
 async function readPinRecords(
   root: string,
   only?: string,
@@ -192,9 +156,7 @@ async function readPinRecords(
     try {
       const parsed = parsePluginPin(JSON.parse(text))
       if (parsed.ok && parsed.value.id === id) pins.set(id, { pin: parsed.value, text })
-    } catch {
-      // Not JSON: not a pin.
-    }
+    } catch {}
   }
   return pins
 }
@@ -252,6 +214,8 @@ function rowOf(
     ...(manifest.folder === undefined ? {} : { folder: manifest.folder }),
     status,
     on,
+    sidebar: manifest.sidebar,
+    agent: manifest.agent,
     running: on && status === 'ready',
     pin:
       pin === null
@@ -292,7 +256,6 @@ function commandsNote(id: string, linked: LinkedCommands | null): string | null 
 
 export type ReadPluginEntries = typeof pluginEntries
 
-/** Pair each authorized row with the install snapshot it describes. */
 async function pluginEntries(
   root: string,
   deps: Pick<CommunityDeps, 'store' | 'consent'> & { checks?: Checks },
@@ -303,7 +266,7 @@ async function pluginEntries(
     only === undefined ? deps.store.list() : deps.store.get(only).then((i) => (i ? [i] : [])),
     readVaultSettings(root),
   ])
-  const communityOn = resolvePlugins(settings.plugins, [COMMUNITY_INFO]).running.has(
+  const communityOn = resolvePlugins(settings.plugins, installedInfos()).running.has(
     COMMUNITY_INFO.id,
   )
   const byId = new Map<string, Install>()
@@ -336,22 +299,20 @@ async function pluginEntries(
         check,
         folderAdoptionToken,
       )
+      row.running = communityOn && on && !localOff.has(id) && status === 'ready'
       const cleanupError = installProgramFailure(deps.store, id)
       if (cleanupError) row.check = { ok: false, hint: cleanupError.message }
       return {
         row,
         install,
         pin,
-        // Keep the settings UI's row semantics distinct from launch authority.
         enabled: communityOn && on && !localOff.has(id),
       }
     }),
   )
 }
 
-/** Every plugin this vault pins or this machine has, as the settings tab lists them.
- * @public exported for its test
- */
+/** @public */
 export async function listPlugins(
   root: string,
   deps: Pick<CommunityDeps, 'store' | 'consent'> & { checks?: Checks },
@@ -377,7 +338,6 @@ const repoParam = (p: Record<string, unknown>): string => {
   return repo
 }
 
-/** Where in the repository the plugin is: `''` for its root. */
 const pluginPathParam = (p: Record<string, unknown>): string => {
   const path = p.path
   if (!isPluginPath(path))
@@ -385,7 +345,6 @@ const pluginPathParam = (p: Record<string, unknown>): string => {
   return path
 }
 
-/** How long a check for newer releases is trusted before GitHub is asked again. */
 function manifestFromPin(pin: PluginPin): PluginManifest {
   const { repo: _repo, path: _path, commit: _commit, ...manifest } = pin
   return manifest
@@ -393,8 +352,6 @@ function manifestFromPin(pin: PluginPin): PluginManifest {
 
 const UPDATE_CHECK_MS = 60 * 60 * 1000
 
-/** Adopt a newer, already-consented same-source install for this vault. Called
- *  from the attachment's owner-admitted refresh; do not re-enter owner.admit. */
 export async function refreshInstalledPins(
   root: string,
   deps: Pick<CommunityDeps, 'store' | 'consent' | 'git' | 'signal' | 'live'>,
@@ -472,14 +429,7 @@ export async function refreshInstalledPins(
   }
 }
 
-export function communityCapabilities(deps: CommunityDeps, now = () => Date.now()) {
-  /** Each repository's releases, of every plugin in it, as last asked, and
-   *  when: one read serves all the plugins a repository holds. */
-  const releasesOf = new Map<
-    string,
-    { at: number; releases: { path: string; version: string }[] }
-  >()
-
+function communityAdmission(deps: CommunityDeps) {
   const admit = deps.admit ?? (<T>(work: () => Promise<T>) => work())
 
   const signal = deps.signal
@@ -488,13 +438,27 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       throw new CapabilityError('FORBIDDEN', 'community attachment is closed')
   }
 
-  const ensureContext = (ctx: CapabilityContext) => {
+  const ensureContext = (ctx: Pick<CapabilityContext, 'root' | 'remote' | 'assertCurrent'>) => {
     ensureLive()
     ctx.assertCurrent?.()
     if (deps.context && (ctx.root !== deps.context.root || ctx.remote !== deps.context.remote))
       throw new CapabilityError('FORBIDDEN', 'community attachment does not own this vault')
   }
 
+  return { admit, ensureLive, ensureContext, signal }
+}
+
+export function createCommunityServers(deps: CommunityDeps) {
+  return serverAuthorization(deps, communityAdmission(deps), { pluginEntries, listPlugins })
+}
+
+export function communityCapabilities(deps: CommunityDeps, now = () => Date.now()) {
+  const releasesOf = new Map<
+    string,
+    { at: number; releases: { path: string; version: string }[] }
+  >()
+
+  const { admit, ensureLive, ensureContext, signal } = communityAdmission(deps)
   const admission = { admit, ensureContext, signal }
   const installs = installTransactions(deps, admission, {
     listPlugins,
@@ -502,25 +466,62 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
     seedRunningApps,
     runChecks,
   })
-  const servers = serverAuthorization(deps, admission, { pluginEntries, listPlugins })
+  const servers = deps.servers ?? createCommunityServers(deps)
 
   const table = {
     'community.list': cap({
       doors: ['ui'],
       params: noParams,
-      run: async (ctx) => listPlugins(ctx.root, deps),
+      run: async (ctx) => {
+        ensureContext(ctx)
+        const rows = await listPlugins(ctx.root, deps)
+        return Promise.all(
+          rows.map(async (row) => ({
+            ...(deps.background?.project(row) ?? row),
+            ...(row.agent && deps.delegation
+              ? { agentApproval: await deps.delegation.approval(row.id) }
+              : {}),
+          })),
+        )
+      },
     }),
 
-    // Repositories matching what is typed, each read as a plugin or not.
+    'community.agentGrant': cap({
+      doors: ['ui'],
+      params: (raw: unknown) => {
+        const p = paramsObject(raw)
+        return { id: stringParam(p, 'id'), token: stringParam(p, 'token') }
+      },
+      run: async (ctx, { id, token }) => {
+        ensureContext(ctx)
+        if (!deps.delegation)
+          throw new CapabilityError('UNAVAILABLE', 'Agent delegation is unavailable')
+        await deps.delegation.grant(id, token)
+        ensureContext(ctx)
+        await deps.supervisor.stopAll((key) => key.startsWith(`${ctx.root}\0${id}\0`))
+        await deps.background?.reconcile()
+        deps.emit(ctx.remote, 'commands', null)
+      },
+    }),
+    'community.agentRevoke': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (ctx, { id }) => {
+        ensureContext(ctx)
+        if (!deps.delegation)
+          throw new CapabilityError('UNAVAILABLE', 'Agent delegation is unavailable')
+        await deps.delegation.revoke(id)
+        ensureContext(ctx)
+        deps.emit(ctx.remote, 'commands', null)
+      },
+    }),
+
     'community.search': cap({
       doors: ['ui'],
       params: (raw: unknown) => ({ query: stringParam(paramsObject(raw), 'query') }),
       run: async (_ctx, { query }) => searchPlugins(query, deps.token()),
     }),
 
-    // A newer release of each plugin installed here from one, by id: what
-    // settings and the vault notice offer as an update, from that plugin's own
-    // tags. GitHub is asked at most hourly per repository, or now with `fresh`.
     'community.updates': cap({
       doors: ['ui'],
       params: (raw: unknown) => ({ fresh: paramsObject(raw).fresh === true }),
@@ -532,7 +533,6 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
           let known = releasesOf.get(repo)
           if (fresh || known === undefined || now() - known.at > UPDATE_CHECK_MS) {
             const releases = await listReleases(repo, deps.git).catch(() => null)
-            // An unreachable GitHub is no answer, not "no update": ask again next time.
             if (releases === null) continue
             known = { at: now(), releases }
             releasesOf.set(repo, known)
@@ -554,9 +554,6 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       run: async (_ctx, { repo, path }) => listVersions(repo, path, deps.git),
     }),
 
-    // Fetch a release onto this machine. Nothing of it runs yet: setup waits
-    // for `community.consent`, which the dialog asks after showing what this
-    // returns (the commit and the commands).
     'community.install': cap({
       doors: ['ui'],
       params: (raw: unknown) => {
@@ -572,8 +569,6 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       run: (ctx, params) => installs.install(ctx, params),
     }),
 
-    // A folder the person works on, used in place: their own code, so no
-    // consent is asked, and it is never pinned.
     'community.installFolder': cap({
       doors: ['ui'],
       params: (raw: unknown) => ({ folder: stringParam(paramsObject(raw), 'folder') }),
@@ -589,19 +584,20 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       run: (ctx, { id, commit }) => installs.consent(ctx, id, commit),
     }),
 
-    // Run the manifest's setup, its output streaming as `setup-log` events.
     'community.setup': cap({
       doors: ['ui'],
       params: idParams,
       run: (ctx, { id }) => installs.setup(ctx, id),
     }),
 
-    // Ask a running plugin's readiness check again, for its settings row and
-    // the vault notice. Resolves with the row as it stands after.
     'community.check': cap({
       doors: ['ui'],
       params: idParams,
-      run: (ctx, { id }) => checkPlugin(ctx, id, deps, admission),
+      run: async (ctx, { id }) => {
+        const row = await checkPlugin(ctx, id, deps, admission)
+        await deps.background?.retry(id)
+        return deps.background?.project(row) ?? row
+      },
     }),
 
     'community.setupLog': cap({
@@ -610,10 +606,6 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       run: async (_ctx, { id }) => readFile(deps.store.setupLog(id), 'utf8').catch(() => ''),
     }),
 
-    // Pin this machine's release in the vault, so its members are offered
-    // the same commit, write its skills for the vault's agent, and keep what
-    // its server writes out of the history.
-    // The vault's `plugins.<id>` switch is the settings tab's own write.
     'community.pin': cap({
       doors: ['ui'],
       params: idParams,
@@ -691,8 +683,6 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
         }),
     }),
 
-    // Prepare a folder install before relinquishing the vault's release pin.
-    // The exact install and pin snapshots bind this multi-file operation.
     'community.adoptFolder': cap({
       doors: ['ui'],
       params: (raw: unknown) => {
@@ -797,8 +787,6 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
         }),
     }),
 
-    // A folder install's skills, which no pin writes: turning one on in a
-    // vault gives its agent the skills as they are in the folder now.
     'community.skills': cap({
       doors: ['ui'],
       params: idParams,
@@ -837,9 +825,6 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
         }),
     }),
 
-    // Where a plugin's code is on this machine, for the vault's agent to run
-    // its tools (Prezzi's skill renders slides with it). Only a plugin that
-    // runs here: the commit someone allowed, set up.
     'community.path': cap({
       doors: ['cli'],
       cli: { args: ['id'], summary: "a running community plugin's folder on this machine" },
@@ -962,9 +947,7 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
             try {
               const parsed = parsePluginPin(JSON.parse(currentPin ?? ''))
               if (parsed.ok) parsedPin = parsed.value
-            } catch {
-              /* fail closed below */
-            }
+            } catch {}
             const currentEntry = (await pluginEntries(ctx.root, deps)).find(
               ({ row }) => row.id === id,
             )
@@ -1033,9 +1016,6 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       text: (paths) => paths.join('\n'),
     }),
 
-    // A running plugin's verbs, `holi plugin <id> <verb> …`: read here and
-    // run by the `holi` script in its own place (`verbs.ts`). Each call asks,
-    // as any command does, until the person allows that plugin's verb.
     'plugin.run': cap({
       doors: ['cli'],
       cli: {
@@ -1053,8 +1033,6 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
         admit(async () => {
           ensureContext(ctx)
           const id = isPluginId(argv[0]) ? argv[0] : undefined
-          // Admission alone is not enough: an install keeps its reservation
-          // while waiting for native drain outside the queue.
           if (id !== undefined) assertInstallLaunchable(deps.store, id)
           const entries = await pluginEntries(ctx.root, deps)
           ensureContext(ctx)
@@ -1087,21 +1065,50 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       },
     }),
 
-    // Take it off this machine: its code, its setup and every consent to it.
-    // A vault's pin stays, and offers it again.
     'community.remove': cap({
       doors: ['ui'],
       params: idParams,
       run: (ctx, { id }) => installs.remove(ctx, id),
     }),
 
-    // The server for a file a plugin opens, started if none is up. Resolves
-    // with its port once it answers, and a lease that holds it until
-    // `release` returns it. A rejected publication drops only its own reference.
+    'community.renderDisplay': cap({
+      doors: ['ui'],
+      params: (raw: unknown) => {
+        const p = paramsObject(raw)
+        return { id: stringParam(p, 'id'), lease: stringParam(p, 'lease') }
+      },
+      run: (ctx, input) => {
+        if (!deps.renderDisplays)
+          throw new CapabilityError('FORBIDDEN', 'render display is unavailable')
+        return deps.renderDisplays.open(ctx, input)
+      },
+    }),
+
     'community.acquire': cap({
       doors: ['ui'],
       params: pathParam,
       run: (ctx, { path }) => servers.acquire(ctx, path),
+    }),
+
+    'community.sidebarAcquire': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (ctx, { id }) => {
+        const acquired = await servers.sidebarAcquire(ctx, id)
+        try {
+          await deps.background?.retry(id)
+          return acquired
+        } catch (error) {
+          await servers.release(acquired.lease)
+          throw error
+        }
+      },
+    }),
+
+    'community.sidebarServer': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: (ctx, { id }) => servers.sidebarServer(ctx, id),
     }),
 
     'community.release': cap({
@@ -1110,7 +1117,6 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       run: (_ctx, { lease }) => servers.release(lease),
     }),
 
-    // What the file's server is doing, for a tab that mounts while it starts.
     'community.server': cap({
       doors: ['ui'],
       params: pathParam,
@@ -1136,11 +1142,6 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
   return table
 }
 
-/**
- * Copy the apps of every plugin that runs in the vault at `root` and is not
- * there yet: at the vault's open, and once a plugin is set up in it. A
- * `.local.app` never syncs, so this is how each machine gets its own.
- */
 export async function seedRunningApps(
   root: string,
   deps: Pick<CommunityDeps, 'store' | 'consent'> & { signal?: AbortSignal; live?: () => boolean },
@@ -1198,7 +1199,6 @@ function readinessSpec({
   return { install, check, fingerprint: canonicalJson({ install, pin }) }
 }
 
-/** An explicit request must return a current answer, not just join a drain. */
 async function checkPlugin(
   ctx: CapabilityContext,
   id: string,
@@ -1236,8 +1236,6 @@ async function checkPlugin(
           throw new CapabilityError('FORBIDDEN', 'community readiness checks are closed')
         const answer = joined?.answerSince(spec.fingerprint)
         if (answer != null) return { row: { ...entry.row, check: answer } }
-        // Spawn and publish the owned join in this admission turn, but never
-        // hold the machine queue while the exact native process drains.
         const { install, check, fingerprint } = spec
         return {
           completion: deps.checks.run(root, id, check, deps.store.codeDir(install), fingerprint),
@@ -1245,8 +1243,6 @@ async function checkPlugin(
       })
       if (attempt.row !== undefined) return attempt.row
       joined = await attempt.completion
-      // Re-enter with the original attachment; neither EMPTY nor a completed
-      // readiness answer authorizes a launch or publication on its own.
     }
   } catch (error) {
     retainInstallProgramFailure(deps.store, id, error)
@@ -1261,15 +1257,6 @@ type CheckOptions = {
   passive?: boolean
 }
 
-/**
- * Run the readiness check of every plugin that runs in the vault at `root`
- * and has one (`checks.ts`), or only of `ids`: those not asked yet, or all of
- * them with `fresh`. A plugin that does not run has its answer forgotten.
- * Resolves true when a row was asked or has a retained cleanup failure to show.
- * Refreshes skip reserved installs even when scoped to particular `ids`.
- * Passive refresh also invalidates old answers and reports unconfirmed cleanup
- * per row. Explicit requests go through checkPlugin, not this catalogue refresh.
- */
 export async function runChecks(
   root: string,
   deps: Pick<CommunityDeps, 'store' | 'consent' | 'checks' | 'admit' | 'signal'>,
@@ -1280,8 +1267,6 @@ export async function runChecks(
   const { signal } = deps
   if (signal?.aborted) return false
   try {
-    // Discover candidates without inspecting every pin up front. Their
-    // settings, pin and install are read fresh at their own admission turn.
     let ids = targets
     if (ids === undefined) {
       const [pins, installs] = await Promise.all([pinIds(root), deps.store.list()])
@@ -1313,8 +1298,6 @@ export async function runChecks(
             const { install, check, fingerprint } = spec
             assertInstallProgramDrained(deps.store, id)
             const cwd = deps.store.codeDir(install)
-            // The check runner calls spawn synchronously. Do not yield after
-            // testing the original attachment's activation here.
             if (signal?.aborted) return {}
             return {
               completion: deps.checks.run(root, id, check, cwd, fingerprint),
@@ -1342,12 +1325,6 @@ export async function runChecks(
   }
 }
 
-/**
- * Link the commands of every plugin that runs in the vault at `root`
- * (`commands.ts`): at the vault's open, and whenever what runs in it may have
- * changed. Never throws: the pin, setup or removal that asked for it has
- * happened either way, so a failure is logged and returned.
- */
 export async function linkRunningCommands(
   root: string,
   deps: Pick<CommunityDeps, 'store' | 'consent' | 'searchPath'>,
@@ -1370,12 +1347,6 @@ export async function linkRunningCommands(
   }
 }
 
-/**
- * As the community plugin stops: when it no longer runs in the vault at
- * `root` (turned off, or a plugin it needs is), its plugins' commands go too.
- * Not when the vault is left or Holi quits, which leave the settings on: the
- * vault's background sessions still run, and its next open links them again.
- */
 export async function unlinkWhenOff(root: string, infos: readonly PluginInfo[]): Promise<void> {
   const settings = await readVaultSettings(root).catch(() => null)
   if (settings === null) return

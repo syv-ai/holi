@@ -1,24 +1,5 @@
-/**
- * An EPUB, through the vendored foliate-js (vendor/foliate/vendored.md),
- * one page at a time. The one module that imports it, loaded lazily so the
- * main chunk never carries it.
- *
- * - **Too large to unpack** is refused before foliate unpacks anything
- *   (`checkBookArchive`): foliate bounds nothing it inflates.
- * - **No book script runs.** foliate's chapter frames are sandboxed
- *   `allow-same-origin` only (the vendored patch), and a script the book lists
- *   is never even unpacked.
- * - **Nothing outside the book loads.** Every chapter gets `INERT_CSP` first
- *   in its head as it is unpacked; what the book packs becomes `blob:` URLs,
- *   which the policy allows, and a web address it names does not load.
- * - **Links**: one within the book turns to it; a web or mail link opens in
- *   the browser; nothing navigates a frame.
- * - **Text takes the theme's colours**, which a frame cannot read, so they are
- *   resolved and handed to foliate again when the mode flips. A book's own CSS
- *   may still set its colours.
- */
 import { useAtom, useAtomValue } from 'jotai'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   ChevronLeft,
@@ -58,10 +39,8 @@ import { themeColour } from './inert-frame-host'
 import { ReaderLoading } from './reader-pane'
 import type { Book, Relocation, TocItem, View } from './vendor/foliate/view.js'
 
-/** The chapter types foliate unpacks as documents, which get the policy. */
 const CHAPTER_TYPES = new Set(['application/xhtml+xml', 'text/html'])
 
-/** The stylesheet foliate puts into every chapter, for the reading theme. */
 function bookStyles(theme: ReadingTheme, mode: string): string {
   return readingThemeCss(theme, {
     mode,
@@ -70,18 +49,24 @@ function bookStyles(theme: ReadingTheme, mode: string): string {
   })
 }
 
-/** Each reading theme's glyph on the toolbar button. */
 const THEME_ICONS = { light: Sun, sepia: Coffee, dark: Moon, app: Monitor, book: BookOpen }
 
 export function EpubView({
   bytes,
   name,
   path,
+  generation,
+  presented,
+  failed,
+  retry,
 }: {
   bytes: Uint8Array<ArrayBuffer>
   name: string
-  /** The book's vault path, to remember where it was last read. */
   path: string
+  generation: number
+  presented(generation: number): void
+  failed(generation: number, message?: string): void
+  retry(): void
 }) {
   const remote = useAtomValue(activeRemoteAtom)
   const host = useRef<HTMLDivElement>(null)
@@ -91,7 +76,6 @@ export function EpubView({
   const stylesRef = useRef('')
   stylesRef.current = bookStyles(theme, mode)
   const [state, setState] = useState<'opening' | 'open' | { error: string }>('opening')
-  const [attempt, setAttempt] = useState(0)
   const [toc, setToc] = useState<readonly TocItem[]>([])
   const [chapter, setChapter] = useState<string | null>(null)
   const [fraction, setFraction] = useState(0)
@@ -102,7 +86,6 @@ export function EpubView({
     let live = true
     let view: View | null = null
     let opened: Book | null = null
-    // Per chapter document, dropped once foliate lets the document go.
     const forwarders = new Map<Document, () => void>()
     setState('opening')
     void (async () => {
@@ -151,8 +134,6 @@ export function EpubView({
             }
           forwarders.set(doc, forwardShortcuts(doc, parent))
           doc.addEventListener('keydown', (key) => turnPage(view, key))
-          // foliate takes clicks on `a[href]`; any other link (an SVG
-          // `xlink:href`, an image map's `area`) would navigate the frame.
           doc.addEventListener(
             'click',
             (click) => {
@@ -166,14 +147,18 @@ export function EpubView({
         await view.open(book)
         view.renderer.setStyles?.(stylesRef.current)
         await startReading(view, remote === null ? undefined : readPosition(remote, path), () => {
-          // Not when the book closed under it: that rejection says nothing of the place.
           if (live && remote !== null) forgetPosition(remote, path)
         })
         if (!live) return
+        if (parent.childElementCount === 0) throw new Error('The book’s first page didn’t load.')
         setToc(book.toc ?? [])
         setState('open')
       } catch (err) {
-        if (live) setState({ error: err instanceof Error ? err.message : String(err) })
+        if (live) {
+          const message = err instanceof Error ? err.message : String(err)
+          failed(generation, message)
+          setState({ error: message })
+        }
       }
     })()
     return () => {
@@ -182,11 +167,15 @@ export function EpubView({
       closeBook(view, opened)
       viewRef.current = null
     }
-  }, [bytes, name, path, remote, attempt])
+  }, [bytes, name, path, remote, generation, presented, failed])
 
   useEffect(() => {
     viewRef.current?.renderer?.setStyles?.(bookStyles(theme, mode))
   }, [theme, mode])
+
+  useLayoutEffect(() => {
+    if (state === 'open' && host.current?.childElementCount) presented(generation)
+  }, [state, generation, presented])
 
   if (typeof state === 'object')
     return (
@@ -195,7 +184,7 @@ export function EpubView({
         message={state.error}
         onRetry={() => {
           setState('opening')
-          setAttempt((n) => n + 1)
+          retry()
         }}
       />
     )
@@ -204,8 +193,6 @@ export function EpubView({
     <div
       className="flex min-h-0 flex-1 flex-col"
       tabIndex={-1}
-      // Only keys from the pane itself: the contents menu is portalled, but its
-      // arrow keys still bubble here through React.
       onKeyDown={(event) => {
         if (event.currentTarget.contains(event.target as Node))
           turnPage(viewRef.current, event.nativeEvent)
@@ -240,19 +227,16 @@ export function EpubView({
   )
 }
 
-/** The arrow keys turn the page, from the pane or from inside a chapter. */
 function turnPage(view: View | null, event: KeyboardEvent): void {
   if (view === null || event.metaKey || event.ctrlKey || event.altKey) return
   if (event.key === 'ArrowLeft') quietly(view.goLeft())
   else if (event.key === 'ArrowRight') quietly(view.goRight())
 }
 
-/** A page turn that fails (the book closing under it) has nothing to show. */
 function quietly(turn: Promise<unknown> | undefined): void {
   void turn?.catch(() => {})
 }
 
-/** The book's contents, a submenu for each part that has chapters of its own. */
 function TocEntries({ items, go }: { items: readonly TocItem[]; go: (href: string) => void }) {
   return items.map((item, i) =>
     item.subitems != null && item.subitems.length > 0 ? (
@@ -271,7 +255,6 @@ function TocEntries({ items, go }: { items: readonly TocItem[]; go: (href: strin
   )
 }
 
-/** One button that steps through the reading themes; it shows the current one. */
 function ThemeButton({ theme, onNext }: { theme: ReadingTheme; onNext: () => void }) {
   const Icon = THEME_ICONS[theme]
   const next = READING_THEME_LABELS[nextReadingTheme(theme)]

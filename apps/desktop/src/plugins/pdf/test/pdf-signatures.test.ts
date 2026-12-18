@@ -1,14 +1,3 @@
-/**
- * The signatures a person has made in the PDF viewer, on disk.
- *
- * The viewer keeps them in memory only, so without this a signature is gone the
- * moment its PDF closes. They live in `userData`, never a vault: a vault is a
- * shared git repo, and an image of someone's signature is not something to
- * push to teammates. The entries are the library's own serialized form
- * (`serializeEntries`), stored as they come; the store only checks that each
- * one is an object with an id, so a hand-edit gone wrong costs that entry and
- * not the rest.
- */
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

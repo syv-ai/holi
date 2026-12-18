@@ -1,13 +1,11 @@
-/** The watched connection is explicit; a vault default is never a substitute. */
 import { useEffect, useState } from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
 import {
   activeRemoteAtom,
   activeRemoteRevisionValueAtom,
-  capClient,
   openSettingsSectionAtom,
-  type UiCapability,
 } from '@/plugin-api'
+import { automationGoogleCap } from './google-cap'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -22,14 +20,12 @@ interface Account {
   sub: string
   email: string
 }
-const google = capClient<{ 'google.status': UiCapability<void, { accounts: Account[] }> }>('google')
 type Load = { status: 'loading' } | { status: 'error' } | { status: 'ready'; accounts: Account[] }
 type Props = { value?: string; onChange: (account: string) => void }
 
 export function AutomationAccount(props: Props): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const revision = useAtomValue(activeRemoteRevisionValueAtom)
-  // Remount even on A -> B -> A. No previous vault's choices survive a transition.
   return remote === null ? (
     <span role="status">Open a vault to choose a Google account.</span>
   ) : (
@@ -43,7 +39,7 @@ function VaultAccount({ remote, value, onChange }: Props & { remote: string }): 
   const [request, setRequest] = useState(0)
   useEffect(() => {
     let live = true
-    void google.status(remote).then(
+    void automationGoogleCap.status(remote).then(
       ({ accounts }) => {
         if (live) setLoad({ status: 'ready', accounts })
       },

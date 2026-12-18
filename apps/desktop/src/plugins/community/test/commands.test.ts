@@ -1,7 +1,3 @@
-/**
- * Linking community plugins' commands into a vault: what is linked, what is
- * refused and why, and that each run replaces the last.
- */
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'

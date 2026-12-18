@@ -4,21 +4,6 @@ import { IconTile } from '@/components/ui/icon-tile'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/cn'
 
-/**
- * One setting or one option, as a panel of a stacked ReUI `Frame` (after
- * ReUI's `settings-1`): its mark on an `IconTile`, its name with an optional
- * badge, what it does, and its control at the end of the row. A control that
- * needs width, a choice of pills or a list of sub-switches, goes under the
- * text (`children`), aligned with it rather than with the tile.
- *
- * `pressable` makes the row a label, so a press anywhere on it toggles the
- * control (a checkbox or a switch); the control still carries the name for a
- * screen reader. A row that cannot change (`disabled`) dims and says why in
- * `note`.
- *
- * Stack them inside `<Frame stacked>`: the frame draws the one surface, the
- * rows share its borders.
- */
 export function SettingCard({
   mark,
   title,
@@ -36,11 +21,8 @@ export function SettingCard({
   title: string
   badge?: ReactNode
   description?: ReactNode
-  /** A line under the description: why it cannot change, or what off means. */
   note?: ReactNode
-  /** At the end of the heading row: a switch or a checkbox. */
   control?: ReactNode
-  /** Under the text: pills, a list. */
   children?: ReactNode
   pressable?: boolean
   disabled?: boolean

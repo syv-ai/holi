@@ -4,9 +4,6 @@ import { openGoogleCache } from '../main/cache'
 import { createGoogleData } from '../main/data'
 import { fetchCategoryUnread, listThreads, type ListThreadsOptions } from '../main/gmail'
 
-/** Replays #946's observed Gmail discrepancy: label membership sees an old
- * conversation's new reply while the equivalent mailbox search misses it.
- * Other query terms and pagination are applied by the provider, not the client. */
 function mailbox() {
   const rows = [
     { id: 'reply', labels: ['INBOX', 'UNREAD', 'CATEGORY_PERSONAL'], date: '3000' },

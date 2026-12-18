@@ -28,7 +28,6 @@ export interface PinPublication {
   onBackups?(paths: string[]): void
 }
 
-/** Publishes one authenticated release's guide, app and ignore assets before its exact pin. */
 export async function publishPin(input: PinPublication): Promise<void> {
   const { root, install, pin, store, git } = input
   if (install.source.kind !== 'release') throw new Error('only a release can be pinned')

@@ -5,7 +5,6 @@ import { connect } from 'node:net'
 import tls from 'node:tls'
 import { vi } from 'vitest'
 
-// Public unit-fixture certificate, trusted only by this modeled network adapter.
 const key = `-----BEGIN EC PRIVATE KEY-----
 MHcCAQEEIFbtFoP/7xss62YuffZkAvn8+1jm0FFte4BkcJHb2csJoAoGCCqGSM49
 AwEHoUQDQgAEkRXrvSG6dtk5PvhH83B7A4v1gEsMaY8hWhT8QamyRMMM8GVw6otU
@@ -36,7 +35,6 @@ export async function createMdxExternalNetworkFixture() {
   const routes: {
     respond(req: IncomingMessage, res: ServerResponse): void
     handshake(): void
-    // Null leaves the real loopback address in place to model a mismatched peer.
     peerAddress: ((dial: string | undefined) => string | undefined) | null
   } = {
     respond: (_, res) => {
@@ -68,9 +66,6 @@ export async function createMdxExternalNetworkFixture() {
   const addr = server.address()
   if (!addr || typeof addr === 'string') throw new Error('HTTPS fixture has no TCP address')
   const tlsConnect = tls.connect
-  // This is a unit network adapter, not public-network or native acceptance evidence.
-  // Simulate DNS, the TCP route and the client socket's peer metadata. Node still does
-  // the real TLS handshake, certificate and SNI checks, and HTTP over local TCP/TLS.
   const dial = vi
     .spyOn(tls, 'connect')
     .mockImplementation((options: tls.ConnectionOptions | number) => {

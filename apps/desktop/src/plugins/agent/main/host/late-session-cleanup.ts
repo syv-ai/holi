@@ -1,7 +1,5 @@
 import type { OwnedProgramCleanupLease } from '../../../../main/plugin-api'
 
-/** Join cleanup on the original launch, never on a pid or a listing row. Keep
- * the first failure for the activation even if another path asks to drain it. */
 export function createLateSessionCleanup() {
   const pending = new Set<Promise<unknown>>()
   const failures = new Set<unknown>()

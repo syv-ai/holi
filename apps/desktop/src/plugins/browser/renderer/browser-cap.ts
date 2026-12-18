@@ -1,7 +1,3 @@
-/**
- * The browser's capabilities, as the renderer calls them
- * (`../main/capabilities.ts`).
- */
 import { capClient } from '@/plugin-api'
 import type { browserCapabilities, browserHintCapabilities } from '../main/capabilities'
 

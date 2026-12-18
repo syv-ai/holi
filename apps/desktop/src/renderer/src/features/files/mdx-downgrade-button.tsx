@@ -17,20 +17,13 @@ const BLOCKED_BY: Record<MdxOnlySyntax, string> = {
   expression: 'a {…} expression',
 }
 
-/**
- * Upgrade to MDX's way back: the file moves to its `.md` name and opens as a
- * note again. Absent where the upgrade would not have been offered for that
- * note; off, saying why, while the text uses something only MDX reads.
- */
 export function MdxDowngradeButton({
   path,
   syntax,
   source,
 }: {
   path: string
-  /** The first MDX-only construct in the text as typed, or null. */
   syntax: MdxOnlySyntax | null
-  /** Read the editor's current source after its buffer has been flushed. */
   source: () => string | null
 }) {
   const remote = useAtomValue(activeRemoteAtom)
@@ -73,7 +66,7 @@ export function MdxDowngradeButton({
 
   return (
     <Tooltip>
-      {/* The span carries the tooltip: an aria-disabled button takes no pointer. */}
+      {}
       <TooltipTrigger asChild>
         <span className="ms-auto flex shrink-0">
           <Button

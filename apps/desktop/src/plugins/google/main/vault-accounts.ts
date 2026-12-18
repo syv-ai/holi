@@ -1,4 +1,3 @@
-/** Which Google accounts each vault uses. */
 import { jsonFileStore } from '../../../main/plugin-api'
 
 type VaultAccountRecord = { accounts: string[]; defaultSub: string | null }

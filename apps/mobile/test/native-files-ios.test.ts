@@ -27,8 +27,6 @@ import { createNativeFiles } from '../app/native-files.ios'
 import { nativeWorkingCopy } from '../app/native-working-copy.ios'
 import { createVaultStorage } from '../app/vault-storage'
 
-// These filesystem fixtures contain no managed Git or integration transaction.
-// The native contract treats that supported absence as a successful no-op.
 beforeEach(() => {
   vi.stubGlobal('interop', {
     Reference: class {

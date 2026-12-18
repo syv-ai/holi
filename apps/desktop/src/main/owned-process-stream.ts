@@ -1,6 +1,5 @@
 import { Transform, type TransformCallback } from 'node:stream'
 
-/** The marker terminates retained output, not the native ownership proof. */
 export function completionStream(marker: Buffer): Transform {
   if (marker.length === 0) throw new Error('completion marker must not be empty')
   let pending = Buffer.alloc(0)

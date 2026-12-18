@@ -1,14 +1,4 @@
 // ReUI block: @reui/kanban-board-6 (`npx shadcn@latest view @reui/kanban-board-6` shows the published source)
-/**
- * A task on the board: kanban-board-6's ticket card, carrying a task file.
- * The title leads; under it when the task starts and how big it is, in the
- * caption role, then its priority and labels as solid badges. Its SLA chip is
- * the due date (overdue reads as the block's breach risk, due within two days
- * as its watch), and its assignee line the first person the task is for.
- *
- * A done card leads with a success check and mutes its title, unstruck, and
- * drops its priority: the work is finished, so how urgent it was is noise.
- */
 import { useState, type ComponentProps } from 'react'
 import { stampTime, type Task } from '@holi/shared'
 import { CircleCheckIcon, ClockIcon } from 'lucide-react'
@@ -36,7 +26,6 @@ const DUE_STATE_VARIANT = {
   cleared: 'success',
 } as const satisfies Record<DueState, string>
 
-/** The chip's name, worded like `DateBadge`'s everywhere else. */
 const DUE_STATE_LABEL: Record<DueState, (date: string) => string> = {
   normal: (date) => `Due ${date}`,
   watch: (date) => `Due ${date}, soon`,
@@ -45,12 +34,10 @@ const DUE_STATE_LABEL: Record<DueState, (date: string) => string> = {
   cleared: (date) => `Was due ${date}`,
 }
 
-/** What the board needs to draw one card. */
 export interface CardContext {
   today: string
   isOverdue: (task: Task) => boolean
   onOpenTask: (path: string) => void
-  /** The card's right-click menu; none on a card being dragged. */
   actions?: (task: Task) => MenuAction[]
 }
 
@@ -108,7 +95,6 @@ function AssigneeLine({ logins }: { logins: readonly string[] }) {
   )
 }
 
-/** The block's description line: when the task starts and how big it is. */
 function planLine(task: Task, today: string): string | null {
   const parts = [
     task.start !== undefined ? `Starts ${shortDate(task.start, today)}` : null,
@@ -141,8 +127,7 @@ function TaskItem({
     >
       <ItemHeader className="min-w-0 flex-col items-stretch">
         <ItemContent className="min-w-0">
-          {/* A row of its own rather than ItemTitle, whose one-line clamp
-              would beat its flex and close the gap before the lock. */}
+          {}
           <div data-slot="item-title" className="flex min-w-0 items-start gap-2">
             {isDone ? (
               <CircleCheckIcon
@@ -151,7 +136,7 @@ function TaskItem({
                 role="img"
               />
             ) : null}
-            {/* The title opens the task; the rest of the card drags it. */}
+            {}
             <Button
               type="button"
               variant="text"

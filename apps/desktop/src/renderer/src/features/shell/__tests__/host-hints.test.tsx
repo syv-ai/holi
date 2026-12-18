@@ -743,7 +743,6 @@ test('request-scoped adapter validates its shell lifetime even with no links', a
   )
   const root = document.querySelector<HTMLElement>('[data-panel-terminal]')!
   act(() => requestAdaptedHostHints(root, adapter))
-  // A visible native control still shows a label while the adapter has no links.
   expect(hints().map((hint) => hint.dataset.hintTarget)).toEqual(['Native control'])
   current = false
   const event = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })

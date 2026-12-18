@@ -1,35 +1,19 @@
-/**
- * Holi's app icon, drawn from the theme in force (docs/ui-system.md, Motion):
- * the "h" on a squircle of the window's own chrome colour, frosted like the
- * window's glass, with a glow of the theme's primary. The dock shows it, so a
- * light theme gets a light icon and a vault's own theme its own colours.
- *
- * `build/icon.svg` is the same drawing for the default dark theme, for the
- * packaged bundle and the dock before the window has drawn one.
- */
 import { useEffect } from 'react'
 import { BRAND_MONOGRAM } from '@/lib/brand-shapes'
 import { isMac } from '@/lib/platform'
 
-/** The macOS icon grid: a 1024 canvas, the squircle 824 inset by 100. */
 const ICON_SIZE = 1024
 const INSET = 100
 const SIDE = ICON_SIZE - INSET * 2
 const RADIUS = 185
 
-/** The colours the icon is drawn in, as CSS colours. */
 interface AppIconColors {
-  /** The squircle: the window's chrome (`--sidebar`). */
   ground: string
-  /** The "h" (`--foreground`). */
   ink: string
-  /** The glow in the corner (`--primary`). */
   glow: string
-  /** Whether the ground is dark: the frost and the depth are drawn for it. */
   dark: boolean
 }
 
-/** The theme's tokens, read off the document as they resolve now. */
 function themeIconColors(root: HTMLElement = document.documentElement): AppIconColors {
   const style = getComputedStyle(root)
   const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback
@@ -46,11 +30,9 @@ function squircle(ctx: CanvasRenderingContext2D): void {
   ctx.roundRect(INSET, INSET, SIDE, SIDE, RADIUS)
 }
 
-/** Draw the icon into a 1024 context. */
 function drawAppIcon(ctx: CanvasRenderingContext2D, colors: AppIconColors): void {
   ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE)
 
-  // The ground, with the soft drop shadow every macOS icon sits on.
   ctx.save()
   ctx.shadowColor = colors.dark ? 'rgba(0, 0, 0, 0.35)' : 'rgba(0, 0, 0, 0.18)'
   ctx.shadowBlur = 28
@@ -64,8 +46,6 @@ function drawAppIcon(ctx: CanvasRenderingContext2D, colors: AppIconColors): void
   squircle(ctx)
   ctx.clip()
 
-  // The theme's primary, glowing up from the lower corner: what tints the
-  // icon in a coloured theme, a faint light in the neutral one.
   const glow = ctx.createRadialGradient(830, 900, 0, 830, 900, 700)
   glow.addColorStop(0, colors.glow)
   glow.addColorStop(1, 'transparent')
@@ -74,7 +54,6 @@ function drawAppIcon(ctx: CanvasRenderingContext2D, colors: AppIconColors): void
   ctx.fillRect(0, 0, ICON_SIZE, ICON_SIZE)
   ctx.globalAlpha = 1
 
-  // Frost: light falling from above, as on the window's glass.
   const frost = ctx.createLinearGradient(0, INSET, 0, INSET + SIDE)
   frost.addColorStop(0, colors.dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.7)')
   frost.addColorStop(0.55, 'rgba(255, 255, 255, 0)')
@@ -82,15 +61,12 @@ function drawAppIcon(ctx: CanvasRenderingContext2D, colors: AppIconColors): void
   ctx.fillStyle = frost
   ctx.fillRect(0, 0, ICON_SIZE, ICON_SIZE)
 
-  // A sheen across the top left, where the light catches the glass.
   const sheen = ctx.createRadialGradient(300, 180, 0, 300, 180, 620)
   sheen.addColorStop(0, colors.dark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.5)')
   sheen.addColorStop(1, 'rgba(255, 255, 255, 0)')
   ctx.fillStyle = sheen
   ctx.fillRect(0, 0, ICON_SIZE, ICON_SIZE)
 
-  // The "h", 46% of the squircle tall, centred a touch above the middle so
-  // it sits optically centred.
   const k = (SIDE * 0.46) / BRAND_MONOGRAM.height
   const w = BRAND_MONOGRAM.width * k
   const h = BRAND_MONOGRAM.height * k
@@ -106,7 +82,6 @@ function drawAppIcon(ctx: CanvasRenderingContext2D, colors: AppIconColors): void
 
   ctx.restore()
 
-  // The rim: a hairline of light along the top edge, fading downwards.
   const rim = ctx.createLinearGradient(0, INSET, 0, INSET + SIDE)
   rim.addColorStop(0, colors.dark ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.9)')
   rim.addColorStop(0.5, colors.dark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)')
@@ -118,21 +93,11 @@ function drawAppIcon(ctx: CanvasRenderingContext2D, colors: AppIconColors): void
   ctx.stroke()
 }
 
-/** How long the theme must settle before the icon is drawn again: a theme
- *  applies a few dozen tokens one `setProperty` at a time. */
 const SETTLE_MS = 150
 
-/**
- * Keep the dock's icon in the theme's colours, on macOS. Call once, from the
- * root. The theme reaches the page as the root's `data-theme` stamp
- * (`state/color-scheme.ts`) and its tokens as inline properties on the root,
- * so watching the root's attributes sees every change.
- */
 export function useDockIcon(): void {
   useEffect(() => {
     const root = document.documentElement
-    // Absent where there is no preload bridge (the tests' jsdom), and the
-    // dock is macOS's.
     const send = window.holi?.setDockIcon
     if (!send || !isMac()) return
     let last = ''
@@ -156,7 +121,6 @@ export function useDockIcon(): void {
   }, [])
 }
 
-/** The icon as a PNG data URL, or null where there is no canvas to draw on. */
 function renderAppIcon(colors: AppIconColors): string | null {
   const canvas = document.createElement('canvas')
   canvas.width = ICON_SIZE

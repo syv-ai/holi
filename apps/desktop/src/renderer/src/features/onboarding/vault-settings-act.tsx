@@ -1,22 +1,3 @@
-/**
- * The ritual's settings act: how this vault behaves, asked once, at birth.
- *
- * **Renders the list; does not know the list.** Every row comes from the
- * descriptors asked at birth, with the commit transforms of core and of the
- * plugins the act before kept on: a transform of a plugin turned off would be
- * a question about something this vault will not run.
- *
- * **The ritual's list is a subset.** A preference with a good default and no
- * consequence at a vault's first moment lives in the settings tab instead;
- * `askedAtBirth` is where each row says which it is.
- *
- * **One row per question** (`SettingCard`, stacked in one `Frame`), each
- * with its mark: a switch sits beside the heading, a choice is pills under
- * it, a group is a list of switches under it.
- *
- * Nothing here is required. The seed has already written every default, so
- * clicking straight through is a no-op.
- */
 import {
   SETTINGS_FILE,
   VAULT_SETTING_DEFAULTS,
@@ -43,21 +24,16 @@ import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 
 interface Props {
-  /** The answers so far, keyed by descriptor. A missing key falls back to the
-   *  descriptor's own default, so a row added later still renders. */
   settings: Record<string, unknown>
   onChange: (key: string, value: unknown) => void
 }
 
-/** Each question's mark, by setting key; one without falls back to sliders. */
 const MARKS: Record<string, LucideIcon> = {
   dailyNotes: CalendarDays,
   hooks: GitCommitHorizontal,
   colorScheme: SunMoon,
 }
 
-/** Structural equality: an option's value may be any value the setting holds,
- *  and the answer a different object of that shape. */
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 function Row({
@@ -69,7 +45,6 @@ function Row({
   descriptor: VaultSettingDescriptor
   settings: Record<string, unknown>
   onChange: Props['onChange']
-  /** A transform's plugin, by transform name, for the ones a plugin runs. */
   owners: ReadonlyMap<string, string>
 }) {
   const { key, label, explanation, control } = descriptor
@@ -96,8 +71,6 @@ function Row({
     )
 
   if (control.kind === 'choice') {
-    // Pills take string values, so each option is its index; the value itself
-    // may be a number or an object.
     const { options } = control
     return (
       <SettingCard mark={mark} title={label} description={explanation} data-setting={key}>
@@ -108,7 +81,6 @@ function Row({
           aria-label={label}
           value={String(options.findIndex((o) => same(o.value, value)))}
           onValueChange={(i) => {
-            // Pressing the picked pill again deselects it; a choice always stays.
             const option = options[Number(i)]
             if (i !== '' && option !== undefined) onChange(key, option.value)
           }}
@@ -124,7 +96,6 @@ function Row({
     )
   }
 
-  // A group: one switch per thing it runs, each with its own line.
   const block = (value ?? {}) as Record<string, boolean>
   return (
     <SettingCard mark={mark} title={label} description={explanation} data-setting={key}>
@@ -149,9 +120,6 @@ function Row({
                   <Switch
                     className="mt-0.5"
                     checked={block[toggle.key] === true}
-                    // The whole block, not just the switch that moved: a patch
-                    // naming one transform must not read as an answer about the
-                    // others.
                     onCheckedChange={(next) =>
                       onChange(key, { ...block, [toggle.key]: next === true })
                     }
@@ -190,8 +158,7 @@ export function VaultSettingsAct({ settings, onChange }: Props) {
           />
         ))}
       </Frame>
-      {/* Once for the act rather than under every row: the same answer to the
-          same question, eight times over, was the loudest thing on screen. */}
+      {}
       <p className="type-caption">
         Change any of these later in Settings, or in{' '}
         <code className="font-mono">{SETTINGS_FILE}</code>.

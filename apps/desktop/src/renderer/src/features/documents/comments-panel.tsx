@@ -1,10 +1,3 @@
-/**
- * A note's comment threads, beside its text (docs/features/note-comments.md):
- * open and resolved, each with the passage it is about, its comments, a
- * reply and Resolve or Reopen; above them the thread being started on the
- * selection. A thread whose passage is gone from the note is detached, never
- * dropped. Pressing a thread's passage shows it in the text.
- */
 import { useState } from 'react'
 import {
   commentByline,
@@ -37,7 +30,6 @@ import { EmptyState } from '@/composites/empty-state'
 
 type Shown = 'open' | 'resolved'
 
-/** When a comment was written, to the minute. */
 function when(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
@@ -200,10 +192,8 @@ export function CommentsPanel({
   onCommentSelection,
 }: {
   load: ThreadsLoad
-  /** The threads whose passage is in the text now. */
   placed: ReadonlySet<string>
   active: string | null
-  /** The passage a new thread is being written on. */
   draft: CommentAnchor | null
   onSelect: (id: string) => void
   onDraftSubmit: (body: string) => Promise<void>
@@ -212,7 +202,6 @@ export function CommentsPanel({
   onResolve: (id: string, resolved: boolean) => Promise<void>
   onRetry: () => void
   onClose: () => void
-  /** Start a thread on the text's selection; null with nothing selected. */
   onCommentSelection: (() => void) | null
 }) {
   const [shown, setShown] = useState<Shown>('open')

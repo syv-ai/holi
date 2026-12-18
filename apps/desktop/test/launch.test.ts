@@ -46,7 +46,6 @@ describe('launchPlan', () => {
     expect(plan.verbatim).toBe(true)
     expect(plan.args.slice(0, 3)).toEqual(['/d', '/s', '/c'])
     const line = ['C:\\Users\\Ada Lovelace\\npm\\claude.cmd', 'agents', '--json']
-    // The file once, then each ordinary argument is quoted for the batch call.
     const [file, ...rest] = line
     expect(plan.args[3]).toBe(`"${[`"${file}"`, ...rest.map((arg) => `"${arg}"`)].join(' ')}"`)
     for (const unsafe of [
@@ -166,7 +165,6 @@ describe('launchPlan', () => {
     expect(resolve).toHaveBeenCalledWith('pnpm', {})
     expect(plan.verbatim).toBe(true)
     expect(plan.args[3]).toContain('pnpm.cmd')
-    // Not found: the name goes to spawn as it is, which says why.
     expect(launchPlan('nope', [], { ...WIN, resolve: () => null }).file).toBe('nope')
   })
 
@@ -253,7 +251,6 @@ describe('a real .cmd on Windows', () => {
     async () => {
       const dir = await mkdtemp(join(tmpdir(), 'holi-launch-'))
       dirs.push(dir)
-      // A folder with a space in it, as a Windows account name can have.
       const packageDir = join(dir, 'Ada Lovelace', 'node_modules', 'fixture')
       await mkdir(packageDir, { recursive: true })
       await writeFile(
@@ -275,7 +272,6 @@ describe('a real .cmd on Windows', () => {
         })
         expect(JSON.parse(out)).toEqual(args)
       }
-      // A quote followed by a metacharacter must not run anything.
       expect(existsSync(join(dir, 'injected.txt'))).toBe(false)
     },
     30_000,
@@ -295,8 +291,6 @@ describe('spawnProgram', () => {
   })
 
   it('reports a start that throws as the error event every caller handles', async () => {
-    // A NUL cannot be in an argument: spawn throws synchronously, as it does
-    // for a .cmd it refuses (EINVAL).
     const child = spawnProgram(
       process.execPath,
       ['a\0b'],
@@ -389,8 +383,6 @@ describe('killTree', () => {
       const exited = { pid: 4242, exitCode: 0, signalCode: null }
       expect(killChildTree(exited, 'SIGKILL', 'win32', taskkill)).toBe(false)
       expect(taskkill).not.toHaveBeenCalled()
-      // A stale leader pid is not enough evidence to signal a group: it may
-      // have been recycled. The setup regression covers a real orphaned group.
       expect(killChildTree(exited, 'SIGKILL', 'linux')).toBe(false)
       expect(kill).not.toHaveBeenCalled()
       const running = { pid: 4242, exitCode: null, signalCode: null }
@@ -433,7 +425,6 @@ describe('killTree', () => {
   it.runIf(process.platform === 'win32')(
     'really stops a program and what it started',
     async () => {
-      // A parent that starts a child of its own and prints its pid.
       const script =
         'const c = require("child_process").spawn(process.execPath, ["-e", "setInterval(()=>0,1000)"], {stdio:"ignore"});' +
         'console.log(c.pid); setInterval(()=>0,1000)'
@@ -800,7 +791,6 @@ describe('execProgram', () => {
       const dir = await mkdtemp(join(tmpdir(), 'holi-exec-error-'))
       const pidFile = join(dir, 'pid')
       const descendant = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));process.send('ready');setInterval(()=>0,1000)`
-      // Signal readiness only after the descendant exists and has recorded its pid.
       const script = `const c=require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(descendant)}],{stdio:['ignore','ignore','ignore','ipc'],windowsHide:true,detached:true});c.once('message',()=>{${failureKind === 'maxBuffer' ? "process.stdout.write('x'.repeat(100000));" : "process.stdout.write('descendant-ready');"}});setInterval(()=>0,1000)`
       const { execProgram } = await import('../src/main/launch')
       let child: ReturnType<typeof execProgram> | undefined
@@ -877,7 +867,6 @@ describe('execProgram', () => {
           child.stdout!.on('data', (chunk: Buffer | string) => (output += chunk.toString()))
           child.stdin?.end()
         })
-        // Reuse the process-settling guard, not the execution deadline, for startup.
         await vi.waitFor(
           () => {
             expect(output).toContain('\n')

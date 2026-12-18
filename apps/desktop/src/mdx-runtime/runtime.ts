@@ -49,6 +49,13 @@ export const jsx = jsxRuntime.jsx
 export const jsxs = jsxRuntime.jsxs
 export default React
 
+export async function settle(): Promise<boolean> {
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  flushSync(() => {})
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  return true
+}
+
 export function mount(Graph: React.ComponentType, container: Element): boolean {
   let committed = false
   let failed = false

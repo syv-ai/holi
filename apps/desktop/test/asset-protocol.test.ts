@@ -14,9 +14,6 @@ describe('assetAbsPath', () => {
   })
 
   it('contains traversal within the root — the URL parser clamps "../" and "%2e%2e" to the host root', () => {
-    // Both raw and percent-encoded dot-segments are normalized away by the URL
-    // parser (clamped to root) before vaultRelPath ever sees them, so an escape
-    // attempt maps to a harmless in-root path (which then 404s), never outside.
     for (const url of [
       'holi-vault://vault/../../../etc/passwd',
       'holi-vault://vault/%2e%2e/%2e%2e/etc/passwd',

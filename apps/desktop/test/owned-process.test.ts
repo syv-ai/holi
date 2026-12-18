@@ -248,7 +248,6 @@ describe.skipIf(windows)('spawnOwnedProgram', () => {
       helper.beforeNativeSpawn = undefined
       vi.unstubAllEnvs()
       if (child) await drain(child)
-      // Do not remove an unconfirmed launch receipt if validation regresses.
       if ((await readdir(dir)).length === 0) await rm(dir, { recursive: true, force: true })
     }
   })
@@ -684,7 +683,6 @@ it.skipIf(windows)(
   'joins the real native launch when spawn throws before returning its child',
   () =>
     trackedLaunch(async (dir, retain, track) => {
-      // An exception code does not tell us where Node threw.
       const failure = Object.assign(new TypeError('parent setup failed after native spawn'), {
         code: 'ERR_INVALID_ARG_VALUE',
         cleanup: undefined as Promise<void> | undefined,
@@ -792,8 +790,6 @@ it.skipIf(windows).each([
       helper.holdCommand = (command) => {
         commands.push(command)
         if (command === gate) return blocked
-        // On the regression path only, don't let a queued signal mask exec
-        // by beating the provider to its first instruction.
         return (command === 'T' || command === 'K') && !existsSync(marker)
       }
       const child = spawnOwnedProgram('/usr/bin/touch', [marker], {
@@ -815,7 +811,6 @@ it.skipIf(windows).each([
       const kill = child.kill
       if ('timeout' in timing) {
         fired = new Promise((resolve) => {
-          // Observe Node's actual timer calling the public method, not a test timer.
           child.kill = (sig) => {
             const accepted = kill(sig)
             resolve({
@@ -988,7 +983,7 @@ it.skipIf(windows).each(['already aborted', 'S', 'G', 'G with proof fault'])(
             }
           }
           controller.abort('fixture')
-          expect(timeline).toEqual([]) // Only report non-admission after physical proof.
+          expect(timeline).toEqual([])
         }
         const cleanup = drain(child)!
         retain(cleanup)
@@ -1146,7 +1141,6 @@ it.skipIf(windows)(
         expect(inspectPosixOwnership(record)).toEqual({ state: 'confirmed', proof: 'settled' })
       }
     } finally {
-      // Both commands were rejected before the native call or transport creation.
       await rm(dir, { recursive: true, force: true })
     }
   },

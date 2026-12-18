@@ -1,4 +1,3 @@
-// Register the native/process mocks before importing the activation host.
 import {
   bounded,
   physical,
@@ -58,7 +57,6 @@ export async function withDrainActivation(
           failures.push(error)
         }
       }
-      // Vitest reports cleanup separately, preserving any original test failure.
       if (failures.length)
         throw new AggregateError(failures, `Drain fixture cleanup: ${ledger.root}`)
     } finally {

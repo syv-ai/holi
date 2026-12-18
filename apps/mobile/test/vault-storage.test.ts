@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runVaultStorageCheck } from '../app/vault-storage-check'
@@ -88,6 +88,52 @@ describe('vault storage with real directories', () => {
     expect(await readFile(join(outside, 'escape.md'), 'utf8')).toBe('outside')
   })
 
+  it('creates only beneath existing parents when requested and preserves collisions', async () => {
+    const base = await root()
+    const existing = join(base, 'existing')
+    await mkdir(existing)
+    const store = createVaultStorage(
+      nodeFiles,
+      { remote: 'holi/existing-parents', root: base },
+      { createParents: false },
+    )
+    await store.create('root.md', new TextEncoder().encode('root note'))
+    await store.create('existing/note.md', new TextEncoder().encode('created'))
+    expect(await readFile(join(existing, 'note.md'), 'utf8')).toBe('created')
+    await symlink(existing, join(base, 'linked'))
+    for (const path of ['linked/no.md', 'Existing/no.md', 'root.md/no.md', 'existing/note.md'])
+      await expect(store.create(path, new Uint8Array())).rejects.toThrow()
+    expect(await readFile(join(existing, 'note.md'), 'utf8')).toBe('created')
+    await expect(store.create('missing/note.md', new TextEncoder().encode('no'))).rejects.toThrow()
+    expect(await readdir(base)).not.toContain('missing')
+    const racingStore = createVaultStorage(
+      createNodeFiles(async (phase) => {
+        if (phase === 'publish') await writeFile(join(existing, 'racing.md'), 'another writer')
+      }),
+      { remote: 'holi/create-race', root: base },
+      { createParents: false },
+    )
+    await expect(
+      racingStore.create('existing/racing.md', new TextEncoder().encode('overwrite')),
+    ).rejects.toThrow()
+    expect(await readFile(join(existing, 'racing.md'), 'utf8')).toBe('another writer')
+  })
+
+  it('does not recreate a parent removed while a creation is staged', async () => {
+    const base = await root()
+    const parent = join(base, 'selected')
+    await mkdir(parent)
+    const store = createVaultStorage(
+      createNodeFiles(async (phase) => {
+        if (phase === 'publish') await rm(parent, { recursive: true })
+      }),
+      { remote: 'holi/removed-parent', root: base },
+      { createParents: false },
+    )
+    await expect(store.create('selected/note.md', new Uint8Array([1]))).rejects.toThrow()
+    expect(await readdir(base)).not.toContain('selected')
+  })
+
   it('keeps local documents readable and writable while hiding them from listing', async () => {
     const base = await root()
     const store = createVaultStorage(nodeFiles, { remote: 'holi/local', root: base })
@@ -102,6 +148,22 @@ describe('vault storage with real directories', () => {
     expect(new TextDecoder().decode(saved.bytes)).toBe('updated local')
     await expect(store.move('private.local.md', 'public.md', saved.revision)).rejects.toThrow()
     await expect(store.move('public.md', 'private.local.md', saved.revision)).rejects.toThrow()
+  })
+
+  it('preserves file identity for identical saves while rejecting stale revisions', async () => {
+    const base = await root()
+    const store = createVaultStorage(nodeFiles, { remote: 'holi/identity', root: base })
+    const bytes = new TextEncoder().encode('unchanged')
+    const created = await store.create('note.md', bytes)
+    const before = await stat(join(base, 'note.md'))
+    const saved = await store.save('note.md', bytes, created.revision)
+    const after = await stat(join(base, 'note.md'))
+    expect(saved.revision).toBe(created.revision)
+    expect(after.ino).toBe(before.ino)
+    await writeFile(join(base, 'note.md'), 'external change')
+    await expect(store.save('note.md', bytes, created.revision)).rejects.toThrow(
+      'Stale document revision',
+    )
   })
 
   it('does not publish local, secret, ignored or internal artifacts', async () => {

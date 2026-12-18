@@ -8,6 +8,7 @@ import type { Entry, NativeFiles } from './native-files'
 type Fault = 'stage-open' | 'stage-write' | 'stage-sync' | 'stage-close' | 'publish'
 interface NativeOptions {
   fault?: Fault
+  onFault?: (relative: string) => Fault | undefined
   onNativeIntegrationCheckpoint?: (phase: string, path: string) => void
   staged?: (event: { root: string; relative: string; stage: string }) => Promise<void>
 }
@@ -70,7 +71,6 @@ function equal(left: Uint8Array, right: Uint8Array): boolean {
   return left.length === right.length && left.every((byte, index) => byte === right[index])
 }
 
-/** Trusted staging is outside vault content, namespaced by the exact canonical root bytes. */
 function privateStages(root: string): string {
   const library = nativeIO.canonical(knownFolders.ios.library().path)
   let stageRoot = `${library}/HoliVaultStorage`
@@ -85,8 +85,6 @@ function privateStages(root: string): string {
     const parent = stageRoot
     stageRoot += `/${segment}`
     directory(stageRoot)
-    // Confirm even pre-existing directories: a prior mkdir may have outlived a
-    // failed parent fsync, so existence alone is not a durability guarantee.
     nativeIO.syncDirectory(parent)
     nativeIO.syncDirectory(stageRoot)
   }
@@ -94,8 +92,6 @@ function privateStages(root: string): string {
   return stageRoot
 }
 
-/** Move only direct, recognized legacy artifacts; unknown entries (including sibling-root
- * hex directories) remain untouched. A conflicting destination refuses recovery. */
 function migrateLegacyArtifacts(legacy: string, target: string): void {
   if (legacy === target || nativeIO.kind(legacy) !== 'directory') return
   for (const name of nativeIO.names(legacy)) {
@@ -119,9 +115,9 @@ function migrateLegacyArtifacts(legacy: string, target: string): void {
   }
 }
 
-/** The store serializes operations per canonical root, including first-use recovery. */
 export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
   const recovered = new Map<string, string>()
+  const fault = (relative: string) => options.onFault?.(relative) ?? options.fault
   const stages = (root: string): string => {
     const previous = recovered.get(root)
     if (previous) return previous
@@ -139,18 +135,20 @@ export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
     relative: string,
     bytes: Uint8Array,
     expected: Uint8Array | null,
+    createParents = expected === null,
   ) => {
-    const target = checkedPath(root, relative, expected === null)
+    let target = checkedPath(root, relative, createParents, expected === null && !createParents)
     if (expected !== null && !equal(nativeIO.read(target), expected)) throw new Error('Stale bytes')
     const stage = `${stages(root)}/stage-${NSUUID.UUID().UUIDString}.tmp`
     let owned = false
     try {
-      nativeIO.writeExclusive(stage, bytes, options.fault)
+      nativeIO.writeExclusive(stage, bytes, fault(relative))
       owned = true
       await options.staged?.({ root, relative, stage })
-      if (expected !== null && !equal(nativeIO.read(checkedPath(root, relative)), expected))
+      target = checkedPath(root, relative, createParents, expected === null && !createParents)
+      if (expected !== null && !equal(nativeIO.read(target), expected))
         throw new Error('Changed during save')
-      nativeIO.publish(stage, target, expected === null, options.fault)
+      nativeIO.publish(stage, target, expected === null, fault(relative))
       owned = false
     } finally {
       if (owned && nativeIO.kind(stage) === 'regular') nativeIO.removeFile(stage)
@@ -210,16 +208,14 @@ export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
       }
       nativeIO.syncDirectory(path.slice(0, path.lastIndexOf('/')))
     },
-    async create(root, relative, bytes) {
-      await publish(root, relative, bytes, null)
+    async create(root, relative, bytes, createOptions) {
+      await publish(root, relative, bytes, null, createOptions?.createParents ?? true)
     },
     async publish(root, relative, bytes, expected) {
       await publish(root, relative, bytes, expected)
     },
     async privateList(root) {
       const path = stages(root)
-      // Reconfirm deletion durability even when this adapter already cached the namespace.
-      // A prior unlink may have succeeded while this sync failed; absence is not yet durable.
       nativeIO.syncDirectory(path)
       return nativeIO.names(path).filter((name) => !stageNamePattern.test(name))
     },
@@ -241,9 +237,9 @@ export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
       )
         throw new Error('Stale private journal')
       const stage = `${directoryPath}/stage-${NSUUID.UUID().UUIDString}.tmp`
-      nativeIO.writeExclusive(stage, bytes, options.fault)
+      nativeIO.writeExclusive(stage, bytes, fault(name))
       try {
-        nativeIO.publish(stage, target, expected === null, options.fault)
+        nativeIO.publish(stage, target, expected === null, fault(name))
       } catch (error) {
         if (nativeIO.kind(stage) === 'regular') nativeIO.removeFile(stage)
         throw error

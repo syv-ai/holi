@@ -1,5 +1,4 @@
 /// <reference types="@nativescript/ios" />
-
 declare class HoliNativeFiles extends NSObject {
   static alloc(): HoliNativeFiles
   init(): this

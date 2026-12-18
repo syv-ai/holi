@@ -5,27 +5,30 @@ type QuitChannel = Pick<
   'onFlushRequest' | 'onFlushCancelled' | 'flushDone'
 >
 
-/** Hold editor text stable from the quit flush through process teardown.
- * A cancelled or failed request releases only its own lock, so retries and
- * late completions cannot unlock a newer shutdown.
- */
-export function listenForQuitFlush(channel: QuitChannel): () => void {
+export function listenForQuitFlush(
+  channel: QuitChannel,
+  prepareClose?: () => Promise<void>,
+): () => void {
   const pending = new Map<string, () => void>()
   function release(id: string): void {
     pending.get(id)?.()
     pending.delete(id)
   }
   const offCancel = channel.onFlushCancelled(({ id }) => release(id))
-  const offRequest = channel.onFlushRequest(({ id }) => {
+  const offRequest = channel.onFlushRequest(({ id, purpose }) => {
     if (pending.has(id)) return
     pending.set(id, freezeBuffers())
-    void flushAllBuffers().then(
-      () => channel.flushDone(id),
-      (error: unknown) => {
+    void flushAllBuffers()
+      .then(async () => {
+        if (!pending.has(id)) return
+        if (purpose === 'window-close') await prepareClose?.()
+        if (pending.has(id)) channel.flushDone(id)
+      })
+      .catch((error: unknown) => {
+        if (!pending.has(id)) return
         release(id)
         channel.flushDone(id, error instanceof Error ? error.message : String(error))
-      },
-    )
+      })
   })
   return () => {
     offCancel()

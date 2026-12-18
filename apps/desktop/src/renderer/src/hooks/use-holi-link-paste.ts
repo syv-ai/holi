@@ -4,7 +4,6 @@ import { keyTargetOf } from '@/lib/shortcuts'
 import { dialogOpen } from '@/lib/dialog-open'
 import { trpc } from '@/lib/trpc'
 
-/** Open a copied Holi link pasted onto the page; editable surfaces keep native paste. */
 export function useHoliLinkPaste(): void {
   useEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {

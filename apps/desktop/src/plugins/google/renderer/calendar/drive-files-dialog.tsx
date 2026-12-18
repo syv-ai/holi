@@ -74,7 +74,6 @@ export function DriveFilesDialog({
     selection.length > 0 &&
     selection.length <= slots &&
     selection.every(({ id }) => !attachedIds.has(id) && !unconfirmedIds.has(id))
-  // Pin only off-page selections so toggling results doesn't move them.
   const pageIds = new Set(page.files.map(({ id }) => id))
   const candidates = [...selection.filter(({ id }) => !pageIds.has(id)), ...page.files]
 
@@ -174,7 +173,7 @@ export function DriveFilesDialog({
             )}
           </DialogDescription>
         </DialogHeader>
-        {/* One height for both steps, so reviewing never resizes the dialog. */}
+        {}
         <DialogBody className="h-72">
           {confirming ? (
             <>

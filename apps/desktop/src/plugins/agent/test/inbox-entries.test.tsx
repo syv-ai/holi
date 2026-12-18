@@ -1,9 +1,3 @@
-/**
- * The Inbox's entries from the agent (docs/features/agent-inbox.md): newest
- * first, X dismisses one, being shown reads them all
- * while the unread keep their mark, and the count leaves out a waiting
- * session's own "needs you", which the session already counts.
- */
 import { render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
@@ -17,8 +11,6 @@ import { agentSessionsAtom, type AgentSession } from '../renderer/state/sessions
 import { agentsViewAtom } from '../renderer/state/agents-view'
 import { inboxEvents } from '../renderer/state/inbox'
 
-// These workflows run with the public settings contract enabled. Dynamic
-// settings loading and disabled views are covered in optional-navigation.
 vi.mock('@/plugin-api', async (original) => {
   const real = await original<typeof import('@/plugin-api')>()
   const { atom } = await import('jotai')
@@ -92,39 +84,38 @@ test('lists the entries, reads them, and keeps the unread marked', async () => {
   expect(within(rows[2]!).getByText('Mail checked')).not.toHaveClass('font-semibold')
 })
 
-test('the inbox-open event opens its actual session handler target', async () => {
-  const store = createStore()
-  store.set(activeRemoteAtom, 'syv/vault')
-  store.set(agentSessionsAtom, [
-    { id: 'j0123456789ab', provider: 'codex', name: 'Review', state: 'idle' } as AgentSession,
-  ])
-  agentCap.open.mockResolvedValueOnce({ ok: true, terminalId: 'codex-terminal' })
-  inboxEvents['inbox-open']!(
-    {
-      remote: 'syv/vault',
-      payload: {
-        id: 'job-entry',
-        at: new Date().toISOString(),
-        title: 'Review is ready',
-        line: 'Open the result.',
-        session: 'j0123456789ab',
+test.each([
+  { id: 'p0123456789ab', provider: 'codex', terminalId: 'codex-terminal' },
+  { id: 'pabcdef012345', provider: 'claude', terminalId: 'claude-terminal' },
+] as const)(
+  'the inbox-open event reopens the $provider session',
+  async ({ id, provider, terminalId }) => {
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv/vault')
+    store.set(agentSessionsAtom, [{ id, provider, name: 'Review', state: 'idle' } as AgentSession])
+    agentCap.open.mockResolvedValueOnce({ ok: true, terminalId })
+    inboxEvents['inbox-open']!(
+      {
+        remote: 'syv/vault',
+        payload: {
+          id: 'job-entry',
+          at: new Date().toISOString(),
+          title: 'Review is ready',
+          line: 'Open the result.',
+          session: id,
+        },
       },
-    },
-    store,
-  )
+      store,
+    )
 
-  await vi.waitFor(() =>
-    expect(store.get(agentsViewAtom)).toEqual({
-      kind: 'session',
-      id: 'j0123456789ab',
-    }),
-  )
-  expect(agentCap.open).toHaveBeenCalledWith('syv/vault', {
-    attach: 'j0123456789ab',
-    cols: 80,
-    rows: 24,
-  })
-})
+    await vi.waitFor(() => expect(store.get(agentsViewAtom)).toEqual({ kind: 'session', id }))
+    expect(agentCap.open).toHaveBeenCalledWith('syv/vault', {
+      attach: id,
+      cols: 80,
+      rows: 24,
+    })
+  },
+)
 
 test('X dismisses an entry', async () => {
   const user = userEvent.setup()
@@ -174,6 +165,5 @@ test("the count leaves out a waiting session's own entry", () => {
   store.set(agentSessionsAtom, [
     { id: 'abcd1234', provider: 'claude', name: 'Triage', state: 'needs-you' } as AgentSession,
   ])
-  // The session, and the one unread entry that is not its own.
   expect(store.get(inboxCountAtom)).toBe(2)
 })

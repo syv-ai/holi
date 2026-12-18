@@ -5,6 +5,7 @@ import { afterAll, afterEach, vi } from 'vitest'
 import { taskClaim } from '@holi/shared'
 import { createVaultHost, type VaultHost } from '../../src/main/vault/active-vault'
 import { seedVault } from './seed'
+import { makeClone, makeRemote, plainGit } from './git-fixtures'
 import { createCapabilityHost } from '../../src/main/capabilities/dispatch'
 import { createCapabilityRegistry } from '../../src/main/capabilities/registry'
 import { noCoreServices } from '../../src/main/capabilities/services'
@@ -21,7 +22,6 @@ import { VaultRegistry } from '../../src/main/vault/registry'
 
 export const REMOTE = 'syv-ai/1brain'
 export const TODAY = '2026-07-21'
-/** Tasks, still a core claim: what the scanner claims in these vaults. */
 export const TASKS = async () => [{ ...taskClaim, plugin: 'tasks' }]
 
 export const dirs: string[] = []
@@ -35,11 +35,6 @@ export const storage: SafeStorageLike = {
   decryptString: (buf) => Buffer.from(buf.toString('utf8').slice(4), 'base64').toString('utf8'),
 }
 
-/**
- * A session over a real store. Signed out unless `auth` is given — most suites
- * do not care, and the ones that do stub `session.api` directly rather than
- * scripting a network.
- */
 async function idleSession(base: string, auth?: StoredAuth): Promise<GitHubSession> {
   const store = new TokenStore(join(base, 'github-auth.enc'), storage)
   if (auth) await store.write(auth)
@@ -51,12 +46,6 @@ async function idleSession(base: string, auth?: StoredAuth): Promise<GitHubSessi
   })
 }
 
-/**
- * Hosts the running test built, closed after EACH test. Closing one with a vault
- * open commits, pushes and stops a watcher, about half a second; leaving them
- * all to one `afterAll` closed nineteen live vaults in a row and ran that hook
- * past its 10 s limit, with every one of them watching and ticking until then.
- */
 export const hosts: VaultHost[] = []
 
 afterEach(async () => {
@@ -67,10 +56,13 @@ export async function rig(
   files: Record<string, string> = {},
   auth?: StoredAuth,
   overridesOrPrepare:
-    | (Pick<RouterDeps, 'seed' | 'opened'> & {
+    | (Partial<Pick<RouterDeps, 'seed' | 'opened'>> & {
         reconcile?: RouterDeps['plugins']['reconcile']
         setDisplayed?: RouterDeps['plugins']['setDisplayed']
         prepareClone?: RouterDeps['prepareClone']
+        htmlPages?: RouterDeps['htmlPages']
+        htmlPageOwner?: RouterDeps['htmlPageOwner']
+        initializeGit?: boolean
       })
     | (() => Promise<void>) = {},
   onSeed: typeof seedVault = seedVault,
@@ -81,19 +73,20 @@ export async function rig(
       : overridesOrPrepare
   const base = await mkdtemp(join(tmpdir(), 'holi-rt-'))
   dirs.push(base)
-  const root = join(base, 'clone')
+  const root = await makeClone(await makeRemote())
+  if (overrides.initializeGit === false)
+    await rm(join(root, '.git'), { recursive: true, force: true })
   for (const [rel, text] of Object.entries(files)) {
-    await writeFile(join(root, rel), text, 'utf8').catch(async () => {
-      const { mkdir } = await import('node:fs/promises')
-      await mkdir(join(root, rel, '..'), { recursive: true })
-      await writeFile(join(root, rel), text, 'utf8')
-    })
+    await mkdir(join(root, rel, '..'), { recursive: true })
+    await writeFile(join(root, rel), text, 'utf8')
   }
-  // A real vault carries its seeded files, written at creation. Building the rig
-  // without them made every snapshot assertion here describe a vault that
-  // cannot exist.
-  await mkdir(root, { recursive: true })
   await seedVault(root)
+  if (overrides.initializeGit !== false) {
+    await plainGit(root, ['add', '-A'])
+    await plainGit(root, ['-c', 'core.hooksPath=/dev/null', 'commit', '-m', 'fixture vault'])
+    await plainGit(root, ['push', 'origin', 'main'])
+    await plainGit(root, ['fetch', 'origin'])
+  }
   const registry = new VaultRegistry(join(base, 'vaults.json'))
   await registry.add({
     remote: REMOTE,
@@ -102,13 +95,16 @@ export async function rig(
     lastOpenedAt: '2026-07-01T00:00:00Z',
   })
   const session = await idleSession(base, auth)
-  // Timers are effectively off: these tests drive the vault explicitly, and a
-  // background loop firing mid-assertion is noise, not coverage. The loop's own
-  // behaviour is tested in active-vault.test.ts.
   const host = createVaultHost({
     registry,
-    // Status observations must not contend with the fixture's explicit writes.
     gitDeps: { env: { GIT_OPTIONAL_LOCKS: '0' } },
+    resolveDefaultBranch: async () => 'main',
+    prepareClone: async (remote) => {
+      const entry = (await registry.list()).find((item) => item.remote === remote)
+      if (!entry) throw new Error(`no such vault: ${remote}`)
+      await overrides.prepareClone?.(entry.path)
+      await (overrides.seed ?? seedVault)(entry.path)
+    },
     claims: TASKS,
     onSnapshot: () => {},
     onSyncState: () => {},
@@ -117,13 +113,12 @@ export async function rig(
   hosts.push(host)
   const trashItem = vi.fn(async () => {})
   const showItemInFolder = vi.fn()
-  // Core's capabilities and the tasks', for `cap.run`.
   const capabilities = createCapabilityRegistry()
   capabilities.register(
     VAULT_NAMESPACES,
     vaultCapabilities({
-      updateSkills: async () => ({ summary: '', conflicts: null }),
-      pendingSkills: async () => [],
+      updateSkills: async () => ({ summary: '', conflicts: null, changed: [] }),
+      skillsStatus: async () => ({ pending: [], release: null, autoUpdate: false }),
       open: () => {},
       screenshot: async () => new Uint8Array(),
     }),
@@ -161,9 +156,11 @@ export async function rig(
     registry,
     session,
     host,
+    htmlPages: overrides.htmlPages,
+    htmlPageOwner: overrides.htmlPageOwner,
     userData: join(base, 'user-data'),
     vaultRoot: join(base, 'Holi'),
-    prepareClone: overrides.prepareClone ?? (async () => {}),
+    prepareClone: async () => {},
     openExternal: async () => {},
     trashItem,
     showItemInFolder,

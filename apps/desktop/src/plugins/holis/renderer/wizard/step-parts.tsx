@@ -1,4 +1,3 @@
-/** The pieces the wizard's steps share: a captioned field, the step heading, a fact row. */
 import { Clock } from 'lucide-react'
 import { cloneElement, isValidElement, useId } from 'react'
 import { Badge } from '@/components/ui/badge'
@@ -9,8 +8,6 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 
-/** A captioned control. The caption names the control: `Input`, `Textarea` and
- *  `Switch` are linked to it by id, the rest carry their own `aria-label`. */
 export function FormField({
   label,
   required,
@@ -49,7 +46,6 @@ export function FormField({
   )
 }
 
-/** The heading every step opens with, as the block's `StepHeading`. */
 export function StepHeading({
   title,
   description,
@@ -65,8 +61,6 @@ export function StepHeading({
   )
 }
 
-/** One row of an explaining list: its mark, a title, a line, and maybe the
- *  file it lives in. */
 export function Fact({
   icon: Glyph,
   title,
@@ -96,10 +90,6 @@ export function Fact({
   )
 }
 
-// ── 1. What a Holi is ─────────────────────────────────────────────────────
-
-/** A caption over a group of controls, where a wrapping label would steal
- *  their presses. */
 export function Labelled({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div role="group" aria-label={label} className="flex flex-col gap-1">
@@ -108,5 +98,3 @@ export function Labelled({ label, children }: { label: string; children: React.R
     </div>
   )
 }
-
-// ── 3. Who it is ──────────────────────────────────────────────────────────

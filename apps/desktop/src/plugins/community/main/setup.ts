@@ -1,12 +1,3 @@
-/**
- * Running a plugin's commands: its `setup` once per install, its `check` when
- * asked whether it can work now, and its `serve` per opened file
- * (`supervisor.ts`). Both are argv arrays from the manifest,
- * run without a shell, in the plugin's own folder, on the PATH a GUI launch
- * lacks (`toolPath`).
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { createWriteStream } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -18,15 +9,12 @@ import {
   withPath,
 } from '../../../main/plugin-api'
 
-/** What a command's `{file}`, `{vault}` and `{port}` stand for. */
 export interface CommandValues {
   file?: string
   vault?: string
   port?: number
 }
 
-/** `argv` with its placeholders filled in. One owner: setup and serve both
- *  expand through here. */
 export function expandCommand(argv: readonly string[], values: CommandValues): string[] {
   const fill: Record<string, string | undefined> = {
     '{file}': values.file,
@@ -42,16 +30,10 @@ export function expandCommand(argv: readonly string[], values: CommandValues): s
   )
 }
 
-/** The environment a plugin's commands run in. */
 export function pluginEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  // One PATH key: a Windows copy of `process.env` has `Path`, not `PATH`.
   return { ...withPath(process.env, toolPath()), FORCE_COLOR: '0', ...extra }
 }
 
-/**
- * Run `argv` in `cwd` to its end, its output going line by line to `onLine`
- * and whole to `logPath`. Resolves true for exit code 0.
- */
 export async function runSetup(args: {
   argv: readonly string[]
   cwd: string
@@ -91,8 +73,6 @@ export async function runSetup(args: {
     child.stdout?.on('data', take)
     child.stderr?.on('data', take)
     const stop = () => {
-      // POSIX descendants can keep the pipes open after the leader exits.
-      // Probe before signalling the group; Windows uses the exact Job channel.
       if (platform === 'win32') {
         if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
       } else if (!killChildTree(child, 'SIGKILL') && child.exitCode === null) {
@@ -110,8 +90,6 @@ export async function runSetup(args: {
       result = await joined
     } catch (error) {
       report(String(error))
-      // A failed receipt doesn't wait for held child pipes. Still close our log
-      // and preserve the typed proof failure even if log output also fails.
       throw error
     }
     if (result.error) report(`could not run ${command}: ${result.error.message}`)
@@ -122,20 +100,13 @@ export async function runSetup(args: {
     detach()
     lines.flush()
     log.end()
-    // Even a log write error cannot substitute for closing its file handle.
     await closed
   }
   return ok && !logFailed && !args.signal?.aborted
 }
 
-/** How long a plugin's `check` may take before it counts as failed. */
 const CHECK_TIMEOUT_MS = 10_000
 
-/**
- * Run a plugin's `check` in `cwd`, its output ignored. Resolves true for exit
- * code 0 within `timeoutMs`; a check still running then, or when `signal`
- * aborts, is killed, with anything it started, and fails.
- */
 export async function runCheck(args: {
   argv: readonly string[]
   cwd: string
@@ -145,7 +116,6 @@ export async function runCheck(args: {
   if (args.signal?.aborted) return false
   const platform = process.platform
   const [command, ...rest] = args.argv
-  // Its own process group, so a kill stops what it started too.
   const child = spawnOwnedProgram(command!, rest, {
     cwd: args.cwd,
     env: pluginEnv(),
@@ -169,7 +139,6 @@ export async function runCheck(args: {
         args.signal?.removeEventListener('abort', stop)
       })
   }
-  // Preserve the POSIX check's group signal and immediate timeout answer.
   return new Promise((resolve) => {
     const finish = (ok: boolean) => {
       clearTimeout(timer)
@@ -189,7 +158,6 @@ export async function runCheck(args: {
   })
 }
 
-/** A line splitter over chunks of output. */
 export function splitLines(onLine: (line: string) => void) {
   let rest = ''
   return {

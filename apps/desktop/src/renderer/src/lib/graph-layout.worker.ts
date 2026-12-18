@@ -1,7 +1,3 @@
-/**
- * The graph view's layout, off the main thread: at the node cap it takes about
- * a second, which on the page would freeze the whole window.
- */
 import { layoutGraph, type Point } from './graph-layout'
 
 export interface LayoutRequest {

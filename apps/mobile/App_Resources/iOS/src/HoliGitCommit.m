@@ -1,7 +1,8 @@
+#import "HoliGitCommitInternal.h"
 #import "HoliGitIntegration.h"
 #import "HoliGitTree.h"
-#import "HoliGitIntegrationJournal.h"
 #import "HoliManagedIdentity.h"
+#import <git2/sys/repository.h>
 #import <dirent.h>
 #import <errno.h>
 #import <fcntl.h>
@@ -73,19 +74,21 @@ static BOOL HGCRemote(id remote) {
          [parts[0] rangeOfCharacterFromSet:invalid].location == NSNotFound &&
          [parts[1] rangeOfCharacterFromSet:invalid].location == NSNotFound;
 }
-static BOOL HGCBranch(id branch) {
-  if (!HGCString(branch, 220) || [branch hasPrefix:@"-"] || [branch isEqual:@"HEAD"])
+static BOOL HGCBranch(id branch, BOOL retained) {
+  NSUInteger limit = retained ? PATH_MAX - sizeof("refs/remotes/origin/.lock") : 220;
+  if (!HGCString(branch, limit) || (!retained && ([branch hasPrefix:@"-"] || [branch isEqual:@"HEAD"])))
     return NO;
   NSString *ref = [@"refs/heads/" stringByAppendingString:branch];
   NSArray *parts = nil;
   int valid = 0;
-  if (!HNGPathParts(ref, &parts) || parts.count > 16 ||
+  if (!HNGPathParts(ref, &parts) || (!retained && parts.count > 16) ||
       git_reference_name_is_valid(&valid, ref.UTF8String) < 0 || !valid)
     return NO;
   for (NSString *part in parts)
-    if ([part.lowercaseString hasSuffix:@".lock"] || [part.lowercaseString isEqual:@".git"])
+    if ([part.lowercaseString hasSuffix:@".lock"] || [part.lowercaseString isEqual:@".git"] ||
+        (retained && HGCBytes(part).length > NAME_MAX))
       return NO;
-  return YES;
+  return !retained || HGCBytes(parts.lastObject).length + strlen(".lock") <= NAME_MAX;
 }
 static BOOL HGCOid(id oid) {
   return HGCString(oid, 40) && [oid length] == 40 &&
@@ -98,8 +101,6 @@ static NSString *HGCOidText(const git_oid *oid) {
   return [NSString stringWithUTF8String:git_oid_tostr(text, sizeof(text), oid)];
 }
 static NSString *HGCDecimal(unsigned long long value) { return [NSString stringWithFormat:@"%llu", value]; }
-// Birth time travels with the inode through renames. Generation is additionally
-// required for an untouched preimage, but ctime can change on an owned rename.
 static NSDictionary *HGCOwner(struct stat s) {
   return @{
     @"dev" : HGCDecimal((unsigned long long)s.st_dev),
@@ -138,7 +139,6 @@ static BOOL HGCWitness(id value, mode_t type, BOOL generation) {
   return HNGUnsignedMatches(value[@"type"], type);
 }
 static BOOL HGCFlag(id value) { return !value || value == (__bridge id)kCFBooleanTrue; }
-// nil is error; NSNull is observed absence. Neither name lookup follows a link.
 static id HGCRead(int parent, NSString *name, NSDictionary **witness, NSError **error) {
   struct stat before, after, named;
   int fd = openat(parent, name.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -185,8 +185,6 @@ static BOOL HGCNamedFile(int parent, NSString *name, id witness, BOOL generation
     return NO;
   return generation ? [HGCGeneration(st) isEqual:witness] : HGCOwns(HGCOwner(st), witness);
 }
-// Keep the checked inode alive across the syscall, and check the actual inode
-// renamed by the kernel. A name lookup before rename is not a compare-and-swap.
 static int HGCHold(int parent, NSString *name) {
   return openat(parent, name.fileSystemRepresentation, O_EVTONLY | O_SYMLINK | O_CLOEXEC);
 }
@@ -248,15 +246,14 @@ static id HGCDirectory(int gitFD, NSString *path, NSError **error) {
   return HGCOwner(st);
 }
 
-// Fixed publication/lock roles; recovery never accepts paths or filenames from
-// the durable plan except for the verified branch component of these names.
 static NSArray *HGCPublications(void) { return @[ @"ref", @"headLog", @"refLog", @"index" ]; }
-static NSArray *HGCLocks(void) {
-  return @[ @"index", @"ref", @"head", @"packed", @"config", @"headLog", @"refLog" ];
+static NSArray *HGCLocks(NSDictionary *paths) {
+  NSArray *ordinary = @[ @"index", @"ref", @"head", @"packed", @"config", @"headLog", @"refLog" ];
+  return paths[@"incoming"] ? [ordinary arrayByAddingObjectsFromArray:@[@"incoming", @"managed"]] : ordinary;
 }
-static NSDictionary *HGCPaths(NSString *branch) {
+static NSDictionary *HGCPaths(NSString *branch, BOOL retained) {
   NSString *ref = [@"refs/heads/" stringByAppendingString:branch];
-  return @{
+  NSDictionary *paths = @{
     @"index" : @"index",
     @"ref" : ref,
     @"head" : @"HEAD",
@@ -267,10 +264,14 @@ static NSDictionary *HGCPaths(NSString *branch) {
     @"managed" : @"holi-managed.json",
     @"exclude" : @"info/exclude"
   };
+  if (!retained) return paths;
+  NSMutableDictionary *merge = [paths mutableCopy];
+  merge[@"incoming"] = [@"refs/remotes/origin/" stringByAppendingString:branch];
+  return merge;
 }
 static NSArray *HGCDirectories(NSDictionary *paths) {
   NSMutableSet *dirs = [NSMutableSet set];
-  for (NSString *role in HGCLocks())
+  for (NSString *role in HGCLocks(paths))
     for (NSString *parent = [paths[role] stringByDeletingLastPathComponent]; parent.length;
          parent = parent.stringByDeletingLastPathComponent)
       [dirs addObject:parent];
@@ -283,7 +284,6 @@ static NSString *HGCSlot(NSString *prefix, NSString *role) {
   return [NSString stringWithFormat:@"%@-%@", prefix, role];
 }
 static BOOL HGCNoOperation(int gitFD, NSError **error) {
-  // These names are state, not content; never open a foreign operation's files.
   for (NSString *name in @[
          @"MERGE_HEAD",
          @"MERGE_MSG",
@@ -355,7 +355,7 @@ static NSDictionary *HGCCaptureMetadata(int gitFD, NSDictionary *paths, NSError 
     images[role] = bytes;
     owners[role] = witness;
   }
-  for (NSString *role in HGCLocks()) {
+  for (NSString *role in HGCLocks(paths)) {
     if (HGCLiveRead(gitFD, HGCLockPath(paths, role), NULL, error) != NSNull.null) {
       HGCFail(error, @"Existing or unsafe Git lock");
       return nil;
@@ -364,13 +364,15 @@ static NSDictionary *HGCCaptureMetadata(int gitFD, NSDictionary *paths, NSError 
   return @{@"images" : images, @"preimages" : owners, @"directories" : dirs};
 }
 
-static BOOL HGCPlan(NSDictionary *manifest) {
+static BOOL HGCPlan(NSDictionary *manifest, BOOL retained) {
   NSDictionary *plan = manifest[@"plan"];
-  if (![plan isKindOfClass:NSDictionary.class] || plan.count != 6 || !HGCBranch(manifest[@"branch"]) ||
+  if (![plan isKindOfClass:NSDictionary.class] || plan.count != (retained ? 7 : 6) || retained != (plan[@"incomingOID"] != nil) || !HGCBranch(manifest[@"branch"], retained) ||
       !HGCRemote(manifest[@"remote"]) || !HGCOid(plan[@"parentOID"]) || !HGCOid(plan[@"treeOID"]) ||
-      !HGCOid(plan[@"commitOID"]) || [plan[@"parentOID"] isEqual:plan[@"commitOID"]])
+      !HGCOid(plan[@"commitOID"]) || [plan[@"parentOID"] isEqual:plan[@"commitOID"]] ||
+      (plan[@"incomingOID"] && (!HGCOid(plan[@"incomingOID"]) || [plan[@"incomingOID"] isEqual:plan[@"parentOID"]] ||
+                               [plan[@"incomingOID"] isEqual:plan[@"commitOID"]])))
     return NO;
-  NSDictionary *paths = HGCPaths(manifest[@"branch"]);
+  NSDictionary *paths = HGCPaths(manifest[@"branch"], retained);
   NSDictionary *old = plan[@"preimages"], *dirs = plan[@"directories"];
   NSArray *directoryNames = HGCDirectories(paths);
   if (![old isKindOfClass:NSDictionary.class] || old.count != paths.count ||
@@ -387,13 +389,14 @@ static BOOL HGCPlan(NSDictionary *manifest) {
          (old[@"ref"] != NSNull.null || old[@"packed"] != NSNull.null) &&
          ((old[@"managed"] == NSNull.null) == (manifest[@"nativeId"] == NSNull.null));
 }
-static NSDictionary *HGCProgress(NSDictionary *manifest) {
-  if (!HGCPlan(manifest))
+static NSDictionary *HGCProgress(NSDictionary *manifest, BOOL retained) {
+  if (!HGCPlan(manifest,retained))
     return nil;
   id c = manifest[@"progress"][@"coordinator"];
   if (!c && !manifest[@"progress"])
     return @{@"phase" : @"preparing", @"directories" : @{}, @"locks" : @{}, @"publications" : @{}};
-  if (![c isKindOfClass:NSDictionary.class] || !HGCFlag(c[@"ready"]) ||
+  if (![c isKindOfClass:NSDictionary.class] || !HGCFlag(c[@"ready"]) || !HGCFlag(c[@"published"]) ||
+      (c[@"published"] && (!retained || ![c[@"phase"] isEqual:@"complete"] || !c[@"ready"])) ||
       ![@[ @"preparing", @"staged", @"abandon", @"cleanup", @"complete" ]
           containsObject:c[@"phase"] ?: NSNull.null] ||
       ![c[@"directories"] isKindOfClass:NSDictionary.class] ||
@@ -413,14 +416,16 @@ static NSDictionary *HGCProgress(NSDictionary *manifest) {
     return nil;
   for (NSString *kind in @[ @"locks", @"publications" ]) {
     NSDictionary *items = c[kind];
-    NSArray *roles = [kind isEqual:@"locks"] ? HGCLocks() : HGCPublications();
+    NSArray *roles = [kind isEqual:@"locks"] ? HGCLocks(HGCPaths(manifest[@"branch"], retained)) : HGCPublications();
     if (ready && items.count != roles.count)
       return nil;
     for (NSString *role in items) {
       id w = items[role];
       if (![roles containsObject:role] || ![w isKindOfClass:NSDictionary.class] ||
           !HGCWitness(w[@"owner"], S_IFREG, NO) || !HGCFlag(w[@"acquired"]) || !HGCFlag(w[@"retiring"]) ||
-          !HGCFlag(w[@"cleanup"]) || (w[@"cleanup"] && !w[@"retiring"]) ||
+          !HGCFlag(w[@"cleanup"]) || !HGCFlag(w[@"released"]) || (w[@"cleanup"] && !w[@"retiring"]) ||
+          (w[@"released"] && (!retained || !w[@"retiring"] || !w[@"acquired"] || ![kind isEqual:@"locks"] ||
+                             ![@[@"cleanup", @"complete"] containsObject:phase])) ||
           (w[@"acquired"] && (!ready || ![kind isEqual:@"locks"])) ||
           (w[@"retiring"] && [@[ @"preparing", @"staged" ] containsObject:phase]) ||
           ([phase isEqual:@"complete"] && !w[@"cleanup"]))
@@ -428,6 +433,46 @@ static NSDictionary *HGCProgress(NSDictionary *manifest) {
     }
   }
   return c;
+}
+
+static NSDictionary *HGCEmbeddedManifest(NSDictionary *manifest) {
+  id c = manifest[@"progress"][@"coordinator"];
+  if (![c isKindOfClass:NSDictionary.class]) return nil;
+  id completion = c[@"completion"], ack = c[@"acknowledgment"];
+  if (![ack isKindOfClass:NSDictionary.class]) return nil;
+  if (![completion isKindOfClass:NSDictionary.class] || [completion count] != 4 ||
+      !HGCString(completion[@"attempt"],36) || ![[NSUUID alloc] initWithUUIDString:completion[@"attempt"]] ||
+      ![completion[@"acknowledgmentId"] isEqual:ack[@"id"]] ||
+      ![completion[@"plan"] isKindOfClass:NSDictionary.class] || ![completion[@"publisher"] isKindOfClass:NSDictionary.class]) return nil;
+  NSDictionary *p = completion[@"plan"];
+  if (![p[@"parentOID"] isEqual:ack[@"headOid"]] || ![p[@"incomingOID"] isEqual:ack[@"incomingOid"]] ||
+      ![p[@"treeOID"] isEqual:ack[@"treeOid"]]) return nil;
+  return @{@"plan":p, @"progress":@{@"coordinator":completion[@"publisher"]}, @"root":manifest[@"root"],
+    @"remote":manifest[@"remote"], @"branch":manifest[@"branch"], @"nativeId":manifest[@"nativeId"]};
+}
+
+BOOL HGCValidateRetainedCommit(NSDictionary *manifest) {
+  NSDictionary *progress = manifest[@"progress"];
+  id c = progress[@"coordinator"];
+  if (![c isKindOfClass:NSDictionary.class] || ![c[@"phase"] isEqual:@"completing"] ||
+      c[@"abortAttempt"] || [progress[@"fileDirection"] isEqual:@"inverse"] ||
+      ![manifest[@"plan"][@"version"] isEqual:@2] || [manifest[@"finalized"] boolValue]) return NO;
+  NSDictionary *view = HGCEmbeddedManifest(manifest);
+  if (!view || !HGCProgress(view,YES)) return NO;
+  NSDictionary *index = view[@"plan"][@"preimages"][@"index"];
+  id witness = c[@"acknowledgment"][@"indexIdentity"];
+  if (index == (id)NSNull.null || ![witness isKindOfClass:NSDictionary.class] ||
+      [view[@"plan"][@"directories"] allKeysForObject:NSNull.null].count) return NO;
+  for (NSString *key in @[@"dev",@"ino",@"type"]) {
+    unsigned long long value = 0;
+    if (![witness[key] isKindOfClass:NSNumber.class] || !HNGParseUnsigned(witness[key], ULLONG_MAX, &value) ||
+        !HNGUnsignedMatches(index[key], value)) return NO;
+  }
+  return YES;
+}
+
+static NSString *HGCAttemptPrefix(NSDictionary *completion) {
+  return [NSString stringWithFormat:@"completion-%@-",completion[@"attempt"]];
 }
 
 static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary *plan, NSData *index,
@@ -439,43 +484,71 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
 @property(nonatomic, copy) NSDictionary *manifest;
 @property(nonatomic, copy) NSDictionary *paths;
 @property(nonatomic, copy) NSDictionary *state;
+@property(nonatomic, copy) NSDictionary *embedding;
+@property(nonatomic, copy) NSDictionary *retainedOwners;
+@property(nonatomic, copy) NSString *acknowledgedIndex;
+@property(nonatomic, copy) BOOL (^validateBeforeRef)(NSError **);
+- (instancetype)initWithJournal:(HoliGitIntegrationJournal *)journal retainedOwners:(NSDictionary *)owners error:(NSError **)error;
 - (instancetype)initWithJournal:(HoliGitIntegrationJournal *)journal error:(NSError **)error;
 - (BOOL)stageOld:(NSDictionary *)oldImages new:(NSDictionary *)newImages error:(NSError **)error;
 - (BOOL)audit:(NSError **)error;
-- (BOOL)publishPrepared:(HoliPreparedGitTree *)prepared native:(HoliNativeGit *)native error:(NSError **)error;
-- (BOOL)recoverWithGit:(HoliNativeGit *)native root:(NSString *)root error:(NSError **)error;
+- (BOOL)publishChecking:(BOOL (^)(NSError **))validate close:(BOOL (^)(NSError **))closePreparation native:(HoliNativeGit *)native error:(NSError **)error;
+- (BOOL)recoverWithGit:(HoliNativeGit *)native root:(NSString *)root validate:(BOOL (^)(NSError **))validate error:(NSError **)error;
 @end
 
 @implementation HGCTransaction
 - (instancetype)initWithJournal:(HoliGitIntegrationJournal *)journal error:(NSError **)error {
-  if (!(self = [super init]))
-    return nil;
+  return [self initWithJournal:journal retainedOwners:nil error:error];
+}
+- (instancetype)initWithJournal:(HoliGitIntegrationJournal *)journal retainedOwners:(NSDictionary *)owners error:(NSError **)error {
+  if (!(self = [super init])) return nil;
   _journal = journal;
-  _manifest = [journal readState:error];
-  _state = HGCProgress(_manifest);
+  NSDictionary *outer = [journal readState:error];
+  _retainedOwners = owners;
+  _embedding = owners ? outer[@"progress"][@"coordinator"][@"completion"] : nil;
+  _acknowledgedIndex = owners ? outer[@"progress"][@"coordinator"][@"acknowledgment"][@"resultIndex"] : nil;
+  _manifest = owners ? HGCEmbeddedManifest(outer) : outer;
+  _state = _manifest ? HGCProgress(_manifest,owners != nil) : nil;
   if (!_state) {
     HGCFail(error, @"Invalid durable commit plan or progress");
     return nil;
   }
-  _paths = HGCPaths(_manifest[@"branch"]);
+  _paths = HGCPaths(_manifest[@"branch"], owners != nil);
   return self;
 }
+- (NSString *)slot:(NSString *)prefix role:(NSString *)role {
+  NSString *name = HGCSlot(prefix,role);
+  return _embedding ? [HGCAttemptPrefix(_embedding) stringByAppendingString:name] : name;
+}
+- (NSString *)image:(NSString *)prefix role:(NSString *)role {
+  return _acknowledgedIndex && [role isEqual:@"index"] ? _acknowledgedIndex : [self slot:prefix role:role];
+}
 - (BOOL)store:(NSDictionary *)state error:(NSError **)error {
-  if (![_journal replaceProgress:@{@"coordinator" : state} error:error])
-    return NO;
+  NSDictionary *progress = @{@"coordinator" : state};
+  if (_embedding) {
+    NSDictionary *outer = [_journal readState:error];
+    NSMutableDictionary *p = [outer[@"progress"] mutableCopy], *c = [p[@"coordinator"] mutableCopy];
+    if (![c[@"completion"] isEqual:_embedding]) return HGCFail(error,@"Retained commit ownership changed");
+    NSMutableDictionary *completion = [_embedding mutableCopy];
+    completion[@"publisher"] = state;
+    c[@"completion"] = completion; p[@"coordinator"] = c; progress = p;
+    if (![_journal replaceProgress:progress error:error]) return NO;
+    _embedding = [completion copy];
+  } else if (![_journal replaceProgress:progress error:error]) return NO;
   _state = [state copy];
   return YES;
 }
 - (BOOL)phase:(NSString *)phase error:(NSError **)error {
   NSMutableDictionary *next = [_state mutableCopy];
   next[@"phase"] = phase;
+  if (_embedding && [phase isEqual:@"complete"] && [_state[@"phase"] isEqual:@"cleanup"]) next[@"published"] = @YES;
   if ([phase isEqual:@"staged"])
     next[@"ready"] = @YES;
   return [self store:next error:error];
 }
 - (BOOL)update:(NSString *)kind role:(NSString *)role witness:(id)witness error:(NSError **)error {
   NSMutableDictionary *next = [_state mutableCopy], *items = [next[kind] mutableCopy];
-  items[role] = witness;
+  items[role] = [witness copy];
   next[kind] = items;
   return [self store:next error:error];
 }
@@ -533,7 +606,7 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
               bytes:(NSData *)bytes
                mode:(mode_t)mode
               error:(NSError **)error {
-  NSString *name = HGCSlot([kind isEqual:@"locks"] ? @"lock" : @"publish", role);
+  NSString *name = [self slot:[kind isEqual:@"locks"] ? @"lock" : @"publish" role:role];
   __block NSError *recordError = nil;
   BOOL ok = [_journal stageOwned:name parent:_journal.transactionFD mode:mode bytes:bytes
                        record:^BOOL(struct stat st) {
@@ -550,16 +623,16 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
   if (![self audit:error])
     return NO;
   for (NSString *role in _paths)
-    if (oldImages[role] != NSNull.null && ![_journal writeArtifact:oldImages[role]
-                                                             named:HGCSlot(@"old", role)
+    if ((!_acknowledgedIndex || ![role isEqual:@"index"]) && oldImages[role] != NSNull.null && ![_journal writeArtifact:oldImages[role]
+                                                             named:[self slot:@"old" role:role]
                                                              error:error])
       return NO;
   for (NSString *role in HGCPublications())
-    if (![_journal writeArtifact:newImages[role] named:HGCSlot(@"new", role) error:error])
+    if ((!_acknowledgedIndex || ![role isEqual:@"index"]) && ![_journal writeArtifact:newImages[role] named:[self slot:@"new" role:role] error:error])
       return NO;
   if (![self prepareDirectories:error])
     return NO;
-  for (NSString *role in HGCLocks())
+  for (NSString *role in HGCLocks(_paths))
     if (![self stageSource:@"locks" role:role bytes:NSData.data mode:0600 error:error])
       return NO;
   for (NSString *role in HGCPublications())
@@ -576,26 +649,31 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
   return [self phase:@"staged" error:error] && [self audit:error];
 }
 
-// Unknown names, even private ones, are not cleanup authority. The journal
-// owns its artifacts; this coordinator owns only the two fixed source sets.
+- (NSDictionary *)journalOwner:(NSDictionary *)witness {
+  return @{@"dev":@(strtoull([witness[@"dev"] UTF8String],NULL,10)), @"ino":@(strtoull([witness[@"ino"] UTF8String],NULL,10)), @"type":@(S_IFREG)};
+}
 - (BOOL)privateInventory:(NSDictionary *)manifest error:(NSError **)error {
   NSMutableSet *names =
       [NSMutableSet setWithArray:@[ @".", @"..", @"lease", @"manifest.json", @"manifest.tmp" ]];
   for (NSString *role in _state[@"locks"])
     if (!_state[@"locks"][role][@"cleanup"])
-      [names addObject:HGCSlot(@"lock", role)];
+      [names addObject:[self slot:@"lock" role:role]];
   for (NSString *role in _state[@"publications"])
     if (!_state[@"publications"][role][@"cleanup"])
-      [names addObject:HGCSlot(@"publish", role)];
+      [names addObject:[self slot:@"publish" role:role]];
   NSMutableSet *images = [NSMutableSet set];
   for (NSString *role in _paths)
-    if (_manifest[@"plan"][@"preimages"][role] != NSNull.null)
-      [images addObject:HGCSlot(@"old", role)];
+    if ((!_acknowledgedIndex || ![role isEqual:@"index"]) && _manifest[@"plan"][@"preimages"][role] != NSNull.null)
+      [images addObject:[self slot:@"old" role:role]];
   for (NSString *role in HGCPublications())
-    [images addObject:HGCSlot(@"new", role)];
+    if (!_acknowledgedIndex || ![role isEqual:@"index"]) [images addObject:[self slot:@"new" role:role]];
   for (NSDictionary *record in manifest[@"artifacts"]) {
     NSString *name = record[@"name"];
     NSString *phase = manifest[@"artifactProgress"][name];
+    if (_embedding && ![name hasPrefix:HGCAttemptPrefix(_embedding)]) {
+      if ([name hasPrefix:@"completion-"]) return HGCFail(error,@"Foreign merge completion artifact retained");
+      continue;
+    }
     if (![images containsObject:name] ||
         (_state[@"ready"] && ![_state[@"phase"] isEqual:@"complete"] && ![phase isEqual:@"ready"]))
       return HGCFail(error, @"Unexpected commit image evidence");
@@ -614,6 +692,21 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
   }
   if (_state[@"ready"] && images.count)
     return HGCFail(error, @"Missing durable commit images");
+  if (_embedding) {
+    NSMutableDictionary *owners = [_retainedOwners mutableCopy];
+    for (NSString *role in _state[@"locks"]) {
+      NSDictionary *w = _state[@"locks"][role];
+      if (!w[@"cleanup"]) owners[[self slot:@"lock" role:role]] = [self journalOwner:w[@"owner"]];
+    }
+    for (NSString *role in _state[@"publications"]) {
+      NSDictionary *w = _state[@"publications"][role];
+      if (w[@"cleanup"]) continue;
+      NSString *name = [self slot:@"publish" role:role];
+      id before = _manifest[@"plan"][@"preimages"][role];
+      owners[name] = [self journalOwner:before != NSNull.null && HGCNamedFile(_journal.transactionFD,name,before,NO) ? before : w[@"owner"]];
+    }
+    return [_journal validateOwnedEntries:owners error:error];
+  }
   int fd = openat(_journal.transactionFD, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   DIR *dir = fd >= 0 ? fdopendir(fd) : NULL;
   if (!dir) {
@@ -639,32 +732,76 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
   return ok || HGCFail(error, @"Unknown private commit entry retained");
 }
 
-- (NSDictionary *)inspect:(NSError **)error {
+- (BOOL)verifyPublishedRole:(NSString *)role error:(NSError **)error {
+  if (![HGCPublications() containsObject:role]) return YES;
+  NSDictionary *identity = nil;
+  id live = HGCLiveRead(_journal.gitFD, _paths[role], &identity, error);
+  NSData *image = [_journal readArtifactNamed:[self image:@"new" role:role] error:error];
+  return (image && [live isEqual:image] && HGCOwns(identity, _state[@"publications"][role][@"owner"]) &&
+          ([identity[@"mode"] intValue] & 0777) == [self modeForRole:role] &&
+          (![role isEqual:@"ref"] || [image isEqual:HGCBytes([_manifest[@"plan"][@"commitOID"] stringByAppendingString:@"\n"])])) ||
+         HGCFail(error, @"Published merge metadata was replaced or changed before lock retirement");
+}
+- (BOOL)verifyRetainedCleanup:(NSError **)error {
+  if (![self directoriesBound:error] || !HGCNoOperation(_journal.gitFD,error)) return NO;
+  for (NSString *role in @[@"head", @"config", @"packed", @"incoming", @"managed"]) {
+    NSDictionary *current = nil;
+    if (!HGCLiveRead(_journal.gitFD, _paths[role], &current, error) || ![current isEqual:_manifest[@"plan"][@"preimages"][role]])
+      return HGCFail(error, @"Merge checkout identity changed before retained cleanup");
+  }
+  for (NSString *role in HGCLocks(_paths)) {
+    NSDictionary *w = _state[@"locks"][role], *owner = nil;
+    if (w[@"cleanup"] || w[@"released"]) continue;
+    NSDictionary *retired = nil;
+    id scratch = w[@"retiring"] ? HGCRead(_journal.transactionFD, [self slot:@"lock" role:role], &retired, error) : NSNull.null;
+    if (!scratch) return NO;
+    if (scratch != NSNull.null) {
+      if (![scratch length] && HGCOwns(retired, w[@"owner"])) continue;
+      return HGCFail(error, @"Retired merge lock evidence changed");
+    }
+    id live = HGCLiveRead(_journal.gitFD, HGCLockPath(_paths, role), &owner, error);
+    if (!live || live == NSNull.null || [live length] || !HGCOwns(owner, w[@"owner"]))
+      return HGCFail(error, @"Foreign or missing Git lock before retained cleanup");
+    if (![self verifyPublishedRole:role error:error]) return NO;
+  }
+  return [_journal validateFence:error] && [self directoriesBound:error];
+}
+- (NSDictionary *)inspectForRecovery:(BOOL)recovering error:(NSError **)error {
   NSError *failure = nil;
   NSDictionary *layout = nil;
   @autoreleasepool {
-    layout = [self inspectMetadata:&failure];
+    layout = [self inspectMetadataForRecovery:recovering error:&failure];
   }
   if (!layout && error)
     *error = failure ?: HNGPathError(EINVAL, @"Commit evidence is invalid");
   return layout;
 }
-- (NSDictionary *)inspectMetadata:(NSError **)error {
+- (NSDictionary *)inspect:(NSError **)error {
+  return [self inspectForRecovery:NO error:error];
+}
+- (NSDictionary *)inspectMetadataForRecovery:(BOOL)recovering error:(NSError **)error {
   NSDictionary *manifest = [_journal readState:error];
-  if (!manifest || ![HGCProgress(manifest) isEqual:_state] || ![self privateInventory:manifest error:error]) {
+  NSDictionary *view = _embedding ? HGCEmbeddedManifest(manifest) : manifest;
+  if (!view || ![view[@"plan"] isEqual:_manifest[@"plan"]] || ![HGCProgress(view,_embedding != nil) isEqual:_state] ||
+      (_embedding && ![manifest[@"progress"][@"coordinator"][@"completion"] isEqual:_embedding]) ||
+      ![self privateInventory:manifest error:error]) {
     HGCFail(error, @"Commit evidence changed");
     return nil;
   }
-  if ([@[ @"complete", @"cleanup" ] containsObject:_state[@"phase"]])
+  NSString *phase = _state[@"phase"];
+  if ([@[@"complete", @"cleanup"] containsObject:phase]) {
+    if (_embedding && ([phase isEqual:@"cleanup"] || _state[@"published"]) && ![self verifyRetainedCleanup:error])
+      return nil;
     return @{};
+  }
   if (![self directoriesBound:error] || !HGCNoOperation(_journal.gitFD, error))
     return nil;
   NSMutableDictionary *locked = [NSMutableDictionary dictionary], *published = [NSMutableDictionary dictionary];
   BOOL ready = _state[@"ready"] != nil;
-  for (NSString *role in HGCLocks()) {
+  for (NSString *role in HGCLocks(_paths)) {
     NSDictionary *liveID = nil, *privateID = nil;
     id live = HGCLiveRead(_journal.gitFD, HGCLockPath(_paths, role), &liveID, error);
-    id scratch = HGCRead(_journal.transactionFD, HGCSlot(@"lock", role), &privateID, error);
+    id scratch = HGCRead(_journal.transactionFD, [self slot:@"lock" role:role], &privateID, error);
     NSDictionary *w = _state[@"locks"][role];
     if (!live || !scratch ||
         (live != NSNull.null && (!ready || w[@"cleanup"] || !HGCOwns(liveID, w[@"owner"]) || [live length])) ||
@@ -677,17 +814,22 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
     }
     locked[role] = @(live != NSNull.null);
   }
-  for (NSString *role in _paths) {
+  NSMutableArray *roles = [HGCPublications() mutableCopy];
+  for (NSString *role in _paths)
+    if (![roles containsObject:role]) [roles addObject:role];
+  for (NSString *role in roles) {
     NSDictionary *liveID = nil, *privateID = nil;
-    id live = HGCLiveRead(_journal.gitFD, _paths[role], &liveID, error);
-    id originalID = manifest[@"plan"][@"preimages"][role];
+    BOOL unownedIndex = _embedding && (recovering || [phase isEqual:@"abandon"]) && [role isEqual:@"index"] &&
+                        ![published[@"ref"] boolValue] && ![locked[role] boolValue];
+    id live = unownedIndex ? NSNull.null : HGCLiveRead(_journal.gitFD, _paths[role], &liveID, error);
+    id originalID = view[@"plan"][@"preimages"][role];
     if (!live)
       return nil;
-    id old = ready && originalID != NSNull.null ? [_journal readArtifactNamed:HGCSlot(@"old", role) error:error]
+    id old = ready && originalID != NSNull.null ? [_journal readArtifactNamed:[self image:@"old" role:role] error:error]
                                                 : originalID;
     if (!old)
       return nil;
-    BOOL same = [liveID isEqual:originalID] && (!ready || [live isEqual:old]);
+    BOOL same = unownedIndex || ([liveID isEqual:originalID] && (!ready || [live isEqual:old]));
     BOOL target = [HGCPublications() containsObject:role];
     if (!target) {
       if (same)
@@ -696,14 +838,14 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
       return nil;
     }
     NSDictionary *w = _state[@"publications"][role];
-    id scratch = HGCRead(_journal.transactionFD, HGCSlot(@"publish", role), &privateID, error);
+    id scratch = HGCRead(_journal.transactionFD, [self slot:@"publish" role:role], &privateID, error);
     if (!scratch)
       return nil;
-    NSData *image = ready ? [_journal readArtifactNamed:HGCSlot(@"new", role) error:error] : nil;
+    NSData *image = ready ? [_journal readArtifactNamed:[self image:@"new" role:role] error:error] : nil;
     if (ready && !image)
       return nil;
     if (ready && [role isEqual:@"ref"] &&
-        ![image isEqual:HGCBytes([manifest[@"plan"][@"commitOID"] stringByAppendingString:@"\n"])]) {
+        ![image isEqual:HGCBytes([view[@"plan"][@"commitOID"] stringByAppendingString:@"\n"])]) {
       HGCFail(error, @"Prepared branch image does not name its exact commit");
       return nil;
     }
@@ -739,13 +881,12 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
     } else
       any = YES;
   }
-  NSString *phase = _state[@"phase"];
   if ([phase isEqual:@"abandon"] && any) {
     HGCFail(error, @"Commit cleanup disposition changed");
     return nil;
   }
   if ([phase isEqual:@"staged"] && any)
-    for (NSString *role in HGCLocks())
+    for (NSString *role in HGCLocks(_paths))
       if (![locked[role] boolValue] || !_state[@"locks"][role][@"acquired"]) {
         HGCFail(error, @"A publication lost its exclusive lock");
         return nil;
@@ -759,11 +900,11 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
 }
 
 - (BOOL)acquireLocks:(NSError **)error {
-  for (NSString *role in HGCLocks()) {
+  for (NSString *role in HGCLocks(_paths)) {
     NSDictionary *layout = [self inspect:error];
     if (!layout)
       return NO;
-    NSString *path = HGCLockPath(_paths, role), *slot = HGCSlot(@"lock", role);
+    NSString *path = HGCLockPath(_paths, role), *slot = [self slot:@"lock" role:role];
     int parent = [self parent:path error:error];
     if (parent < 0)
       return NO;
@@ -788,10 +929,10 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
   NSDictionary *layout = [self inspect:error];
   if (!layout)
     return NO;
-  for (NSString *lock in HGCLocks())
+  for (NSString *lock in HGCLocks(_paths))
     if (![layout[@"locks"][lock] boolValue])
       return HGCFail(error, @"Commit publication requires all exclusive locks");
-  NSString *path = _paths[role], *slot = HGCSlot(@"publish", role);
+  NSString *path = _paths[role], *slot = [self slot:@"publish" role:role];
   int parent = [self parent:path error:error];
   if (parent < 0)
     return NO;
@@ -807,6 +948,10 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
          (swap ? HGCMatchesHeld(old, expected, YES) && HGCNamedHeld(parent, live, old)
                : HGCNamedFile(parent, live, NSNull.null, YES));
     if (ok && _checkpoint) _checkpoint(@"commit-before-metadata-move", path);
+    if (ok && _embedding) {
+      if ([role isEqual:@"ref"] && _validateBeforeRef) ok = _validateBeforeRef(error);
+      ok = ok && [self audit:error];
+    }
     if (ok) {
       ok = renameatx_np(txn, slot.fileSystemRepresentation, parent, live.fileSystemRepresentation,
                         swap ? RENAME_SWAP : RENAME_EXCL) == 0;
@@ -815,9 +960,6 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
                          HGCMatchesHeld(source, _state[@"publications"][role][@"owner"], NO);
         BOOL displaced = !swap || (HGCNamedHeld(txn, slot, old) && HGCDisplacedUnchanged(old, expected));
         if (!installed || !displaced) {
-          // Put the displaced name back only while both endpoints are still
-          // bound. Never force-overwrite a later writer. If either endpoint
-          // changes again, retain both inodes as evidence and fail closed.
           int actualOld = swap ? HGCHold(txn, slot) : -1;
           BOOL endpoints = HGCNamedHeld(parent, live, source) &&
                            (swap ? HGCNamedHeld(txn, slot, actualOld)
@@ -852,7 +994,7 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
 }
 - (BOOL)retireLock:(NSString *)role witness:(NSDictionary *)w wasRetiring:(BOOL)wasRetiring
              error:(NSError **)error {
-  NSString *path = HGCLockPath(_paths, role), *slot = HGCSlot(@"lock", role), *live = path.lastPathComponent;
+  NSString *path = HGCLockPath(_paths, role), *slot = [self slot:@"lock" role:role], *live = path.lastPathComponent;
   NSArray *parts = nil;
   if (![_journal validateFence:error] || !HNGPathParts(path, &parts)) return NO;
   int txn = _journal.transactionFD, parent = HNGOpenParent(_journal.gitFD, parts);
@@ -863,8 +1005,6 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
                (!directory.length || [HGCOwner(st) isEqual:[self directoryOwner:directory]]);
   if (!bound) {
     if (parent >= 0) close(parent);
-    // Staging may not have installed a preclaimed directory. After a durable
-    // retirement intent, an already released name needs no live parent.
     return (wasRetiring || (!_state[@"ready"] && openError == ENOENT)) ||
            HGCFail(error, @"Commit lock parent changed before retirement");
   }
@@ -873,17 +1013,16 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
   BOOL owned = HGCMatchesHeld(held, w[@"owner"], NO);
   BOOL ok;
   if (!owned) {
-    // A cooperative Git writer may create a new lock as soon as the old one
-    // is gone. It is not part of this cleanup, whether or not its bytes match.
     ok = wasRetiring || (held < 0 && saved == ENOENT && !w[@"acquired"]);
   } else {
     ok = HGCNamedHeld(parent, live, held) && !fstat(held, &st) && st.st_size == 0;
     if (ok && _checkpoint) _checkpoint(@"commit-before-lock-retire", path);
+    if (ok && _embedding && [_state[@"phase"] isEqual:@"cleanup"])
+      ok = HGCNamedHeld(parent, live, held) && [self verifyPublishedRole:role error:error];
     if (ok) {
       ok = renameatx_np(parent, live.fileSystemRepresentation, txn, slot.fileSystemRepresentation, RENAME_EXCL) == 0;
       if (ok && (!HGCNamedHeld(txn, slot, held) || !HGCMatchesHeld(held, w[@"owner"], NO) ||
                  fstat(held, &st) || st.st_size != 0)) {
-        // Exclusive restore: never force-replace a subsequently created lock.
         int foreign = HGCHold(txn, slot);
         if (HGCNamedHeld(txn, slot, foreign) &&
             !renameatx_np(txn, slot.fileSystemRepresentation, parent, live.fileSystemRepresentation, RENAME_EXCL)) {
@@ -910,14 +1049,20 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
     w[@"retiring"] = @YES;
     if (![self update:kind role:role witness:w error:error]) return NO;
   }
-  BOOL lock = [kind isEqual:@"locks"];
-  if (lock && ![self retireLock:role witness:w wasRetiring:wasRetiring error:error]) return NO;
-  NSString *slot = HGCSlot(lock ? @"lock" : @"publish", role);
-  id owner = !lock && [_state[@"phase"] isEqual:@"cleanup"] ? _manifest[@"plan"][@"preimages"][role] : w[@"owner"];
+  BOOL lock = [kind isEqual:@"locks"], cleaning = [_state[@"phase"] isEqual:@"cleanup"];
+  if (lock && !w[@"released"] && ![self retireLock:role witness:w wasRetiring:wasRetiring error:error]) return NO;
+  NSString *slot = [self slot:lock ? @"lock" : @"publish" role:role];
+  id owner = !lock && cleaning ? _manifest[@"plan"][@"preimages"][role] : w[@"owner"];
   NSDictionary *actual = nil;
   id bytes = HGCRead(_journal.transactionFD, slot, &actual, error);
+  if (lock && _embedding && cleaning && !w[@"released"]) {
+    if (!bytes || bytes == NSNull.null || [bytes length] || !HGCOwns(actual, owner))
+      return HGCFail(error, @"Merge lock release has no owned retirement witness");
+    w[@"released"] = @YES;
+    if (![self update:kind role:role witness:w error:error]) return NO;
+  }
   if (bytes != NSNull.null && !lock && [_state[@"phase"] isEqual:@"cleanup"] && owner != NSNull.null) {
-    NSData *image = [_journal readArtifactNamed:HGCSlot(@"old", role) error:error];
+    NSData *image = [_journal readArtifactNamed:[self image:@"old" role:role] error:error];
     if (![bytes isEqual:image]) return HGCFail(error, @"Displaced metadata changed before cleanup");
   }
   if (!bytes || (bytes != NSNull.null && (!HGCOwns(actual, owner) || (lock && [bytes length]))) ||
@@ -933,30 +1078,31 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
   if (![_state[@"phase"] isEqual:phase] && ![self phase:phase error:error]) return NO;
   if (![self audit:error]) return NO;
   if (_checkpoint && [phase isEqual:@"cleanup"]) _checkpoint(@"commit-cleanup", @"");
+  if (_embedding && ![self audit:error]) return NO;
   for (NSString *role in HGCPublications())
     if (![self retire:@"publications" role:role error:error]) return NO;
-  for (NSString *role in [HGCLocks() reverseObjectEnumerator])
+  for (NSString *role in [HGCLocks(_paths) reverseObjectEnumerator])
     if (![self retire:@"locks" role:role error:error]) return NO;
-  return [self audit:error] && [self phase:@"complete" error:error] && [_journal finalizeCompleted:error];
+  return [self audit:error] && [self phase:@"complete" error:error] && (_embedding || [_journal finalizeCompleted:error]);
 }
 - (BOOL)beginCleanup:(NSError **)error {
   NSDictionary *layout = [self inspect:error];
   if (!layout) return NO;
   for (NSString *role in HGCPublications())
     if (![layout[@"published"][role] boolValue]) return HGCFail(error, @"Commit was not fully published");
-  // This durable transition is the last assertion about published metadata.
-  // Once any lock is released, independent Git updates are legitimate.
   return [self finish:@"cleanup" error:error];
 }
-- (BOOL)publishPrepared:(HoliPreparedGitTree *)prepared native:(HoliNativeGit *)native error:(NSError **)error {
+- (BOOL)publishChecking:(BOOL (^)(NSError **))validate close:(BOOL (^)(NSError **))closePreparation native:(HoliNativeGit *)native error:(NSError **)error {
   if (_checkpoint)
     _checkpoint(@"commit-journal", @"");
-  if (![prepared validateWorkingCopyWithError:error] || ![self acquireLocks:error])
+  if (!validate(error) || ![self acquireLocks:error])
     return NO;
-  NSData *index = [_journal readArtifactNamed:@"new-index" error:error];
+  NSData *index = [_journal readArtifactNamed:[self image:@"new" role:@"index"] error:error];
   if (!index || !HGCVerifyObjects(native, _manifest[@"root"], _manifest[@"plan"], index, error) ||
-      ![prepared validateWorkingCopyWithError:error] || ![prepared closeWithError:error])
+      (!_embedding && (!validate(error) || !closePreparation(error))))
     return NO;
+  if (_embedding && _checkpoint) _checkpoint(@"merge-completion-prepared", @"");
+  if (_embedding) _validateBeforeRef = validate;
   for (NSString *role in HGCPublications()) {
     if (![self publish:role error:error]) return NO;
     if ([role isEqual:@"ref"] && !HGCVerifyObjects(native, _manifest[@"root"], _manifest[@"plan"], index, error))
@@ -965,8 +1111,6 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
   return [self beginCleanup:error];
 }
 
-// A loose object can decompress correctly while claiming another object's
-// filename. Verify bytes ourselves, independent of libgit2's cache/settings.
 static BOOL HGCExactObject(git_odb *odb, const git_oid *expected, git_object_t type, size_t *remaining) {
   git_odb_object *raw = NULL;
   git_oid actual;
@@ -1005,7 +1149,6 @@ static int HGCVerifyTreeEntry(const char *prefix, const git_tree_entry *entry, v
                         &check->remaining)) return GIT_EUSER;
     [check->verified addObject:key];
   } else {
-    // Do not reuse a blob verification as authority for a tree (or vice versa).
     size_t size;
     git_object_t kind;
     if (git_odb_read_header(&size, &kind, check->odb, oid) ||
@@ -1020,25 +1163,37 @@ static int HGCVerifyTreeEntry(const char *prefix, const git_tree_entry *entry, v
   if (mode == GIT_FILEMODE_TREE) return 0;
   check->leaves++;
   if (!check->index) return 0;
-  // Index cache-tree extensions are only hints. Match the actual stage-zero
-  // entries (including literal path, mode and object), with no extra entries.
   const git_index_entry *item = git_index_get_bypath(check->index, path, 0);
   return item && !strcmp(item->path, path) && item->mode == mode && git_oid_equal(&item->id, oid) ? 0 : GIT_EUSER;
 }
 
-// Read only a fresh isolated metadata snapshot, never working files.
 static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary *plan, NSData *index,
                              NSError **error) {
   HoliGitSnapshot *snapshot = nil;
-  git_repository *repo = [native openSafeRepository:root snapshot:&snapshot error:error];
-  if (!repo)
-    return NO;
-  git_oid commitOID, parentOID, treeOID;
+  git_repository *repo = NULL;
+  if (plan[@"incomingOID"]) {
+    snapshot = [[HoliGitSnapshot alloc] initWithObjectsAtRoot:root error:error];
+    if (!snapshot) return NO;
+    NSString *objects = [snapshot.path stringByAppendingPathComponent:@".git/objects"];
+    git_odb *odb = NULL;
+    BOOL opened = !git_odb_open(&odb, objects.fileSystemRepresentation) &&
+                  !git_repository_new(&repo) && !git_repository_set_odb(repo, odb);
+    git_odb_free(odb);
+    if (!opened) {
+      git_repository_free(repo);
+      return HGCFail(error, @"Cannot open isolated commit object database");
+    }
+  } else {
+    repo = [native openSafeRepository:root snapshot:&snapshot error:error];
+    if (!repo) return NO;
+  }
+  git_oid commitOID, parentOID, incomingOID, treeOID;
   git_commit *commit = NULL;
   git_tree *tree = NULL;
   git_odb *odb = NULL;
   git_index *parsed = NULL;
   size_t remaining = 512 * 1024 * 1024;
+  NSString *incoming = plan[@"incomingOID"];
   BOOL valid =
       !git_oid_fromstr(&commitOID, [plan[@"commitOID"] UTF8String]) &&
       !git_oid_fromstr(&parentOID, [plan[@"parentOID"] UTF8String]) &&
@@ -1046,7 +1201,9 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
       HGCExactObject(odb, &commitOID, GIT_OBJECT_COMMIT, &remaining) &&
       HGCExactObject(odb, &parentOID, GIT_OBJECT_COMMIT, &remaining) &&
       HGCExactObject(odb, &treeOID, GIT_OBJECT_TREE, &remaining) &&
-      !git_commit_lookup(&commit, repo, &commitOID) && git_commit_parentcount(commit) == 1 &&
+      !git_commit_lookup(&commit, repo, &commitOID) && git_commit_parentcount(commit) == (incoming ? 2 : 1) &&
+      (!incoming || (!git_oid_fromstr(&incomingOID,incoming.UTF8String) &&
+       HGCExactObject(odb,&incomingOID,GIT_OBJECT_COMMIT,&remaining) && git_oid_equal(git_commit_parent_id(commit,1),&incomingOID))) &&
       git_oid_equal(git_commit_parent_id(commit, 0), &parentOID) &&
       git_oid_equal(git_commit_tree_id(commit), &treeOID) && !git_tree_lookup(&tree, repo, &treeOID);
   if (valid && index) {
@@ -1069,20 +1226,28 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
   BOOL closed = [snapshot closeWithError:error];
   return (valid && closed) || HGCFail(error, @"Installed commit or its exact parent/tree is unavailable");
 }
-- (BOOL)recoverWithGit:(HoliNativeGit *)native root:(NSString *)root error:(NSError **)error {
-  NSDictionary *layout = [self inspect:error];
+- (BOOL)recoverWithGit:(HoliNativeGit *)native root:(NSString *)root validate:(BOOL (^)(NSError **))validate error:(NSError **)error {
+  NSDictionary *layout = [self inspectForRecovery:YES error:error];
   if (!layout)
     return NO;
+  if (_embedding) {
+    if (!validate(error)) return NO;
+    BOOL published = [layout[@"published"][@"ref"] boolValue] || [_state[@"phase"] isEqual:@"cleanup"] || _state[@"published"];
+    if (published) {
+      NSData *index = [_journal readArtifactNamed:[self image:@"new" role:@"index"] error:error];
+      if (!index || !HGCVerifyObjects(native,root,_manifest[@"plan"],index,error)) return NO;
+    }
+    if (_checkpoint) _checkpoint(@"merge-completion-recovering", @"");
+    if (![[self inspectForRecovery:YES error:error] isEqual:layout]) return HGCFail(error,@"Merge completion evidence changed during recovery");
+  }
   if ([_state[@"phase"] isEqual:@"complete"])
-    return [_journal finalizeCompleted:error];
+    return _embedding || [_journal finalizeCompleted:error];
   if ([_state[@"phase"] isEqual:@"cleanup"])
     return [self finish:@"cleanup" error:error];
-  // No working files are read during recovery. If no branch was published,
-  // discard the transaction and let the next capture see the newest work.
   if (![layout[@"published"][@"ref"] boolValue])
     return [self finish:@"abandon" error:error];
-  NSData *index = [_journal readArtifactNamed:@"new-index" error:error];
-  if (!index || !HGCVerifyObjects(native, root, _manifest[@"plan"], index, error))
+  NSData *index = [_journal readArtifactNamed:[self image:@"new" role:@"index"] error:error];
+  if (!index || (!_embedding && !HGCVerifyObjects(native, root, _manifest[@"plan"], index, error)))
     return NO;
   for (NSString *role in HGCPublications())
     if (![self publish:role error:error])
@@ -1091,28 +1256,31 @@ static BOOL HGCVerifyObjects(HoliNativeGit *native, NSString *root, NSDictionary
 }
 @end
 
-static NSString *HGCCreateCommit(HoliPreparedGitTree *prepared, NSDictionary *metadata, NSString **actor,
+static NSString *HGCCreateCommit(git_repository *repo, NSString *parentOID, NSString *incomingOID, NSString *treeOID, NSDictionary *metadata, NSString **actor,
                                  NSError **error) {
-  git_oid parentID, treeID, oid;
+  git_oid parentID, incomingID, treeID, oid;
   git_tree *tree = NULL;
-  git_commit *parent = NULL;
+  git_commit *parent = NULL, *incoming = NULL;
   git_signature *sig = NULL;
-  git_repository *repo = prepared.repository;
   NSString *name = metadata[@"author"][@"name"], *email = metadata[@"author"][@"email"];
-  int rc = git_oid_fromstr(&parentID, [prepared.result[@"parentOID"] UTF8String]);
+  int rc = git_oid_fromstr(&parentID, parentOID.UTF8String);
   if (!rc)
-    rc = git_oid_fromstr(&treeID, [prepared.result[@"treeOID"] UTF8String]);
+    rc = git_oid_fromstr(&treeID, treeOID.UTF8String);
   if (!rc)
     rc = git_commit_lookup(&parent, repo, &parentID);
+  if (!rc && incomingOID) {
+    rc = git_oid_fromstr(&incomingID,incomingOID.UTF8String);
+    if (!rc) rc = git_commit_lookup(&incoming,repo,&incomingID);
+  }
   if (!rc)
     rc = git_tree_lookup(&tree, repo, &treeID);
   if (!rc)
     rc = git_signature_now(&sig, name.UTF8String, email.UTF8String);
   if (!rc && (strcmp(sig->name, name.UTF8String) || strcmp(sig->email, email.UTF8String)))
     rc = GIT_EINVALIDSPEC;
-  const git_commit *parents[] = {parent};
+  const git_commit *parents[] = {parent,incoming};
   if (!rc)
-    rc = git_commit_create(&oid, repo, NULL, sig, sig, NULL, [metadata[@"message"] UTF8String], tree, 1,
+    rc = git_commit_create(&oid, repo, NULL, sig, sig, NULL, [metadata[@"message"] UTF8String], tree, incomingOID ? 2 : 1,
                            parents);
   if (!rc) {
     int offset = sig->when.offset, magnitude = abs(offset);
@@ -1122,6 +1290,7 @@ static NSString *HGCCreateCommit(HoliPreparedGitTree *prepared, NSDictionary *me
   git_signature_free(sig);
   git_tree_free(tree);
   git_commit_free(parent);
+  git_commit_free(incoming);
   if (rc < 0) {
     HGCFail(error, @"Could not create the exact requested commit");
     return nil;
@@ -1148,11 +1317,106 @@ static NSDictionary *HGCImages(NSDictionary *old, NSDictionary *plan, NSData *in
   return images;
 }
 
+static BOOL HGCSelectedMerge(git_repository *repo, NSString *branch, NSDictionary *ack, NSError **error) {
+  git_reference *head = NULL, *incoming = NULL;
+  NSDictionary *paths = HGCPaths(branch,YES);
+  BOOL ok = !git_repository_head(&head,repo) && git_reference_type(head) == GIT_REFERENCE_DIRECT &&
+    [paths[@"ref"] isEqual:[NSString stringWithUTF8String:git_reference_name(head)]] &&
+    [ack[@"headOid"] isEqual:HGCOidText(git_reference_target(head))] &&
+    !git_reference_lookup(&incoming,repo,[paths[@"incoming"] UTF8String]) && git_reference_type(incoming) == GIT_REFERENCE_DIRECT &&
+    [ack[@"incomingOid"] isEqual:HGCOidText(git_reference_target(incoming))];
+  git_reference_free(incoming);
+  git_reference_free(head);
+  return ok || HGCFail(error,@"Retained parents no longer describe the selected branch and incoming ref");
+}
+
+NSDictionary *HGCCompleteRetainedCommit(HoliNativeGit *native, HoliGitIntegrationJournal *journal,
+    NSDictionary *ack, NSDictionary *metadata, NSData *index, NSDictionary *privateOwners,
+    BOOL (^validate)(NSError **), NSError **error) {
+  NSDictionary *manifest = [journal readState:error];
+  if (!manifest || !validate(error)) return nil;
+  NSString *root = manifest[@"root"], *branch = manifest[@"branch"];
+  NSDictionary *settled = manifest[@"progress"][@"coordinator"];
+  if (!HGCBranch(branch, YES) || ![settled[@"phase"] isEqual:@"settled"] || ![settled[@"acknowledgment"] isEqual:ack]) {
+    HGCFail(error, @"Invalid retained completion selection");
+    return nil;
+  }
+  NSDictionary *paths = HGCPaths(branch,YES);
+  NSDictionary *before = HGCCaptureMetadata(journal.gitFD,paths,error);
+  if (!before || ![before[@"images"][@"index"] isEqual:index]) return nil;
+  if ([before[@"directories"] allKeysForObject:NSNull.null].count) {
+    HGCFail(error,@"Retained publication directories changed");
+    return nil;
+  }
+  HoliGitSnapshot *snapshot = nil;
+  git_repository *repo = [native openSafeRepository:root snapshot:&snapshot error:error];
+  if (!repo) return nil;
+  NSString *ours = ack[@"headOid"], *theirs = ack[@"incomingOid"], *tree = ack[@"treeOid"], *actor = nil;
+  NSSet *objects = HNGLooseObjects(snapshot.path);
+  NSString *commit = HGCSelectedMerge(repo,branch,ack,error) ? HGCCreateCommit(repo,ours,theirs,tree,metadata,&actor,error) : nil;
+  BOOL installed = commit && [journal validateFence:error] && HNGInstallTreeObjects(snapshot.path,objects,journal.rootFD,journal.gitFD,repo,error);
+  git_repository_free(repo);
+  if (![snapshot closeWithError:error] || !installed) return nil;
+  NSDictionary *plan = @{@"parentOID":ours,@"incomingOID":theirs,@"treeOID":tree,@"commitOID":commit,
+    @"preimages":before[@"preimages"],@"directories":before[@"directories"],@"managedRecord":before[@"preimages"][@"managed"]};
+  NSDictionary *images = HGCImages(before[@"images"],plan,index,actor,error);
+  if (!images || !HGCVerifyObjects(native,root,plan,index,error) || !validate(error) ||
+      ![before isEqual:HGCCaptureMetadata(journal.gitFD,paths,error)]) return nil;
+  NSUInteger budget = 0;
+  for (NSDictionary *artifact in manifest[@"artifacts"]) budget += [artifact[@"size"] unsignedIntegerValue];
+  for (NSString *role in before[@"images"]) {
+    id image = before[@"images"][role];
+    if (![role isEqual:@"index"] && image != NSNull.null) budget += [image length];
+  }
+  for (NSString *role in images) if (![role isEqual:@"index"]) budget += [images[role] length];
+  if (budget > 128 * 1024 * 1024 || [manifest[@"artifacts"] count] + paths.count + images.count > 1000) {
+    HGCFail(error,@"Merge completion exceeds artifact budget");
+    return nil;
+  }
+  NSDictionary *publisher = @{@"phase":@"preparing",@"directories":@{},@"locks":@{},@"publications":@{}};
+  NSDictionary *completion = @{@"attempt":NSUUID.UUID.UUIDString,@"acknowledgmentId":ack[@"id"],@"plan":plan,@"publisher":publisher};
+  NSMutableDictionary *progress = [manifest[@"progress"] mutableCopy], *c = [progress[@"coordinator"] mutableCopy];
+  c[@"phase"] = @"completing"; c[@"completion"] = completion; progress[@"coordinator"] = c;
+  NSMutableDictionary *prospective = [manifest mutableCopy];
+  prospective[@"progress"] = progress;
+  NSData *encoded = [NSJSONSerialization dataWithJSONObject:prospective options:0 error:error];
+  if (!encoded || encoded.length + 14000 > 65536) {
+    HGCFail(error,@"Merge completion exceeds durable witness budget");
+    return nil;
+  }
+  if (![journal replaceState:prospective error:error]) return nil;
+  HGCTransaction *txn = [[HGCTransaction alloc] initWithJournal:journal retainedOwners:privateOwners error:error];
+  txn.checkpoint = journal.checkpoint;
+  if (!txn || ![txn stageOld:before[@"images"] new:images error:error] || ![txn publishChecking:validate close:nil native:native error:error]) return nil;
+  return @{@"outcome":@"completed",@"treeOID":tree,@"branch":branch,@"commitOID":commit,@"parentOIDs":@[ours,theirs]};
+}
+
+HGCRetainedDisposition HGCRecoverRetainedCommit(HoliNativeGit *native, HoliGitIntegrationJournal *journal,
+    NSDictionary *privateOwners, BOOL (^validate)(NSError **), NSError **error) {
+  HGCTransaction *txn = [[HGCTransaction alloc] initWithJournal:journal retainedOwners:privateOwners error:error];
+  txn.checkpoint = journal.checkpoint;
+  if (!txn || ![txn recoverWithGit:native root:txn.manifest[@"root"] validate:validate error:error]) return HGCRetainedRefused;
+  return txn.state[@"published"] ? HGCRetainedPublished : HGCRetainedAbandoned;
+}
+
+BOOL HGCClearAbandonedCommit(HoliGitIntegrationJournal *journal, NSError **error) {
+  NSDictionary *state = [journal readState:error];
+  NSMutableDictionary *progress = [state[@"progress"] mutableCopy], *c = [progress[@"coordinator"] mutableCopy];
+  NSDictionary *completion = c[@"completion"];
+  if (!HGCValidateRetainedCommit(state) || ![completion[@"publisher"][@"phase"] isEqual:@"complete"] || completion[@"publisher"][@"published"])
+    return HGCFail(error,@"Merge completion is not abandoned");
+  NSString *prefix = HGCAttemptPrefix(completion);
+  if (![journal cleanupRecordedArtifactsWithPrefix:prefix error:error]) return NO;
+  [c removeObjectForKey:@"completion"];
+  c[@"phase"] = @"settled"; progress[@"coordinator"] = c;
+  return [journal replaceProgress:progress forgettingCleanedArtifactsWithPrefix:prefix error:error];
+}
+
 @implementation HoliNativeGit (WorkingCopyCommit)
 - (BOOL)commitRecoveryPending:(NSString *)root error:(NSError **)error {
   NSError *failure = nil;
   NSDictionary *inventory = [HoliGitIntegrationJournal commitInventoryAtRoot:root error:&failure];
-  if (inventory[@"proof"] && !HGCProgress(inventory[@"proof"]))
+  if (inventory[@"proof"] && !HGCProgress(inventory[@"proof"],NO))
     HGCFail(&failure, @"Invalid commit reclamation plan");
   if (inventory[@"path"]) {
     HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openCommitAtPath:inventory[@"path"]
@@ -1175,7 +1439,7 @@ static NSDictionary *HGCImages(NSDictionary *old, NSDictionary *plan, NSData *in
                policy:(NSInteger (^)(NSString *))policy
            checkpoint:(HoliGitIntegrationCheckpoint)checkpoint
                 error:(NSError **)error {
-  (void)policy; // The pre-ref disposition is always abandonment; no fresh working content is needed.
+  (void)policy;
   BOOL absent = NO;
   __attribute__((objc_precise_lifetime)) HoliGitMutationLease *lease =
       [HoliGitMutationLease acquireAtRoot:root absent:&absent error:error];
@@ -1190,7 +1454,7 @@ static NSDictionary *HGCImages(NSDictionary *old, NSDictionary *plan, NSData *in
   NSDictionary *inventory = [HoliGitIntegrationJournal commitInventoryAtRoot:root error:error];
   BOOL ok = inventory != nil;
   if (inventory[@"proof"]) {
-    ok = HGCProgress(inventory[@"proof"]) != nil &&
+    ok = HGCProgress(inventory[@"proof"],NO) != nil &&
          [HoliGitIntegrationJournal resumeCommitReclamationAtRoot:root lease:lease checkpoint:checkpoint error:error];
   } else if (inventory[@"path"]) {
     HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openCommitAtPath:inventory[@"path"]
@@ -1199,7 +1463,7 @@ static NSDictionary *HGCImages(NSDictionary *old, NSDictionary *plan, NSData *in
     HGCTransaction *txn = journal ? [[HGCTransaction alloc] initWithJournal:journal error:error] : nil;
     txn.checkpoint = checkpoint;
     journal.checkpoint = checkpoint;
-    ok = txn && [txn recoverWithGit:self root:root error:error];
+    ok = txn && [txn recoverWithGit:self root:root validate:nil error:error];
     [journal close];
   }
   if (!ok)
@@ -1211,10 +1475,11 @@ static NSDictionary *HGCImages(NSDictionary *old, NSDictionary *plan, NSData *in
                              branch:(NSString *)branch
                              policy:(NSInteger (^)(NSString *))policy
                            metadata:(NSString *)metadataJSON
+                    expectedNativeId:(NSString *)expectedNativeId
                          checkpoint:(HoliGitIntegrationCheckpoint)checkpoint
                               error:(NSError **)error {
   NSDictionary *metadata = HNGCommitMetadata(metadataJSON);
-  if (!metadata || !HGCRemote(remote) || !HGCBranch(branch) || !HGCString(root, PATH_MAX - 1) || !policy) {
+  if (!metadata || !HGCRemote(remote) || !HGCBranch(branch, NO) || !HGCString(root, PATH_MAX - 1) || !policy) {
     HGCFail(error, @"Invalid native commit identity, actor, or message");
     return nil;
   }
@@ -1244,7 +1509,7 @@ static NSDictionary *HGCImages(NSDictionary *old, NSDictionary *plan, NSData *in
   NSDictionary *result = nil;
   BOOL journalStarted = NO;
   do {
-    NSDictionary *paths = HGCPaths(branch);
+    NSDictionary *paths = HGCPaths(branch, NO);
     NSDictionary *before = gitFD >= 0 ? HGCCaptureMetadata(gitFD, paths, error) : nil;
     if (!before || ![lease validateGitFD:gitFD error:error] || !HGCBinding(canonical, rootFD, gitFD, error))
       break;
@@ -1258,8 +1523,10 @@ static NSDictionary *HGCImages(NSDictionary *old, NSDictionary *plan, NSData *in
     NSDictionary *managed = old[@"managed"] == NSNull.null
                                 ? nil
                                 : [[HoliManagedIdentity new] readIdentityAtRoot:canonical error:error];
-    if (old[@"managed"] != NSNull.null &&
-        (![managed[@"remote"] isEqual:remote] || ![managed[@"branch"] isEqual:branch])) {
+    if ((expectedNativeId && (old[@"managed"] == NSNull.null ||
+                              ![managed[@"nativeId"] isEqual:expectedNativeId])) ||
+        (old[@"managed"] != NSNull.null &&
+         (![managed[@"remote"] isEqual:remote] || ![managed[@"branch"] isEqual:branch]))) {
       HGCFail(error, @"Managed checkout identity does not match the commit");
       break;
     }
@@ -1289,7 +1556,7 @@ static NSDictionary *HGCImages(NSDictionary *old, NSDictionary *plan, NSData *in
       HGCFail(error, @"Prepared commit index exceeds the metadata budget");
       break;
     }
-    NSString *actor = nil, *commit = HGCCreateCommit(prepared, metadata, &actor, error);
+    NSString *actor = nil, *commit = HGCCreateCommit(prepared.repository,parent,nil,tree,metadata,&actor,error);
     if (!commit)
       break;
     NSDictionary *plan = @{
@@ -1330,7 +1597,11 @@ static NSDictionary *HGCImages(NSDictionary *old, NSDictionary *plan, NSData *in
     txn.checkpoint = checkpoint;
     journal.checkpoint = checkpoint;
     if (!txn || ![txn stageOld:old new:images error:error] ||
-        ![txn publishPrepared:prepared native:self error:error])
+        ![txn publishChecking:^BOOL(NSError **validationError) {
+          return [prepared validateWorkingCopyWithError:validationError];
+        } close:^BOOL(NSError **closeError) {
+          return [prepared closeWithError:closeError];
+        } native:self error:error])
       break;
     NSMutableDictionary *committed = [receipt mutableCopy];
     committed[@"outcome"] = @"committed";

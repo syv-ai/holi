@@ -1,8 +1,3 @@
-/**
- * The bottom panel's shells (docs/features/status-bar.md), over a fake PTY:
- * which shell runs where, what crosses to the renderer, and that one vault's
- * terminal is never another's.
- */
 import { describe, expect, it, vi } from 'vitest'
 import type { PtyProcess, SpawnPtyOptions } from '../src/main/terminal/pty'
 import {
@@ -55,7 +50,6 @@ function rig(over: Partial<TerminalsDeps> = {}) {
   const events: TerminalEvent[] = []
   const summaries: string[] = []
   const terminals = createTerminals({
-    // POSIX paths throughout: the rig is a mac's, whatever OS runs the test.
     platform: 'darwin',
     send: (e) => events.push(e),
     runtime: (remote) => {
@@ -71,7 +65,6 @@ function rig(over: Partial<TerminalsDeps> = {}) {
       ptys.push(p)
       return p
     },
-    // 'alive': signalled through node-pty itself, never a process group.
     probePid: () => 'alive',
     shell: () => '/bin/zsh',
     baseEnv: () => ({ PATH: '/usr/bin', HOME: '/home/me', ELECTRON_RUN_AS_NODE: '1' }),
@@ -159,7 +152,6 @@ describe('terminals', () => {
     await terminals.kill('o/r', 't1')
     expect(ptys[0]!.signals).toEqual(['SIGHUP'])
     expect(terminals.list('o/r')).toEqual([])
-    // A terminal the panel closed says nothing more.
     expect(events.filter((e) => e.kind === 'exit')).toEqual([])
   })
 
@@ -264,7 +256,6 @@ describe('terminals', () => {
         git: { branch: 'main', files: 1, added: 1, removed: 0 },
       },
     ])
-    // A cd, its prompt split across two chunks.
     ptys[0]!.print('\x1b]7;file://localhost/home/me/va')
     ptys[0]!.print('ult/notes\x07% ')
     await settle()
@@ -274,7 +265,6 @@ describe('terminals', () => {
       id: 't1',
       context: { cwd: '/home/me/vault/notes', label: '~/vault/notes' },
     })
-    // The same cwd again: the git work is read again all the same.
     ptys[0]!.print('\x1b]7;file://localhost/home/me/vault/notes\x1b\\% ')
     await settle()
     expect(summaries).toEqual(['/home/me/vault', '/home/me/vault/notes', '/home/me/vault/notes'])

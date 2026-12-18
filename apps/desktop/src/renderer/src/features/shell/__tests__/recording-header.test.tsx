@@ -9,16 +9,12 @@ import { vaultSettingsAtom } from '@/state/settings'
 import { MobileHeader } from '../mobile-header'
 import { TitleBar } from '../title-bar'
 
-// A contribution through the public renderer-plugin interface; recording's
-// controller/timer/navigation are exercised by transcribe's surface tests.
 function RecordingShortcut() {
   return <button type="button">Recording meeting</button>
 }
 
 const noop = () => {}
 
-// The desktop title band carries no mark (the traffic lights' corner); the
-// compact header's mark gives way to the recording.
 test.each([
   ['desktop', false],
   ['compact', true],
@@ -55,7 +51,6 @@ test.each([
     expect(screen.getByRole('button', { name: 'Recording meeting' })).toBeVisible()
     expect(brand()).toBe(false)
 
-    // The recording belongs to A even when B disables the Meetings plugin.
     act(() => {
       store.set(activeRemoteAtom, 'personal/notes')
       store.set(vaultSettingsAtom, {

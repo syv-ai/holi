@@ -1,13 +1,3 @@
-/**
- * The calendar view's data: Google's agenda and calendar list, turned into the
- * events ReUI's event calendar draws, and the writes that view makes.
- *
- * Everything here goes through the capabilities the Agenda already uses
- * (`google.agenda`, `agendaCached`, `calendars`, `setCalendar`, `schedule`)
- * plus `reschedule` and `unschedule`, the agent's own attendee-free writes.
- * Main computes nothing about "today": the window is the visible range the
- * calendar reports, in this machine's time, as the Agenda's is.
- */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { dayAfter, localDate } from '@holi/shared'
 import type { CalendarEvent as CalendarItem } from '@/components/ui/event-calendar/event-calendar-types'
@@ -17,57 +7,37 @@ import { codeOf, isDisconnected, messageOf } from './google-errors'
 
 export type { CalendarChoice, GoogleEvent }
 
-/** What a Google event carries beyond what the grid draws. */
 export interface GoogleEventData {
-  /** Google's id, unique per calendar only: the item's own id adds the
-   *  calendar. */
   googleId: string
-  /** The vault/account generation that supplied this occurrence. */
   sourceGeneration?: number
   calendarName: string
   htmlLink: string
   location: string | null
   description: string | null
   organizer: string | null
-  /** People, the user included; rooms are not counted. */
   attendeeCount: number
   conferenceUrl: string | null
   myResponse: GoogleEvent['myResponse']
   kind: GoogleEvent['kind']
-  /** False when it does not block time. */
   busy: boolean
-  /** From a calendar the user owns. */
   mine: boolean
-  /** An instance of a series. Google expands series itself
-   *  (`singleEvents`), so the grid never sees a rule. */
   recurring: boolean
-  /** Holi may move, edit and delete it: on the primary calendar, where every
-   *  write goes, with nobody invited, since a change would email them. */
   editable: boolean
+  canRespond?: boolean
 }
 
 export type GoogleCalendarItem = CalendarItem<GoogleEventData>
 
-/** The most one `google.agenda` call may ask for. */
 const MAX_WINDOW_DAYS = 92
 const DAY_MS = 86_400_000
 
-/** Drawn when neither the event nor its calendar names a colour. */
 export const FALLBACK_COLOR = 'var(--muted-foreground)'
 
-/** A `YYYY-MM-DD` as this machine's midnight: the calendar paints all-day
- *  events on the days whose midnights they start and end on. */
 const midnight = (day: string): Date => new Date(`${day.slice(0, 10)}T00:00:00`)
 
-/** An item's id: Google's ids are unique per calendar, not across them, so a
- *  shared invitation on two calendars would otherwise collide. */
 const itemId = (event: Pick<GoogleEvent, 'calendarId' | 'id'>): string =>
   `${event.calendarId}:${event.id}`
 
-/**
- * One Google event as the calendar draws it. `ownCalendarId` is the primary
- * calendar's id (the account's address), the only calendar Holi writes to.
- */
 export function toCalendarItem(
   event: GoogleEvent,
   ownCalendarId: string | null,
@@ -85,7 +55,6 @@ export function toCalendarItem(
     color: event.color ?? calendarColor ?? FALLBACK_COLOR,
     resourceId: event.calendarId,
     readOnly: !editable,
-    // An all-day event moves by whole days; its length is set in the card.
     resizable: !event.allDay,
     data: {
       googleId: event.id,
@@ -103,35 +72,26 @@ export function toCalendarItem(
       mine: event.mine,
       recurring: event.recurring,
       editable,
+      ...(event.canRespond === true ? { canRespond: true } : {}),
     },
   }
 }
 
-/** The instants to ask Google for, for a visible range: never more than one
- *  call allows, so a long agenda shows its first 92 days.
- * @public exported for its test
- */
+/** @public */
 export function rangeWindow(range: { start: Date; end: Date }): { from: string; to: string } {
   const from = range.start.getTime()
   const to = Math.min(range.end.getTime(), from + MAX_WINDOW_DAYS * DAY_MS)
   return { from: new Date(from).toISOString(), to: new Date(to).toISOString() }
 }
 
-/** An event as the person set it: when it is, what it is called, where. */
 interface EventTimes {
-  /** Absent on a move, which keeps the title Google has. */
   title?: string
   start: Date
-  /** Exclusive, as Google's is: the midnight after an all-day event. */
   end: Date
   allDay: boolean
-  /** Omitted to preserve the existing description; empty explicitly clears it. */
   description?: string
 }
 
-/** The raw params `schedule` and `reschedule` read: instants, or days for an
- *  all-day event, and the CLI's own `all-day` flag (spread, so the typed
- *  client, which names the parsed `allDay`, lets it through). */
 function eventParams(times: EventTimes): { title?: string; start: string; end: string } {
   return {
     ...(times.title === undefined ? {} : { title: times.title }),
@@ -141,7 +101,6 @@ function eventParams(times: EventTimes): { title?: string; start: string; end: s
   }
 }
 
-/** The midnight after `day`, for an all-day event's exclusive end. */
 export const midnightAfter = (day: string): Date => midnight(dayAfter(day))
 
 type CalendarStatus =
@@ -153,38 +112,42 @@ type CalendarStatus =
 export interface GoogleCalendarData {
   sourceGeneration: number
   status: CalendarStatus
-  /** A fetch is in flight; the last answer is still drawn. */
   loading: boolean
   events: GoogleEvent[]
+  liveWindow: { from: string; to: string } | null
+  liveBindingRevision: string | undefined
   calendars: CalendarChoice[]
-  /** Ask for this range; the same range again is a no-op. */
   showRange: (range: { start: Date; end: Date }) => void
-  /** Read the range and the calendars again. */
   reload: () => void
-  /** Switch a calendar on or off for every door: the setting main holds. */
   setCalendarEnabled: (id: string, enabled: boolean) => void
-  /** Paint a move before Google answers it; the next load corrects it. */
   patchLocal: (key: string, times: Pick<EventTimes, 'start' | 'end' | 'allDay'>) => void
   create: (
     times: EventTimes & { title: string; location: string; description: string },
   ) => Promise<void>
   update: (googleId: string, times: EventTimes) => Promise<void>
   remove: (googleId: string) => Promise<void>
+  respond: (
+    calendarId: string,
+    googleId: string,
+    answer: 'accepted' | 'tentative' | 'declined',
+  ) => Promise<void>
 }
 
 const NO_EVENTS: GoogleEvent[] = []
 const NO_CALENDARS: CalendarChoice[] = []
 
-/** Google's calendar for the open vault's account, a visible range at a time. */
 export function useGoogleCalendar(
   remote: string | null,
   expectedAccountSub: string | null,
   accountReady = true,
+  expectedBindingRevision?: string,
 ): GoogleCalendarData {
   const [agenda, setAgenda] = useState<{
     generation: number
     events: GoogleEvent[]
     status: CalendarStatus
+    liveWindow: { from: string; to: string } | null
+    liveBindingRevision: string | undefined
   } | null>(null)
   const [loadingGeneration, setLoadingGeneration] = useState<number | null>(null)
   const [choices, setChoices] = useState<{
@@ -192,19 +155,25 @@ export function useGoogleCalendar(
     calendars: CalendarChoice[]
   } | null>(null)
   const [window, setWindow] = useState<{ from: string; to: string } | null>(null)
-  /** The newest load: an answer for a range already left arrives late and
-   *  is dropped. */
   const latest = useRef(0)
   const latestLoad = useRef<() => void>(() => {})
-  const context = useRef({ remote, expectedAccountSub, accountReady, generation: 0 })
+  const context = useRef({
+    remote,
+    expectedAccountSub,
+    accountReady,
+    expectedBindingRevision,
+    generation: 0,
+  })
   if (
     context.current.remote !== remote ||
-    context.current.expectedAccountSub !== expectedAccountSub
+    context.current.expectedAccountSub !== expectedAccountSub ||
+    context.current.expectedBindingRevision !== expectedBindingRevision
   ) {
     context.current = {
       remote,
       expectedAccountSub,
       accountReady,
+      expectedBindingRevision,
       generation: context.current.generation + 1,
     }
     latest.current += 1
@@ -226,7 +195,6 @@ export function useGoogleCalendar(
 
   const loadCalendars = useCallback(() => {
     if (remote === null || expectedAccountSub === null || !ownsContext()) return
-    // No error surface of its own: the events' error covers an outage.
     void googleCap.calendars(remote, { expectedAccountSub }).then(
       (calendars) => {
         if (ownsContext()) setChoices({ generation: contextGeneration, calendars })
@@ -242,7 +210,11 @@ export function useGoogleCalendar(
     const asked = ++latest.current
     const generation = contextGeneration
     const current = () => asked === latest.current && ownsContext()
-    const request = { ...window, expectedAccountSub }
+    const request = {
+      ...window,
+      expectedAccountSub,
+      ...(expectedBindingRevision === undefined ? {} : { expectedBindingRevision }),
+    }
     const lostAuthority = (error: unknown) => codeOf(error) === 'FORBIDDEN' || isDisconnected(error)
     let liveAnswered = false
     let authorityLost = false
@@ -259,19 +231,24 @@ export function useGoogleCalendar(
               message: messageOf(error, 'Could not load your calendar.'),
               refreshConnection: authorityLost,
             },
+        liveWindow: null,
+        liveBindingRevision: undefined,
       }))
     }
     setLoadingGeneration(generation)
-    // Main binds both reads to the expected account and validates it before
-    // returning the rows. A local generation alone cannot prove their origin.
-    // Never let cache paint after live answers, including an empty response.
     void googleCap.agendaCached(remote, request).then(
       (cached) => {
         if (current() && !liveAnswered && cached !== null && cached.length > 0) {
           setAgenda((shown) =>
             shown?.generation === generation && shown.events.length > 0
               ? shown
-              : { generation, events: cached, status: { kind: 'ready' } },
+              : {
+                  generation,
+                  events: cached,
+                  status: { kind: 'ready' },
+                  liveWindow: null,
+                  liveBindingRevision: undefined,
+                },
           )
         }
       },
@@ -283,7 +260,13 @@ export function useGoogleCalendar(
       (events) => {
         liveAnswered = true
         if (!current() || authorityLost) return
-        setAgenda({ generation, events, status: { kind: 'ready' } })
+        setAgenda({
+          generation,
+          events,
+          status: { kind: 'ready' },
+          liveWindow: window,
+          liveBindingRevision: expectedBindingRevision,
+        })
         setLoadingGeneration(null)
       },
       (error: unknown) => {
@@ -291,7 +274,7 @@ export function useGoogleCalendar(
         if (current() && !authorityLost) reject(error)
       },
     )
-  }, [remote, window, expectedAccountSub, contextGeneration, ownsContext])
+  }, [remote, window, expectedAccountSub, expectedBindingRevision, contextGeneration, ownsContext])
   latestLoad.current = load
 
   useEffect(load, [load])
@@ -320,11 +303,7 @@ export function useGoogleCalendar(
             }
           : shown,
       )
-      void googleCap
-        .setCalendar(remote, { id, enabled })
-        .then(load)
-        // Put the box back rather than leave it lying about what main holds.
-        .catch(loadCalendars)
+      void googleCap.setCalendar(remote, { id, enabled }).then(load).catch(loadCalendars)
     },
     [remote, contextGeneration, ownsContext, load, loadCalendars],
   )
@@ -388,6 +367,24 @@ export function useGoogleCalendar(
     [remote, expectedAccountSub, ownsContext],
   )
 
+  const respond = useCallback(
+    async (calendarId: string, googleId: string, answer: 'accepted' | 'tentative' | 'declined') => {
+      if (remote === null || expectedAccountSub === null || !ownsContext())
+        throw new Error('Google account changed.')
+      const generation = context.current.generation
+      await googleCap.respond(remote, {
+        id: googleId,
+        calendarId,
+        answer,
+        comment: undefined,
+        expectedAccountSub,
+      })
+      if (context.current.generation === generation && context.current.remote === remote)
+        latestLoad.current()
+    },
+    [remote, expectedAccountSub, ownsContext],
+  )
+
   const remove = useCallback(
     async (googleId: string) => {
       if (remote === null || expectedAccountSub === null || !ownsContext())
@@ -404,6 +401,8 @@ export function useGoogleCalendar(
   return {
     sourceGeneration: contextGeneration,
     status: remote === null ? { kind: 'disconnected' } : (shown?.status ?? { kind: 'loading' }),
+    liveWindow: shown?.liveWindow ?? null,
+    liveBindingRevision: shown?.liveBindingRevision,
     loading: !shown || loadingGeneration === contextGeneration,
     events: shown?.events ?? NO_EVENTS,
     calendars:
@@ -415,5 +414,6 @@ export function useGoogleCalendar(
     create,
     update,
     remove,
+    respond,
   }
 }

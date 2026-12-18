@@ -1,12 +1,10 @@
 import type { MailComposerHandle } from './mail-composer'
 
-/** One composition's identity and its mounted persistence seam. Identity is never derived from a resettable counter. */
 export interface ComposeSession {
   readonly identity: object
   readonly handle: MailComposerHandle | null
 }
 
-/** Shared navigation gate used by the Mail tab and sidebar surface. */
 export class ComposeSessionGate {
   private active: ComposeSession | null = null
   private generation = 0

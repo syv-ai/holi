@@ -77,32 +77,16 @@ import { OutputSearch } from './output-search'
 import { PanelTerminal } from './panel-terminal'
 import { EmptyState, ErrorState } from '@/composites/empty-state'
 
-/**
- * The bottom panel (docs/features/status-bar.md), VS Code's Panel: under every
- * view and split, above the status bar, with a Terminal and an Output tab.
- *
- * Its top edge is the resize handle, drawn like the split view's (a hairline,
- * a wider hit area, the ring on hover and drag), with the arrow keys and a
- * double-click back to the default height. The height is this machine's.
- *
- * Mounted from the shell's first render, so ⌃` and ⇧⌘U are live, but drawn
- * only once it has been opened; after that a closed panel is hidden, never
- * unmounted, so the shells' scrollback and the Output's place survive.
- */
-
-/** One arrow press, and with Shift. */
 const KEY_STEP = 16
 const KEY_STEP_LARGE = 64
 
 export function BottomPanel({ onRetryOutput }: { onRetryOutput: () => void }) {
   const [panel, setPanel] = useAtom(bottomPanelAtom)
-  // Main keeps its log from launch, so the panel's copy can start here.
   const retryLogs = useAppLog()
   const toggle = useSetAtom(togglePanelAtom)
   const [height, setHeight] = useState(readPanelHeight)
   const [resizing, setResizing] = useState(false)
   const [everOpen, setEverOpen] = useState(panel.open)
-  /** The column's height, which bounds the panel's. */
   const [available, setAvailable] = useState(0)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const drag = useRef<{ y: number; height: number } | null>(null)
@@ -116,7 +100,6 @@ export function BottomPanel({ onRetryOutput }: { onRetryOutput: () => void }) {
     if (panel.open) setEverOpen(true)
   }, [panel.open])
 
-  // The column it sits in: its height bounds the panel's.
   useLayoutEffect(() => {
     const column = rootRef.current?.parentElement
     if (!column) return
@@ -145,7 +128,6 @@ export function BottomPanel({ onRetryOutput }: { onRetryOutput: () => void }) {
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
     const start = drag.current
     if (start === null) return
-    // Dragging up makes it taller.
     const next = start.height + (start.y - e.clientY)
     setHeight(available > 0 ? clampPanelHeight(next, available) : next)
   }
@@ -186,7 +168,7 @@ export function BottomPanel({ onRetryOutput }: { onRetryOutput: () => void }) {
         panel.maximized ? 'flex-1' : 'h-(--panel-height)',
       )}
     >
-      {/* The top edge: a hairline that is the resize handle. */}
+      {}
       {panel.maximized ? (
         <div className="bg-border h-px shrink-0" />
       ) : (
@@ -410,16 +392,12 @@ function LogsControls() {
   )
 }
 
-/** The Terminal tab: every shell, the one in front shown. The first show
- *  with none opens one, as VS Code does. */
 function TerminalTab({ visible }: { visible: boolean }) {
   const terminals = useAtomValue(panelTerminalsAtom)
   const active = useAtomValue(activePanelTerminalAtom)
   const error = useAtomValue(panelTerminalErrorAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const create = useSetAtom(createPanelTerminalAtom)
-  /** One automatic start per empty list: a ref, not state, because React
-   *  runs a mount effect twice in development and two shells would start. */
   const autoStarted = useRef(false)
 
   useEffect(() => {

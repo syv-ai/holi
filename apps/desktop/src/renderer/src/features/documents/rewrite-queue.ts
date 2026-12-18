@@ -50,7 +50,6 @@ export function removeRewrite(queue: RewriteQueue, id: string): RewriteQueue {
   return queue.filter((request) => request.id !== id)
 }
 
-/** Map local edits; disk reloads are ambiguous and require explicit reselection. */
 export function mapRewriteTargets(
   queue: RewriteQueue,
   mapping: Mapping,
@@ -71,8 +70,6 @@ export function mapRewriteTargets(
     const $to = doc.resolve(to)
     const $blockFrom = doc.resolve(blockFrom + 1)
     const $blockTo = doc.resolve(blockTo - 1)
-    // The original entire text block must still exist at its mapped extent.
-    // This rejects split and merged paragraphs, even when selected text remains.
     if (
       $from.parent !== $to.parent ||
       $blockFrom.parent !== $blockTo.parent ||

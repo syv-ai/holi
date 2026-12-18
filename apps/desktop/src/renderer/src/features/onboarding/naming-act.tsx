@@ -1,15 +1,3 @@
-/**
- * Naming a new vault: one name, slugified live, and the account or org it is
- * created under. The link to join an existing vault instead lives here too.
- *
- * **The owner is part of the address.** Under the name sits the repo's path,
- * `github.com / owner / slug`, and the owner in it is a switcher (after ReUI's
- * `app-shell-7` header crumbs): the choice is made where its effect shows,
- * rather than in a separate field restating the same path.
- *
- * Owns the org list: `read:org` buys exactly one feature, offering an org as
- * the owner, and when it fails the personal account still works.
- */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useAtomValue } from 'jotai'
 import { ChevronsUpDown, CornerDownRight, Lock } from 'lucide-react'
@@ -35,7 +23,6 @@ interface Props {
   owner: string
   slug: string
   error: string | null
-  /** True while this act is the one on screen, so the name field takes focus. */
   active: boolean
   onName: (name: string) => void
   onOwner: (owner: string) => void
@@ -55,7 +42,6 @@ export function NamingAct({ name, owner, slug, error, active, onName, onOwner, o
       .catch(() => {})
   }, [])
 
-  // After the act has crossfaded in, not during, or the caret lands mid-fade.
   useEffect(() => {
     if (!active) return
     const t = setTimeout(() => nameRef.current?.focus(), 220)
@@ -75,11 +61,6 @@ export function NamingAct({ name, owner, slug, error, active, onName, onOwner, o
         <div className="obrit-eyebrow">Name your vault</div>
         <Input
           ref={nameRef}
-          // The vault name, set as large as the heading it stands in for: its
-          // look is the stage's Input rule in onboarding-ritual.css.
-          // The size follows the length, so a long name shrinks to fit the
-          // column instead of scrolling inside the field (index.css cannot
-          // count characters; `--name-len` hands it the count).
           style={{ '--name-len': Math.max(name.length, 10) } as CSSProperties}
           value={name}
           {...vim.vimFieldProps}
@@ -93,7 +74,7 @@ export function NamingAct({ name, owner, slug, error, active, onName, onOwner, o
         />
         <VimFieldMode mode={vim.vimFieldMode} />
         <div className="obrit-input-underline" />
-        {/* A URL reads left to right in any language. */}
+        {}
         <div className="obrit-path" dir="ltr">
           <span>github.com</span>
           <span className="obrit-path-sep" aria-hidden>
@@ -124,8 +105,6 @@ export function NamingAct({ name, owner, slug, error, active, onName, onOwner, o
   )
 }
 
-/** The owner crumb in the path: who the repo is created under, as a menu of
- *  the signed-in account and its orgs. */
 function OwnerSwitcher({
   owners,
   owner,

@@ -196,8 +196,6 @@ describe('Google vault isolation', () => {
   it('migrates only explicit legacy links and never assigns an unlinked stored grant', async () => {
     await clients.write(ownClient('machine'))
     await tokenStore.write({ subject: grant })
-    // A legacy link is the pre-manager state: startup must migrate this one,
-    // without interpreting every stored grant as belonging to a vault.
     await vaults.link('owner/legacy', grant.sub)
     const accounts = await manager()
     expect(await accounts.sessionFor('owner/legacy')).not.toBeNull()
@@ -655,6 +653,12 @@ describe('vault-owned mail attention', () => {
     const attention = createMailAttention({
       sessionFor: (remote) => accounts.sessionFor(remote),
       grantFor: (session) => session.grantIdentity,
+      bindingFor: async (remote, session) => {
+        const binding = await accounts.bindingFor(remote, session.accountSub ?? undefined)
+        return binding?.session === session
+          ? { revision: binding.revision, isCurrent: binding.isCurrent }
+          : null
+      },
       apiFor: (session) => accountApi(session.accountSub!, (sub) => accounts.sessionForSub(sub))(),
       schedule: () => () => {},
     })
@@ -662,7 +666,7 @@ describe('vault-owned mail attention', () => {
     const subscribe = (remote: string) =>
       attention.subscribe({
         remote,
-        notifications: async () => true,
+        notifications: async () => ({ enabled: true, anonymize: false }),
         changed: () => {},
         notify: () => {
           notices.push(remote)

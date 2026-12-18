@@ -34,7 +34,6 @@ static BOOL HNGTreeDecision(NSString *path, NSInteger (^policy)(NSString *), BOO
 @implementation HNGTreeCapture
 @end
 static NSData *HNGTreeRead(int rootFD, NSString *path, NSDictionary *identity, NSUInteger *total, NSError **error);
-// Each scan owns its open directory description; dup would share the caller's offset.
 static BOOL HNGTreeInventory(int fd, NSString *prefix, NSMutableDictionary *records, HNGTreeCapture *capture, NSUInteger depth, NSError **error) {
   if (depth > 64) return HNGTreeFail(error, @"Working tree exceeds depth limit");
   struct stat directoryBefore, directoryAfter;
@@ -190,6 +189,11 @@ static BOOL HNGTreeVerifyPlan(git_repository *repo, const git_oid *oid, NSString
   git_tree_free(tree);
   return ok ? YES : HNGTreeFail(error, @"Prepared tree differs from captured bytes and modes");
 }
+BOOL HNGVerifyResultTree(git_repository *repo, NSString *oidText, NSDictionary *entries, NSError **error) {
+  git_oid oid;
+  NSMutableSet *seen = [NSMutableSet set];
+  return !git_oid_fromstr(&oid,oidText.UTF8String) && HNGTreeVerifyPlan(repo,&oid,@"",entries,seen,0,error) && seen.count == entries.count;
+}
 BOOL HNGVerifyCommitTree(git_repository *repo, NSString *oidText, NSDictionary *entries, NSError **error) {
   git_oid oid;
   git_commit *commit = NULL;
@@ -217,7 +221,6 @@ NSSet<NSString *> *HNGLooseObjects(NSString *snapshot) {
   }
   return names;
 }
-// These are private, bounded snapshots; omit only object bytes, which preparation may add.
 static NSDictionary *HNGTreeMetadata(NSString *snapshot) {
   NSString *git = [snapshot stringByAppendingPathComponent:@".git"];
   NSMutableDictionary *metadata = [NSMutableDictionary dictionary];
@@ -271,8 +274,6 @@ BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD, int gi
     if (mkdirat(objectsFD, directory.UTF8String, 0700) && errno != EEXIST) { ok = HNGTreeFail(error, @"Cannot create object directory"); break; }
     int target = openat(objectsFD, directory.UTF8String, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (target < 0) { ok = HNGTreeFail(error, @"Unsafe object directory"); break; }
-    // Exclusive rename publishes a complete immutable object without replacing
-    // another name or leaving a multiply-linked object after interruption.
     NSString *temporary = [@"holi-tree-" stringByAppendingString:NSUUID.UUID.UUIDString];
     int output = openat(target, temporary.UTF8String, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0444);
     if (output < 0) ok = HNGTreeFail(error, @"Cannot create owned object temporary");
@@ -423,9 +424,7 @@ BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD, int gi
     int rc = git_repository_head(&head, repo);
     if (rc == 0) rc = git_remote_lookup(&origin, repo, "origin");
     NSString *url = origin && git_remote_url(origin) ? [NSString stringWithUTF8String:git_remote_url(origin)] : @"";
-    NSString *https = [@"https://github.com/" stringByAppendingString:remote];
-    NSString *ssh = [@"git@github.com:" stringByAppendingString:remote];
-    BOOL remoteMatches = [url isEqualToString:https] || [url isEqualToString:[https stringByAppendingString:@".git"]] || [url isEqualToString:ssh] || [url isEqualToString:[ssh stringByAppendingString:@".git"]];
+    BOOL remoteMatches = [self matchesWorkingCopyRemote:remote origin:url];
     if (rc < 0 || !policy || !git_reference_is_branch(head) || !branch.length || ![branch isEqualToString:[NSString stringWithUTF8String:git_reference_shorthand(head)]] || !remoteMatches || git_repository_state(repo) != GIT_REPOSITORY_STATE_NONE) { HNGTreeFail(error, @"Tree preparation identity or repository state mismatch"); break; }
     rc = git_repository_index(&original, repo);
     if (rc < 0 || git_index_has_conflicts(original) || git_index_entrycount(original) > 10000) { HNGTreeFail(error, @"Unsupported or conflicted index"); break; }

@@ -1,4 +1,3 @@
-/** One release's notes row on the Updates page. */
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
@@ -14,7 +13,6 @@ import { useReleaseNotes } from '@/hooks/use-release-notes'
 import { SettingsFieldRow } from '../settings-kit'
 import { useSettingsVisible } from '../settings-visibility'
 
-/** One release's notes, from its GitHub release, in a dialog from its row. */
 export function ReleaseNotesRow({ version, title }: { version: string; title: string }) {
   const [open, setOpen] = useState(false)
   const visible = useSettingsVisible()

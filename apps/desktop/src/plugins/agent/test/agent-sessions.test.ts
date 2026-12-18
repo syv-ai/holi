@@ -70,7 +70,6 @@ function setup(
       return { ok: true as const }
     }),
     startBg: vi.fn<ClaudeCli['startBg']>(async (_t, opts) => {
-      // With a first turn it is working at once; without, it waits for one.
       const id = opts.prompt === undefined ? 'newnew00' : 'launch00'
       listing = [
         ...listing,
@@ -129,7 +128,6 @@ function setup(
   )
   const pauses: string[] = []
   let watched!: () => void
-  /** The processes still running, for the pid check. */
   const running = new Set<number>()
   const vault: AgentVault = {
     remote,
@@ -188,7 +186,6 @@ function setup(
       listing = rows
     },
     pauses,
-    /** The vault opened: what its activation does. */
     attach: () => sessions.ensure(vault),
     notifyWatch: () => watched(),
   }
@@ -310,7 +307,7 @@ it.skipIf(process.platform === 'win32')(
           if (name === 'pty-exit') throw failure
         },
         spawnPty: () => ({
-          pid: 2, // Synthetic; this adapter only uses the receipt below, never OS calls.
+          pid: 2,
           onExit: (fn) => {
             publicExit = fn
           },
@@ -349,7 +346,7 @@ it.skipIf(process.platform === 'win32')(
     const stopped = ptys.stop(started.sessionId)
     void stopped.catch(() => {})
     try {
-      sessions.bracket(started.sessionId, 'forget') // Generic traffic is not a proof.
+      sessions.bracket(started.sessionId, 'forget')
       expect(resume).not.toHaveBeenCalled()
       publicExit({ exitCode: 0 })
       prove()
@@ -550,7 +547,6 @@ describe('agent sessions', () => {
     expect(t.sessions.sessions()[0]?.state).toBe('working')
     expect(t.pauses).toEqual(['the assistant is working'])
 
-    // It finished while nobody was listening: two idle readings let it go.
     t.setListing([row('aaaaaaaa', { status: 'idle' })])
     await t.sessions.refresh()
     await vi.waitFor(() => expect(t.sessions.sessions()[0]?.state).toBe('idle'))
@@ -569,15 +565,12 @@ describe('agent sessions', () => {
     const t = setup([row('aaaaaaaa')])
     await t.attach()
     t.running.add(4242)
-    // A turn from an id the listing does not name, as after a resume.
     t.sessions.noteTurn(REMOTE, 'bbbbbbbb', true, null, 4242)
     await t.sessions.refresh()
     expect(t.pauses).toEqual(['the assistant is working'])
-    // Another start would take the pause again had the turn been forgotten.
     t.sessions.noteTurn(REMOTE, 'cccccccc', true)
     expect(t.pauses).toHaveLength(1)
 
-    // Its process dies: the next reread lets it go.
     t.running.delete(4242)
     t.sessions.noteTurn(REMOTE, 'cccccccc', false)
     await t.sessions.refresh()
@@ -625,7 +618,6 @@ describe('agent sessions', () => {
   it('forgets a working session the listing no longer names when no process is known', async () => {
     const t = setup([row('aaaaaaaa')])
     await t.attach()
-    // A hook older than the pid says none.
     t.sessions.noteTurn(REMOTE, 'bbbbbbbb', true)
     await t.sessions.refresh()
     t.sessions.noteTurn(REMOTE, 'cccccccc', true)
@@ -652,8 +644,6 @@ describe('agent sessions', () => {
     await t.attach()
     t.sessions.bracket('p00000000000a', 'begin')
     expect(t.pauses).toEqual(['the assistant is working'])
-    // The listing never names a bracketed id: a reread must not drop its
-    // turn, or the next turn would take the pause a second time.
     await t.sessions.refresh()
     t.sessions.bracket('p00000000000b', 'begin')
     expect(t.pauses).toHaveLength(1)
@@ -676,11 +666,9 @@ describe('agent sessions', () => {
     expect(t.sessions.sessions().map((s) => s.contextPercent)).toEqual([42, undefined])
     expect(t.sent.at(-1)?.[1]).toEqual(t.sessions.sessions())
 
-    // `/clear` starts over: nothing to show until its first message.
     t.sessions.noteStatus(REMOTE, 'aaaaaaaa', status(null))
     expect(t.sessions.sessions()[0]?.contextPercent).toBeUndefined()
 
-    // A stopped session's reading goes with it.
     t.sessions.noteStatus(REMOTE, 'bbbbbbbb', status(10))
     await t.sessions.stop('bbbbbbbb')
     t.setListing([row('aaaaaaaa'), row('bbbbbbbb')])
@@ -690,7 +678,6 @@ describe('agent sessions', () => {
 
   it('messages a session through the inbox its hook reported, until it stops', async () => {
     const inbox = { socket: '/tmp/cc-socks/1.sock', token: 'abc123' }
-    // Reported at SessionStart, before the listing shows the session.
     const t = setup([row('aaaaaaaa')])
     await t.attach()
     t.sessions.noteChannel(REMOTE, 'cccccccc', inbox)
@@ -702,14 +689,12 @@ describe('agent sessions', () => {
     await t.sessions.message('cccccccc', 'change the date')
     expect(t.message).toHaveBeenCalledWith(inbox, 'change the date', expect.any(AbortSignal))
 
-    // Stopped: no longer running, and its inbox is forgotten with it.
     await t.sessions.stop('cccccccc')
     await expect(t.sessions.message('cccccccc', 'hi')).rejects.toThrow(/no running session/)
     t.setListing([row('aaaaaaaa'), row('cccccccc')])
     await t.sessions.refresh()
     await expect(t.sessions.message('cccccccc', 'hi')).rejects.toThrow(/not said where/)
 
-    // A write that fails is not tried again until the session reports anew.
     t.sessions.noteChannel(REMOTE, 'aaaaaaaa', inbox)
     t.message.mockRejectedValueOnce(new Error('gone'))
     await expect(t.sessions.message('aaaaaaaa', 'hi')).rejects.toThrow('gone')
@@ -756,7 +741,6 @@ describe('agent sessions', () => {
     const t = setup()
     await t.attach()
     const res = await t.sessions.send({ text: 'Tidy the inbox\nplease', target: 'new' }, () => true)
-    // The ask is the name; the CLI keeps its first line (`sessionName`).
     expect(t.cli.startBg).toHaveBeenCalledWith(expect.anything(), {
       name: 'Tidy the inbox\nplease',
     })
@@ -821,7 +805,7 @@ describe('agent sessions', () => {
   })
 
   it('leaving removes only the sessions Holi started empty that never had a turn', async () => {
-    const t = setup([row('aaaaaaaa')]) // there before: never Holi's to remove
+    const t = setup([row('aaaaaaaa')])
     await t.attach()
     await t.sessions.start({}, () => true)
     await t.sessions.leave()
@@ -1328,7 +1312,6 @@ describe('retained Claude ownership across session admission', () => {
       const live = t.sessions.sessions()
       const history = t.sessions.past()
       const events = t.sent.slice()
-      // Neither the good row nor the malformed one can replace the snapshot.
       t.respond('agents', () => [
         null,
         JSON.stringify([row(id), row(source, invalid)]),
@@ -1959,7 +1942,6 @@ describe('retained Claude ownership across session admission', () => {
             commandError: { message: expect.stringContaining('already owned') },
           },
         })
-        // The failure owns the new lease, not the old history id.
         await expect(t.sessions.open({ attach: source }, () => true)).resolves.toMatchObject({
           ok: true,
         })
@@ -2062,7 +2044,6 @@ describe('retained Claude ownership across session admission', () => {
           if (action === 'release') {
             expect(signal?.aborted).toBe(false)
             await release.promise
-            // Preparation failed: no release grant or source close was authorized.
             throw commitError
           }
           expect(action).toBe('revoke')
@@ -2101,8 +2082,6 @@ describe('retained Claude ownership across session admission', () => {
       expect(nextSettled).not.toHaveBeenCalled()
       expect(t.calls('--bg')).toHaveLength(1)
 
-      // A listing that began before the drain must not adopt the unpublished run,
-      // even if the read returns only after the lease settles.
       const reading = deferred<Reply>()
       const listingEntered = deferred<void>()
       t.respond('agents', () => {
@@ -2150,8 +2129,6 @@ describe('retained Claude ownership across session admission', () => {
         expect(errors[1]).toHaveProperty('cause', proofError)
         await expect(t.sessions.leave()).rejects.toBe(teardown)
       } else if (verb === 'fork') {
-        // Proved cleanup removed both the pending id and its publication fence.
-        // A new receipt with the same id is now independent of the first launch.
         const replacement = { commit: vi.fn(async () => {}), revoke: vi.fn(async () => {}) }
         t.respond('--bg', () => [null, receipt, '', { kind: 'settled', lease: replacement }])
         t.respond('agents', () => [null, JSON.stringify([history]), '', { kind: 'settled' }])
@@ -2311,7 +2288,6 @@ describe('retained Claude ownership across session admission', () => {
       { kind: 'unconfirmed', cause: proofError, lease: listingLease },
     ])
     await a.sessions.refresh()
-    // With probes blocked, only known ids can reach the in-flight action guard.
     expect(await a.sessions.stop('aaaaaaaa')).toMatchObject({
       cleanupUnconfirmed: true,
       error: listingError,
@@ -2430,7 +2406,6 @@ describe('retained Claude ownership across session admission', () => {
     activation.abort()
     const doneLeaving = vi.fn()
     const leaving = a.sessions.leave({ stopSessions: false }).then(doneLeaving)
-    // The queued request owns no launch and need not wait for the old lease.
     await expect(waiting).resolves.toEqual({
       ok: false,
       message: 'The vault closed as the session started.',

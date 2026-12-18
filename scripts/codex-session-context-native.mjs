@@ -13,7 +13,6 @@ const hasGuidance = (request, guidance) =>
       : item.content?.some((part) => part.text?.includes(guidance)),
   )
 
-/** Exercise native consent and capture initial-session context without personal configuration. */
 export async function runNativeInitialFixture({ productionGuidance = false } = {}) {
   let loader
   try {
@@ -38,7 +37,6 @@ export async function runNativeInitialFixture({ productionGuidance = false } = {
         const hook = join(root, 'owned-context-hook.mjs')
         const hookEvents = join(root, 'hook-events.jsonl')
         if (productionGuidance) evidence.mode = 'production-guidance'
-        // Only the natively consented wrapper executes the production command.
         await writeFile(
           hook,
           productionGuidance
@@ -95,7 +93,6 @@ console.log(JSON.stringify(output));`
             text.includes('Hooks need review') && text.includes('1 hook is new or changed.'),
           'single-hook startup review',
         )
-        // Codex 0.169.0 drains protected-screen input after drawing, for up to one second.
         await delay(1100)
         await send(approval, 'review-hooks', '\r')
         await wait(approval, (text) => text.includes('Lifecycle hooks from config'), 'hook events')

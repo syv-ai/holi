@@ -27,12 +27,8 @@ function sentResourceUnavailable(error: unknown): boolean {
   return error instanceof GoogleApiError && error.code === 'unknown' && error.status === 503
 }
 
-/** An unreadable leaf is not a failed scan. Only ordered, related Sent
- * evidence may defer a leaf error; the shared resource limits still abort. */
 export class CalendarLeafError extends CalendarScanError {}
 
-/** Each public read or response owns one budget, including all evidence and
- * preflight reads. Revalidation still gets a fresh provider snapshot. */
 export function createCalendarScan() {
   let bytes = 1024 * 1024
   let parts = 32
@@ -66,8 +62,6 @@ export function createCalendarScan() {
           if (error instanceof GoogleApiError) {
             if (error.code === 'not-found')
               throw new CalendarLeafError('Gmail could not find the calendar attachment')
-            // A transient HTTP failure on this resource leaves its MIME leaf
-            // unreadable. Auth, throttling and transport failures still abort.
             if ([500, 502, 503, 504].includes(error.status))
               throw new CalendarLeafError('Gmail could not read the calendar attachment', {
                 cause: error,
@@ -97,7 +91,6 @@ export function createCalendarScan() {
     try {
       return calendarUtf8.decode(decoded)
     } catch {
-      // Do not manufacture an identity by replacing malformed wire bytes.
       throw new CalendarLeafError('Gmail calendar part is not valid UTF-8')
     }
   }
@@ -121,8 +114,6 @@ export function createCalendarScan() {
           )
         if (attachment !== undefined)
           check(typeof attachment === 'string' && attachment.length <= 4096)
-        // Fresh routing headers and labels are projected below. Only the
-        // identical part at the identical MIME location can share evidence.
         const key = JSON.stringify([
           messageId,
           location.path,
@@ -139,8 +130,6 @@ export function createCalendarScan() {
         let decoded: Promise<string> | undefined
         const read =
           (identical && prior.read) || (() => (decoded ??= readPart(api, messageId, part)))
-        // Attachments must still be fetched under their own budget. Reusing
-        // the descriptor is not proof that Gmail returned the same bytes.
         if (!identical) evidence.set(key, { data, ...(attachment === undefined ? { read } : {}) })
         found.push({ method, alternatives: location.alternatives, read })
       })
@@ -184,8 +173,6 @@ export type CalendarReplyReceipt = {
   invalidLocator?: true
 }
 
-/** Do not accept a good-looking substring of an invalid header, or choose
- * between duplicate headers. Missing is distinct from invalid. */
 function calendarHeaderIds(part: RawPart | undefined, name: string): string[] | null {
   const values = (part?.headers ?? []).filter((header) => header.name?.toLowerCase() === name)
   if (values.length === 0) return []
@@ -214,9 +201,6 @@ export function createMessageIdOwnership() {
   return {
     index(messageId: string, header: ReturnType<typeof messageIdClaims>) {
       const previous = seen.get(messageId)
-      // A malformed or duplicate declaration can never own an ID, but every
-      // whole-header claim still contests it. A second read of the same Gmail
-      // message is not a second owner, unless the two snapshots disagree.
       const claims = new Set([...(previous?.claims ?? []), ...header.claims])
       const rfcId = !previous || header.rfcId === previous.rfcId ? header.rfcId : null
       seen.set(messageId, { rfcId, claims })
@@ -252,8 +236,6 @@ function addressHeader(part: RawPart | undefined, name: 'from' | 'sender' | 'to'
     : null
 }
 
-/** Unlike display parsing, address evidence must consume the whole unique header
- * within the MIME scan's header limits. Null is unknown, not an empty list. */
 function parseEvidenceAddresses(
   value: string,
   allowGroups: boolean,
@@ -307,7 +289,6 @@ function parseEvidenceAddresses(
     return true
   }
   take(space)
-  // Bcc alone can legally contain only folding whitespace and comments.
   if (at === source.length) return allowEmpty ? [] : null
   while (at < source.length) {
     if (allowGroups && take(group)) {
@@ -347,15 +328,11 @@ function calendarMail(
   const subject = (headerOf(message.payload, 'Subject') ?? '').replace(/[\r\n]+/g, ' ').trim()
   const from = addressHeader(message.payload, 'from')
   const sender = addressHeader(message.payload, 'sender')
-  // There is no verified delegate or provider relay contract here. Reply-To
-  // and iTIP SENT-BY are sender-controlled, not evidence of delegation.
   const organizerSender =
     from?.length === 1 && (sender?.length === 0 || (sender?.length === 1 && sender[0] === from[0]))
       ? from[0]!
       : null
   const sent = message.labelIds?.includes('SENT') ?? false
-  // The full-response validator has checked the wire int64. Only positive,
-  // exactly representable values can currently order durable Sent evidence.
   const internalDate = Number(message.internalDate)
   return {
     messageId: message.id,
@@ -388,8 +365,6 @@ function calendarMail(
   }
 }
 
-/** Read calendar MIME for revision selection and Sent evidence, including
- * attachments fetched only when the caller consumes their parts. */
 export async function fetchThreadCalendarPayloads(
   api: GmailReadApi,
   threadId: string,
@@ -424,9 +399,6 @@ function calendarEnvelope(
   return parts.length ? calendarMail(message, header, parts) : null
 }
 
-/** A receipt can point to any thread. Gather all exact-ID claimants even
- * when threads.get already returned an apparently matching reply. The lookup
- * owns only this provider snapshot; preflight and readback start a fresh one. */
 export function createSentCalendarLookup(
   api: GmailReadApi,
   scan: CalendarScan,
@@ -443,9 +415,6 @@ export function createSentCalendarLookup(
   const verifiedReplies = new Map<string, CalendarMail>()
   const hasVerifiedFullReply = (mail: CalendarMail) =>
     verifiedReplies.get(mail.messageId) === mail && owners.owns(mail)
-  // Holi's dispatches (and any attempted exact read) require the assessed
-  // full envelope. Thread projections still contribute claims and can contest,
-  // but cannot fall back to the policy for independent manual responses.
   const ownsSent = (mail: CalendarMail) =>
     mail.sent &&
     (reads.has(mail.messageId) || isKnownDispatch(mail)
@@ -453,8 +422,6 @@ export function createSentCalendarLookup(
       : owners.owns(mail))
   const read = async (id: string, fromIndex = false) => {
     let request = reads.get(id)
-    // An individual GET can return 404 before the index makes the resource
-    // readable. An index row still needs a successful full read.
     if (fromIndex && request && (await request) === null && reads.get(id) === request)
       request = undefined
     if (!request) {
@@ -469,8 +436,6 @@ export function createSentCalendarLookup(
         })
         .catch((error) => {
           if (error instanceof GoogleApiError && error.code === 'not-found') return null
-          // Unlike a 404, an unreadable receipt cannot be retried as an index
-          // hit or replaced by the thread projection in this snapshot.
           if (sentResourceUnavailable(error)) return 'unavailable' as const
           if (error instanceof SyntaxError)
             throw new CalendarScanError('Gmail returned an invalid full message response')
@@ -484,7 +449,6 @@ export function createSentCalendarLookup(
     scan.evidenceRead()
     const page = await api
       .get<unknown>(`${GMAIL_BASE}/messages`, {
-        // Ownership is account-wide; neither folder nor label limits it.
         includeSpamTrash: 'true',
         q: `rfc822msgid:${rfcId.slice(1, -1)}`,
         maxResults: '10',
@@ -495,8 +459,6 @@ export function createSentCalendarLookup(
       })
     if (!page || typeof page !== 'object' || Array.isArray(page)) return null
     const { messages, nextPageToken, resultSizeEstimate } = page as Record<string, unknown>
-    // A search with another page is incomplete within the evidence budget.
-    // An actual empty Gmail object is valid; arbitrary JSON is not an empty result.
     if (
       nextPageToken !== undefined ||
       Object.keys(page).some(
@@ -527,8 +489,6 @@ export function createSentCalendarLookup(
     let incomplete = false
     for (const [id, threadId] of candidates) {
       const snapshot = await read(id, true)
-      // Index every full resource's claims, even plain mail or a duplicate
-      // declaration. A contradictory hit cannot certify the search as complete.
       if (
         !snapshot ||
         snapshot === 'unavailable' ||
@@ -552,7 +512,6 @@ export function createSentCalendarLookup(
     if (indexed === null) return null
     const direct = receipt.id ? await reads.get(receipt.id) : undefined
     if (direct === 'unavailable') return null
-    // Even after a direct 404, the index cannot change the receipt's thread.
     if (direct && receipt.threadId && direct.message.threadId !== receipt.threadId) return null
     return direct
       ? [direct, ...indexed.filter(({ message }) => message.id !== direct.message.id)]
@@ -572,8 +531,6 @@ export function createSentCalendarLookup(
       contestedTimestamp: number | null
       unresolvedReply: boolean
     }> {
-      // A thread hit can locate the full resource when send returned no ID
-      // and the account-wide index has not caught up. It cannot prove it.
       const visible =
         !receipt.id &&
         inThread.find((mail) => mail.sent && mail.rfcId === rfcId && owners.owns(mail))
@@ -586,8 +543,6 @@ export function createSentCalendarLookup(
       for (const mail of inThread) {
         if (mail.claims.has(rfcId)) candidates.set(mail.messageId, mail)
       }
-      // A full resource is stronger than the thread's MIME projection of the
-      // same ID. A plain message still claims ownership but cannot be a reply.
       for (const { message, header } of sources) {
         if (candidates.has(message.id) || header.claims.has(rfcId))
           candidates.set(
@@ -608,8 +563,6 @@ export function createSentCalendarLookup(
         if (evidence === 'unresolved') unresolvedReply = true
         const full = sourceIds.has(mail.messageId)
         if (mail.sent && owners.owns(mail) && (full || !reads.has(mail.messageId))) {
-          // The index corroborates the receipt; it cannot substitute another
-          // Gmail message for an acknowledged ID, even with the same RFC ID.
           const matchesReceipt =
             !receipt.invalidLocator &&
             mail.rfcId === rfcId &&
@@ -621,8 +574,6 @@ export function createSentCalendarLookup(
           }
           if (evidence !== 'unresolved' && !(evidence === 'match' && !full)) continue
         }
-        // Ordered but contested or unreadable evidence may set a floor for an
-        // independent newer answer. It neither confirms the write nor proves its parent.
         if (!mail.timestamp) unordered = true
         contestedTimestamp = Math.max(contestedTimestamp, mail.timestamp)
       }
@@ -635,7 +586,6 @@ export function createSentCalendarLookup(
   }
 }
 
-/** Send a calendar reply to only the organizer, in the thread being answered. */
 export async function sendCalendarReply(
   api: GoogleApi,
   threadId: string,
@@ -646,7 +596,6 @@ export async function sendCalendarReply(
   calendarText: string,
   gate: GoogleDispatchGate,
 ): Promise<CalendarReplyReceipt> {
-  // The caller supplies the verified mailbox, not a From header from the invitation.
   if (/[\r\n]/.test(from)) throw new Error('Invalid calendar reply sender')
   const message = buildRfc822({
     ...headers,
@@ -671,7 +620,6 @@ export async function sendCalendarReply(
   )
   const id = isGmailMessageId(sent?.id) ? sent.id : null
   const actualThreadId = isGmailMessageId(sent?.threadId) ? sent.threadId : null
-  // A supplied but unusable ID isn't permission for RFC-only recovery.
   const invalidLocator =
     (sent?.id !== undefined && id === null) ||
     (sent?.threadId !== undefined && actualThreadId === null)

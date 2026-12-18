@@ -1,4 +1,3 @@
-/** Whole-entry close decisions for the shell's user-initiated close actions. */
 import type { createStore } from 'jotai'
 import { saveBeforeClosing, type BufferScope } from '@/lib/buffer-registry'
 import { tabPath } from './tab-descriptor'
@@ -29,7 +28,6 @@ export interface EntryCloseIntent {
   request: EntryCloseRequest
 }
 
-/** Save before closing only the unchanged workspace the person approved. */
 export async function saveEntryClose(
   store: ReturnType<typeof createStore>,
   intent: EntryCloseIntent,
@@ -40,12 +38,11 @@ export async function saveEntryClose(
   if (!current() || applyEntryClose(intent.workspace, intent.request) === intent.workspace) return
   const proposed = applyEntryClose(intent.workspace, intent.request)
   const retained = new Set(allTabs(proposed))
-  const paths = new Set(
-    allTabs(intent.workspace)
-      .filter((key) => !retained.has(key))
-      .map((key) => tabPath(key))
-      .filter((path): path is string => path !== null),
-  )
+  const removed = allTabs(intent.workspace).filter((key) => !retained.has(key))
+  const paths = new Set([
+    ...removed,
+    ...removed.map((key) => tabPath(key)).filter((path): path is string => path !== null),
+  ])
   const scope: BufferScope = { remote: intent.remote, paths }
   await saveBeforeClosing(
     () => {
@@ -57,9 +54,7 @@ export async function saveEntryClose(
   )
 }
 
-/** The workspace resulting from the requested whole-entry close.
- * @public Kept for reducer tests.
- */
+/** @public */
 export function applyEntryClose(ws: ShellWorkspace, request: EntryCloseRequest): ShellWorkspace {
   switch (request.kind) {
     case 'entry':
@@ -75,7 +70,6 @@ export function applyEntryClose(ws: ShellWorkspace, request: EntryCloseRequest):
   }
 }
 
-/** Whether the request removes at least one split entry. */
 export function closesSplit(ws: ShellWorkspace, request: EntryCloseRequest): boolean {
   const remaining = new Set(applyEntryClose(ws, request).entries.map(entryId))
   return (
@@ -84,9 +78,7 @@ export function closesSplit(ws: ShellWorkspace, request: EntryCloseRequest): boo
   )
 }
 
-/** Confirmation is valid only for the unchanged workspace captured at request time.
- * @public Kept for reducer tests.
- */
+/** @public */
 export function confirmEntryClose(
   current: ShellWorkspace,
   captured: ShellWorkspace,

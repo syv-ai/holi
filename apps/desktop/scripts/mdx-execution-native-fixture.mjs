@@ -19,7 +19,8 @@ export function Counter() {
     )
     return () => { query.removeEventListener('change', theme); animation.cancel() }
   }, [])
-  return <section data-theme={dark ? 'dark' : 'light'} style={{
+  const firstTheme = useRef(dark ? 'dark' : 'light')
+  return <section data-theme={dark ? 'dark' : 'light'} data-first-theme={firstTheme.current} style={{
     background:dark ? '#172339' : '#eff6ff', color:dark ? '#e5f1ff' : '#122644',
     fontFamily:'system-ui', padding:'28px', minHeight:'220px', borderRadius:'12px',
   }}>
@@ -27,7 +28,6 @@ export function Counter() {
     <p>{value}</p>
     <button id="counter" style={{fontSize:'18px', padding:'10px'}} onClick={event => {
       if (event.isTrusted) setCount(count + 1)
-      window.runNativePermissionProbe?.()
     }}>Count: {count}</button>
     <p><span ref={dot} id="animation" style={{display:'inline-block'}}>●</span></p>
   </section>
@@ -70,7 +70,9 @@ window.runExecutionPolicy = async ({ endpoint, hints, stun, file }) => {
   let permissionWork
   let permissionStarted
   const activatedInput = new Promise(resolve => { permissionStarted = resolve })
-  window.runNativePermissionProbe = () => {
+  const activate = event => {
+    if (!event.isTrusted || !event.target.closest('#counter')) return
+    document.removeEventListener('click', activate, true)
     delete window.runNativePermissionProbe
     activated = navigator.userActivation.isActive
     permissionStarted()
@@ -83,6 +85,8 @@ window.runExecutionPolicy = async ({ endpoint, hints, stun, file }) => {
       })),
     ])
   }
+  window.runNativePermissionProbe = activate
+  document.addEventListener('click', activate, true)
   await activatedInput
   const exact = new URL('./module/right/value.js', location.href).href
   const script = src => load('script', {type:'module', src})

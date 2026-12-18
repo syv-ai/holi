@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, session, WebContentsView, type BrowserWindow, type WebContents } from 'electron'
 import type { MdxExecutionTheme } from '@holi/shared'
 import { createMdxExecutionProgram } from './mdx-execution-program'
+import { createMdxExecutionInput } from './mdx-execution-input'
 import type {
   MdxExecutionHost,
   MdxExecutionPlacement,
@@ -22,17 +23,6 @@ const lockPeerConnections = `Object.defineProperties(globalThis, {
   RTCPeerConnection: { value: undefined, configurable: false, writable: false },
   webkitRTCPeerConnection: { value: undefined, configurable: false, writable: false },
 });`
-const denyFileTransfer = `(() => {
-  const block = (event) => {
-    if (!event.isTrusted) return;
-    if (event.type === 'paste' && !Array.from(event.clipboardData?.items ?? []).some(item => item.kind === 'file')) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  };
-  for (const type of ['dragenter', 'dragover', 'dragleave', 'dragexit', 'drop', 'paste']) {
-    window.addEventListener(type, block, { capture: true });
-  }
-})();`
 
 async function bounded<T>(stage: string, operation: () => T | Promise<T>, ms = nativeDeadline) {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -121,15 +111,42 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
       }
       const assertCurrent = () => void requirePlacement()
       let appliedTheme: MdxExecutionTheme | undefined
+      let settleRender: (() => Promise<void>) | undefined
       const syncTheme = async (after?: (placement: MdxExecutionPlacement) => void) => {
-        for (;;) {
-          const next = requirePlacement()
-          if (next.theme === appliedTheme) return after?.(next)
-          await view!.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-            features: [{ name: 'prefers-color-scheme', value: next.theme }],
-          })
-          appliedTheme = next.theme
+        const contents = view!.webContents
+        const throttling = contents.getBackgroundThrottling()
+        let stable = requirePlacement()
+        contents.setBackgroundThrottling(false)
+        try {
+          for (;;) {
+            const next = requirePlacement()
+            if (next.theme !== appliedTheme) {
+              await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+                features: [{ name: 'prefers-color-scheme', value: next.theme }],
+              })
+              assertCurrent()
+              appliedTheme = next.theme
+            }
+            const before = requirePlacement()
+            if (before.theme !== appliedTheme) continue
+            const bounds = { ...before.bounds }
+            view!.setBounds(bounds)
+            if (settleRender) await settleRender()
+            stable = requirePlacement()
+            if (
+              stable.theme !== appliedTheme ||
+              stable.bounds.x !== bounds.x ||
+              stable.bounds.y !== bounds.y ||
+              stable.bounds.width !== bounds.width ||
+              stable.bounds.height !== bounds.height
+            )
+              continue
+            break
+          }
+        } finally {
+          if (!contents.isDestroyed()) contents.setBackgroundThrottling(throttling)
         }
+        return after?.(stable)
       }
 
       const setup = Promise.resolve().then(async () => {
@@ -162,26 +179,41 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded('guest proxy configuration', () => guestSession.setProxy({ mode: 'direct' }))
         assertCurrent()
 
-        const guest = new WebContentsView({
-          webPreferences: {
-            session: guestSession,
-            sandbox: true,
-            contextIsolation: true,
-            nodeIntegration: false,
-            webSecurity: true,
-            devTools: false,
-            disableDialogs: true,
-            navigateOnDragDrop: false,
-            spellcheck: false,
-            disableBlinkFeatures: 'FileSystemAccessLocal',
-            additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false'],
-          },
-        })
+        const webPreferences: Electron.WebPreferences & { show: boolean } = {
+          show: true,
+          session: guestSession,
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          webSecurity: true,
+          devTools: false,
+          disableDialogs: true,
+          navigateOnDragDrop: false,
+          spellcheck: false,
+          autoplayPolicy: 'user-gesture-required',
+          disableBlinkFeatures: 'FileSystemAccessLocal',
+          additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false'],
+        }
+        const guest = new WebContentsView({ webPreferences })
         view = guest
-        guest.setVisible(false)
         guest.setBounds(requirePlacement().bounds)
         const contents = guest.webContents
         const debug = contents.debugger
+        const currentRequest = request!
+        const input = createMdxExecutionInput({
+          debug,
+          documentUrl: program!.documentUrl,
+          isCurrent: () =>
+            Boolean(placement() && request === currentRequest && !contents.isDestroyed()),
+          retire,
+          async activateLink(href) {
+            if (!placement() || !added || request !== currentRequest) return null
+            const result = await currentRequest.activateLink?.(href)
+            if (!placement() || !added || request !== currentRequest || contents.isDestroyed())
+              return null
+            return result && result.current() ? result : null
+          },
+        })
         debug.on('message', (_event, method, params) => {
           const url = params.exceptionDetails?.url
           if (
@@ -203,6 +235,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         contents.on('did-navigate', (_event, url) => {
           if (url !== program?.documentUrl) retire()
         })
+        contents.on('did-navigate-in-page', () => retire())
         contents.once('render-process-gone', retire)
         contents.once('unresponsive', retire)
         contents.once('destroyed', retire)
@@ -227,10 +260,9 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
                 documentState = 'admitted'
                 allow = true
               } else {
+                const resource = program.resources.get(details.url)
                 allow =
-                  documentState === 'served' &&
-                  details.resourceType === 'script' &&
-                  program.resources.has(details.url)
+                  documentState === 'served' && resource?.requestClass === details.resourceType
               }
             }
           } catch {
@@ -254,27 +286,69 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
             })
           }
           const resource = documentState === 'served' && program.resources.get(incoming.url)
-          return resource
-            ? new Response(new Uint8Array(resource.bytes), {
-                headers: {
-                  'content-type': resource.mime,
-                  'access-control-allow-origin': 'null',
-                  'cache-control': 'no-store',
-                  'x-content-type-options': 'nosniff',
-                },
-              })
-            : new Response(null, { status: 404 })
+          if (!resource) return new Response(null, { status: 404 })
+          const headers = {
+            'content-type': resource.mime,
+            'access-control-allow-origin': 'null',
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+          }
+          if (resource.requestClass !== 'media')
+            return new Response(new Uint8Array(resource.bytes), { headers })
+          const bytes = resource.bytes
+          const range = incoming.headers.get('range')
+          const common = { ...headers, 'accept-ranges': 'bytes' }
+          if (!range) {
+            return new Response(new Uint8Array(bytes), {
+              headers: { ...common, 'content-length': String(bytes.length) },
+            })
+          }
+          const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
+          const start = match?.[1] ? Number(match[1]) : undefined
+          const end = match?.[2] ? Number(match[2]) : undefined
+          let first: number | undefined
+          let last: number | undefined
+          if (match && (start !== undefined || end !== undefined) && bytes.length) {
+            if (start === undefined) {
+              const suffix = end!
+              if (suffix > 0) {
+                first = Math.max(0, bytes.length - suffix)
+                last = bytes.length - 1
+              }
+            } else if (start < bytes.length && (end === undefined || end >= start)) {
+              first = start
+              last = Math.min(end ?? bytes.length - 1, bytes.length - 1)
+            }
+          }
+          if (first === undefined || last === undefined) {
+            return new Response(null, {
+              status: 416,
+              headers: {
+                ...common,
+                'content-range': `bytes */${bytes.length}`,
+                'content-length': '0',
+              },
+            })
+          }
+          const body = bytes.subarray(first, last + 1)
+          return new Response(new Uint8Array(body), {
+            status: 206,
+            headers: {
+              ...common,
+              'content-length': String(body.length),
+              'content-range': `bytes ${first}-${last}/${bytes.length}`,
+            },
+          })
         })
         protocolInstalled = true
 
-        const { documentUrl, launchExpression } = program!
+        const { documentUrl, linkExpression, launchExpression, settleExpression } = program!
         documentState = 'pending'
         await bounded('document load', () => contents.loadURL(documentUrl))
         assertCurrent()
         debug.attach('1.3')
-        await bounded('guest page instrumentation', () =>
-          Promise.all([debug.sendCommand('Page.enable'), debug.sendCommand('Runtime.enable')]),
-        )
+        await bounded('guest page instrumentation', () => input.install())
+        assertCurrent()
         await bounded('guest restrictions', () =>
           Promise.all([
             debug.sendCommand('Page.setInterceptFileChooserDialog', {
@@ -285,11 +359,6 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
               source: lockPeerConnections,
               runImmediately: true,
             }),
-            debug.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-              source: denyFileTransfer,
-              worldName: 'holi-mdx-file-transfer-guard',
-              runImmediately: true,
-            }),
             syncTheme(),
           ]),
         )
@@ -297,15 +366,24 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded(
           'module linking, first render and attachment',
           async () => {
-            const rendered = await debug.sendCommand('Runtime.evaluate', {
-              expression: launchExpression,
-              awaitPromise: true,
-              returnByValue: true,
-            })
+            const linked = await input.launch(linkExpression)
+            assertCurrent()
+            if (linked?.exceptionDetails || linked?.result?.value !== true)
+              throw new Error('MDX execution could not link its entry module')
+            await syncTheme()
+            assertCurrent()
+            const rendered = await input.launch(launchExpression)
+            assertCurrent()
             if (rendered?.exceptionDetails || rendered?.result?.value !== true)
               throw new Error('MDX execution did not complete its first render')
-            await syncTheme(({ bounds }) => {
-              guest.setBounds(bounds)
+            settleRender = async () => {
+              const settled = await input.launch(settleExpression)
+              assertCurrent()
+              if (settled?.exceptionDetails || settled?.result?.value !== true)
+                throw new Error('MDX execution theme did not settle')
+            }
+            await syncTheme(() => {
+              assertCurrent()
               added = true
               window.contentView.addChildView(guest)
               guest.setVisible(true)

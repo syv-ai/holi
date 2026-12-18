@@ -1,16 +1,12 @@
 import { useState } from 'react'
 import { cn } from '@/lib/cn'
 
-/** An account a vault belongs to: the signed-in one, an org, or (in the join
- *  list) whoever else shared a repo. */
 export interface Owner {
   login: string
   avatarUrl?: string
   kind: 'personal' | 'org' | 'other'
 }
 
-/** GitHub's avatar, over the login's initial so an offline machine (no
- *  avatar to fetch) still shows who it is. */
 export function OwnerAvatar({ owner, size = 'md' }: { owner: Owner; size?: 'sm' | 'md' }) {
   const [failed, setFailed] = useState(false)
   return (

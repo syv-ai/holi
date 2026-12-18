@@ -1,19 +1,3 @@
-/**
- * The new-Holi wizard (docs/features/holis.md, The wizard), on ReUI's
- * `onboarding-2` block: its rail of numbered steps on the left, which jumps
- * back to any step already reached, and on the right one step at a time in a
- * ghost Frame, its heading, its body and a Continue under it.
- *
- * It explains first (what a Holi is, how it gets work), then makes one: who it
- * is, what it does, what it may do without asking, an optional habit, and a
- * review. Create goes through the one create path (`createHoliAtom`, i.e.
- * `holis.create` and, for a habit, the automations' `schedules.save`), and
- * then the approval as for any new Holi: nothing here approves anything.
- *
- * `learn` is only the two explaining steps, ending in "Create a Holi". A
- * person who already has Holis starts making one at once, the explaining
- * steps a click back on the rail.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ArrowLeft, Sparkles, X } from 'lucide-react'
 import { useState } from 'react'
@@ -115,7 +99,6 @@ function Wizard({
   const steps = STEPS.filter((s) =>
     mode === 'learn' ? EXPLAINING.includes(s.id) : s.id !== 'habit' || habits,
   )
-  // A person who has Holis already knows what one is: start at making it.
   const [current, setCurrent] = useState(() =>
     mode === 'create' && (skipIntro || holis.length > 0) ? 3 : 1,
   )
@@ -146,7 +129,6 @@ function Wizard({
       ...(habits && draft.habit.on ? { habit: toHabit(draft) } : {}),
     }).then((res) => {
       setBusy(false)
-      // Made, but its habit failed: the wizard has closed on the Holi.
       if (res.ok) {
         if (res.warning !== undefined) toast.error(res.warning)
       } else setError(res.message)
@@ -168,7 +150,7 @@ function Wizard({
                 Back
               </Button>
             ) : null}
-            {/* No header row to hold the dialog's ✕: the steps' top does. */}
+            {}
             <DialogClose asChild>
               <Button variant="ghost" size="icon-sm" aria-label="Close">
                 <X />
@@ -191,8 +173,7 @@ function Wizard({
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"
           >
             <div className="flex flex-1 flex-col px-10 py-12">
-              {/* The view's one entrance: each step rises in as it is shown;
-                reduced motion fades it instead (the house's `motion-in-rise`). */}
+              {}
               <div
                 key={meta.id}
                 className="mx-auto flex w-full max-w-lg flex-1 flex-col motion-in-rise"
@@ -264,7 +245,6 @@ export function HoliWizardDialog(): React.JSX.Element | null {
           {open.mode === 'learn' ? 'How Holis work' : 'New Holi'}
         </DialogTitle>
         <Wizard
-          // From learning to making, the wizard starts again on making.
           key={open.mode}
           mode={open.mode}
           draft={open.draft}

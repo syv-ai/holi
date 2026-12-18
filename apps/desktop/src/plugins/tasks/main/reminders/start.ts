@@ -1,14 +1,3 @@
-/**
- * Reminders as work across vaults (`MainPlugin.background`): every minute,
- * and once at the start as the catch-up for fires missed while Holi was quit,
- * sweep every registered vault that runs tasks and raise a native
- * notification for each reminder that is due (docs/features/tasks.md).
- *
- * The vaults' clones are refreshed at the head of every sweep, before it reads
- * or the runtime marks the watermark, so the delivered log resolves the same
- * clones the sweep just scanned. A vault whose scan throws (a stale registry
- * entry, a missing clone) is skipped, never a stall.
- */
 import { snapshotTasks } from '@holi/shared'
 import type { AppCtx, Disposer } from '../../../../main/plugin-api'
 import { readVaultStatuses } from '../../../../main/plugin-api'
@@ -38,10 +27,8 @@ export function startReminders(ctx: AppCtx): Disposer {
   }
   const reminders = createReminderRuntime({
     corpus,
-    // A click opens the task, switching vault when it is not the open one.
     notifier: createNotifier(ctx),
     delivered: createDeliveredLog((remote) => clonePaths.get(remote) ?? null),
-    // An assigned task reminds only its assignees (docs/features/tasks.md).
     viewerLogin: ctx.viewerLogin,
   })
   reminders.start()

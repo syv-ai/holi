@@ -1,11 +1,9 @@
-/** Registry-only CLI discovery; the displayed vault never supplies a default target. */
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, sep } from 'node:path'
 import { isRemote, type VaultEntry } from '@holi/shared'
 import type { VaultRegistry } from '../vault/registry'
 
 interface CliTarget {
-  /** The registry identity with its canonical clone path. */
   readonly entry: VaultEntry
   readonly live: boolean
 }
@@ -25,7 +23,6 @@ async function canonical(path: string): Promise<string | null> {
   return realpath(path).catch(() => null)
 }
 
-/** Canonical paths preserve case on case-sensitive filesystems. */
 export function createCliTargetResolver(
   registry: Pick<VaultRegistry, 'list'>,
   isLive: (remote: string, root: string) => boolean | Promise<boolean>,

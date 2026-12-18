@@ -238,7 +238,6 @@ describe('Claude document session lifecycle', () => {
         .sessions()
         .find((row) => row.documentPath === 'notes/A.md' && row.id !== source.sessionId)
       expect(f.opened.at(-1)?.command?.args).toEqual(['attach', copied!.id])
-      // Holi metadata never invents a row missing from Claude's listing.
       await f.cli.rm({ root: f.root, configDir: f.configDir, binDir: null }, source.sessionId)
       await f.host.refresh()
       expect(f.host.sessions().some((row) => row.id === source.sessionId)).toBe(false)
@@ -337,7 +336,6 @@ describe('Claude document session lifecycle', () => {
       const f = await fixture()
       const file = join(f.root, 'notes/A.md')
       const replace = async () => {
-        // Rename retains the old inode so a regular replacement cannot reuse it.
         await rename(file, `${file}.old`)
         await writeFile(file, '# replacement')
       }
@@ -425,7 +423,6 @@ describe('Claude document session lifecycle', () => {
         'Native launch failed',
       )
       expect(f.host.sessions()).toEqual([])
-      // A broken metadata store must stop the new run, not publish it as document-focused.
       await mkdir(f.configDir)
       await mkdir(join(f.configDir, 'holi-document-associations.json'))
       expect((await f.host.start({ documentPath: 'notes/A.md' }, f.lease)).ok).toBe(false)

@@ -1,8 +1,3 @@
-/**
- * How long ago, in the short form a row shows: "now", "10m", "3d", then a
- * date. `precise` keeps the minutes under a day ("5h 43m") where the plain form
- * says "5h". After MonoCode's `formatRelative`.
- */
 export function relativeAge(at: number, now: number, opts: { precise?: boolean } = {}): string {
   if (!Number.isFinite(at) || at <= 0) return ''
   const seconds = Math.max(0, Math.round((now - at) / 1000))

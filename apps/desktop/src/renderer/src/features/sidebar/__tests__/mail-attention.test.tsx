@@ -8,7 +8,6 @@ import { installedPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
 import { vaultWorkflow } from '@/test/vault-workflow'
 import { emptyVaultSnapshot } from '@holi/shared'
-// This integration test installs the real Google contribution; production core stays plugin-free.
 // eslint-disable-next-line no-restricted-imports
 import { googleRenderer } from '../../../../../plugins/google/renderer/index'
 // eslint-disable-next-line no-restricted-imports

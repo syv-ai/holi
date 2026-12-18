@@ -1,18 +1,3 @@
-/**
- * The event card, from ReUI's `event-calendar-3` block: an anchored card
- * that reads an event, and edits or creates one.
- *
- * Reading shows what Google says about it: when, which calendar, where, the
- * call to join, who organised it and how many are invited, and the invitation
- * itself, which goes down the same sandboxed path a mail body does. Editing
- * and deleting are offered only for an event Holi may change: on the primary
- * calendar with nobody invited, since a change would email them. Any other
- * opens in Google Calendar.
- *
- * New meetings may invite guests and request Meet. A submitted operation is
- * recovered by its exact ID and account; edits and deletes still refuse events
- * with attendees.
- */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/plugin-api'
@@ -40,7 +25,6 @@ import {
   CalendarIcon,
   ClipboardListIcon,
   ClockIcon,
-  ExternalLinkIcon,
   FileTextIcon,
   InfoIcon,
   MapPinIcon,
@@ -67,25 +51,20 @@ import { useRememberedLocations } from './remembered-locations'
 import { EventAttachments } from './event-attachments'
 import { useGuestSuggestions } from './use-guest-suggestions'
 
-/** The edit buffer. Dates are "yyyy-MM-dd", times are "HH:mm". */
 export interface EventDraft {
-  /** The calendar item's id; absent while creating. */
   key?: string
-  /** Google's id, which the writes take. */
   googleId?: string
   calendarId?: string
   title: string
   location: string
   description: string
   date: string
-  /** Inclusive last day. */
   dateEnd: string
   start: string
   end: string
   allDay: boolean
   calendarName: string
   color: string
-  /** Everything Google said, for reading; absent while creating. */
   data?: GoogleEventData
 }
 
@@ -115,21 +94,19 @@ interface EventCardProps {
   meetingDraft: MeetingFormDraft
   onMeetingDraftChange: (draft: MeetingFormDraft) => void
   onCreated: () => void
-  /** Places on the events already loaded, offered after the remembered ones. */
   seenLocations?: readonly string[]
   onInitialOptions?: (identity: number, hasRecovery: boolean) => void
   onRecoveryFinished?: (identity: number) => void
   state: EventCardState | null
   anchor: EventCardAnchor | null
   saving: boolean
-  /** Offered only in a vault that runs tasks. */
   canCreateTask: boolean
   onOpenChange: (open: boolean) => void
   onEdit: () => void
-  /** Save what the form holds: the draft it was opened with, as edited. */
   onSave: (draft: EventDraft) => Promise<boolean>
   onDraftChange: (draft: EventDraft) => void
   onDelete: () => Promise<void>
+  onRespond?: (answer: 'accepted' | 'tentative' | 'declined') => Promise<void>
   onCreateTask: () => Promise<void>
   onOpenExternal: (url: string) => void
 }
@@ -138,13 +115,10 @@ const toDate = (day: string, time: string) => new Date(`${day}T${time}:00`)
 
 const NO_PLACES: readonly string[] = []
 
-/** ReUI inline dot separator between two rendered segments. */
 function Dot() {
   return <span aria-hidden="true" className="bg-muted-foreground/40 size-1 shrink-0 rounded-full" />
 }
 
-/** The "when" split into a date part and (for timed events) a time-range part,
- *  respecting all-day + multi-day spans. */
 function whenParts(draft: EventDraft, clock: TimeFormat): { date: string; time: string | null } {
   const start = toDate(draft.date, draft.allDay ? '00:00' : draft.start)
   const sameDay = draft.date === draft.dateEnd
@@ -166,14 +140,12 @@ function whenParts(draft: EventDraft, clock: TimeFormat): { date: string; time: 
   return { date: longDay(start), time: `${timeOf(start, clock)} - ${timeOf(end, clock)}` }
 }
 
-/** Inclusive all-day span in days. */
 function allDayDays(draft: EventDraft): number {
   const start = new Date(`${draft.date}T00:00:00`)
   const end = new Date(`${draft.dateEnd}T00:00:00`)
   return Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1
 }
 
-/** Timed duration, e.g. "1h 30m". */
 function durationLabel(draft: EventDraft): string {
   const start = toDate(draft.date, draft.start)
   const end = toDate(draft.dateEnd, draft.end)
@@ -185,15 +157,12 @@ function durationLabel(draft: EventDraft): string {
   return `${rest}m`
 }
 
-/** What a non-meeting block is. An ordinary meeting is the baseline. */
 const KIND_LABELS: Partial<Record<GoogleEventData['kind'], string>> = {
   outOfOffice: 'Out of office',
   focusTime: 'Focus time',
   birthday: 'Birthday',
 }
 
-/** The clock detail: a strong date/time line, then a muted meta line (all-day
- *  or duration, recurrence, free time) with dot separators between segments. */
 function WhenDetail({ draft }: { draft: EventDraft }) {
   const parts = whenParts(draft, useTimeFormat())
   const days = draft.allDay ? allDayDays(draft) : 0
@@ -250,6 +219,7 @@ export function EventCard({
   onSave,
   onDraftChange,
   onDelete,
+  onRespond,
   onCreateTask,
   onOpenExternal,
 }: EventCardProps) {
@@ -286,9 +256,6 @@ export function EventCard({
         <PopoverContent
           size="calendar"
           variant="flush"
-          // Beside what it is about, as a calendar's card is: the full height
-          // of the window is its own, so the form fits without scrolling, and
-          // the slot or event it came from stays in view.
           align="center"
           side={anchor.rect.x > window.innerWidth / 2 ? 'left' : 'right'}
           aria-label={label || 'Event details'}
@@ -305,7 +272,6 @@ export function EventCard({
             else escapeClose.current = true
           }}
           onCloseAutoFocus={(event) => {
-            // A queued card may already be open when the old focus scope settles.
             if (
               activeCardIdentity.current !== null &&
               activeCardIdentity.current !== state.identity
@@ -370,6 +336,7 @@ export function EventCard({
               saving={saving}
               onEdit={onEdit}
               onDelete={onDelete}
+              onRespond={onRespond}
               onCreateTask={onCreateTask}
               onOpenExternal={onOpenExternal}
               onClose={() => {
@@ -384,7 +351,6 @@ export function EventCard({
   )
 }
 
-/** Header close button, shared by view + form. */
 function CloseButton({ onClose, disabled }: { onClose: () => void; disabled: boolean }) {
   return (
     <IconButton
@@ -399,7 +365,6 @@ function CloseButton({ onClose, disabled }: { onClose: () => void; disabled: boo
   )
 }
 
-/** A labeled detail row for the view mode: fixed-width icon gutter + content. */
 function DetailRow({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-3">
@@ -421,6 +386,7 @@ function EventView({
   saving,
   onEdit,
   onDelete,
+  onRespond,
   onCreateTask,
   onOpenExternal,
   onClose,
@@ -431,6 +397,7 @@ function EventView({
   saving: boolean
   onEdit: () => void
   onDelete: () => Promise<void>
+  onRespond?: (answer: 'accepted' | 'tentative' | 'declined') => Promise<void>
   onCreateTask: () => Promise<void>
   onOpenExternal: (url: string) => void
   onClose: () => void
@@ -439,8 +406,7 @@ function EventView({
   const editable = data?.editable === true
   return (
     <>
-      {/* Header: title + state badges share one line. The calendar color is
-          shown in the Calendar detail row below, not repeated here. */}
+      {}
       <div className="flex shrink-0 items-center gap-2.5 border-b px-5 py-3">
         <PopoverTitle
           data-event-card-focus
@@ -465,32 +431,41 @@ function EventView({
             Maybe
           </Badge>
         )}
-        {/* spacer keeps the badges next to the title and the close at the edge */}
+        {}
         <div aria-hidden="true" className="flex-1" />
-        {data && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="shrink-0"
-                onClick={() => onOpenExternal(data.htmlLink)}
-              >
-                <ExternalLinkIcon className="size-4" aria-hidden="true" />
-                <span className="sr-only">Open in Google Calendar</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Open in Google Calendar</TooltipContent>
-          </Tooltip>
-        )}
         <CloseButton onClose={onClose} disabled={saving} />
       </div>
 
-      {/* Details */}
+      {}
       <div className="flex min-h-0 flex-1">
         <ScrollArea className="flex-1">
           <div className="flex flex-col gap-4 px-5 py-5">
+            {data?.canRespond === true && onRespond && (
+              <div role="group" aria-label="Your response" className="flex flex-col gap-2">
+                <span className="type-label">Your response</span>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      ['accepted', 'Accept'],
+                      ['tentative', 'Maybe'],
+                      ['declined', 'Decline'],
+                    ] as const
+                  ).map(([answer, label]) => (
+                    <Button
+                      key={answer}
+                      type="button"
+                      size="sm"
+                      variant={data.myResponse === answer ? 'default' : 'outline'}
+                      aria-pressed={data.myResponse === answer}
+                      disabled={saving || data.myResponse === answer}
+                      onClick={() => void onRespond(answer)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
             <DetailRow icon={<ClockIcon />}>
               <WhenDetail draft={draft} />
             </DetailRow>
@@ -542,8 +517,7 @@ function EventView({
                 >
                   <FileTextIcon />
                 </span>
-                {/* Whoever sent the invitation wrote this, so all of it goes
-                    down the same sandboxed path a mail body does. */}
+                {}
                 <div className="min-w-0 flex-1">
                   <SandboxedHtml
                     html={descriptionHtml(data.description)}
@@ -571,7 +545,6 @@ function EventView({
                   eventTitle={draft.title}
                   onOpenExternal={onOpenExternal}
                   onOpenConnections={attachmentContext.openConnections}
-                  openCalendar={() => onOpenExternal(data.htmlLink)}
                 />
               </DetailRow>
             )}
@@ -579,14 +552,14 @@ function EventView({
         </ScrollArea>
       </div>
 
-      {/* Actions */}
+      {}
       <div className="bg-muted flex shrink-0 items-center gap-2 border-t px-5 py-3">
         {editable && <DeleteEventButton onDelete={onDelete} disabled={saving} />}
         {!editable && data !== undefined && (
           <p className="type-caption min-w-0">
             {data.attendeeCount > 0
-              ? 'Has guests: change it in Google Calendar, which emails them.'
-              : 'Not on your calendar: change it in Google Calendar.'}
+              ? 'Has guests: editing attendee events is not supported in Holi.'
+              : 'Not on your calendar: this event cannot be edited in Holi.'}
           </p>
         )}
         <div aria-hidden="true" className="flex-1" />
@@ -601,14 +574,10 @@ function EventView({
             Task
           </Button>
         )}
-        {editable ? (
+        {editable && (
           <Button type="button" onClick={onEdit} disabled={saving}>
             <PencilIcon className="size-4" aria-hidden="true" />
             Edit
-          </Button>
-        ) : (
-          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
-            Close
           </Button>
         )}
       </div>
@@ -616,11 +585,6 @@ function EventView({
   )
 }
 
-/**
- * The form owns its edit buffer, so a keystroke re-renders the form and not
- * the calendar behind it: held by the view, every key re-rendered the week
- * grid and the rail.
- */
 function EventForm({
   identity,
   onCreated,
@@ -660,7 +624,6 @@ function EventForm({
   const [guests, setGuests] = useState(meetingDraft.guests)
   const guestsRef = useRef(guests)
   guestsRef.current = guests
-  /** An address typed but not yet a chip: it already makes this an invitation. */
   const [guestText, setGuestText] = useState(meetingDraft.guestText ?? '')
   const [meet, setMeet] = useState(meetingDraft.meet)
   const guestSuggestions = useGuestSuggestions(
@@ -738,7 +701,6 @@ function EventForm({
     },
     [onDraftChange],
   )
-  // Stable, so the memoised time selects skip a keystroke in the title.
   const setStart = useCallback((start: string) => patch({ start }), [patch])
   const setEnd = useCallback((end: string) => patch({ end }), [patch])
   const onSave = () => {
@@ -752,8 +714,6 @@ function EventForm({
       ? dayAfter(draft.dateEnd)
       : toDate(draft.dateEnd, draft.end).toISOString()
     if (Date.parse(end) <= Date.parse(start)) return toast.error('It has to end after it starts.')
-    // The guest field keeps what is not an address, so it never quietly drops
-    // someone the person meant to invite.
     if (guestText.trim() !== '') return toast.error('Enter a valid email address for each guest.')
     void meeting.submit({
       title,
@@ -768,7 +728,7 @@ function EventForm({
   }
   return (
     <>
-      {/* Header */}
+      {}
       <div className="flex shrink-0 items-start gap-3 border-b px-5 py-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <PopoverTitle>
@@ -784,10 +744,10 @@ function EventForm({
         <CloseButton onClose={onClose} disabled={saving} />
       </div>
 
-      {/* Form body */}
+      {}
       <div className="flex min-h-0 flex-1">
         <ScrollArea className="flex-1">
-          {/* Enter in a text field saves, as a form would. */}
+          {}
           <div
             className="flex flex-col gap-5 px-5 py-5"
             onKeyDown={(event) => {
@@ -901,9 +861,7 @@ function EventForm({
 
               {mode === 'create' && identity && (
                 <>
-                  {/* Guests sit above the fields that follow, so the address
-                      book's suggestions drop over them rather than past the
-                      card's end. */}
+                  {}
                   <Field>
                     <FieldLabel htmlFor="event-guests">Guests</FieldLabel>
                     <InputGroup size="wrap">
@@ -993,7 +951,6 @@ function EventForm({
               )}
 
               {mode === 'create' && (
-                // A place is set when the event is made; moving one keeps it.
                 <Field>
                   <FieldLabel htmlFor="event-location">Location</FieldLabel>
                   <LocationField
@@ -1038,27 +995,15 @@ function EventForm({
                 </p>
                 {meeting.operation?.accepted && meeting.operation.conference === 'pending' && (
                   <p>
-                    Event created; Google Meet is still pending. Check status or open Google
-                    Calendar. Do not create another event.
+                    Event created; Google Meet is still pending. Check status before taking another
+                    action. Do not create another event.
                   </p>
                 )}
                 {meeting.operation?.accepted && meeting.operation.conference === 'failure' && (
                   <p>
-                    Event created, but Google Meet failed. Add a conference in Google Calendar; do
-                    not recreate the event.
+                    Event created, but Google Meet failed. Check status; do not recreate the event.
                   </p>
                 )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    onOpenExternal(
-                      meeting.operation?.htmlLink ?? 'https://calendar.google.com/calendar/',
-                    )
-                  }
-                >
-                  Open in Google Calendar
-                </Button>
                 {meeting.operation?.conferenceUrl && (
                   <Button
                     type="button"
@@ -1082,7 +1027,7 @@ function EventForm({
         </ScrollArea>
       </div>
 
-      {/* Actions */}
+      {}
       <div className="bg-muted flex shrink-0 items-center gap-2 border-t px-5 py-3">
         {mode === 'edit' && (
           <DeleteEventButton onDelete={onDelete} disabled={saving} className="me-auto" />
@@ -1110,8 +1055,6 @@ function EventForm({
             Done
           </Button>
         ) : mode === 'create' && meeting.failed && !meeting.submitted ? (
-          // The options could not be read, so nothing can be created yet:
-          // the action reads them again, and the toast said why.
           <Button type="button" disabled={meeting.loading} onClick={() => void meeting.load()}>
             Retry
           </Button>
@@ -1141,7 +1084,6 @@ function EventForm({
   )
 }
 
-/** The Delete button, which asks before it deletes. */
 function DeleteEventButton({
   onDelete,
   className,

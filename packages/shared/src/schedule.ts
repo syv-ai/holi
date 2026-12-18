@@ -1,34 +1,3 @@
-/**
- * An automation's definition (a scheduled agent): one `.local.md` file in
- * `.holi/schedules/` whose frontmatter says when and with what, and whose body
- * is the prompt (docs/features/scheduled-agents.md).
- *
- * ```markdown
- * ---
- * name: Inbox triage
- * cron: "*\/30 7-18 * * 1-5"
- * holi: assistant
- * model: sonnet
- * allow:
- *   - Bash(holi google search:*)
- *   - Bash(holi google read:*)
- * catch-up: 2h
- * ---
- * Look through my unread mail since the previous run…
- * ```
- *
- * `cron` (repeating; one expression, or a list of them, each a trigger) or
- * `at` (once, a local `YYYY-MM-DDTHH:MM`), never both; and/or `on`, the
- * events that start a run (`triggers.ts`). `holi` names the Holi that carries
- * it out, whose soul, memory, model and rules a run gets.
- * `allow` is Claude Code permission rules the run may use without asking;
- * every other permission prompt still asks. `catch-up` is how late a missed
- * moment may still run (`none`, `30m`, `2h`…); absent, it always does. Times
- * are this machine's local time.
- *
- * Pure and browser-safe: the renderer shows what main runs from the same
- * reading.
- */
 import { Document, parse as parseYaml, parseDocument } from 'yaml'
 import {
   CronError,
@@ -44,64 +13,41 @@ import { normalizeText } from './normalize-md'
 import { SCHEDULES_SURFACE_DIR } from './path-safety'
 import { describeTriggers, parseTriggers, triggerYaml, type Trigger } from './triggers'
 
-/** Where schedule files live. Root-anchored, one level: a schedule is a file
- *  directly inside. */
 export const SCHEDULES_DIR = SCHEDULES_SURFACE_DIR
 
-/** A run every few minutes is a bill, not a schedule: anything denser is
- *  refused, so a typo like `* * * * *` cannot start one session a minute. */
 export const MIN_SCHEDULE_GAP_MINUTES = 5
 
 export type ScheduleWhen =
-  /** Each cron is one trigger; the schedule runs at the first that comes. */
-  | { kind: 'cron'; crons: Cron[] }
-  /** `stamp` as written; `local` the same minute as a local `Date`. */
-  | { kind: 'at'; stamp: string; local: Date }
+  { kind: 'cron'; crons: Cron[] } | { kind: 'at'; stamp: string; local: Date }
 
 export interface ScheduleDef {
   name: string
-  /** Absent for a schedule only events start. */
   when?: ScheduleWhen
-  /** The events that start a run, besides `when`. */
   on: Trigger[]
-  /** The id of the Holi that carries it out. */
   holi?: string
-  /** A Claude Code model alias or id, for `--model`. */
   model?: string
-  /** How late a missed moment may still run, in minutes: 0 never. Absent, a
-   *  missed moment always runs, once. */
   catchUpMinutes?: number
-  /** Claude Code permission rules, each one `--allowedTools` value. */
   allow: string[]
   prompt: string
 }
 
 export type ScheduleParse = { ok: true; def: ScheduleDef } | { ok: false; error: string }
 
-/** Whether a vault path is a schedule file: a `.local.md` file directly
- *  inside `SCHEDULES_DIR`. A schedule is one person's (it reads their mail,
- *  speaks for them), so it never syncs; a committed `.md` there is not one. */
 export function isScheduleFilePath(path: string): boolean {
   if (!path.startsWith(`${SCHEDULES_DIR}/`)) return false
   const rest = path.slice(SCHEDULES_DIR.length + 1)
   return !rest.includes('/') && rest.endsWith('.local.md') && rest !== '.local.md'
 }
 
-/** The file's own name for itself, `inbox-triage` for
- *  `.holi/schedules/inbox-triage.local.md`: what the CLI accepts and a name
- *  falls back to. */
 export function scheduleSlug(path: string): string {
   const base = path.slice(path.lastIndexOf('/') + 1)
   return base.replace(/\.md$/, '').replace(/\.local$/, '')
 }
 
-/** A model name fit for argv: no spaces, no flags. */
 const MODEL_RE = /^[A-Za-z0-9][\w.:[\]-]*(?:\/[A-Za-z0-9][\w.:[\]-]*)?$/
 
-/** A Holi's id, as `holi.ts` names its files. */
 const HOLI_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
 
-/** `none`, `30m` or `12h` in minutes; null for anything else. Up to 30 days. */
 export function catchUpOf(text: string): number | null {
   const t = text.trim().toLowerCase()
   if (t === 'none' || t === '0') return 0
@@ -111,13 +57,11 @@ export function catchUpOf(text: string): number | null {
   return minutes <= 43_200 ? minutes : null
 }
 
-/** Minutes as `catch-up` writes them. */
 export function catchUpText(minutes: number): string {
   if (minutes === 0) return 'none'
   return minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`
 }
 
-/** A local `YYYY-MM-DDTHH:MM` as the `Date` of that wall-clock minute. */
 function localStamp(stamp: string): Date | null {
   const naive = parseDateTime(stamp)
   if (naive === null) return null
@@ -131,10 +75,6 @@ function localStamp(stamp: string): Date | null {
   )
 }
 
-/**
- * Read a schedule file. Never throws: a file that does not parse is a schedule
- * that does not run, and says why.
- */
 export function parseScheduleFile(text: string, path: string): ScheduleParse {
   let yaml: string | null
   let body: string
@@ -191,8 +131,6 @@ export function parseScheduleFile(text: string, path: string): ScheduleParse {
     }
     when = { kind: 'cron', crons }
   } else if (atText !== undefined) {
-    // YAML reads an unquoted timestamp as a Date; the stamp is wall-clock
-    // text, so only the quoted form is unambiguous.
     const stamp = typeof atText === 'string' ? atText.trim() : null
     const local = stamp === null ? null : localStamp(stamp)
     if (stamp === null || local === null) {
@@ -254,24 +192,8 @@ export function parseScheduleFile(text: string, path: string): ScheduleParse {
   }
 }
 
-/**
- * What turning a schedule on approves: the prompt, the model, the rules it
- * may run without asking and the events that start it. A change to any of
- * them is a schedule nobody has approved yet: a trigger decides who can make
- * it run (whoever can send a mail, drop a file), which is more than a time
- * does. When it runs is not here: moving a time grants nothing. Nor is
- * the `name`, which labels the run's session and the settings row and is
- * never part of what the run reads, so renaming grants nothing either.
- *
- * The prompt is read in its commit-time tidy form, so the whitespace the
- * pre-commit transform settles is not a change anyone has to approve again.
- */
 export function scheduleApprovalText(def: ScheduleDef): string {
   const prompt = normalizeText(def.prompt, '', []).trim()
-  // Which Holi carries it out is approved too; what that Holi is (its soul,
-  // model and rules) the caller adds, read from the Holi's own files. Each
-  // key that came later is written only when it is set, so a schedule without
-  // it keeps the fingerprint it was approved with.
   return JSON.stringify({
     prompt,
     model: def.model ?? null,
@@ -281,14 +203,12 @@ export function scheduleApprovalText(def: ScheduleDef): string {
   })
 }
 
-/** When it runs, in words. */
 export function describeScheduleWhen(when: ScheduleWhen): string {
   return when.kind === 'cron'
     ? when.crons.map(describeCron).join(' · ')
     : `Once, at ${when.stamp.replace('T', ' ')}`
 }
 
-/** The first moment after `after` any of the crons names. */
 function nextOfCrons(crons: readonly Cron[], after: Date): Date | null {
   let best: Date | null = null
   for (const cron of crons) {
@@ -298,7 +218,6 @@ function nextOfCrons(crons: readonly Cron[], after: Date): Date | null {
   return best
 }
 
-/** When it runs and what starts it, in words. */
 export function describeSchedule(def: Pick<ScheduleDef, 'when' | 'on'>): string {
   const parts = def.when === undefined ? [] : [describeScheduleWhen(def.when)]
   if (def.on.length > 0) {
@@ -308,13 +227,6 @@ export function describeSchedule(def: Pick<ScheduleDef, 'when' | 'on'>): string 
   return parts.join('; ')
 }
 
-/**
- * The run due now, if any: the first moment the schedule names after `since`,
- * when it is not after `now`. Missed moments collapse into that one run, since
- * the caller moves `since` to now once it runs: a laptop that slept through
- * six half-hours runs once on waking, not six times. Null when nothing has
- * come due.
- */
 export function dueRun(when: ScheduleWhen, since: Date, now: Date): Date | null {
   const next =
     when.kind === 'at'
@@ -325,18 +237,11 @@ export function dueRun(when: ScheduleWhen, since: Date, now: Date): Date | null 
   return next !== null && next.getTime() <= now.getTime() ? next : null
 }
 
-/** The next moment after `now` the schedule names, or null for none (an `at`
- *  in the past). */
 export function nextRun(when: ScheduleWhen, now: Date): Date | null {
   if (when.kind === 'at') return when.local.getTime() > now.getTime() ? when.local : null
   return nextOfCrons(when.crons, now)
 }
 
-/**
- * One trigger as the automation editor says it: a sentence with a pill or
- * two, after MonoCode's. A cron no sentence says stays `custom`, shown as
- * written.
- */
 export type ScheduleTrigger =
   | { kind: 'hourly'; minute: number }
   | { kind: 'daily'; time: string }
@@ -346,7 +251,6 @@ export type ScheduleTrigger =
 
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
 
-/** A cron as a trigger sentence, or `custom`. */
 export function triggerOfCron(source: string): ScheduleTrigger {
   const parts = source.trim().split(/\s+/)
   const custom: ScheduleTrigger = { kind: 'custom', cron: source.trim() }
@@ -363,7 +267,6 @@ export function triggerOfCron(source: string): ScheduleTrigger {
   return custom
 }
 
-/** A trigger sentence as the cron the file keeps. */
 export function cronOfTrigger(trigger: ScheduleTrigger): string {
   if (trigger.kind === 'custom') return trigger.cron.trim()
   if (trigger.kind === 'hourly') return `${trigger.minute} * * * *`
@@ -374,26 +277,17 @@ export function cronOfTrigger(trigger: ScheduleTrigger): string {
   return `${min} ${h} * * ${dow}`
 }
 
-/** What the automation editor writes. */
 export interface ScheduleDraft {
   name: string
-  /** One cron per trigger. */
   crons: string[]
   holi?: string
   model?: string
   allow?: string[]
   catchUpMinutes?: number
   prompt: string
-  /** The `on:` list, which the editor shows and edits. Absent keeps the
-   *  file's as written; empty removes it. */
   on?: Trigger[]
 }
 
-/**
- * A schedule file's text from the editor: a new file, or `text` with only the
- * keys the editor owns changed, so a person's comments and keys it does not
- * know stay. The body is the prompt.
- */
 export function scheduleFileText(draft: ScheduleDraft, text?: string): string {
   let yaml = ''
   if (text !== undefined) {
@@ -403,14 +297,12 @@ export function scheduleFileText(draft: ScheduleDraft, text?: string): string {
       yaml = ''
     }
   }
-  // An empty frontmatter parses to no map; a fresh one takes the keys.
   const doc = yaml.trim() === '' ? new Document({}) : parseDocument(yaml)
   const set = (key: string, value: unknown): void => {
     if (value === undefined) doc.delete(key)
     else doc.set(key, value)
   }
   set('name', draft.name.trim())
-  // No cron is a schedule only its `on:` events start, which the editor keeps.
   set(
     'cron',
     draft.crons.length === 0 ? undefined : draft.crons.length === 1 ? draft.crons[0] : draft.crons,

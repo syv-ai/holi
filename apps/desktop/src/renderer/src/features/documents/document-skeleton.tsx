@@ -1,6 +1,5 @@
 import { Skeleton } from '@/components/ui/skeleton'
 
-/** The page's shape while the document is read. */
 export function DocumentSkeleton() {
   return (
     <div

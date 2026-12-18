@@ -9,8 +9,6 @@ import {
 import type { PermissionReceipt, PermissionReceipts } from './permission-receipts'
 
 const DRIVE = 'https://www.googleapis.com/drive/v3'
-// Drive reports the effective role here, including permissions inherited from
-// a parent. There is no reason to touch a sufficient existing grant.
 const ACCESS_ROLES = new Set([
   'reader',
   'commenter',
@@ -67,7 +65,6 @@ async function permissions(
     all.push(...(page.permissions ?? []))
     pageToken = page.nextPageToken
     if (pageToken) {
-      // Never create on an incomplete list: the next page may have a stronger grant.
       if (seen.has(pageToken) || seen.size >= 99) throw new Error('Incomplete file permissions.')
       seen.add(pageToken)
     }
@@ -104,14 +101,10 @@ type SharingOptions = {
   receipts: PermissionReceipts
   signal: AbortSignal
   validate: Validate
-  /** Omit for an access check that never writes. */
   validateGuest?: (guest: string, fileId: string) => Promise<void>
-  /** These files may only be checked, even when other files can receive grants. */
   readOnlyFileIds?: ReadonlySet<string>
 }
 
-// Drive forbids concurrent permission operations on one file, even across
-// accounts. Keep the read, decision, create and read-back in the same queue.
 const fileQueues = new Map<string, Promise<void>>()
 
 async function withFilePermissions(
@@ -137,15 +130,11 @@ async function withFilePermissions(
       mutation = pending
     })
   } finally {
-    // A local receipt mutation may outlast the caller's budget but must
-    // settle before the next operation reads or replaces that receipt.
     if (mutation) void mutation.then(release, release)
     else release()
   }
 }
 
-/** Broadcast grants are never created or inferred. Each result describes one
- * Google Drive file and one Calendar guest, not a guess about group membership. */
 export async function ensureGuestViewers(
   api: GoogleApi,
   fileIds: readonly string[],
@@ -196,8 +185,6 @@ export async function ensureGuestViewers(
               const existing = access(list, recipient)
               if (typeof existing !== 'string') {
                 sharing.push({ ...target, status: 'already-accessible' })
-                // This can retire a settled guest's replay guard, never the
-                // file-wide barrier: another actor may have granted access.
                 if (acknowledged && validateGuest) {
                   await untilGoogleAbort(signal, () =>
                     persist({
@@ -225,15 +212,11 @@ export async function ensureGuestViewers(
                 continue
               }
 
-              // Persist before entering transport. If committing the
-              // receipt errors after rename, re-read before any later write.
               signal.throwIfAborted()
               const saving = persist({ ...before, pending: recipient })
               try {
                 await untilGoogleAbort(signal, () => saving)
               } catch (error) {
-                // No request has started. If the local save finishes late,
-                // restore the original receipt before the next waiter.
                 if (signal.aborted) holdUntil(saving.then(() => receipts.write(fileId, before)))
                 throw error
               }
@@ -257,8 +240,6 @@ export async function ensureGuestViewers(
               } catch (error) {
                 if (!isUncertainGoogleWrite(error)) {
                   reconnect ||= googleReconnectNeeded(error)
-                  // A definitive refusal (including pre-dispatch validation)
-                  // means there is no remote operation left to reconcile.
                   unconfirmed = false
                   const restored = persist(before)
                   await untilGoogleAbort(signal, () => restored).catch(() => {})
@@ -266,7 +247,6 @@ export async function ensureGuestViewers(
                 }
               }
 
-              // Even a successful response isn't proof of current access.
               let verified: ReturnType<typeof access> = 'unverified'
               try {
                 phase = 'read'
@@ -275,8 +255,6 @@ export async function ensureGuestViewers(
                 verified = access(list, recipient)
               } finally {
                 if (acknowledgedWrite) {
-                  // Only our POST's response can settle the file-wide barrier.
-                  // If access isn't visible yet, don't replay for this guest.
                   const settled = persist(
                     typeof verified === 'string'
                       ? { ...before, acknowledged: [...before.acknowledged, recipient] }

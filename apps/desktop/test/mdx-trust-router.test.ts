@@ -156,7 +156,6 @@ describe('MDX trust through the router', () => {
     await expect(
       caller.mdxTrust.approve({ remote: REMOTE, context: first.context! }),
     ).rejects.toThrow(/context changed/)
-    // A newly loaded authenticated session is a distinct generation; contexts cannot cross it.
     const second = await caller.mdxTrust.status({ remote: REMOTE })
     expect(second.identityAvailable).toBe(false)
   })

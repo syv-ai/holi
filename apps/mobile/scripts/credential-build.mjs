@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { recordCredentialCommand } from './credential-log.mjs'
 
-/**
- * Materialize the committed build inputs, independent of the caller's checkout subdirectory.
- * @public The snapshot can be exercised without invoking the native build.
- */
+/** @public */
 export async function snapshotCredentialSource({ root, sourceHead, run }) {
   const repository = await run('source-root', 'git', ['rev-parse', '--show-toplevel'])
   const archive = join(root, 'source.tar')
@@ -32,6 +29,7 @@ export async function snapshotCredentialSource({ root, sourceHead, run }) {
     'apps/mobile/app',
     'apps/mobile/App_Resources',
     'apps/mobile/scripts/build-libgit2-ios.mjs',
+    'apps/mobile/scripts/libgit2-cancellation-patch.mjs',
     'apps/mobile/scripts/shared-graph.cjs',
   ])
   await run('extract', 'tar', ['-xf', archive, '-C', source], { cwd: root })
@@ -42,7 +40,6 @@ export async function snapshotCredentialSource({ root, sourceHead, run }) {
   return source
 }
 
-/** Build from the exact commit, with a fixture-local workspace, modules and Xcode output. */
 export async function buildCredentialApp({ root, sourceHead, command, receipts, signal }) {
   const run = (stage, exe, args, options) =>
     recordCredentialCommand(
@@ -52,16 +49,32 @@ export async function buildCredentialApp({ root, sourceHead, command, receipts, 
       signal,
     )
   const store = await run('dependency-store', 'pnpm', ['store', 'path'])
+  const cache = await run('dependency-cache', 'pnpm', ['cache', 'path'])
   const source = await snapshotCredentialSource({ root, sourceHead, run })
   const home = join(root, 'home')
   const tmp = join(root, 'tmp')
-  for (const path of [home, tmp]) await mkdir(path)
+  const cacheHome = join(root, 'cache')
+  for (const path of [home, tmp, cacheHome]) await mkdir(path)
+  const packageManager = JSON.parse(
+    await readFile(join(source, 'package.json'), 'utf8'),
+  ).packageManager
+  const major = /^pnpm@(\d+)\./.exec(packageManager)?.[1]
+  assert.ok(major, 'Pinned pnpm version is missing')
+  const registry = join(`v${major}`, 'metadata-full', 'https%3A+registry.npmjs.org')
+  await cp(join(cache, registry), join(cacheHome, 'pnpm', registry), {
+    recursive: true,
+    force: false,
+    errorOnExist: true,
+    filter: async (path) => {
+      const info = await lstat(path)
+      assert.ok(info.isFile() || info.isDirectory(), 'Registry metadata must be regular')
+      return true
+    },
+  })
   const lockfile = join(source, 'pnpm-lock.yaml')
   const lock = await readFile(lockfile)
   const { PATH, DEVELOPER_DIR, HOME, GEM_HOME, GEM_PATH, COREPACK_HOME, XDG_CACHE_HOME } =
     process.env
-  // Read the installed xcodeproj gem, including a normal gem --user-install,
-  // without passing the host home directory to the build tools.
   const gemPath = await run(
     'ruby-gem-path',
     'ruby',
@@ -76,6 +89,9 @@ export async function buildCredentialApp({ root, sourceHead, command, receipts, 
     CFFIXED_USER_HOME: home,
     TMPDIR: tmp,
     CI: '1',
+    NPM_CONFIG_USERCONFIG: '/dev/null',
+    NPM_CONFIG_GLOBALCONFIG: '/dev/null',
+    XDG_CACHE_HOME: cacheHome,
     COREPACK_HOME:
       COREPACK_HOME ?? (HOME && join(XDG_CACHE_HOME ?? join(HOME, '.cache'), 'node/corepack')),
     COREPACK_ENABLE_NETWORK: '0',
@@ -83,6 +99,24 @@ export async function buildCredentialApp({ root, sourceHead, command, receipts, 
   const cwd = join(source, 'apps/mobile')
   const build = (stage, exe, args, options) =>
     run(stage, exe, args, { cwd, env, timeout: 600_000, ...options })
+  await build(
+    'registry-policy-inputs',
+    'pnpm',
+    [
+      '--filter',
+      '@holi/mobile...',
+      'install',
+      '--frozen-lockfile',
+      '--ignore-scripts',
+      '--lockfile-only',
+      '--registry',
+      'https://registry.npmjs.org',
+      '--store-dir',
+      store,
+    ],
+    { cwd: source },
+  )
+  assert.ok(lock.equals(await readFile(lockfile)), 'Registry policy priming changed the lockfile')
   await build(
     'dependencies',
     'pnpm',
@@ -102,9 +136,6 @@ export async function buildCredentialApp({ root, sourceHead, command, receipts, 
   assert.ok(lock.equals(await readFile(lockfile)), 'Fixture dependency lockfile changed')
   await build('xcode-project-tools', 'ruby', ['-e', "require 'xcodeproj'"])
   await build('libgit2', process.execPath, ['scripts/build-libgit2-ios.mjs'])
-  // NativeScript 9.1.2 detaches its cleanup helper and some filesystem tools.
-  // Keep that invocation's Node-spawned children in the owned process group;
-  // normal NativeScript commands and installed packages are untouched.
   const preload = join(root, 'keep-build-children.cjs')
   await writeFile(
     preload,

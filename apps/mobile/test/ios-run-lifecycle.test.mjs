@@ -303,8 +303,6 @@ test('stalled cleanup is unconfirmed and receipt persistence failure fails invoc
   )
 })
 
-// A host adapter models simctl's launch/terminate contract. The launched
-// process and the unrelated sentinel are real disposable Node children.
 test('cancellation drains its launched app and preserves the whole-run failure', async () => {
   const base = await mkdtemp(join(tmpdir(), 'holi-ios-cancel-'))
   const artifacts = join(base, 'artifacts')

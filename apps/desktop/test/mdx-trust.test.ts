@@ -5,8 +5,6 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canonicalGitHubRemote, createMdxTrustStore } from '../src/main/mdx-trust'
 
-// Force an asynchronous rename to yield before submitting its filesystem work.
-// The production ownership guard and synchronous atomic commit must not yield.
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
   return {
@@ -123,7 +121,5 @@ it('atomically commits before an owner change queued by the final guard can run'
   })
   expect(owned).toBe(false)
   expect(committedBeforeDeparture).toBe(true)
-  // Departure after the atomic commit cannot turn prior explicit consent into
-  // a departure-spanning write. The committed grant belonged to its live owner.
   expect(await store.status(alice)).toBe(true)
 })

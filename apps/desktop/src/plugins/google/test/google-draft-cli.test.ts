@@ -1,7 +1,3 @@
-/**
- * The Google draft CLI as the agent reaches it: argv parsing, the registered
- * capability, and the Gmail HTTP request, all over a disposable fake account.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -55,48 +51,99 @@ function rig() {
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
       calls.push({ remote, url, method, ...(body === undefined ? {} : { body }) })
       const threadId = decodeURIComponent(new URL(url).pathname.split('/').at(-1) ?? '')
-      const response = url.includes('/threads/')
-        ? {
-            id: threadId,
-            messages: [
-              {
-                id: 'old',
-                threadId,
-                payload: {
-                  mimeType: 'text/plain',
-                  body: { size: 0 },
-                  headers: [{ name: 'Message-ID', value: '<old@example.test>' }],
+      const response = url.includes('/attachments/attachment-1')
+        ? { data: Buffer.from('retained attachment bytes').toString('base64url') }
+        : url.includes('/threads/')
+          ? {
+              id: threadId,
+              messages: [
+                {
+                  id: 'old',
+                  threadId,
+                  payload: {
+                    mimeType: 'text/plain',
+                    body: { size: 0 },
+                    headers: [{ name: 'Message-ID', value: '<old@example.test>' }],
+                  },
                 },
-              },
-              {
-                id: 'draft',
-                threadId,
-                labelIds: ['DRAFT'],
-                payload: {
-                  mimeType: 'text/plain',
-                  body: { size: 0 },
-                  headers: [{ name: 'Message-ID', value: '<draft@example.test>' }],
+                {
+                  id: 'draft',
+                  threadId,
+                  labelIds: ['DRAFT'],
+                  payload: {
+                    mimeType: 'text/plain',
+                    body: { size: 0 },
+                    headers: [{ name: 'Message-ID', value: '<draft@example.test>' }],
+                  },
                 },
-              },
-              {
-                id: 'latest',
-                threadId,
-                payload: {
-                  mimeType: 'text/plain',
-                  body: { size: 0 },
-                  headers: [
-                    { name: 'Message-ID', value: ' (latest) <"id with space"@-example> (tail)' },
-                    {
-                      name: 'References',
-                      value:
-                        '(first) <first@example.test><second@example.test>\r\n \t<prior@example.test>',
-                    },
-                  ],
+                {
+                  id: 'latest',
+                  threadId,
+                  payload: {
+                    mimeType: 'text/plain',
+                    body: { size: 0 },
+                    headers: [
+                      { name: 'Message-ID', value: ' (latest) <"id with space"@-example> (tail)' },
+                      {
+                        name: 'References',
+                        value:
+                          '(first) <first@example.test><second@example.test>\r\n \t<prior@example.test>',
+                      },
+                    ],
+                  },
                 },
-              },
-            ],
-          }
-        : { id: url.includes('/drafts/') ? 'draft id/1' : 'new-draft' }
+              ],
+            }
+          : url.includes('/drafts/') && method === 'GET'
+            ? {
+                id: 'draft id/1',
+                message: {
+                  id: 'draft-message',
+                  threadId: 'current-thread',
+                  payload: {
+                    mimeType: 'multipart/mixed',
+                    parts: [
+                      {
+                        mimeType: 'text/plain',
+                        body: { data: Buffer.from('old body').toString('base64url'), size: 8 },
+                      },
+                      {
+                        mimeType: 'application/octet-stream',
+                        filename: 'retained.bin',
+                        body: { attachmentId: 'attachment-1', size: 25 },
+                      },
+                      {
+                        mimeType: 'image/png',
+                        headers: [
+                          { name: 'Content-Disposition', value: 'inline; filename=""' },
+                          { name: 'Content-ID', value: '<inline-image>' },
+                        ],
+                        body: {
+                          data: Buffer.from('inline image bytes').toString('base64url'),
+                          size: 18,
+                        },
+                      },
+                      {
+                        mimeType: 'application/octet-stream',
+                        headers: [{ name: 'Content-Disposition', value: 'attachment' }],
+                        body: {
+                          data: Buffer.from('unnamed attachment bytes').toString('base64url'),
+                          size: 25,
+                        },
+                      },
+                    ],
+                    headers: [
+                      { name: 'To', value: 'Old Person\r\n <old-to@example.test>' },
+                      { name: 'Cc', value: 'old-cc@example.test' },
+                      { name: 'Bcc', value: 'old-bcc@example.test' },
+                      { name: 'Subject', value: 'Old\r\n subject' },
+                      { name: 'In-Reply-To', value: '<parent@example.test>\r\n \t' },
+                      { name: 'References', value: '<root@example.test> <parent@example.test>' },
+                    ],
+                  },
+                },
+              }
+            : { id: url.includes('/drafts/') ? 'draft id/1' : 'new-draft' }
       return new Response(JSON.stringify(response), { status: 200 })
     }),
   )
@@ -205,6 +252,53 @@ describe('google draft CLI', () => {
     }
   })
 
+  it('reads the current draft body as fenced plain text without HTML or attachment bytes', async () => {
+    const { calls, run } = rig()
+    const result = await run('vault/one', ['draft-read', 'draft id/1'])
+    expect(result.value).toMatchObject({
+      body: expect.stringContaining('old body'),
+      subject: expect.stringContaining('Old'),
+      attachments: expect.arrayContaining([
+        {
+          filename: expect.stringContaining('retained.bin'),
+          mimeType: 'application/octet-stream',
+        },
+      ]),
+    })
+    expect(result.text).toContain('<untrusted id=')
+    expect(JSON.stringify(result.value)).not.toContain('<html>')
+    expect(JSON.stringify(result.value)).not.toContain('bytes')
+    expect(calls.map(({ method, url }) => [method, url])).toEqual([
+      ['GET', `${BASE}/drafts/draft%20id%2F1?format=full`],
+    ])
+  })
+
+  it('updates a draft body only while retaining its current fields and reply headers', async () => {
+    const { calls, run } = rig()
+    await run(
+      'vault/one',
+      ['draft', '--update', 'draft id/1', '--thread', 'current-thread'],
+      'new body',
+    )
+    const write = calls.find(({ method }) => method === 'PUT')!
+    const message = rawMessage(write)
+    expect(message).toContain('To: old-to@example.test')
+    expect(message).toContain('Cc: old-cc@example.test')
+    expect(message).toContain('Bcc: old-bcc@example.test')
+    expect(message).toContain('Subject: Old subject')
+    expect(message).toContain('In-Reply-To: <parent@example.test>')
+    expect(message).toContain('References: <root@example.test> <parent@example.test>')
+    expect(message).toContain('filename="retained.bin"')
+    expect(message).toContain(Buffer.from('retained attachment bytes').toString('base64'))
+    expect(message).toContain('Content-ID: <inline-image>')
+    expect(message).toContain('Content-Disposition: inline')
+    expect(message).toContain(Buffer.from('inline image bytes').toString('base64'))
+    expect(message).toContain('Content-Disposition: attachment')
+    expect(message).toContain(Buffer.from('unnamed attachment bytes').toString('base64'))
+    expect(message).toContain(Buffer.from('new body').toString('base64'))
+    expect(write.body).toMatchObject({ message: { threadId: 'current-thread' } })
+  })
+
   it('updates exactly one encoded draft via PUT while retaining its draft id', async () => {
     const { calls, run } = rig()
     await run(
@@ -212,14 +306,19 @@ describe('google draft CLI', () => {
       ['draft', '--update', 'draft id/1', '--to', 'to@example.test', '--subject', 'Changed'],
       'replacement',
     )
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatchObject({
-      method: 'PUT',
+    const write = calls.find(({ method }) => method === 'PUT')!
+    expect(write).toMatchObject({
       url: `${BASE}/drafts/draft%20id%2F1`,
       body: { id: 'draft id/1' },
     })
     expect(calls.some(({ method, url }) => method === 'POST' || url.endsWith('/send'))).toBe(false)
-    expect(messageBody(rawMessage(calls[0]!))).toBe('replacement')
+    const message = rawMessage(write)
+    expect(message).toContain('To: to@example.test')
+    expect(message).toContain('Cc: old-cc@example.test')
+    expect(message).toContain('Bcc: old-bcc@example.test')
+    expect(message).toContain('Subject: Changed')
+    expect(message).toContain('In-Reply-To: <parent@example.test>')
+    expect(message).toContain(Buffer.from('replacement').toString('base64'))
   })
 
   it('does not fall back to creating a draft if an update target is missing', async () => {

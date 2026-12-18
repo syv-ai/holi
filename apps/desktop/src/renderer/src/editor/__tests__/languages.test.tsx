@@ -15,8 +15,6 @@ describe('languageIdForPath', () => {
   })
 
   it('maps the three languages a vault app is written in', () => {
-    // An app is unbuilt HTML/CSS/JS the browser runs as-is (features/vault-apps.md),
-    // so these are the extensions the editor actually meets inside a `.app` folder.
     expect(languageIdForPath('Dash.app/app.js')).toBe('javascript')
     expect(languageIdForPath('Dash.app/index.html')).toBe('html')
     expect(languageIdForPath('Dash.app/style.css')).toBe('css')
@@ -29,7 +27,6 @@ describe('languageIdForPath', () => {
   })
 
   it('classifies dotfiles by name, not by a phantom extension', () => {
-    // `.env` has no `name.ext` split — the leading dot is not a separator.
     expect(languageIdForPath('.env')).toBe('ini')
     expect(languageIdForPath('project/.env.local')).toBe('ini')
     expect(languageIdForPath('.bashrc')).toBe('shell')
@@ -46,9 +43,6 @@ describe('languageIdForPath', () => {
     expect(languageIdForPath('data.csv')).toBeNull()
     expect(languageIdForPath('Makefile')).toBeNull()
     expect(languageIdForPath('.gitignore')).toBeNull()
-    // TypeScript is deliberately absent: an app ships unbuilt, so a `.ts` file
-    // in an app would not run — highlighting it would advertise a
-    // language the runtime does not have.
     expect(languageIdForPath('app.ts')).toBeNull()
   })
 
@@ -70,7 +64,6 @@ describe('syntaxValid', () => {
   })
 
   it('never gates a format it cannot cheaply parse', () => {
-    // toml/ini/shell and unknown text have no gate — always savable.
     expect(syntaxValid('Cargo.toml', 'this is = not [valid toml')).toBe(true)
     expect(syntaxValid('.env', 'A=1\n= broken')).toBe(true)
     expect(syntaxValid('notes.txt', 'anything at all {[(')).toBe(true)

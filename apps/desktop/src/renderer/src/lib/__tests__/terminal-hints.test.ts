@@ -144,7 +144,7 @@ test('native controls cannot activate after a shell scope ABA even with no links
   hints.capture?.()
   const target = discoverHostHintTargets(mount, hints).find(({ element }) => element === control)!
   expect(target).toBeDefined()
-  invalidate() // hidden → another vault → this shell again; the captured epoch is not reusable.
+  invalidate()
   expect(activateHostHint(target)).toBe(false)
   expect(click).not.toHaveBeenCalled()
 })

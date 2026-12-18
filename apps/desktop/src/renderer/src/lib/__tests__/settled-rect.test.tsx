@@ -1,8 +1,3 @@
-/**
- * `holi docs screenshot` asks where a tab is drawn: the pane body keyed by
- * the tab, once it is on screen and nothing in it is busy, and not while a
- * dialog is open over the window.
- */
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { settledRect } from '../settled-rect'
 

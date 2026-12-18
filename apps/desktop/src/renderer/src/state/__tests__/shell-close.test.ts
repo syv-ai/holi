@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'jotai'
-import { registerBuffer } from '@/lib/buffer-registry'
+import { flushAllBuffers, registerBuffer } from '@/lib/buffer-registry'
 import { saveEntryClose, closesSplit, type EntryCloseIntent } from '../shell-close'
-import { shellWorkspaceAtom } from '../shell-tabs'
+import { openTabAtom, shellWorkspaceAtom } from '../shell-tabs'
 import { emptyWorkspace, openInSplit, openNewTab, openTab, setSticky } from '../shell-workspace'
 import { activeRemoteAtom } from '../vaults'
 
@@ -66,6 +66,70 @@ test('closing one split member saves only that removed document', async () => {
   await expect(saveEntryClose(store, { ...intent, request })).resolves.toBeUndefined()
   expect(unrelatedFailure).not.toHaveBeenCalled()
   expect(store.get(shellWorkspaceAtom).entries).toEqual(['Plan.md'])
+})
+
+test('a failed Mail draft save does not block closing an unrelated tab', async () => {
+  const { store, intent } = splitIntent()
+  const mailSave = vi.fn(async () => {
+    throw new Error('not found in Google')
+  })
+  cleanups.push(
+    registerBuffer(mailSave, mailSave, undefined, {
+      remote: intent.remote!,
+      path: 'Mail draft d-1',
+      tab: 'holi:app:mail',
+    }),
+  )
+  const request = { kind: 'member', id: 'Ideas.md' } as const
+  await expect(saveEntryClose(store, { ...intent, request })).resolves.toBeUndefined()
+  expect(mailSave).not.toHaveBeenCalled()
+  expect(store.get(shellWorkspaceAtom).entries).toEqual(['Plan.md'])
+})
+
+test('leaving Mail preserves the workspace and keeps its failed draft registered for saving', async () => {
+  const { store, intent } = splitIntent()
+  const mailSave = vi.fn(async () => {
+    throw new Error('not found in Google')
+  })
+  cleanups.push(
+    registerBuffer(mailSave, mailSave, undefined, {
+      remote: intent.remote!,
+      path: 'Mail draft d-1',
+      tab: 'holi:app:mail',
+    }),
+  )
+  const saved = store.get(shellWorkspaceAtom)
+  store.set(openTabAtom, { kind: 'app', id: 'mail' })
+  const mailWorkspace = store.get(shellWorkspaceAtom)
+  expect(mailWorkspace).toMatchObject({
+    ...saved,
+    destination: 'holi:app:mail',
+    recent: ['holi:app:mail', saved.active],
+  })
+  await saveEntryClose(store, {
+    ...intent,
+    workspace: mailWorkspace,
+    request: { kind: 'member', id: 'holi:app:mail' },
+  })
+  expect(store.get(shellWorkspaceAtom)).toBe(mailWorkspace)
+  expect(mailSave).not.toHaveBeenCalled()
+
+  store.set(openTabAtom, { kind: 'doc', path: 'Ideas.md' })
+  expect(store.get(shellWorkspaceAtom)).toMatchObject({
+    ...saved,
+    recent: [saved.active, 'holi:app:mail'],
+  })
+  await expect(flushAllBuffers()).rejects.toMatchObject({
+    message: expect.stringContaining('Mail draft d-1'),
+    cause: expect.objectContaining({ message: 'not found in Google' }),
+  })
+  expect(store.get(shellWorkspaceAtom)).toMatchObject({
+    ...saved,
+    recent: [saved.active, 'holi:app:mail'],
+  })
+  expect(mailSave).toHaveBeenCalledOnce()
+  await expect(flushAllBuffers()).rejects.toThrow('not found in Google')
+  expect(mailSave).toHaveBeenCalledTimes(2)
 })
 
 test('a failed save leaves the approved workspace intact and unfreezes its buffers', async () => {

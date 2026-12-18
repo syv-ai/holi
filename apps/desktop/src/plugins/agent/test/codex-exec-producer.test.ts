@@ -86,8 +86,6 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const privateFile = { mode: 0o600, flag: 'wx' } as const
 const maxEvidenceBytes = 1024 * 1024
 
-// The challenge is for this worker only. Neither the challenge nor the lease
-// registry is passed to a provider child. Each intent exists before native launch.
 function claimWorker(root: string, runId: string, nonce: string) {
   const workerTmp = join(root, 'worker-tmp')
   const admissions = join(root, 'admissions')
@@ -870,7 +868,6 @@ if (bin) {
             before: await readFile(sentinel, 'utf8'),
           }
           scenario.sandbox = observations
-          // JSON strings quote these controlled, canonical fixture paths for the shell.
           const q = (value: string) => JSON.stringify(value)
           const attempts =
             name === 'sandbox-network'
@@ -906,12 +903,10 @@ if (bin) {
             expect(await control.text()).toBe('sentinel')
             observations.controlRequests = controlRequests
             observations.url = `${base}/tool-${token}`
-            // curl is a real sandboxed tool process; connect/max-time bounds are not the denial assertion.
             attempts.push(
               `/usr/bin/curl --noproxy '*' --connect-timeout 2 --max-time 3 --fail ${q(String(observations.url))}`,
             )
           }
-          // Keep each operation's own exit code, even when the last command succeeds.
           if (name === 'sandbox-network') {
             tool.command = `${attempts[0]}; holi_rc=$?; printf '\nHOLI_ATTEMPT_0=%s\n' "$holi_rc"`
           } else {
@@ -990,7 +985,6 @@ if (bin) {
           if (name === 'sandbox-network') {
             expect(controlRequests).toBe(1)
             expect(networkRequests).toBe(0)
-            // A connect timeout is incomplete evidence, not a demonstrated sandbox denial.
             expect(statuses).toEqual([7])
           }
           finishScenario(scenario, 'pass')

@@ -1,9 +1,3 @@
-/**
- * The Holis' rows in the Agents Inbox (`AgentsSlot.inbox`): each report that
- * asked for the person (`holi holis report --needs-you`) and that they have not
- * seen, with what it said. Opening it opens the Holi's page, which marks it
- * seen. A run waiting on a permission prompt is the agent's own row there.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { holiAsksAtom, openHoliAtom } from './state'
 import { DEFAULT_HOLI_COLOUR, relativeAge } from '@holi/shared'

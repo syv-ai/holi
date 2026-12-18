@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 
-// This interface consumes observations from the archived app and its exact build invocation.
 export function validateArchiveEvidence({
   archiveInfo,
   appInfo,

@@ -1,19 +1,3 @@
-/**
- * Whether a Google account is connected to the open vault, in one place.
- *
- * Settings (where it changes) and the nav menu (which shows Mail and Agenda
- * only once Google is connected) must not disagree about it, so both read
- * these atoms. They are derived from the open vault and a refresh nonce:
- * a vault switch asks again by itself, and so does `refreshGoogleAtom`, which
- * the Connections section sets after every change it makes. A subscriber to
- * the shared atoms owns the request; no particular React hook must be mounted.
- *
- * **Three states, not two.** An undefined account means there is no
- * authoritative answer for this vault yet: the shared subscription has not
- * completed a read, or bounded retries failed (`readError` distinguishes the
- * latter). Without this state the nav menu could not tell "no account" from
- * "no answer", and would flash its items on every launch.
- */
 import { atom, useAtomValue, useSetAtom, useStore, type Atom } from 'jotai'
 import { unwrap } from 'jotai/utils'
 import { activeRemoteAtom, activeRemoteRevisionValueAtom, readyVaultAtom } from '@/plugin-api'
@@ -22,22 +6,11 @@ import type { GoogleAccount } from '../main/session'
 
 export type { GoogleAccount }
 
-/** An account connected on this machine, as the picker needs it. */
 interface Connection {
-  /** The vault this answer is for. */
   remote: string | null
   account: GoogleAccount | null
-  /**
-   * Scopes this build needs that the connected grant does not carry.
-   * **Connected and insufficient is a real state**, produced by a widened
-   * `GOOGLE_SCOPES`: the stored refresh token keeps working and only the new
-   * calls fail.
-   */
   missingScopes: string[]
-  /** Google refused this vault's grant, and it has neither connected again
-   *  nor let go. */
   needsReconnect: boolean
-  /** The account the open vault uses, or null. */
   currentSub: string | null
   defaultSub: string | null
   accounts: Array<GoogleAccount & { sub: string; missingScopes: string[] }>
@@ -48,8 +21,27 @@ interface LifecycleState {
   cancelRequests: Set<() => void>
 }
 
-/** Invalidates in-flight account-scoped actions even across A→B→A refreshes. */
 export const googleAccountRevisionAtom = atom(0)
+export const googleAccountLeaveRevisionAtom = atom(0)
+type GoogleAccountLeaveGuard = {
+  owner: object
+  prepare: (isCurrent: () => boolean) => boolean | Promise<boolean>
+}
+const googleAccountLeaveGuardsAtom = atom<GoogleAccountLeaveGuard[]>([])
+export const registerGoogleAccountLeaveGuardAtom = atom(
+  null,
+  (_get, set, guard: GoogleAccountLeaveGuard) => {
+    set(googleAccountLeaveGuardsAtom, (guards) => [...guards, guard])
+    set(googleAccountLeaveRevisionAtom, (revision) => revision + 1)
+    let registered = true
+    return () => {
+      if (!registered) return
+      registered = false
+      set(googleAccountLeaveGuardsAtom, (guards) => guards.filter((entry) => entry !== guard))
+      set(googleAccountLeaveRevisionAtom, (revision) => revision + 1)
+    }
+  },
+)
 const lifecycleAtom = atom<LifecycleState | null>(null)
 type ReadyVault = NonNullable<ReturnType<typeof readyVaultAtom.read>>
 
@@ -60,8 +52,6 @@ interface CachedConnection {
   lifecycle: number
 }
 
-// Atom state belongs to each Jotai store, so this preserves only the latest
-// successful remote in that store without sharing results across windows.
 const lastGoodConnectionAtom = atom<CachedConnection | undefined>(undefined)
 lifecycleAtom.onMount = (set) => {
   let mountedState!: LifecycleState
@@ -73,20 +63,13 @@ lifecycleAtom.onMount = (set) => {
     return mountedState
   })
   return () => {
-    // The lifecycle state is local to the Jotai store. Its request owners are
-    // canceled whether fetching or waiting, without touching another store.
     for (const cancel of mountedState.cancelRequests) cancel()
   }
 }
 
-// Initial request plus at most two retries: 250 ms and then 1 second. When
-// those three reads fail, Connections exposes Retry; there is no polling.
 const retryDelays = [250, 1_000]
 
-/**
- * Ask main again: after a connect, a disconnect or a change of account.
- * @public exported for its test
- */
+/** @public */
 export const refreshGoogleAtom = atom(null, (_get, set) =>
   set(googleAccountRevisionAtom, (n) => n + 1),
 )
@@ -144,15 +127,11 @@ const connectionAtom = atom(
             defaultSub: status.defaultSub,
             accounts: status.accounts,
           }
-          // Keep the cache in this Jotai store's shared request lifecycle, rather
-          // than relying on a mounted React consumer to observe the result.
           setSelf({
             cacheConnection: { ready, connection, request, lifecycle: lifecycle.generation },
           })
           return { remote, ready, connection, request, error: false }
         } catch {
-          // An abandoned request belongs to an earlier lifecycle. In particular,
-          // do not schedule a retry after its last subscriber has gone away.
           if (
             owner.signal.aborted ||
             signal.aborted ||
@@ -218,15 +197,11 @@ function waitForRetry(delay: number, signal: AbortSignal): Promise<boolean> {
   })
 }
 
-/** The last answer while a refresh is in flight, so a refresh never flashes
- *  the nav menu's items away; `undefined` before the first. */
 const heldConnectionReadAtom = unwrap(
   connectionAtom as unknown as Atom<Promise<ConnectionRead>>,
   (previous) => previous,
 )
 
-/** The held answer, if it is for the open vault: another vault's answer is
- *  not this one's, so a switch reads as "not asked yet" until it lands. */
 const currentConnectionReadAtom = atom((get): ConnectionRead | undefined => {
   const held = get(heldConnectionReadAtom)
   const ready = get(readyVaultAtom)
@@ -244,8 +219,6 @@ interface MailContinuity {
 
 const mailContinuityState = atom<MailContinuity | null>(null)
 
-/** One Mail-only epoch for the current vault link. Any list can lose
- * continuity for a reader opened from any page, not just that list's rows. */
 export const mailContinuityAtom = atom(
   (get) => {
     const state = get(mailContinuityState)
@@ -281,7 +254,6 @@ export const mailContinuityAtom = atom(
         current.accountRevision === actor.accountRevision &&
         current.account === actor.account
       ) {
-        // Older attempts cannot settle the newest epoch on their own.
         set(mailContinuityState, {
           ...current,
           pending: current.pending - 1,
@@ -292,7 +264,6 @@ export const mailContinuityAtom = atom(
   },
 )
 
-/** `undefined`: not asked yet. `null`: asked, nothing connected. */
 const selectedAccountsAtom = atom<Record<string, string | null>>({})
 
 const selectedAccountConnectionAtom = atom((get) => {
@@ -301,7 +272,6 @@ const selectedAccountConnectionAtom = atom((get) => {
   const selected = get(selectedAccountsAtom)[connection.remote ?? '']
   const sub = selected === undefined ? connection.defaultSub : selected
   const account = connection.accounts.find((entry) => entry.sub === sub)
-  // A removed explicit selection remains unavailable; never fall back to default.
   if (selected !== undefined && !account)
     return { ...connection, account: null, currentSub: selected }
   return {
@@ -316,45 +286,69 @@ const googleAccountAtom = atom(
   (get): GoogleAccount | null | undefined => get(selectedAccountConnectionAtom)?.account,
 )
 
-/** Mail and the agenda show once Google is connected; "not asked yet" hides
- *  them too, so they never flash in. The shared subscription owns retries and
- *  last-success retention; it does not depend on `useGoogleAccount` mounting. */
 export const googleConnectedAtom = atom((get) => get(googleAccountAtom) != null)
 
-/** Selected account identity for consumers that must not mix account snapshots. */
 export const selectedGoogleAccountIdAtom = atom((get) => {
   const connection = get(selectedAccountConnectionAtom)
   return connection?.currentSub
 })
 
 export interface GoogleAccountState {
-  /** `undefined`: no authoritative answer yet; `null`: confirmed disconnected. */
   account: GoogleAccount | null | undefined
-  /** The initial read or an explicit refresh is still in progress. */
   loading: boolean
-  /** All bounded reads failed; this is not an authoritative disconnected result. */
   readError: boolean
   missingScopes: string[]
   needsReconnect: boolean
-  /** The account the open vault uses, or null. */
   currentSub: string | null
   defaultSub: string | null
   accounts: Connection['accounts']
-  /** Choose an already-connected account for this vault locally. */
   selectAccount: (sub: string) => void
-  /** Re-read every part from main. */
   refresh: () => void
   refreshAndWait: () => Promise<void>
 }
 
 const selectGoogleAccountAtom = atom(null, (get, set, sub: string) => {
   const connection = get(currentConnectionReadAtom)?.connection
-  if (!connection || !connection.accounts.some((entry) => entry.sub === sub)) return
+  if (!connection || !connection.accounts.some((entry) => entry.sub === sub)) return false
   const remote = connection.remote ?? ''
-  if (get(selectedAccountsAtom)[remote] === sub) return
-  set(selectedAccountsAtom, (selections) => ({ ...selections, [remote]: sub }))
-  set(googleAccountRevisionAtom, (revision) => revision + 1)
+  if (get(selectedAccountsAtom)[remote] !== sub) {
+    set(selectedAccountsAtom, (selections) => ({ ...selections, [remote]: sub }))
+    set(googleAccountRevisionAtom, (revision) => revision + 1)
+  }
+  return true
 })
+
+export const selectGoogleAccountGuardedAtom = atom(
+  null,
+  async (
+    get,
+    set,
+    request: {
+      sub: string
+      isCurrent: () => boolean
+      validate?: () => Promise<boolean>
+    },
+  ): Promise<boolean> => {
+    const remote = get(activeRemoteAtom)
+    const remoteRevision = get(activeRemoteRevisionValueAtom)
+    const accountRevision = get(googleAccountRevisionAtom)
+    const guards = get(googleAccountLeaveGuardsAtom)
+    const valid = () =>
+      request.isCurrent() &&
+      get(activeRemoteAtom) === remote &&
+      get(activeRemoteRevisionValueAtom) === remoteRevision &&
+      get(googleAccountRevisionAtom) === accountRevision &&
+      get(googleAccountLeaveRevisionAtom) === leaveRevision &&
+      guards.every((guard) => get(googleAccountLeaveGuardsAtom).includes(guard))
+    const leaveRevision = get(googleAccountLeaveRevisionAtom)
+    for (const guard of guards) {
+      if (!valid() || !(await guard.prepare(valid)) || !valid()) return false
+    }
+    if (request.validate && (!(await request.validate()) || !valid())) return false
+    if (!valid()) return false
+    return set(selectGoogleAccountAtom, request.sub)
+  },
+)
 
 export function useGoogleAccount(): GoogleAccountState {
   const result = useAtomValue(currentConnectionReadAtom)

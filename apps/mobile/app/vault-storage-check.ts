@@ -26,7 +26,6 @@ const bytes = (value: string) =>
   )
 const text = (value: Uint8Array) => decodeURIComponent(escape(String.fromCharCode(...value)))
 
-/** Portable adversarial acceptance run unchanged against each real filesystem adapter. */
 export async function runVaultStorageCheck(
   adapter: NativeFiles,
   root: string,
@@ -62,6 +61,27 @@ export async function runVaultStorageCheck(
     }
     if (!rejected) throw new Error('Unicode filename alias was accepted')
   }
+  const existingParentsOnly = createVaultStorage(
+    adapter,
+    { remote: 'holi/storage-existing-parents', root },
+    { createParents: false },
+  )
+  await adapter.create(await adapter.canonicalRoot(root), 'existing-parent/.seed', bytes('seed'))
+  await existingParentsOnly.create('existing-parent/note.md', bytes('existing parent'))
+  let missingParentRejected = false
+  try {
+    await existingParentsOnly.create('missing-parent/note.md', bytes('must not publish'))
+  } catch {
+    missingParentRejected = true
+  }
+  if (!missingParentRejected) throw new Error('Missing parent was created')
+  if (
+    (await existingParentsOnly.entries()).some(
+      ({ path }) => path === 'missing-parent' || path.startsWith('missing-parent/'),
+    )
+  )
+    throw new Error('Missing parent creation left filesystem entries')
+
   if (text((await first.read(created.path)).bytes) !== text(original))
     throw new Error('Byte preservation failed')
   if (text((await second.read(other.path)).bytes) !== 'other vault')
@@ -117,7 +137,6 @@ export async function runVaultStorageCheck(
   }
   if (!staleRejected) throw new Error('Stale revision was accepted')
 
-  // Bypass publishability policy only to plant real files at the filesystem seam.
   for (const path of storageFixturePaths)
     await adapter.create(await adapter.canonicalRoot(root), path, bytes(`fixture:${path}`))
   const listed = await first.list()

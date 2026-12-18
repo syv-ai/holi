@@ -1,8 +1,3 @@
-/**
- * The frame document, the containment half of mail rendering: its strict CSP,
- * the theme reaching a document the app's cascade cannot, and the message's own
- * styling winning inside its page. What markup survives is `mail-html.test.tsx`.
- */
 import { renderHook, act } from '@testing-library/react'
 import postcss, { type Rule } from 'postcss'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -29,7 +24,6 @@ const PALETTE: MailPalette = {
 const doc = (options: Partial<Parameters<typeof mailFrameDocument>[0]> = {}) =>
   mailFrameDocument({ html: '<p>hi</p>', palette: PALETTE, allowRemoteContent: false, ...options })
 
-/** The `content` of the document's CSP meta, parsed out of the markup. */
 function cspOf(html: string): string {
   return /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)?.[1] ?? ''
 }
@@ -43,8 +37,6 @@ afterEach(() => {
 
 describe('mailFrameDocument — the frame’s own policy', () => {
   it('denies everything by default, so a route the sanitizer missed is still dead', () => {
-    // `@import` is a fetch no attribute pass can see; `default-src 'none'`
-    // kills it.
     expect(cspOf(doc())).toContain("default-src 'none'")
   })
 
@@ -60,7 +52,6 @@ describe('mailFrameDocument — the frame’s own policy', () => {
     const csp = cspOf(doc({ allowRemoteContent: true }))
 
     expect(csp).toContain('img-src data: https: http:')
-    // Loading images is never permission to run anything.
     expect(csp).toContain("default-src 'none'")
   })
 
@@ -214,7 +205,6 @@ describe('mailFrameDocument — theming', () => {
       const declaration = (stylesheet.first as Rule).nodes.find(
         (node): node is postcss.Declaration => node.type === 'decl' && node.prop === 'background',
       )
-      // The HTML parser normalizes CR and CRLF to LF inside style text.
       expect(declaration?.value).toBe(background.replace(/\r\n?/g, '\n'))
       expect(declaration?.important).toBe(true)
     },
@@ -334,10 +324,6 @@ describe('mailFrameDocument — theming', () => {
 })
 
 describe('mailFrameDocument — the message’s own stylesheet', () => {
-  /**
-   * The sheet arrives as text and never passes DOMPurify's HTML parser, so
-   * `<style>` stays a forbidden tag and the message keeps its design.
-   */
   it('carries the message stylesheet, after its own defaults so the message wins', () => {
     const html = doc({ css: '@media (min-width:480px){.col{width:65%}}' })
 
@@ -346,14 +332,9 @@ describe('mailFrameDocument — the message’s own stylesheet', () => {
   })
 
   it('adds no empty stylesheet for a message that brought none', () => {
-    // Two <style> elements are the floor (defaults, invariants); no empty third.
     expect(doc().match(/<style>/g)).toHaveLength(2)
   })
 
-  /**
-   * The two modules composed as `SandboxedHtml` does, because the bug both unit
-   * suites would miss is the seam: a sheet lifted but not passed on.
-   */
   it('carries an MJML column layout all the way from raw markup into the document', () => {
     const raw =
       '<style>@media only screen and (min-width:480px){' +
@@ -365,32 +346,20 @@ describe('mailFrameDocument — the message’s own stylesheet', () => {
     const html = doc({ html: sanitized.html, css: sanitized.css })
     const parsed = new DOMParser().parseFromString(html, 'text/html')
 
-    // The rule that decides whether the two divs sit side by side or stack.
     expect(html).toContain('.mj-column-per-65{width:65%!important}')
     expect(html).toContain('min-width:480px')
-    // And it is in a stylesheet, not loose in the body.
     expect(parsed.body.querySelector('style')).toBeNull()
     expect(parsed.body.querySelectorAll('div')).toHaveLength(2)
   })
 
-  /**
-   * A stylesheet is interpolated by hand, like the palette values, so `</` is
-   * stripped: the only way out of the element.
-   */
   it('neutralises a stylesheet that tries to close its own element', () => {
     const html = doc({ css: '}</style><img src=x onerror=alert(1)><style>' })
     const parsed = new DOMParser().parseFromString(html, 'text/html')
 
-    // The malformed sheet is discarded rather than risking active declarations
-    // that the parser cannot reliably identify.
     expect(parsed.querySelectorAll('style')).toHaveLength(2)
     expect(parsed.querySelector('img')).toBeNull()
   })
 
-  /**
-   * The app sizes the frame, so a message must not turn scrolling back on.
-   * Aesthetics go before the message; this goes after it.
-   */
   it('keeps the no-scroll rule after the message, which cannot override it', () => {
     const html = doc({ css: 'html{overflow-y:scroll}body{overflow:visible}' })
 
@@ -402,8 +371,6 @@ describe('mailFrameDocument — the message’s own stylesheet', () => {
 
 describe('readMailPalette', () => {
   it('falls back to a readable page when the tokens are not resolvable', () => {
-    // jsdom loads no stylesheet, so every token reads empty; `background: ;`
-    // would render a transparent frame.
     const palette = readMailPalette()
 
     expect(palette.background).not.toBe('')
@@ -463,8 +430,6 @@ describe('useMailPalette', () => {
     const { result } = renderHook(() => useMailPalette())
     const first = result.current
 
-    // A vault switch writes properties onto the root without React state, so
-    // this is observed.
     await act(async () => {
       document.documentElement.style.setProperty('--card', '#abcdef')
       await Promise.resolve()
@@ -479,7 +444,6 @@ describe('useMailPalette', () => {
       await Promise.resolve()
     })
 
-    // Identity matters: the palette is a frame effect dependency.
     expect(result.current).toBe(second)
 
     await act(async () => {
@@ -515,9 +479,6 @@ describe('openableLink', () => {
   })
 })
 
-/**
- * Dark-mode canvas and author paint normalization, including light-mode fidelity.
- */
 describe('canvasFor', () => {
   const LIGHT_PALETTE: MailPalette = { ...PALETTE, scheme: 'light' }
   const paper = { background: '#ffffff', scheme: 'light' }
@@ -567,7 +528,6 @@ describe('canvasFor', () => {
   })
 
   it('sets color-scheme to light with the paper, so the frame’s own defaults follow', () => {
-    // Or scrollbars and controls stay dark on a white page.
     const html = mailFrameDocument({
       html: '<p>x</p>',
       palette: canvasFor('<p style="color:#333">x</p>', { ...PALETTE, scheme: 'light' }),

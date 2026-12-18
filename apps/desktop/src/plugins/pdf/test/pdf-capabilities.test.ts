@@ -1,7 +1,3 @@
-/**
- * The capabilities PDF's renderer calls through the UI door: templates,
- * render and the viewer's signatures.
- */
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -28,7 +24,6 @@ const TEMPLATE_FILES = {
   '.holi/document-templates/plain/template.typ': '#let doc(p, meta: (:), assets: "") = []',
 }
 
-/** A drawing with every character the comment and the string must survive. */
 const SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><style>.a > text { fill: #333 }</style>' +
   '<rect width="80" height="40" fill="#eef"/><text class="a" x="4" y="24">A --> "B" \\</text></svg>'
@@ -39,7 +34,6 @@ afterEach(async () => {
   await rm(base, { recursive: true, force: true })
 })
 
-/** A vault holding `files`, and a runner for PDF's entries at the UI door. */
 async function rig(files: Record<string, string> = {}, useFakeTypst = false) {
   base = await mkdtemp(join(tmpdir(), 'holi-pdf-caps-'))
   const root = join(base, 'vault')
@@ -71,7 +65,6 @@ async function rig(files: Record<string, string> = {}, useFakeTypst = false) {
   return { root, run }
 }
 
-/** A deterministic Typst stand-in that writes recognizable PDF bytes. */
 async function fakeTypst(): Promise<string> {
   const bin = join(base, 'typst')
   await writeFile(
@@ -105,38 +98,29 @@ describe('pdf capabilities', () => {
     }
   })
 
-  it('filters reintroduced obsolete templates from UI and CLI and refuses rendering them', async () => {
-    const files = {
-      ...TEMPLATE_FILES,
-      '.holi/document-templates/legacy/template.json': JSON.stringify({
-        name: 'Syv.ai report',
-        fields: [],
-      }),
-      '.holi/document-templates/case/template.json': JSON.stringify({
-        name: 'syv.ai report',
-        fields: [],
-      }),
-      'note.md': '# Note',
-    }
-    const { run } = await rig(files, true)
+  it('lists and renders user-named templates through both doors', async () => {
+    const { run } = await rig(
+      {
+        '.holi/document-templates/custom/template.json': JSON.stringify({
+          name: 'Syv.ai report',
+          fields: [],
+        }),
+        '.holi/document-templates/custom/template.typ': '#let doc(p, meta: (:), assets: "") = []',
+        'note.md': '# Custom report',
+      },
+      true,
+    )
     for (const door of ['ui', 'cli'] as const) {
-      const listed = (await run('pdf.templates', undefined, door)) as { name: string }[]
-      expect(listed.map(({ name }) => name)).toContain('syv.ai report')
-      expect(listed.map(({ name }) => name)).not.toContain('Syv.ai report')
-      await expect(
-        run('pdf.render', { path: 'note.md', template: 'legacy' }, door),
-      ).rejects.toThrow(/template legacy/)
-      const output = join(base, `${door}.pdf`)
-      await run(
-        'pdf.render',
-        { path: 'note.md', template: 'plain', out: output, meta: { recipient: 'ACME' } },
-        door,
-      )
-      expect((await readFile(output)).toString()).toContain('%PDF-1.7')
+      expect(await run('pdf.templates', undefined, door)).toEqual([
+        expect.objectContaining({ name: 'Syv.ai report', slug: 'custom' }),
+      ])
+      const out = join(base, door + '.pdf')
+      await run('pdf.render', { path: 'note.md', template: 'custom', out }, door)
+      expect((await readFile(out)).subarray(0, 5).toString()).toBe('%PDF-')
     }
   })
 
-  it('renders the restored Report through the capability with the local Typst fixture', async () => {
+  it('renders Report through the capability with the local Typst fixture', async () => {
     const { root, run } = await rig(
       {
         '.holi/document-templates/report/template.json': reportTemplateJson,
@@ -174,7 +158,6 @@ describe('pdf capabilities', () => {
     await run('pdf.saveSignatures', { entriesJson: JSON.stringify(entries) })
 
     expect(JSON.parse((await run('pdf.signatures')) as string)).toEqual(entries)
-    // Never in the clone: a vault is a shared repo.
     await expect(readFile(join(root, 'pdf-signatures.json'), 'utf8')).rejects.toThrow()
   })
 
@@ -247,7 +230,7 @@ describe('pdf capabilities', () => {
   }, 30_000)
 
   it('a unique render goes beside the note and never replaces a file there (needs typst)', async () => {
-    if ((await resolveTypstBin()) === null) return // no typst: skip, don't fail
+    if ((await resolveTypstBin()) === null) return
     const { root, run } = await rig({
       ...TEMPLATE_FILES,
       '.holi/document-templates/plain/template.typ': plainTemplateTyp,

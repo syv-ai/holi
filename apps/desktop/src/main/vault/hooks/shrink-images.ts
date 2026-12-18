@@ -1,23 +1,3 @@
-/**
- * `shrink-images`: a large PNG or JPEG is made smaller before it reaches the
- * vault's history, where every version of a binary stays forever.
- *
- * **In place, same name, same format**, so nothing that refers to the image
- * (a note, a deck's slides.md, a component, a stylesheet) can break. Three
- * rules, each chosen so a slide on a conference screen looks the same:
- *
- * - **At most 3840 by 2160**, the most a 4K screen shows edge to edge.
- *   Smaller images are never enlarged.
- * - **A PNG goes to 256 colours only when that is near-lossless** (a PSNR of
- *   at least 38 dB against the original, with dithering): flat graphics and most screenshots
- *   do, a photo or a smooth gradient that would band does not, and keeps its
- *   full colour, recompressed losslessly.
- * - **A JPEG is re-encoded at quality 85.**
- *
- * A file is rewritten only when the result is at least a tenth smaller, so a
- * second commit of an image this already shrank leaves it alone. An animated
- * image, a small one, or one that does not decode is left as it is.
- */
 import { readFile } from 'node:fs/promises'
 import sharp from 'sharp'
 import { vaultRelPath } from '@holi/shared'
@@ -25,22 +5,15 @@ import { absPathFor, writeAtomic } from '../vault-files'
 import type { StagedChanges } from './staged'
 import type { TransformResult } from './relink'
 
-/** Below this an image is not worth a lossy pass. */
 const MIN_BYTES = 200 * 1024
 const MAX_WIDTH = 3840
 const MAX_HEIGHT = 2160
-/** The palette is kept only at or above this. Dithering's fine noise lowers
- *  PSNR more than it shows: photos land at 36 to 41 dB and are not told
- *  apart from their originals at full size, while a palette that would
- *  band a gradient or blur anti-aliasing lands far lower (about 26 dB). */
 const MIN_PALETTE_PSNR = 38
 const JPEG_QUALITY = 85
-/** A rewrite must save at least this share of the file. */
 const MIN_SAVING = 0.1
 
 const IMAGE = /\.(png|jpe?g)$/i
 
-/** Peak signal-to-noise ratio of two same-sized RGBA buffers, in dB. */
 function psnr(a: Buffer, b: Buffer): number {
   let sum = 0
   for (let i = 0; i < a.length; i++) {
@@ -54,12 +27,7 @@ function psnr(a: Buffer, b: Buffer): number {
 const rgba = (input: Buffer) =>
   sharp(input).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
 
-/**
- * The smaller version of an image's bytes, or null when it should stay as it
- * is. `name` decides the format by its extension. The one rule for how an
- * image is shrunk: the commit transform and any one-off rewrite call this.
- * @public exported for its test
- */
+/** @public */
 export async function shrinkImage(bytes: Buffer, name: string): Promise<Buffer | null> {
   if (bytes.length < MIN_BYTES || !IMAGE.test(name)) return null
   const meta = await sharp(bytes)
@@ -67,8 +35,6 @@ export async function shrinkImage(bytes: Buffer, name: string): Promise<Buffer |
     .catch(() => null)
   if (meta === null || (meta.pages ?? 1) > 1) return null
 
-  // Turned upright first, since the re-encode drops the EXIF orientation;
-  // the colour profile stays.
   const base = sharp(bytes)
     .rotate()
     .resize({ width: MAX_WIDTH, height: MAX_HEIGHT, fit: 'inside', withoutEnlargement: true })

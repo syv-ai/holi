@@ -133,7 +133,6 @@ class CursorAutohider {
         this.#state = state
         if (this.#state.hidden) this.hide()
         this.#el.addEventListener('mousemove', ({ screenX, screenY }) => {
-            // check if it actually moved
             if (screenX === this.#state.x && screenY === this.#state.y) return
             this.#state.x = screenX, this.#state.y = screenY
             this.show()
@@ -337,7 +336,6 @@ export class View extends HTMLElement {
         this.#emit('relocate', this.lastLocation)
     }
     #onLoad({ doc, index }) {
-        // set language and dir if not already set
         doc.documentElement.lang ||= this.language.canonical ?? ''
         if (!this.language.isCJK)
             doc.documentElement.dir ||= this.language.direction ?? ''

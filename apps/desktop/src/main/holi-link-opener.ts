@@ -6,7 +6,6 @@ type HoliLinkCheckResult =
   | { ok: true; remote: string; path: string; kind: 'file' | 'directory'; heading?: string }
   | { ok: false; message: string; detail: string }
 
-/** Check an untrusted Holi link against the local registry and canonical disk paths. */
 async function checkHoliLink(
   url: string,
   vaults: () => Promise<readonly VaultEntry[]>,
@@ -53,7 +52,6 @@ async function checkHoliLink(
   }
 }
 
-/** Open a checked location through the window's shared vault:open route. */
 export async function openHoliLink(
   url: string,
   deps: {

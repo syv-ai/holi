@@ -57,7 +57,6 @@ if (api.retention) {
     { kind: 'surface' as const, surface: MEETINGS_SURFACE, id: meetingFolder },
   ])
     store.set(openTabAtom, tab)
-  // Offline data at the plugin's ordinary store seam; no recording is started.
   store.set(meetingsAtom, [])
   store.set(profilesAtom, [
     {

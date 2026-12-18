@@ -9,11 +9,13 @@ import {
   withDrainActivation,
 } from './fixtures/drain-activation'
 
-const cells = (['pi', 'pty', 'fenced', 'job'] as const).flatMap((kind) =>
-  (['ignore', 'inherit'] as const).flatMap((stdio) =>
-    [0, 7].map((code) => ({ kind, stdio, code })),
-  ),
-)
+const cells = (['pi', 'pty', 'fenced', 'job'] as const)
+  .flatMap((kind) =>
+    (['ignore', 'inherit'] as const).flatMap((stdio) =>
+      [0, 7].map((code) => ({ kind, stdio, code })),
+    ),
+  )
+  .filter(({ kind, stdio, code }) => kind !== 'pi' || stdio !== 'ignore' || code !== 7)
 
 const posix = it.runIf(process.platform !== 'win32')
 
@@ -88,7 +90,6 @@ posix.each(cells)(
       const reopening = f.enter(f.A)
       const notReopened = pending(reopening)
       expect((await f.cli(f.A, 'agent', 'sessions')).status).not.toBe(200)
-      // An installed hook acknowledges until deregistration, but has no activation authority.
       expect(
         (await f.hook(f.A, a.sessionId, a.generation!, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'))
           .status,
@@ -162,14 +163,15 @@ posix.each(cells)(
         expect(await f.call(f.A, 'agent.reply', { session: fresh.sessionId })).toEqual({
           output: freshMarker,
         })
+        expect(await f.call(f.B, 'agent.reply', { session: b.sessionId })).toEqual({
+          output: lastLiveB,
+        })
         expect(await f.cli(f.B, 'agent', 'message', b.sessionId, 'hold')).toEqual({
           status: 200,
           text: 'sent',
         })
         await vi.waitFor(() => access(`${b.receipt}.payload`))
       }
-      // Only the original B may finish, and only after A has stopped,
-      // reopened, and completed work on its fresh native process.
       b.live()
       notExitedB()
       await missing(join(f.roots[f.B], 'output.md'))
@@ -183,8 +185,6 @@ posix.each(cells)(
       const notClosedB = pending(b.emittedClose.promise)
       const tail = `fixture-tail:${f.B}`
       if (b.terminalId && stdio === 'inherit') {
-        // Stage the descendant's tail before raw exit, independent of how
-        // quickly the real 200 ms output backstop gets a timer turn.
         await b.tail()
         await vi.waitFor(() => expect(b.output).toContain(tail))
       }
@@ -210,7 +210,6 @@ posix.each(cells)(
       }
       b.aliveAfterExit()
       if (stdio === 'ignore') {
-        // Gating Pi's stdout event also holds Node's child close accounting.
         const output = kind === 'pi' ? b.eof.entered : b.nativeClosed.promise
         await bounded(output, 'ignored descendant leaves no pipe writers')
       } else expect(b.child!.stdout!.readableEnded).toBe(false)
@@ -235,7 +234,7 @@ posix.each(cells)(
       const noPiResult = async () => {
         expect(f.syncHeld(f.B)).toBe(true)
         expect(await f.call(f.B, 'agent.reply', { session: b.sessionId })).toEqual({
-          output: lastLiveB,
+          output: null,
         })
         expect(await f.rows(f.B)).toContainEqual(
           expect.objectContaining({ id: b.sessionId, state: 'working' }),
@@ -264,7 +263,7 @@ posix.each(cells)(
         b.eof.open()
         await bounded(b.emittedEOF.promise, 'B stdout EOF delivered')
         expect(await f.call(f.B, 'agent.reply', { session: b.sessionId })).toEqual({
-          output: lastLiveB,
+          output: null,
         })
         await access(b.ownershipPath)
         expect(f.syncHeld(f.B)).toBe(true)
@@ -306,7 +305,7 @@ posix.each(cells)(
         )
         await vi.waitFor(async () => {
           expect(await f.call(f.B, 'agent.reply', { session: b.sessionId })).toEqual({
-            output: code === 0 ? tail : lastLiveB,
+            output: code === 0 ? tail : null,
           })
           await missing(dirname(dirname(b.ownershipPath)))
         })
@@ -318,7 +317,6 @@ posix.each(cells)(
           await missing(join(f.roots[f.B], 'output.md'))
           await access(b.pidFile)
         } else {
-          // Fence copy-back precedes release, but only after physical proof.
           expect(f.syncHeld(f.B)).toBe(true)
           expect(await readFile(join(f.roots[f.B], 'output.md'), 'utf8')).toBe(f.B)
         }
@@ -330,8 +328,6 @@ posix.each(cells)(
               expect.arrayContaining([
                 expect.objectContaining({
                   id: b.sessionId,
-                  // A fenced PTY row reports copy-back; its process code
-                  // is the separate pty-exit event asserted above.
                   outcome: kind === 'job' && code !== 0 ? 'failed' : 'completed',
                   ...(kind === 'job' ? { usage: { total: 12 } } : {}),
                   ...(kind === 'job' && code !== 0

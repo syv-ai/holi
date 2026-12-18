@@ -23,6 +23,7 @@ import type { LoopbackServer } from '../main/loopback-flow'
 vi.mock('../main/electron', () => ({
   createGoogleAccountsManager: vi.fn(),
   chooseLocalEventFile: vi.fn(async () => null),
+  chooseLocalMailFiles: vi.fn(async () => null),
 }))
 
 const storage = {
@@ -123,7 +124,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await stop?.()
   stop = undefined
-  // Remove accounts through the production owner to close every SQLite handle.
   for (const remote of [A, B])
     for (const account of manager.list(remote)) await manager.removeAccount(remote, account.sub)
   vi.unstubAllGlobals()
@@ -510,7 +510,7 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     )
 
     await expect(manager.removeAccount(A, manager.list(A)[0]!.sub)).rejects.toThrow(
-      /personal mail markers could not be deleted/,
+      /personal mail state could not be deleted/,
     )
     for (const suffix of ['', '-wal', '-shm', '-journal'])
       expect(existsSync(cachePath + suffix)).toBe(false)

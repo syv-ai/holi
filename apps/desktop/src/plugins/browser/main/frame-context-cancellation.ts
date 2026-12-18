@@ -1,11 +1,9 @@
-/** Removable cancellation registrations for operations owned by one frame adapter. */
 export function createFrameContextCancellation() {
   const pending = new Set<(reason: Error) => void>()
   let cancelled: Error | undefined
 
   function run<T>(operation: PromiseLike<T>): Promise<T> {
     if (cancelled) {
-      // Assimilate even post-cancel operations so any native rejection is observed.
       void Promise.resolve(operation).catch(() => {})
       return Promise.reject(cancelled)
     }

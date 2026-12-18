@@ -1,5 +1,6 @@
 import { GFM, parser } from '@lezer/markdown'
 import { decodeHTMLStrict } from 'entities/decode'
+import { rewriteWikiLinksLosslessly } from './wiki-links'
 
 const markdownParser = parser.configure(GFM)
 
@@ -32,12 +33,12 @@ function destinationParts(raw: string): { pathname: string; suffix: string } {
   return { pathname: pathname + raw.slice(cursor), suffix: '' }
 }
 
-// Lezer does not honor escaped angle delimiters. Mask only candidate URL contents
-// for parsing; edits still use original text and unchanged UTF-16 source offsets.
-function parseableSource(text: string): string {
+function parseableSource(text: string, references: boolean): string {
   let characters: string[] | undefined
   let scanned = 0
-  for (const candidate of text.matchAll(/\]\([ \t\r\n]*</g)) {
+  for (const candidate of text.matchAll(
+    references ? /(?:\]\(|\]:)[ \t\r\n]*</g : /\]\([ \t\r\n]*</g,
+  )) {
     if (candidate.index < scanned) continue
     let index = candidate.index + candidate[0].length
     while (index < text.length && text[index] !== '>' && !/[\r\n]/.test(text[index]!)) {
@@ -52,7 +53,8 @@ function parseableSource(text: string): string {
     }
     scanned = index
   }
-  return characters?.join('') ?? text
+  const source = characters?.join('') ?? text
+  return references ? source.replace(/\r(?!\n)/g, '\n') : source
 }
 
 function validDestination(raw: string): boolean {
@@ -100,26 +102,35 @@ function validTitle(raw: string): boolean {
   return true
 }
 
-/** Preserve relative inline destinations when a document or its target moves. */
 export function rewriteMarkdownMoveLinks(
   text: string,
   documentPath: string,
   movedFrom: string,
   movedTo: string,
+  options: { references?: boolean } = {},
 ): string {
+  const references = options.references !== false
   const bom = text.startsWith('\uFEFF') ? 1 : 0
   const source = text.slice(bom)
-  // Match the existing frontmatter fence grammar, retaining original source offsets.
-  const fence = source.startsWith('---\n') || source.startsWith('---\r\n')
-  const closing = fence ? /\n---[^\n]*(?:\n|$)/.exec(source) : null
+  const fence = references
+    ? /^---(?:\r\n|\n|\r)/.test(source)
+    : source.startsWith('---\n') || source.startsWith('---\r\n')
+  const closing = fence
+    ? (references ? /(?:\r\n|\n|\r)---[ \t]*(?:\r\n|\n|\r|$)/ : /\n---[^\n]*(?:\n|$)/).exec(source)
+    : null
   const bodyStart = fence ? (closing ? bom + closing.index + closing[0].length : text.length) : bom
   const oldDirectory = documentPath.split('/').slice(0, -1)
   const documentMoved = documentPath === movedFrom
   const newDirectory = documentMoved ? movedTo.split('/').slice(0, -1) : oldDirectory
   const edits: Array<{ from: number; to: number; value: string }> = []
-  markdownParser.parse(parseableSource(text.slice(bodyStart))).iterate({
+  markdownParser.parse(parseableSource(text.slice(bodyStart), references)).iterate({
     enter(node) {
-      if (node.name !== 'Link' && node.name !== 'Image') return
+      if (
+        node.name !== 'Link' &&
+        node.name !== 'Image' &&
+        !(references && node.name === 'LinkReference')
+      )
+        return
       const url = node.node.getChild('URL')
       if (!url) return
       const title = node.node.getChild('LinkTitle')
@@ -132,7 +143,6 @@ export function rewriteMarkdownMoveLinks(
       const destination = angle ? raw.slice(1, -1) : raw
       const { pathname, suffix } = destinationParts(destination)
       if (!pathname || /^(?:[a-z][a-z\d+.-]*:|\/)/i.test(pathname)) return
-      // Encoded separators are ambiguous across URL and filesystem path adapters.
       if (/%(?:2f|5c)/i.test(pathname)) return
       let decoded: string
       try {
@@ -179,4 +189,20 @@ export function rewriteMarkdownMoveLinks(
   for (const edit of edits.sort((left, right) => right.from - left.from))
     result = result.slice(0, edit.from) + edit.value + result.slice(edit.to)
   return result
+}
+
+export function rewriteNoteMoveLinks(
+  text: string,
+  documentPath: string,
+  movedFrom: string,
+  movedTo: string,
+): string {
+  const bom = text.startsWith('\uFEFF')
+  const rewritten = rewriteWikiLinksLosslessly(bom ? text.slice(1) : text, movedFrom, movedTo)
+  return rewriteMarkdownMoveLinks(
+    `${bom ? '\uFEFF' : ''}${rewritten.text}`,
+    documentPath,
+    movedFrom,
+    movedTo,
+  )
 }

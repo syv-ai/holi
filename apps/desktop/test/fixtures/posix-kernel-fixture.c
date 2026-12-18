@@ -41,7 +41,6 @@ int main(int argc, char **argv) {
         if (fd < 0) _exit(7);
         dprintf(fd, "%ld %ld\n", (long)getpid(), (long)child);
         close(fd);
-        /* Self-clean up even when a test assertion fails. */
         for (int i = 0; i < 300 && access(argv[2], F_OK) < 0; i++) pause_ms();
         return waitpid(child, NULL, 0) == child ? 0 : 8;
     }

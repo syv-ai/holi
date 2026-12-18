@@ -1,5 +1,3 @@
-// Cell templates read state through builder calls on a stable row/column,
-// which React Compiler cannot see.
 'use no memo'
 
 import { AppWindowIcon, CpuIcon, SignalIcon, TagIcon, TextIcon } from 'lucide-react'
@@ -24,20 +22,12 @@ import { LogDetail } from './log-detail'
 import { BADGE_MENU, FACE_MENU, faceValue } from './log-search'
 import { LEVEL_RANK, LevelBadge } from './log-table'
 
-/**
- * The Logs tab's columns, detail and filters (docs/features/status-bar.md):
- * everything Holi prints, main and window, in the panel's log grid. Time,
- * level, the process that printed it, the `[scope]` it opened with, and the
- * message.
- */
-
 const LEVELS = Object.keys(APP_LOG_LEVEL_LABELS) as AppLogLevel[]
 const SOURCES = Object.keys(APP_LOG_SOURCE_LABELS) as AppLogSource[]
 
 const isLevel = (value: string): value is AppLogLevel => value in APP_LOG_LEVEL_LABELS
 const isSource = (value: string): value is AppLogSource => value in APP_LOG_SOURCE_LABELS
 
-/** The process that printed a line, with its glyph. */
 function SourceTag({ source }: { source: AppLogSource }) {
   const Glyph = source === 'main' ? CpuIcon : AppWindowIcon
   return (
@@ -48,7 +38,6 @@ function SourceTag({ source }: { source: AppLogSource }) {
   )
 }
 
-/** What an opened line shows. A module function, so it is stable. */
 export function logsDetail(entry: AppLogEntry) {
   return (
     <LogDetail
@@ -84,7 +73,6 @@ export function logsDetail(entry: AppLogEntry) {
 export const LOGS_COLUMNS: ColumnDef<DataGridFeatures, AppLogEntry>[] = [
   {
     id: 'time',
-    // The id is the log's own order: two lines in one millisecond keep theirs.
     accessorFn: (entry) => entry.id,
     header: ({ column }) => <DataGridColumnHeader column={column} />,
     cell: ({ row }) => (
@@ -148,7 +136,6 @@ export const LOGS_COLUMNS: ColumnDef<DataGridFeatures, AppLogEntry>[] = [
         {row.original.message}
       </span>
     ),
-    // The fixed layout hands spare width out by size: the message takes it.
     size: 480,
     enableSorting: false,
     meta: {
@@ -158,7 +145,6 @@ export const LOGS_COLUMNS: ColumnDef<DataGridFeatures, AppLogEntry>[] = [
   },
 ]
 
-/** The fields, with the scopes the log has seen as Scope's options. */
 export function logsFilterFields(scopes: readonly string[]): FilterField[] {
   return [
     {

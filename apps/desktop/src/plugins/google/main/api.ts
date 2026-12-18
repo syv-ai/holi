@@ -1,33 +1,4 @@
-/**
- * The authenticated Google request: the one place a token meets a URL.
- *
- * Like `github/api.ts`, deliberately not a generated client. What this owns is
- * **classifying a refusal** so the caller can tell "reconnect Google" apart
- * from "you are rate limited" apart from "that scope was never granted".
- *
- * The write verbs differ mainly in whether the answer is read,
- * because a write reported as failed after Google accepted it can be a second
- * email rather than a stale button. Everything they can reach is bounded by
- * `GOOGLE_SCOPES`, which buys thread state, drafts, sends and calendar events,
- * and no ability to delete a mailbox's contents outright.
- *
- * The token arrives as a **getter returning a promise**, never a string: it is
- * `GoogleSession.getAccessToken()`, which refreshes transparently and
- * single-flights. A resolved string would freeze a token that expires in an
- * hour.
- */
-
-export type GoogleErrorCode =
-  /** The grant is gone, or the token could not be minted. Reconnect. */
-  | 'reconnect'
-  /** Authenticated, but this scope was not granted. Distinct from `reconnect`
-   *  because the user must approve something new rather than re-approve. */
-  | 'scope'
-  /** Google is throttling. Backing off is the fix; nothing is wrong. */
-  | 'rate-limit'
-  /** The thing is not there (a deleted event, a calendar you lost access to). */
-  | 'not-found'
-  | 'unknown'
+export type GoogleErrorCode = 'reconnect' | 'scope' | 'rate-limit' | 'not-found' | 'unknown'
 
 export class GoogleApiError extends Error {
   code: GoogleErrorCode
@@ -40,7 +11,6 @@ export class GoogleApiError extends Error {
   }
 }
 
-/** A resource GET exceeded its own deadline, after acquiring a token. */
 export class GoogleResourceTimeoutError extends Error {
   constructor(cause: unknown) {
     super('Google did not finish the read in time', { cause })
@@ -48,8 +18,6 @@ export class GoogleResourceTimeoutError extends Error {
   }
 }
 
-/** A successful resource GET returned invalid JSON, not an auth or HTTP refusal.
- * Keep the SyntaxError contract for existing readers of malformed bodies. */
 export class GoogleResourceDecodeError extends SyntaxError {
   constructor(cause: SyntaxError) {
     super(cause.message, { cause })
@@ -57,7 +25,6 @@ export class GoogleResourceDecodeError extends SyntaxError {
   }
 }
 
-/** The request left Holi, but Google did not give a definitive verdict. */
 export class GoogleWriteUncertainError extends Error {
   constructor(cause: unknown) {
     super('Google did not confirm the write', { cause })
@@ -65,17 +32,14 @@ export class GoogleWriteUncertainError extends Error {
   }
 }
 
-/** Recheck provider evidence, then record a reservation before dispatch. */
 export type GoogleDispatchGate = {
   validate: () => Promise<void>
   reserveDispatch: () => Promise<void>
-  /** Synchronous check after reservation and immediately before the request. */
   assertDispatch?: () => void
 }
 
 export type GoogleRequestOptions = { ifMatch?: string; signal?: AbortSignal }
 
-/** A caller's deadline includes waiting for shared work, not just fetch. */
 export async function untilGoogleAbort<T>(
   signal: AbortSignal | undefined,
   work: () => Promise<T>,
@@ -113,18 +77,14 @@ export function isUncertainGoogleWrite(error: unknown): boolean {
 }
 
 export interface GoogleApiDeps {
-  /** `GoogleSession.getAccessToken` — refreshes and single-flights on its own. */
   accessToken: () => Promise<string>
   fetch?: typeof globalThis.fetch
   beforeRequest?: () => void
-  /** Synchronous invitation binding check: no await may separate it from dispatch. */
   assertRequest?: () => void
 }
 
-/** A hung request must not stall a panel with no error and nothing to cancel. */
 const REQUEST_TIMEOUT_MS = 20_000
 
-/** Query parameters. An **array value means a repeated key** — see `get`. */
 export type GoogleParams = Record<string, string | string[] | undefined>
 
 export class GoogleApi {
@@ -143,10 +103,6 @@ export class GoogleApi {
     const query = new URLSearchParams()
     for (const [k, v] of Object.entries(params)) {
       if (v === undefined) continue
-      // An array becomes REPEATED keys, not a joined value. Google's list-valued
-      // parameters (`metadataHeaders`, …) are repeated-key parameters; the comma
-      // form reads as one long value that matches nothing, and the request still
-      // returns 200 with the field silently missing.
       if (Array.isArray(v)) for (const item of v) query.append(k, item)
       else query.set(k, v)
     }
@@ -207,13 +163,6 @@ export class GoogleApi {
     }
   }
 
-  /**
-   * The shared write path: token, request, and Google's refusal turned into a
-   * `GoogleApiError`. Each verb only decides what to do with a success.
-   *
-   * No query-parameter path, deliberately: every write carries its arguments in
-   * the body, bar the literal `?sendUpdates=none` the calendar appends itself.
-   */
   async #write(
     method: string,
     url: string,
@@ -254,8 +203,6 @@ export class GoogleApi {
         return (this.#deps.fetch ?? globalThis.fetch)(url, { ...init, signal })
       })
     } catch (error) {
-      // Validation and reservation happen before dispatch; only transport outcomes
-      // can leave a write's remote result uncertain.
       if (dispatched && isWrite) {
         throw new GoogleWriteUncertainError(error)
       }
@@ -288,34 +235,15 @@ export class GoogleApi {
       if (uncertain) throw new GoogleWriteUncertainError(error)
       throw error
     }
-    // A successful write response is Google's acknowledgement. Ownership may
-    // change while its body is being consumed, but cannot undo that write.
     if (!isWrite) this.#deps.assertRequest?.()
     return { res, signal }
   }
 
-  /**
-   * A write whose answer is not read, e.g. the mail label changes.
-   *
-   * **Returns nothing, deliberately.** Gmail's write endpoints do not all
-   * answer with a body. Reading `res.json()` and letting it throw would report
-   * a *completed* archive as failed, which then reverts the UI to a state the
-   * mailbox no longer has.
-   */
   async post(url: string, body: unknown): Promise<void> {
     const { res, signal } = await this.#write('POST', url, body)
-    // Drained rather than ignored: leaving a body unread holds the connection
-    // open. Whether it parses is not this function's business.
     await untilGoogleAbort(signal, () => res.text()).catch(() => '')
   }
 
-  /**
-   * A partial update: `events.patch`.
-   *
-   * `PATCH` rather than `PUT`: `events.update` replaces the whole resource, so
-   * every field the caller did not think to send comes back blank. Moving an
-   * event must not be able to erase its description.
-   */
   async patch(
     url: string,
     body: unknown,
@@ -325,13 +253,11 @@ export class GoogleApi {
     await untilGoogleAbort(signal, () => res.text()).catch(() => '')
   }
 
-  /** A delete: `events.delete`. Answers 204 with no body. */
   async del(url: string): Promise<void> {
     const { res, signal } = await this.#write('DELETE', url)
     await untilGoogleAbort(signal, () => res.text()).catch(() => '')
   }
 
-  /** Upload a prebuilt multipart/related body without JSON encoding it. */
   async postBinary<T>(
     url: string,
     body: Uint8Array,
@@ -352,16 +278,6 @@ export class GoogleApi {
     return answer
   }
 
-  /**
-   * A write whose answer is worth reading: `messages.send` and `drafts.create`
-   * both return an id.
-   *
-   * Outcomes are split by what Google said, not by what we could read. A
-   * non-2xx throws. A 2xx whose body is empty or unparseable resolves to
-   * **`null`**: a success with an unknown id, and no caller may treat it as a
-   * failure, because a send Google *accepted*, reported as failed, is a second
-   * email to a real person once the caller retries.
-   */
   async postJson<T>(
     url: string,
     body: unknown,
@@ -373,33 +289,15 @@ export class GoogleApi {
       reserveDispatch: gate?.reserveDispatch,
       assertDispatch: gate?.assertDispatch,
     })
-    // The catch is the design, not defensiveness: past this line Google has
-    // already done the thing.
     const answer = await untilGoogleAbort(signal, () => res.json()).catch(() => null)
     return answer
   }
 
-  /**
-   * A replacing write whose answer is worth reading: `drafts.update`.
-   *
-   * `PUT`, unlike `patch`: a draft is rewritten whole on every save, threading
-   * headers included, because a saved draft can be sent from a phone and has
-   * to carry them itself.
-   *
-   * `null` on an unreadable 2xx means the same as it does in `postJson`: it
-   * worked, and we could not read what it said.
-   */
   async putJson<T>(url: string, body: unknown): Promise<T | null> {
     const { res, signal } = await this.#write('PUT', url, body)
     return await untilGoogleAbort(signal, () => res.json()).catch(() => null)
   }
 
-  /**
-   * Any method, its answer read if there is one: `holi google api`, whose URL
-   * `passthrough.ts` has already built and judged. JSON comes back parsed, an
-   * empty answer (a 204) as `null`, anything else as its text. Read as text
-   * first because a 2xx is a done thing whether or not its body parses.
-   */
   async request(
     method: string,
     url: string,
@@ -427,12 +325,6 @@ export class GoogleApi {
     }
   }
 
-  /**
-   * Follow `nextPageToken` until the pages run out.
-   *
-   * Google paginates *everything*, and the default page size is small. `cap`
-   * bounds a pathological loop rather than trusting the server to stop.
-   */
   async getAll<T>(
     url: string,
     params: GoogleParams,
@@ -456,14 +348,6 @@ export class GoogleApi {
   }
 }
 
-/**
- * Turn Google's refusal into something the UI can act on.
- *
- * The distinction that matters most is 401-vs-403: a 401 means the credential
- * is bad (reconnect), while a 403 usually means the credential is fine and the
- * *scope* or the quota is not. Sending someone to reconnect for a rate limit
- * sends them to fix the wrong thing.
- */
 async function classify(res: Response, signal?: AbortSignal): Promise<GoogleApiError> {
   const body = await untilGoogleAbort(signal, () => res.text()).catch(() => '')
   const reason = reasonOf(body)
@@ -491,8 +375,6 @@ async function classify(res: Response, signal?: AbortSignal): Promise<GoogleApiE
   return new GoogleApiError('unknown', res.status, `Google returned ${res.status}: ${body}`)
 }
 
-/** Google buries the machine-readable reason a few levels down, and reports it
- *  in two different shapes depending on the API. Try both, guess neither. */
 function reasonOf(body: string): string | null {
   try {
     const parsed: unknown = JSON.parse(body)

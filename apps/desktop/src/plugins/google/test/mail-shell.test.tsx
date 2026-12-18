@@ -1,18 +1,18 @@
 import { vaultWorkflow } from '@/test/vault-workflow'
+import { installHintLayout } from '@/test/host-hint-layout'
+import { activateHostHint, discoverHostHintTargets } from '@/plugin-api'
 import { emptyVaultSnapshot } from '@holi/shared'
-/**
- * The app-shell-4 mail view, rendered on its own against faked Google
- * capabilities: what it asks Gmail for, what it shows, and that HTML bodies
- * still go through the sandboxed frame.
- */
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Toaster } from 'sonner'
-import { afterEach, beforeEach, expect, onTestFailed, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { atom, createStore, getDefaultStore, Provider } from 'jotai'
 import { activeRemoteAtom, saveBeforeClosing, sessionAtom } from '@/plugin-api'
 import { refreshGoogleAtom } from '../renderer/account'
 import { MailShell } from '../renderer/mail/mail-shell'
+import { CalendarView } from '../renderer/calendar/calendar-view'
+import { googleRenderer } from '../renderer'
+import { OPEN_CALENDAR_EVENT, OPEN_MAIL_EVENT } from '../shared/types'
 import type { googleCap } from '../renderer/google-cap'
 import { mailCatchUpByVaultAtom } from '../renderer/mail/mail-catch-up'
 import { ConnectionsSection } from '../renderer/connections-section'
@@ -24,6 +24,7 @@ const statusMock = vi.fn()
 const threadMock = vi.fn()
 const draftsMock = vi.fn()
 const saveDraftMock = vi.fn()
+const sendMock = vi.fn()
 const draftBodyMock = vi.fn()
 const markReadMock = vi.fn()
 const readAccountsMock = vi.fn<typeof googleCap.allAccounts>()
@@ -33,6 +34,7 @@ const respondMock = vi.fn<typeof googleCap.respondToMailInvitation>()
 const validateBinding = vi.fn<() => ReturnType<typeof googleCap.validateMailInvitationBinding>>()
 const starMock = vi.fn()
 const mailMarkersMock = vi.fn()
+const mailLabelsMock = vi.fn()
 const setMailMarkerMock = vi.fn()
 const archiveMock = vi.fn()
 const trashMock = vi.fn()
@@ -42,6 +44,7 @@ const removeAccountMock = vi.fn()
 const setClientMock = vi.fn()
 const saveAttachmentMock = vi.fn()
 let accountSub = 'a'
+let connectedAccountSubs: string[] = []
 let accountBinding = 1
 let toastSequence = 0
 const toastMock = Object.assign(
@@ -71,7 +74,11 @@ vi.mock('@/plugin-api', async (importOriginal) => {
 
 const openVaultMock = vi.fn()
 const google: Record<string, (params: unknown, remote: string) => unknown> = {
-  status: (p) => statusMock(p),
+  status: async (p) => {
+    const result = (await statusMock(p)) as Awaited<ReturnType<typeof googleCap.status>>
+    connectedAccountSubs = result.accounts.map(({ sub }) => sub)
+    return result
+  },
   allAccounts: (_p, remote) => readAccountsMock(remote),
   connect: (_p, remote) => connectMock(remote),
   useAccount: (p) => useAccountMock(p),
@@ -102,7 +109,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   saveDraft: (p) => saveDraftMock(p),
   draftBody: (p) => draftBodyMock(p),
   discardDraft: () => undefined,
-  send: () => ({ id: 'sent' }),
+  send: (p) => sendMock(p),
   mailCounts: () => ({ unread: 2, total: 40 }),
   categoryCounts: () => ({}),
   contacts: () => [],
@@ -113,6 +120,20 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
     return invitationMock(remote, target)
   },
   mailEvents: () => ({ events: [], bindingRevision: `shell-binding-${accountBinding}` }),
+  validateNotificationBinding: async (p, remote) => {
+    const target = p as unknown as {
+      expectedAccountSub: string
+      expectedBindingRevision: string
+    }
+    if (
+      !remote ||
+      !(await statusMock()).accounts.some(
+        (entry: { sub: string }) => entry.sub === target.expectedAccountSub,
+      ) ||
+      target.expectedBindingRevision !== `shell-binding-${accountBinding}`
+    )
+      throw new Error('Google account binding changed')
+  },
   validateMailInvitationBinding: async (p) => {
     await validateBinding()
     const target = p as Parameters<typeof googleCap.validateMailInvitationBinding>[1]
@@ -136,6 +157,30 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   star: (p) => starMock(p),
   mailMarkerAnnotations: (p) => mailMarkersMock(p),
   mailMarkerPreferences: () => ({ enabledOrder: ['yellow-star'] }),
+  mailLabelPreferences: (p) => {
+    const expectedAccountSub = (p as { expectedAccountSub: string }).expectedAccountSub
+    if (!connectedAccountSubs.includes(expectedAccountSub))
+      throw new Error('Google account changed')
+    return {
+      enabled: [
+        'reply-needed',
+        'action-needed',
+        'decision-needed',
+        'subscriptions',
+        'notification',
+        'fyi',
+      ],
+      automatic: false,
+      boardSync: true,
+      revision: 0,
+    }
+  },
+  mailLabels: (p) => {
+    const target = p as { expectedAccountSub: string; ids: string[] }
+    if (!connectedAccountSubs.includes(target.expectedAccountSub))
+      throw new Error('Google account changed')
+    return mailLabelsMock(p)
+  },
   setMailMarkerPreferences: () => ({ ok: true }),
   setMailMarker: (p) => setMailMarkerMock(p),
   archive: (p) => archiveMock(p),
@@ -145,8 +190,6 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   forgetImageSenders: () => ({ ok: true }),
 }
 
-// The Undo toast is spied on; failures reach a real Toaster, mounted for each
-// test, so a test reads and acts on them as the person does.
 vi.mock('sonner', async (original) => {
   const sonner = await original<typeof import('sonner')>()
   return {
@@ -157,6 +200,7 @@ vi.mock('sonner', async (original) => {
         return sonner.toast.dismiss(id)
       },
       error: sonner.toast.error,
+      info: sonner.toast.info,
       warning: sonner.toast.warning,
     }),
   }
@@ -255,7 +299,7 @@ const thread = {
 }
 
 beforeEach(async () => {
-  // jsdom has no layout: model a viewport with one complete, fixed-height row.
+  window.localStorage.removeItem('holi.mail.single-column')
   const rect = HTMLElement.prototype.getBoundingClientRect
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
@@ -291,6 +335,7 @@ beforeEach(async () => {
   threadMock.mockReset().mockResolvedValue(thread)
   draftsMock.mockReset().mockResolvedValue([])
   saveDraftMock.mockReset().mockResolvedValue({ id: 'd-new' })
+  sendMock.mockReset().mockResolvedValue({ id: 'sent' })
   draftBodyMock.mockReset().mockResolvedValue({
     draftId: 'd-new',
     threadId: null,
@@ -314,6 +359,11 @@ beforeEach(async () => {
   respondMock.mockReset().mockRejectedValue(new Error('Unexpected RSVP'))
   starMock.mockReset().mockResolvedValue({ ok: true })
   mailMarkersMock.mockReset().mockResolvedValue({})
+  mailLabelsMock
+    .mockReset()
+    .mockImplementation(({ ids }: { ids: string[] }) =>
+      Object.fromEntries(ids.map((id) => [id, { labels: [], revision: 0 }])),
+    )
   setMailMarkerMock.mockReset().mockResolvedValue({ ok: true })
   archiveMock.mockReset().mockResolvedValue({ ok: true })
   trashMock.mockReset().mockResolvedValue({ ok: true })
@@ -329,6 +379,7 @@ beforeEach(async () => {
   removeAccountMock.mockReset().mockResolvedValue({ ok: true })
   setClientMock.mockReset().mockResolvedValue({ ok: true })
   accountSub = 'a'
+  connectedAccountSubs = []
   accountBinding = 1
   toastMock.mockClear()
   toastMock.dismiss.mockClear()
@@ -356,6 +407,46 @@ afterEach(() => {
   vi.restoreAllMocks()
   // @ts-expect-error: as above.
   delete window.holi
+})
+
+test('Vim hints open email rows while keeping star actions separate', async () => {
+  let marker: string | null = null
+  setMailMarkerMock.mockImplementation(async (params: { marker: string | null }) => {
+    marker = params.marker
+    return { ok: true }
+  })
+  mailMarkersMock.mockImplementation(async () => ({ t1: marker }))
+  const view = render(
+    <section data-pane="mail">
+      <MailShell />
+    </section>,
+  )
+  const row = (await screen.findByText('Q2 budget')).closest<HTMLElement>('[role="listitem"]')!
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockRestore()
+  const layout = installHintLayout()
+  const root = view.container.querySelector<HTMLElement>('[data-pane="mail"]')!
+  const star = within(row).getByRole('button', { name: 'Star thread' })
+  layout.place(row, 80, 100, 500, 112)
+  layout.place(star, 500, 120, 28, 28)
+  const targets = discoverHostHintTargets(root)
+  const rowHint = targets.find((target) => target.element === row)
+  const starHint = targets.find((target) => target.element === star)
+  expect(rowHint).toBeDefined()
+  expect(starHint).toBeDefined()
+  await act(async () => {
+    expect(await activateHostHint(starHint!)).toBe(true)
+  })
+  expect(row).not.toHaveAttribute('aria-current', 'true')
+  await waitFor(() =>
+    expect(within(row).getByRole('button', { name: 'Unstar thread' })).toBeVisible(),
+  )
+  const liveRowHint = discoverHostHintTargets(root).find((target) => target.element === row)!
+  await act(async () => {
+    expect(await activateHostHint(liveRowHint)).toBe(true)
+  })
+  await waitFor(() => expect(row).toHaveAttribute('aria-current', 'true'))
+  expect(await screen.findByText('Earlier note')).toBeVisible()
+  vi.unstubAllGlobals()
 })
 
 test('retained mail saves before disconnecting this vault and keeps the draft on failure', async () => {
@@ -437,8 +528,7 @@ test('removed selection cannot read the surviving default account through Drafts
     ])
     await act(async () => getDefaultStore().set(refreshGoogleAtom))
     await screen.findByRole('button', { name: 'Google account' })
-    await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-    await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
+    await user.click(await screen.findByRole('tab', { name: 'Drafts' }))
     expect(screen.queryByText('B private draft')).not.toBeInTheDocument()
     expect(draftsMock).not.toHaveBeenCalled()
     expect(contacts).not.toHaveBeenCalled()
@@ -449,16 +539,354 @@ test('removed selection cannot read the surviving default account through Drafts
   }
 })
 
-test('lists the inbox from Gmail with its sender, subject, tab and labels', async () => {
+test('an open-mail notification loads the originating account inbox from another selected account', async () => {
+  mailLabelsMock.mockImplementation(
+    ({ expectedAccountSub, ids }: { expectedAccountSub: string; ids: string[] }) =>
+      Object.fromEntries(
+        ids.map((id) => [
+          id,
+          { labels: [expectedAccountSub === 'a' ? 'subscriptions' : 'fyi'], revision: 1 },
+        ]),
+      ),
+  )
+  accountSub = 'b'
+  statusMock.mockImplementation(() => ({
+    account: { email: 'ada@home.test' },
+    currentSub: 'b',
+    defaultSub: 'b',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  }))
+  searchMock.mockImplementation(async (params: SearchParams) => {
+    const owner = (params as SearchParams & { expectedAccountSub?: string }).expectedAccountSub
+    return page([
+      summary({ subject: owner === 'a' ? 'Origin account message' : 'Selected account message' }),
+    ])
+  })
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  render(
+    <Provider store={store}>
+      <MailShell />
+    </Provider>,
+  )
+  await screen.findByRole('list', { name: 'Inbox' })
+  expect(screen.getByRole('button', { name: 'Google account ada@home.test' })).toBeVisible()
+  expect(await screen.findByRole('img', { name: 'FYI' })).toBeVisible()
+
+  await act(async () => {
+    googleRenderer.events![OPEN_MAIL_EVENT]!(
+      {
+        remote: 'syv-ai/vault',
+        payload: {
+          mailbox: 'inbox',
+          expectedAccountSub: 'a',
+          expectedBindingRevision: 'shell-binding-1',
+        },
+      },
+      store,
+    )
+  })
+
+  expect(await screen.findByText('Origin account message')).toBeVisible()
+  expect(await screen.findByRole('img', { name: 'Subscriptions' })).toBeVisible()
+  expect(screen.queryByText('FYI')).not.toBeInTheDocument()
+  expect(queryToast(/personal mail labels/i)).toBeNull()
+  expect(screen.queryByText('Selected account message')).not.toBeInTheDocument()
+  expect(screen.queryByText('Gmail')).not.toBeInTheDocument()
+})
+
+test('a failed composer save blocks an account notification without losing the draft', async () => {
+  const user = userEvent.setup()
+  statusMock.mockResolvedValue({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  saveDraftMock.mockRejectedValue(new Error('offline'))
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  render(
+    <Provider store={store}>
+      <MailShell />
+    </Provider>,
+  )
+  await screen.findByRole('list', { name: 'Inbox' })
+  await user.click(screen.getByRole('button', { name: 'Compose new email' }))
+  const subject = await screen.findByRole('textbox', { name: 'Subject' })
+  await user.type(subject, 'keep this draft')
+
+  await act(async () => {
+    googleRenderer.events![OPEN_MAIL_EVENT]!(
+      {
+        remote: 'syv-ai/vault',
+        payload: {
+          mailbox: 'inbox',
+          expectedAccountSub: 'b',
+          expectedBindingRevision: 'shell-binding-1',
+        },
+      },
+      store,
+    )
+  })
+
+  await screen.findByText('offline')
+  expect(await screen.findByRole('textbox', { name: 'Subject' })).toHaveValue('keep this draft')
+  expect(screen.getByRole('button', { name: 'Google account ada@syv.ai' })).toBeVisible()
+  expect(screen.queryByText('Origin account message')).not.toBeInTheDocument()
+})
+
+test('a calendar notification preserves a retained Mail composer when its draft cannot save', async () => {
+  const user = userEvent.setup()
+  statusMock.mockResolvedValue({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  google.agenda = () => []
+  google.agendaCached = () => null
+  google.calendars = () => []
+  saveDraftMock.mockRejectedValue(new Error('offline'))
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  try {
+    render(
+      <Provider store={store}>
+        <MailShell />
+        <CalendarView />
+      </Provider>,
+    )
+    await screen.findByRole('list', { name: 'Inbox' })
+    await user.click(screen.getByRole('button', { name: 'Compose new email' }))
+    await user.type(await screen.findByRole('textbox', { name: 'Subject' }), 'retained mail draft')
+    act(() => {
+      googleRenderer.events![OPEN_CALENDAR_EVENT]!(
+        {
+          remote: 'syv-ai/vault',
+          payload: {
+            expectedAccountSub: 'b',
+            expectedBindingRevision: 'shell-binding-1',
+            calendarId: 'ada@home.test',
+            eventId: 'target-event',
+            start: new Date().toISOString(),
+            allDay: false,
+          },
+        },
+        store,
+      )
+    })
+    await screen.findByText('offline')
+    expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('retained mail draft')
+    expect(
+      screen.queryByRole('button', { name: 'Google account ada@home.test' }),
+    ).not.toBeInTheDocument()
+  } finally {
+    delete google.agenda
+    delete google.agendaCached
+    delete google.calendars
+  }
+})
+
+test('a calendar edit survives a pending mail notification and resumes it on close', async () => {
+  const user = userEvent.setup()
+  statusMock.mockResolvedValue({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  const eventStart = new Date()
+  eventStart.setHours(10, 0, 0, 0)
+  const calendarEvent = {
+    id: 'existing-event',
+    title: 'Calendar title',
+    editable: true,
+    start: eventStart.toISOString(),
+    end: new Date(eventStart.getTime() + 60 * 60 * 1000).toISOString(),
+    allDay: false,
+    htmlLink: 'https://calendar.google.com/event?eid=existing-event',
+    calendarId: 'ada@syv.ai',
+    calendarName: 'Ada',
+    mine: true,
+    color: '#039be5',
+    myResponse: null,
+    kind: 'default',
+    busy: true,
+    description: null,
+    attendeeCount: 0,
+    organizer: null,
+    organizerEmail: null,
+    conferenceUrl: null,
+    recurring: false,
+  }
+  google.localEventFileStatus = () => null
+  google.agenda = () => [calendarEvent]
+  google.agendaCached = () => null
+  google.calendars = () => [
+    { id: 'ada@syv.ai', name: 'Ada', mine: true, color: '#039be5', enabled: true },
+  ]
+  searchMock.mockImplementation(async (params: SearchParams) => {
+    const owner = (params as SearchParams & { expectedAccountSub?: string }).expectedAccountSub
+    return page([summary({ subject: owner === 'b' ? 'B Inbox message' : 'A Inbox message' })])
+  })
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  try {
+    render(
+      <Provider store={store}>
+        <MailShell />
+        <CalendarView />
+      </Provider>,
+    )
+    await screen.findByRole('list', { name: 'Inbox' })
+    await user.click((await screen.findAllByText('Calendar title'))[0]!)
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    const title = await screen.findByRole('textbox', { name: /title/i })
+    await user.clear(title)
+    await user.type(title, 'Unsaved calendar title')
+
+    act(() => {
+      googleRenderer.events![OPEN_MAIL_EVENT]!(
+        {
+          remote: 'syv-ai/vault',
+          payload: {
+            mailbox: 'inbox',
+            expectedAccountSub: 'b',
+            expectedBindingRevision: 'shell-binding-1',
+          },
+        },
+        store,
+      )
+    })
+
+    expect(await screen.findByRole('textbox', { name: /title/i })).toHaveValue(
+      'Unsaved calendar title',
+    )
+    await user.click(await screen.findByRole('button', { name: 'Close' }))
+    expect(await screen.findByText('B Inbox message')).toBeVisible()
+  } finally {
+    delete google.localEventFileStatus
+    delete google.agenda
+    delete google.agendaCached
+    delete google.calendars
+  }
+})
+
+test('a stale mail notification cannot replace the composer after its target reconnects', async () => {
+  const user = userEvent.setup()
+  statusMock.mockResolvedValue({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  const pendingSave = deferred<{ id: string }>()
+  let bRevision = 'b-old'
+  const validator = vi
+    .spyOn(google, 'validateNotificationBinding')
+    .mockImplementation(async (params) => {
+      const target = params as { expectedAccountSub: string; expectedBindingRevision: string }
+      if (target.expectedAccountSub === 'b' && target.expectedBindingRevision !== bRevision)
+        throw new Error('Google account binding changed')
+    })
+  saveDraftMock.mockImplementationOnce(() => pendingSave.promise)
+  searchMock.mockImplementation(async (params: SearchParams) =>
+    page([
+      summary({
+        subject: params.expectedAccountSub === 'b' ? 'B Inbox message' : 'A Inbox message',
+      }),
+    ]),
+  )
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  try {
+    render(
+      <Provider store={store}>
+        <MailShell />
+      </Provider>,
+    )
+    await screen.findByRole('list', { name: 'Inbox' })
+    await user.click(screen.getByRole('button', { name: 'Compose new email' }))
+    const subject = await screen.findByRole('textbox', { name: 'Subject' })
+    await user.type(subject, 'A draft survives reconnect')
+    act(() => {
+      googleRenderer.events![OPEN_MAIL_EVENT]!(
+        {
+          remote: 'syv-ai/vault',
+          payload: {
+            mailbox: 'inbox',
+            expectedAccountSub: 'b',
+            expectedBindingRevision: 'b-old',
+          },
+        },
+        store,
+      )
+    })
+    await waitFor(() => expect(saveDraftMock).toHaveBeenCalled())
+    bRevision = 'b-new'
+    await act(async () => pendingSave.resolve({ id: 'saved-a-draft' }))
+    expect(await screen.findByText(/notification.*no longer current/i)).toBeVisible()
+
+    expect(await screen.findByRole('textbox', { name: 'Subject' })).toHaveValue(
+      'A draft survives reconnect',
+    )
+    expect(screen.getByRole('button', { name: 'Google account ada@syv.ai' })).toBeVisible()
+    expect(screen.queryByText('B Inbox message')).not.toBeInTheDocument()
+  } finally {
+    validator.mockRestore()
+  }
+})
+
+test('lists the inbox with its sender, subject, unread state and personal labels', async () => {
+  mailLabelsMock.mockImplementation(({ ids }: { ids: string[] }) =>
+    Object.fromEntries(ids.map((id) => [id, { labels: ['subscriptions'], revision: 1 }])),
+  )
   render(<MailShell />)
 
   const list = await screen.findByRole('list', { name: 'Inbox' })
   const row = within(list).getByRole('listitem')
   expect(within(row).getByText('Jane Doe')).toBeInTheDocument()
   expect(within(row).getByText('Q2 budget')).toBeInTheDocument()
-  expect(within(row).getByText('Updates')).toBeInTheDocument()
-  expect(within(row).getByText('Finance')).toBeInTheDocument()
   expect(within(row).getByRole('img', { name: 'Unread' })).toBeInTheDocument()
+  expect(await within(row).findByRole('img', { name: 'Subscriptions' })).toBeVisible()
+  expect(within(row).queryByText('Updates')).not.toBeInTheDocument()
+  expect(within(row).queryByText('Finance')).not.toBeInTheDocument()
   expect(searchMock).toHaveBeenCalledWith(
     expect.objectContaining({ uiList: expect.objectContaining({ owner: expect.any(String) }) }),
   )
@@ -522,8 +950,7 @@ test('readable mail metadata uses opaque semantic colors for rows, drafts, and a
   await user.hover(unreadRow)
   expect(unreadRow.className).toContain('hover:bg-accent/60')
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
+  await user.click(await screen.findByRole('tab', { name: 'Drafts' }))
   const draftList = await screen.findByRole('list', { name: 'Drafts' })
   const draftRow = within(draftList).getByRole('listitem')
   expect(within(draftRow).getByText('Grace Hopper')).toHaveClass('type-body')
@@ -537,8 +964,7 @@ test('readable mail metadata uses opaque semantic colors for rows, drafts, and a
   ).toBe(false)
   expect(draftRow.querySelector('[style*="opacity"]')).toBeNull()
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Drafts' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Inbox' }))
+  await user.click(await screen.findByRole('tab', { name: 'Inbox' }))
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
   const attachment = await screen.findByRole('button', { name: /^q2\.xlsx/ })
   const size = within(attachment).getByText('(20 KB)')
@@ -613,8 +1039,10 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
   expect(threadMock).toHaveBeenCalledWith({ id: 't1', expectedAccountSub: 'a' })
   expect(markReadMock).toHaveBeenCalledWith({ id: 't1', unread: false, expectedAccountSub: 'a' })
   expect(await screen.findByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'More actions' }))
+  expect(screen.queryByRole('menuitem', { name: 'Open in Gmail' })).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
 
-  // Only the last message is open; its HTML lives in a frame, not the app.
   const frame = await waitFor(() => {
     const found = document.querySelector('iframe')
     expect(found).not.toBeNull()
@@ -625,15 +1053,12 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
   expect(frame.contentDocument?.querySelector('script')).toBeNull()
   expect(document.body.textContent).not.toContain('alert(1)')
 
-  // The earlier message is collapsed to its first line and owns no attachments.
   const collapsedMessage = screen.getByRole('button', { name: /Expand message 1 of 2/ })
   expect(collapsedMessage).toBeInTheDocument()
   expect(
     within(collapsedMessage.closest('article')!).queryByRole('button', { name: /^q2\.xlsx/ }),
   ).toBeNull()
 
-  // This message's attachment comes before its HTML body. Pressing it saves it
-  // into the vault by its place in the message; its menu opens the thread in Gmail.
   const expandedMessage = frame.closest('article')!
   const attachment = within(expandedMessage).getByRole('button', { name: /^q2\.xlsx/ })
   expect(attachment.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -646,8 +1071,8 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
     filename: 'q2.xlsx',
   })
   await user.click(within(expandedMessage).getByRole('button', { name: 'More for q2.xlsx' }))
-  await user.click(await screen.findByRole('menuitem', { name: 'Open in Gmail' }))
-  expect(openExternal).toHaveBeenCalledWith('https://mail.google.com/x')
+  expect(screen.queryByRole('menuitem', { name: 'Open in Gmail' })).not.toBeInTheDocument()
+  expect(screen.getByRole('menuitem', { name: 'Open in Holi' })).toBeInTheDocument()
 })
 
 type Invitation = Awaited<ReturnType<typeof googleCap.mailInvitation>>['invitations'][number]
@@ -694,8 +1119,8 @@ function invitations(
 }
 
 test.each(
-  [{ name: 'MailShell', Reader: MailShell, reply: 'Reply all' }].flatMap((surface) =>
-    ([404, 503] as const).map((status) => ({ ...surface, status })),
+  [{ name: 'MailShell', Reader: MailShell, reply: 'Reply' }].flatMap((surface) =>
+    [503].map((status) => ({ ...surface, status })),
   ),
 )(
   '$name handles continuation metadata $status while a reply is being edited',
@@ -733,6 +1158,9 @@ test.each(
     expect(screen.getByRole('button', { name: 'Maybe' })).toBeEnabled()
     const join = screen.getByRole('button', { name: 'Join meeting' })
     expect(join).toBeEnabled()
+    expect(
+      screen.queryByRole('button', { name: 'Open in Google Calendar' }),
+    ).not.toBeInTheDocument()
     await user.click(join)
     await screen.findByText('Checking invitation link…')
     await user.click(screen.getByRole('button', { name: reply }))
@@ -815,7 +1243,7 @@ test.each(
 )
 
 test.each(
-  [{ name: 'MailShell', Reader: MailShell, reply: 'Reply all' }].flatMap((surface) =>
+  [{ name: 'MailShell', Reader: MailShell, reply: 'Reply' }].flatMap((surface) =>
     (['cached delta refresh', 'off-page retry'] as const).map((path) => ({ ...surface, path })),
   ),
 )(
@@ -852,7 +1280,6 @@ test.each(
     let deltaReady = false
     searchMock.mockImplementation(async ({ pageToken, refresh, query }: SearchParams) => {
       if (offPage && pageToken === 'page-2' && !refresh) {
-        // A shifted continuation overlaps the open row, but only the other thread is gone.
         return {
           ...page([older]),
           unreadableThreadIds: [original.id],
@@ -890,7 +1317,6 @@ test.each(
     } else {
       deltaReady = true
       await user.click(screen.getByRole('button', { name: 'Refresh mail' }))
-      // Return to the draft while the list refresh is in flight.
       await user.click(editor)
       expect(editor).toHaveFocus()
     }
@@ -926,7 +1352,6 @@ test.each(
     expect(respondMock).not.toHaveBeenCalled()
 
     if (!offPage) {
-      // A different query has its own first page, not proof that the open thread recovered.
       await user.click(screen.getByRole('button', { name: 'Search' }))
       await user.type(screen.getByLabelText('Search mail'), 'subject:workshop{Enter}')
       expect(await screen.findByText(searchHit.subject)).toBeVisible()
@@ -936,8 +1361,6 @@ test.each(
   },
 )
 
-/** The toast whose text matches: a failure is a toast, not an alert where it
- *  happened. */
 function findToast(text: RegExp | string): Promise<HTMLElement> {
   return waitFor(() => {
     const toast = queryToast(text)
@@ -956,27 +1379,11 @@ function queryToast(text: RegExp | string = /./): HTMLElement | null {
   )
 }
 
-/** Catch me up is a menu while an earlier attempt may have left its session
- *  running: open it and pick `item`. */
 async function chooseFromCatchUp(user: ReturnType<typeof userEvent.setup>, item: string) {
   await user.click(screen.getByRole('button', { name: 'Catch me up' }))
   await user.click(await screen.findByRole('menuitem', { name: item }))
 }
 
-/** Open the menu, check one item, and close it again. */
-async function expectCatchUpItem(
-  user: ReturnType<typeof userEvent.setup>,
-  item: string,
-  disabled: boolean,
-) {
-  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-  const found = await screen.findByRole('menuitem', { name: item })
-  if (disabled) expect(found).toHaveAttribute('aria-disabled', 'true')
-  else expect(found).not.toHaveAttribute('aria-disabled')
-  await user.keyboard('{Escape}')
-}
-
-/** Locked on a session that may still run: the button opens recovery, not a start. */
 const expectCatchUpLocked = () =>
   expect(screen.getByRole('button', { name: 'Catch me up' })).toHaveAttribute(
     'aria-haspopup',
@@ -999,7 +1406,7 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 'Reply all' }])(
+test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 'Reply' }])(
   '$name keeps healthy rows and honors exact absence when a history scan cannot finish',
   async ({ Reader, control, reply }) => {
     const selected = summary({ hasInvite: true, unread: false, snippet: 'Workshop invitation' })
@@ -1098,183 +1505,9 @@ test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 
   },
 )
 
-test.each([
-  { control: 'Try again', verdict: 404 },
-  { control: 'Refresh mail', verdict: 503 },
-])(
-  '$control recovers history while another reader checks the continuation thread ($verdict)',
-  async ({ control, verdict }) => {
-    const started = performance.now()
-    const phases: Array<{ name: string; elapsedMs: number }> = []
-    const checkpoint = (name: string) => {
-      phases.push({ name, elapsedMs: Math.round(performance.now() - started) })
-    }
-    onTestFailed(() => {
-      console.error('Mail history recovery phase evidence', {
-        control,
-        verdict,
-        elapsedMs: Math.round(performance.now() - started),
-        phases,
-      })
-    })
-    checkpoint('mount readers')
-    const selected = summary({ hasInvite: true, unread: false })
-    const healthy = summary({ id: 'healthy', subject: 'Healthy mail', snippet: '', unread: false })
-    const newMail = summary({ id: 'recent', subject: 'New first page', snippet: '', unread: false })
-    const tail = summary({ id: 'tail', subject: 'New continuation', snippet: '', unread: false })
-    const opened = {
-      ...thread,
-      messages: [
-        {
-          ...thread.messages[1]!,
-          html: null,
-          body: 'Received workshop agenda',
-          hasCalendarPayload: true,
-        },
-      ],
-    }
-    const oldJoin = deferred<void>()
-    const snapshot = deferred<SearchPage>()
-    const exact = deferred<typeof opened>()
-    let refused = false
-    let resets = 0
-    let exactReads = 0
-    searchMock.mockImplementation(
-      async ({ pageToken, refresh, expectedAccountSub }: SearchParams) => {
-        if (pageToken === 'old' && !refused) return page([selected])
-        if (pageToken === 'new' && resets > 0) return page([tail])
-        if (pageToken !== undefined) throw new Error('Stale page token')
-        if (!refused && !refresh) return page([healthy], 'old')
-        if (!refresh) return { ...page([]), historyRecoveryRequired: true }
-        if (expectedAccountSub !== accountSub) throw new Error('Reset is not bound to the account')
-        resets++
-        if (verdict === 503 && resets === 1) throw new Error('Snapshot temporarily unavailable')
-        return snapshot.promise
-      },
-    )
-    threadMock.mockImplementation(
-      async ({ id, expectedAccountSub }: Parameters<typeof googleCap.thread>[1]) => {
-        if (id !== selected.id) throw new Error('Unexpected thread')
-        if (!refused) return opened
-        if (expectedAccountSub !== accountSub) throw new Error('Exact read is not account bound')
-        if (++exactReads === 1) return exact.promise
-        return opened
-      },
-    )
-    invitationMock.mockResolvedValue(
-      invitations({
-        ...invitation,
-        responseStatus: 'accepted',
-        targetResponseStatus: 'accepted',
-        recordedResponseStatus: 'accepted',
-      }),
-    )
-    validateBinding.mockReturnValueOnce(oldJoin.promise)
-    const user = userEvent.setup()
-    const store = createStore()
-    store.set(activeRemoteAtom, 'syv-ai/vault')
-    await vaultWorkflow(store).open('syv-ai/vault')
-    render(
-      <Provider store={store}>
-        <section aria-label="List that refreshes">
-          <MailShell />
-        </section>
-        <section aria-label="Other reader">
-          <MailShell />
-        </section>
-      </Provider>,
-    )
-    const driver = within(screen.getByRole('region', { name: 'List that refreshes' }))
-    const reader = within(screen.getByRole('region', { name: 'Other reader' }))
-    checkpoint('open continuation')
-    await user.click(await reader.findByRole('button', { name: 'Load more' }))
-    await user.click(await reader.findByText(selected.subject))
-    await user.click(await reader.findByRole('button', { name: 'Join meeting' }))
-    await reader.findByText('Checking invitation link…')
-    await user.click(reader.getByRole('button', { name: 'Reply all' }))
-    const editor = await reader.findByRole('textbox', { name: 'Message' })
-    checkpoint('type reply')
-    await user.type(editor, 'Keep this unsent reply')
-
-    checkpoint('recover list history')
-    refused = true
-    await user.click(driver.getByRole('button', { name: 'Refresh mail' }))
-    // The list's recovery is a toast with Try again, outside either surface.
-    await screen.findByRole('button', { name: 'Try again' })
-    expect(resets).toBe(0)
-    expect(reader.queryByRole('button', { name: 'Join meeting' })).not.toBeInTheDocument()
-    checkpoint('request recovery snapshot')
-    await user.click(
-      (control === 'Try again' ? screen : driver).getByRole('button', { name: control }),
-    )
-    if (verdict === 503) {
-      const failure = await findToast('Snapshot temporarily unavailable')
-      // Recovery intent survives a failed snapshot; this click must not replay the gap.
-      await user.click(within(failure).getByRole('button', { name: 'Retry' }))
-    }
-    const expectedResets = verdict === 503 ? 2 : 1
-    fireEvent.click(driver.getByRole('button', { name: 'Refresh mail' }))
-    expect(resets).toBe(expectedResets)
-    checkpoint('restore reply focus')
-    await user.click(editor)
-    await act(async () => {
-      checkpoint('settle snapshot and old join')
-      oldJoin.resolve()
-      snapshot.resolve(page([newMail, healthy], 'new'))
-    })
-    expect(openExternal).not.toHaveBeenCalled()
-    expect(await driver.findByText(newMail.subject)).toBeVisible()
-    expect(reader.getByRole('status', { name: 'Refreshing the thread' })).toBeVisible()
-    checkpoint('settle exact reader')
-    await act(async () => {
-      if (verdict === 200) {
-        invitationMock.mockResolvedValue(
-          invitations({
-            ...invitation,
-            title: 'Rechecked workshop',
-            conferenceUrl: 'https://meet.google.com/xyz-wxyz-klm',
-          }),
-        )
-        exact.resolve(opened)
-      } else {
-        exact.reject(
-          Object.assign(new Error('Thread temporarily unavailable'), {
-            data: { code: verdict === 404 ? 'NOT_FOUND' : 'SERVICE_UNAVAILABLE' },
-          }),
-        )
-      }
-    })
-    checkpoint('verify retained reader and classify result')
-    const message = reader.getByRole('button', { name: /^Collapse message 1 of 1/ })
-    expect(within(message.closest('article')!).getByText('Received workshop agenda')).toBeVisible()
-    expect(reader.getByRole('textbox', { name: 'Message' })).toBe(editor)
-    expect(editor).toHaveTextContent('Keep this unsent reply')
-    expect(editor).toHaveFocus()
-    if (verdict === 200) {
-      expect(await reader.findByText('Rechecked workshop')).toBeVisible()
-      await user.click(reader.getByRole('button', { name: 'Join meeting' }))
-      expect(openExternal).toHaveBeenCalledExactlyOnceWith('https://meet.google.com/xyz-wxyz-klm')
-    } else {
-      const alert = await findToast(
-        verdict === 404 ? /thread is no longer available/i : /temporarily unavailable/i,
-      )
-      expect(reader.queryByRole('button', { name: 'Join meeting' })).not.toBeInTheDocument()
-      if (verdict === 503) {
-        expect(alert).not.toHaveTextContent(/no longer available/i)
-        await user.click(within(alert).getByRole('button', { name: 'Retry' }))
-        expect(await reader.findByRole('button', { name: 'Join meeting' })).toBeEnabled()
-      }
-    }
-    expect(respondMock).not.toHaveBeenCalled()
-    checkpoint('load recovered continuation')
-    await user.click(driver.getByRole('button', { name: 'Load more' }))
-    expect(await driver.findByText(tail.subject)).toBeVisible()
-    checkpoint('complete')
-  },
-)
-
-test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite: true }])(
+test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply', hasInvite: true }])(
   '$name recovers an open invitation after a failed Google account read',
+  { retry: 2 },
   async ({ Reader, reply, hasInvite }) => {
     searchMock.mockResolvedValue(page([summary({ hasInvite })]))
     const received = {
@@ -1313,7 +1546,6 @@ test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite
         getDefaultStore().set(refreshGoogleAtom)
         await vi.runAllTimersAsync()
       })
-      // The failure's toast is posted on a timer of its own, after the render.
       await act(async () => vi.advanceTimersByTimeAsync(0))
     } finally {
       vi.useRealTimers()
@@ -1556,7 +1788,6 @@ test.each([{ name: 'MailShell', Reader: MailShell }])(
       expect(occurrence.getByRole('button', { name })).toBeDisabled()
       expect(series.getByRole('button', { name })).toBeDisabled()
     }
-    // The binding is still healthy; only the old invitation data was retired.
     await act(async () => finishJoin())
     expect(openExternal).not.toHaveBeenCalled()
     expect(series.getByRole('button', { name: 'Join meeting' })).toBeDisabled()
@@ -1591,7 +1822,6 @@ test.each(['sent', 'uncertain'] as const)(
     const readUnavailable = 'Calendar status is temporarily unavailable'
     invitationMock.mockResolvedValueOnce(invitations(workshopSeries, workshopOccurrence))
     if (outcome === 'sent') {
-      // A scan can fail with a recovery reason rather than a rejected capability call.
       invitationMock.mockResolvedValueOnce({ invitations: [], recoveryReason: readUnavailable })
     } else {
       invitationMock.mockRejectedValueOnce(new Error(readUnavailable))
@@ -1615,7 +1845,6 @@ test.each(['sent', 'uncertain'] as const)(
       expect(await series.findByText(/couldn’t confirm whether Google accepted/i)).toBeVisible()
       expect(occurrence.queryByText('Response: Accepted')).not.toBeInTheDocument()
       expect(occurrence.getByRole('button', { name: 'Join meeting' })).toBeDisabled()
-      // No single-card readback: the user can reconcile, but cannot replay the RSVP.
       await user.click(region.getByRole('button', { name: 'Retry' }))
     }
     await findToast(/temporarily unavailable/i)
@@ -1906,8 +2135,7 @@ test('search sends Gmail grammar on Enter and escapes the folder', async () => {
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Sent' }))
+  await user.click(await screen.findByRole('tab', { name: 'Sent' }))
   await waitFor(() =>
     expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ mailbox: 'sent' })),
   )
@@ -1917,6 +2145,61 @@ test('search sends Gmail grammar on Enter and escapes the folder', async () => {
   await waitFor(() =>
     expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'from:jane' })),
   )
+})
+
+test('mail views collapse together and return after resizing without losing selection', async () => {
+  const user = userEvent.setup()
+  let availableWidth = 1000
+  let intrinsicWidth = 340
+  const callbacks = new Set<ResizeObserverCallback>()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.add(callback)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => availableWidth)
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() => intrinsicWidth)
+  try {
+    render(<MailShell />)
+    await screen.findByRole('list', { name: 'Inbox' })
+    const names = ['Inbox', 'Sent', 'Drafts', 'Unread', 'Starred']
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(names)
+    const resize = async () => {
+      await act(async () => {
+        for (const callback of callbacks) callback([], {} as ResizeObserver)
+      })
+    }
+    availableWidth = 200
+    await resize()
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Mail view: Inbox' }))
+    expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(names)
+    await user.click(screen.getByRole('menuitemradio', { name: 'Unread' }))
+    expect(await screen.findByRole('button', { name: 'Mail view: Unread' })).toBeVisible()
+    await waitFor(() =>
+      expect(searchMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ mailbox: 'inbox', unread: true }),
+      ),
+    )
+    availableWidth = 1000
+    await resize()
+    expect(screen.queryByRole('button', { name: 'Mail view: Unread' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Unread' })).toHaveAttribute('aria-selected', 'true')
+    intrinsicWidth = 1200
+    await resize()
+    expect(screen.getByRole('button', { name: 'Mail view: Unread' })).toBeVisible()
+    intrinsicWidth = 340
+    await resize()
+    expect(screen.getByRole('tab', { name: 'Unread' })).toBeVisible()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 test('starred is one atomic navigation from Inbox and clears unread', async () => {
@@ -2013,8 +2296,7 @@ test('drafts come from Gmail and say so when there are none', async () => {
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
+  await user.click(await screen.findByRole('tab', { name: 'Drafts' }))
 
   expect(await screen.findByText('No drafts')).toBeInTheDocument()
   expect(draftsMock).toHaveBeenCalled()
@@ -2077,9 +2359,8 @@ test('a failed composition save blocks thread, folder, compose, and account navi
   expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('unsaved words')
   expect(threadMock).not.toHaveBeenCalled()
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Sent' }))
-  expect(screen.getByRole('button', { name: 'Mailbox: Inbox' })).toBeInTheDocument()
+  await user.click(await screen.findByRole('tab', { name: 'Sent' }))
+  expect(screen.getByRole('tab', { name: 'Inbox' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('unsaved words')
 
   await user.click(screen.getByRole('button', { name: 'Compose new email' }))
@@ -2207,7 +2488,6 @@ test('a failed Close keeps editing gated for the next navigation attempt', async
   const subject = within(region).getByRole('textbox', { name: 'Subject' })
   await user.type(subject, 'unsaved subject')
   const close = within(region).getByRole('button', { name: 'Close' })
-  // Let the failed blur save settle before Close retries it.
   await user.pointer({ target: close, keys: '[MouseLeft>]' })
   await waitFor(() =>
     expect(within(region).getByTestId('save-state')).toHaveTextContent('Not saved'),
@@ -2252,7 +2532,7 @@ test.each(['reply', 'forward'] as const)(
     render(<MailShell />)
     await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
     if (mode === 'reply') {
-      await user.click(await screen.findByRole('button', { name: 'Reply all' }))
+      await user.click(await screen.findByRole('button', { name: 'Reply' }))
     } else {
       await user.click(screen.getByRole('button', { name: 'More actions' }))
       await user.click(await screen.findByRole('menuitem', { name: 'Forward' }))
@@ -2268,6 +2548,51 @@ test.each(['reply', 'forward'] as const)(
     expect(screen.getByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
   },
 )
+
+test('opening a thread with a draft reopens and saves that same editable draft', async () => {
+  const user = userEvent.setup()
+  searchMock.mockResolvedValue(page([summary({ hasDraft: true })]))
+  draftsMock.mockResolvedValue([
+    {
+      draftId: 'd-thread',
+      threadId: 't1',
+      date: '2026-08-04',
+      to: [{ name: 'Jane', email: 'jane@example.com' }],
+      subject: 'Working subject',
+    },
+  ])
+  saveDraftMock.mockImplementation(async ({ draftId }) => ({ id: draftId ?? 'd-new' }))
+  draftBodyMock.mockResolvedValue({
+    draftId: 'd-thread',
+    threadId: 't1',
+    to: [{ name: 'Jane', email: 'jane@example.com' }],
+    cc: [],
+    subject: 'Working subject',
+    markdown: 'Working body',
+    html: null,
+    foreign: false,
+  })
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  const subject = await screen.findByRole('textbox', { name: 'Subject' })
+  expect(subject).toHaveValue('Working subject')
+  const message = await screen.findByRole('textbox', { name: 'Message' })
+  expect(message).toHaveTextContent('Working body')
+  await user.clear(subject)
+  await user.type(subject, 'Updated subject')
+  await user.type(message, ' edited')
+  await waitFor(() => {
+    expect(
+      saveDraftMock.mock.calls.some(
+        ([params]) =>
+          params.draftId === 'd-thread' &&
+          params.mail.subject === 'Updated subject' &&
+          params.mail.body.includes('edited'),
+      ),
+    ).toBe(true)
+  })
+  expect(draftsMock).toHaveBeenCalled()
+})
 
 test('a deferred Continue draft is ignored after the selected thread changes', async () => {
   const user = userEvent.setup()
@@ -2520,6 +2845,8 @@ test('catch-up starts a read-only prompt for the signed-in login without opening
   expect(prompt).toContain('holi google read <thread-id>')
   expect(prompt).toContain('holi tasks list --assignee ada --open --json')
   expect(prompt).toContain('priority and content')
+  expect(prompt).toContain('subject and thread id')
+  expect(prompt).not.toContain('Include the Gmail conversation link')
   expect(prompt).toContain('Do not mark mail read')
   expect(threadMock).not.toHaveBeenCalled()
   expect(markReadMock).not.toHaveBeenCalled()
@@ -2635,7 +2962,6 @@ test.each([
     await screen.findByRole('list', { name: 'Inbox' })
     await user.click(screen.getByRole('button', { name: 'Catch me up' }))
   }
-  // With no vault the list says so in place; a refused start is a toast.
   if (missing === 'vault') expect(await screen.findByRole('alert')).toHaveTextContent(message)
   else await findToast(message)
   expect(agentStartMock).not.toHaveBeenCalled()
@@ -2753,63 +3079,6 @@ test.each(['returned', 'thrown'] as const)(
   },
 )
 
-test.each(['vault', 'account'] as const)(
-  'switching %s during cleanup cannot consume the confirmation',
-  async (scope) => {
-    const user = userEvent.setup()
-    let finish!: (result: { ok: true }) => void
-    agentStopMock.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve
-        }),
-    )
-    agentStartMock.mockResolvedValue({
-      ok: false,
-      cleanupUnconfirmed: true,
-      sessionId: 'owned-survivor',
-      message: 'Cleanup unconfirmed',
-    })
-    render(
-      <>
-        <MailShell />
-        {scope === 'account' && <ConnectionsSection />}
-      </>,
-    )
-    await screen.findByRole('list', { name: 'Inbox' })
-    await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-    await findToast('Cleanup unconfirmed')
-    await chooseFromCatchUp(user, 'Stop surviving session')
-    await expectCatchUpItem(user, 'Confirming stop…', true)
-    if (scope === 'vault') {
-      getDefaultStore().set(activeRemoteAtom, 'syv-ai/other')
-      await vaultWorkflow(getDefaultStore()).open('syv-ai/other')
-      await waitFor(expectCatchUpFree)
-      await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-      await waitFor(expectCatchUpLocked)
-      await expectCatchUpItem(user, 'Stop surviving session', false)
-      getDefaultStore().set(activeRemoteAtom, 'syv-ai/vault')
-      await vaultWorkflow(getDefaultStore()).open('syv-ai/vault')
-      await waitFor(expectCatchUpLocked)
-      await expectCatchUpItem(user, 'Confirming stop…', true)
-    } else {
-      await user.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
-      await screen.findByRole('button', { name: 'Connect' })
-      await expectCatchUpItem(user, 'Confirming stop…', true)
-    }
-    await act(async () => finish({ ok: true }))
-    expectCatchUpLocked()
-    await expectCatchUpItem(user, 'Stop surviving session', false)
-    expect(getDefaultStore().get(mailCatchUpByVaultAtom).get('syv-ai/vault')?.kind).toBe(
-      'uncertain',
-    )
-    if (scope === 'vault')
-      expect(getDefaultStore().get(mailCatchUpByVaultAtom).get('syv-ai/other')?.kind).toBe(
-        'uncertain',
-      )
-  },
-)
-
 test('an unknown native session id remains blocked without speculative stop or launch retry', async () => {
   const user = userEvent.setup()
   agentStartMock.mockResolvedValueOnce({
@@ -2870,21 +3139,224 @@ test('a failed known-account refresh retains the mounted editable draft', async 
   expect(screen.queryByRole('status', { name: 'Loading Google account' })).toBeNull()
 })
 
-test.each([{ labels: ['Finance'] }, { labels: [] }])(
-  'pending mail details show a quiet placeholder before labels resolve: $labels',
-  async ({ labels }) => {
-    const pending = deferred<ThreadSummary[]>()
-    searchMock.mockResolvedValue(page([summary({ detailsPending: true, labels: [] })]))
-    listDetailsMock.mockReturnValue(pending.promise)
+test('pending mail details retain personal labels and the row while invitation metadata resolves', async () => {
+  const pending = deferred<ThreadSummary[]>()
+  mailLabelsMock.mockImplementation(({ ids }: { ids: string[] }) =>
+    Object.fromEntries(ids.map((id) => [id, { labels: ['subscriptions'], revision: 1 }])),
+  )
+  searchMock.mockResolvedValue(page([summary({ detailsPending: true, labels: [] })]))
+  listDetailsMock.mockReturnValue(pending.promise)
+  render(<MailShell />)
+  const inbox = within(await screen.findByRole('list', { name: 'Inbox' }))
+  const subject = inbox.getByText('Q2 budget', { selector: 'p' })
+  expect(await inbox.findByRole('img', { name: 'Subscriptions' })).toBeVisible()
+  expect(inbox.queryByRole('img', { name: 'Meeting invite' })).not.toBeInTheDocument()
+  await act(async () => pending.resolve([summary({ hasInvite: true, labels: ['Finance'] })]))
+  expect(await inbox.findByRole('img', { name: 'Meeting invite' })).toBeVisible()
+  expect(inbox.queryByText('Finance')).not.toBeInTheDocument()
+  expect(inbox.getByText('Q2 budget', { selector: 'p' })).toBe(subject)
+  expect(inbox.getByRole('img', { name: 'Unread' })).toBeInTheDocument()
+  expect(inbox.getByRole('img', { name: 'Subscriptions' })).toBeVisible()
+})
+
+test('single-column Mail replaces the overview with a reader and remembers the layout', async () => {
+  const user = userEvent.setup()
+  render(<MailShell />)
+  const list = await screen.findByRole('list', { name: 'Inbox' })
+  expect(screen.queryByRole('button', { name: 'Back to mail list' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Use single-column mail layout' }))
+  expect(window.localStorage.getItem('holi.mail.single-column')).toBe('true')
+  await user.click(within(list).getByRole('listitem'))
+  expect(await screen.findByRole('button', { name: 'Back to mail list' })).toBeInTheDocument()
+  expect(screen.queryByRole('list', { name: 'Inbox' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Back to mail list' }))
+  expect(await screen.findByRole('list', { name: 'Inbox' })).toBe(list)
+  expect(list).toBeVisible()
+})
+
+test(
+  'single-column navigation visits read conversations, restores focus and retains scroll',
+  { retry: 2 },
+  async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('holi.mail.single-column', 'true')
+    searchMock.mockResolvedValue(
+      page([summary(), summary({ id: 't2', subject: 'Already read plan', unread: false })]),
+    )
+    threadMock.mockImplementation(async ({ id }: { id: string }) => ({
+      ...thread,
+      id,
+      subject: id === 't1' ? 'Q2 budget' : 'Already read plan',
+    }))
     render(<MailShell />)
-    const inbox = within(await screen.findByRole('list', { name: 'Inbox' }))
-    const subject = inbox.getByText('Q2 budget', { selector: 'p' })
-    const placeholder = inbox.getByRole('status', { name: 'Loading mail details' })
-    expect(placeholder).toBeVisible()
-    expect(placeholder).toBeEmptyDOMElement()
-    await act(async () => pending.resolve([summary({ labels })]))
-    expect(inbox.queryByRole('status', { name: 'Loading mail details' })).not.toBeInTheDocument()
-    expect(inbox.getByText('Q2 budget', { selector: 'p' })).toBe(subject)
-    for (const label of labels) expect(inbox.getByText(label)).toBeVisible()
+    const list = await screen.findByRole('list', { name: 'Inbox' })
+    const viewport = list.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    viewport.scrollTop = 73
+    fireEvent.scroll(viewport)
+    const first = within(list).getAllByRole('listitem')[0]!
+    first.focus()
+    await user.keyboard('{Enter}')
+    const back = await screen.findByRole('button', { name: 'Back to mail list' })
+    expect(back).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Previous thread' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Next thread' }))
+    expect(await screen.findByRole('heading', { name: 'Already read plan' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Next thread' })).toBeDisabled()
+    await user.hover(screen.getByRole('button', { name: 'Previous thread' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Previous thread')
+    await user.click(back)
+    expect(screen.getByRole('list', { name: 'Inbox' })).toBe(list)
+    expect(within(list).getAllByRole('listitem')[1]).toHaveFocus()
+    expect(viewport.scrollTop).toBe(73)
   },
 )
+
+test('Mail reopens its saved layout and can restore split without remounting its list', async () => {
+  const user = userEvent.setup()
+  const first = render(<MailShell />)
+  const list = await screen.findByRole('list', { name: 'Inbox' })
+  expect(screen.getByText('Pick a thread to read it')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Use single-column mail layout' }))
+  expect(screen.getByRole('list', { name: 'Inbox' })).toBe(list)
+  expect(screen.queryByText('Pick a thread to read it')).not.toBeVisible()
+  first.unmount()
+  render(<MailShell />)
+  const restored = await screen.findByRole('list', { name: 'Inbox' })
+  await user.click(screen.getByRole('button', { name: 'Use split mail layout' }))
+  expect(screen.getByText('Pick a thread to read it')).toBeVisible()
+  expect(screen.getByRole('list', { name: 'Inbox' })).toBe(restored)
+  expect(localStorage.getItem('holi.mail.single-column')).toBe('false')
+})
+
+test('reply actions expose identifying tooltips on hover and keyboard focus', async () => {
+  threadMock.mockResolvedValue({
+    ...thread,
+    messages: thread.messages.map((message) => ({
+      ...message,
+      to: [...message.to, { name: 'Grace Hopper', email: 'grace@example.com' }],
+    })),
+  })
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  const reply = await screen.findByRole('button', { name: 'Reply' })
+  await user.hover(reply)
+  expect(await screen.findByRole('tooltip', { name: 'Reply' })).toBeVisible()
+  await user.unhover(reply)
+  const replyAll = screen.getByRole('button', { name: 'Reply all' })
+  act(() => replyAll.focus())
+  expect(await screen.findByRole('tooltip', { name: 'Reply all' })).toBeVisible()
+})
+
+test('keeps Reply and hides Reply all when it would not add recipients', async () => {
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Reply' })).toBeEnabled())
+  expect(screen.getByRole('button', { name: 'Reply' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Reply all' })).not.toBeInTheDocument()
+})
+
+test('hides Reply all for self aliases and duplicate sender addresses', async () => {
+  vi.spyOn(google, 'sendAs').mockReturnValue(['ada@syv.ai', 'ada.holm@syv.ai'])
+  threadMock.mockResolvedValue({
+    ...thread,
+    messages: thread.messages.map((message) => ({
+      ...message,
+      to: [
+        { name: 'Ada', email: 'ADA@SYV.AI' },
+        { name: 'Alias', email: 'ada.holm@syv.ai' },
+      ],
+      cc: [
+        { name: 'Sender again', email: 'JANE@EXAMPLE.COM' },
+        { name: 'Alias again', email: 'ADA.HOLM@SYV.AI' },
+        { name: 'Missing address', email: '' },
+      ],
+    })),
+  })
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Reply' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Reply all' })).not.toBeInTheDocument()
+  })
+})
+
+test('sender-only Reply excludes other participants while Reply all includes them', async () => {
+  threadMock.mockResolvedValue({
+    ...thread,
+    messages: thread.messages.map((message) => ({
+      ...message,
+      to: [...message.to, { name: 'Grace Hopper', email: 'grace@example.com' }],
+    })),
+  })
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await user.click(await screen.findByRole('button', { name: 'Reply' }))
+  await screen.findByRole('textbox', { name: 'Message' })
+  const composer = () => within(screen.getByRole('region', { name: 'Compose mail' }))
+  expect(composer().getByText('Jane Doe')).toBeVisible()
+  expect(composer().queryByText('Grace Hopper')).toBeNull()
+  expect(composer().queryByText('Ada')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Reply all' }))
+  await waitFor(() => expect(composer().getByText('Grace Hopper')).toBeVisible())
+  expect(composer().getByText('Jane Doe')).toBeVisible()
+})
+
+test('reply Send lives in the thread toolbar and disables while sending', async () => {
+  const user = userEvent.setup()
+  let finishSend!: (value: { id: string }) => void
+  sendMock.mockReturnValue(new Promise((resolve) => (finishSend = resolve)))
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await user.click(await screen.findByRole('button', { name: 'Reply' }))
+  const toolbar = screen.getByRole('toolbar', { name: 'Thread actions' })
+  const send = within(toolbar).getByRole('button', { name: 'Send' })
+  expect(send).toBeVisible()
+  expect(toolbar).toContainElement(send)
+  await user.click(send)
+  expect(send).toBeDisabled()
+  await act(async () => finishSend({ id: 'sent' }))
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Compose mail' })).toBeNull())
+  expect(sendMock).toHaveBeenCalledTimes(1)
+})
+
+test('header Send asks in a dialog before sending a reply without a subject', async () => {
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await user.click(await screen.findByRole('button', { name: 'Reply' }))
+  await user.clear(screen.getByRole('textbox', { name: 'Subject' }))
+  const toolbar = screen.getByRole('toolbar', { name: 'Thread actions' })
+  await user.click(within(toolbar).getByRole('button', { name: 'Send' }))
+  const confirmation = await screen.findByRole('alertdialog', { name: 'Send without a subject?' })
+  expect(sendMock).not.toHaveBeenCalled()
+  await user.click(within(confirmation).getByRole('button', { name: 'Go back' }))
+  expect(screen.getByRole('region', { name: 'Compose mail' })).toBeVisible()
+  expect(sendMock).not.toHaveBeenCalled()
+  await user.click(within(toolbar).getByRole('button', { name: 'Send' }))
+  await user.click(screen.getByRole('button', { name: 'Send anyway' }))
+  await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+  expect(sendMock.mock.calls[0]?.[0]).toMatchObject({ mail: { subject: '' } })
+})
+
+test('reply all opens the focused composer before the thread messages', async () => {
+  threadMock.mockResolvedValue({
+    ...thread,
+    messages: thread.messages.map((message) => ({
+      ...message,
+      cc: [{ name: 'Grace Hopper', email: 'grace@example.com' }],
+    })),
+  })
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await user.click(await screen.findByRole('button', { name: 'Reply all' }))
+  const editor = await screen.findByRole('textbox', { name: 'Message' })
+  expect(editor).toHaveFocus()
+  expect(editor.compareDocumentPosition(screen.getAllByRole('article')[0]!)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  )
+})

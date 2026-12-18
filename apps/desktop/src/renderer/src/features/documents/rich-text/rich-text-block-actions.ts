@@ -12,13 +12,10 @@ import { dropPoint } from '@tiptap/pm/transform'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { Extension, type Command, type Editor } from '@tiptap/react'
 
-/** A block the gutter acts on: a top-level block or one list item. */
 export interface BlockTarget {
-  /** Position right before the node. */
   pos: number
   node: ProseMirrorNode
   depth: number
-  /** Index among the parent's children. */
   index: number
   parent: ProseMirrorNode
 }
@@ -27,19 +24,15 @@ type BlockAction = (state: EditorState, target: BlockTarget) => Transaction | nu
 
 const LIST_ITEMS = new Set(['listItem', 'taskItem'])
 
-/** The block being dragged, or the one the block menu acts on. */
 export interface ActiveBlock {
   pos: number
   kind: 'drag' | 'menu'
 }
 
-/** Holds the active block; set and cleared through transaction meta. */
 export const ACTIVE_BLOCK_KEY = new PluginKey<ActiveBlock | null>('richTextActiveBlock')
 
-// Dragging fades the block; the menu paints its text like a selection.
 const ACTIVE_BLOCK_CLASS = { drag: 'opacity-50', menu: 'selection' } as const
 
-// The gutter registers here what Mod-/ opens; false leaves the key alone.
 const menuOpeners = new WeakMap<Editor, () => boolean>()
 
 export function registerBlockMenuOpener(editor: Editor, open: () => boolean) {
@@ -59,12 +52,9 @@ function targetAt($pos: ResolvedPos, depth: number): BlockTarget {
   }
 }
 
-/** The block that owns a position: the innermost list item, else the
- * top-level block; anything inside a table resolves to the table. */
 export function findBlockTarget(doc: ProseMirrorNode, pos: number): BlockTarget | null {
   const $pos = doc.resolve(Math.max(0, Math.min(pos, doc.content.size)))
 
-  // Between top-level blocks (an atom, the gap around a table): the next one.
   if ($pos.depth === 0) {
     const node = $pos.nodeAfter ?? $pos.nodeBefore
     if (!node) return null
@@ -81,7 +71,6 @@ export function findBlockTarget(doc: ProseMirrorNode, pos: number): BlockTarget 
   return targetAt($pos, depth)
 }
 
-/** Re-reads a target from its position after the document changed. */
 export function blockTargetAtPos(doc: ProseMirrorNode, pos: number): BlockTarget | null {
   if (pos < 0 || pos >= doc.content.size) return null
   const node = doc.nodeAt(pos)
@@ -97,7 +86,6 @@ export function blockTargetAtPos(doc: ProseMirrorNode, pos: number): BlockTarget
   }
 }
 
-/** The block that holds the selection; the shortcuts act on this one. */
 export function selectionBlockTarget(state: EditorState): BlockTarget | null {
   const { selection, doc } = state
 
@@ -115,7 +103,6 @@ export function isListItem(node: ProseMirrorNode) {
   return LIST_ITEMS.has(node.type.name)
 }
 
-/** The block's own text: a list item's first line, else every line. */
 export function blockTextRange({ node, pos }: BlockTarget) {
   if (node.isTextblock) return { from: pos + 1, to: pos + 1 + node.content.size }
   if (node.isAtom || node.type.spec.tableRole) return null
@@ -137,7 +124,6 @@ function isEmptyParagraph(node: ProseMirrorNode) {
   return node.type.name === 'paragraph' && node.childCount === 0
 }
 
-/** Keeps the selection at the same spot inside a block that moved to newPos. */
 function carryAcross(tr: Transaction, state: EditorState, target: BlockTarget, newPos: number) {
   const { selection } = state
   const end = target.pos + target.node.nodeSize
@@ -157,7 +143,6 @@ function carryAcross(tr: Transaction, state: EditorState, target: BlockTarget, n
   return tr
 }
 
-/** Caret on the first text inside the node at `at`, else the node itself. */
 function selectBlockStart(tr: Transaction, at: number, node: ProseMirrorNode) {
   const found = node.isAtom ? null : Selection.findFrom(tr.doc.resolve(at + 1), 1, true)
 
@@ -165,7 +150,6 @@ function selectBlockStart(tr: Transaction, at: number, node: ProseMirrorNode) {
   return tr.setSelection(NodeSelection.create(tr.doc, at))
 }
 
-/** What removing the block takes: an only child takes its wrapper too. */
 function removalRange(doc: ProseMirrorNode, target: BlockTarget) {
   const $pos = doc.resolve(target.pos)
   let depth = target.depth
@@ -180,7 +164,6 @@ export function canMoveBlock(target: BlockTarget, dir: -1 | 1) {
   return dir < 0 ? target.index > 0 : target.index < target.parent.childCount - 1
 }
 
-/** Swaps the block with its previous or next sibling in one step. */
 function moveBlock(state: EditorState, target: BlockTarget, dir: -1 | 1) {
   if (!canMoveBlock(target, dir)) return null
   const { pos, node, parent, index } = target
@@ -200,7 +183,6 @@ export const moveBlockUp: BlockAction = (state, target) => moveBlock(state, targ
 
 export const moveBlockDown: BlockAction = (state, target) => moveBlock(state, target, 1)
 
-/** Inserts a copy right after the block and moves the selection into it. */
 export const duplicateBlock: BlockAction = (state, target) => {
   const at = target.pos + target.node.nodeSize
   const tr = state.tr.insert(at, target.node)
@@ -211,7 +193,6 @@ export const duplicateBlock: BlockAction = (state, target) => {
   return selectBlockStart(tr, at, target.node).scrollIntoView()
 }
 
-/** Removes the block; an only child takes its now-empty wrapper with it. */
 export const deleteBlock: BlockAction = (state, target) => {
   const { from, to, depth } = removalRange(state.doc, target)
   const tr = state.tr
@@ -222,14 +203,11 @@ export const deleteBlock: BlockAction = (state, target) => {
     tr.delete(from, to)
   }
   const $at = tr.doc.resolve(Math.min(from, tr.doc.content.size))
-  // The caret lands at the end of the block above, else the start of the next.
   const selection =
     Selection.findFrom($at, -1, true) ?? Selection.findFrom($at, 1, true) ?? Selection.near($at)
   return tr.setSelection(selection).scrollIntoView()
 }
 
-/** An empty row above or below the block with the caret in it: a paragraph,
- * or an item where only items fit; an empty row is reused, never doubled. */
 export function insertBlockRow(side: 'before' | 'after'): BlockAction {
   return (state, target) => {
     const tr = state.tr
@@ -258,7 +236,6 @@ export function insertBlockRow(side: 'before' | 'after'): BlockAction {
   }
 }
 
-/** Runs an action on the block at pos, or on the caret's block without one. */
 export function blockCommand(action: BlockAction, pos?: number): Command {
   return ({ state }) => {
     const target =
@@ -268,14 +245,11 @@ export function blockCommand(action: BlockAction, pos?: number): Command {
   }
 }
 
-/** True when a drop would put the block back where it already is. */
 function isDropOnSelf(doc: ProseMirrorNode, dragPos: number, insertPos: number) {
   const node = doc.nodeAt(dragPos)
   return node ? insertPos >= dragPos && insertPos <= dragPos + node.nodeSize : false
 }
 
-/** Where an item dropped beside a list of its kind joins it: that list's
- * end, else its start; null where the stock drop already lands it right. */
 function listEdge(doc: ProseMirrorNode, at: number, item: ProseMirrorNode) {
   const holds = (list: ProseMirrorNode | null | undefined) =>
     !!list && !list.isTextblock && list.canReplaceWith(list.childCount, list.childCount, item.type)
@@ -293,7 +267,6 @@ function listEdge(doc: ProseMirrorNode, at: number, item: ProseMirrorNode) {
   return null
 }
 
-/** Moves a dragged list item into the list beside the drop point. */
 function dropIntoList(view: EditorView, source: NodeSelection, at: number) {
   const { state } = view
   const edge = listEdge(state.doc, at, source.node)
@@ -303,7 +276,6 @@ function dropIntoList(view: EditorView, source: NodeSelection, at: number) {
   const { from, to } = removalRange(state.doc, target)
   const tr = state.tr.delete(from, to)
   const mapped = tr.mapping.mapResult(edge)
-  // Back onto itself, or into the list it leaves empty: nothing to move.
   if (isDropOnSelf(state.doc, source.from, edge) || mapped.deleted) {
     view.dispatch(state.tr.setMeta(ACTIVE_BLOCK_KEY, null))
     return true
@@ -324,7 +296,6 @@ export const RichTextBlockActions = Extension.create({
     return {
       'Mod-Shift-ArrowUp': run(moveBlockUp),
       'Mod-Shift-ArrowDown': run(moveBlockDown),
-      // VS Code's copy line down: ⌘D selects the next occurrence instead.
       'Shift-Alt-ArrowDown': run(duplicateBlock),
       'Mod-/': () => this.editor.isEditable && (menuOpeners.get(this.editor)?.() ?? false),
     }
@@ -345,7 +316,6 @@ export const RichTextBlockActions = Extension.create({
           },
         },
         props: {
-          // Node decorations reach node views too, with no React render.
           decorations(state) {
             const active = ACTIVE_BLOCK_KEY.getState(state)
             const target = active ? blockTargetAtPos(state.doc, active.pos) : null
@@ -353,15 +323,12 @@ export const RichTextBlockActions = Extension.create({
             const attrs = { class: ACTIVE_BLOCK_CLASS[active.kind] }
             const text = active.kind === 'menu' ? blockTextRange(target) : null
 
-            // The menu tints text only, so task checkboxes stay visible.
             return DecorationSet.create(state.doc, [
               text && text.to > text.from
                 ? Decoration.inline(text.from, text.to, attrs)
                 : Decoration.node(target.pos, target.pos + target.node.nodeSize, attrs),
             ])
           },
-          // Stock drops delete and reinsert, which records an empty undo step,
-          // and drop an item beside its list into a new one-item list.
           handleDrop(view, event, slice, moved) {
             const { dragging } = view
             const source = dragging && 'node' in dragging ? dragging.node : null

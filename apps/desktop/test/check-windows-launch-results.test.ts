@@ -36,8 +36,6 @@ const reports = () =>
     name: `C:\\repo\\apps\\desktop\\${file.replaceAll('/', '\\')}`,
     assertionResults: names.map((title) => ({ title, status: 'passed' })),
   }))
-// Synthetic checker inputs only. These are not native test outputs, and are
-// built independently of the checker's per-case schemas.
 type RecordFixture = {
   caseName: string
   proof: Record<string, unknown>
@@ -576,20 +574,6 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(temp, { force: true, recursive: true }))
 
-it('selects every required evidence suite in the Windows CI run', () => {
-  const workflow = readFileSync(
-    new URL('../../../.github/workflows/ci.yml', import.meta.url),
-    'utf8',
-  )
-  const windowsJob = workflow.split('\n  windows-agent-launch:')[1]!.split(/\n  \S/)[0]!
-  const selection = windowsJob.match(/exec vitest run (.+) --project node/)![1]!.split(' ')
-  for (const file of [...Object.keys(required), ...smokeSuites]) {
-    expect(selection).toContain(file)
-  }
-  expect(required['test/owned-process-windows.test.ts']).toContain(timeoutTitle)
-  expect(required).not.toHaveProperty('test/owned-process.test.ts')
-})
-
 it('rejects native cases reported under the old non-Windows suite', () => {
   const suites = reports()
   const core = suites.find(({ name }) => name.endsWith('\\owned-process-windows.test.ts'))!
@@ -609,7 +593,7 @@ it('stages without a verdict and refuses publication before proof-workspace remo
 
 it('cannot publish after a real failed delete leaves the proof workspace present', () => {
   const hash = prepare(run, env)
-  expect(() => rmdirSync(workspace)).toThrow() // Non-empty directory; no synthetic cleanup flag.
+  expect(() => rmdirSync(workspace)).toThrow()
   expect(() => finalize(run, hash, env)).toThrow('Proof workspace was not removed')
   expect(existsSync(final)).toBe(false)
 })

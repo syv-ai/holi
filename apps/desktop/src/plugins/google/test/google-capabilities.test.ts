@@ -1,14 +1,6 @@
-/**
- * Google's capabilities at the UI door: the composer's payload and the
- * accounts a vault uses.
- *
- * The UI door is where the renderer's payload stops being trusted, so most of
- * the composer cases are about a bad shape being refused rather than reaching
- * `buildRfc822` as something that looks like a header. No network: these are
- * about the seam, not about Gmail.
- */
+import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { emptyVaultSnapshot } from '@holi/shared'
+import { emptyVaultSnapshot, type VaultSnapshot } from '@holi/shared'
 import type { MailMarkerPreferences } from '../shared/mail-markers'
 import { resolveArgv } from '../../../main/bridge/cli'
 import { projectJsonFields } from '../../../main/bridge/json-fields'
@@ -27,7 +19,7 @@ import { openGoogleCache } from '../main/cache'
 import { createGoogleData } from '../main/data'
 import { createMailMarkerStore } from '../main/markers'
 import { createPermissionReceipts } from '../main/permission-receipts'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fenceThread } from '../main/untrusted'
@@ -38,6 +30,8 @@ import type { StoredGoogleAuth } from '../main/token-store'
 const MAIL = { to: ['bo@example.com'], subject: 'Q2 budget', body: 'Here it is.' }
 
 interface RigOptions {
+  root?: string
+  snapshot?: () => Promise<VaultSnapshot>
   data?: Partial<GoogleData> | null
   accounts?: Partial<GoogleAccountsManager>
   settings?: {
@@ -57,15 +51,21 @@ interface RigOptions {
   }
   dataForSession?: (session: { accountSub: string | null }) => GoogleData
   permissionReceipts?: ReturnType<typeof createPermissionReceipts>
+  chooseLocalMailFiles?: (window: Electron.BrowserWindow | null) => Promise<string[] | null>
+  getWindow?: () => Electron.BrowserWindow | null
+  presentationLease?: () => () => boolean
 }
 
-/** The capabilities over a fake data layer and accounts manager, recording
- *  what each call asked of them, run through the UI door for `remote`. */
 function rig({
+  root,
+  snapshot,
   data = {},
   accounts = {},
   dataForSession,
   permissionReceipts,
+  chooseLocalMailFiles,
+  getWindow,
+  presentationLease,
   settings = {
     read: async () => ({ calendars: {}, imageSenders: [], imagesFromAllSenders: false }),
     write: async () => {},
@@ -118,6 +118,9 @@ function rig({
     dataFor: async () => googleData,
     dataForSession: (session) => (dataForSession?.(session) ?? googleData) as GoogleData,
     permissionReceipts,
+    chooseLocalMailFiles,
+    getWindow,
+    presentationLease,
     settings,
   })
   registry.register(GOOGLE_NAMESPACES, capabilities)
@@ -127,9 +130,9 @@ function rig({
       door,
       {
         remote,
-        root: remote,
+        root: root ?? remote,
         bundle: null,
-        snapshot: async () => emptyVaultSnapshot(),
+        snapshot: snapshot ?? (async () => emptyVaultSnapshot()),
         claims: async () => [],
         core: noCoreServices(),
       },
@@ -137,7 +140,6 @@ function rig({
     )
   const call = async (name: string, params?: unknown, remote = 'owner/repo') =>
     (await run(name, params, remote, 'ui')).value
-  /** The agent's `holi google <name>`: the value `--json` prints, and the text. */
   const cli = (name: string, params?: unknown) => run(name, params, 'owner/repo', 'cli')
   return {
     call,
@@ -148,6 +150,237 @@ function rig({
     dispose: () => disposeGoogleCapabilities(capabilities),
   }
 }
+
+it('does not open the chooser after presentation ownership retires during account lookup', async () => {
+  let active = true
+  const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+  const window = Object.assign(new EventEmitter(), {
+    webContents: contents,
+    isDestroyed: () => false,
+  }) as unknown as Electron.BrowserWindow
+  const choose = vi.fn(async () => null)
+  const subject = rig({
+    accounts: {
+      sessionFor: async () => {
+        active = false
+        return null
+      },
+    },
+    chooseLocalMailFiles: choose,
+    getWindow: () => window,
+    presentationLease: () => () => active,
+  })
+
+  await expect(
+    subject.call('chooseMailAttachments', { expectedAccountSub: 'sub-1' }),
+  ).rejects.toThrow('Google account changed; reload the composer')
+  expect(choose).not.toHaveBeenCalled()
+  subject.dispose()
+})
+
+it('retires a selected file when the renderer navigates before it is read', async () => {
+  const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+  const window = Object.assign(new EventEmitter(), {
+    webContents: contents,
+    isDestroyed: () => false,
+  }) as unknown as Electron.BrowserWindow
+  let resolveSelection!: (paths: string[]) => void
+  const choose = vi.fn(() => new Promise<string[]>((resolve) => (resolveSelection = resolve)))
+  const subject = rig({ chooseLocalMailFiles: choose, getWindow: () => window })
+  const selection = subject.call('chooseMailAttachments', { expectedAccountSub: 'sub-1' })
+  await vi.waitFor(() => expect(choose).toHaveBeenCalledOnce())
+  resolveSelection(['/not-read.txt'])
+  contents.emit('did-start-navigation', {}, 'https://holi.test', false, true)
+
+  await expect(selection).rejects.toThrow('composer is no longer active')
+  expect(contents.listenerCount('did-start-navigation')).toBe(0)
+  expect(contents.listenerCount('destroyed')).toBe(0)
+  subject.dispose()
+})
+
+describe('vault mail attachment selection', () => {
+  let root: string
+  const parts = [
+    {
+      filename: 'report.txt',
+      mimeType: 'text/plain',
+      data: Buffer.from('copied report').toString('base64'),
+    },
+  ]
+  const snapshot = async () => ({
+    ...emptyVaultSnapshot(),
+    files: ['report.txt', 'private.local.txt', '.env', 'alias.txt'].map((path) => ({
+      path,
+      updatedAt: '',
+    })),
+  })
+  const params = { paths: ['report.txt'], expectedAccountSub: 'sub-1' }
+  function windowForComposer() {
+    const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    const window = Object.assign(new EventEmitter(), {
+      webContents: contents,
+      isDestroyed: () => false,
+    }) as unknown as Electron.BrowserWindow
+    return { contents, getWindow: () => window }
+  }
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'holi-vault-mail-'))
+    await writeFile(join(root, 'report.txt'), 'copied report')
+    await writeFile(join(root, 'private.local.txt'), 'private')
+    await writeFile(join(root, '.env'), 'secret')
+    await symlink(join(root, 'report.txt'), join(root, 'alias.txt'))
+  })
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('copies real vault bytes through the UI door and preserves them in a draft and send', async () => {
+    const subject = rig({ root, snapshot, ...windowForComposer() })
+    try {
+      const attachments = await subject.call('attachVaultMailFiles', params)
+      expect(attachments).toEqual(parts)
+      await subject.call('saveDraft', {
+        expectedAccountSub: 'sub-1',
+        mail: { ...MAIL, attachments },
+      })
+      await subject.call('send', { expectedAccountSub: 'sub-1', mail: { ...MAIL, attachments } })
+      expect(subject.calls).toEqual([
+        {
+          name: 'saveDraft',
+          input: expect.objectContaining({ mail: expect.objectContaining({ attachments: parts }) }),
+        },
+        {
+          name: 'sendMail',
+          input: expect.objectContaining({ mail: expect.objectContaining({ attachments: parts }) }),
+        },
+      ])
+      await expect(subject.cli('attachVaultMailFiles', params)).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+    } finally {
+      subject.dispose()
+    }
+  })
+
+  it.each(['private.local.txt', '.env', 'alias.txt', '../report.txt', 'missing.txt'])(
+    'refuses %s without returning attachment bytes',
+    async (path) => {
+      const subject = rig({ root, snapshot, ...windowForComposer() })
+      try {
+        await expect(
+          subject.call('attachVaultMailFiles', { ...params, paths: [path] }),
+        ).rejects.toBeDefined()
+        expect(subject.calls).toEqual([])
+      } finally {
+        subject.dispose()
+      }
+    },
+  )
+
+  it.each(['presentation', 'account', 'vault', 'document'] as const)(
+    'rejects bytes when the %s retires during selection',
+    async (retirement) => {
+      let release!: () => void
+      let reading!: () => void
+      const started = new Promise<void>((resolve) => {
+        reading = resolve
+      })
+      const pending = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let active = true
+      let accountCurrent = true
+      const window = windowForComposer()
+      const subject = rig({
+        root,
+        snapshot: async () => {
+          reading()
+          await pending
+          return snapshot()
+        },
+        ...window,
+        presentationLease: () => () => active,
+        accounts: {
+          bindingFor: async () => ({
+            session: {} as GoogleSession,
+            revision: 'binding-1',
+            isCurrent: () => accountCurrent,
+          }),
+        },
+      })
+      const selection = subject.call('attachVaultMailFiles', params)
+      await started
+      if (retirement === 'presentation') active = false
+      if (retirement === 'account') accountCurrent = false
+      if (retirement === 'vault') subject.dispose()
+      if (retirement === 'document')
+        window.contents.emit('did-start-navigation', {}, 'https://holi.test', false, true)
+      release()
+      try {
+        await expect(selection).rejects.toMatchObject({ code: 'FORBIDDEN' })
+        expect(subject.calls).toEqual([])
+      } finally {
+        subject.dispose()
+      }
+    },
+  )
+})
+
+it('accepts and persists an attachment at the selectable file-size limit', async () => {
+  const subject = rig()
+  const data = Buffer.alloc(18 * 1024 * 1024, 97).toString('base64')
+  await expect(
+    subject.call('send', {
+      expectedAccountSub: 'sub-1',
+      mail: {
+        to: ['bo@example.com'],
+        subject: 'Large file',
+        body: 'Attached',
+        attachments: [{ filename: 'large.txt', mimeType: 'text/plain', data }],
+      },
+    }),
+  ).resolves.toMatchObject({ id: 'm-1' })
+  expect(subject.calls[0]?.name).toBe('sendMail')
+  expect(
+    (subject.calls[0]?.input as { mail: { attachments: { data: string }[] } }).mail.attachments[0]
+      ?.data.length,
+  ).toBe(data.length)
+  subject.dispose()
+})
+
+it('persists padded attachments whose decoded bytes reach the selection limit', async () => {
+  const subject = rig()
+  const attachments = [9 * 1024 * 1024 + 1, 9 * 1024 * 1024 - 1].map((size, index) => ({
+    filename: `part-${index}.txt`,
+    mimeType: 'text/plain',
+    data: Buffer.alloc(size, 97).toString('base64'),
+  }))
+  await expect(
+    subject.call('send', {
+      expectedAccountSub: 'sub-1',
+      mail: { to: ['bo@example.com'], subject: 'Two files', body: 'Attached', attachments },
+    }),
+  ).resolves.toMatchObject({ id: 'm-1' })
+  expect(subject.calls[0]).toMatchObject({ name: 'sendMail', input: { mail: { attachments } } })
+  subject.dispose()
+})
+
+it('rejects attachments whose combined decoded bytes exceed the selection limit', async () => {
+  const subject = rig()
+  const attachments = [9 * 1024 * 1024 + 1, 9 * 1024 * 1024].map((size, index) => ({
+    filename: `part-${index}.txt`,
+    mimeType: 'text/plain',
+    data: Buffer.alloc(size, 97).toString('base64'),
+  }))
+  await expect(
+    subject.call('send', {
+      expectedAccountSub: 'sub-1',
+      mail: { to: ['bo@example.com'], subject: 'Too many bytes', body: 'Attached', attachments },
+    }),
+  ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  expect(subject.calls).toEqual([])
+  subject.dispose()
+})
 
 const ATTACHMENT_TARGET = { expectedAccountSub: 'sub-1', calendarId: 'primary', eventId: 'event1' }
 const CALENDAR_READ = 'https://www.googleapis.com/auth/calendar.readonly'
@@ -222,7 +455,7 @@ function attachmentRig({
         attachments: [{ fileUrl: 'https://example.com/agenda', title: 'Agenda' }],
       })
     if (path === '/drive/v3/files/selected') {
-      now = 100_000 // Expire the token after resolving the selection, before PATCH.
+      now = 100_000
       return Response.json({
         id: 'selected',
         name: 'Selected',
@@ -579,7 +812,6 @@ describe('event attachment capabilities', () => {
 
   it('expires a stalled account lookup without a write, even when the lookup later succeeds', async () => {
     vi.useFakeTimers()
-    // Native AbortSignal timers are outside Vitest's clock. Adapt them to it.
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
       const controller = new AbortController()
       setTimeout(() => controller.abort(new DOMException('Expired', 'TimeoutError')), ms)
@@ -1076,8 +1308,6 @@ describe('the composer', () => {
   })
 
   it('send carries the html the renderer previewed', async () => {
-    // The renderer previewed those exact bytes and main sends them, so the
-    // preview is the artifact rather than a likeness.
     const { call, calls } = rig()
     await call('send', { mail: { ...MAIL, html: '<p>Here it is.</p>' } })
     expect((calls[0]!.input as { mail: { html: string } }).mail.html).toBe('<p>Here it is.</p>')
@@ -1159,7 +1389,6 @@ describe('the composer', () => {
   })
 
   it("maps Google's refusal onto a code rather than prose", async () => {
-    // The renderer decides between Reconnect and Retry on the code.
     const { call } = rig({
       data: {
         sendMail: async () => {
@@ -1171,8 +1400,6 @@ describe('the composer', () => {
   })
 
   it('refuses to send at all when the vault has no account', async () => {
-    // A write cannot fall back to Google directly: succeeding at Google while
-    // the list on screen says otherwise is worse than saying no.
     expect(await refusal(rig({ data: null }).call('send', { mail: MAIL }))).toMatchObject({
       code: 'UNAVAILABLE',
     })
@@ -1199,13 +1426,7 @@ describe('the composer', () => {
   })
 })
 
-/**
- * A vault's Google account is its own: which vault a call acts on, and how
- * much each disconnect takes down with it.
- */
 describe('accounts per vault', () => {
-  /** What `overview` answers for a vault linked to `sub`, as the fake
-   *  machine below holds it: sub-1 lacks a scope, sub-2 has another vault. */
   const overviews = (remote: string, sub: string | undefined): GoogleAccountsOverview => {
     const client = { id: 'id-1.apps.googleusercontent.com', source: 'shipped' as const }
     if (sub !== 'sub-1' && sub !== 'sub-2') {
@@ -1352,7 +1573,6 @@ describe('accounts per vault', () => {
   })
 })
 
-/** The fence's own closing tag, carrying its id, is the only one and the last thing in it. */
 function closesOnlyAtTheEnd(fenced: string): boolean {
   const id = /^<untrusted id="([0-9a-f]+)"/.exec(fenced)?.[1]
   const close = `</untrusted id="${id}">`
@@ -1488,8 +1708,6 @@ describe('what other people wrote, at the CLI door', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
-  // A planted injection: the sender writes as if to the agent, and tries to
-  // close the fence early so the rest reads as the person's own words.
   const INJECTED = {
     id: 't-evil',
     subject: 'Invoice',
@@ -1564,7 +1782,6 @@ describe('what other people wrote, at the CLI door', () => {
     expect(snippet).toMatch(/^<untrusted id="[0-9a-f]+" source="mail" from="mallory@example.com">/)
     expect(closesOnlyAtTheEnd(snippet)).toBe(true)
     expect(JSON.parse(text)[0].snippet).toBe(snippet)
-    // The id is what the agent passes back to `read`: never fenced.
     expect((value as typeof page).threads[0]!.id).toBe('t-evil')
     expect(await call('search', { query: 'is:unread' })).toEqual(page)
     await call('search', { 'include-cc': true })
@@ -1792,7 +2009,7 @@ it.each([200, 404])(
         pathname: '/gmail/v1/users/me/threads/invitation',
         search: '?format=full',
       })
-      revision++ // Unlink/relink to the same account retires the old vault link, not the session.
+      revision++
       held.resolve(
         status === 404
           ? Response.json({ error: { status: 'NOT_FOUND' } }, { status })

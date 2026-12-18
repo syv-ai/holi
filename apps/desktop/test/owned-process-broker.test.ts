@@ -169,8 +169,6 @@ describe('retained native Job lease', () => {
   })
 })
 
-// The real parent controller talks to real authenticated frames. These children
-// model transport failure only; kernel rollback is covered by the Windows fixture.
 function wireChild(stdin = new PassThrough()) {
   const child = Object.assign(new EventEmitter(), {
     pid: 6,
@@ -280,7 +278,7 @@ describe('native Job broker startup plan', () => {
       expect(spawnBroker).toHaveBeenCalledTimes(1)
       const [file, args, { env, ...options }] = spawnBroker.mock.calls[0]!
       expect(file).toBe(expected.file)
-      expect(args).toEqual(expected.args) // Exact public argv, no ticket or fixture data.
+      expect(args).toEqual(expected.args)
       expect(env === adapter.env).toBe(false)
       expect(Object.keys(env).some((name) => name.toUpperCase() === 'NODE_OPTIONS')).toBe(false)
       expect(env.HOLI_BROKER_ENV_CONTROL).toBe('retained-host-value')
@@ -311,7 +309,7 @@ describe('native Job broker startup plan', () => {
       await native.eof()
       expect(fixture.closed).not.toHaveBeenCalled()
       native.child.emit('close', 0, null)
-      await rejected // A silent zero from the host is never ownership proof.
+      await rejected
       expect(fixture.closed).toHaveBeenCalledExactlyOnceWith({
         code: 0,
         signal: null,
@@ -394,8 +392,6 @@ describe('native commit observation protocol', () => {
     async (timing) => {
       const owner = new AbortController()
       let atAbort = () => {}
-      // This listener precedes the broker's, so READY can exercise admission
-      // before the broker receives its abort notification.
       owner.signal.addEventListener('abort', () => atAbort(), { once: true })
       const { release, cleanup, job, commit, outcome, recoveryStarted } = await preparingWireLease(
         owner.signal,
@@ -474,8 +470,6 @@ describe('native commit observation protocol', () => {
         const job = adoptedLease()
         job.handedOff()
         const commit = job.lease.commit(owner.signal)
-        // Compare identity in the rejection handler, without inspecting the
-        // reason or returning it as a potential thenable.
         const rejected = commit.then(
           () => false,
           (error: unknown) => error === reason,
@@ -541,7 +535,7 @@ describe('native commit observation protocol', () => {
     await release.eof()
     release.child.emit('exit', 0, null)
     await Promise.resolve()
-    expect(settled).not.toHaveBeenCalled() // Process exit is not the host/pipe join.
+    expect(settled).not.toHaveBeenCalled()
     expect(release.child.kill).not.toHaveBeenCalled()
     release.child.emit('close', 0, null)
     await commit
@@ -577,7 +571,7 @@ describe('native commit observation protocol', () => {
       else if (cleared) await release.eof()
       expect(release.commands.every(({ type }) => type !== 'closeSources')).toBe(true)
       expect(release.child.kill).not.toHaveBeenCalled()
-      expect(spawnBroker).toHaveBeenCalledTimes(1) // Rollback still owns its duplicates.
+      expect(spawnBroker).toHaveBeenCalledTimes(1)
       release.child.emit('close', 125, null)
       const cause = await outcome
       if (typeof failure === 'string')
@@ -585,7 +579,6 @@ describe('native commit observation protocol', () => {
       else if (failure) expect(cause).toBe(failure)
       else expect(cause).toBeInstanceOf(Error)
       expect(job.lease.commit()).toBe(commit)
-      // Recovery starts without an external revoke and reuses both original slots.
       await recoveryStarted
       expect(spawnBroker).toHaveBeenCalledTimes(2)
       expect(cleanup.spec).toMatchObject({
@@ -618,7 +611,6 @@ describe('native commit observation protocol', () => {
       expect(await outcome).toMatchObject({ message: 'owned Job broker cleanup timed out' })
       const revoke = job.lease.revoke()
       await recoveryStarted
-      // An exit without a native zero receipt must not settle the cleanup as EMPTY.
       cleanup.ready()
       await cleanup.eof()
       cleanup.child.emit('close', 0, null)
@@ -727,7 +719,6 @@ describe('pending recovery proof', () => {
       })
       if (transport === 'frozen EPIPE') Object.freeze(first)
       if (transport !== 'EOF') {
-        // Queue EOF, then make the transport error win before the 'end' event.
         native.child.stdout.end()
         expect(native.child.stdout.readableEnded).toBe(false)
         stdin.emit('error', first)
@@ -748,7 +739,7 @@ describe('pending recovery proof', () => {
       expect(native.child.kill).not.toHaveBeenCalled()
       native.child.emit('close', 125, null)
       await Promise.resolve()
-      expect(settled).not.toHaveBeenCalled() // ChildProcess close does not join stdin.
+      expect(settled).not.toHaveBeenCalled()
       expect(brokerFailureDiagnostic(revoke)).toBeUndefined()
       finishClose()
       await inputClose

@@ -67,6 +67,29 @@ export function validateReport(report, context) {
       ].includes(report.foundationModels),
       'Foundation Models availability evidence is missing or invalid',
     )
+    const diagnostic = report.foundationModelsDiagnostic
+    assert.ok(
+      diagnostic && typeof diagnostic === 'object',
+      'Foundation Models callback evidence is missing',
+    )
+    assert.equal(diagnostic.runId, runId, 'Unrelated Foundation Models diagnostic')
+    for (const name of ['blank', 'cancelled']) {
+      const probe = diagnostic[name]
+      assert.ok(probe && typeof probe === 'object', 'Foundation Models probe is missing')
+      assert.ok(typeof probe.requestId === 'string' && probe.requestId.trim().length > 0)
+      assert.equal(
+        probe.mainThread,
+        true,
+        'Foundation Models JavaScript callback was not on main thread',
+      )
+      assert.deepEqual(
+        probe.event,
+        name === 'blank'
+          ? { requestId: probe.requestId, kind: 'error', code: 'blank-prompt' }
+          : { requestId: probe.requestId, kind: 'cancelled' },
+      )
+    }
+    assert.notEqual(diagnostic.blank.requestId, diagnostic.cancelled.requestId)
     const git = report.git
     assert.ok(git && typeof git === 'object', 'Native Git transport proof is missing')
     assert.equal(git.schemaVersion, 1)
@@ -166,6 +189,8 @@ export function validateReport(report, context) {
       listingFiltered: true,
       caseAliasRejected: true,
       symlinkRejected: true,
+      removedParentRejected: true,
+      collisionRejected: true,
       finalBytes: report.storage?.finalBytes,
     },
     'Native storage evidence is missing or failed',
@@ -314,7 +339,7 @@ export function validateMoveCheckpointState(state, { caseInfo, operationId, file
     after: after === null ? null : [...new TextEncoder().encode(state.images[after])],
   }))
   assert.deepEqual(journal, {
-    schema: 3,
+    schema: 4,
     root: state.root,
     operationId,
     from: 'from.md',
@@ -357,6 +382,8 @@ export function validateSharedGraph(graph) {
     'entities/decode-codepoint',
     'entities/decode-data-html',
     'entities/decode-data-xml',
+    'fast-diff',
+    'markdown-body.ts',
     'markdown-move-links.ts',
     'mobile-git-path-policy.ts',
     'mobile-path-safety.ts',
@@ -367,6 +394,7 @@ export function validateSharedGraph(graph) {
     'wiki-links.ts',
   ]
   const allowed = new Set([
+    'markdown-body.ts|fast-diff|fast-diff',
     'vault-format.ts|./path-safety|path-safety.ts',
     'vault-format.ts|./vault-format.v1.json|vault-format.v1.json',
     'mobile-path-safety.ts|./path-safety|path-safety.ts',
@@ -375,6 +403,7 @@ export function validateSharedGraph(graph) {
     'mobile-git-path-policy.ts|./path-safety|path-safety.ts',
     'markdown-move-links.ts|@lezer/markdown|@lezer/markdown',
     'markdown-move-links.ts|entities/decode|entities/decode',
+    'markdown-move-links.ts|./wiki-links|wiki-links.ts',
     'entities/decode|./decode-codepoint.js|entities/decode-codepoint',
     'entities/decode|./generated/decode-data-html.js|entities/decode-data-html',
     'entities/decode|./generated/decode-data-xml.js|entities/decode-data-xml',
@@ -417,7 +446,6 @@ export async function whileCommandPending(command, observe, delay = 60_000, { si
   }
 }
 
-/** Stop the owned CLI group on timeout/cancellation; forced build shutdown is not drain proof. */
 export function runCommand(
   command,
   args,
@@ -460,9 +488,6 @@ export function runCommand(
       signal?.removeEventListener('abort', abort)
       let drainUnconfirmed = drainProcessGroup && (terminationRequested || exitSignal !== null)
       if (drainProcessGroup && child.pid && process.platform !== 'win32') {
-        // Natural pipe closure alone doesn't prove that the owned group stopped.
-        // Conversely, after forced shutdown an empty group doesn't rule out escaped
-        // fixture writers. Never infer that they stopped or signal a shared service.
         try {
           const start = performance.now()
           while (true) {
@@ -516,7 +541,6 @@ export function runCommand(
       kill('SIGTERM')
       killTimer = setTimeout(() => {
         kill('SIGKILL')
-        // Do not wait forever for inherited pipes held by an escaped descendant.
         child.stdout.destroy()
         child.stderr.destroy()
         child.unref()
@@ -553,7 +577,6 @@ export function runCommand(
     child.on('error', (error) => {
       failure ??= error
     })
-    // The leader can exit before a descendant which ignored SIGTERM.
     child.on('close', finish)
   })
 }

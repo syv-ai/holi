@@ -99,7 +99,6 @@ describe('prepareManagedClone', () => {
       const root = await makeClone(await makeRemote(), 'alias-clone')
       const alias = join(dirname(root), kind === 'symlink' ? 'linked-clone' : 'ALIAS-CLONE')
       if (kind === 'symlink') {
-        // Junctions do not need symlink privileges on Windows.
         await symlink(root, alias, process.platform === 'win32' ? 'junction' : 'dir')
       } else if ((await realpath(alias).catch(() => null)) !== (await realpath(root))) {
         context.skip()
@@ -132,9 +131,6 @@ describe('prepareManagedClone', () => {
       const preparing = [prepareManagedClone(root)]
       try {
         await opened
-        // Keep a real Git config lock while the first preparation is paused.
-        // A second preparation entering through an alias must queue, not fail
-        // its config write against this lock.
         await writeFile(lock, '', { flag: 'wx' })
         let finishedEarly = false
         const second = prepareManagedClone(alias)
@@ -143,10 +139,7 @@ describe('prepareManagedClone', () => {
           () => (finishedEarly = true),
           () => (finishedEarly = true),
         )
-        // The canonical preparer resolves the alias before queue admission;
-        // the old preparer instead reaches Git and rejects against the lock.
         await Promise.race([admitted, settled])
-        // Drain the admission continuation, without a contention sleep.
         await new Promise<void>((resolve) => setImmediate(resolve))
         const overlapped = finishedEarly
         const writesWhilePaused = configWrites
@@ -282,8 +275,6 @@ describe('prepareManagedClone', () => {
       hooks.afterCheckAttr = async (args) => {
         if (args[0] !== 'check-attr' || args.includes('--stdin') || args.at(-1) !== path) return
         attributeChecks++
-        // The second non-stdin check-attr is refresh()'s final validation,
-        // after its temporary replacement has been written.
         if (attributeChecks !== 2) return
         if (change === 'edit') {
           await writeFile(join(root, path), 'user edit\r\n')

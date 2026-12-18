@@ -1,27 +1,3 @@
-/**
- * The vault's assistant sessions, as the provider runs them.
- *
- * **A session is the provider's background session.** Its supervisor runs
- * it, its short job id names it, and it outlives any window onto it. Holi
- * does not spawn conversations; it asks the provider to (`cli.startBg`),
- * opens terminals onto them (`terminals.ts`), and reads what they are doing
- * (the provider's listing). This module ties those to the vault it is
- * attached to (`ensure`), which is the open one.
- *
- * Three things belong to the **vault**, not to any session, and live here: the
- * config directory, the sync pause (owned by
- * the turn coordinator), and the focus file the per-turn hook reads.
- *
- * **Holi does not decide what a session is doing.** The listing says so; the
- * hook bracket stays as the floor under it, because a slow or missing CLI
- * must still report a live turn, and the sync pause has a deadline a watcher
- * cannot meet.
- *
- * The session list is told to the renderer as the agent's `sessions` event,
- * whenever it changes.
- *
- * NOTE: no `electron` import, so this loads under vitest.
- */
 import {
   CapabilityError,
   UnconfirmedOwnedProgramError,
@@ -50,11 +26,7 @@ import type { AgentTerminals, PresentationLease } from './terminals'
 import { createTurnCoordinator, type TurnCoordinator, type TurnVault } from './turn-coordinator'
 import type { TurnLog } from './turn-log'
 
-/** How long after an `idle` reading to take the second one that confirms it.
- *  A quiet session produces no watcher edge, so nothing else would. */
 const IDLE_RECHECK_MS = 1_100
-/** The cap on stopping sessions as Holi leaves a vault: a hung CLI must not
- *  hold a vault switch or a quit. */
 const LEAVE_CAP_MS = 5_000
 
 export type ActionResult = { ok: true } | Failure | Unconfirmed
@@ -68,44 +40,29 @@ export interface Geometry {
   rows?: number
 }
 
-/**
- * The vault the sessions run in, as its activation hands it over.
- * @public exported for its test
- */
+/** @public */
 export type AgentVault = Pick<PluginCtx, 'remote' | 'root'> & TurnVault
 
 export interface AgentSessionsDeps {
-  /** Tell the renderer `name` about the vault `remote`. */
   emit(remote: string, name: string, payload: unknown): void
-  /** Tell the plugins built on the agent, in main: the session list as it is
-   *  pushed (`sessions`) and each turn's end (`turn-end`). */
   publish?(name: string, payload: unknown): void
-  /** Revokes PTY/session admission when this vault activation is invalidated. */
   activationSignal?: AbortSignal
-  /** The provider whose supervisor runs these sessions. */
   provider: Pick<
     BackgroundProvider,
     'id' | 'notInstalled' | 'configure' | 'terminal' | 'firstSpawn' | 'capabilities'
   >
   terminals: AgentTerminals
-  /** Holi's generated commands, first on every session's `PATH`. */
   binDir(): string | null
   turnLogFor?: (vaultRoot: string) => TurnLog
-  /** See `TurnCoordinatorDeps.snapshot`. */
   snapshot?: (vaultRoot: string) => Promise<string | null>
   turnSafetyMs?: number
   idleRecheckMs?: number
-  /** Forwarded to the turn coordinator. */
   idleConfirmMs?: number
   leaveCapMs?: number
-  /** Whether a process is still running; `process.kill(pid, 0)` unless a
-   *  test says otherwise. */
   alive?: (pid: number) => boolean
   log?: (msg: string) => void
 }
 
-/** Whether `pid` names a running process. EPERM means it runs as someone
- *  else, which is still running. */
 function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -116,31 +73,18 @@ function processAlive(pid: number): boolean {
 }
 
 export interface AgentSessions {
-  /** Attach to this activation's vault; the owner is fixed until `leave`.
-   *  Without one, finish attaching to the vault already given. Cheap when already attached. */
   ensure(vault?: AgentVault): Promise<void>
-  /** The vault's live sessions, in listing order. */
   sessions(): SessionSummary[]
-  /** The ones the listing still has but whose process is gone: stopped, or
-   *  retired by the supervisor. Opening one brings it back (`respawn`). */
   past(): SessionSummary[]
-  /** Re-read while listing probes remain safe. Read failures leave the last
-   *  verified listing in place; teardown reports unconfirmed native cleanup. */
   refresh(): Promise<void>
-  /** A terminal on the list (no `attach`), on one session, or on a copy of
-   *  a conversation by Claude Code's session id (`fork`). Its sign-in is a
-   *  session Holi runs (`pty-sessions.ts`). */
   open(
     args: Geometry & { attach?: string; fork?: string },
     lease: PresentationLease,
   ): Promise<OpenResult>
-  /** A new background session, and a terminal on it. With a prompt, that
-   *  prompt is its first turn (reconcile); without, it waits for one. */
   start(
     args: Geometry & {
       name?: string
       prompt?: string
-      /** A Holi's: its model, its rules and who it is (`holis/holis.ts`). */
       model?: string
       allow?: readonly string[]
       appendSystemPrompt?: string
@@ -148,31 +92,18 @@ export interface AgentSessions {
     },
     lease: PresentationLease,
   ): Promise<StartResult>
-  /** A new background session whose first turn is `prompt`, and no
-   *  terminal: nobody is watching it start. A scheduled run. */
   launch(args: {
     name: string
     prompt: string
     model?: string
     allow?: readonly string[]
-    /** Rules it may never use, whatever the vault allows. */
     deny?: readonly string[]
-    /** A Holi's soul and memory, when one carries the run out. */
     appendSystemPrompt?: string
-    /** An MCP JSON config the session loads besides the vault's own. */
     mcpConfig?: string
   }): Promise<LaunchResult>
-  /** Whether Holi has a terminal open on the session. */
   watched(id: string): boolean
-  /** Hear each session's turn end, by job id, with how much its Stop said
-   *  was still pending (null when no Stop said: a confirmed idle, the safety
-   *  cap, an older hook script). Returns the undo. */
   onTurnEnd(listener: (id: string, pending: number | null) => void): () => void
-  /** Hear the live sessions each time the list told to the renderer
-   *  changes. Returns the undo. */
   onSessions(listener: (sessions: SessionSummary[]) => void): () => void
-  /** Put text in a session's input, unsent: a live one by id, or a new one
-   *  named from the text. Opens a terminal on it when Holi has none. */
   send(
     args: Geometry & { text: string; target: string | 'new' },
     lease: PresentationLease,
@@ -184,9 +115,6 @@ export interface AgentSessions {
     geometry: Geometry | undefined,
     lease: PresentationLease,
   ): Promise<StartResult>
-  /** A turn edge from the seeded hook, by vault and job id. A start may say
-   *  the session's process id, which outlives a listing that loses the id. At
-   *  an end, answers the settle commit it took (`TurnCoordinator.end`), or null. */
   noteTurn(
     remote: string,
     jobId: string,
@@ -194,26 +122,11 @@ export interface AgentSessions {
     pending?: number | null,
     pid?: number,
   ): Promise<string | null>
-  /** A session's status line fired: Claude Code's status JSON, by vault and
-   *  job id. */
   noteStatus(remote: string, jobId: string, status: unknown): void
-  /** A session's hook said where it takes messages, by vault and job id. */
   noteChannel(remote: string, jobId: string, channel: SessionChannel): void
-  /** Add `text` to a running session's conversation: a turn when it is idle,
-   *  read after the tool call in flight when it is working. Never typed into
-   *  a terminal. Throws a `CapabilityError` when it cannot be delivered. */
   message(id: string, text: string): Promise<void>
-  /** The focus file is the vault's, so this names no session. */
   setFocus(focus: FocusInput): void
-  /**
-   * A turn edge from a driver outside the listing (the sessions Holi runs
-   * itself, `pty-sessions.ts`), which knows its turns without the listing: the same working set, sync pause and turn record as a
-   * session's. `forget` is its process gone mid-turn: nothing recorded. The
-   * listing never names such an id, so its reconcile leaves these alone.
-   */
   bracket(id: string, edge: 'begin' | 'end' | 'forget'): unknown | Promise<string | null>
-  /** Let go of the vault: optionally stop its live sessions, close every
-   *  terminal, stop watching its config directory. Reports unconfirmed drains. */
   leave(opts?: { stopSessions?: boolean }): Promise<void>
 }
 
@@ -223,16 +136,12 @@ interface Current {
   vault: AgentVault
   configDir: string
   documentAssociations: DocumentAssociations
-  /** Set once this run's first terminal has asked about the sign-in marker:
-   *  the marker is the directory's, so no later terminal needs to. */
   spawnChecked: boolean
   unwatch: () => void
-  /** False until the first listing read, which seeds the working set. */
   seeded: boolean
 }
 
 export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
-  /** Reserve an open PTY turn until its own physical proof, not the listing. */
   protectPtyTurn(id: string): (() => void) | undefined
 } {
   const log = deps.log ?? ((msg: string) => console.log(`[agent] ${msg}`))
@@ -240,24 +149,17 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   const bg = provider.capabilities.background
   const statusReader = provider.capabilities.status
   let current: Current | null = null
-  /** The vault `ensure` attached to, until `leave`. */
   let attached: AgentVault | null = null
   let activating: Promise<Current | null> | null = null
-  /** Set while `leave` runs: nothing may attach to a vault on its way out,
-   *  which would watch a directory Holi is letting go of. */
   let leaving: Promise<void> | null = null
   let drainFailure: AggregateError | null = null
   const activationSignal = deps.activationSignal
   let admissionClosed = activationSignal?.aborted ?? false
   const lifetime = new AbortController()
-  // Always bind the grant to the original activation, including a direct leave
-  // in callers that do not supply a plugin activation signal.
   const commitSignal = activationSignal
     ? AbortSignal.any([activationSignal, lifetime.signal])
     : lifetime.signal
   const lateCleanup = createLateSessionCleanup()
-  // A listing can yield after persistence too: do not publish an invalidated
-  // creation while its caller is still responsible for rolling it back.
   const documentCreations = new Map<string, () => boolean>()
   let identifying = false
   let focusStop: Promise<void> | null = null
@@ -277,24 +179,13 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     }
   }
   activationSignal?.addEventListener('abort', revoke, { once: true })
-  /** This provider's verified rows and shutdown inventory for the attached vault. */
   const inventory = {
     rows: [] as ClaudeRow[],
     listed: new Set<string>(),
-    // A missing or past row cannot prove that a pending owner drained.
     pending: new Set<string>(),
     uncertain: new Map<string, Unconfirmed>(),
     acting: new Set<string>(),
     unpublished: new Set<string>(),
-    /**
-     * Sessions Holi started with no prompt that have not had a turn yet. Left
-     * as they are, each one sits in Claude Code's list after Holi stops it, a
-     * nameless row that resumes blank; so leaving the vault removes them.
-     *
-     * Holi's own record, not a reading of the listing, which cannot say whether
-     * a session ever had a turn. A session resumed from the list is never on
-     * it, so a conversation that exists is never removed.
-     */
     unprompted: new Set<string>(),
     revision: 0,
   }
@@ -308,26 +199,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   let lastPast = ''
   let idleRecheck: ReturnType<typeof setTimeout> | null = null
   let focusWriter: { root: string; snapshot: ContextSnapshot } | null = null
-  /** Turns an outside driver opened (`bracket`): its own ids, which the
-   *  listing will never read live, so the reconcile must not forget them. */
   const bracketed = new Set<string>()
-  /**
-   * Each live session's context use, by job id, from its status line. Claude
-   * Code's listing does not carry it. The status line runs on Claude Code's
-   * own events, a background session with no client attached included, and a
-   * session between turns is not using any more.
-   */
   const contextPercent = new Map<string, number>()
-  /** Each live session's model, in Claude Code's words, from its status line. */
   const modelName = new Map<string, string>()
-  /**
-   * Where each session takes messages, by job id, as its hooks reported it.
-   * In memory only: the token is the session's, and a file would outlive it.
-   * Dropped when the session leaves the live listing, when a write to it
-   * fails, and when Holi lets go of the vault. A session is told apart
-   * from one not yet listed by `listedLive`: a `SessionStart` report can
-   * arrive before the listing shows the session at all.
-   */
   const channels = new Map<string, SessionChannel>()
   const earlyStatus = new Map<string, unknown>()
   const earlyChannels = new Map<string, SessionChannel>()
@@ -335,21 +209,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
 
   const turnEnds = new Set<(id: string, pending: number | null) => void>()
   const sessionListeners = new Set<(sessions: SessionSummary[]) => void>()
-  /** What the Stop that is ending a turn said was pending, until the end is
-   *  told. */
   const stopPending = new Map<string, number>()
-  /**
-   * Each working session's process, by job id: from its turn-start hook, or
-   * from the listing while it named the session. A working session the
-   * listing does not name is let go only once this process is gone, because
-   * the listing can lose sight of a live one (a resumed conversation). One
-   * with no known process (a hook older than the pid) is let go as soon as
-   * the listing stops naming it. Pids are reused, but only after the counter
-   * wraps; a turn held by a reused one still ends at the safety cap. Both
-   * sources are kept and either running holds the turn: a listing read that
-   * started before a resume finishes with the previous process's row, and a
-   * process whose start report never arrived is known only to the listing.
-   */
   const workingPid = new Map<string, { hook?: number; listing?: number }>()
   const alive = deps.alive ?? processAlive
 
@@ -406,8 +266,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       }
     })
 
-  /** Tell the renderer the list, when it changed: the vault's, or `remote`'s
-   *  as Holi lets go of it. */
   function push(remote = current?.remote): void {
     if (remote === undefined) return
     const next = summaries()
@@ -419,7 +277,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     for (const listener of sessionListeners) listener(next)
   }
 
-  /** Tell the renderer the stopped sessions, when they changed. */
   function pushPast(remote = current?.remote): void {
     if (remote === undefined) return
     const next = past()
@@ -435,7 +292,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     binDir: deps.binDir(),
   })
 
-  /** Revalidate ownership after every await before admitting native work. */
   const admittedFor = (c: Current | null, owner: AgentVault | null): c is Current =>
     c !== null &&
     !admissionClosed &&
@@ -465,8 +321,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
 
   const vaultClosed = { ok: false as const, message: 'The vault closed as the session started.' }
 
-  /** Own discovery, admission and cleanup as one operation. Never substitute
-   * a provider stop for a still-revocable native launch. */
   function createBackground(
     c: Current,
     target: VaultCliTarget,
@@ -507,8 +361,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     const releaseAdmission = () => {
       if (released) return
       released = true
-      // A read from the discovery window cannot overwrite verified history
-      // when a rejected receipt never reserved an id.
       if (identifying) inventory.revision++
       identifying = false
       unlock()
@@ -518,8 +370,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (!documentAvailable()) return documentMissing
       const blocked = admission.creationBlock()
       if (blocked) return blocked
-      // The listing cannot identify an in-flight launch. Delay applying reads
-      // until we can withhold its exact job id until native commit.
       identifying = true
       const result = await create()
       if (!result.ok) {
@@ -563,8 +413,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
             associated = false
           } catch (error) {
             lateCleanup.recordFailure(error)
-            // A failed rollback is retained for teardown, but must not prevent
-            // stopping the exact native owner below.
             log(`Could not remove document association for ${id}: ${String(error)}`)
           }
         }
@@ -609,8 +457,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         if (occupied !== undefined) return await occupied
         return await discard(openFailure(error))
       }
-      // First-spawn preparation can yield to another session action or attach.
-      // Recheck before reserving so we never count our own pending id.
       const refused = admission.rejectCollision(
         result,
         c.documentAssociations.get(result.id) !== undefined,
@@ -618,7 +464,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (refused !== undefined) return await refused
       if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
       if (!documentAvailable()) return await discard(documentMissing)
-      // Teardown owns the pending id, but listing cannot adopt it before commit.
       if (lease !== undefined || documentPath !== undefined) inventory.unpublished.add(id)
       trackPendingShutdown(id)
       tracked = true
@@ -628,7 +473,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         try {
           await lease.commit(commitSignal)
           committed = true
-          // A read begun before commit cannot transfer the pending id.
           inventory.revision++
         } catch (cause) {
           if (commitSignal.aborted && cause === commitSignal.reason)
@@ -636,7 +480,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
               vaultClosed,
               cause instanceof Error ? cause : new Error(vaultClosed.message, { cause }),
             )
-          // Commit has settled. Join the original lease, not a provider stop.
           let revoked: PromiseSettledResult<void>
           try {
             await lateCleanup.revoke(lease)
@@ -649,7 +492,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
         if (!documentAvailable()) return await discard(documentMissing)
       }
-      // Never attach a terminal to a retained run that has not actually committed.
       if (terminal !== undefined) {
         try {
           const opened = openPrepared(c, { ...terminal, attach: id }, terminal.lease, notice)
@@ -676,8 +518,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
       if (!documentAvailable()) return await discard(documentMissing)
       inventory.unpublished.delete(id)
-      // The next receipt can now check this id against the pending owner (or
-      // the verified listing). Refresh is still this operation's to join.
       releaseAdmission()
       if (admittedFor(c, c.vault) && presented()) await refresh()
       if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
@@ -699,12 +539,8 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     if (!presented()) return vaultClosed
     const failure = inventory.uncertain.get(id)
     if (failure) return failure
-    // When no further listing can verify ownership, stop only known owners
-    // and don't admit new processes.
     const blocked = admission.inventoryFailure()
     if (blocked) {
-      // A collision fences new identities and listing adoption, not an
-      // explicit resume of a conversation that was already verified.
       const known =
         action === 'respawn'
           ? admission.canResume(blocked, id)
@@ -786,10 +622,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     if (vault === null) return null
     if (current?.remote === vault.remote) return current
     if (activating !== null) return activating
-    // A different vault without a `leave` in between: let go of the old one's
-    // watch, but its sessions are not ours to stop from here.
-    // Inside the one `activating` promise, so a second caller during the
-    // release waits on it rather than activating the vault twice.
     const previous = current
     activating = (async () => {
       if (previous !== null) await release(previous)
@@ -804,7 +636,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     return current
   }
 
-  /** Serialised: a read that lands after a newer one must not win. */
   let reading: Promise<void> | null = null
   let readAgain = false
 
@@ -817,15 +648,11 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       stdout = await bg.cli.list(targetOf(c))
     } catch (error) {
       if (error instanceof UnconfirmedOwnedProgramError) {
-        // Retain on the activation that launched the probe, even if revoked
-        // during the read. Join this exact command, not a session from stdout.
         admission.retainListingFailure(error)
         await admission.revokeUnconfirmed(error)
       }
       throw error
     }
-    // A command confirmed while this read was in flight may not be in it.
-    // Use the refresh queued by that command rather than overwrite its inventory.
     if (
       stdout === null ||
       !admittedFor(c, c.vault) ||
@@ -834,8 +661,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       admission.inventoryFailure()
     )
       return
-    // Parsing is atomic and may throw on a malformed row. Don't change any
-    // display, working state, or shutdown inventory until it succeeds.
     inventory.rows = bg
       .parseListing(stdout, c.root)
       .filter(
@@ -843,13 +668,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       )
     const liveRows = live()
     const liveIds = new Set(liveRows.map((r) => r.id))
-    // Transfer a pending id only when it actually appears live. Even a
-    // verified empty listing can lag a successful command.
     inventory.listed = new Set(liveIds)
     for (const id of liveIds) inventory.pending.delete(id)
 
-    // Sessions keep running while Holi is closed, so the first read after
-    // opening a vault may find one mid-turn: that turn holds sync too.
     if (!c.seeded) {
       c.seeded = true
       for (const row of liveRows) {
@@ -861,9 +682,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (row.pid === undefined || !coordinator.working.has(row.id)) continue
       workingPid.set(row.id, { ...workingPid.get(row.id), listing: row.pid })
     }
-    // A session whose process has gone will not end its turn now. Only the
-    // listing's own: a bracketed turn is its driver's to end. Its process,
-    // when known, says whether it is gone, not the listing (`workingPid`).
     for (const id of coordinator.working) {
       if (bracketed.has(id) || liveIds.has(id)) continue
       const known = workingPid.get(id)
@@ -871,21 +689,16 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (!running) coordinator.forget(id)
     }
     for (const id of workingPid.keys()) if (!coordinator.working.has(id)) workingPid.delete(id)
-    // Nor use any more context; resumed, it says so again at its first event.
     for (const id of contextPercent.keys()) if (!liveIds.has(id)) contextPercent.delete(id)
     for (const id of modelName.keys()) if (!liveIds.has(id)) modelName.delete(id)
-    // Nor take messages: a resumed process binds a new inbox and says so.
     for (const id of channels.keys())
       if (listedLive.has(id) && !liveIds.has(id)) channels.delete(id)
     listedLive = liveIds
 
     let wantsRecheck = false
     for (const row of liveRows) {
-      // Busy, or waiting on an answer, means a turn: the hook's floor.
       if (row.status !== undefined && row.status !== 'idle') inventory.unprompted.delete(row.id)
       if (row.status !== 'idle') {
-        // Whatever it is doing, it is not between turns. That cancels any idle
-        // candidacy, which makes the confirmation two CONSECUTIVE readings.
         coordinator.noteBusy(row.id)
         continue
       }
@@ -930,8 +743,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   }
 
   async function prepareOpen(c: Current): Promise<string | undefined> {
-    // Taken here, at a terminal, not at vault open: a run that opens no
-    // terminal must leave the notice for the one that does.
     if (c.spawnChecked) return undefined
     c.spawnChecked = true
     return firstSpawnNotice(provider, c.configDir)
@@ -1093,7 +904,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (!admittedFor(c, owner) || !lease()) return noVault
       let terminalId: string
       if (target === 'new') {
-        // The CLI makes a name of the text's first line.
         const started = await api.start({ name: text, cols, rows: r }, lease)
         if (!started.ok) return started
         terminalId = started.terminalId
@@ -1152,8 +962,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       return createBackground(
         c,
         target,
-        // Claude resumes the conversation's recorded system prompt, including
-        // its original caller and document supplements. Do not replace it.
         () => bg.cli.forkBg(target, conversation, name),
         { ...geometry, lease },
         false,
@@ -1162,8 +970,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     },
 
     async noteTurn(remote, jobId, active, pending = null, pid) {
-      // The hook can arrive as soon as a provider starts, before the initial
-      // listing/config activation has completed. Its route is vault-scoped.
       if (attached?.remote !== remote) return null
       if (current === null) await ensureCurrent()
       if (current?.remote !== remote) return null
@@ -1225,8 +1031,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
             'The vault was left before the message completed.',
           )
       } catch (error) {
-        // Not tried again until the session reports it anew, at its next turn
-        // or its next process: a gone socket stays gone.
         if (channels.get(id) === channel) channels.delete(id)
         throw error
       }
@@ -1286,7 +1090,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
 
   async function leaveNow(stopSessions: boolean): Promise<void> {
     const failures: unknown[] = []
-    // A vault still attaching is the one being left: let it land first.
     if (activating !== null) {
       try {
         await activating
@@ -1332,8 +1135,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         ...inventory.pending,
         ...inventory.uncertain.keys(),
       ])
-      // Uncertain ids are drained via their original lease above, never by
-      // issuing another verb. Stop the rest, then remove unprompted sessions.
       const stops = Promise.allSettled(
         [...shutdownIds]
           .filter((id) => !inventory.uncertain.has(id) && !inventory.unpublished.has(id))
@@ -1376,8 +1177,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
               )
             })
       try {
-        // The native command and lease own their deadlines on Windows. A
-        // presentation timeout cannot stand in for joining that cleanup.
         const results = await (timedOut === null ? stops : Promise.race([stops, timedOut]))
         failures.push(
           ...results

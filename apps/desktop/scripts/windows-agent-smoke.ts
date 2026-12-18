@@ -68,8 +68,6 @@ const until = async (ready: () => boolean | Promise<boolean>) => {
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
 }
-// Read-only smoke regression probe for fixture-reported PIDs. It is not a
-// creation-identity witness, and a PID from this file is never used to signal.
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0)
@@ -103,8 +101,6 @@ function watchExit(child: ChildProcess) {
       resolve()
     }
     child.once('exit', settled)
-    // A synthetic not-started child has no OS process and emits close, not exit.
-    // Never substitute close for physical exit of a started helper.
     child.once('close', () => {
       if (child.pid === undefined) settled()
     })
@@ -114,7 +110,6 @@ function watchExit(child: ChildProcess) {
 
 function trackManaged(child: ManagedOwnedChild) {
   const platform = process.platform
-  // Observe from admission, before readiness, stdin writes, or a cleanup request.
   const joined = joinOwnedProgram(child, platform)
   const exit = watchExit(child)
   const outputs = [child.stdout, child.stderr].flatMap((stream, index) => {
@@ -163,7 +158,6 @@ function trackManaged(child: ManagedOwnedChild) {
         }),
       ])
       if (failures.size) {
-        // Fallback is the exact ChildProcess handle only, never a looked-up root PID.
         await attempt('managed fallback exit', async () => {
           if (exit.live()) ChildProcess.prototype.kill.call(child, 'SIGKILL')
           await exit.done
@@ -384,7 +378,6 @@ if(args[0]==='--pty') {
     assert.equal(resolveBin('claude', lookupEnv), shim)
     checks.push('Explorer Path/PATHEXT discovers actual npm shim')
   }
-  // Force the same fallback inside a genuine Electron GUI parent, not Node masquerading as it.
   const launch = {
     platform: 'win32' as const,
     resolve: () => null,
@@ -644,7 +637,6 @@ async function main() {
     },
     cleanup: async () => {
       const results = await Promise.allSettled(cleanup.map((stop) => Promise.resolve().then(stop)))
-      // Only probe known fixture PIDs, never signal rediscovered processes.
       const probes = await Promise.allSettled([...pendingPids].map(checkPidsGone))
       const failures = [...results, ...probes].flatMap((result) =>
         result.status === 'rejected' ? [result.reason] : [],

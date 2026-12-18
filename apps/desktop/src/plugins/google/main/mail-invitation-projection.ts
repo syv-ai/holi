@@ -24,16 +24,12 @@ export type InvitationCardSource = {
 
 type MailInvitation = Details & {
   bindingRevision: string
-  /** Echoed on an action; only main resolves a provider resource. */
   responseTargetKey: string | null
-  /** The response on the current writable target, independent of the displayed answer. */
   targetResponseStatus: RsvpStatus | null
   kind: 'invitation' | 'meeting'
   scope: 'single' | 'series' | 'occurrence'
   responseStatus: ResponsePresentation['status']
-  /** A current, verified Calendar answer, not a mail or journal fallback. */
   recordedResponseStatus: MailInvitation['responseStatus']
-  /** The latest corroborated Gmail reply, unless superseded by a Calendar response. */
   sentResponseStatus: InviteAnswer | null
   canRespond: boolean
   responsePending: boolean
@@ -51,7 +47,6 @@ type ResponsePresentation = {
   pending: boolean
 }
 
-/** Format an already resolved card. No provider or dispatch decision lives here. */
 export function projectMailInvitation({
   details,
   bindingRevision,

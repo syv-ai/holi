@@ -18,8 +18,6 @@ describe('managed merge provenance', () => {
     const remote = await makeRemote()
     const local = await makeClone(remote, 'local')
     const teammate = await makeClone(remote, 'teammate')
-    // Both clones start at the same remote commit; independent commits make
-    // the histories divergent without mutating the remote from the local clone.
     await commitFile(local, 'ours.md', 'ours\n')
     await commitFile(teammate, 'theirs.md', 'theirs\n')
     await plainGit(teammate, ['push', 'origin', 'HEAD:main'])

@@ -1,10 +1,3 @@
-/**
- * `holi`, for real: the generated script run against a live bridge, with
- * every command's real `cli` spec and a recording fake behind each one.
- *
- * Generated shell is the one thing in this codebase no other test would cover:
- * a quoting bug in it does not fail loudly, it sends a different argument.
- */
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -39,10 +32,7 @@ async function run(
   bin: string,
   args: string[],
   env: NodeJS.ProcessEnv,
-  /** What the script reads on stdin. Always passed, even empty: a pipe nobody
-   *  closes is a script that never returns. */
   input = '',
-  /** Where it runs: inside the test's vault, unless said otherwise. */
   cwd = dir,
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   try {
@@ -58,7 +48,6 @@ async function run(
 
 type Called = (name: string, params: Record<string, string>) => Promise<{ text: string }>
 
-/** Every real command, its run swapped for `called`. */
 function recording(called: Called): Record<string, AnyCapability> {
   const real: Record<string, AnyCapability> = {
     ...vaultCapabilities({
@@ -238,8 +227,6 @@ describe('when Holi is not running', () => {
   })
 
   it('reads the endpoint descriptor, never runs it', async () => {
-    // A local file could be replaced with shell-like content: parsing it as
-    // data must neither execute it nor accept it as a credential.
     await writeFile(join(dir, 'cli-endpoint.json'), `$(touch ${dir}/ran)\n`, { mode: 0o600 })
     const res = await run(bin, ['sync', 'status'], env)
     expect(res.code).toBe(1)
@@ -441,8 +428,6 @@ describe('JSON field projection usage', () => {
 
 describe('a command', () => {
   it('passes a path through verbatim, spaces and all', async () => {
-    // The CLI must not be the thing that mangles it, or the refusal names an
-    // argument the user never typed.
     const res = await run(bin, ['apps', 'open', 'My Apps/my app'], env)
     expect(res.code).toBe(0)
     expect(res.stdout).toBe('apps.open ok\n')
@@ -704,7 +689,6 @@ describe('a command that reads stdin', () => {
   it('runs once, with stdin, preserving paths with spaces', async () => {
     const res = await run(bin, ['x', 'echo', 'My notes/a b.md'], env, 'hello\nthere\n')
     expect(res).toMatchObject({ code: 0, stdout: 'hello\nthere\n\n' })
-    // The first leg ran nothing: a write never runs without its body.
     expect(ran).toHaveBeenCalledTimes(1)
     expect(ran).toHaveBeenCalledWith({ to: 'My notes/a b.md', body: 'hello\nthere\n' })
   })

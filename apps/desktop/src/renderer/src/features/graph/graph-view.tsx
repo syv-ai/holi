@@ -1,15 +1,3 @@
-/**
- * The vault as a graph (docs/features/graph.md): every note a dot, every
- * wiki-link between two notes a line. Tasks and memory are drawn with the
- * rest, each in its own colour; hidden files only while the tree shows them.
- *
- * Main builds the graph in one walk per ask (`notes.graph`), with no index
- * kept; this view asks again a moment after the vault's notes last changed,
- * and lays it out once, still, with d3-force in a worker
- * (`lib/graph-layout.ts`). A scroll pans, a pinch or ⌘-scroll zooms, a drag
- * on the background pans. A dot opens its note beside the graph; the note
- * being read is drawn in the theme colour.
- */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { fileRefreshToken, isTaskFilePath, MEMORY_DIR } from '@holi/shared'
@@ -26,17 +14,13 @@ import { activeRemoteAtom, showHiddenByVaultAtom, snapshotAtom } from '@/state/v
 
 type Graph = Awaited<ReturnType<typeof trpc.notes.graph.query>>
 
-/** Zoom past which every note is named, not just the lit ones. */
 const LABELS_AT = 1.6
 const ZOOM = { min: 0.1, max: 6 }
-/** Room round the fitted graph, in px. */
 const FIT_PAD = 48
-/** How long the vault's notes must be still before the graph is asked again. */
 const SETTLE_MS = 800
 const NO_POINTS: Point[] = []
 const NO_NEIGHBOURS = new Set<number>()
 
-/** A kind of dot: what the legend calls it, its fill, and the files it is. */
 interface DotKind {
   label: string
   fill: string
@@ -58,7 +42,6 @@ const NOTE: DotKind = {
   fill: 'fill-muted-foreground',
   match: () => true,
 }
-/** In the legend's order; the first that matches a path draws it. */
 const KINDS: readonly DotKind[] = [NOTE, TASK, MEMORY]
 
 function fillOf(path: string): string {
@@ -67,23 +50,16 @@ function fillOf(path: string): string {
   return NOTE.fill
 }
 
-/** A file's name, without its folders or its extension. */
 function labelOf(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1).replace(/(?<=.)\.[^./]+$/, '')
 }
 
 type Scan = { ok: true; graph: Graph } | { ok: false } | null
 
-/**
- * The vault's graph: asked once on open, then again once the notes have been
- * still a moment after a change. `retry` asks again now.
- */
 function useGraph(displayed: boolean): { scan: Scan; retry: () => void; attempt: number } {
   const remote = useAtomValue(activeRemoteAtom)
   const hidden = useAtomValue(showHiddenByVaultAtom)[remote ?? ''] ?? false
   const docs = useAtomValue(snapshotAtom).docs
-  // What the notes are and when each last changed: a new link is one of
-  // those changes, so the graph is asked again only then.
   const fingerprint = useMemo(
     () => docs.map((doc) => `${doc.path}\n${fileRefreshToken(doc)}`).join('\n'),
     [docs],
@@ -151,11 +127,6 @@ function useGraph(displayed: boolean): { scan: Scan; retry: () => void; attempt:
   return { scan, retry, attempt }
 }
 
-/**
- * Lays each graph out once, off the main thread, seeded from the last
- * layout so a new link moves the picture a little. What it answers is a
- * graph with ITS layout: the previous pair stays up meanwhile.
- */
 function useLayout(
   graph: Graph | null,
   displayed: boolean,
@@ -172,8 +143,6 @@ function useLayout(
   failedRef.current = failed
   const positions = useRef(new Map<string, Point>())
   const completed = useRef('')
-  // Once per shape, not per answer: an answer is a new object even when
-  // nothing in it changed.
   const shape = useMemo(
     () => (graph === null ? '' : JSON.stringify([graph.nodes, graph.edges])),
     [graph],
@@ -203,7 +172,6 @@ function useLayout(
           type: 'module',
         })
         worker.onerror = failedLayout
-        // Correlate this worker request and reply; randomness never runs during render.
         const id = Math.random()
         onMessage = (event) => {
           if (event.data.id === id) land(event.data.points)
@@ -236,11 +204,8 @@ export function GraphView({
   reading = null,
   displayed = true,
 }: {
-  /** Open a note beside the graph. */
   onOpen: (path: string) => void
-  /** The note being read beside the graph, drawn in the theme colour. */
   reading?: string | null
-  /** Whether the shell currently displays this graph, including split members. */
   displayed?: boolean
 }) {
   const { scan, retry, attempt } = useGraph(displayed)
@@ -259,8 +224,6 @@ export function GraphView({
     return out
   }, [drawn])
 
-  // Pan and zoom: screen = middle + (x, y) + k * point. The box exists
-  // only once there is a picture, so its listeners wait for one.
   const pictured = drawn !== null && drawn.nodes.length > 0
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -276,8 +239,6 @@ export function GraphView({
     return () => observer.disconnect()
   }, [pictured, displayed])
 
-  // Fit once the first layout and the box are both known; after that the
-  // view is the reader's.
   useEffect(() => {
     if (fitted.current || points.length === 0 || size.w === 0) return
     fitted.current = true
@@ -299,7 +260,6 @@ export function GraphView({
     })
   }, [points, size])
 
-  // Native and not passive, so a pinch zooms the graph rather than the page.
   useEffect(() => {
     const el = box.current
     if (!displayed || el === null) return
@@ -311,7 +271,6 @@ export function GraphView({
           return { ...v, x: v.x - event.deltaX, y: v.y - event.deltaY }
         }
         const k = Math.min(ZOOM.max, Math.max(ZOOM.min, v.k * Math.exp(-event.deltaY * 0.01)))
-        // The point under the pointer stays under it.
         const mx = event.clientX - rect.left - rect.width / 2
         const my = event.clientY - rect.top - rect.height / 2
         return {
@@ -363,7 +322,6 @@ export function GraphView({
   const leave = useCallback((i: number) => setHover((h) => (h === i ? null : h)), [])
   const nodes = drawn?.nodes ?? []
   const readingIndex = reading === null ? -1 : nodes.indexOf(reading)
-  // What is lit: the hovered note and its neighbours, else the read one's.
   const centre = hover ?? (readingIndex >= 0 ? readingIndex : null)
   const lit = useMemo(
     () =>
@@ -373,10 +331,6 @@ export function GraphView({
   const allNamed = view.k >= LABELS_AT
   const linkCount = drawn?.edges.length ?? 0
 
-  // The layers depend on the graph, its layout and what is lit, never on the
-  // view: a pan or zoom changes only the outer transform and `--graph-k`,
-  // which keeps strokes and labels their size on screen. Each node is
-  // memoised too, so a hover redraws only the nodes whose light changed.
   const edgeLayer = useMemo(
     () =>
       drawn?.edges.map(([a, b]) => (
@@ -487,7 +441,6 @@ export function GraphView({
   )
 }
 
-/** A line between two notes, a hairline at any zoom. */
 const GraphEdge = memo(function GraphEdge({
   from,
   to,
@@ -509,13 +462,11 @@ const GraphEdge = memo(function GraphEdge({
   )
 })
 
-/** Undo the zoom, so a label reads at the same size at any zoom. */
 const LABEL_STYLE = {
   '--label-size': 'calc(12px / var(--graph-k))',
   '--label-shift': 'calc(12px / var(--graph-k))',
 } as React.CSSProperties
 
-/** A note: a dot sized by its links, a link to open it beside the graph. */
 const GraphNode = memo(function GraphNode({
   path,
   fill,
@@ -552,7 +503,6 @@ const GraphNode = memo(function GraphNode({
       className={cn('motion-respond cursor-pointer outline-none', dim && 'opacity-40')}
       onPointerEnter={() => onEnter(index)}
       onPointerLeave={() => onLeave(index)}
-      // Focus lights a note as hover does: that is its focus treatment.
       onFocus={() => onEnter(index)}
       onBlur={() => onLeave(index)}
       onClick={() => onOpen(path)}

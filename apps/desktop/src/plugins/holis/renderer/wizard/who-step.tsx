@@ -1,4 +1,3 @@
-/** The wizard's "who" step: the Holi's face, name and description. */
 import {
   HOLI_COLOURS,
   HOLI_MASCOTS,
@@ -70,7 +69,7 @@ export function WhoStep({
         >
           {HOLI_COLOURS.map((c) => (
             <ToggleGroupItem key={c} value={c} aria-label={`Colour ${c}`}>
-              {/* The Holi's own colour: categorical identity, as data. */}
+              {}
               <span
                 className="size-4 rounded-full bg-(--swatch)"
                 style={{ '--swatch': c } as React.CSSProperties}
@@ -90,5 +89,3 @@ export function WhoStep({
     </div>
   )
 }
-
-// ── 4. What it does ───────────────────────────────────────────────────────

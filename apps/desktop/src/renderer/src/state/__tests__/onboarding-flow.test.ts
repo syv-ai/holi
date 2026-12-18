@@ -32,20 +32,15 @@ describe('reduce', () => {
   it('advance walks every act in order and stops at the threshold', () => {
     const s1 = reduce(s0, { type: 'advance' })
     expect(s1.act).toBe('naming')
-    // act2 cannot advance on a typed name that slugifies to nothing (an
-    // empty one is the default name, and advances)
     const unnamed = reduce(s1, { type: 'setName', name: '!!!' })
     expect(reduce(unnamed, { type: 'advance' }).act).toBe('naming')
     const named = reduce(s1, { type: 'setName', name: 'notes' })
     const plugins = reduce(named, { type: 'advance' })
     expect(plugins.act).toBe('plugins')
-    // The plugins and settings acts always advance: every row has a default,
-    // so there is nothing to fill in and nothing to block on.
     const settings = reduce(plugins, { type: 'advance' })
     expect(settings.act).toBe('settings')
     const threshold = reduce(settings, { type: 'advance' })
     expect(threshold.act).toBe('threshold')
-    // The threshold is the floor of "there is nowhere further".
     expect(reduce(threshold, { type: 'advance' }).act).toBe('threshold')
   })
 
@@ -53,7 +48,6 @@ describe('reduce', () => {
     expect(vaultSlug('')).toBe(DEFAULT_VAULT_NAME)
     expect(vaultSlug('   ')).toBe(DEFAULT_VAULT_NAME)
     expect(vaultSlug('Team Notes')).toBe('team-notes')
-    // Typed punctuation alone is not "nothing typed": it stays empty and blocks.
     expect(vaultSlug('!!!')).toBe('')
     expect(canAdvance({ ...s0, act: 'naming', name: '' })).toBe(true)
     expect(canAdvance({ ...s0, act: 'naming', name: '!!!' })).toBe(false)
@@ -77,8 +71,8 @@ describe('reduce', () => {
   it('back floors at startingAct and toggles out of join first', () => {
     const atJoin = reduce(reduce(s0, { type: 'advance' }), { type: 'toJoin' })
     expect(reduce(atJoin, { type: 'back', mode: 'first-run' }).view).toBe('form')
-    expect(reduce(s0, { type: 'back', mode: 'first-run' }).act).toBe('greeting') // already floor
-    expect(reduce({ ...s0, act: 'naming' }, { type: 'back', mode: 'add-vault' }).act).toBe('naming') // add-vault floor
+    expect(reduce(s0, { type: 'back', mode: 'first-run' }).act).toBe('greeting')
+    expect(reduce({ ...s0, act: 'naming' }, { type: 'back', mode: 'add-vault' }).act).toBe('naming')
   })
 
   it('created leaves the threshold in place and clears the pending state', () => {
@@ -132,8 +126,6 @@ describe('the settings the ritual collects', () => {
   const s0 = initialState('first-run', 'nthomsencph')
 
   it('starts from the descriptors’ own defaults', () => {
-    // Click straight through and the vault gets exactly what the seed wrote —
-    // the write is a no-op in effect, not a second opinion about the defaults.
     for (const d of VAULT_SETTING_DESCRIPTORS) {
       expect(s0.settings[d.key]).toEqual(d.default)
     }
@@ -158,8 +150,6 @@ describe('the settings the ritual collects', () => {
   })
 
   it('add-vault collects them too', () => {
-    // A second vault is asked the same questions as the first — it is a vault,
-    // not an afterthought.
     const added = initialState('add-vault', 'nthomsencph')
     expect(Object.keys(added.settings).sort()).toEqual(
       VAULT_SETTING_DESCRIPTORS.map((d) => d.key).sort(),

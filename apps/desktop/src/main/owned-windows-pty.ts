@@ -23,7 +23,6 @@ type OwnedPtyProcess = {
 }
 export type OwnedPtyLaunch = {
   ready: Promise<OwnedPtyProcess>
-  /** Joins native Job zero and output settlement; failures retain their original cause. */
   completion: Promise<void>
   stop(): Promise<void>
 }
@@ -62,7 +61,6 @@ const MAX_FRAME = 1024 * 1024
 
 type Exit = { exitCode: number; signal?: number }
 
-/** Node-pty inherits the helper's native Job; no post-creation PID attachment occurs. */
 export function launchOwnedWindowsPty(
   options: OwnedWindowsPtyOptions,
   runtime: Runtime = production,
@@ -211,7 +209,6 @@ export function launchOwnedWindowsPty(
     if (!node) throw new Error('Bundled Windows Node runtime unavailable')
     const plan = ownedPtyHostPlan(node, runtime.modulePath(), options)
     child = runtime.spawn(plan, process.env)
-    // Observe the original native lease before reading any protocol events.
     const native = joinOwnedProgram(child, 'win32')
     void native
       .then(
@@ -228,8 +225,6 @@ export function launchOwnedWindowsPty(
             if (!stopped && (!exit || result.code !== 0))
               throw new Error('Windows PTY helper ended without complete terminal output')
             if (admitted && !exit && stopped) {
-              // Job cancellation can end the helper before a root status record.
-              // -1 denotes unavailable status, never the helper's exit code.
               emitExit({ exitCode: -1 })
             }
           } catch (cause) {

@@ -12,12 +12,52 @@ import {
   VAULT_ROOT_ENV,
 } from '../main/codex'
 import type { BridgeRoute } from '../../../main/plugin-api'
-import { delimiter } from 'node:path'
+import { delimiter, join } from 'node:path'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 
 const TARGET = { root: '/Users/ada/Holi/syv/vault', configDir: '/home/.codex', binDir: '/holi/bin' }
 const SIGNAL = new AbortController().signal
 
 describe('the Codex provider', () => {
+  it('admits only history in the command-selected Codex home with the exact native id and cwd', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-codex-history-'))
+    try {
+      const home = join(root, 'effective-home')
+      const cwd = join(root, 'vault')
+      const id = '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51'
+      const dir = join(home, 'archived_sessions', '2026')
+      await mkdir(dir, { recursive: true })
+      await writeFile(
+        join(dir, 'saved.jsonl'),
+        `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`,
+      )
+      const provider = codexProvider({ resolveBin: () => '/codex' })
+      const command = provider.terminal(TARGET, { resume: id })!
+      command.env.CODEX_HOME = home
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      expect(await provider.canResume?.(command, cwd, `${id.slice(0, -1)}2`)).toBe(false)
+      expect(await provider.canResume?.(command, `${cwd}-other`, id)).toBe(false)
+      await writeFile(
+        join(dir, 'saved.jsonl'),
+        `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n${JSON.stringify({ type: 'response_item', content: 'synthetic'.repeat(200000) })}\n`,
+      )
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      await writeFile(
+        join(dir, 'duplicate.jsonl'),
+        `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`,
+      )
+      expect(await provider.canResume?.(command, cwd, id)).toBe(false)
+      await rm(join(dir, 'duplicate.jsonl'))
+      await writeFile(
+        join(dir, 'saved.jsonl'),
+        `${JSON.stringify({ type: 'unrelated' })}\n${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`,
+      )
+      expect(await provider.canResume?.(command, cwd, id)).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
   const codex = codexProvider({ resolveBin: () => '/usr/local/bin/codex' })
 
   it('runs Codex with its hook, notifications, and host-owned session identity', () => {
@@ -26,7 +66,6 @@ describe('the Codex provider', () => {
       generation: '0123456789abcdef0123456789abcdef',
     })
     expect(cmd?.bin).toBe('/usr/local/bin/codex')
-    // An approval prompt prints OSC 9, which the terminal reads as needs-you.
     expect(cmd?.args).toEqual(['-c', notifyOverride(), '-c', NOTIFICATIONS_OVERRIDE])
     expect(NOTIFICATIONS_OVERRIDE).toBe('tui.notifications=["approval-requested"]')
     expect(cmd?.env[SESSION_ENV]).toBe('p0123456789ab')
@@ -43,7 +82,6 @@ describe('the Codex provider', () => {
         .terminal(TARGET, { resume: '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51', prompt: 'go on' })
         ?.args.slice(4),
     ).toEqual(['resume', '--', '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51', 'go on'])
-    // Only ever a UUID, never a flag.
     expect(() => codex.terminal(TARGET, { resume: '--yolo' })).toThrow()
   })
 
@@ -69,9 +107,6 @@ describe('the Codex provider', () => {
 
 describe('the Codex turn report', () => {
   it('consumes an attributed Codex notify fixture and ignores additive fields', () => {
-    // Payload keys observed in rust-v0.169.0 legacy_notify.rs:
-    // https://github.com/openai/codex/blob/d32063f96c2dff1dc96af839b3952abb6acfeda4/codex-rs/hooks/src/legacy_notify.rs
-    // The fixture's type and future field are synthetic; payload keys are observed source fields.
     const notifyFixture = {
       type: 'agent-turn-complete',
       'thread-id': '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51',

@@ -1,7 +1,3 @@
-/**
- * What other plugins ask of the tasks (`@holi/shared`'s `plugin-wire.ts`): the
- * draft Google sends fits what `tasks.create` takes.
- */
 import { expectTypeOf, test } from 'vitest'
 import type { TaskCreateDraft } from '@holi/shared'
 import type { CreateTaskInput } from '../main/capabilities'

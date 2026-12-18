@@ -1,12 +1,7 @@
-/**
- * Toggle-aware inline formatting. Pure functions over EditorState →
- * TransactionSpec so they are headless-testable; the keymap wraps them as
- * commands.
- */
 import type { EditorState, TransactionSpec } from '@codemirror/state'
 import { keymap } from '@codemirror/view'
 
-/** @public exported for its test */
+/** @public */
 export function toggleInline(state: EditorState, marker: string): TransactionSpec | null {
   const sel = state.selection.main
   let { from, to } = sel
@@ -22,7 +17,6 @@ export function toggleInline(state: EditorState, marker: string): TransactionSpe
   const inner = state.sliceDoc(from, to)
 
   if (before === marker && after === marker) {
-    // **|hello|** → strip surrounding markers
     return {
       changes: [
         { from: from - len, to: from },
@@ -32,7 +26,6 @@ export function toggleInline(state: EditorState, marker: string): TransactionSpe
     }
   }
   if (inner.startsWith(marker) && inner.endsWith(marker) && inner.length >= 2 * len) {
-    // |**hello**| → strip markers inside the selection
     return {
       changes: { from, to, insert: inner.slice(len, inner.length - len) },
       selection: { anchor: from, head: to - 2 * len },
@@ -47,22 +40,19 @@ export function toggleInline(state: EditorState, marker: string): TransactionSpe
   }
 }
 
-/** @public exported for its test */
+/** @public */
 export function toggleLink(state: EditorState): TransactionSpec | null {
   const sel = state.selection.main
   if (sel.empty) return null
   const text = state.sliceDoc(sel.from, sel.to)
   const insert = `[${text}](url)`
-  const urlStart = sel.from + text.length + 3 // past "[text]("
+  const urlStart = sel.from + text.length + 3
   return {
     changes: { from: sel.from, to: sel.to, insert },
     selection: { anchor: urlStart, head: urlStart + 3 },
   }
 }
 
-/** Handled even with nothing to wrap: in the editor these keys are always the
- *  editor's, so ⌘B with the caret between words does not fall through to the
- *  sidebar's ⌘B (`lib/shortcuts.ts`). */
 function run(marker: string) {
   return (view: { state: EditorState; dispatch(spec: TransactionSpec): void }): boolean => {
     const spec = toggleInline(view.state, marker)
@@ -71,8 +61,6 @@ function run(marker: string) {
   }
 }
 
-/** ⌘/Ctrl-B bold, ⌘I italic, ⌘E inline code, ⌘K link, ⌘⇧X or ⌘⇧S
- *  strikethrough (⌘⇧S is ReUI's and Tiptap's). */
 export const formattingKeymap = keymap.of([
   { key: 'Mod-b', run: run('**') },
   { key: 'Mod-i', run: run('*') },

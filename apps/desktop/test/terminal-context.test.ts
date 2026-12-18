@@ -1,9 +1,3 @@
-/**
- * The bottom panel's context chips, main side (docs/features/status-bar.md):
- * reading OSC 7 off a PTY's stream, the cwd it names, the lsof fallback, the
- * git summary against a real repository, and the shell integration run by a
- * real zsh and bash.
- */
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
@@ -33,7 +27,6 @@ describe('OSC 7', () => {
     expect(scan('out\x1b')).toEqual([])
     expect(scan(']7;file://h/')).toEqual([])
     expect(scan('b c\x1b\\% \x1b]7;file://h/d\x07')).toEqual(['file://h/b c', 'file://h/d'])
-    // Another OSC is not this one.
     expect(scan('\x1b]0;title\x07\x1b]2;x\x07')).toEqual([])
   })
 
@@ -104,7 +97,6 @@ describe('git summary', () => {
     expect(await gitSummary(dir)).toBeNull()
 
     await git('init', '-q', '-b', 'trunk')
-    // No commit yet: everything is new.
     await writeFile(join(dir, 'a.md'), 'one\ntwo\n')
     await git('add', 'a.md')
     expect(await gitSummary(dir)).toEqual({ branch: 'trunk', files: 1, added: 2, removed: 0 })
@@ -116,7 +108,6 @@ describe('git summary', () => {
     await mkdir(join(dir, 'sub'))
     await writeFile(join(dir, 'sub', 'b.md'), 'new\n')
     await git('checkout', '-q', '-b', 'feat/x')
-    // From a subfolder: the summary is the whole work tree's.
     expect(await gitSummary(join(dir, 'sub'))).toEqual({
       branch: 'feat/x',
       files: 2,
@@ -144,9 +135,6 @@ describe.skipIf(process.platform === 'win32')('shell integration', () => {
       await writeFile(join(home, '.zprofile'), 'echo MINE_PROFILE\n')
       await writeFile(join(home, '.zshrc'), "echo MINE_RC\nPROMPT='mine> '\n")
       await writeFile(join(home, '.zlogin'), 'echo MINE_LOGIN\n')
-      // A test worker launched from tmux has a controlling terminal even though
-      // execFile pipes stdin. Interactive zsh reads /dev/tty instead of that
-      // pipe unless it starts a new session.
       const run = exec(
         '/usr/bin/perl',
         [
@@ -175,7 +163,6 @@ describe.skipIf(process.platform === 'win32')('shell integration', () => {
       const reported = [...out.matchAll(/\x1b\]7;([^\x07]*)\x07/g)].map((m) => parseOsc7(m[1]!))
       expect(reported).toContain(home)
       expect(reported).toContain(join(home, 'a b', 'é'))
-      // ZDOTDIR is theirs again (unset, as it was), and so is the history.
       expect(out).toContain(`Z=unset H=${home}/.zsh_history`)
     },
   )
@@ -190,7 +177,6 @@ describe.skipIf(process.platform === 'win32')('shell integration', () => {
       )
       const run = exec('/bin/bash', ['--init-file', join(shim, 'bash-init.sh'), '-i'], {
         cwd: home,
-        // UTF-8, or readline reads the é as a meta key.
         env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, LANG: 'en_US.UTF-8' },
       })
       run.child.stdin!.end('cd "a b/é"\nexit\n')

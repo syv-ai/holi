@@ -10,19 +10,20 @@ import type { OpenArgs } from '../main/host/terminals'
 import type { SessionSummary } from '../main/claude/listing'
 import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 
-// Pi accepts repeated native append options (including file names); preserve
-// their separate values rather than turning a native file option into prose.
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'holi-pi-document-'))
   await mkdir(join(root, 'notes'))
   await writeFile(join(root, 'notes/A.md'), '# A')
   await writeFile(join(root, 'notes/B.md'), '# B')
   await writeFile(join(root, 'role.md'), 'Native preset file supplement')
+  const piDir = join(root, 'pi-agent')
+  const sessionDir = join(root, 'native-sessions')
+  await mkdir(sessionDir)
   let persisted: unknown = {}
   const opened: OpenArgs[] = []
   const active = new Map<string, OpenArgs>()
   const provider = withPreset(
-    piProvider({ resolveBin: () => '/test/pi' }),
+    piProvider({ resolveBin: () => '/test/pi', env: () => ({ PI_CODING_AGENT_DIR: piDir }) }),
     () =>
       ({
         id: 'pi',
@@ -30,6 +31,8 @@ async function fixture() {
         command: {
           bin: 'pi',
           args: [
+            '--session-dir',
+            sessionDir,
             '--append-system-prompt',
             'role.md',
             '--append-system-prompt',
@@ -71,7 +74,19 @@ async function fixture() {
         discard: async () => true,
       },
     })
-  return { root, opened, makeHost }
+  return {
+    root,
+    opened,
+    makeHost,
+    persistHistory: async (host: ReturnType<typeof makeHost>, sessionId: string) => {
+      const conversationId = host.sessions().find((row) => row.id === sessionId)?.conversationId
+      if (!conversationId) throw new Error('Pi did not assign a native conversation id')
+      await writeFile(
+        join(sessionDir, `${conversationId}.jsonl`),
+        `${JSON.stringify({ type: 'session', id: conversationId, cwd: root, timestamp: '2026-12-18T00:00:00.000Z' })}\n`,
+      )
+    },
+  }
 }
 
 describe('Pi document lifecycle', () => {
@@ -82,6 +97,7 @@ describe('Pi document lifecycle', () => {
     try {
       const started = await first.start('pi', { documentPath: 'notes/A.md' }, () => true)
       if (!started.ok) throw new Error(started.message)
+      await f.persistHistory(first, started.sessionId)
       const verify = (args: string[]) => {
         const supplements = args.filter(
           (_arg, index) => args[index - 1] === '--append-system-prompt',
@@ -125,6 +141,7 @@ describe('Pi document lifecycle', () => {
       try {
         const started = await host.start('pi', { documentPath: 'notes/A.md' }, () => true)
         if (!started.ok) throw new Error(started.message)
+        await f.persistHistory(host, started.sessionId)
         await rm(join(f.root, 'notes/A.md'))
         if (kind === 'symlink')
           await symlink(join(f.root, 'notes/B.md'), join(f.root, 'notes/A.md'))

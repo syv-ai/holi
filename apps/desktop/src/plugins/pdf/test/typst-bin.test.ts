@@ -36,7 +36,6 @@ describe('typstDownloadUrl', () => {
 
 describe('cachedBinPath', () => {
   it('is versioned so a pin bump lands in a fresh dir', () => {
-    // The binary name follows process.platform; on a unix dev machine it is `typst`.
     expect(cachedBinPath('/u/typst')).toBe(`/u/typst/typst-${TYPST_VERSION}/typst`)
   })
 })

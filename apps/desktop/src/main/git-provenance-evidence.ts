@@ -1,5 +1,3 @@
-/** Internal, invocation-scoped Git provenance evidence. */
-/** Parse the raw commit headers once for both provenance paths. */
 export function rawCommitParents(raw: string): string[] {
   const separator = raw.indexOf('\n\n')
   if (separator < 0) throw new Error('Malformed commit object')
@@ -10,10 +8,6 @@ export function rawCommitParents(raw: string): string[] {
     .map((line) => line.slice('parent '.length))
 }
 
-/**
- * Parse a separately captured, bounded Trace2 stream. Incomplete stream
- * delivery is rejected by the caller; this parser never sees diagnostics.
- */
 export function traceHasOnlyManagedBuiltins(
   trace: string,
   rootCommand: 'merge' | 'commit',
@@ -107,8 +101,6 @@ export function traceHasOnlyManagedBuiltins(
           return false
         const key = `${sid}:${event.child_id}`
         if (!childStarts.has(key)) return false
-        // Git versions can report maintenance's completion twice. Identical
-        // repeated parent notifications do not make the child ambiguous.
         const previous = childExits.get(key)
         if (previous !== undefined && previous !== event.code) return false
         childExits.set(key, event.code as number)
@@ -142,8 +134,6 @@ export function traceHasOnlyManagedBuiltins(
   )
     return false
 
-  // Child processes must have their own complete Trace2 session, and no nested
-  // child execution is allowed under an otherwise-recognized builtin.
   const expectedSids = new Set([rootSid])
   for (const [key, child] of childStarts) {
     const pid = childPids.get(key)

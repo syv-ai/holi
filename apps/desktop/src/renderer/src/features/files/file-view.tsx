@@ -1,28 +1,10 @@
-/**
- * A vault file that is not a note or an app, opened in a tab. A plugin that
- * claims the path with a view shows it (PDF, a community plugin's files);
- * otherwise `fileKind` decides: an image in an image view, an office document
- * in a placeholder, and anything else, css, yaml, json, `.gitignore` or `.env`,
- * as code, editable on arrival like a note.
- *
- * Code is the plain CodeMirror editor (`plainTextExtensions`) dressed as
- * ReUI's code block, its Shiki colours and its measures (`codeLook`), with
- * line numbers. It saves like a note: shortly after the last
- * keystroke, the file whole. A json or yaml file that does not parse is not
- * saved until it does (`syntaxValid`; the editor's own strip says why), so a
- * half-typed settings file never reaches the vault. Its header is a
- * document's: the breadcrumb, the save state and History (`FileHistoryButton`).
- *
- * An html file opens rendered (`HtmlPage`, its scripts running in a sandboxed
- * frame), and the header's Source toggle shows the same editor instead.
- */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { fileKind, fileRefreshToken, readableDoc } from '@holi/shared'
+import { fileKind, fileRefreshToken, findHeadingLine, readableDoc } from '@holi/shared'
 import { Annotation, Compartment, EditorState, Prec } from '@codemirror/state'
 import { lintGutter } from '@codemirror/lint'
 import { findNext, findPrevious } from '@codemirror/search'
 import { EditorView, highlightActiveLineGutter, lineNumbers } from '@codemirror/view'
-import { useAtomValue, useSetAtom } from 'jotai'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { CodeXmlIcon, FileTextIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 
@@ -37,9 +19,10 @@ import { languageIdForPath, syntaxValid } from '@/editor/languages'
 import { registerBuffer } from '@/lib/buffer-registry'
 import { trpc } from '@/lib/trpc'
 import { useDisplayedRevision } from '@/hooks/use-displayed-revision'
-import { vaultAssetUrl } from '@/lib/vault-asset'
+import { useBinaryFileDisplay } from '@/hooks/use-binary-file-display'
 import { sawText } from '@/state/doc-changes'
 import { editorSelectionAtom } from '@/state/ui-report'
+import { pendingHeadingAtom } from '@/state/open-document'
 import { useViewMemory } from '@/state/view-memory'
 import { vimCodeEditingAtom } from '@/state/preferences'
 import { useVimEditor } from '@/editor/vim'
@@ -100,10 +83,8 @@ function FileHeader({
 
 type SaveState = SaveStatusKind
 
-/** An MDX source: inert, checked, and Markdown's way back (`MdxDowngradeButton`). */
 const isMdxPath = (path: string) => /\.mdx$/i.test(path)
 
-/** How long after the last keystroke a text file is written. */
 const SAVE_DELAY_MS = 600
 const externalReload = Annotation.define<boolean>()
 
@@ -114,18 +95,14 @@ const SAVE_LABEL: Record<SaveState, string> = {
   error: 'Not saved',
 }
 
-/** What a text file's tab shows: the page it renders to, or its text. */
 type FileMode = 'rendered' | 'source'
 
-/** An html file opens as the page it is; every other text file as its text. */
 /** @public */
 export function initialFileMode(path: string): FileMode {
-  // Vault-app source is an explicit editing surface, not another rendered app.
   if (/\.app\/index\.html$/i.test(path)) return 'source'
   return languageIdForPath(path) === 'html' ? 'rendered' : 'source'
 }
 
-/** The header's switch between an html file's page and its text. */
 function SourceToggle({
   mode,
   onModeChange,
@@ -154,10 +131,8 @@ function SourceToggle({
 type Load =
   { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; text: string }
 
-/** True only when FileView will choose the core CodeMirror editor. */
 export function isCoreTextFilePath(path: string, claims: readonly PathClaim[]): boolean {
   if (/\.md$/i.test(path)) return false
-  // MDX remains an inert source file even if a future file-kind or plugin claims it.
   if (isMdxPath(path)) return true
   if (claims.some((claim) => claim.view !== undefined && claim.match(path))) return false
   const kind = fileKind(path)
@@ -174,13 +149,6 @@ function FileLoading({ label }: { label: string }) {
   )
 }
 
-/**
- * The file in CodeMirror, saving as it is typed. `text` is the file as the
- * view last knew it; a change on disk arrives through it and replaces the
- * document unless local edits are still pending, which win. ⌘F opens the
- * find bar over the text (`code-find-bar.tsx`), seeded with the selection
- * when it is one line; ⌘G and ⇧⌘G step from the text too while it is open.
- */
 function TextEditor({
   path,
   text,
@@ -224,26 +192,13 @@ function TextEditor({
   const callbacks = useRef({ onSaved, onSaveState })
   callbacks.current = { onSaved, onSaveState }
   const [view, setView] = useState<EditorView | null>(null)
-  /** The find bar, open while set; a new request refocuses it. */
   const [find, setFind] = useState<FindRequest | null>(null)
   const [count, setCount] = useState<FindCount>({ total: 0, current: null })
-  /** What keeps an MDX file from going back to Markdown, as typed. */
   const [mdxOnly, setMdxOnly] = useState<MdxOnlySyntax | null>(() =>
     isMdxPath(path) ? mdxOnlySyntax(text) : null,
   )
   const [displayVersion, setDisplayVersion] = useState(0)
   const frozenRef = useRef(false)
-  useDisplayedRevision({
-    remote,
-    path,
-    displayed: visible && sourceDisplayed && view !== null,
-    version: displayVersion,
-    matches: (captured) =>
-      !frozenRef.current &&
-      viewRef.current !== null &&
-      viewRef.current.state.doc.toString() === captured,
-  })
-
   const setEditorSelection = useSetAtom(editorSelectionAtom)
   const reportSelection = useRef(setEditorSelection)
   reportSelection.current = setEditorSelection
@@ -266,6 +221,20 @@ function TextEditor({
     preview: { requested: previewRequested, host: previewHost },
   })
   const mdxSourceChanged = mdx.sourceChanged
+  useDisplayedRevision({
+    remote,
+    path,
+    displayed:
+      visible && (sourceDisplayed || (previewRequested && mdx.displayed?.current() === true)),
+    version: displayVersion,
+    mdxExecution: sourceDisplayed ? undefined : mdx.displayed?.reference,
+    matches: (captured) =>
+      !frozenRef.current &&
+      viewRef.current !== null &&
+      viewRef.current.state.doc.toString() === captured &&
+      (sourceDisplayed ||
+        (previewRequested && mdx.displayed?.source === captured && mdx.displayed.current())),
+  })
   const visibility = useRef(visible && sourceDisplayed)
   const focusState = useRef(focused)
   focusState.current = focused
@@ -294,13 +263,10 @@ function TextEditor({
   useEffect(() => {
     const host = hostRef.current
     if (host === null || remote === null) return
-    // Where this file was left, when it was open before: the caret clamped
-    // to the text as it is now.
     const spot = memory.get(remote, path)
     const length = lastText.current.length
     const clamp = (at: number) => Math.min(Math.max(at, 0), length)
 
-    /** Write the text now; `gated` holds it back while its syntax is broken. */
     function write(view: EditorView, gated: boolean, captured = false): Promise<void> {
       window.clearTimeout(saveTimer.current)
       saveTimer.current = undefined
@@ -338,8 +304,6 @@ function TextEditor({
         selection:
           spot === undefined ? undefined : { anchor: clamp(spot.anchor), head: clamp(spot.head) },
         extensions: [
-          // The code block's look: no soft wrap, as in the block. MDX is
-          // prose, so it keeps the wrap a note has.
           ...(isMdxPath(path)
             ? plainTextExtensions(path)
             : plainTextExtensions(path).filter(
@@ -365,7 +329,6 @@ function TextEditor({
             if (update.selectionSet) {
               const { anchor, head } = update.state.selection.main
               memory.note(remote, path, { anchor, head })
-              // A caret clears this file's report, never another's.
               if (focusState.current) publishCurrentSelection(update.view)
             }
             if (!update.docChanged) return
@@ -389,15 +352,12 @@ function TextEditor({
     const scroller = view.scrollDOM
     if (spot !== undefined) {
       scroller.scrollTop = spot.scrollTop
-      // Again once the editor has measured, should it not have yet.
       requestAnimationFrame(() => {
         scroller.scrollTop = spot.scrollTop
       })
     }
     const noteScroll = () => memory.note(remote, path, { scrollTop: scroller.scrollTop })
     scroller.addEventListener('scroll', noteScroll, { passive: true })
-    // A rename, move, delete, vault switch or quit writes the edit first, to
-    // the path it was typed at, broken syntax and all; ⌘S keeps the gate.
     const unregister = registerBuffer(
       () => write(view, false, true),
       () => save(view),
@@ -417,7 +377,6 @@ function TextEditor({
       unregister()
       leaveWriter.current = null
       scroller.removeEventListener('scroll', noteScroll)
-      // A closed editor leaves what it showed for `doc-changes.ts`.
       sawText(remote, path, view.state.doc.toString())
       if (dirty.current) void save(view).catch(() => undefined)
       view.destroy()
@@ -433,7 +392,6 @@ function TextEditor({
     if (wasVisible && !(visible && sourceDisplayed)) {
       const current = viewRef.current
       if (current !== null) {
-        // Keep the last selected passage available when the agent becomes active.
         sawText(remote!, path, current.state.doc.toString())
         if (dirty.current) void leaveWriter.current?.(current).catch(() => undefined)
       }
@@ -445,7 +403,6 @@ function TextEditor({
     if (focused && viewRef.current !== null) publishCurrentSelection(viewRef.current)
   }, [focused, path, publishCurrentSelection, view])
 
-  // A change on disk comes back in, unless local edits are still pending.
   useEffect(() => {
     const view = viewRef.current
     if (view === null || text === lastText.current) return
@@ -456,6 +413,25 @@ function TextEditor({
       annotations: externalReload.of(true),
     })
   }, [text])
+
+  const [pendingHeading, setPendingHeading] = useAtom(pendingHeadingAtom)
+  useEffect(() => {
+    if (
+      !isMdxPath(path) ||
+      !visible ||
+      !sourceDisplayed ||
+      !focused ||
+      view === null ||
+      pendingHeading?.path !== path
+    )
+      return
+    const line = findHeadingLine(view.state.doc.toString(), pendingHeading.heading)
+    if (line !== null) {
+      view.dispatch({ selection: { anchor: view.state.doc.line(line).from }, scrollIntoView: true })
+      view.focus()
+    }
+    setPendingHeading(null)
+  }, [path, visible, sourceDisplayed, focused, view, pendingHeading, setPendingHeading])
 
   function openFind() {
     const current = viewRef.current
@@ -560,6 +536,12 @@ function TextFileView({
   const [vimMode, setVimMode] = useState('')
   const [mode, setMode] = useState(() => initialFileMode(path))
   const [mdxMode, setMdxMode] = useState<'source' | 'preview'>('source')
+  const pendingHeading = useAtomValue(pendingHeadingAtom)
+  useEffect(() => {
+    if (isMdxPath(path) && visible && focused && pendingHeading?.path === path) {
+      setMdxMode('source')
+    }
+  }, [path, visible, focused, pendingHeading])
   const renders = initialFileMode(path) === 'rendered'
   const [mdxTrust, setMdxTrust] = useState<{ context: string | null; trusted: boolean }>({
     context: null,
@@ -595,8 +577,6 @@ function TextFileView({
     }
   }, [remote, path, attempt])
 
-  // A change on disk (a pull, the agent) is read back in; the editor decides
-  // whether its pending edits keep it out.
   const ready = load.kind === 'ready'
   useEffect(() => {
     const previous = observedFile.current
@@ -629,7 +609,6 @@ function TextFileView({
     return () => {
       live = false
     }
-    // Reconsider a file version skipped while the initial read was pending.
   }, [refreshToken, remote, path, ready, mtime])
 
   return (
@@ -664,7 +643,9 @@ function TextFileView({
           />
         </div>
       ) : null}
-      {mode === 'rendered' ? <HtmlPage path={path} version={refreshToken} /> : null}
+      {mode === 'rendered' ? (
+        <HtmlPage path={path} version={refreshToken} remote={remote} displayed={visible} />
+      ) : null}
       <div className="flex min-h-0 flex-1 flex-col" hidden={mode === 'rendered'}>
         {load.kind === 'error' ? (
           <ErrorState
@@ -679,7 +660,6 @@ function TextFileView({
             path={path}
             text={load.text}
             onSaved={(text) => {
-              // A read begun before this write cannot replace its durable result.
               writeGeneration.current++
               setLoad({ kind: 'ready', text })
               setSourceRevision((revision) => revision + 1)
@@ -702,24 +682,89 @@ function TextFileView({
   )
 }
 
-function ImageFileView({ path }: { path: string }) {
+function ImageFileView({
+  path,
+  remote,
+  visible,
+  focused,
+}: {
+  path: string
+  remote: string | null
+  visible: boolean
+  focused: boolean
+}) {
+  const meta = useAtomValue(snapshotAtom).files.find((file) => file.path === path)
+  const refreshToken = fileRefreshToken(meta)
+  const display = useBinaryFileDisplay({ remote, path, visible, focused, version: refreshToken })
+  const [asset, setAsset] = useState<{ url: string; generation: number } | null>(null)
+  const imageRef = useRef<HTMLImageElement>(null)
+  useEffect(() => {
+    if (!display.source) {
+      setAsset(null)
+      return
+    }
+    const url = URL.createObjectURL(new Blob([display.source.bytes], { type: imageMime(path) }))
+    setAsset({ url, generation: display.source.generation })
+    return () => URL.revokeObjectURL(url)
+  }, [display.source, path])
+  const installed = asset !== null && asset.generation === display.source?.generation ? asset : null
+  const { presented } = display
+  const loaded = useCallback(
+    (image: HTMLImageElement) => {
+      if (!installed || !visible || !focused || image.src !== installed.url) return
+      if (image.complete && image.naturalWidth > 0 && image.naturalHeight > 0)
+        presented(installed.generation)
+    },
+    [installed, visible, focused, presented],
+  )
+  useEffect(() => {
+    if (imageRef.current) loaded(imageRef.current)
+  }, [loaded])
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <FileHeader path={path} />
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-        <img
-          src={vaultAssetUrl(path)}
-          alt={basename(path)}
-          className="max-h-full max-w-full rounded-md object-contain outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
-        />
+        {installed ? (
+          <img
+            ref={imageRef}
+            key={installed.url}
+            src={installed.url}
+            alt={basename(path)}
+            onLoad={(event) => loaded(event.currentTarget)}
+            onError={() => display.failed(installed.generation, 'This image could not be decoded.')}
+            className="max-h-full max-w-full rounded-md object-contain outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+          />
+        ) : display.error ? (
+          <ErrorState
+            title="Unable to load image"
+            message={display.error}
+            onRetry={display.retry}
+          />
+        ) : (
+          <FileLoading label="Loading image" />
+        )}
       </div>
     </div>
   )
 }
 
-/** A rich format nothing here renders, an office document or a PDF with its
- *  plugin off. It stays in the vault and syncs; there is deliberately no
- *  "open elsewhere", so the file is not edited outside the vault's history. */
+function imageMime(path: string): string {
+  const extension = path.split('.').pop()?.toLowerCase()
+  return (
+    {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      gif: 'image/gif',
+      webp: 'image/webp',
+      svg: 'image/svg+xml',
+      avif: 'image/avif',
+      bmp: 'image/bmp',
+      ico: 'image/x-icon',
+    }[extension ?? ''] ?? 'application/octet-stream'
+  )
+}
+
 function UnviewableFile({ path }: { path: string }) {
   const kind = fileKind(path)
   return (
@@ -762,7 +807,16 @@ export function FileView({
       <TextFileView key={remote + ':' + path} path={path} visible={visible} focused={focused} />
     )
   const kind = fileKind(path)
-  if (kind === 'image') return <ImageFileView key={path} path={path} />
+  if (kind === 'image')
+    return (
+      <ImageFileView
+        key={remote + ':' + path}
+        path={path}
+        remote={remote}
+        visible={visible}
+        focused={focused}
+      />
+    )
   if (kind === 'doc' || kind === 'pdf') return <UnviewableFile path={path} />
   return <TextFileView key={remote + ':' + path} path={path} visible={visible} focused={focused} />
 }

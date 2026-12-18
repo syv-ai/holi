@@ -16,6 +16,9 @@ import { NO_TOOLS, type PiRpcOptions } from '../main/pi/rpc'
 import { createPiBackground } from '../main/pi/background'
 import { activationOwnership } from '../main/host/ownership'
 import { agentCapabilities } from '../main/host/capabilities'
+import { admitAgentSessions, createOwnedOperationTracker } from '../main/host/session-admission'
+import { createCommunityAgentDelegation } from '../../community/main/agent-delegation'
+import type { PrivateRouteHandler } from '../../../main/plugin-api'
 import type { CapabilityContext } from '../../../main/capabilities/registry'
 import { inspectPosixOwnership, ownedProcessDrain } from '../../../main/plugin-api'
 import { posixFixtureLedger } from '../../../../test/fixtures/posix-fixture-ledger'
@@ -185,7 +188,6 @@ describe.skipIf(process.platform === 'win32')('Pi durable ownership', () => {
         const [entry] = scope.entries()
         const retired = `${entry}.retired`
         if (mode === 'retire') {
-          // Fail the real operation after the ownership directory moved.
           vi.mocked(rmSync).mockImplementation((path, options) => {
             if (path === retired) throw original
             fs.rmSync(path, options)
@@ -368,7 +370,6 @@ describe.skipIf(process.platform === 'win32')('Pi durable ownership', () => {
         expect(readFileSync(join(entry!, 'link'), 'utf8')).toContain(`explicit ${run.sessionId}\n`)
         const outcome = '{"type":"agent_settled"}\n'
         if (route === 'leave') {
-          // The RPC turn completes live, but the process exits before its reply.
           rpc.stdout.write(outcome)
           await vi.advanceTimersByTimeAsync(0)
           expect(bracket).toHaveBeenCalledWith(run.sessionId, 'end')
@@ -465,7 +466,6 @@ describe.skipIf(process.platform === 'win32')('Pi durable ownership', () => {
         if (mode !== 'finalizer') {
           rpc.stdout.destroy(mode === 'stdout-error' ? original : undefined)
           await tick()
-          // Native is still pending and the child has not emitted close.
           expect(readFileSync(failed, 'utf8')).toContain(
             mode === 'stdout-error' ? String(original) : 'Pi RPC stdout closed before end.',
           )
@@ -559,7 +559,7 @@ describe.skipIf(process.platform === 'win32')('Pi durable ownership', () => {
     const nonLaunch = vi.fn()
     const manager = createPiBackground({
       activationSignal: scope.controller.signal,
-      bin: () => '', // Real core preflight rejects this without starting a child.
+      bin: () => '',
       allocateOwnership: (id, proof) => {
         const record = scope.registry.allocate('pi', id, proof)
         expect(existsSync(record.ownershipRecordPath!)).toBe(false)
@@ -669,6 +669,7 @@ describe('Pi background runs', () => {
       liveRemote: () => 'owner/vault',
       commitNow: async () => {},
       pi: {
+        stopOwned: async (id) => (id === 'pi' ? { ok: true } : null),
         sessions: () => [],
         launch: async () => {
           calls.push('pi')
@@ -676,7 +677,6 @@ describe('Pi background runs', () => {
         },
         message: async () => {},
         reply: () => null,
-        stop: async () => ({ ok: true }),
       },
     })
     const ctx = { remote: 'owner/vault' } as CapabilityContext
@@ -696,13 +696,13 @@ describe('Pi background runs', () => {
   })
   it('refuses TUI attach, restart, and duplicate for managed Pi sessions', async () => {
     const pi = {
+      stopOwned: async (id: string) => (id === 'pi123456' ? { ok: true as const } : null),
       sessions: () => [
         { id: 'pi123456', provider: 'pi' as const, name: 'run', state: 'working' as const },
       ],
       launch: async () => ({ ok: true as const, sessionId: 'pi123456' }),
       message: async () => {},
       reply: () => null,
-      stop: async () => ({ ok: true as const }),
     }
     const table = agentCapabilities({
       presentationLease: () => () => true,
@@ -868,6 +868,86 @@ describe('Pi background runs', () => {
     await manager.leave()
   })
 
+  it.each([
+    { action: 'approve again', expired: true, quitting: false },
+    { action: 'remove', expired: true, quitting: false },
+    { action: 'quit with a running Pi session', expired: false, quitting: true },
+    { action: 'quit after Pi expiry', expired: true, quitting: true },
+  ])('can $action for a community plugin', async ({ action, expired, quitting }) => {
+    vi.useFakeTimers()
+    const directory = mkdtempSync(join(tmpdir(), 'community-pi-expiry-'))
+    const rpc = fake()
+    const activation = new AbortController()
+    const manager = createPiBackground({
+      activationSignal: activation.signal,
+      bin: () => 'fixture-pi',
+      spawn: () => rpc.child,
+      bracket: () => {},
+      changed: () => {},
+    })
+    manager.setVault('owner/vault', '/vault')
+    const claudeStop = vi.fn(async () => ({ ok: false as const, message: 'Unknown session' }))
+    const stop = agentCapabilities({
+      pi: manager,
+      jobs: { has: () => false },
+      own: { has: () => false },
+      sessions: admitAgentSessions(
+        { stop: claudeStop } as never,
+        createOwnedOperationTracker(() => !activation.signal.aborted),
+        () => activation.signal.aborted,
+      ),
+      liveRemote: () => 'owner/vault',
+    } as never)['agent.stop']
+    let request!: PrivateRouteHandler
+    const delegation = createCommunityAgentDelegation({
+      userData: directory,
+      root: '/vault',
+      remote: 'owner/vault',
+      snapshot: async () => ({ source: {}, manifest: {}, pin: null, allow: [] }),
+      provider: async () => 'pi',
+      launch: (_owner, args) => manager.launch(args),
+      stop: async (_owner, id) => stop.run({ remote: 'owner/vault' } as CapabilityContext, { id }),
+      privateRoute: (path, handler) => {
+        request = handler
+        return { url: `http://local${path}`, token: 'fixture-token', dispose() {} }
+      },
+    })
+    try {
+      await delegation.grant('news', (await delegation.approval('news')).token)
+      await delegation.environment('news')
+      const started = await request(
+        JSON.stringify({ method: 'start', prompt: 'Read public news', name: 'News' }),
+        new AbortController().signal,
+      )
+      expect(started.status).toBe(200)
+      if (expired) {
+        rpc.stdout.write('{"type":"agent_settled","aborted":false}\n')
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(manager.sessions()).toEqual([])
+        expect(rpc.wasKilled()).toBe(true)
+      }
+      if (quitting) {
+        activation.abort()
+        await expect(delegation.close()).resolves.toBeUndefined()
+      } else if (action === 'approve again') {
+        await expect(
+          delegation.grant('news', (await delegation.approval('news')).token),
+        ).resolves.toMatchObject({ approved: true })
+      } else {
+        await expect(delegation.drainInstall('news')).resolves.toBeUndefined()
+      }
+      if (!quitting)
+        expect((await delegation.approval('news')).approved).toBe(action === 'approve again')
+      expect(rpc.wasKilled()).toBe(true)
+      expect(claudeStop).not.toHaveBeenCalled()
+    } finally {
+      await delegation.close().catch(() => {})
+      await manager.leave()
+      rpc.dispose()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   it('keeps a successful Pi process available for follow-ups, then expires it and its row', async () => {
     vi.useFakeTimers()
     const rpc = fake()
@@ -976,10 +1056,10 @@ describe('Pi background runs', () => {
     answer('[]')
     await vi.advanceTimersByTimeAsync(0)
     expect(manager.reply(started.sessionId)).toBe('[]')
-    // Kept past the usual window, and each answer is that turn's alone.
     await vi.advanceTimersByTimeAsync(5 * 60_000)
     expect(rpc.wasKilled()).toBe(false)
     await manager.message(started.sessionId, 'second')
+    expect(manager.reply(started.sessionId)).toBeNull()
     answer('[{"startIndex":0}]')
     await vi.advanceTimersByTimeAsync(0)
     expect(manager.reply(started.sessionId)).toBe('[{"startIndex":0}]')
@@ -1002,6 +1082,7 @@ describe('Pi background runs', () => {
       liveRemote: () => 'owner/vault',
       commitNow: async () => {},
       pi: {
+        stopOwned: async (id) => (id === 'pi123456' ? { ok: true } : null),
         sessions: () => [
           { id: 'pi123456', provider: 'pi' as const, name: 'run', state: 'idle' as const },
         ],
@@ -1011,7 +1092,6 @@ describe('Pi background runs', () => {
         },
         message: async () => {},
         reply: () => '[]',
-        stop: async () => ({ ok: true as const }),
       },
     })
     const ctx = { remote: 'owner/vault' } as CapabilityContext
@@ -1235,7 +1315,7 @@ describe('Pi background runs', () => {
       const parent = mode === 'settled' ? ledger.root : join(ledger.root, 'missing-parent')
       const path = join(parent, randomUUID())
       const manager = createPiBackground({
-        bin: () => '', // Core positively refuses this before native spawn.
+        bin: () => '',
         allocateOwnership: () => ({
           ownershipRecordPath: path,
           nonLaunch: vi.fn(),
@@ -1264,7 +1344,7 @@ describe('Pi background runs', () => {
           await expect(leaving).rejects.toBe(startup)
         }
       } finally {
-        await ledger.remove() // No child can be admitted by this preflight.
+        await ledger.remove()
       }
     },
   )
@@ -1313,8 +1393,6 @@ describe('Pi background runs', () => {
     const left = vi.fn()
     void leaving.then(left, left)
     await new Promise((resolve) => setImmediate(resolve))
-    // Reject only after observing that teardown is still waiting. Observe the
-    // fixture itself on red, when the owner has not yet adopted the receipt.
     void cleanup.catch(() => {})
     rejectCleanup(failure)
     expect(left).not.toHaveBeenCalled()
@@ -1842,8 +1920,6 @@ describe('Pi background runs', () => {
         if (!launched.ok) throw new Error(launched.message)
         id = launched.sessionId
         answer('first reply', 10)
-        // In success, send at the synchronous RPC result edge; the other
-        // cases enter after background has already started waiting on history.
         if (mode !== 'success') await entered
         const ack = vi.fn()
         const followUp = manager.message(id, 'second')
@@ -1883,13 +1959,13 @@ describe('Pi background runs', () => {
             expect(ack).toHaveBeenCalledOnce()
             expect(begun).toBe(2)
             expect(commands().map(({ message }) => message)).toEqual(['first', 'second'])
-            expect(manager.reply(id)).toBe('first reply')
+            expect(manager.reply(id)).toBeNull()
             expect(committed).toEqual([1])
             expect(published).toEqual([['first reply', { total: 10 }]])
             answer('second reply', 20)
             await expect(later).resolves.toBeUndefined()
             expect(commands().map(({ message }) => message)).toEqual(['first', 'second', 'third'])
-            expect(manager.reply(id)).toBe('second reply')
+            expect(manager.reply(id)).toBeNull()
             answer('third reply', 30)
             await tick()
             expect(committed).toEqual([1, 2, 3])

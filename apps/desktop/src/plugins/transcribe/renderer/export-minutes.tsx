@@ -1,11 +1,3 @@
-/**
- * Export minutes: a small menu of the forms they can leave in. A markdown
- * file, written by main where the save sheet says (`meeting.export`); and a
- * PDF, through the PDF plugin's own render (`pdf.render`, its plain
- * template), offered only while that plugin is on. Each opens the save sheet
- * beside the minutes, so the file lands in the vault unless the person picks
- * elsewhere; one in the vault then opens in a tab.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useState } from 'react'
 import { ChevronDown, Download } from 'lucide-react'

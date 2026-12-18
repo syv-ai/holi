@@ -1,13 +1,3 @@
-/**
- * The meeting's words as they arrive. Folded, as a meeting starts: a strip
- * with the last two lines, quiet, and Show transcript. Shown: the whole
- * transcript in a column that follows the newest line unless the person
- * scrolls up, with Hide transcript. A quote clicked on a task scrolls to its
- * line and marks it. The column reads under the topics' headings, a
- * speaker's lines in a row under their name once, and each
- * line's words can be corrected in place, or a new topic started at it
- * (`caption-line.tsx`).
- */
 import { useAtomValue } from 'jotai'
 import { ArrowDown, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -18,8 +8,6 @@ import { clock } from '../shared/scribe-prompt'
 import { highlightAtom } from './state'
 import { topicIndex, topicName } from './topic-index'
 
-/** The last lines said, in one quiet strip, and the way to the whole
- *  transcript. */
 export function CaptionStrip({
   meeting,
   onShow,
@@ -57,7 +45,6 @@ export function LiveCaptions({
   onHide,
 }: {
   meeting: MeetingState
-  /** Folds the column back into the strip; absent where it cannot fold. */
   onHide?: () => void
 }): React.JSX.Element {
   const highlight = useAtomValue(highlightAtom)
@@ -68,7 +55,6 @@ export function LiveCaptions({
   const last = meeting.segments.at(-1)?.i
   const topics = topicIndex(meeting)
 
-  // A quote was clicked: stop following and find its line.
   useEffect(() => {
     if (mark === null) return
     setFollowing(false)

@@ -27,9 +27,36 @@ as Electron does.
 **One session for the machine.** Every vault's pages share `persist:holi-browser`, so a site signed in
 to once stays signed in, across vaults and restarts. The user agent leaves out Electron and Holi.
 
+**Network ad blocking.** Before creating the first guest, main parses the bundled EasyList
+snapshot and installs its network filters on this session only. Filtering is network-only:
+there is no cosmetic hiding or element removal. The list is local, so browser startup and
+requests never fetch rules; see [decision 0029](../adr/0029-browser-ad-blocking.md).
+
+**Cookie banners, without opting in.** Pages opened by the person or through `holi browser`
+use bundled DuckDuckGo AutoConsent rules by default, offline. Compatible maintained
+rules choose an explicit rejection or essential-only control, never an accept-all
+choice. A recognized, active banner whose rejection cannot safely run may instead be
+hidden through its maintained selectors: that is cosmetic only, not a refusal recorded
+with the site and not a promise that tracking stopped. Generic warnings and unrelated
+modals stay untouched. Modal or inert consent flows remain visible for the person,
+rather than hiding controls while leaving the page blocked.
+
+Consent code runs in its own isolated document world, without a preload or privileged
+page bridge. It follows native navigation and supported child-frame contexts, keeps
+working in hidden tabs and restored pages, and stops when the page closes. It shares
+native frame ownership with the browser’s child-frame controls rather than taking
+another consumer’s debugger. The pinned rule source, action boundary and tradeoffs
+are in [ADR 0023](../adr/0023-maintained-isolated-browser-consent.md).
+
 **Its keys.** While a page has the keyboard, ⌘L goes to the address bar, ⌘R reloads and ⌘[ and ⌘] go
 back and forward; the editing keys (⌘A, ⌘C, ⌘V, ⌘X, ⌘Z, ⌘Y) are the page's; any other ⌘ key is
-pressed again in Holi's window, so ⌘K, ⌘W and the rest work from a page. Ctrl stands for ⌘ off macOS.
+pressed again in Holi's window, so ⌘K and the rest work from a page. Plain ⌘W stays with the
+native menu's Close Tab accelerator; Alt-⌘W is replayed to Holi. Ctrl stands for ⌘ off macOS.
+The current split focus chords (Alt arrows, or Alt H/L in Vim mode) also work from
+native pages, starting from the page's own split member. Only live, visible split
+bindings are intercepted; modal, stale and composing input is not admitted. Native
+presentation leases and shell revisions guard queued delivery
+([ADR 0034](../adr/0034-native-split-focus-admission.md)).
 A right-click has a small menu of its own: open a link in a new tab or the system browser, copy,
 paste, back, forward, reload.
 

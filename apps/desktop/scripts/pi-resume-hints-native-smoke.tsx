@@ -1,0 +1,119 @@
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Provider, createStore } from 'jotai'
+import { HostHintLayer } from '../src/renderer/src/features/shell/host-hint-layer'
+import { useShortcutDispatcher } from '../src/renderer/src/hooks/use-shortcuts'
+import { Button } from '../src/renderer/src/components/ui/button'
+import { TooltipProvider } from '../src/renderer/src/components/ui/tooltip'
+import { activeRemoteAtom } from '../src/renderer/src/state/vaults'
+import { sessionAtom } from '../src/renderer/src/state/session'
+import { vimCodeEditingAtom } from '../src/renderer/src/state/preferences'
+import { AgentSurface } from '../src/plugins/agent/renderer/agent-surface'
+import { AgentsView } from '../src/plugins/agent/renderer/agents/agents-view'
+import {
+  agentEvents,
+  agentSessionsAtom,
+  agentTerminalsAtom,
+  type AgentSession,
+  type AgentTerminal,
+} from '../src/plugins/agent/renderer/state/sessions'
+import { discoverHostHintTargets, type HostHintTarget } from '../src/renderer/src/lib/host-hints'
+import '../src/renderer/src/index.css'
+
+const store = createStore()
+store.set(sessionAtom, { login: 'isolated-native-fixture' })
+store.set(activeRemoteAtom, 'native-fixture/pi-links')
+store.set(vimCodeEditingAtom, true)
+type LiveState = {
+  sessionId: string
+  terminalId: string | null
+  sessions: AgentSession[]
+  terminals: AgentTerminal[]
+}
+type Controls = {
+  state?: LiveState
+  mounted?: boolean
+  path?: 'surface' | 'agents'
+  theme?: 'light' | 'dark'
+}
+const keyEvents: Array<{ key: string; trusted: boolean }> = []
+window.addEventListener(
+  'keydown',
+  (event) => keyEvents.push({ key: event.key, trusted: event.isTrusted }),
+  true,
+)
+let remembered: HostHintTarget | undefined
+const targets = () => {
+  const pane = document.querySelector<HTMLElement>('[data-pane]')
+  return pane ? discoverHostHintTargets(pane) : []
+}
+const fixture = window as unknown as {
+  piHintFixture(value: Controls): void
+  piHintFixtureState(): unknown
+  piHintRemember(): boolean
+  piHintActivateRemembered(): boolean | Promise<boolean>
+}
+fixture.piHintFixtureState = () => ({
+  sessions: store.get(agentSessionsAtom),
+  terminals: store.get(agentTerminalsAtom),
+  keyEvents,
+  targets: targets().map(({ label, token }) => ({ label, token })),
+  text: document.querySelector('[data-session-terminal]')?.textContent,
+})
+fixture.piHintRemember = () => {
+  remembered = targets().find(
+    (target) => target.adapter && target.label === 'https://example.invalid/fixture',
+  )
+  return Boolean(remembered)
+}
+fixture.piHintActivateRemembered = () => remembered?.adapter?.activate(remembered) ?? false
+function Fixture() {
+  const [live, setLive] = useState<LiveState | null>(null)
+  const [mounted, setMounted] = useState(false)
+  const [path, setPath] = useState<'surface' | 'agents'>('surface')
+  useShortcutDispatcher()
+  useEffect(
+    () =>
+      window.holi.plugin.on('agent', (raw) => {
+        const event = raw as { name: string; remote: string; payload: unknown }
+        agentEvents[event.name]?.(event, store)
+      }),
+    [],
+  )
+  fixture.piHintFixture = (value) => {
+    if (value.state) {
+      store.set(agentSessionsAtom, value.state.sessions)
+      store.set(agentTerminalsAtom, value.state.terminals)
+      setLive(value.state)
+    }
+    if (value.mounted !== undefined) setMounted(value.mounted)
+    if (value.path !== undefined) setPath(value.path)
+    if (value.theme !== undefined) document.documentElement.dataset.theme = value.theme
+  }
+  return (
+    <TooltipProvider>
+      <div className="flex h-screen flex-col" data-pane="primary" data-pane-focused="true">
+        <div className="flex shrink-0 items-center gap-2 px-4 py-2">
+          <Button id="host-focus" variant="quiet">
+            Native Pi resume acceptance
+          </Button>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col">
+          {mounted &&
+            live?.terminalId &&
+            (path === 'surface' ? (
+              <AgentSurface id={live.terminalId} visible />
+            ) : (
+              <AgentsView selection={{ owner: 'agent', id: 'session:' + live.sessionId }} visible />
+            ))}
+        </div>
+        <HostHintLayer scopeKey="native-pi-resume" />
+      </div>
+    </TooltipProvider>
+  )
+}
+createRoot(document.getElementById('root')!).render(
+  <Provider store={store}>
+    <Fixture />
+  </Provider>,
+)

@@ -10,7 +10,6 @@ import {
   type PluginInfo,
 } from '../src/index'
 
-// Test-only plugins: one on by default, one off.
 const KNOWN: PluginInfo[] = [
   { id: 'reader', label: 'Reader', default: true },
   { id: 'extra', label: 'Extra', default: false },
@@ -156,7 +155,6 @@ describe('a built-in part', () => {
   })
 })
 
-// A plugin with one setting of each file, for the settings below.
 const MAIL: PluginInfo = {
   id: 'mail',
   label: 'Mail',

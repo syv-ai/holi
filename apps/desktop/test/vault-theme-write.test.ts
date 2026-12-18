@@ -1,10 +1,3 @@
-/**
- * Writing a vault's theme (#16).
- *
- * The disk half. The merge itself is pure and tested in `@holi/shared`; what is
- * worth testing here is that a write lands in the right FILE, keeps what it did
- * not touch, and survives arriving at a vault that has no theme file yet.
- */
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,11 +23,9 @@ async function vault(files: Record<string, string> = {}): Promise<string> {
   return root
 }
 
-/** What a theme file SAYS, read through the parser that reads it for real. */
 const read = (root: string, rel: string) =>
   readFile(join(root, rel), 'utf8').then((t) => resolveTheme(t, null))
 
-/** A theme file, as CSS. */
 const themeCss = (body: Record<string, Record<string, string>>): string =>
   Object.entries(body)
     .map(
@@ -53,8 +44,6 @@ describe('writeVaultTheme', () => {
 
     await writeVaultTheme(root, 'committed', { dark: { primary: '#ff0000' } })
 
-    // Through the resolver, which is what the app reads the file with. There
-    // is no `$schema` any more: a CSS file says what it is by being CSS.
     expect(await read(root, THEME_FILE)).toEqual({
       dark: { primary: '#ff0000' },
       light: {},
@@ -72,8 +61,6 @@ describe('writeVaultTheme', () => {
   })
 
   it('keeps tokens the pane never touched', async () => {
-    // A vault's theme is as likely to have been written by hand or by the agent
-    // as by these controls, so a whole-file replace would eat their work.
     const root = await vault({
       [THEME_FILE]: themeCss({ dark: { primary: '#111111', brand: '#222222' } }),
     })
@@ -102,14 +89,12 @@ describe('writeVaultTheme', () => {
   })
 
   it('round-trips: what it writes is what readVaultTheme resolves', async () => {
-    // The pane must not be able to store a value that reads back as nothing.
     const root = await vault()
 
     await writeVaultTheme(root, 'committed', { dark: { primary: '#ff0000' } })
     await writeVaultTheme(root, 'local', { dark: { brand: '#00ff00' } })
 
     const resolved = await readVaultTheme(root)
-    // Local wins per key, committed supplies the rest — the theme's layering.
     expect(resolved.dark).toEqual({ primary: '#ff0000', brand: '#00ff00' })
     expect(resolved.warnings).toEqual([])
   })

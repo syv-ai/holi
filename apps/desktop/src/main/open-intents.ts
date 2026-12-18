@@ -1,24 +1,52 @@
+type OpenProvenance = 'displayed-only' | 'user'
+
 export type OpenIntent =
-  | { channel: 'vault:open'; remote: string; path: string; heading?: string; focus?: false }
+  | {
+      channel: 'vault:open'
+      remote: string
+      path: string
+      heading?: string
+      focus?: false
+      provenance?: OpenProvenance
+      requestId?: string
+    }
   | {
       channel: 'vault:navigate'
+      provenance?: OpenProvenance
       remote: string
       plugin: string
       name: string
       payload: unknown
     }
 
-/** Holds intents until the renderer is ready, preserving arrival order across channels. */
+type HeldIntent = {
+  intent: OpenIntent
+  valid: () => boolean
+  onExpired: () => void
+}
+
 export function createOpenIntentQueue() {
-  const held: OpenIntent[] = []
+  const held: HeldIntent[] = []
+
+  const dispatchIfValid = (entry: HeldIntent, dispatch: (intent: OpenIntent) => void): void => {
+    if (entry.valid()) dispatch(entry.intent)
+    else entry.onExpired()
+  }
 
   return {
-    send(intent: OpenIntent, ready: boolean, dispatch: (intent: OpenIntent) => void): void {
-      if (ready) dispatch(intent)
-      else held.push(intent)
+    send(
+      intent: OpenIntent,
+      ready: boolean,
+      dispatch: (intent: OpenIntent) => void,
+      valid: () => boolean = () => true,
+      onExpired: () => void = () => {},
+    ): void {
+      const entry = { intent, valid, onExpired }
+      if (ready) dispatchIfValid(entry, dispatch)
+      else held.push(entry)
     },
     drain(dispatch: (intent: OpenIntent) => void): void {
-      for (const intent of held.splice(0)) dispatch(intent)
+      for (const entry of held.splice(0)) dispatchIfValid(entry, dispatch)
     },
   }
 }

@@ -3,15 +3,8 @@ import { splitFrontmatter } from '@holi/shared'
 
 const markdownParser = parser.configure(GFM)
 
-/** Full-document definitions as parsed by CommonMark, excluding code and HTML.
- * Rebuild from syntax fields rather than copying container source: a definition
- * can span blockquote/list lines whose markers are not part of its value. */
 export function readMarkdownReferenceDefinitions(markdown: string): string {
   const body = splitFrontmatter(markdown).body
-  // Lezer does not recognize `\\>` inside an angle destination. Replace it
-  // with an equally sized escaped character while parsing so the closing `>`
-  // remains structural; source offsets still map directly to `body`. Paired
-  // backslashes leave the angle unescaped and must retain their closing role.
   const parserInput = body.replace(/(\\+)>/g, (match, escapes: string) =>
     escapes.length % 2 === 0 ? match : `${escapes}x`,
   )
@@ -32,8 +25,6 @@ export function readMarkdownReferenceDefinitions(markdown: string): string {
       at = mark.to
     }
     text += body.slice(at, field.to)
-    // CommonMark folds ASCII whitespace in labels. Unicode separators such as
-    // NBSP are label content and must remain unchanged.
     return collapseSpace ? text.replace(/[ \t\n\r\f]+/g, ' ') : text
   }
   tree.iterate({
@@ -47,9 +38,6 @@ export function readMarkdownReferenceDefinitions(markdown: string): string {
             `${fieldText(label)}: ${fieldText(url, false)}${title === null ? '' : ` ${fieldText(title)}`}`,
           )
         } else if (label !== null) {
-          // Lezer omits URL for valid angle destinations containing an escaped
-          // closing angle bracket. Keep its parsed source intact rather than
-          // silently dropping a definition that the Markdown renderer resolves.
           definitions.push(body.slice(node.from, node.to))
         }
         return false

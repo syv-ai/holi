@@ -1,8 +1,3 @@
-/**
- * The meeting engine: audio on disk before anything else, uploads and their
- * retries, what the service is asked, recovery after a crash, and the files
- * a meeting leaves in the vault. Fake time, a fake service, no network.
- */
 import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -123,7 +118,6 @@ describe('a chunk', () => {
     const chunk = () => meeting.chunks[0]!
     await settleUntil(() => calls === 1 && chunk().state !== 'uploading')
     for (const [k, ms] of [1000, 3000, 9000, 27_000].entries()) {
-      // A moment short of the wait, nothing; at the wait, the next try.
       await vi.advanceTimersByTimeAsync(ms - 1)
       await settle()
       expect(calls).toBe(k + 1)
@@ -158,7 +152,6 @@ describe('a chunk', () => {
   it('that keeps failing after the stop leaves the rest of the transcript whole', async () => {
     const fetch: Fetch = async (_url, init) => {
       const file = (init.body as FormData).get('file') as Blob
-      // Chunk 1 is a different length: fail it, always.
       return file.size > 300_000
         ? new Response('no', { status: 500 })
         : Response.json({ segments: [{ start: 0, end: 2, text: 'ok' }] })
@@ -177,7 +170,6 @@ describe('a chunk', () => {
     await put(1, 12)
     await put(2, 8)
     await until(() => meeting.chunks[1]?.state === 'failed')
-    // Chunk 2 waits for chunk 1: indices are given in order only.
     expect(meeting.segments.map((s) => s.chunk)).toEqual([0])
     await rig.meetings.stop(meetingId)
     await until(() => meeting.phase === 'done')
@@ -211,7 +203,6 @@ describe('after a crash', () => {
   it('a meeting left recording uploads every chunk on disk and finishes', async () => {
     const first = await engineRig({ fetch: async () => new Response('', { status: 500 }) })
     const { meetingId, dir } = await started(first, 'Crashed')
-    // A chunk the state knows, and one written as the crash came.
     await first.meetings.chunk({
       meetingId,
       n: 0,
@@ -265,7 +256,6 @@ describe('the vault files', () => {
     expect(meeting.folder).toMatch(/^Meetings\/\d{4}-\d\d-\d\d Plan Q1 Q2\.meeting$/)
     await send(0)
     await until(() => meeting.segments.length === 1)
-    // The first line opens the first group, and the minutes show it as Now.
     expect(meeting.topics).toEqual([expect.objectContaining({ id: 't0', open: true })])
     await until(() => rig.writes.has(`${meeting.folder}/minutes.local.md`))
     expect(rig.writes.get(`${meeting.folder}/transcript.local.md`)).toContain(
@@ -273,7 +263,6 @@ describe('the vault files', () => {
     )
     expect(rig.writes.get(`${meeting.folder}/transcript.local.md`)).toContain('## Now · 0:00')
     expect(rig.writes.get(`${meeting.folder}/transcript.local.md`)).toContain('said 1')
-    // A draft while it records, in the profile's language.
     expect(meeting.minutes).toMatch(
       /^# Plan: Q1\/Q2\?\n\n\d{4}-\d\d-\d\d · fra \d\d:\d\d\n\n> Udkast: /,
     )
@@ -415,7 +404,6 @@ describe('where a meeting goes', () => {
   })
 })
 
-/** Move every file under `from` to `to`, as the vault's rename or move does. */
 function moveFolder(writes: Map<string, string>, from: string, to: string): void {
   for (const [rel, text] of [...writes]) {
     if (!rel.startsWith(`${from}/`)) continue
@@ -435,7 +423,6 @@ describe('a meeting folder changed in the vault', () => {
     await until(() => meeting.phase === 'done')
     await first.meetings.dispose()
 
-    // The vault cloned again: git kept none of the folder's local files.
     const again = await engineRig({ userData: first.userData })
     await again.meetings.follow()
     await vi.advanceTimersByTimeAsync(6000)
@@ -449,7 +436,6 @@ describe('a meeting folder changed in the vault', () => {
     const { meetingId, meeting } = await started(first)
     const transcript = `${meeting.folder}/transcript.local.md`
     await until(() => first.writes.get(transcript)?.startsWith('---\nmeeting:') === true)
-    // Stopped before anything was said: no minutes, so nothing git keeps.
     await first.meetings.stop(meetingId)
     await until(() => meeting.phase === 'done')
     expect(meeting.minutes.trim()).toBe('')
@@ -475,7 +461,6 @@ describe('a meeting folder changed in the vault', () => {
     await first.meetings.stop(meetingId)
     await until(() => meeting.phase === 'done')
     await first.meetings.dispose()
-    // Deleted with Holi closed: the same clone, without the folder.
     for (const rel of [...first.writes.keys()]) {
       if (rel.startsWith(`${folder}/`)) first.writes.delete(rel)
     }
@@ -535,7 +520,6 @@ describe('a meeting folder changed in the vault', () => {
     await until(() => rig.writes.get(transcript)?.startsWith('---\nmeeting:') === true)
     await rig.meetings.stop(meetingId)
     await until(() => meeting.phase === 'done')
-    // A copy dragged into notes/, then the folder itself renamed in place.
     rig.writes.set('notes/transcript.local.md', rig.writes.get(transcript)!)
     rig.writes.set('notes/minutes.local.md', '# my notes\n')
     moveFolder(rig.writes, 'Meetings/Standup', 'Meetings/Daily')
@@ -566,7 +550,6 @@ describe('a meeting folder changed in the vault', () => {
     expect(rig.writes.get(`${from}/minutes.md`)).toBe('# shared minutes\n')
     expect(rig.writes.get('notes/minutes.md')).toBe('# my notes\n')
 
-    // Its folder deleted later is a delete, not a move into the copy's folder.
     for (const rel of [...rig.writes.keys()]) if (rel.startsWith(`${from}/`)) rig.writes.delete(rel)
     await rig.meetings.follow()
     await vi.advanceTimersByTimeAsync(6000)
@@ -607,7 +590,6 @@ describe('a meeting folder changed in the vault', () => {
     for (const rel of [...rig.writes.keys()]) rig.writes.delete(rel)
 
     await rig.meetings.follow()
-    // Missing for a moment is a move under way, not a delete.
     expect(rig.meetings.list().map((m) => m.id)).toEqual([meetingId])
     await send(1)
     await vi.advanceTimersByTimeAsync(3000)
@@ -620,7 +602,6 @@ describe('a meeting folder changed in the vault', () => {
     await until(async () => !(await present(dir)))
     await expect(send(2)).rejects.toMatchObject({ code: 'NOT_FOUND' })
     expect(rig.writes.size).toBe(0)
-    // What this machine had of it is set aside, not erased, and not listed.
     const removed = join(rig.userData, 'meetings', '.removed')
     const [kept] = await readdir(removed)
     expect(kept).toMatch(new RegExp(`^${meetingId}-\\d+$`))
@@ -677,8 +658,6 @@ describe('a meeting folder changed in the vault', () => {
     expect(rig.meetings.list()).toEqual([expect.objectContaining({ id: meetingId, away: true })])
     expect(await present(join(dir, 'state.json'))).toBe(true)
 
-    // Deleted then, only this machine's record of it goes: the folder's
-    // files are the person's now.
     const minutes = `${meeting.folder}/minutes.local.md`
     const before = rig.writes.get(minutes)
     await rig.meetings.remove(meetingId)
@@ -696,7 +675,6 @@ describe('a meeting folder changed in the vault', () => {
     await send(0)
     await until(() => rig.writes.has(`${from}/minutes.local.md`))
     moveFolder(rig.writes, from, 'Moved.meeting')
-    // What a write racing the move made again beside no transcript.
     rig.writes.set(`${from}/minutes.local.md`, 'stale\n')
     await rig.meetings.follow()
     expect(meeting.folder).toBe('Moved.meeting')
@@ -732,7 +710,6 @@ describe('a meeting folder changed in the vault', () => {
     await rig.meetings.stop(first.meetingId)
     await until(() => first.meeting.phase === 'done')
 
-    // Moved away, and a new meeting folder made where it was.
     moveFolder(rig.writes, folder, 'Archive/Test.meeting')
     rig.writes.set(
       `${folder}/transcript.local.md`,
@@ -744,7 +721,6 @@ describe('a meeting folder changed in the vault', () => {
     )
     const second = await rig.meetings.start({ title: 'Test', path: folder })
     expect((await rig.meetings.get(second.meetingId)).folder).toBe(folder)
-    // A folder that holds a meeting is refused, whoever's record names it.
     await expect(rig.meetings.start({ path: 'Archive/Test.meeting' })).rejects.toMatchObject({
       code: 'CONFLICT',
     })
@@ -757,12 +733,10 @@ describe('a chunk the renderer gave up on', () => {
     const { meetingId, meeting, send } = await started(rig)
     await send(1)
     await until(() => meeting.chunks[0]?.state === 'done')
-    // Chunk 0 never came: the transcript waits for it.
     expect(meeting.segments).toEqual([])
     await rig.meetings.lose({ meetingId, n: 0, start: 0, duration: 8 })
     expect(meeting.segments.map((s) => s.chunk)).toEqual([1])
     expect(meeting.chunks[0]).toMatchObject({ n: 0, state: 'failed', error: 'never reached Holi' })
-    // It is not tried again at the stop: there is no audio to try.
     await rig.meetings.stop(meetingId)
     await until(() => meeting.phase === 'done')
     expect(rig.service.fetch).toHaveBeenCalledTimes(1)
@@ -836,7 +810,6 @@ describe('another speech service', () => {
 })
 
 describe('without a speech key that works', () => {
-  /** A key that can be set and taken away while the engine runs. */
   function keyed(initial: string | null) {
     let key = initial
     return {
@@ -888,7 +861,6 @@ describe('without a speech key that works', () => {
     const { send, meeting } = await started(rig)
     await send(0)
     await until(() => meeting.blocked === 'bad-key')
-    // A chunk after it is not sent with the key refused.
     await send(1)
     await vi.advanceTimersByTimeAsync(5 * 60_000)
     await settle()
@@ -949,9 +921,6 @@ describe('without a speech key that works', () => {
 describe('a meeting that ended failed for want of a key', () => {
   const LEGACY = "SYV_API_KEY is not set in the vault's .env.local"
 
-  /** A meeting that ended as Holi left it before keys were its own: chunk 1
-   *  (12 s, so the fake can tell it apart) failed for the key, the rest as
-   *  `fail` says, the audio of every failed chunk still on disk. */
   async function endedWithoutKey(phase: 'failed' | 'done') {
     const first = await engineRig({
       fetch: async (_url, init) => {

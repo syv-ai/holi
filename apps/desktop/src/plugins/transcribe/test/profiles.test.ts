@@ -1,7 +1,3 @@
-/**
- * Meeting profiles: kept on this machine, a Default to start with, and every
- * field checked before it is saved.
- */
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -54,7 +50,6 @@ describe('meeting profiles', () => {
     await profiles.save({ ...made, name: 'Planning' })
     expect((await profiles.get(made.id)).name).toBe('Planning')
     expect((await profiles.get(made.id)).asrModel).toBe('syvai/hviske-v5.3')
-    // On disk, outside the vault.
     expect(JSON.parse(await readFile(path, 'utf8')).profiles).toHaveLength(2)
   })
 

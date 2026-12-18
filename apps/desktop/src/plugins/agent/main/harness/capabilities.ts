@@ -1,14 +1,3 @@
-/**
- * The harnesses in Settings (docs/features/agent-sessions.md, Harnesses):
- * listed, saved, removed and tested, at the UI door alone.
- *
- * **Never the CLI door, nor an app's.** A harness is a program Holi runs with
- * the person's rights: an agent session that could add one would be running
- * whatever it liked, outside every permission prompt. Only a person, in
- * Settings, edits them.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import {
   cap,
   joinOwnedProgram,
@@ -27,36 +16,23 @@ import { hasBackground, hasJobs } from '../provider'
 import { readHarness, type Harness } from './record'
 import type { HarnessRegistry } from './registry'
 
-/** How long Test lets the program run. */
 const TEST_TIMEOUT_MS = 5_000
-/** How long a stopped test has to end before it is killed. */
 const TEST_KILL_GRACE_MS = 1_000
-/** The most output Test reads before it stops the program. */
 const TEST_READ_MAX = 256 * 1024
-/** The most of its output Test shows. */
 const TEST_OUTPUT_MAX = 4_000
 
-/** One harness, as Settings lists it. */
 interface HarnessSummary {
   harness: Harness
   builtIn: boolean
   edited: boolean
-  /** The program, found on this machine as its sessions find it; null when
-   *  it is not. */
   path: string | null
-  /** Why Holis, automations and Create vault app cannot run on it, or null
-   *  when they can. */
   unattended: string | null
 }
 
-/** This machine's agents, and what reading their file left out. */
 export interface HarnessListing {
   agents: HarnessSummary[]
-  /** Where the file is. */
   file: string
-  /** Entries in it that did not read as an agent. */
   ignored: number
-  /** Why the file could not be read at all, or null when it was. */
   unreadable: string | null
 }
 
@@ -67,9 +43,7 @@ interface TestRun {
   code: number | null
   output: string
   error?: string
-  /** Still running at the time limit, and stopped. */
   timedOut: boolean
-  /** It printed more than Test reads, and was stopped. */
   overLimit: boolean
   cancelled?: boolean
 }
@@ -77,13 +51,9 @@ interface TestRun {
 export interface HarnessCapabilitiesDeps {
   registry: HarnessRegistry
   probes: AgentProbeOwner
-  /** The file the harnesses are kept in, to name in Settings. */
   file: string
-  /** The open vault's clone: where Test runs, as a session would. */
   root(): string | null
-  /** The harnesses changed: the renderer asks for the agents again. */
   changed(): void
-  /** What runs the test. */
   run?: (
     bin: string,
     args: string[],
@@ -97,11 +67,6 @@ export interface HarnessCapabilitiesDeps {
   ) => Promise<TestRun>
 }
 
-/**
- * Run a test in a process group of its own, so that stopping it (at the time
- * limit, or once it printed too much) stops whatever it started too: TERM to
- * the group, then KILL after a grace.
- */
 async function defaultRun(
   bin: string,
   args: string[],
@@ -163,8 +128,6 @@ async function defaultRun(
   })
   void drained.catch(() => {})
   const cleanupFailure = (error: unknown): void => {
-    // Keep observing the original authority even when the immediate Windows
-    // kill request throws: a later receipt may still carry the process lease.
     const cleanupAuthority =
       platform === 'win32' ? { drain: () => joined.then(() => {}) } : authority
     rejectDrain(
@@ -195,7 +158,6 @@ async function defaultRun(
     stopped = why
     clearTimeout(timer)
     requestDrain()
-    // The POSIX authority owns signalling and its grace period, including pre-GO cancellation.
     if (platform === 'win32') {
       signal('SIGTERM')
       kill = setTimeout(() => signal('SIGKILL'), opts.graceMs ?? TEST_KILL_GRACE_MS)
@@ -226,8 +188,6 @@ async function defaultRun(
   if (opts.signal?.aborted) stop('cancelled')
   else opts.signal?.addEventListener('abort', onAbort, { once: true })
   try {
-    // A physical failure settles independently of close. Once proof succeeds,
-    // transport/output must settle within a bound rather than retaining the activation forever.
     const result = await Promise.race([
       joined.then(async (result) => {
         requestDrain()
@@ -275,7 +235,6 @@ export const harnessCapabilities = (deps: HarnessCapabilitiesDeps) => {
     throw new CapabilityError('BAD_REQUEST', err instanceof Error ? err.message : String(err))
   }
   return {
-    /** This machine's agents, re-read from their file. */
     'agent.harnesses': cap({
       doors: ['ui'],
       params: noParams,
@@ -287,8 +246,6 @@ export const harnessCapabilities = (deps: HarnessCapabilitiesDeps) => {
           return {
             ...v,
             path: deps.registry.resolve(v.harness.id),
-            // Pi runs unattended work through its RPC supervisor, outside
-            // its capabilities (`host/capabilities.ts`, `deps.pi`).
             unattended:
               p === undefined || hasBackground(p) || hasJobs(p) || p.id === 'pi'
                 ? null
@@ -299,7 +256,6 @@ export const harnessCapabilities = (deps: HarnessCapabilitiesDeps) => {
       },
     }),
 
-    /** Add a harness (`create`), or change one. */
     'agent.harnessSave': cap({
       doors: ['ui'],
       params: harnessParams,
@@ -310,7 +266,6 @@ export const harnessCapabilities = (deps: HarnessCapabilitiesDeps) => {
       },
     }),
 
-    /** Remove a harness a person added, or put a preset back as Holi has it. */
     'agent.harnessRemove': cap({
       doors: ['ui'],
       params: idParams,
@@ -321,8 +276,6 @@ export const harnessCapabilities = (deps: HarnessCapabilitiesDeps) => {
       },
     }),
 
-    /** Start the file over when it could not be read, a copy of it kept
-     *  beside it as `.bad`. */
     'agent.harnessReset': cap({
       doors: ['ui'],
       params: noParams,
@@ -333,8 +286,6 @@ export const harnessCapabilities = (deps: HarnessCapabilitiesDeps) => {
       },
     }),
 
-    /** Run a harness's test arguments in the vault, for five seconds at
-     *  most, and say what it printed. */
     'agent.harnessTest': cap({
       doors: ['ui'],
       params: idParams,

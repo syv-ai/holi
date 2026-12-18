@@ -1,26 +1,3 @@
-/**
- * Join instead of create: the vaults in your accounts, searchable, grouped by
- * the account each lives in.
- *
- * **Every account at once.** The list is GitHub's own `affiliation=owner,
- * collaborator,organization_member` listing, so your repos, your orgs' and
- * ones shared with you arrive together; the field's account selector (after
- * ReUI's `c-input-group-38`) narrows it to one. Grouping by account answers
- * "whose is this" without spelling the owner on every row.
- *
- * Only repos with the `holi-vault` topic, not every code repo: adopting a
- * non-vault would seed Holi's files into someone's codebase. Ones already
- * added are left out, and ones you cannot push to are shown, disabled, as
- * read-only.
- *
- * **An empty list says why**, because the three reasons need different fixes:
- * every vault is already added; nothing carries the topic; or an organisation
- * has not approved Holi, in which case GitHub hides its repos from the
- * listing entirely, and the fix is on GitHub.
- *
- * Owns the repo list. It is fetched the first time the picker opens and kept;
- * a failure stays here, with a retry, rather than losing the user's place.
- */
 import { useCallback, useEffect, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import type { Repo } from '@holi/shared'
@@ -56,11 +33,8 @@ import { openExternal } from '@/lib/open-external'
 import { useVimField } from '@/hooks/use-vim-field'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 
-/** Where an organisation's approval of Holi is granted (Authorized OAuth Apps). */
 const GITHUB_APP_ACCESS = 'https://github.com/settings/applications'
 
-/** The selector's "every account" value: Radix reads an empty string as no
- *  value at all, which would leave the item unmarked. */
 const ALL = '*'
 
 interface Props {
@@ -89,8 +63,6 @@ export function JoinPicker({ submitting, error, onPick, onBack }: Props) {
   }, [])
 
   useEffect(load, [load])
-  // Avatars for the orgs; a repo's owner that is neither you nor an org of
-  // yours (a repo shared with you) shows its initial.
   useEffect(() => {
     void trpc.github.orgs
       .query()
@@ -110,7 +82,6 @@ export function JoinPicker({ submitting, error, onPick, onBack }: Props) {
     session?.login === login
       ? { login, avatarUrl: session.avatarUrl, kind: 'personal' }
       : (orgs.find((o) => o.login === login) ?? { login, kind: 'other' })
-  // The accounts that have something to join, you first, then by name.
   const accounts = [...new Set(joinable.map(ownerOf))].sort((a, b) =>
     a === session?.login ? -1 : b === session?.login ? 1 : a.localeCompare(b),
   )
@@ -217,7 +188,7 @@ export function JoinPicker({ submitting, error, onPick, onBack }: Props) {
                         className="w-full justify-start font-normal text-foreground"
                         onClick={() => onPick(repo.remote)}
                       >
-                        {/* Set in by the avatar's width, so names align under the account. */}
+                        {}
                         <span className="min-w-0 flex-1 truncate ps-6 text-start">
                           {repo.remote.split('/')[1]}
                         </span>
@@ -262,7 +233,6 @@ export function JoinPicker({ submitting, error, onPick, onBack }: Props) {
   )
 }
 
-/** Why nothing is listed, and the one thing to do about it. */
 function JoinEmpty({
   filtered,
   anyVault,

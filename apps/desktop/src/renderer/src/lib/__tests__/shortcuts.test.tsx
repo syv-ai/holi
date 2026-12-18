@@ -10,12 +10,14 @@ import {
   liveShortcuts,
   resolveShortcut,
   runsFromList,
+  pluginSidebarShortcuts,
   SHORTCUTS,
   type KeyContext,
 } from '@/lib/shortcuts'
 import { useShortcutDispatcher, useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { dialogOpen } from '@/lib/dialog-open'
 import { shortcutsDialogOpenAtom, type ShortcutHandler } from '@/state/shortcuts'
+import { vimCodeEditingAtom } from '@/state/preferences'
 
 const ev = (init: Partial<KeyboardEvent>): KeyboardEvent =>
   ({
@@ -77,6 +79,28 @@ describe('matching keys', () => {
   test('⌥ falls back to the physical key', () => {
     const e = ev({ metaKey: true, altKey: true, key: '∑', code: 'KeyW' })
     expect(matchShortcutKey(e, '⌥⌘W', true)).toBe(true)
+  })
+})
+
+describe('plugin shortcut reservations', () => {
+  test('physical Alt fallback keeps the first binding and built-ins cannot be claimed', () => {
+    const accepted = pluginSidebarShortcuts([
+      { id: 'first', label: 'First', shortcut: '⌘D' },
+      { id: 'documents', label: 'Documents', shortcut: '⇧⌘E' },
+    ])
+    expect(accepted.map((shortcut) => shortcut.id)).toEqual(['plugin.sidebar.first'])
+    const overlapping = [
+      { ...accepted[0]!, keys: ['⌥⌘R'] },
+      { ...accepted[0]!, id: 'plugin.sidebar.second', keys: ['⌥⌘Q'] },
+    ]
+    expect(
+      resolveShortcut(
+        ev({ metaKey: true, altKey: true, key: 'r', code: 'KeyQ' }),
+        ctx({ live: new Set(overlapping.map((shortcut) => shortcut.id)) }),
+        overlapping,
+      )?.shortcut.id,
+    ).toBe('plugin.sidebar.first')
+    expect(pluginSidebarShortcuts([{ id: 'first', label: 'First', shortcut: '⌥⌘1' }])).toEqual([])
   })
 })
 
@@ -152,6 +176,73 @@ describe('the dispatcher', () => {
       </>
     )
   }
+
+  test.each(['mac', 'other'])('name-based navigation dispatches on %s', (platform) => {
+    document.documentElement.dataset.platform = platform
+    const frontPage = vi.fn()
+    const apps = vi.fn()
+    const agents = vi.fn()
+    render(
+      <Provider store={createStore()}>
+        <Host
+          handlers={{
+            'frontPage.open': frontPage,
+            'apps.open': apps,
+            'sidebar.agents': agents,
+          }}
+        />
+      </Provider>,
+    )
+    const modifiers = {
+      shiftKey: true,
+      ...(platform === 'mac' ? { metaKey: true } : { ctrlKey: true }),
+    }
+    fireEvent.keyDown(document.body, { key: 'F', ...modifiers })
+    expect(frontPage).toHaveBeenCalledOnce()
+    fireEvent.keyDown(document.body, { key: 'A', ...modifiers })
+    expect(apps).toHaveBeenCalledOnce()
+    expect(agents).not.toHaveBeenCalled()
+    for (const key of ['O', 'P']) fireEvent.keyDown(document.body, { key, ...modifiers })
+    expect(frontPage).toHaveBeenCalledOnce()
+    expect(apps).toHaveBeenCalledOnce()
+  })
+
+  test('two-key split focus follows Vim mode and respects ordinary input and dialogs', async () => {
+    const store = createStore()
+    store.set(vimCodeEditingAtom, false)
+    const next = vi.fn()
+    const previous = vi.fn()
+    render(
+      <Provider store={store}>
+        <Host handlers={{ 'split.next': next, 'split.previous': previous }} />
+        <ShortcutsDialog />
+      </Provider>,
+    )
+    const field = screen.getByRole('textbox', { name: 'field' })
+    fireEvent.keyDown(field, { key: 'l', code: 'KeyL', altKey: true })
+    expect(next).not.toHaveBeenCalled()
+    fireEvent.keyDown(field, { key: 'ArrowRight', altKey: true })
+    expect(next).toHaveBeenCalledOnce()
+    act(() => store.set(vimCodeEditingAtom, true))
+    fireEvent.keyDown(field, { key: 'ArrowRight', altKey: true })
+    fireEvent.keyDown(field, { key: 'l', code: 'KeyL' })
+    fireEvent.keyDown(field, { key: 'l', code: 'KeyL', altKey: true, isComposing: true })
+    expect(next).toHaveBeenCalledOnce()
+    fireEvent.keyDown(field, { key: '¬', code: 'KeyL', altKey: true })
+    expect(next).toHaveBeenCalledTimes(2)
+    fireEvent.keyDown(field, { key: '˙', code: 'KeyH', altKey: true })
+    expect(previous).toHaveBeenCalledOnce()
+    act(() => store.set(shortcutsDialogOpenAtom, true))
+    expect(
+      await screen.findByRole('option', { name: 'Focus next view in split, ⌥ L' }),
+    ).toBeVisible()
+    fireEvent.keyDown(screen.getByPlaceholderText('Search shortcuts'), {
+      key: 'h',
+      code: 'KeyH',
+      altKey: true,
+    })
+    expect(previous).toHaveBeenCalledOnce()
+  })
 
   test('the scratchpad key invokes the registered shell action', () => {
     const openScratchpad = vi.fn()
@@ -257,14 +348,13 @@ describe('split view keys', () => {
     expect(idOf(ev({ metaKey: true, shiftKey: true, key: '\\' }), ctx())).toBe('split.separate')
   })
 
-  test('⌃⌥ arrows step the members, leaving ⌥⌘← to the files', () => {
-    expect(idOf(ev({ ctrlKey: true, altKey: true, key: 'ArrowRight' }), ctx())).toBe('split.next')
-    expect(idOf(ev({ ctrlKey: true, altKey: true, key: 'ArrowLeft' }), ctx())).toBe(
+  test('two-key split focus uses Alt+arrows and leaves plain arrows alone', () => {
+    expect(idOf(ev({ altKey: true, key: 'ArrowRight' }), ctx({ capture: true }))).toBe('split.next')
+    expect(idOf(ev({ altKey: true, key: 'ArrowLeft' }), ctx({ capture: true }))).toBe(
       'split.previous',
     )
-    expect(idOf(ev({ metaKey: true, altKey: true, key: 'ArrowLeft' }), ctx())).toBe(
-      'files.collapseAll',
-    )
+    expect(idOf(ev({ key: 'ArrowRight' }), ctx())).toBeNull()
+    expect(idOf(ev({ key: 'h' }), ctx())).toBeNull()
   })
 })
 
@@ -287,7 +377,6 @@ describe('the dialog', () => {
     expect(screen.getByRole('group', { name: 'Tabs' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Apps' })).toBeNull()
     expect(screen.getByText('Search')).toBeInTheDocument()
-    // Not live, so not listed.
     expect(screen.queryByText('Open board')).toBeNull()
 
     const field = screen.getByRole('combobox', { name: 'Search keyboard shortcuts' })
@@ -367,7 +456,6 @@ describe('the dialog runs a row', () => {
     fireEvent.keyDown(before, { key: '?', shiftKey: true })
     const field = await screen.findByRole('combobox', { name: 'Search keyboard shortcuts' })
     expect(field).toHaveFocus()
-    // The first runnable row is selected on open, and its keys are in its name.
     await waitFor(() => expect(selected()).toHaveAccessibleName('New tab or task, ⌘ T'))
     fireEvent.keyDown(field, { key: 'ArrowDown' })
     await waitFor(() => expect(selected()).toHaveAccessibleName('Toggle terminal, ⌃ `'))
@@ -443,11 +531,9 @@ describe('the dialog runs a row', () => {
     expect(gotoRow).toHaveAttribute('aria-disabled', 'true')
     const gesture = screen.getByRole('option', { name: /^Split with a tab/ })
     expect(gesture).toHaveAttribute('aria-disabled', 'true')
-    // ⌘1–9 comes first in the table, but the first row to run is New tab.
     await waitFor(() => expect(selected()).toHaveAccessibleName('New tab or task, ⌘ T'))
     fireEvent.keyDown(field, { key: 'ArrowDown' })
     await waitFor(() => expect(selected()).toHaveAccessibleName('Split view, ⌘ \\'))
-    // Past the five drags straight to the panel.
     fireEvent.keyDown(field, { key: 'ArrowDown' })
     await waitFor(() => expect(selected()).toHaveAccessibleName('Toggle terminal, ⌃ `'))
     fireEvent.click(gotoRow)
@@ -457,8 +543,6 @@ describe('the dialog runs a row', () => {
 })
 
 describe('every runnable row has an action', () => {
-  // The renderer's sources, to find each id a component registers a handler
-  // for: a row the dialog runs must be one something can run.
   const sources = import.meta.glob(['../../**/*.{ts,tsx}', '!../../**/__tests__/**'], {
     query: '?raw',
     import: 'default',

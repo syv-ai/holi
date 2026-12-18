@@ -8,6 +8,7 @@ import {
   type FenceCopy,
 } from '../main/host/pty-sessions'
 import type { OpenArgs } from '../main/host/terminals'
+import { TerminalAppearanceProtocol } from '../main/host/terminal-appearance'
 import type { AgentProvider, TerminalOpts } from '../main/provider'
 
 const VAULT = { remote: 'syv/vault', root: '/Users/ada/Holi/syv/vault' }
@@ -106,6 +107,163 @@ describe('nameOf', () => {
 })
 
 describe('sessions Holi runs', () => {
+  it('refuses archived native sessions without history before opening a terminal and retains the archive', async () => {
+    const id = 'p0123456789ab'
+    const conversationId = '123e4567-e89b-42d3-a456-426614174000'
+    const rows: import('../main/claude/listing').SessionSummary[] = [
+      {
+        id,
+        provider: 'pi',
+        name: 'Archived work',
+        state: 'idle',
+        startedAt: 1,
+        conversationId,
+      },
+    ]
+    const t = setup('pi', {
+      read: async () => rows,
+      write: async (next) => {
+        rows.splice(0, rows.length, ...next)
+      },
+    })
+    t.provider.canResume = async () => false
+    const result = await t.sessions.reopen(id, {}, () => true)
+    expect(result).toMatchObject({ ok: false })
+    expect(t.opened).toHaveLength(0)
+    expect(await t.sessions.past()).toEqual(rows)
+  })
+  it('clears retained Pi input status on exit and ignores stale reports after id reuse', async () => {
+    const t = setup('pi')
+    const res = await t.sessions.start('pi', {}, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const first = t.opened[0]!
+    first.onProgramStatus?.({ state: 'blocked', kind: 'question' })
+    await finishExit(first)
+    first.onProgramStatus?.({ state: 'blocked' })
+    expect(t.sessions.sessions()[0]?.state).toBe('idle')
+    await t.sessions.stop(res.sessionId)
+    const next = await t.sessions.start('pi', { sessionId: res.sessionId }, () => true)
+    if (!next.ok) throw new Error(next.message)
+    t.opened[1]!.onProgramStatus?.({ state: 'working' })
+    first.onProgramStatus?.({ state: 'blocked' })
+    expect(t.sessions.sessions()[0]?.state).toBe('working')
+    await t.sessions.leave()
+    t.opened[1]!.onProgramStatus?.({ state: 'blocked' })
+    expect(t.sessions.sessions()).toEqual([])
+  })
+
+  it('removes a cleared status without treating the removal as turn completion', async () => {
+    const t = setup()
+    const res = await t.sessions.start('codex', {}, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const term = t.opened[0]!
+    term.onProgramStatus?.({ state: 'blocked', kind: 'question' })
+    term.onProgramStatus?.(null)
+    expect(t.sessions.sessions()[0]?.state).toBe('working')
+    expect(t.edges).toEqual([`begin:${res.sessionId}`])
+    term.onProgramStatus?.({ state: 'idle' })
+    expect(t.sessions.sessions()[0]?.state).toBe('idle')
+    await t.sessions.leave()
+  })
+  it('shows a bounded waiting reason for native dialog messages within the producer limit', async () => {
+    const t = setup('pi')
+    const res = await t.sessions.start('pi', {}, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const term = t.opened[0]!
+    const protocol = new TerminalAppearanceProtocol()
+    const message = 'Question '.repeat(200)
+    protocol.feed(
+      `\x1b]7501;state=blocked:kind=question:msg=${Buffer.from(message).toString('base64')}\x07`,
+      term.onProgramStatus,
+    )
+    expect(t.sessions.sessions()[0]).toMatchObject({
+      state: 'needs-you',
+      waitingFor: message.slice(0, 160),
+    })
+    protocol.feed(
+      `\x1b]7501;state=working:msg=${Buffer.from('x'.repeat(2049)).toString('base64')}\x07`,
+      term.onProgramStatus,
+    )
+    expect(t.sessions.sessions()[0]?.state).toBe('needs-you')
+    protocol.feed('\x1b]7501;state=done\x07', term.onProgramStatus)
+    expect(t.sessions.sessions()[0]?.state).toBe('idle')
+    await t.sessions.leave()
+  })
+  it.each(['question', 'permission', 'auth', 'future-kind'])(
+    'keeps native %s input pending until resolution',
+    async (kind) => {
+      const t = setup('pi')
+      const res = await t.sessions.start('pi', {}, () => true)
+      if (!res.ok) throw new Error(res.message)
+      const term = t.opened[0]!
+      const protocol = new TerminalAppearanceProtocol()
+      const report = `\x1b]7501;state=blocked:kind=${kind}\x07`
+      protocol.feed(report.slice(0, -1), term.onProgramStatus)
+      protocol.feed(report.slice(-1), term.onProgramStatus)
+      term.onInput?.('answer\r')
+      term.onOutput?.('redraw\x07')
+      t.sessions.noteTurn(res.sessionId, false)
+      vi.advanceTimersByTime(500)
+      expect(t.sessions.sessions()[0]?.state).toBe('needs-you')
+      protocol.feed('\x1b]7501;state=working\x07', term.onProgramStatus)
+      expect(t.sessions.sessions()[0]?.state).toBe('working')
+      protocol.feed('\x1b]7501;state=done\x07', term.onProgramStatus)
+      term.onOutput?.('Would you like anything else?\x1b]9;Turn complete\x07')
+      expect(t.sessions.sessions()[0]?.state).toBe('idle')
+      await t.sessions.leave()
+    },
+  )
+  it('keeps the root question pending when child records report other states', async () => {
+    const t = setup('pi')
+    const res = await t.sessions.start('pi', {}, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const term = t.opened[0]!
+    const protocol = new TerminalAppearanceProtocol()
+    const feed = (body: string) => protocol.feed(`\x1b]7501;${body}\x07`, term.onProgramStatus)
+    feed('state=blocked:kind=question:msg=Um9vdCBxdWVzdGlvbg==')
+    for (const state of ['blocked', 'working', 'idle', 'done', 'clear']) {
+      feed(`id=child:state=${state}`)
+      feed(`id=:state=${state}`)
+      expect(t.sessions.sessions()[0]).toMatchObject({
+        state: 'needs-you',
+        waitingFor: 'Root question',
+      })
+      expect(t.edges).toEqual([`begin:${res.sessionId}`])
+    }
+    feed('state=idle')
+    expect(t.sessions.sessions()[0]?.state).toBe('idle')
+    await t.sessions.leave()
+  })
+  it('holds a fenced native turn through quiet and copies back only after completion', async () => {
+    const t = setup('codex', undefined, { fenced: 'sandbox' })
+    const fence = {
+      dir: '/scratch/native',
+      state: '/scratch/native.agent',
+      turnEnded: vi.fn(async () => ({})),
+      exited: async () => ({}),
+    }
+    const res = await t.sessions.start('codex', { prompt: 'Work', fence }, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const term = t.opened[0]!
+    term.onProgramStatus?.({ state: 'working' })
+    vi.advanceTimersByTime(500)
+    t.sessions.noteTurn(res.sessionId, false)
+    expect(fence.turnEnded).not.toHaveBeenCalled()
+    expect(t.edges).toEqual([`begin:${res.sessionId}`])
+    term.onProgramStatus?.({ state: 'blocked', kind: 'permission' })
+    term.onInput?.('yes\r')
+    vi.advanceTimersByTime(500)
+    expect(t.sessions.sessions()[0]?.state).toBe('needs-you')
+    expect(fence.turnEnded).not.toHaveBeenCalled()
+    term.onProgramStatus?.({ state: 'working' })
+    term.onProgramStatus?.({ state: 'done' })
+    await vi.waitFor(() =>
+      expect(t.edges).toEqual([`begin:${res.sessionId}`, `end:${res.sessionId}`]),
+    )
+    expect(fence.turnEnded).toHaveBeenCalledOnce()
+    expect(t.sessions.sessions()[0]?.state).toBe('idle')
+    await t.sessions.leave()
+  })
   it('rejects invalid past ids and providers', () => {
     const rows = parsePastFile({
       'syv/vault': [
@@ -127,7 +285,6 @@ describe('sessions Holi runs', () => {
         },
         {
           id: 'p0123456789ab',
-          // Any harness slug is an agent's id; this is none.
           provider: 'Not an agent!',
           name: 'Bad provider',
           state: 'idle',
@@ -257,13 +414,17 @@ describe('sessions Holi runs', () => {
     if (!resumed.ok) throw new Error(resumed.message)
     expect(t.asked[0]?.resume).toBe(resumeId)
     expect(t.asked[0]?.conversation).toBeUndefined()
-    expect(t.sessions.sessions()[0]?.conversationId).toBeUndefined()
+    expect(t.sessions.sessions()[0]?.conversationId).toBe(resumeId)
     const resumedGeneration = t.asked[0]?.generation
     if (resumedGeneration === undefined) throw new Error('Resume generation was not supplied')
     expect(
       t.sessions.bindConversation('codex', resumed.sessionId, resumedGeneration, nativeId),
+    ).toBe(false)
+    expect(t.sessions.sessions()[0]?.conversationId).toBe(resumeId)
+    expect(
+      t.sessions.bindConversation('codex', resumed.sessionId, resumedGeneration, resumeId),
     ).toBe(true)
-    expect(t.sessions.sessions()[0]?.conversationId).toBe(nativeId)
+    expect(t.sessions.sessions()[0]?.conversationId).toBe(resumeId)
     await t.sessions.stop(resumed.sessionId)
 
     const picker = await t.sessions.start('codex', { resume: 'pick' }, () => true)
@@ -283,13 +444,12 @@ describe('sessions Holi runs', () => {
     expect(t.sessions.sessions()[0]).toMatchObject({ name: 'Tidy the inbox', state: 'working' })
     expect(t.edges).toEqual([`begin:${res.sessionId}`])
 
-    // Its hook says the turn ended.
     t.sessions.noteTurn(res.sessionId, false)
     expect(t.sessions.sessions()[0]?.state).toBe('idle')
     expect(t.edges).toEqual([`begin:${res.sessionId}`, `end:${res.sessionId}`])
   })
 
-  it('reads a turn off its terminal, and asks for the person on a notification', async () => {
+  it('does not label generic notifications or final prose as needing input', async () => {
     const t = setup()
     const res = await t.sessions.start('codex', {}, () => true)
     if (!res.ok) throw new Error(res.message)
@@ -297,15 +457,7 @@ describe('sessions Holi runs', () => {
 
     term.onInput?.('do it\r')
     expect(t.sessions.sessions()[0]?.state).toBe('working')
-    term.onOutput?.('\x1b]9;Approve this command?\x07')
-    expect(t.sessions.sessions()[0]).toMatchObject({ state: 'needs-you' })
-
-    // Quiet while it waits: the turn is over, the question is not.
-    vi.advanceTimersByTime(150)
-    expect(t.sessions.sessions()[0]?.state).toBe('needs-you')
-
-    // The answer goes on with the turn.
-    term.onInput?.('y')
+    term.onOutput?.('\x1b]9;Approve this command?\x07Final prose')
     expect(t.sessions.sessions()[0]?.state).toBe('working')
   })
 
@@ -426,7 +578,6 @@ describe('sessions Holi runs', () => {
     await t.sessions.stop(res.sessionId)
     expect(t.closed).toEqual([res.terminalId])
     expect(t.sessions.has(res.sessionId)).toBe(false)
-    // Gone mid-turn: nothing recorded.
     expect(t.edges.at(-1)).toBe(`forget:${res.sessionId}`)
     expect(t.sessions.send(res.sessionId, 'hello', () => true).ok).toBe(false)
   })
@@ -507,12 +658,32 @@ describe('sessions Holi runs', () => {
       expect.objectContaining({ id: started.sessionId, conversationId: originalId }),
     ])
 
+    const mismatch = setup('codex', store)
+    const mismatchedReopen = await mismatch.sessions.reopen(started.sessionId, {}, () => true)
+    expect(mismatchedReopen).toMatchObject({ ok: true })
+    const mismatchedGeneration = mismatch.asked[0]?.generation
+    if (!mismatchedGeneration) throw new Error('Codex generation missing')
+    const otherId = '323e4567-e89b-42d3-a456-426614174000'
+    expect(
+      mismatch.sessions.bindConversation('codex', started.sessionId, mismatchedGeneration, otherId),
+    ).toBe(false)
+    expect(mismatch.sessions.sessions()[0]?.conversationId).toBe(originalId)
+    expect(
+      mismatch.sessions.completeTurn('codex', started.sessionId, mismatchedGeneration, {
+        conversationId: otherId,
+      }),
+    ).toBe(false)
+    await mismatch.sessions.stop(started.sessionId)
+
     const bound = setup('codex', store)
     const reopenedBound = await bound.sessions.reopen(started.sessionId, {}, () => true)
     expect(reopenedBound).toMatchObject({ ok: true })
     const generation = bound.asked[0]?.generation
     if (!generation) throw new Error('Codex generation missing')
     const actualId = '223e4567-e89b-42d3-a456-426614174000'
+    expect(
+      bound.sessions.bindConversation('codex', started.sessionId, generation, originalId),
+    ).toBe(true)
     expect(bound.sessions.bindConversation('codex', started.sessionId, generation, actualId)).toBe(
       true,
     )
@@ -624,7 +795,6 @@ describe('sessions Holi runs', () => {
     const res = await t.sessions.start('codex', { login: true }, () => true)
     if (!res.ok) throw new Error(res.message)
     expect(t.asked[0]?.login).toBe(true)
-    // One sign-in at a time.
     expect(await t.sessions.start('codex', { login: true }, () => true)).toEqual(res)
     t.opened[0]!.onInput?.('/login\r')
     expect(t.sessions.sessions()).toEqual([
@@ -704,7 +874,6 @@ describe('sessions Holi runs', () => {
     if (!res.ok) throw new Error(res.message)
     expect(t.opened[0]?.cwd).toBe('/scratch/abc')
     expect(t.asked[0]?.fence).toEqual({ dir: '/scratch/abc', state: '/scratch/abc.agent' })
-    // Holi's commands reach the vault: none on a fenced session's PATH.
     expect(t.targets[0]?.binDir).toBeNull()
 
     t.sessions.noteTurn(res.sessionId, false)
@@ -715,7 +884,6 @@ describe('sessions Holi runs', () => {
     await vi.waitFor(() =>
       expect(t.edges).toEqual([`begin:${res.sessionId}`, `end:${res.sessionId}`]),
     )
-    // Its row says why its writes did not reach the vault.
     expect(t.sessions.sessions()[0]).toMatchObject({
       outcome: 'failed',
       error,

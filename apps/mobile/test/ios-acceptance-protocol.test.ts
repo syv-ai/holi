@@ -100,9 +100,6 @@ describe('iOS acceptance protocol', () => {
   })
 })
 
-// A real-filesystem Foundation adapter: file attributes use lstat (including dangling
-// links), NSData reads bytes synchronously, and atomic writes rename a sibling file.
-// This models the mailbox contract, not native durability or Git execution.
 describe('persistent app mailbox', () => {
   const pid = 81
   let loadedFiles: string[]
@@ -317,7 +314,6 @@ it('uses explicit Git fixture settings without borrowing launch credentials', as
     user: 'fixture-user',
     password: 'private-secret',
   }
-  // Stop at the first external transport operation; this does not model Git itself.
   const transport = vi.spyOn(nativeGit, 'run').mockRejectedValue(new Error('transport unavailable'))
   try {
     await expect(runGitCompatibilityCheck(runId, configuration)).rejects.toThrow(

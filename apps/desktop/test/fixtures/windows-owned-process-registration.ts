@@ -166,8 +166,6 @@ async function exerciseRegistration(
 
       let reused: Awaited<ReturnType<typeof witness.reuseSlot>> | null = null
       if (loseReceipt) {
-        // The native audit is written only after both CLOSE_SOURCE calls succeeded.
-        // Keep the original promise pending while a distinct event reuses its slot.
         await readNativeAudit(directory)
         assert(!brokerClosed.current, 'broker settled before fixture slot reuse')
         reused = await witness.reuseSlot()
@@ -298,8 +296,6 @@ async function exerciseRegistration(
       }
     },
     async () => {
-      // Unblock every gate even when a witness/operation assertion fails. No
-      // positive case reaches the process fallback or consumes a Job in the witness.
       allowAuth.settle({ value: undefined })
       allowJoin.settle({ value: undefined })
       allowBroker.settle({ value: undefined })

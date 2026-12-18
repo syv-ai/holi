@@ -11,8 +11,6 @@ import {
 } from './fixtures/windows-owned-process-status'
 
 function nativeExitCommand(code: number, nonce: string) {
-  // Inline -Command, not a script file or a PowerShell/Node exit-code conversion.
-  // The decimal uint literal is compiled by C#, then passed to the kernel directly.
   const source = `using System.Runtime.InteropServices; public static class HoliFixtureExit {
     [DllImport("kernel32.dll", ExactSpelling=true)] private static extern void ExitProcess(uint code);
     public static void Release() { ExitProcess(${code}u); }
@@ -119,8 +117,6 @@ describe.skipIf(process.platform !== 'win32')('native owned process status', () 
         const sameReceipt = child.ownedCompletion === original
         expect(receipt).toBe('empty')
         expect(sameReceipt).toBe(true)
-        // Child completion observes and records the operation error; the stable
-        // helper status comes from joining actual close, not waiting on that error.
         const { helperExitCode } = await fixture.helperStatus()
         expect(helperExitCode).toBe(1)
         return {

@@ -2,7 +2,6 @@ import { lstatSync } from 'node:fs'
 import { isSecretPath, vaultRelPath, type VaultRelPath } from '@holi/shared'
 import { exactPathSync } from '@holi/shared/path-safety-node'
 
-/** Parse persisted document metadata without accepting aliases or unsafe paths. */
 export function parseDocumentPath(raw: unknown): VaultRelPath | null {
   if (typeof raw !== 'string') return null
   try {
@@ -26,7 +25,6 @@ export function parseDocumentPath(raw: unknown): VaultRelPath | null {
   }
 }
 
-/** Guidance for the opened document, only if it still names a safe regular file. */
 export function documentContextFor(
   root: string,
   raw: unknown,
@@ -44,7 +42,6 @@ export function documentContextFor(
   }
   return {
     documentPath,
-    // Re-check the exact file, not just another regular file at the same path.
     isCurrent: () => {
       try {
         const canonical = exactPathSync(root, documentPath)

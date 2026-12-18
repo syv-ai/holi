@@ -1,11 +1,3 @@
-/**
- * Claude Code as a provider (`../provider.ts`): every capability. Its
- * sessions are background sessions its supervisor runs, its hooks report
- * turns and its status line the context and model.
- *
- * No `electron` import: the caller hands in the colour mode it reads from
- * `nativeTheme`, so this loads under plain Node in the tests.
- */
 import { dirname, join } from 'node:path'
 import { PLUGIN_COMMANDS_DIR } from '@holi/shared'
 import type { BackgroundProvider } from '../provider'
@@ -28,31 +20,25 @@ import {
 import { postToSession } from './messaging'
 import { registerAgentRoutes } from './routes'
 import { claudeSeed } from './seed'
+import { claudeJobCommand, readClaudeJobEvent } from './jobs'
 
 export interface ClaudeProviderDeps {
-  /** Holi's data directory, where each vault's config directory lives. */
   userData: string
-  /** The `holi` command, for every session's settings `env`. */
   holiBin(): string
-  /** The OS asks for dark: what a vault's `system` colour scheme means. */
   systemPrefersDark(): boolean
-  /** Which `claude` runs: its preset's (`../harness/registry.ts`). */
   resolveBin?: () => string | null
 }
 
 export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
   const resolveBin = deps.resolveBin ?? (() => resolveClaudeBin())
+  const configs = new Map<string, string>()
   return {
     id: 'claude',
     label: 'Claude Code',
     notInstalled: NOT_INSTALLED,
     installed: () => resolveBin() !== null,
-    // Per vault open, not per launch: the open vault moves, and the theme
-    // stamped into its directory tracks a setting the user can flip while
-    // the app runs. Static paths every session needs ride in the settings
-    // `env` block, the one channel that reaches a background session.
     configure: async ({ remote, root }) => {
-      return resolveVaultAgentConfig({
+      const config = await resolveVaultAgentConfig({
         trustWorkspace: resolveBin() !== null,
         userDataDir: deps.userData,
         remote,
@@ -68,6 +54,8 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
           ).find(([key]) => key.toUpperCase() === 'PATH')![1],
         },
       })
+      configs.set(root, config.dir)
+      return config
     },
     terminal: (target, opts = {}) =>
       terminalCommand(target, opts.attach, resolveBin, opts.fork, opts.login),
@@ -75,6 +63,14 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
     seed: claudeSeed,
     capabilities: {
       documentContext: true,
+      jobs: {
+        command(run) {
+          const configDir = configs.get(run.root)
+          if (configDir === undefined) throw new Error('The Claude vault is not configured.')
+          return claudeJobCommand(resolveBin(), run, configDir)
+        },
+        event: readClaudeJobEvent,
+      },
       background: {
         cli: createClaudeCli({ resolveBin }),
         parseListing,

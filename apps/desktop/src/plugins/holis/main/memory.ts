@@ -1,14 +1,3 @@
-/**
- * A Holi's memory and soul on disk (docs/features/holis.md, Memory): the
- * commands its runs keep their memory with (`holi holis remember`, `revise`,
- * `forget`, `recall`, `search`) and the Holi page's reads and hash-checked
- * saves, after MonoCode's `mono_load`/`mono_save`.
- *
- * Every write is a read, an edit in `@holi/shared/holi-memory` and a write,
- * one at a time per file: two runs remembering at once must not lose a line.
- *
- * NOTE: no `electron` import, so this loads under vitest.
- */
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -32,10 +21,8 @@ import {
 } from '@holi/shared'
 import { CapabilityError, writeAtomic } from '../../../main/plugin-api'
 
-/** A file this big is not memory: refused rather than loaded. */
 const FILE_MAX = 256 * 1024
 
-/** How a run is told to keep its memory, after MonoCode's memory rules. */
 export const MEMORY_RULES = (id: string, dir: string): string =>
   [
     `Your memory is ${dir}/${MEMORY_FILE}: one dated fact a line, loaded below at the start of every run.`,
@@ -46,10 +33,9 @@ export const MEMORY_RULES = (id: string, dir: string): string =>
     'Never save a secret, a password or a token. Write your memory only through these commands.',
   ].join('\n')
 
-/** @public exported for its test */
+/** @public */
 export const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex')
 
-/** A file's text, '' when it is missing. Only a regular file under the cap. */
 export async function readText(abs: string): Promise<string> {
   const info = await lstat(abs).catch(() => null)
   if (info === null || !info.isFile()) return ''
@@ -57,7 +43,6 @@ export async function readText(abs: string): Promise<string> {
   return readFile(abs, 'utf8')
 }
 
-/** The topic notes in a Holi's `memory/`, archive aside. */
 export async function memoryTopics(root: string, dir: string): Promise<string[]> {
   const names = await readdir(join(root, dir, MEMORY_TOPICS_DIR)).catch(() => [] as string[])
   return names
@@ -66,7 +51,6 @@ export async function memoryTopics(root: string, dir: string): Promise<string[]>
     .sort()
 }
 
-/** One write at a time per file. */
 const chains = new Map<string, Promise<unknown>>()
 function serial<T>(key: string, step: () => Promise<T>): Promise<T> {
   const next = (chains.get(key) ?? Promise.resolve()).then(step, step)
@@ -89,17 +73,11 @@ const fail = (err: unknown): never => {
   throw new CapabilityError('BAD_REQUEST', err instanceof Error ? err.message : String(err))
 }
 
-/** Where a fact goes: `MEMORY.md`, or a topic note. */
 const fileFor = (dir: string, topic?: string): string =>
   topic === undefined
     ? `${dir}/${MEMORY_FILE}`
     : `${dir}/${MEMORY_TOPICS_DIR}/${topicName(topic)}.md`
 
-/**
- * Remember a fact. `MEMORY.md` is kept within what loads: the oldest dated
- * entries move to the archive (`fitMemoryBudget`). A fact already there is
- * not written twice.
- */
 export function remember(
   root: string,
   dir: string,
@@ -133,8 +111,6 @@ export function remember(
   })
 }
 
-/** Strike the one live line containing `find` through, and add the new fact
- *  after it. */
 export function revise(
   root: string,
   dir: string,
@@ -158,7 +134,6 @@ export function revise(
   })
 }
 
-/** Take the one live line containing `find` out. */
 export function forget(
   root: string,
   dir: string,
@@ -176,7 +151,6 @@ export function forget(
   })
 }
 
-/** `MEMORY.md`, or a topic note. */
 export async function recall(root: string, dir: string, topic?: string): Promise<string> {
   try {
     const text = await readText(join(root, fileFor(dir, topic)))
@@ -186,8 +160,6 @@ export async function recall(root: string, dir: string, topic?: string): Promise
   }
 }
 
-/** Lines across the memory, the topic notes and the archive that share words
- *  with `query`. */
 export async function search(
   root: string,
   dir: string,
@@ -214,8 +186,6 @@ export async function search(
   }
 }
 
-/** A Holi's soul and memory as its page shows them, each with the hash a
- *  save must name. */
 export interface HoliFiles {
   soul: string
   soulHash: string
@@ -233,11 +203,6 @@ export async function readFiles(root: string, dir: string): Promise<HoliFiles> {
   return { soul, soulHash: hashOf(soul), memory, memoryHash: hashOf(memory), topics }
 }
 
-/**
- * Save the page's soul or memory, but only over the text it opened: a run or
- * a pull that wrote it since is a conflict, answered with what is there now,
- * so the page can offer theirs or yours (after MonoCode's hash-checked save).
- */
 export function saveFile(
   root: string,
   dir: string,

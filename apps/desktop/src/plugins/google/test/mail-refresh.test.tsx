@@ -18,7 +18,7 @@ const archive = vi.fn()
 const unarchive = vi.fn()
 const markRead = vi.fn()
 const counts = vi.fn()
-const categories = vi.fn()
+const labelled = vi.fn()
 const marker = vi.fn()
 const annotations = vi.fn()
 const thread = vi.fn()
@@ -65,8 +65,8 @@ vi.mock('@/lib/trpc', () => ({
               return unarchive(input.remote, params)
             case 'google.mailCounts':
               return counts(input.remote, params)
-            case 'google.categoryCounts':
-              return categories(input.remote, params)
+            case 'google.mailLabelThreads':
+              return labelled(input.remote, params)
             case 'google.setMailMarker':
               return marker(input.remote, params)
             case 'google.imageSenders':
@@ -196,7 +196,7 @@ beforeEach(() => {
   unarchive.mockReset().mockResolvedValue({ ok: true })
   markRead.mockReset().mockResolvedValue(undefined)
   counts.mockReset().mockResolvedValue({ unread: 16, total: 340 })
-  categories.mockReset().mockResolvedValue({ updates: { count: 3, more: false } })
+  labelled.mockReset().mockResolvedValue(page('existing'))
   marker.mockReset().mockResolvedValue({ ok: true })
   annotations.mockReset().mockResolvedValue({})
   thread.mockReset().mockImplementation((_remote, params) => ({
@@ -485,7 +485,6 @@ test('the Mail app retains the reader across arrivals, updates and authoritative
   await act(async () => later.resolve(page('older')))
   search.mockResolvedValueOnce(delta(['incoming'], ['existing', 'incoming', 'older']))
   await advance()
-  // Omission is not a departure, including mail appended beyond the first page.
   expect(screen.getByText('older', { exact: true })).toBeInTheDocument()
   expect(screen.getByText('existing', { exact: true })).toBeInTheDocument()
   expect(screen.getAllByText('incoming', { exact: true })).toHaveLength(1)
@@ -546,17 +545,17 @@ test('automatic arrivals retain the selected inbox filters', async () => {
   const { result } = await mount()
   search.mockResolvedValue(page())
   await act(async () => {
-    result.current.setCategory('updates')
+    result.current.setLabel('reply-needed')
     result.current.setUnreadOnly(true)
   })
-  search.mockImplementation(async (_remote, params) =>
-    params.category === 'updates' && params.unread === true
+  labelled.mockImplementation(async (_remote, params) =>
+    params.label === 'reply-needed' && params.unread === true
       ? page('filtered-arrival')
       : page('wrong-filter'),
   )
   await advance()
   expect(result.current.threads.map((thread) => thread.id)).toEqual(['filtered-arrival'])
-  expect(result.current.category).toBe('updates')
+  expect(result.current.label).toBe('reply-needed')
   expect(result.current.unreadOnly).toBe(true)
 })
 
@@ -860,43 +859,30 @@ test('pending marker writes suspend polling and manual refresh until persisted r
 })
 
 test.each(['account', 'vault'] as const)(
-  'activated category counts recover on a poll and late counts cannot cross %s contexts',
+  'mail counts advance on a poll and late counts cannot cross %s contexts',
   async (context) => {
     const { result, store, rerender } = await mount()
     expect(result.current.counts).toEqual({ unread: 16, total: 340 })
     expect(counts).toHaveBeenCalledWith('team/one', { expectedAccountSub: 'account-a' })
-    expect(categories).not.toHaveBeenCalled()
-    categories.mockRejectedValueOnce(new Error('Offline'))
-    await act(async () => result.current.loadCategoryCounts())
-    expect(result.current.categoryCounts).toBeNull()
     counts.mockResolvedValue({ unread: 17, total: 341 })
     await advance()
     expect(result.current.counts).toEqual({ unread: 17, total: 341 })
-    expect(result.current.categoryCounts).toEqual({ updates: { count: 3, more: false } })
     const oldCounts = deferred<{ unread: number; total: number }>()
-    const oldCategories = deferred<{ updates: { count: number; more: boolean } }>()
     counts.mockReturnValue(oldCounts.promise)
-    categories.mockReturnValue(oldCategories.promise)
     await advance()
     counts.mockResolvedValue({ unread: 2, total: 8 })
-    categories.mockResolvedValue({ updates: { count: 1, more: false } })
     await act(async () => {
       if (context === 'account') rerender({ account: 'account-b', visible: true })
       else store.set(activeRemoteAtom, 'team/two')
     })
-    await act(async () => result.current.loadCategoryCounts())
     await act(async () => {
       oldCounts.resolve({ unread: 999, total: 999 })
-      oldCategories.resolve({ updates: { count: 999, more: false } })
     })
     expect(result.current.counts).toEqual({ unread: 2, total: 8 })
-    expect(result.current.categoryCounts).toEqual({ updates: { count: 1, more: false } })
   },
 )
 
 test('the Mail app keeps selected filters and reader while counts and arrivals advance', async () => {
-  // Only the refresh interval needs a clock. Testing Library's userEvent
-  // wrapper drains a real timeout after each interaction (Vitest is not Jest).
   vi.useRealTimers()
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const store = createStore()
@@ -911,29 +897,25 @@ test('the Mail app keeps selected filters and reader while counts and arrivals a
   await act(async () => {})
   const user = userEvent.setup()
   expect(screen.getByText('16', { exact: true })).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: /Inbox tab:/ }))
-  await user.click(screen.getByRole('menuitemradio', { name: /Updates/ }))
+  await user.click(screen.getByRole('button', { name: /Personal mail label:/ }))
+  await user.click(screen.getByRole('menuitemradio', { name: 'Reply needed' }))
   await user.click(screen.getByRole('tab', { name: 'Unread' }))
   await act(async () => {})
   await act(async () => fireEvent.click(screen.getByText('existing', { exact: true })))
   const reader = screen.getByRole('heading', { name: 'Opened mail' })
   counts.mockResolvedValue({ unread: 18, total: 342 })
-  categories.mockResolvedValue({ updates: { count: 5, more: false } })
-  search.mockResolvedValue(delta(['filtered-arrival'], ['existing']))
+  labelled.mockResolvedValue(page('filtered-arrival'))
   await advance()
-  expect(search.mock.lastCall?.[1]).toMatchObject({
-    category: 'updates',
+  expect(labelled.mock.lastCall?.[1]).toMatchObject({
+    label: 'reply-needed',
     unread: true,
-    uiList: {
-      owner: '1:0:account-a',
-      request: { refresh: true, loadedIds: ['existing'] },
-    },
   })
   expect(screen.getByText('filtered-arrival', { exact: true })).toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Opened mail' })).toBe(reader)
   expect(screen.getByRole('tab', { name: 'Unread' })).toHaveAttribute('aria-selected', 'true')
-  expect(screen.getByText('5', { exact: true })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Inbox tab: Updates' })).toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: 'Personal mail label: Reply needed' }),
+  ).toBeInTheDocument()
 })
 
 test('manual refresh queues behind a stalled poll and stays single flight across timers', async () => {
@@ -966,7 +948,6 @@ test('mixed later-page bulk failures recover only refused rows after all concurr
   archive.mockImplementation((_remote, { id }) =>
     id === 'later-a' ? refused.promise : id === 'later-b' ? moved.promise : concurrent.promise,
   )
-  // Coverage returns the surviving candidate even though it is beyond the first page.
   search.mockImplementation(async (_remote, params) => ({
     ...page(...(params.uiList.request.loadedIds.includes('later-a') ? ['later-a'] : [])),
     uiList: {
@@ -1037,8 +1018,6 @@ test.each(['folder', 'filter', 'hidden'] as const)(
       else if (change === 'filter') result.current.setUnreadOnly(true)
       else rerender({ account: 'account-a', visible: false })
     })
-    // Sonner publishes dismissal over animation frames; commit that render
-    // before advancing the exit animation's removal timer.
     await advance(100)
     await advance(1_000)
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()

@@ -1,14 +1,3 @@
-/**
- * Google's main side (docs/features/google.md): the connected accounts, each
- * account's cached data, and the `google.*` capabilities behind the views, a
- * vault app's reads and the agent's `holi google`. It seeds the send gate and
- * the gmail-calendar skill.
- *
- * The connection is a data connector, not identity: it is independent of the
- * GitHub session, and neither sign-out affects the other. Everything it keeps
- * lives in `userData`, per machine and per account, never in a vault, which is
- * a shared git repo.
- */
 import { pluginSettingValue } from '@holi/shared'
 import type { CalendarOverrides } from './calendar'
 import type { GoogleData } from './data'
@@ -26,20 +15,20 @@ import { getGoogleOwner } from './owner'
 import { startCalendarReminders } from './calendar-reminders'
 import { createCalendarReminderReceipts } from './calendar-reminder-receipts'
 import { migrateMailMarkers } from './markers'
+import { startMailLabelTasks } from './mail-label-tasks'
+import { startMailLabelClassifier } from './mail-label-classifier'
 
 export const googleMain: MainPlugin = {
   info: GOOGLE_INFO,
   seed: googleSeed,
   background: {
-    why: 'Google Calendar reminders',
     async start(ctx) {
       const owner = await getGoogleOwner(ctx.userData)
-      const { openGoogleExternal } = await import('./electron')
       const reminders = startCalendarReminders({
         ctx: {
           vaults: ctx.vaults,
           notify: (notice) => ctx.notify(notice),
-          openExternal: openGoogleExternal,
+          navigate: ctx.navigate,
         },
         accounts: owner.accounts,
         readSettings: async (root) => {
@@ -59,34 +48,26 @@ export const googleMain: MainPlugin = {
     },
   },
   async activate(ctx) {
-    // The keychain and the system browser: Electron, loaded only when the
-    // plugin starts (after `whenReady`), so the module stays importable under
-    // plain Node in the tests.
     const ownerPromise = getGoogleOwner(ctx.userData)
-    const { accounts, dataForSession, mailInvitations, mailAttention } = await ownerPromise
+    const { accounts, dataForSession, mailInvitations, mailAttention, mailLabels } =
+      await ownerPromise
     for (const connection of accounts.list(ctx.remote)) {
       const legacy = accounts.legacyConnection(ctx.remote, connection.sub)
       if (legacy) await migrateMailMarkers(ctx.userData, legacy.accountSub, legacy.connectionId)
     }
 
-    /**
-     * Keep a removed account's cache off the disk. On `onChange` rather than
-     * on the disconnect, because it also fires for a **dead grant**: a revoked
-     * or expired connection is just as much "this mail is no longer yours to
-     * hold" as a button press.
-     */
     const dataFor = async (remote: string): Promise<GoogleData | null> => {
       const session = await accounts.sessionFor(remote)
       return session === null ? null : dataForSession(session)
     }
-    // The vault's own Google settings, in its local plugins file: the agenda
-    // view, an app, the agent and the triggers all read through them.
     const readSettings = async (root: string) => {
       const { pluginValues } = await readVaultSettings(root)
       return {
         calendars: pluginSettingValue(pluginValues, GOOGLE_INFO, 'calendars') as CalendarOverrides,
         mailNotifications:
           pluginSettingValue(pluginValues, GOOGLE_INFO, 'mailNotifications') === true,
+        anonymizeMailNotifications:
+          pluginSettingValue(pluginValues, GOOGLE_INFO, 'anonymizeMailNotifications') === true,
         imageSenders: pluginSettingValue(pluginValues, GOOGLE_INFO, 'imageSenders') as string[],
         imagesFromAllSenders:
           pluginSettingValue(pluginValues, GOOGLE_INFO, 'imagesFromAllSenders') === true,
@@ -96,23 +77,32 @@ export const googleMain: MainPlugin = {
     const attention = await mailAttention.subscribe({
       remote: ctx.remote,
       signal: ctx.activationSignal,
-      notifications: async () => (await readSettings(ctx.root)).mailNotifications,
+      notifications: async () => {
+        const settings = await readSettings(ctx.root)
+        return {
+          enabled: settings.mailNotifications,
+          anonymize: settings.anonymizeMailNotifications,
+        }
+      },
       changed: (snapshot) => ctx.emit(ctx.remote, MAIL_ATTENTION_EVENT, snapshot),
       notify: (notice) => ctx.notify(notice),
     })
 
-    const { chooseLocalEventFile } = await import('./electron')
+    const { chooseLocalEventFile, chooseLocalMailFiles } = await import('./electron')
     const localEventUploads = createLocalEventUploads(
       ctx.userData,
       createPermissionReceipts(ctx.userData),
     )
     const capabilities = googleCapabilities({
       accounts,
+      mailLabels,
       mailInvitations,
       meetings: createMeetingCreation({ userData: ctx.userData, accounts }),
       permissionReceipts: createPermissionReceipts(ctx.userData),
       localEventUploads,
       chooseLocalEventFile,
+      chooseLocalMailFiles,
+      presentationLease: ctx.presentationLease,
       getWindow: ctx.window,
       dataFor,
       dataForSession,
@@ -127,8 +117,6 @@ export const googleMain: MainPlugin = {
     })
     ctx.register(GOOGLE_NAMESPACES, capabilities)
 
-    // Mail and the agenda for schedules that run on them, polled only while
-    // one listens.
     const stopTriggers = startGoogleTriggers(ctx, {
       bind: async (connectionId) => {
         const binding = await accounts.bindingFor(ctx.remote, connectionId)
@@ -140,14 +128,40 @@ export const googleMain: MainPlugin = {
     })
 
     let stopped = false
-    const onAbort = () => void stopTriggers()
+    const unsubscribeLabels = mailLabels.subscribe(() => {
+      if (stopped || ctx.activationSignal.aborted) return
+      for (const { sub } of accounts.list(ctx.remote))
+        ctx.emit(ctx.remote, 'mail-labels-changed', { expectedAccountSub: sub })
+    })
+    const labelsController = new AbortController()
+    const labelsCtx = {
+      ...ctx,
+      activationSignal: AbortSignal.any([ctx.activationSignal, labelsController.signal]),
+    }
+    const projection = startMailLabelTasks({ ctx: labelsCtx, accounts, labels: mailLabels })
+    const classifierStop = startMailLabelClassifier({
+      ctx: labelsCtx,
+      accounts,
+      labels: mailLabels,
+    })
+    const stopLabels = () => {
+      labelsController.abort(new Error('Mail labels stopped'))
+      unsubscribeLabels()
+      const projectionStopped = projection.stop()
+      return Promise.all([projectionStopped, classifierStop.then((stop) => stop())])
+    }
+    const onAbort = () => {
+      void stopTriggers()
+      void stopLabels()
+    }
     ctx.activationSignal.addEventListener('abort', onAbort, { once: true })
+    if (ctx.activationSignal.aborted) onAbort()
     return async () => {
       if (stopped) return
       stopped = true
       ctx.activationSignal.removeEventListener('abort', onAbort)
-      await stopTriggers()
       disposeGoogleCapabilities(capabilities)
+      await Promise.all([stopTriggers(), stopLabels()])
       await localEventUploads.dispose()
       await attention.stop()
     }

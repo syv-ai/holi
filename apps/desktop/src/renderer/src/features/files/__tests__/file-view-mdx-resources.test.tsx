@@ -15,7 +15,11 @@ import {
   typeInto,
   write,
 } from '@/test/file-view-fixture'
-import { MDX_RESOURCE_EVENTS, type MdxExternalResourceState } from '@holi/shared'
+import {
+  MDX_RESOURCE_EVENTS,
+  MDX_RESOURCE_PURPOSE,
+  type MdxExternalResourceState,
+} from '@holi/shared'
 import { Provider } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
@@ -84,8 +88,6 @@ function setupMdxResources({
   }
   mdxCompile.mockImplementation(async ({ lease, generation, source }) => {
     requests.delete(lease)
-    // This fixture maps the test documents to native diagnostic results and offers;
-    // it does not model the MDX compiler or import grammar.
     const origin = /^import Widget from '(https:\/\/[^/]+)\/widget\.mjs'/m.exec(source)?.[1]
     if (!origin || grants.get(origin) === 'allowed') return []
     if (!grants.has(origin)) requests.set(lease, { id: `${lease}-request-${generation}`, origin })
@@ -94,7 +96,7 @@ function setupMdxResources({
   const grantIdFor = (lease: string, origin: string) => `${lease}-grant-${origin}`
   const snapshot = ({ lease }: { lease: string }): MdxExternalResourceState => {
     const request = requests.get(lease)
-    const purpose = 'mdx-dependency-diagnostics' as const
+    const purpose = MDX_RESOURCE_PURPOSE
     return {
       generation: compiledGeneration.get(lease) ?? 0,
       pending: request ? [{ ...request, purpose }] : [],
@@ -112,7 +114,6 @@ function setupMdxResources({
     return { ok: true }
   })
   mdxResources.mockImplementation(async (input) => {
-    // Reads triggered by the revocation event settle after its persistence attempt.
     await Promise.resolve()
     return snapshot(input)
   })
@@ -187,9 +188,12 @@ test('MDX resource decisions are explicit and committed changes refresh both ope
   )
   let panel = await openResources(left.container)
   expect(await panel.findByRole('button', resourceButton('Allow'))).toBeEnabled()
-  expect(panel.getByText(/exact HTTPS origin.*module data/)).toHaveTextContent(
-    /vault.*signed-in account/,
-  )
+  expect(
+    panel.getByText(
+      /approval allows external modules to execute.*supported audio[/]video to load/i,
+    ),
+  ).toBeInTheDocument()
+  expect(panel.getByText(/guest networking remains disabled/i)).toBeInTheDocument()
   expect(panel.queryByRole('button', resourceButton('Revoke'))).not.toBeInTheDocument()
 
   await userEvent.click(panel.getByRole('button', resourceButton('Deny')))
@@ -197,7 +201,6 @@ test('MDX resource decisions are explicit and committed changes refresh both ope
   expect(panel.queryByRole('button', resourceButton('Allow'))).not.toBeInTheDocument()
   expect(within(left.container).getByText('1 MDX diagnostic')).toBeInTheDocument()
 
-  // Editing and saving reruns diagnostics, but doesn't offer a denied origin again.
   await act(async () => typeInto(`import Widget from '${resourceOrigin}/widget.mjs'\n\n# Edited`))
   await act(() => saveAllBuffers())
   panel = await openResources(left.container)
@@ -289,7 +292,6 @@ test('an independent approval failure survives the other split’s grant refresh
 
   panel = await openResources(right.container)
   await act(async () => persistence.reject(new Error('Could not save MDX resource approval')))
-  // The deferred push has reached this split once it shows the other origin's grant.
   expect(await panel.findByRole('button', resourceButton('Revoke'))).toBeEnabled()
   expect(await panel.findByRole('button', resourceButton('Allow', otherOrigin))).toBeEnabled()
   expect(await panel.findByRole('alert')).toHaveTextContent('Could not save MDX resource approval')
@@ -352,7 +354,6 @@ test('an MDX source edit retires an approval even while a grant-triggered rerun 
     beforeApprove: () => persistence.promise,
     sendChange: (deliver) => queued.push(deliver),
   })
-  // Keep the lease across the edit so cancellation must retire its offer.
   write.mockReturnValue(save.promise)
   setup('content/page.mdx')
   const panel = await openResources()
@@ -390,7 +391,6 @@ test('editing MDX retires consent controls and ignores a late query for the prev
       }),
   )
   await userEvent.click(panel.getByRole('button', { name: 'Run diagnostics' }))
-  // Deliver the previous source's response only after the new source has settled.
   await waitFor(() => expect(deliverOldQuery).toBeDefined())
   await act(async () => typeInto('# Updated source'))
   expect(screen.queryByRole('dialog', { name: 'MDX resources' })).not.toBeInTheDocument()
@@ -513,7 +513,6 @@ test('a saved revocation in another split clears only the resolved decision erro
   expect(panel.getByRole('button', retryDecision(otherOrigin))).toBeEnabled()
   expect(panel.getByRole('button', resourceButton('Retry revocation'))).toBeEnabled()
 
-  // The save in the right split triggers a fresh read in the left without a local retry.
   readable = true
   await act(async () => save.resolve())
   expect(await panel.findByRole('button', resourceButton('Allow', otherOrigin))).toBeEnabled()

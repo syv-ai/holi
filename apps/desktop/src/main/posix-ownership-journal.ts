@@ -28,7 +28,6 @@ export function posixAbsent(pid: number): boolean {
 
 const refusals = new WeakMap<object, { readonly cleanup: Promise<void> }>()
 
-/** Positive proof that the Provider was not admitted. Retirement still requires cleanup. */
 export function posixLaunchNonAdmission(error: unknown) {
   return error instanceof Object ? refusals.get(error) : undefined
 }
@@ -132,7 +131,6 @@ function readJournal(path: string) {
 
 type FailureStage = 'protocol' | 'drain' | 'cancel' | 'preparation' | 'settlement'
 
-/** The caller publishes its link before this exclusive, one-shot claim. */
 export function openPosixOwnershipJournal(recordPath: string | undefined) {
   if (recordPath === undefined) return
   const path = recordPath
@@ -169,15 +167,12 @@ export function openPosixOwnershipJournal(recordPath: string | undefined) {
   }
 }
 
-/** @public Node-only result exposed by the main plugin seam. */
+/** @public */
 export type PosixOwnershipInspection =
   | { readonly state: 'confirmed'; readonly proof: 'settled' | 'kernel-absence' }
   | { readonly state: 'retain'; readonly reason: string }
 
-/** Cold inspection only, with the owning controller no longer launching. No signal
- * authority is reconstructed from disk; only read-only kernel probes are used.
- * @public Node-only main plugin seam.
- */
+/** @public */
 export function inspectPosixOwnership(path: string): PosixOwnershipInspection {
   if (process.platform !== 'darwin' && process.platform !== 'linux')
     return { state: 'retain', reason: 'Unsupported POSIX ownership platform.' }
@@ -218,8 +213,6 @@ export function inspectPosixOwnership(path: string): PosixOwnershipInspection {
     const [root, reaper, anchor] = journal.ids as [number, number, number]
     if (![reaper, -reaper, anchor, root, -root].every(posixAbsent))
       return retain('POSIX ownership still has a PID or group in the kernel.')
-    // No writers remain after absence. Re-read to catch a native error appended
-    // between the first read and the last process/group leaving the kernel.
     if (readJournal(path)?.text !== journal.text) return retain('POSIX ownership journal changed.')
     return terminal() ?? { state: 'confirmed', proof: 'kernel-absence' }
   } catch (error) {

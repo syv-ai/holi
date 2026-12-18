@@ -34,7 +34,6 @@ describe('matchHotkey', () => {
     expect(matchHotkey(ev({ metaKey: true, key: 'J' }), '⌘J')).toBe(true)
   })
   it('matches ⌥ shortcuts by physical key, since ⌥ changes the character', () => {
-    // macOS: ⌥⌘S reports `ß` as its key.
     const e = ev({ metaKey: true, altKey: true, key: 'ß', code: 'KeyS' })
     expect(matchHotkey(e, '⌥⌘S')).toBe(true)
     expect(matchHotkey(e, '⌘S')).toBe(false)

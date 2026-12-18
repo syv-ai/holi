@@ -1,27 +1,10 @@
 #!/usr/bin/env node
-// Holi PostToolUse hook — tell the agent immediately when an app it just wrote
-// cannot work.
-//
-// Without it a syntax error shows up as a blank tab. This catches the mistake
-// at the moment it is made, while the file is still in mind; `holi apps open`
-// covers the rest of the loop.
-//
-// **Advisory, never blocking.** It reports and exits 0. Only `google-send-gate`
-// says no; a wrong refusal here would leave the agent unable to write a file.
-//
-// **Silence is the design.** Nothing about a correct write, and nothing about a
-// half-written app that is merely unfinished: a hook that talks every time is
-// one the agent learns to skim.
-//
-// It never uses a dependency: Node's own parser does the syntax check, and
-// everything else is a regex over the file the tool just wrote.
 
 import { spawnSync } from 'node:child_process'
 import { readFileSync, existsSync } from 'node:fs'
 import { dirname, extname, join } from 'node:path'
 import { Script } from 'node:vm'
 
-/** Everything this hook knows how to complain about, worst first. */
 const ERROR = 'x'
 const NOTE = '-'
 
@@ -29,9 +12,6 @@ function main(payload) {
   const filePath = payload?.tool_input?.file_path
   if (typeof filePath !== 'string') return []
 
-  // `<name>.app/…`. The hook is handed an absolute path, so the part
-  // above the vault is cut off first when the session's cwd (the vault root)
-  // says where that is; a folder named `x.app` above the vault is not an app.
   const cwd = typeof payload?.cwd === 'string' ? payload.cwd.replace(/[/\\]+$/, '') : ''
   const inVault = cwd !== '' && (filePath.startsWith(`${cwd}/`) || filePath.startsWith(`${cwd}\\`))
   const base = inVault ? cwd.length + 1 : 0
@@ -40,12 +20,9 @@ function main(payload) {
   if (match === null) return []
   const bundleEnd = base + match.index + match[0].length - 1
   const appDir = filePath.slice(0, bundleEnd)
-  // What `holi apps init` takes: the vault-relative bundle when it is known.
   const bundle = inVault ? appDir.slice(base) : match[1]
   if (/^(\.claude|memory)[/\\]/.test(bundle)) return []
 
-  // A record the agent wrote by hand: Holi's own store check says whether it
-  // fits its collection's schema, so there is one validator and not two.
   if (/^data[/\\][^/\\]+[/\\][^/\\]+\.json$/.test(filePath.slice(bundleEnd + 1))) {
     return record(inVault ? rel : filePath)
   }
@@ -61,8 +38,6 @@ function main(payload) {
   ]
 }
 
-/** There is no bundler, so these can never load; they show up as a blank tab
- *  and nothing else. */
 function unbuildable(ext) {
   if (!['.ts', '.tsx', '.jsx'].includes(ext)) return []
   return [
@@ -74,13 +49,6 @@ function unbuildable(ext) {
   ]
 }
 
-/**
- * Parse what the browser will parse.
- *
- * A `.js` file whole; the inline `<script>` blocks of an `.html`, each offset
- * back to its own line in the file so the reported number is the one the agent
- * would go and look at.
- */
 function syntax(source, ext) {
   if (ext === '.js' || ext === '.mjs') return check(source, 0)
   if (ext !== '.html' && ext !== '.htm') return []
@@ -90,7 +58,6 @@ function syntax(source, ext) {
   let m
   while ((m = re.exec(source)) !== null) {
     const [, attrs, body] = m
-    // A `src=` script has no body to parse, and a JSON block is not JavaScript.
     if (/\bsrc\s*=/i.test(attrs)) continue
     if (/\btype\s*=\s*["']?(?!module|text\/javascript|application\/javascript)/i.test(attrs))
       continue
@@ -100,19 +67,10 @@ function syntax(source, ext) {
   return found
 }
 
-/**
- * Parse as a script, and if the file is a module, parse what is left of it
- * after the module syntax is taken out.
- *
- * `export const a = 1` is a script-parse error and a perfectly good
- * `type="module"`, but skipping module files would miss every real syntax error
- * in one, so the import/export lines come out and the rest is checked.
- */
 function check(source, lineOffset) {
   const error = parse(source)
   if (error === null) return []
   if (looksLikeModule(source)) {
-    // Blanked rather than deleted, so every remaining line keeps its number.
     const asScript = source
       .replace(/^\s*import\s[^\n]*$/gm, '')
       .replace(/^(\s*)export\s+default\s+/gm, '$1')
@@ -144,8 +102,6 @@ function format(error, lineOffset) {
   return [ERROR, `SyntaxError${line === null ? '' : ` at line ${line}`}: ${message}`]
 }
 
-/** The boundaries the vault-apps skill states, each with the skill's reason —
- *  so the report teaches the rule rather than only citing it. */
 function boundaries(source, ext) {
   const found = []
   const code = ext === '.css' ? '' : stripComments(source)
@@ -205,7 +161,6 @@ function boundaries(source, ext) {
     ])
   }
 
-  // Deliberately last and deliberately quieter: a hard-coded colour still runs.
   const colour = /(?<![\w&])#(?:[0-9a-f]{3}|[0-9a-f]{6})\b/i.exec(ext === '.css' ? source : code)
   if (colour !== null) {
     found.push([
@@ -218,20 +173,10 @@ function boundaries(source, ext) {
   return found
 }
 
-/** Line and block comments removed, so a rule named in a comment explaining the
- *  rule does not report itself. Crude on purpose: it only has to be right about
- *  code that would otherwise produce a false positive. */
 function stripComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
 }
 
-/**
- * Is this app finished?
- *
- * Only asked once there IS an entry document. Before that the app is merely
- * unfinished, and an agent halfway through writing one does not need to be told
- * on every file that it has not finished yet.
- */
 function registration(appDir, bundle) {
   if (!existsSync(join(appDir, 'index.html'))) return []
   if (existsSync(join(appDir, 'app.yaml'))) return []
@@ -245,11 +190,6 @@ function registration(appDir, bundle) {
   ]
 }
 
-/**
- * `holi store check` on one record. Silent without Holi (no `HOLI_BIN`), on
- * any failure, and on a record that is fine: the vault works in any Claude
- * Code, and a check that cannot run has nothing to say.
- */
 function record(path) {
   const bin = process.env.HOLI_BIN
   if (!bin) return []
@@ -277,8 +217,6 @@ let findings = []
 try {
   findings = main(JSON.parse(raw))
 } catch {
-  // Any failure at all is silence. This hook's opinion is worth strictly less
-  // than the agent's turn, so a bug in it must cost nothing.
   findings = []
 }
 

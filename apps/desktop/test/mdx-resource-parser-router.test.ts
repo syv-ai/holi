@@ -15,7 +15,7 @@ it('requires origin consent for an empty MDX re-export and diagnoses its depende
     expect(await diagnose(1)).toMatchObject([{ line: 3 }])
     const { pending } = await mdx.externalResources(owner)
     expect(pending).toMatchObject([
-      { origin: 'https://one.example', purpose: 'mdx-dependency-diagnostics' },
+      { origin: 'https://one.example', purpose: 'mdx-external-code-preview' },
     ])
     expect(contacts).toEqual([])
 
@@ -121,8 +121,6 @@ it('diagnoses empty and populated import attributes before requesting consent or
   expect((await mdx.externalResources(owner)).pending).toEqual([])
   expect(contacts).toEqual([withInUrl, entry])
 
-  // MDX's parser may reject the syntax itself. Even if it accepts the clause,
-  // neither an ordinary dependency nor a rewritten layout import may escape.
   for (const [index, declaration] of [
     `import '${approved}' with {};`,
     `export { default } from '${unapproved}' with {};`,

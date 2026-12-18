@@ -16,7 +16,6 @@ struct SavedItem {
   let values: [(NSPasteboard.PasteboardType, Data)]
 }
 
-// The guard must outlive runner SIGINT/SIGTERM long enough to process restore on stdin.
 signal(SIGINT, SIG_IGN)
 signal(SIGTERM, SIG_IGN)
 
@@ -109,5 +108,4 @@ while let line = readLine() {
     exit(restore() ? 0 : 2)
   }
 }
-// A closed runner pipe is also a best-effort restoration path.
 exit(restore() ? 0 : 2)

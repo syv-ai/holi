@@ -1,7 +1,12 @@
 import { atom, type createStore } from 'jotai'
 import { toast } from 'sonner'
 import { trpc } from '@/lib/trpc'
-import { activeRemoteAtom, activeRemoteRevisionValueAtom, historyEpochsAtom } from './vaults'
+import {
+  activeRemoteAtom,
+  activeRemoteRevisionValueAtom,
+  historyEpochsAtom,
+  openedRemoteAtom,
+} from './vaults'
 import { sessionAtom } from './session'
 import { subscriptionEpochAtom } from './subscriptions'
 
@@ -19,7 +24,12 @@ export const unreadErrorAtom = atom<string | null>(null)
 const unreadLoadingAtom = atom(true)
 export const unreadReadyAtom = atom((get) => {
   const remote = get(activeRemoteAtom)
-  return remote !== null && !get(unreadLoadingAtom) && get(unreadByVaultAtom).has(remote)
+  return (
+    remote !== null &&
+    get(openedRemoteAtom) === remote &&
+    !get(unreadLoadingAtom) &&
+    get(unreadByVaultAtom).has(remote)
+  )
 })
 
 function invalidate(store: ReturnType<typeof createStore>, remote: string) {
@@ -66,7 +76,6 @@ export const markReadAtom = atom(null, async (get, set, path: string) => {
   }
 })
 
-/** Keeps the current vault's captured unread view fresh without overlapping requests. */
 export function subscribeToUnread(store: ReturnType<typeof createStore>): () => void {
   let requested = false
   let running = false
@@ -74,46 +83,96 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
   let requestToken = 0
   const refresh = () => {
     const remote = store.get(activeRemoteAtom)
-    if (remote !== null) invalidate(store, remote)
+    if (
+      store.get(sessionAtom) == null ||
+      remote === null ||
+      store.get(openedRemoteAtom) !== remote
+    ) {
+      requestToken += 1
+      store.set(unreadLoadingAtom, true)
+      return
+    }
+    invalidate(store, remote)
     requestToken += 1
     store.set(unreadLoadingAtom, true)
     requested = true
     if (running) return
+    let staleRetries = 0
+    let waitingForRefresh = false
     running = true
     void (async () => {
       while (requested && !stopped) {
         requested = false
         const remoteAtStart = store.get(activeRemoteAtom)
-        if (remoteAtStart === null) continue
+        if (
+          store.get(sessionAtom) == null ||
+          remoteAtStart === null ||
+          store.get(openedRemoteAtom) !== remoteAtStart
+        )
+          continue
+        waitingForRefresh = false
         const token = store.get(generationsAtom).get(remoteAtStart) ?? 0
         const request = requestToken
-        store.set(unreadErrorAtom, null)
         try {
           const value = (await trpc.files.unread.query({ remote: remoteAtStart })) as UnreadResponse
           if (
             !stopped &&
             request === requestToken &&
             store.get(activeRemoteAtom) === remoteAtStart &&
+            store.get(openedRemoteAtom) === remoteAtStart &&
             (store.get(generationsAtom).get(remoteAtStart) ?? 0) === token
           ) {
             store.set(putAtom, remoteAtStart, value)
-            store.set(unreadLoadingAtom, false)
-            if (value.histories.some((entry) => !entry.complete))
-              store.set(unreadErrorAtom, 'Some change history is unavailable.')
-          }
-        } catch (error) {
-          if (!stopped && request === requestToken && store.get(activeRemoteAtom) === remoteAtStart)
             store.set(
               unreadErrorAtom,
-              error instanceof Error ? error.message : 'Could not load change history.',
+              value.histories.some((entry) => !entry.complete)
+                ? 'Some change history is unavailable.'
+                : null,
             )
+            store.set(unreadLoadingAtom, false)
+          }
+        } catch (error) {
+          if (
+            !stopped &&
+            request === requestToken &&
+            store.get(activeRemoteAtom) === remoteAtStart
+          ) {
+            if (
+              error instanceof Error &&
+              error.message === 'The unread view changed; retry.' &&
+              (error as Error & { data?: { code?: string } }).data?.code === 'PRECONDITION_FAILED'
+            ) {
+              waitingForRefresh = true
+              if (staleRetries++ < 1) requested = true
+            } else {
+              store.set(
+                unreadErrorAtom,
+                error instanceof Error ? error.message : 'Could not load change history.',
+              )
+            }
+          }
         }
       }
-      if (!stopped) store.set(unreadLoadingAtom, false)
+      if (!stopped) {
+        const remote = store.get(activeRemoteAtom)
+        store.set(
+          unreadLoadingAtom,
+          waitingForRefresh ||
+            store.get(sessionAtom) == null ||
+            remote === null ||
+            store.get(openedRemoteAtom) !== remote,
+        )
+      }
       running = false
     })()
   }
-  const offRemote = store.sub(activeRemoteAtom, refresh)
+  const retire = () => {
+    store.set(unreadLoadingAtom, true)
+    store.set(unreadErrorAtom, null)
+    refresh()
+  }
+  const offRemote = store.sub(activeRemoteAtom, retire)
+  const offOpened = store.sub(openedRemoteAtom, refresh)
   const offSignal = store.sub(refreshSignalAtom, refresh)
   const offSnapshot = window.holi.vault.onSnapshot(({ remote }) => {
     if (store.get(activeRemoteAtom) === remote) refresh()
@@ -123,12 +182,13 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
   })
   const offRevision = store.sub(activeRemoteRevisionValueAtom, refresh)
   const offHistory = store.sub(historyEpochsAtom, refresh)
-  const offSubscription = store.sub(subscriptionEpochAtom, refresh)
-  const offSession = store.sub(sessionAtom, refresh)
-  refresh()
+  const offSubscription = store.sub(subscriptionEpochAtom, retire)
+  const offSession = store.sub(sessionAtom, retire)
+  retire()
   return () => {
     stopped = true
     offRemote()
+    offOpened()
     offSignal()
     offSnapshot()
     offCommitted()

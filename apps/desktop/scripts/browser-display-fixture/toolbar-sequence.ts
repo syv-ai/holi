@@ -6,8 +6,6 @@
     if (event.sender !== win.webContents || id !== 'browser') return
     for (const listener of [...listeners]) listener(message)
   })
-  // Native-fixture-only delay at this adapter's UI capability seam. It cannot
-  // evaluate renderer/guest code and does not exist in the production app.
   let hintActivationGate:
     | {
         wait: Promise<void>
@@ -17,6 +15,41 @@
     | undefined
   let hintDiscoveryGate: typeof hintActivationGate
   const hintUiCalls: { name: string; params: any }[] = []
+  let hintOperationId = 0
+  const hintOperations: {
+    id: number
+    remote: string
+    name: string
+    scope: Record<string, unknown>
+    enteredAt: number
+    settledAt?: number
+    outcome: unknown
+  }[] = []
+  const hintOperationSnapshot = () => ({
+    capturedAt: new Date().toISOString(),
+    capturedMonotonicAt: performance.now(),
+    pending: hintOperations.filter((operation) => operation.settledAt === undefined),
+    operations: hintOperations,
+  })
+  const hintOutcome = (value: unknown) => {
+    if (value === null || typeof value === 'boolean' || value === undefined)
+      return {
+        kind: value === undefined ? 'undefined' : value === null ? 'null' : 'boolean',
+        value,
+      }
+    if (typeof value === 'object') {
+      const snapshot = value as any
+      if ('owner' in snapshot || 'targets' in snapshot)
+        return {
+          kind: 'snapshot-summary',
+          hasOwner: snapshot.owner !== undefined,
+          request: snapshot.owner?.request,
+          targetCount: Array.isArray(snapshot.targets) ? snapshot.targets.length : undefined,
+        }
+      return { kind: 'value-summary', type: Array.isArray(value) ? 'array' : 'object' }
+    }
+    return { kind: 'value-summary', type: typeof value }
+  }
   const hintUiFailures: { name: string; message: string }[] = []
   const hintSnapshots: any[] = []
   const hintPresentations: { params: any; result: unknown }[] = []
@@ -26,6 +59,30 @@
     const { remote, name, paramsJson } = op.input
     assert(name.startsWith('browser.'))
     assert(['A', 'B'].includes(remote))
+    const operation = ((): (typeof hintOperations)[number] | undefined => {
+      try {
+        if (!name.startsWith('browser.hints-')) return
+        const params = paramsJson ? JSON.parse(paramsJson) : undefined
+        const owner = params?.owner ?? params
+        const operation: (typeof hintOperations)[number] = {
+          id: ++hintOperationId,
+          remote,
+          name,
+          scope: Object.fromEntries(
+            ['tab', 'nonce', 'attachment', 'request', 'origin', 'snapshot', 'geometry'].flatMap(
+              (key) => (owner?.[key] === undefined ? [] : [[key, owner[key]]]),
+            ),
+          ),
+          enteredAt: performance.now(),
+          outcome: { kind: 'pending' },
+        }
+        hintOperations.push(operation)
+        if (hintOperations.length > 128) hintOperations.shift()
+        return operation
+      } catch {
+        return undefined
+      }
+    })()
     const activationGate =
       name === 'browser.hints-activate'
         ? hintActivationGate
@@ -58,9 +115,21 @@
       if (name === 'browser.hints-discover' && result.value) hintSnapshots.push(result.value)
       if (name === 'browser.hints-present')
         hintPresentations.push({ params: JSON.parse(paramsJson), result: result.value })
+      try {
+        if (operation) {
+          operation.settledAt = performance.now()
+          operation.outcome = hintOutcome(result.value)
+        }
+      } catch {}
       activationGate?.settled?.({ ok: true, value: result.value })
       return { ok: true, data: result.value }
     } catch (error) {
+      try {
+        if (operation) {
+          operation.settledAt = performance.now()
+          operation.outcome = { kind: 'thrown', message: String(error) }
+        }
+      } catch {}
       if (name.startsWith('browser.hints-')) hintUiFailures.push({ name, message: String(error) })
       activationGate?.settled?.({ ok: false })
       return { ok: false, message: String(error) }
@@ -113,8 +182,6 @@
   const field = async (code: string) => inPage(view, code)
   const text = () => field(`document.querySelector('#text').value`)
   const captureFrame = async (wc: any) => {
-    // A freshly attached native view may not have a Viz surface yet. Require
-    // a real capture, but allow the compositor a bounded startup interval.
     for (let attempt = 0; ; attempt++) {
       try {
         await wc.capturePage()
@@ -151,7 +218,6 @@
   await pref(true)
   await badge('insert')
 
-  // Exercise two simultaneous native views whose tab IDs differ within one vault.
   await invoke('A', 'open', { reopen: 'other', url: `${url}/a?other-pane`, shown: false })
   await ui('qa.setOtherPane(true)')
   win.webContents.send('qa:event', {
@@ -700,8 +766,6 @@
   }
   recordMultiline('inline-nested-br-mixed-empty-wrappers-and-element-offsets')
 
-  // Compare exact native edit results with Vim disabled, rather than inventing
-  // Blink's insertion affinity, paragraph splitting or edit-history semantics.
   const scenarios = [
     {
       name: 'link-insertion',

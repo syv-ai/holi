@@ -1,4 +1,5 @@
 #import "HoliNativeGit.h"
+#import "HoliGitCancellation.h"
 #import "HoliGitSnapshot.h"
 #import "HoliManagedIdentity.h"
 #import "HoliGitIntegrationFiles.h"
@@ -6,6 +7,7 @@
 #import "HoliGitSafety.h"
 #import <git2.h>
 #import <git2/sys/repository.h>
+#import <git2/sys/stream.h>
 #import <sys/stat.h>
 #import <errno.h>
 #import <fcntl.h>
@@ -13,6 +15,11 @@
 #import <dirent.h>
 
 static NSString *const HoliNativeGitErrorDomain = @"HoliNativeGitErrorDomain";
+static __thread void *HNGActiveCancellation;
+static int HNGObserveCancellation(void *payload, int cleanup) {
+  HoliGitCancellation *token = (__bridge HoliGitCancellation *)payload;
+  return (cleanup ? [token isCancelled] : [token observeCancellation]) ? 1 : 0;
+}
 NSError *HNGPathError(int code, NSString *message);
 static void HNGInitializeLibgit2(void) {
   static dispatch_once_t onceToken;
@@ -65,7 +72,7 @@ static int HNGSelectedRemote(git_remote **out, git_repository *repo, const char 
   if (result < 0) { git_remote_free(*out); *out = NULL; }
   return result;
 }
-static int HNGTransferProgress(const git_indexer_progress *stats, void *payload) { return 0; }
+static int HNGTransferProgress(const git_indexer_progress *stats, void *payload) { return HNGObserveCancellation(HNGActiveCancellation, 0) ? GIT_EUSER : 0; }
 static int HNGPushUpdate(const char *refname, const char *status, void *payload) { return status ? GIT_ERROR : 0; }
 typedef struct { BOOL hooks; BOOL filters; BOOL helpers; } HNGUnsafeConfig;
 static int HNGInspectConfig(const git_config_entry *entry, void *payload);
@@ -181,11 +188,18 @@ static BOOL HNGValidateRetainedPlan(NSDictionary *plan) {
   NSSet *keys = [NSSet setWithArray:@[@"version", @"kind", @"outcome", @"headOid", @"targetOid", @"incomingOid", @"baseOid",
     @"identity", @"oldEntries", @"newEntries", @"incomingEntries", @"baseEntries", @"cleanEntries", @"conflicts",
     @"stagedIndex", @"requiredPaths", @"rootGuard", @"metadataImages"]];
-  if (![plan isKindOfClass:NSDictionary.class] || ![[NSSet setWithArray:plan.allKeys] isEqual:keys] ||
+  NSSet *actualKeys = [NSSet setWithArray:plan.allKeys];
+  BOOL hasProvenance = plan[@"preexistingPaths"] != nil;
+  if (![plan isKindOfClass:NSDictionary.class] || (! [actualKeys isEqual:keys] && !(hasProvenance && [actualKeys isEqual:[keys setByAddingObject:@"preexistingPaths"]])) ||
       ![plan[@"version"] isEqual:@2] || ![plan[@"kind"] isEqual:@"retained-conflict"] || ![plan[@"outcome"] isEqual:@"retained-conflict"] ||
       ![plan[@"headOid"] isEqual:plan[@"targetOid"]] || [plan[@"headOid"] isEqual:plan[@"incomingOid"]] ||
       ![plan[@"conflicts"] isKindOfClass:NSArray.class] || ![plan[@"conflicts"] count] ||
       ![plan[@"stagedIndex"] isKindOfClass:NSString.class] || ![plan[@"requiredPaths"] isKindOfClass:NSArray.class]) return NO;
+  if (hasProvenance) {
+    if (![plan[@"preexistingPaths"] isKindOfClass:NSArray.class]) return NO;
+    NSMutableSet *unique = [NSMutableSet set];
+    for (id path in plan[@"preexistingPaths"]) { NSArray *parts = nil; if (![path isKindOfClass:NSString.class] || !HNGPathParts(path, &parts) || [unique containsObject:path]) return NO; [unique addObject:path]; }
+  }
   for (NSString *key in @[@"headOid", @"targetOid", @"incomingOid", @"baseOid"]) {
     git_oid oid;
     if (![plan[key] isKindOfClass:NSString.class] || [plan[key] length] != GIT_OID_HEXSZ || git_oid_fromstr(&oid, [plan[key] UTF8String])) return NO;
@@ -293,8 +307,10 @@ static NSDictionary *HNGRetainedMerge(git_index *merged, NSDictionary *plan, NSS
   NSData *bytes = rc == 0 ? [NSData dataWithContentsOfFile:indexPath options:0 error:error] : nil;
   if (rc == 0 && (!bytes || bytes.length != (NSUInteger)indexStat.st_size)) rc = GIT_EINVALIDSPEC;
   if (rc != 0) { if (error && !*error) HNGError(error, rc); return nil; }
-  return @{ @"version":@2, @"kind":@"retained-conflict", @"conflicts":conflicts, @"cleanEntries":clean,
-    @"newEntries":layout, @"stagedIndex":[bytes base64EncodedStringWithOptions:0] };
+  NSMutableDictionary *result = [@{ @"version":@2, @"kind":@"retained-conflict", @"conflicts":conflicts, @"cleanEntries":clean,
+    @"newEntries":layout, @"stagedIndex":[bytes base64EncodedStringWithOptions:0] } mutableCopy];
+  if (plan[@"preexistingPaths"]) result[@"preexistingPaths"] = plan[@"preexistingPaths"];
+  return result;
 }
 static int HNGPlanEntry(const char *prefix, const git_tree_entry *entry, void *payload) {
   HNGTreePlan *plan = payload;
@@ -425,6 +441,17 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
   NSString *_configuredEndpoint;
 }
 
+- (BOOL)matchesWorkingCopyRemote:(NSString *)remote origin:(NSString *)origin {
+  if (_configuredOwner) {
+    return [remote isEqualToString:[_configuredOwner stringByAppendingFormat:@"/%@", _configuredRepositoryName]] &&
+        [origin isEqualToString:_configuredEndpoint];
+  }
+  NSString *https = [@"https://github.com/" stringByAppendingString:remote];
+  NSString *ssh = [@"git@github.com:" stringByAppendingString:remote];
+  return [origin isEqualToString:https] || [origin isEqualToString:[https stringByAppendingString:@".git"]] ||
+      [origin isEqualToString:ssh] || [origin isEqualToString:[ssh stringByAppendingString:@".git"]];
+}
+
 - (NSDictionary *)integrateManaged:(NSString *)root identity:(NSString *)identity authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
   return HGIIntegrateManaged(self, root, identity, authorize, checkpoint, error);
 }
@@ -436,6 +463,12 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
 }
 - (NSDictionary *)retainedMergeStatus:(NSString *)root error:(NSError **)error {
   return HGIRetainedMergeStatus(root,error);
+}
+- (NSDictionary *)acknowledgeRetainedMerge:(NSString *)root identity:(NSString *)identity mergeId:(NSString *)mergeId resultEntries:(NSString *)resultEntries policy:(NSInteger (^)(NSString *))policy authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
+  return HGIAcknowledgeRetainedMerge(self,root,identity,mergeId,resultEntries,policy,authorize,checkpoint,error);
+}
+- (NSDictionary *)completeRetainedMerge:(NSString *)root identity:(NSString *)identity mergeId:(NSString *)mergeId acknowledgmentId:(NSString *)acknowledgmentId metadata:(NSString *)metadata policy:(NSInteger (^)(NSString *))policy authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
+  return HGICompleteRetainedMerge(self,root,identity,mergeId,acknowledgmentId,metadata,policy,authorize,checkpoint,error);
 }
 - (BOOL)abortRetainedMerge:(NSString *)root identity:(NSString *)identity mergeId:(NSString *)mergeId authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
   return HGIAbortRetainedMerge(self,root,identity,mergeId,authorize,checkpoint,error);
@@ -504,6 +537,84 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
   return [self runNativeOperation:operation root:root remote:remote username:username password:password selectedBranch:branch plan:nil error:error];
 }
 
+- (void)acquireAtRoot:(NSString *)root branch:(NSString *)branch username:(NSString *)username password:(NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary<NSString *, id> *, NSError *))completion {
+  NSString *rootCopy = [root copy];
+  NSString *branchCopy = [branch copy];
+  NSString *usernameCopy = [username copy];
+  NSString *passwordCopy = [password copy];
+  HoliGitCancellation *token = cancellation;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    @autoreleasepool {
+      NSError *error = nil;
+      NSDictionary *result = nil;
+      if ([token isCancelled]) {
+        error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:ECANCELED userInfo:@{NSLocalizedDescriptionKey: @"Git acquisition cancelled", @"HoliGitCancelled": @YES}];
+      } else {
+        NSString *remote = [self->_configuredEndpoint copy];
+        HNGActiveCancellation = (__bridge void *)token;
+        git_socket_stream_set_holi_cancellation(HNGObserveCancellation, HNGActiveCancellation);
+        @try {
+          result = [self runSelectedBranchOperation:@"clone" root:rootCopy remote:remote owner:self->_configuredOwner repositoryName:self->_configuredRepositoryName branch:branchCopy username:usernameCopy password:passwordCopy error:&error];
+        } @finally {
+          git_socket_stream_set_holi_cancellation(NULL, NULL);
+          HNGActiveCancellation = NULL;
+        }
+        if (!result && [token wasObserved]) {
+          error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:ECANCELED userInfo:@{NSLocalizedDescriptionKey: @"Git acquisition cancelled", @"HoliGitCancelled": @YES}];
+        }
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{ completion(result, error); });
+    }
+  });
+}
+
+- (void)managedTransport:(NSString *)operation root:(NSString *)root plan:(NSDictionary *)plan username:(NSString *)username password:(NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary *, NSError *))completion {
+  NSString *rootCopy = [root copy];
+  NSString *usernameCopy = [username copy];
+  NSString *passwordCopy = [password copy];
+  NSError *copyError = nil;
+  NSData *data = [NSPropertyListSerialization dataWithPropertyList:plan format:NSPropertyListBinaryFormat_v1_0 options:0 error:&copyError];
+  NSDictionary *planCopy = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:&copyError] : nil;
+  HoliGitCancellation *token = cancellation;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    @autoreleasepool {
+      NSError *error = copyError;
+      NSDictionary *result = nil;
+      if (!error && [token isCancelled]) {
+        error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:ECANCELED userInfo:@{NSLocalizedDescriptionKey: @"Git transport cancelled", @"HoliGitCancelled": @YES}];
+      } else if (!error && planCopy) {
+        HNGInitializeLibgit2();
+        HNGActiveCancellation = (__bridge void *)token;
+        git_socket_stream_set_holi_cancellation(HNGObserveCancellation, HNGActiveCancellation);
+        @try {
+          NSDictionary *record = [self managedIdentity:rootCopy error:&error];
+          BOOL matches = record != nil;
+          for (NSString *key in @[@"remote", @"branch", @"nativeId"])
+            if (![record[key] isEqual:planCopy[key]]) matches = NO;
+          if (matches) {
+            NSString *endpoint = self->_configuredEndpoint ?: [NSString stringWithFormat:@"https://github.com/%@.git", record[@"remote"]];
+            result = [self runNativeOperation:operation root:rootCopy remote:endpoint username:usernameCopy password:passwordCopy selectedBranch:record[@"branch"] plan:planCopy error:&error];
+          } else if (record) error = HNGPathError(EINVAL, @"Managed transport identity changed");
+        } @finally {
+          git_socket_stream_set_holi_cancellation(NULL, NULL);
+          HNGActiveCancellation = NULL;
+        }
+        if (!result && [token wasObserved])
+          error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:ECANCELED userInfo:@{NSLocalizedDescriptionKey: @"Git transport cancelled", @"HoliGitCancelled": @YES}];
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{ completion(result, error); });
+    }
+  });
+}
+
+- (void)fetchManaged:(NSString *)root identity:(NSDictionary *)identity username:(NSString *)username password:(NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary *, NSError *))completion {
+  [self managedTransport:@"fetch" root:root plan:identity username:username password:password cancellation:cancellation completion:completion];
+}
+
+- (void)publishManaged:(NSString *)root plan:(NSDictionary *)plan username:(NSString *)username password:(NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary *, NSError *))completion {
+  [self managedTransport:@"push" root:root plan:plan username:username password:password cancellation:cancellation completion:completion];
+}
+
 - (NSString *)embeddedVersion {
   HNGInitializeLibgit2();
   int major = 0, minor = 0, revision = 0;
@@ -554,6 +665,18 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
       if (!identity || ![managedIdentity identity:identity matchesRemote:identityRemote branch:selectedBranch endpoint:remote error:error]) return nil;
       repository = [self openSelectedRepository:root remote:remote branch:selectedBranch snapshot:&operationSnapshot error:error];
       if (!repository) return nil;
+      if (plan) {
+        NSDictionary *current = [managedIdentity readIdentityAtRoot:root error:error];
+        BOOL matches = current != nil;
+        for (NSString *key in @[@"remote", @"branch", @"nativeId"])
+          if (![current[key] isEqual:plan[key]]) matches = NO;
+        if (!matches) {
+          if (current && error) *error = HNGPathError(EINVAL, @"Managed transport identity changed");
+          git_repository_free(repository);
+          [operationSnapshot close];
+          return nil;
+        }
+      }
     } else {
       result = git_repository_open_ext(&repository, rootPath, GIT_REPOSITORY_OPEN_NO_SEARCH, NULL);
       if (result < 0) { HNGError(error, result); return nil; }
@@ -583,9 +706,6 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
   callbacks.push_update_reference = HNGPushUpdate;
   callbacks.payload = &credentials;
   if (isClone && selectedBranch) {
-    // Init/fetch explicitly: git_clone assumes the default unborn HEAD and
-    // recursively removes its destination on failure. An interrupted managed
-    // acquisition instead keeps its owned staging bytes for recovery.
     HNGSelectedClone context = { HNGSelectedCloneMarker, &credentials, selectedBranch, remote };
     result = HNGSelectedRepository(&repository, rootPath, 0, &context);
     git_remote *selectedRemote = NULL;
@@ -818,8 +938,6 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
   HNGUnsafeConfig unsafe = {0};
   if (rc == 0) rc = git_config_foreach(disk, HNGInspectConfig, &unsafe);
   if (rc == 0 && (unsafe.hooks || unsafe.filters || unsafe.helpers)) rc = GIT_EINVALIDSPEC;
-  // The private snapshot supplies only a writable config backend. Objects and
-  // refs below belong to the real checkout; user configuration is never edited.
   NSString *effective = [snapshot.path stringByAppendingPathComponent:@"transport-config"];
   if (rc == 0) {
     int fd = open(effective.fileSystemRepresentation, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
@@ -1145,7 +1263,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   if (!repo) return nil;
   NSDictionary *rootGuard = [self integrationRootGuard:root error:error];
   if (!rootGuard) { git_repository_free(repo); [snapshot closeWithError:nil]; return nil; }
-  // The identity argument is the caller's expected remote; branch names are kept whole.
   if (![record[@"remote"] isEqual:identity] || ![record[@"nativeId"] isKindOfClass:NSString.class] ||
       ![record[@"branch"] isKindOfClass:NSString.class]) { if (error) *error=HNGPathError(EINVAL,@"Managed identity changed"); git_repository_free(repo); [snapshot closeWithError:nil]; return nil; }
   NSString *branch = record[@"branch"];
@@ -1198,8 +1315,20 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
     [paths addObjectsFromArray:newEntries.allKeys];
     [paths addObjectsFromArray:basePlan.entries.allKeys];
     NSMutableDictionary *payload = [@{@"metadataImages":metadataImages,@"rootGuard":rootGuard,@"identity":record,@"outcome":outcome,@"headOid":[NSString stringWithUTF8String:git_oid_tostr_s(git_commit_id(headCommit))],@"targetOid":[NSString stringWithUTF8String:git_oid_tostr_s(git_commit_id(targetCommit))],@"oldEntries":oldEntries,@"newEntries":newEntries,@"requiredPaths":[paths.allObjects sortedArrayUsingSelector:@selector(compare:)]} mutableCopy];
+    if ([outcome isEqual:@"needs-merge"]) {
+      int rootFD = open(root.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+      NSMutableSet *workingPaths = [NSMutableSet set];
+      BOOL collected = rootFD >= 0 && HNGCollectNames(rootFD, @"", workingPaths, error);
+      if (rootFD >= 0) close(rootFD);
+      if (!collected || workingPaths.count > 10000) rc = GIT_EINVALIDSPEC;
+      else {
+        [workingPaths minusSet:[NSSet setWithArray:oldEntries.allKeys]];
+        for (NSString *path in workingPaths) { NSArray *parts = nil; if (!HNGPathParts(path, &parts)) { rc = GIT_EINVALIDSPEC; break; } }
+        if (rc == 0) payload[@"preexistingPaths"] = [workingPaths.allObjects sortedArrayUsingSelector:@selector(compare:)];
+      }
+    }
     if (baseTree) { payload[@"baseOid"] = [NSString stringWithUTF8String:git_oid_tostr_s(&mergeBaseOid)]; payload[@"baseEntries"] = basePlan.entries; payload[@"incomingEntries"] = newEntries; }
-    result = payload;
+    if (rc == 0) result = payload;
   }
   else if(error) HNGError(error,rc);
   git_tree_free(oldTree); git_tree_free(newTree); git_tree_free(baseTree); git_commit_free(headCommit); git_commit_free(targetCommit); git_reference_free(headRef); git_reference_free(targetRef); git_repository_free(repo);
@@ -1313,9 +1442,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   NSDictionary *actualMetadata = rc == 0 ? HNGIntegrationMetadataImages(repo, record[@"branch"], error) : nil;
   if (rc == 0 && (!actualMetadata || ![actualMetadata isEqual:fresh[@"metadataImages"]])) rc = GIT_EMODIFIED;
   NSDictionary *oldEntries = fresh[@"oldEntries"], *newEntries = fresh[@"newEntries"];
-  // The integration file module requires a durable journal and witnessed
-  // artifacts. Working-tree cleanliness is checked here, after authorization,
-  // against tracked paths only; untracked and protected content is never read.
   if (rc == 0 && !HNGVerifyTrackedIntegrationFiles(root, oldEntries, error)) rc = GIT_EMODIFIED;
   NSMutableDictionary *guards = [NSMutableDictionary dictionary];
   NSString *gitPath = [NSString stringWithUTF8String:git_repository_path(repo)];
@@ -1327,9 +1453,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
       privateStat.st_uid != geteuid() || (privateStat.st_mode & 0077))) rc = GIT_EINVALIDSPEC;
   NSString *privatePath = rc == 0 ? [NSString stringWithUTF8String:privateRoot] : nil;
   NSString *metadataPath = rc == 0 ? [NSString stringWithUTF8String:metadataRoot] : nil;
-  // This handle reads live metadata with only its config backend isolated.
-  // Guard the real .git identity; containment in the snapshot applies only to
-  // the target images built below, not to these captured publication guards.
   if (rc == 0 && (![metadataPath isEqual:[root stringByAppendingPathComponent:@".git"]] ||
       lstat(metadataPath.fileSystemRepresentation, &metadataStat) || !S_ISDIR(metadataStat.st_mode) ||
       !HNGUnsignedMatches(fresh[@"rootGuard"][@"gitDev"], (unsigned long long)metadataStat.st_dev) ||
@@ -1378,9 +1501,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   if (rc == 0 && advances) rc = git_oid_fromstr(&publicationTarget, [fresh[@"targetOid"] UTF8String]);
   if (rc == 0 && advances) rc = git_commit_lookup(&target, repo, &publicationTarget);
   if (rc == 0 && advances) rc = git_commit_tree(&tree, target);
-  // Build the target index entirely in an owned private stage. libgit2 accepts
-  // an absent index, not a pre-created zero-byte file. Never open the live index
-  // for writing during prepare.
   NSString *stagePath = [privatePath stringByAppendingPathComponent:@"integration-stage"];
   NSString *preparedIndexPath = [stagePath stringByAppendingPathComponent:@"index"];
   if (rc == 0 && advances) {
@@ -1431,8 +1551,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   int rc = git_reference_name_to_id(&head, repo, [[@"refs/heads/" stringByAppendingString:record[@"branch"]] UTF8String]);
   NSString *baseRef = [@"refs/remotes/origin/" stringByAppendingString:record[@"branch"]];
   if (rc == 0) rc = git_reference_name_to_id(&base, repo, baseRef.UTF8String);
-  // Counters and deadline belong to the whole range, not to each tree. Only
-  // the current tree's metadata array is replaced between commits.
   HNGTreePlan paths = { [NSMutableArray array], 0, 0, CFAbsoluteTimeGetCurrent() + 5.0 };
   NSMutableArray *trees = [NSMutableArray array];
   git_revwalk *walk = NULL;
@@ -1470,8 +1588,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   git_oid_tostr(headText, sizeof(headText), &head);
   git_oid_tostr(baseText, sizeof(baseText), &base);
   NSMutableDictionary *plan = [@{@"headTarget":[NSString stringWithUTF8String:headText], @"baseTarget":[NSString stringWithUTF8String:baseText], @"remote":record[@"remote"], @"branch":record[@"branch"], @"nativeId":record[@"nativeId"]} mutableCopy];
-  // Acquisition remains a single-tree interface. Publication must never flatten
-  // different commits: a file may legitimately become a directory in history.
   if (history) plan[@"trees"] = trees;
   else plan[@"entries"] = trees.firstObject[@"entries"];
   return plan;

@@ -1,9 +1,30 @@
-import { writeFile } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { openRepo } from '../src/main/git'
+import { createSeenRevisions } from '../src/main/vault/subscriptions'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { MdxExecutionIntent, MdxExecutionRef, MdxExecutionState } from '@holi/shared'
-import { describe, expect, test } from 'vitest'
+import type {
+  MdxArtifactGraph,
+  MdxExecutionIntent,
+  MdxExecutionRef,
+  MdxExecutionState,
+} from '@holi/shared'
+import type { BrowserWindow } from 'electron'
+import { describe, expect, test, vi } from 'vitest'
+import { inspectMdxCssResources } from '../src/main/mdx-css-resources'
+import { createMdxExecutionHost } from '../src/main/mdx-execution'
 import { pollFixture, within } from './fixtures/fixture-deadline'
-import { executionRig, REMOTE } from './fixtures/mdx-router'
+import { executionRig, gate, REMOTE } from './fixtures/mdx-router'
+
+const electron = vi.hoisted(() => ({
+  app: { getAppPath: vi.fn() },
+  session: { fromPartition: vi.fn() },
+  WebContentsView: vi.fn(),
+}))
+vi.mock('electron', () => electron)
 
 type Rig = Awaited<ReturnType<typeof executionRig>>
 type Lease = Awaited<ReturnType<Rig['acquire']>>
@@ -76,6 +97,84 @@ async function expectUnavailable(app: Rig, ref: MdxExecutionRef) {
 }
 
 describe('MDX execution router ownership', () => {
+  test.each(['ready', 'failed before acknowledgement', 'failed during acknowledgement'] as const)(
+    'display receipts require the exact native presentation to remain %s',
+    async (scenario) => {
+      const app = await executionRig()
+      const run = promisify(execFile)
+      const git = (...args: string[]) =>
+        run('git', [
+          '-C',
+          app.root,
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'commit.gpgsign=false',
+          ...args,
+        ])
+      await git('init', '-b', 'main')
+      await git('config', 'user.name', 'Test')
+      await git('config', 'user.email', 'test@example.invalid')
+      await git('remote', 'add', 'origin', 'https://github.com/syv-ai/notes.git')
+      await git('add', 'page.mdx')
+      await git('commit', '-m', 'baseline')
+      const repo = openRepo(app.root)
+      Object.assign(app.selected()!, { repo })
+      await app.caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
+      const source = '# Displayed revision'
+      await writeFile(join(app.root, 'page.mdx'), source)
+      await git('add', 'page.mdx')
+      await git('commit', '-m', 'displayed revision')
+      const revision = await repo.head()
+      const ref = await present(app, await publish(app, await app.acquire(), source))
+      const display = await app.caller.subscriptions.readForDisplay({
+        remote: REMOTE,
+        path: 'page.mdx',
+        mdxExecution: ref,
+      })
+      expect(display).toMatchObject({ text: source, receipt: expect.any(String), revision })
+      if (scenario === 'failed before acknowledgement') {
+        attachedView(app).crash()
+        await waitForState(app, ref, 'error')
+      }
+      const entered = gate()
+      const release = gate()
+      const original = repo.isAncestor.bind(repo)
+      if (scenario === 'failed during acknowledgement') {
+        vi.spyOn(repo, 'isAncestor').mockImplementation(async (...args) => {
+          const answer = await original(...args)
+          entered.resolve()
+          await release.promise
+          return answer
+        })
+      }
+      const acknowledgement = observe(
+        app.caller.subscriptions.acknowledgeDisplay({
+          remote: REMOTE,
+          path: 'page.mdx',
+          receipt: display.receipt!,
+        }),
+      )
+      try {
+        if (scenario === 'failed during acknowledgement') {
+          await within(entered.promise, 3000, 'acknowledgement checks repository history')
+          attachedView(app).crash()
+          await waitForState(app, ref, 'error')
+          release.resolve()
+        }
+        if (scenario === 'ready')
+          await expect(acknowledgement.result).resolves.toMatchObject({ seen: revision })
+        else await expect(acknowledgement.result).rejects.toThrow()
+        const persisted = await createSeenRevisions(
+          join(app.dir, 'user-data', 'subscription-seen.json'),
+        ).get(REMOTE, 'page.mdx')
+        expect(persisted?.seen ?? null).toBe(scenario === 'ready' ? revision : null)
+      } finally {
+        release.resolve()
+      }
+    },
+  )
+
   test('attaches the published graph at the latest pending placement, moves it live and retires it', async () => {
     const app = await executionRig()
     await writeFile(join(app.root, 'label.js'), 'export const label = "Ready"\n')
@@ -393,5 +492,406 @@ describe('MDX execution router ownership', () => {
     await expect(app.mdx.releaseDiagnosticsLease(ref)).rejects.toThrow()
     await expect(app.mdx.releaseDiagnosticsLease(withoutExecution)).resolves.toEqual(ok)
     await expect(app.native.close()).rejects.toThrow()
+  })
+})
+
+type GuestRequest = Pick<
+  Electron.OnBeforeRequestListenerDetails,
+  'url' | 'method' | 'resourceType' | 'webContentsId' | 'uploadData'
+> & {
+  frame: Pick<Electron.WebFrameMain, 'frameTreeNodeId'> | null
+  headers?: Record<string, string>
+}
+
+class ElectronGuest extends EventEmitter {
+  readonly id = 19
+  readonly mainFrame = { frameTreeNodeId: 7 }
+  readonly linked = gate<string>()
+  readonly stylesheetResult = gate<'load' | 'error'>()
+  offline = false
+  visible = false
+  private backgroundThrottling = true
+  destroyed = false
+  url = ''
+  bootstrap = ''
+  private filter:
+    ((details: GuestRequest, respond: (result: { cancel: boolean }) => void) => void) | undefined
+  private handler: ((request: Request) => Response) | undefined
+  readonly debugger = Object.assign(new EventEmitter(), {
+    attach() {},
+    sendCommand: async (method: string, params: Record<string, unknown> = {}) => {
+      switch (method) {
+        case 'Page.enable':
+        case 'Runtime.addBinding':
+        case 'Page.setInterceptFileChooserDialog':
+        case 'Emulation.setEmulatedMedia':
+          return {}
+        case 'Page.getFrameTree':
+          return { frameTree: { frame: { id: 'guest-main', url: this.url } } }
+        case 'Runtime.enable':
+          this.context(10, '', true)
+          return {}
+        case 'Page.addScriptToEvaluateOnNewDocument':
+          if (typeof params.worldName === 'string') this.context(11, params.worldName, false)
+          return {}
+        case 'Runtime.evaluate': {
+          if (params.contextId !== 10 || params.awaitPromise !== true)
+            throw new Error('Invalid launch context')
+          try {
+            await this.evaluateStylesheetImport()
+            return { result: { value: true } }
+          } catch (error) {
+            return { exceptionDetails: { text: String(error) } }
+          }
+        }
+        default:
+          throw new Error(`Unexpected debugger command ${method}`)
+      }
+    },
+  })
+  readonly session = Object.assign(new EventEmitter(), {
+    webRequest: {
+      onBeforeRequest: (filter: NonNullable<ElectronGuest['filter']>) => {
+        this.filter = filter
+      },
+    },
+    protocol: {
+      handle: (scheme: string, handler: NonNullable<ElectronGuest['handler']>) => {
+        if (scheme !== 'https' || this.handler) throw new Error('Invalid protocol registration')
+        this.handler = handler
+      },
+      unhandle: () => {
+        this.handler = undefined
+      },
+    },
+    enableNetworkEmulation: ({ offline }: { offline: boolean }) => {
+      this.offline = offline
+    },
+    setPermissionRequestHandler() {},
+    setPermissionCheckHandler() {},
+    setDevicePermissionHandler() {},
+    setDisplayMediaRequestHandler() {},
+    async setProxy() {},
+    async closeAllConnections() {},
+    async clearData() {},
+    async clearHostResolverCache() {},
+  })
+
+  async request(
+    url: string,
+    resourceType: GuestRequest['resourceType'],
+    override: Partial<GuestRequest> = {},
+  ) {
+    const details = {
+      url,
+      resourceType,
+      method: 'GET',
+      webContentsId: this.id,
+      frame: this.mainFrame,
+      ...override,
+    }
+    const cancelled = await new Promise<boolean>((resolve) => {
+      if (!this.filter) throw new Error('No session filter')
+      this.filter(details, ({ cancel }) => resolve(cancel))
+    })
+    if (cancelled) return null
+    if (!this.handler || new URL(details.url).protocol !== 'https:')
+      throw new Error('Unintercepted request')
+    return this.handler(
+      new Request(details.url, { method: details.method, headers: details.headers }),
+    )
+  }
+
+  async loadURL(url: string) {
+    const response = await this.request(url, 'mainFrame')
+    if (!response?.ok) throw new Error('Navigation failed')
+    this.url = url
+    this.bootstrap = await response.text()
+    this.emit('did-navigate', {}, url)
+  }
+
+  isDestroyed() {
+    return this.destroyed
+  }
+  close() {
+    this.destroyed = true
+    this.emit('destroyed')
+  }
+  setWindowOpenHandler() {}
+  setWebRTCIPHandlingPolicy() {}
+  getBackgroundThrottling() {
+    return this.backgroundThrottling
+  }
+  setBackgroundThrottling(allowed: boolean) {
+    this.backgroundThrottling = allowed
+  }
+
+  private context(id: number, name: string, isDefault: boolean) {
+    this.debugger.emit('message', {}, 'Runtime.executionContextCreated', {
+      context: {
+        id,
+        name,
+        auxData: { frameId: 'guest-main', isDefault, type: isDefault ? 'default' : 'isolated' },
+      },
+    })
+  }
+
+  private async evaluateStylesheetImport() {
+    const map = JSON.parse(
+      this.bootstrap.match(/<script type="importmap">([\s\S]*?)<\/script>/)![1]!,
+    )
+    const entry = new URL('./module/page.mdx', this.url).href
+    const shimUrl = map.scopes[entry][new URL('./theme.css', entry).href]
+    const shim = await this.request(shimUrl, 'script')
+    if (!shim?.ok) throw new Error('Stylesheet module unavailable')
+    const listeners = new EventEmitter()
+    const link = {
+      href: '',
+      rel: '',
+      crossOrigin: '',
+      addEventListener: listeners.on.bind(listeners),
+    }
+    const document = {
+      createElement(tag: string) {
+        if (tag !== 'link') throw new Error('Expected a stylesheet link')
+        return link
+      },
+      head: {
+        append: (value: typeof link) => {
+          if (value !== link || value.rel !== 'stylesheet')
+            throw new Error('Expected a stylesheet link')
+          this.linked.resolve(link.href)
+          void (async () => {
+            const response = await this.request(link.href, 'stylesheet')
+            const result = await this.stylesheetResult.promise
+            if (this.destroyed) return
+            listeners.emit(response?.ok ? result : 'error', { isTrusted: true })
+          })()
+        },
+      },
+    }
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
+    await new AsyncFunction('document', await shim.text())(document)
+  }
+}
+
+const styledGraph: MdxArtifactGraph = {
+  id: 'styled',
+  generation: 1,
+  entry: 'page.mdx',
+  modules: [
+    {
+      path: 'page.mdx',
+      code: 'import "./theme.css"; export default 1',
+      imports: { './theme.css': { path: 'theme.css' } },
+    },
+  ],
+  resources: [
+    {
+      path: 'theme.css',
+      kind: 'stylesheet',
+      source:
+        '@font-face { font-family: Holi; src: url("font.woff2"); } .hero { background: url("image.png"); }',
+      imports: { 'font.woff2': { path: 'font.woff2' }, 'image.png': { path: 'image.png' } },
+    },
+    { path: 'font.woff2', kind: 'binary', mime: 'font/woff2', base64: 'd09GMg==' },
+    { path: 'image.png', kind: 'binary', mime: 'image/png', base64: 'AAEC' },
+  ],
+}
+
+describe('MDX execution host stylesheet admission', () => {
+  test.each(['load', 'error'] as const)(
+    'waits for the stylesheet link to %s before deciding startup',
+    async (outcome) => {
+      const dir = await mkdtemp(join(tmpdir(), 'mdx-execution-host-'))
+      const runtimeDir = join(dir, 'out', 'mdx-runtime')
+      const guest = new ElectronGuest()
+      const attached = new Set<unknown>()
+      const owner = Object.assign(new EventEmitter(), {
+        isDestroyed: () => false,
+        contentView: {
+          addChildView: (view: unknown) => attached.add(view),
+          removeChildView: (view: unknown) => attached.delete(view),
+        },
+      })
+      const host = createMdxExecutionHost(() => owner as unknown as BrowserWindow)
+      try {
+        await mkdir(runtimeDir, { recursive: true })
+        await writeFile(join(runtimeDir, 'runtime.js'), 'export const mount = () => true')
+        electron.app.getAppPath.mockReturnValue(dir)
+        electron.session.fromPartition.mockReturnValue(guest.session)
+        electron.WebContentsView.mockImplementation(function () {
+          return {
+            webContents: guest,
+            setBounds() {},
+            setVisible(visible: boolean) {
+              guest.visible = visible
+            },
+          }
+        })
+        const presentation = host.start({
+          graph: styledGraph,
+          reference: { id: styledGraph.id, generation: 1, epoch: 1, lease: 'lease' },
+          focused() {},
+          placement: () => ({ bounds: initial, theme: 'light' }),
+        })
+        const readiness = observe(presentation.ready)
+        const css = await within(guest.linked.promise, 3000, 'stylesheet link begins loading')
+        await readiness.stillPending()
+        expect(attached.size).toBe(0)
+        expect(guest.visible).toBe(false)
+        expect(guest.offline).toBe(true)
+        if (outcome === 'load') {
+          const stylesheet = await guest.request(css, 'stylesheet')
+          expect(stylesheet?.status).toBe(200)
+          expect(stylesheet?.headers.get('content-type')).toBe('text/css; charset=utf-8')
+          const inspected = inspectMdxCssResources(await stylesheet!.text())
+          expect(inspected.diagnostics).toEqual([])
+          const [font, image] = inspected.dependencies.map(({ specifier }) => specifier)
+          const script = new URL('./module/page.mdx', guest.url).href
+          for (const [url, type, mime, bytes] of [
+            [font!, 'font', 'font/woff2', Buffer.from('wOF2')],
+            [image!, 'image', 'image/png', Buffer.from([0, 1, 2])],
+            [
+              script,
+              'script',
+              'text/javascript; charset=utf-8',
+              Buffer.from(styledGraph.modules[0]!.code),
+            ],
+          ] as const) {
+            const response = await guest.request(url, type)
+            expect(response?.headers.get('content-type')).toBe(mime)
+            expect(response?.headers.get('access-control-allow-origin')).toBe('null')
+            expect(Buffer.from(await response!.arrayBuffer())).toEqual(bytes)
+          }
+          for (const [url, type, overrides] of [
+            [css, 'script'],
+            [script, 'stylesheet'],
+            [font!, 'image'],
+            [image!, 'font'],
+            [css, 'xhr'],
+            [image!, 'media'],
+            [css, 'stylesheet', { method: 'POST' }],
+            [css, 'stylesheet', { method: 'HEAD' }],
+            [css, 'stylesheet', { frame: null }],
+            [css, 'stylesheet', { frame: { frameTreeNodeId: 8 } }],
+            [css, 'stylesheet', { webContentsId: 20 }],
+            [css + '?variant=1', 'stylesheet'],
+            [
+              css.replace(new URL(guest.url).pathname.split('/')[1]!, 'retired-publication'),
+              'stylesheet',
+            ],
+            ['https://cdn.example/theme.css', 'stylesheet'],
+            [guest.url, 'mainFrame'],
+          ] as const)
+            expect(await guest.request(url, type, overrides)).toBeNull()
+        }
+        guest.stylesheetResult.resolve(outcome)
+        if (outcome === 'load') {
+          await expect(readiness.result).resolves.toBeUndefined()
+          expect(attached.size).toBe(1)
+          expect(guest.visible).toBe(true)
+          presentation.retire()
+        } else {
+          await expect(readiness.result).rejects.toThrow()
+          expect(attached.size).toBe(0)
+          expect(guest.visible).toBe(false)
+        }
+        await presentation.closed
+        expect(guest.isDestroyed()).toBe(true)
+        expect(attached.size).toBe(0)
+        expect(await guest.request(css, 'stylesheet')).toBeNull()
+      } finally {
+        guest.stylesheetResult.resolve('error')
+        await host.close()
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  test('serves exact media bytes and single byte ranges only to the current media request', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mdx-execution-host-media-'))
+    const runtimeDir = join(dir, 'out', 'mdx-runtime')
+    const guest = new ElectronGuest()
+    const attached = new Set<unknown>()
+    const owner = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      contentView: {
+        addChildView: (view: unknown) => attached.add(view),
+        removeChildView: (view: unknown) => attached.delete(view),
+      },
+    })
+    const host = createMdxExecutionHost(() => owner as unknown as BrowserWindow)
+    const path = 'assets/clip.mp4'
+    const graph = {
+      ...styledGraph,
+      id: 'media',
+      modules: [
+        {
+          ...styledGraph.modules[0]!,
+          code: 'import "./theme.css"; import clip from "./assets/clip.mp4"',
+          imports: {
+            './theme.css': { path: 'theme.css' },
+            './assets/clip.mp4': { resource: path },
+          },
+        },
+      ],
+      resources: [
+        ...styledGraph.resources!,
+        { path, kind: 'binary', mime: 'video/mp4', base64: 'AAECAwQ=' },
+      ],
+    } as unknown as MdxArtifactGraph
+    let presentation: MdxExecutionPresentation | undefined
+    try {
+      await mkdir(runtimeDir, { recursive: true })
+      await writeFile(join(runtimeDir, 'runtime.js'), 'export const mount = () => true')
+      electron.app.getAppPath.mockReturnValue(dir)
+      electron.session.fromPartition.mockReturnValue(guest.session)
+      electron.WebContentsView.mockImplementation(function () {
+        return {
+          webContents: guest,
+          setBounds() {},
+          setVisible(visible: boolean) {
+            guest.visible = visible
+          },
+        }
+      })
+      guest.stylesheetResult.resolve('load')
+      presentation = host.start({
+        graph,
+        reference: { id: graph.id, generation: 1, epoch: 1, lease: 'lease' },
+        focused() {},
+        placement: () => ({ bounds: initial, theme: 'light' }),
+      })
+      await presentation.ready
+      const media = `${new URL(guest.url).origin}/publication-media/1/resource/media/3`
+      const range = await guest.request(media, 'media', { headers: { range: 'bytes=1-2' } })
+      expect(range?.status).toBe(206)
+      expect(range?.headers.get('content-range')).toBe('bytes 1-2/5')
+      expect(range?.headers.get('content-length')).toBe('2')
+      expect(range?.headers.get('accept-ranges')).toBe('bytes')
+      expect(Buffer.from(await range!.arrayBuffer())).toEqual(Buffer.from([1, 2]))
+      const full = await guest.request(media, 'media')
+      expect(full?.status).toBe(200)
+      expect(full?.headers.get('content-length')).toBe('5')
+      expect(Buffer.from(await full!.arrayBuffer())).toEqual(Buffer.from([0, 1, 2, 3, 4]))
+      for (const header of ['bytes=1-2,3-4', 'items=1-2', 'bytes=9-10', 'bytes=-0']) {
+        const rejected = await guest.request(media, 'media', { headers: { range: header } })
+        expect(rejected?.status).toBe(416)
+        expect(rejected?.headers.get('content-range')).toBe('bytes */5')
+        expect(rejected?.headers.get('content-length')).toBe('0')
+      }
+      expect(await guest.request(media, 'image')).toBeNull()
+      expect(await guest.request(media, 'media', { webContentsId: 20 })).toBeNull()
+      expect(await guest.request(media, 'media', { frame: null })).toBeNull()
+      expect(await guest.request(`${media}?forged=1`, 'media')).toBeNull()
+      presentation.retire()
+      await presentation.closed
+      expect(await guest.request(media, 'media')).toBeNull()
+    } finally {
+      presentation?.retire()
+      await host.close()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

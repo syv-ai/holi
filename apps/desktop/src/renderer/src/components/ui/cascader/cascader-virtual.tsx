@@ -19,45 +19,19 @@ import {
   type Virtualizer,
 } from "@tanstack/react-virtual"
 
-/**
- * Windowing for the cascader, in its own file so the primitive's own install
- * never pulls `@tanstack/react-virtual` in. Base UI forces three rules:
- *
- * 1. A windowed row MUST carry an explicit `index`; the fallback
- *    `findItemIndex` is O(n) per row and returns `-1` on the frame a level swap
- *    renders empty, dangling `aria-activedescendant`.
- * 2. That index is DESTRUCTIVE while unvirtualized (`useCompositeListItem`
- *    skips registration, `CompositeList` truncates `elementsRef` to zero and
- *    the first arrow key highlights nothing), so rows stay plain until the root
- *    flips `virtualized`, gated inside `CascaderItem`.
- * 3. No `Combobox.Collection` and no FUNCTION CHILD on `Combobox.List`, which
- *    implicitly wraps one in a Collection: a Collection renders every filtered
- *    item.
- */
 
-/* -------------------------------------------------------------------------- */
-/*                                 Virtualizer                                */
-/* -------------------------------------------------------------------------- */
 
 export interface UseCascaderVirtualizerOptions {
   count: number
   getScrollElement: () => HTMLElement | null
   estimateSize?: number
   overscan?: number
-  /** Key rows by node value, never by index: a tree expand shifts every index. */
   getItemKey: (index: number) => string | number
-  /** Render index of the highlighted row, or `-1`. Pinned into the window. */
   activeIndex?: number
 }
 
 export type CascaderVirtualizer = Virtualizer<HTMLElement, HTMLElement>
 
-/**
- * The cascader's virtualizer: TanStack plus the highlight pinning and
- * scroll-into-view a combobox list needs. `activeIndex` is clamped here, not by
- * the caller: emitted from a layout effect, it can be one commit ahead of a
- * level that just shrank and would otherwise scroll to a row that is gone.
- */
 export function useCascaderVirtualizer({
   count,
   getScrollElement,
@@ -68,7 +42,6 @@ export function useCascaderVirtualizer({
 }: UseCascaderVirtualizerOptions): CascaderVirtualizer {
   const active = activeIndex >= 0 && activeIndex < count ? activeIndex : -1
 
-  // Keeps the highlighted row mounted so `aria-activedescendant` never dangles.
   const rangeExtractor = React.useCallback(
     (range: Range) => {
       const indices = new Set(defaultRangeExtractor(range))
@@ -80,8 +53,6 @@ export function useCascaderVirtualizer({
 
   const measureEstimate = React.useCallback(() => estimateSize, [estimateSize])
 
-  // React Compiler bails on `useVirtualizer` HERE, and only here - the bail does not
-  // propagate to the components that call this hook. They opt out themselves.
   const virtualizer = useVirtualizer<HTMLElement, HTMLElement>({
     count,
     getScrollElement,
@@ -91,7 +62,6 @@ export function useCascaderVirtualizer({
     rangeExtractor,
   })
 
-  // Base UI's scroll-into-view no-ops on a windowed-out row (empty `listRef`).
   React.useEffect(() => {
     if (active === -1) return
     virtualizer.scrollToIndex(active, { align: "auto" })
@@ -100,9 +70,6 @@ export function useCascaderVirtualizer({
   return virtualizer
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                  Geometry                                  */
-/* -------------------------------------------------------------------------- */
 
 interface CascaderVirtualGutter {
   block: number
@@ -111,12 +78,6 @@ interface CascaderVirtualGutter {
 
 const NO_GUTTER: CascaderVirtualGutter = { block: 0, inline: 0 }
 
-/**
- * The ROWS' BOX's own padding, never the scrollport's (separate element, reads
- * a flat zero). Measured because every style sets its own: a windowed row is
- * positioned against this box's PADDING box while the scroll-height spacer is
- * an in-flow child of its CONTENT box, so without it rows sit flush.
- */
 function useCascaderVirtualGutter(
   contentElement: HTMLElement | null
 ): CascaderVirtualGutter {
@@ -138,7 +99,6 @@ function useCascaderVirtualGutter(
   return gutter
 }
 
-/** Logical insets, not `left` / `width`, so RTL needs no second code path. */
 function cascaderVirtualRowStyle(
   start: number,
   gutter: CascaderVirtualGutter
@@ -152,13 +112,6 @@ function cascaderVirtualRowStyle(
   }
 }
 
-/**
- * The element that actually SCROLLS: the `ScrollArea` viewport above the rows'
- * box, not the rows' box itself, which never overflows, so a virtualizer aimed
- * at it would read a full `clientHeight` and render every row. `closest` rather
- * than `parentElement`, plus a fallback to the content element, keeps a
- * hand-written `overflow-y-auto` container working.
- */
 function cascaderScrollElement(
   content: HTMLElement | null
 ): HTMLElement | null {
@@ -169,10 +122,6 @@ function cascaderScrollElement(
   )
 }
 
-/**
- * `role="presentation"` keeps the listbox owning nothing but options, and this
- * node's parent IS the rows' box, saving a ref threaded through `CascaderList`.
- */
 function CascaderVirtualSpacer({
   height,
   onContentElement,
@@ -190,24 +139,12 @@ function CascaderVirtualSpacer({
   )
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                    Rows                                    */
-/* -------------------------------------------------------------------------- */
 
 export interface CascaderVirtualItemsProps {
-  /** Row height before measurement. Defaults to the root `estimateRowSize`. */
   estimateSize?: number
-  /** Rows rendered beyond each edge. Defaults to the root `overscan`. */
   overscan?: number
 }
 
-/**
- * Windowed replacement for `CascaderItems`, dropped inside `CascaderList`. The
- * registration is a LAYOUT effect because the root derives `virtualized` from
- * it and the flip has to land before the browser paints. Until the root has
- * seen it, this renders exactly what `CascaderItems` does, so no frame carries
- * indexed rows while Base UI still owns the composite list.
- */
 function CascaderVirtualItems(props: CascaderVirtualItemsProps) {
   const { virtualized, registerVirtualRenderer } = useCascaderActions()
 
@@ -225,9 +162,6 @@ function CascaderVirtualRows({
   estimateSize,
   overscan,
 }: CascaderVirtualItemsProps) {
-  /* The `useCascaderVirtualizer` bail does NOT reach here: the compiler caches
-     `getVirtualItems()` on the virtualizer, whose identity never changes, so the
-     window freezes on scroll. Inert where no compiler runs. */
   "use no memo"
 
   const {
@@ -241,8 +175,6 @@ function CascaderVirtualRows({
   } = useCascaderActions()
   const { renderedItems, treeRows, deepResults, loadStates } =
     useCascaderState()
-  // Re-renders on every highlight change, and has to: the pinned row and the
-  // scroll target are both derived from it.
   const highlight = useCascaderHighlight()
 
   const [contentElement, setContentElement] =
@@ -278,17 +210,11 @@ function CascaderVirtualRows({
       {virtualizer.getVirtualItems().map((row) => {
         const flat = tree ? treeRows[row.index] : undefined
         const node = tree ? flat?.node : renderedItems[row.index]
-        // For one commit after a query narrows the level, the window can name
-        // a row it no longer has; the count recomputes on the same tick.
         if (!node) return null
 
         return (
           <CascaderItem
             key={row.key}
-            /* Measured, not estimated: rows are two lines with a `description`
-               and three in deep or global search, and row height is per
-               style. An estimate alone would make `scrollToIndex` land on the
-               wrong row. */
             ref={virtualizer.measureElement}
             data-index={row.index}
             style={cascaderVirtualRowStyle(row.start, gutter)}
@@ -311,21 +237,11 @@ function CascaderVirtualRows({
   )
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                   Column                                   */
-/* -------------------------------------------------------------------------- */
 
 export interface CascaderVirtualColumnProps extends CascaderVirtualItemsProps {
   column: CascaderColumn
 }
 
-/**
- * Windowed replacement for one Miller column, passed through the
- * `CascaderColumns` render slot. One virtualizer PER COLUMN, since columns
- * scroll independently, and only the deepest is Base UI's listbox: the trail
- * behind is `as="button"` rows outside Base UI, so it windows on its own row
- * count rather than waiting for the root to flip.
- */
 function CascaderVirtualColumn({
   column,
   estimateSize,
@@ -369,7 +285,6 @@ function CascaderVirtualColumn({
   )
 }
 
-/** Only the active column subscribes to the highlight; a trail column must not. */
 function CascaderVirtualActiveColumnRows(props: CascaderVirtualColumnProps) {
   const highlight = useCascaderHighlight()
   return <CascaderVirtualColumnRows {...props} activeIndex={highlight.index} />
@@ -381,9 +296,6 @@ function CascaderVirtualColumnRows({
   overscan,
   activeIndex,
 }: CascaderVirtualColumnProps & { activeIndex: number }) {
-  /* The `useCascaderVirtualizer` bail does NOT reach here: the compiler caches
-     `getVirtualItems()` on the virtualizer, whose identity never changes, so the
-     window freezes on scroll. Inert where no compiler runs. */
   "use no memo"
 
   const {
@@ -443,8 +355,6 @@ function CascaderVirtualColumnRows({
             {...getCascaderMoreProps(node, loadStates)}
             data-open={open || undefined}
             className={open ? "bg-accent/60 text-accent-foreground" : undefined}
-            /* Only the listbox column may carry an index or listbox metadata.
-               A trail row is a `role="button"`, which allows neither. */
             {...(column.active
               ? {
                   index: row.index,

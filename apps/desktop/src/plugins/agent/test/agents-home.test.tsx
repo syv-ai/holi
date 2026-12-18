@@ -1,9 +1,3 @@
-/**
- * A tab of the Agents mode with nothing selected shows the agent's home,
- * even in a vault whose `plugins.yaml` an older Holi wrote with `agent:
- * false` and `chat: false`: the agent is built in and chat is retired, so a
- * stale pin turns nothing off. The Inbox is its own row, never the home.
- */
 import { render, screen } from '@/test/render'
 import { Provider, createStore, type WritableAtom } from 'jotai'
 import { expect, test, vi } from 'vitest'
@@ -34,8 +28,6 @@ vi.mock('../renderer/agent-cap', () => ({
   },
 }))
 
-// Core's plugin list and settings cache, reached as modules (a dynamic
-// import: a plugin's code imports core only through @/plugin-api).
 type Settable<T> = WritableAtom<T, [T], void>
 const plugins = (await import('@/state/plugins')) as unknown as {
   installedPluginsAtom: Settable<readonly RendererPlugin[]>

@@ -16,8 +16,6 @@ const task = (over: Partial<Task> = {}): Task => ({
 
 const NONE = (): Delivered => ({})
 
-// A reminder is the moment itself now, so the fire time IS the stored
-// value — `due` is along for the ride and no longer participates.
 const DUE = '2026-07-29'
 const FIRE = '2026-07-28T09:00'
 const REMINDER = FIRE
@@ -49,8 +47,6 @@ describe('sweep', () => {
   })
 
   it('catches up a past-due undelivered fire', () => {
-    // The fire was days ago and was never delivered; the sweep must still raise
-    // it rather than skip a moment it slept through.
     const vaults = [
       { remote: 'o/r', tasks: [task({ due: '2026-07-26', reminder: '2026-07-25T09:00' })] },
     ]
@@ -64,9 +60,9 @@ describe('sweep', () => {
       {
         remote: 'o/r',
         tasks: [
-          task({ path: 'task.a.md', due: DUE }), // no reminder
-          task({ path: 'task.b.md', reminder: '1d' }), // legacy grammar — inert, never an error
-          task({ path: 'task.c.md', due: DUE, reminder: REMINDER, status: 'done' }), // done
+          task({ path: 'task.a.md', due: DUE }),
+          task({ path: 'task.b.md', reminder: '1d' }),
+          task({ path: 'task.c.md', due: DUE, reminder: REMINDER, status: 'done' }),
         ],
       },
     ]

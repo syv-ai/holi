@@ -1,4 +1,3 @@
-/** Holi's types for the parts of zip.js it uses itself (../vendored.md). */
 export interface Entry {
   getData(writer: WritableStream<Uint8Array>): Promise<unknown>
 }

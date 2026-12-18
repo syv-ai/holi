@@ -1,16 +1,3 @@
-/**
- * A vault app's store, on disk: one JSON file per record under
- * `<bundle>/data/<collection>/`.
- *
- * Main does every write, so every write is checked the same way whichever door
- * it came through: the collection is declared in `app.yaml`, the id is one
- * safe filename segment, the value fits its schema and the size cap. The file
- * is written in `formatRecord`'s canonical form, so a diff shows only what
- * changed and the merge driver can compare fields byte for byte.
- *
- * The manifest is re-read on every call: it is a few lines, and a cached copy
- * would go stale the moment the agent edits a schema.
- */
 import { readFile, readdir, rm } from 'node:fs/promises'
 import { DATA_DIR, formatRecord, vaultRelPath } from '@holi/shared'
 import { APP_MANIFEST_FILE, parseAppManifest } from '../shared/manifest'
@@ -38,18 +25,12 @@ function relOrThrow(path: string) {
   }
 }
 
-/**
- * A store file's absolute path, refused unless its name is the file on disk.
- * A committed `data/items -> ../../.holi/memory` would otherwise let a record write
- * land in the agent surface, or out of the vault.
- */
 async function onDisk(root: string, path: string): Promise<string> {
   const abs = await exactPath(root, relOrThrow(path))
   if (abs === null) throw new CapabilityError('FORBIDDEN', path)
   return abs
 }
 
-/** The collection's schema, or a refusal the agent can act on. */
 async function collectionOf(
   root: string,
   bundle: string,
@@ -60,8 +41,6 @@ async function collectionOf(
   )
   if (text === null) throw new CapabilityError('NOT_FOUND', `app is not finished: ${bundle}`)
   const collections = parseAppManifest(text)?.collections ?? {}
-  // Own keys only: `constructor` or `toString` must not count as declared by
-  // being on every object's prototype.
   const declared = Object.hasOwn(collections, collection) ? collections[collection] : undefined
   if (declared === undefined || !isRecordId(collection)) {
     throw new CapabilityError(
@@ -99,8 +78,6 @@ export async function storeList(
     const id = name.slice(0, -'.json'.length)
     const abs = await onDisk(root, recordRel(bundle, collection, id)).catch(() => null)
     const value = abs === null ? null : await readRecord(abs)
-    // A hand edit that broke a file must not blank the app: list the rest, and
-    // say which file was left out.
     if (value === null || !isRecordId(id)) skipped.push(name)
     else records.push({ id, value })
   }
@@ -170,10 +147,6 @@ export async function storeDelete(
   return existed
 }
 
-/**
- * The problems with one data file written by hand, for the agent's check hook.
- * `path` is vault-relative and must be `<bundle>/data/<collection>/<id>.json`.
- */
 export async function storeCheck(root: string, bundle: string, rest: string): Promise<string[]> {
   const match = /^data\/([^/]+)\/([^/]+)\.json$/.exec(rest)
   if (match === null) return [`not a record file: ${bundle}/${rest}`]

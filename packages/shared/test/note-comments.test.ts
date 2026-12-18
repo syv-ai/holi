@@ -259,7 +259,6 @@ describe('formatNoteComments', () => {
       line: 1,
     }
     const out = formatNoteComments('a.md', [thread], { timeZone: 'UTC' })
-    // Only the body is quoted text; nothing else can start a line of its own.
     expect(out.split('\n')).toEqual([
       '[From a.md, 0 open, 1 resolved]',
       '',

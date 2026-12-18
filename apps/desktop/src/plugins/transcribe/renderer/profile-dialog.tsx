@@ -1,13 +1,3 @@
-/**
- * A meeting profile, edited: what kind of meeting this is, in five plain
- * questions (its name, what we build, what to listen for and leave out, the
- * language) and the words the speech model mishears. Everything a person
- * rarely changes (the repository, extra instructions, the speech and Claude
- * models, speaker numbers, sharing, audio, MCP) is folded under More
- * settings. The labels are a person's words; the fields keep their names
- * (`platform`, `focus`, `ignore`), so a saved profile and what the scribe is told
- * stay as they were.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ChevronRight, Plus, Trash2, X } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
@@ -47,7 +37,6 @@ import { message, profilesAtom, selectedProfileIdAtom } from './state'
 const ACCURATE = 'syv-transcribe'
 const FAST = 'syvai/hviske-v5.3'
 
-/** Claude Code's model aliases; a value the file has that is not one stays. */
 const MODELS = [
   { value: 'default', label: 'Default' },
   { value: 'opus', label: 'Opus' },
@@ -72,7 +61,6 @@ function blank(): MeetingProfile {
   }
 }
 
-/** A labelled control with its one line of help under the label. */
 function Row({
   label,
   help,
@@ -92,7 +80,6 @@ function Row({
   )
 }
 
-/** On or off, with its help beside the switch. */
 function SwitchRow({
   label,
   help,
@@ -193,7 +180,6 @@ function GlossaryEditor({
   )
 }
 
-/** Drop empty glossary rows and empty variants before saving. */
 function tidy(p: MeetingProfile): MeetingProfile {
   return {
     ...p,
@@ -212,7 +198,6 @@ export function ProfileDialog({
   visible = true,
   onClose,
 }: {
-  /** The profile to edit; absent makes a new one. */
   profile?: MeetingProfile
   visible?: boolean
   onClose: () => void
@@ -225,7 +210,6 @@ export function ProfileDialog({
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  // A new profile starts with the five questions; the rest is folded.
   const [more, setMore] = useState(false)
   const edit = <K extends keyof MeetingProfile>(key: K, value: MeetingProfile[K]) =>
     setDraft((d) => ({ ...d, [key]: value }))
@@ -267,8 +251,6 @@ export function ProfileDialog({
   const remove = async () => {
     if (remote === null || profile === undefined) return
     await meetingCap['profiles.delete'](remote, { id: profile.id })
-    // Main's list rather than ours less one: with the last one gone, main
-    // answers its default profile.
     setProfiles(await meetingCap['profiles.list'](remote))
     onClose()
   }

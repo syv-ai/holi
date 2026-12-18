@@ -1,18 +1,5 @@
-/**
- * The shell's keyboard shortcuts, as one table (`docs/features/keyboard-shortcuts.md`).
- *
- * Each row is what a key does: an id, its keys, the label and group the
- * Keyboard shortcuts dialog shows, and when it may fire. What it *runs* is
- * not here: the component that owns the state registers a handler for the id
- * while it is mounted (`useShortcutHandlers`), and one `keydown` listener
- * matches this table against the handlers that are live. The dialog lists the
- * same live rows, so it shows exactly the keys that work right now, and runs
- * the same handler a key does when a row is chosen (`runShortcutAtom`).
- *
- * Keys are glyph strings (`lib/hotkey.ts`): on a Mac `⌘` is Command and `⌃`
- * Control; elsewhere both are Ctrl.
- */
-import { hotkeyLabels, matchShortcutKey } from './hotkey'
+import { SPLIT_FOCUS_BINDINGS } from '@holi/shared'
+import { hotkeyLabels, matchShortcutKey, parseHotkey } from './hotkey'
 
 export type ShortcutGroup =
   'Navigation' | 'Tabs' | 'Split view' | 'Panel' | 'Files' | 'Apps' | 'Help'
@@ -28,50 +15,24 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
 ]
 
 export interface Shortcut {
-  /** Stable and dotted: `search.open`, `tab.next`. */
   id: string
-  /** What the dialog shows, imperative: `Open search`. */
   label: string
   group: ShortcutGroup
-  /** Every key that runs it; the handler is told which one matched. */
   keys: readonly string[]
-  /** The one spec the dialog shows for a range of keys (`⌘1–9`). */
   display?: string
-  /** Fires while focus is in a text field, the editor or the terminal (still
-   *  never a key the focused widget handled). Off for a plain key like `?`,
-   *  and for keys a field uses itself. */
   whileTyping?: true
-  /** Fires in a terminal even with Control held: the panel's own toggle,
-   *  which has to close the panel from inside the shell it shows. */
   inTerminal?: true
-  /** Runs before the focused widget sees the key (a capture listener), so an
-   *  editor or a terminal cannot take it: the tab switcher's ⌃Tab, which has
-   *  to work with focus anywhere and hold the key while Control is down. */
   capture?: true
-  /** Fires while a dialog is open: the toggles for the dialogs themselves. */
   inDialogs?: true
-  /** Fires on auto-repeat, for keys that step (next tab). */
   repeats?: true
-  /** The application menu's accelerator, which fires before the page sees the
-   *  key: the keys are for display and main sends the id (`main/menu.ts`). */
   boundBy?: 'menu'
-  /** A pointer gesture the dialog lists in place of keys (`keys` empty):
-   *  nothing a key runs, shown while the row `liveWith` names is live. */
   gesture?: string
   liveWith?: string
-  /** Listed by the dialog but not run from it: the dialog's own keys, and a
-   *  range of keys whose one line cannot say which of them to run. */
   listOnly?: true
-  /** One of the few keys a new vault's threshold shows, at this place in the
-   *  order (lowest first). */
   firstKey?: number
 }
 
-/**
- * Whether the dialog's list runs the row on Enter: anything a key runs, the
- * menu's ⌘W included, but not a gesture or a `listOnly` row.
- * @public exported for its test
- */
+/** @public */
 export function runsFromList(shortcut: Shortcut): boolean {
   return (
     shortcut.gesture === undefined && shortcut.listOnly === undefined && shortcut.keys.length > 0
@@ -79,12 +40,10 @@ export function runsFromList(shortcut: Shortcut): boolean {
 }
 
 export const SHORTCUTS: readonly Shortcut[] = [
-  // Help
   {
     id: 'shortcuts.show',
     label: 'Show keyboard shortcuts',
     group: 'Help',
-    // `?` only outside text, where it is a character; ⌘/ everywhere.
     keys: ['?'],
     inDialogs: true,
     listOnly: true,
@@ -108,7 +67,6 @@ export const SHORTCUTS: readonly Shortcut[] = [
     capture: true,
   },
 
-  // Navigation
   {
     id: 'search.open',
     label: 'Search',
@@ -118,7 +76,6 @@ export const SHORTCUTS: readonly Shortcut[] = [
     whileTyping: true,
     inDialogs: true,
   },
-  // In a focused markdown editor ⌘B is bold: the editor handles it first.
   {
     id: 'sidebar.toggle',
     label: 'Toggle sidebar',
@@ -133,14 +90,6 @@ export const SHORTCUTS: readonly Shortcut[] = [
     keys: ['⇧⌘E'],
     whileTyping: true,
   },
-  {
-    id: 'sidebar.agents',
-    label: 'Show agents',
-    group: 'Navigation',
-    keys: ['⇧⌘A'],
-    whileTyping: true,
-  },
-  // From a session's terminal too: it is how you leave one for another.
   {
     id: 'agents.overview',
     label: 'Agent sessions',
@@ -158,10 +107,21 @@ export const SHORTCUTS: readonly Shortcut[] = [
     whileTyping: true,
   },
 
-  // Tabs
-  // Hold Control and press Tab to step the tab switcher; letting go opens the
-  // tab selected (`features/shell/tab-switcher.tsx`). A terminal or an editor
-  // would take Tab, so these run before them.
+  {
+    id: 'frontPage.open',
+    label: 'Open front page',
+    group: 'Navigation',
+    keys: ['⇧⌘F'],
+    whileTyping: true,
+  },
+  {
+    id: 'apps.open',
+    label: 'Open apps',
+    group: 'Navigation',
+    keys: ['⇧⌘A'],
+    whileTyping: true,
+  },
+
   {
     id: 'tab.next',
     label: 'Next tab',
@@ -219,9 +179,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     keys: ['⇧⌘T'],
     whileTyping: true,
   },
+  {
+    id: 'document.reload',
+    label: 'Refresh document',
+    group: 'Files',
+    keys: ['⌘R'],
+    boundBy: 'menu',
+  },
 
-  // Split view (docs/features/tabs-panes.md): ⌘W closes the focused member
-  // inside a split, so it has no row of its own here.
   {
     id: 'pane.split',
     label: 'Split view',
@@ -229,10 +194,6 @@ export const SHORTCUTS: readonly Shortcut[] = [
     keys: ['⌘\\'],
     whileTyping: true,
   },
-  // Shift turns \ into | on most layouts, and a symbol key matches the
-  // character: both are listed, the dialog shows the one. ⌘\ would take the
-  // Shift too, as a symbol key; a match naming the Shift wins
-  // (`resolveShortcut`).
   {
     id: 'split.separate',
     label: 'Separate split view',
@@ -241,21 +202,26 @@ export const SHORTCUTS: readonly Shortcut[] = [
     display: '⇧⌘\\',
     whileTyping: true,
   },
-  // ⌥⌘← is Collapse all folders, so the members step on ⌃⌥.
   {
     id: 'split.next',
     label: 'Focus next view in split',
     group: 'Split view',
-    keys: ['⌃⌥→'],
+    keys: SPLIT_FOCUS_BINDINGS.filter((binding) => binding.id === 'split.next').map(
+      (binding) => binding.spec,
+    ),
     whileTyping: true,
+    capture: true,
     repeats: true,
   },
   {
     id: 'split.previous',
     label: 'Focus previous view in split',
     group: 'Split view',
-    keys: ['⌃⌥←'],
+    keys: SPLIT_FOCUS_BINDINGS.filter((binding) => binding.id === 'split.previous').map(
+      (binding) => binding.spec,
+    ),
     whileTyping: true,
+    capture: true,
     repeats: true,
   },
   {
@@ -299,8 +265,6 @@ export const SHORTCUTS: readonly Shortcut[] = [
     liveWith: 'pane.split',
   },
 
-  // Panel (docs/features/status-bar.md): VS Code's keys. ⌃` is the one
-  // Control key that fires in a terminal, so the panel closes from inside it.
   {
     id: 'panel.terminal',
     label: 'Toggle terminal',
@@ -317,8 +281,6 @@ export const SHORTCUTS: readonly Shortcut[] = [
     whileTyping: true,
   },
 
-  // Files
-  // On the Agents side the same key starts a session (`use-shell-shortcuts`).
   {
     id: 'document.new',
     label: 'New document',
@@ -327,7 +289,6 @@ export const SHORTCUTS: readonly Shortcut[] = [
     firstKey: 2,
     whileTyping: true,
   },
-  // The New tab's Start cards each have a key: ⌘N above, and these two.
   {
     id: 'daily.open',
     label: 'Open today’s note',
@@ -343,21 +304,11 @@ export const SHORTCUTS: readonly Shortcut[] = [
     whileTyping: true,
   },
   {
-    id: 'session.new',
-    label: 'New agent session',
-    group: 'Files',
-    keys: ['⇧⌘N'],
-    whileTyping: true,
-  },
-  // The tree renames its focused row itself; this is the same key with focus
-  // anywhere else outside text, on the row selected in the tree.
-  {
     id: 'files.rename',
     label: 'Rename selected file',
     group: 'Files',
     keys: ['F2'],
   },
-  // VS Code's keys, on the focused row, or the selected one from elsewhere.
   {
     id: 'files.copyPath',
     label: 'Copy absolute path',
@@ -376,34 +327,17 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: 'Files',
     keys: ['⌥⌘←'],
   },
-
-  // Apps: one row per sidebar app that has a key, live while it is listed.
-  {
-    id: 'app.mail',
-    label: 'Open Mail',
-    group: 'Apps',
-    keys: ['⇧⌘M'],
-    whileTyping: true,
-  },
-  {
-    id: 'app.calendar',
-    label: 'Open Calendar',
-    group: 'Apps',
-    keys: ['⇧⌘C'],
-    whileTyping: true,
-  },
 ]
 
-/**
- * A row's first key as key caps, the way a tooltip shows it (`['⇧', '⌘', 'M']`
- * on a Mac), or undefined for an id the table has no key for.
- */
-export function shortcutCaps(id: string, mac: boolean): string[] | undefined {
-  const spec = SHORTCUTS.find((shortcut) => shortcut.id === id)?.keys[0]
+export function shortcutCaps(
+  id: string,
+  mac: boolean,
+  table: readonly Shortcut[] = SHORTCUTS,
+): string[] | undefined {
+  const spec = table.find((shortcut) => shortcut.id === id)?.keys[0]
   return spec === undefined ? undefined : hotkeyLabels(spec, mac)
 }
 
-/** Where a key landed, as far as the table cares. */
 export type KeyTarget = 'page' | 'text' | 'terminal'
 
 export function keyTargetOf(target: EventTarget | null): KeyTarget {
@@ -433,39 +367,22 @@ const NON_TEXT_INPUTS = new Set([
 export interface KeyContext {
   mac: boolean
   target: KeyTarget
-  /** A modal dialog is open over the shell. */
   dialogOpen: boolean
-  /** The ids that have a handler right now. */
   live: ReadonlySet<string>
-  /** The capture listener asks: only `capture` rows, which the bubbling one
-   *  never runs. */
   capture?: boolean
 }
 
 export interface ShortcutMatch {
   shortcut: Shortcut
-  /** Which of its `keys` matched. */
   index: number
 }
 
-/**
- * The live row a key runs, or null. Pure, so a test can say exactly when a
- * key does and does not fire.
- *
- * Never: while composing text, on a key the focused widget already handled
- * (`defaultPrevented`: the editor's ⌘B is bold), or for a menu-bound row.
- * In text, only rows marked `whileTyping`. In the terminal, also never a
- * key with Control held: those are the terminal's (on a Mac ⌘ is free, as
- * xterm leaves Command keys alone).
- */
 export function resolveShortcut(
   e: KeyboardEvent,
   ctx: KeyContext,
   table: readonly Shortcut[] = SHORTCUTS,
 ): ShortcutMatch | null {
   if (e.isComposing || e.defaultPrevented) return null
-  // A symbol key ignores a Shift its spec does not name (`?`), so ⌘\ also
-  // matches ⇧⌘\: a live row whose spec names the Shift held goes first.
   const candidates = table.filter(
     (shortcut) =>
       shortcut.boundBy === undefined &&
@@ -489,19 +406,144 @@ export function resolveShortcut(
   return null
 }
 
-/** One line of the Keyboard shortcuts dialog: a label and every key for it. */
+export function pluginSidebarShortcuts(
+  contributions: readonly { id: string; label: string; shortcut?: string }[],
+): readonly Shortcut[] {
+  const accepted: Shortcut[] = []
+  const occupied = [...SHORTCUTS, ...NATIVE_MENU_SHORTCUTS]
+  const destinations = new Set<string>()
+  for (const app of contributions) {
+    const spec = app.shortcut
+    if (spec === undefined || !validPluginShortcut(spec)) continue
+    if (destinations.has(app.id)) continue
+    const candidate: Shortcut = {
+      id: `plugin.sidebar.${app.id}`,
+      label: `Open ${app.label}`,
+      group: 'Apps',
+      keys: [spec],
+      whileTyping: true,
+    }
+    if (occupied.some((shortcut) => shortcut.keys.some((key) => shortcutsConflict(key, spec))))
+      continue
+    occupied.push(candidate)
+    accepted.push(candidate)
+    destinations.add(app.id)
+  }
+  return accepted
+}
+
+function validPluginShortcut(spec: string): boolean {
+  if (spec.length > 16 || !/[⌘⌃⌥]/u.test(spec)) return false
+  const modifiers = [...spec].filter((key) => '⌘⌃⇧⌥'.includes(key))
+  const key = [...spec].filter((part) => !'⌘⌃⇧⌥'.includes(part)).join('')
+  return (
+    new Set(modifiers).size === modifiers.length &&
+    key.length > 0 &&
+    /^[a-z0-9]$|^[`~!@#$%^&*()_+\-=\[\]{};':",./<>?\\|]$|^Arrow(?:Left|Right|Up|Down)$/i.test(key)
+  )
+}
+
+const NATIVE_MENU_SHORTCUTS: readonly Shortcut[] = [
+  ...[
+    '⌘Q',
+    '⌘H',
+    '⌥⌘H',
+    '⌃⌘F',
+    '⌘M',
+    '⌘,',
+    '⌘Z',
+    '⇧⌘Z',
+    '⌘X',
+    '⌘C',
+    '⌘V',
+    '⇧⌘V',
+    '⌘A',
+    '⌘F',
+    '⌘G',
+    '⇧⌘G',
+    '⌘+',
+    '⌘=',
+    '⌘-',
+    '⌘0',
+    '⌥⌘I',
+    '⌘W',
+    '⇧⌘W',
+  ].map((key): Shortcut => ({ id: `native.${key}`, label: '', group: 'Navigation', keys: [key] })),
+  ...['⌃Q', '⌃W', '⌃M', '⌃R', '⌃⇧R', '⌃⇧I', '⌃⌘F', '⌃Y', '⌃⇧Z'].map((key): Shortcut => ({
+    id: `native.${key}`,
+    label: '',
+    group: 'Navigation',
+    keys: [key],
+  })),
+]
+
+function shortcutsConflict(left: string, right: string): boolean {
+  const keyOf = (spec: string): string =>
+    [...spec].filter((part) => !'⌘⌃⇧⌥'.includes(part)).join('')
+  const normalize = (key: string): string =>
+    ({ '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown' })[key] ?? key
+  const keys = new Set([normalize(keyOf(left)), normalize(keyOf(right))])
+  const codes = new Set<string>([''])
+  for (const key of keys) {
+    if (/^[a-z0-9]$/i.test(key)) {
+      codes.add(/^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : `Digit${key}`)
+    }
+  }
+  const keyCandidates = new Set([...keys])
+  for (const code of codes) {
+    if (code.startsWith('Key')) keyCandidates.add(code.slice(3).toLowerCase())
+    if (code.startsWith('Digit')) keyCandidates.add(code.slice(5))
+  }
+  const specs = [left, right].map((spec) => ({
+    spec,
+    parsed: parseHotkey(spec),
+    glyph: normalize(keyOf(spec)),
+  }))
+  for (const key of keyCandidates) {
+    for (const code of codes) {
+      if (/^Arrow(?:Left|Right|Up|Down)$/i.test(key) && code !== '') continue
+      for (const mac of [true, false]) {
+        const shiftValues = new Set([false, true])
+        for (const { parsed, glyph } of specs) {
+          if (glyph.length !== 1 || /[a-z0-9]/i.test(glyph) || parsed.shift) {
+            for (const value of [...shiftValues])
+              if (value !== parsed.shift) shiftValues.delete(value)
+          }
+        }
+        const [first, second] = specs
+        const metaKey = mac ? first!.spec.includes('⌘') : false
+        const ctrlKey = mac ? first!.spec.includes('⌃') : first!.parsed.mod
+        if (
+          (mac ? second!.spec.includes('⌘') !== metaKey : second!.parsed.mod !== ctrlKey) ||
+          (mac && second!.spec.includes('⌃') !== ctrlKey) ||
+          first!.parsed.alt !== second!.parsed.alt
+        )
+          continue
+        for (const shiftKey of shiftValues) {
+          const event = {
+            key,
+            code,
+            shiftKey,
+            altKey: first!.parsed.alt,
+            metaKey,
+            ctrlKey,
+          }
+          if (matchShortcutKey(event, left, mac) && matchShortcutKey(event, right, mac)) return true
+        }
+      }
+    }
+  }
+  return false
+}
+
 export interface ShortcutLine {
   group: ShortcutGroup
   label: string
   specs: string[]
-  /** A gesture's words, shown in place of keys. */
   gesture?: string
-  /** The live id the dialog runs on Enter (the first of the merged rows that
-   *  `runsFromList`); absent for a line it only shows. */
   run?: string
 }
 
-/** The lines the dialog shows: live rows, merged by label, in table order. */
 export function liveShortcuts(
   live: ReadonlySet<string>,
   table: readonly Shortcut[] = SHORTCUTS,

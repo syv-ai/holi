@@ -18,11 +18,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-/**
- * A labelled control. Vertical (the caption above) unless `horizontal`, a
- * checkbox's row with its caption beside the control; the label points at the
- * control by id, so pressing the caption reaches it.
- */
 function LabelledField({
   label,
   horizontal = false,
@@ -57,18 +52,9 @@ interface TemplateOption {
   slug: string
   description: string
   fields: TemplateField[]
-  /** What parseFields had to degrade in this template's manifest. */
   warnings: string[]
 }
 
-/**
- * Convert-to-PDF: pick a template, fill its typed metadata fields (each the
- * widget its declared type maps to), Convert. The PDF lands beside the note
- * under the note's name, never over a file already there (`meeting 2.pdf`
- * then), opens in a tab, and a toast says where it went. When the render could not
- * bring everything out (an image, a diagram), the dialog stays to say what,
- * with Done. Fills a Dialog's slots and knows nothing about overlays or sizing.
- */
 export function ConvertToPdf({
   remote,
   path,
@@ -81,13 +67,10 @@ export function ConvertToPdf({
   const [templates, setTemplates] = useState<TemplateOption[] | null>(null)
   const [slug, setSlug] = useState<string>('')
   const [values, setValues] = useState<Record<string, string>>({})
-  /** The note's text, read once on open; failed reads leave it empty. */
   const [noteText, setNoteText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  /** Required fields left empty at the last Convert, marked at the field. */
   const [missing, setMissing] = useState<ReadonlySet<string>>(new Set())
-  /** What the finished render reported it could not bring out as written. */
   const [renderWarnings, setRenderWarnings] = useState<string[] | null>(null)
   const name = path.split('/').at(-1) ?? path
   const selected = templates?.find((t) => t.slug === slug) ?? null
@@ -113,7 +96,6 @@ export function ConvertToPdf({
     }
   }, [remote])
 
-  // Read the note once on open so it can seed matching fields.
   useEffect(() => {
     let live = true
     void readNoteText(remote, path)
@@ -124,8 +106,6 @@ export function ConvertToPdf({
     }
   }, [remote, path])
 
-  // Seed each field whenever the chosen template or note changes; values never
-  // leak between templates.
   useEffect(() => {
     const tpl = templates?.find((t) => t.slug === slug) ?? null
     if (tpl === null) {
@@ -149,16 +129,12 @@ export function ConvertToPdf({
     setError(null)
     try {
       const meta = metaFromValues(selected.fields, values)
-      // Beside the note, and `unique`: two people converting notes of the
-      // same name must not replace each other's PDF.
       const { pdfPath, vaultPath, warnings } = await pdfCap.render(remote, {
         path,
         template: slug,
         unique: true,
         meta,
       })
-      // It opens in a tab, where it can be read and commented on, and the
-      // toast names it, since a number may have been added.
       if (vaultPath !== null) openTab(vaultPath)
       toast.success('PDF saved', { description: vaultPath ?? pdfPath })
       if (warnings.length > 0) {
@@ -285,8 +261,6 @@ export function ConvertToPdf({
                 }}
               />
             )
-            // A checkbox reads as one row, its label beside the box; every
-            // other control takes its caption above.
             return f.type === 'checkbox' ? (
               <LabelledField key={f.key} label={f.label} horizontal>
                 {(id) => widget(id)}

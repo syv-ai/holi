@@ -1,7 +1,3 @@
-/**
- * The agent inbox's rules: a repeat raises nothing, banners are spaced, the
- * file stays bounded, and needs-you is an edge per session, not a level.
- */
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,7 +36,6 @@ describe('admit', () => {
   it('drops a repeat of an entry still in the inbox from the last few minutes', () => {
     expect(admit(file(entry(T0)), notice, T0 + REPEAT_MS - 1, null)).toEqual({ kind: 'repeat' })
     expect(admit(file(entry(T0)), notice, T0 + REPEAT_MS, null).kind).toBe('new')
-    // Another line, or another target, is another notice.
     expect(admit(file(entry(T0)), { ...notice, line: 'Other' }, T0 + 1, null).kind).toBe('new')
     expect(admit(file(entry(T0)), { ...notice, path: undefined }, T0 + 1, null).kind).toBe('new')
   })
@@ -134,7 +129,6 @@ describe('createInbox', () => {
     const h = harness(true)
     expect(await h.inbox.raise({ title: 'A', line: '' })).toBe('inbox')
     h.tick(1_000)
-    // No banner went up, so none holds the next one back.
     expect(await h.inbox.raise({ title: 'B', line: '' })).toBe('inbox')
     expect(h.banners).toEqual([])
   })
@@ -153,7 +147,6 @@ describe('needs-you', () => {
     expect(step.entered.map((s) => s.id)).toEqual(['b'])
     step = enteredNeedsYou(step.waiting, [session('a', 'needs-you'), session('b', 'needs-you')])
     expect(step.entered.map((s) => s.id)).toEqual(['a'])
-    // b answered, then asked again: a new edge.
     step = enteredNeedsYou(step.waiting, [session('a', 'needs-you'), session('b', 'working')])
     expect(step.entered).toEqual([])
     step = enteredNeedsYou(step.waiting, [session('a', 'needs-you'), session('b', 'needs-you')])
@@ -230,7 +223,6 @@ describe('needs-you', () => {
     w.state.focused = false
     w.list([session('old', 'needs-you'), session('new', 'needs-you')])
     await vi.waitFor(() => expect(w.raised).toEqual(['new']))
-    // Answered, then waiting again: that is news.
     w.list([session('old', 'working')])
     w.list([session('old', 'needs-you')])
     await vi.waitFor(() => expect(w.raised).toEqual(['new', 'old']))

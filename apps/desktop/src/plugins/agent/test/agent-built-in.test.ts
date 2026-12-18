@@ -1,8 +1,3 @@
-/**
- * The agent is built in, and chat is retired: a vault whose `plugins.yaml` an
- * older Holi wrote with `agent: false` and `chat: false` still seeds
- * `.claude/` and serves `agent.*`, and the next write drops the stale pins.
- */
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -91,7 +86,6 @@ it('runs whatever a stale plugins.yaml pins for it', async () => {
   expect(await exists(join(root, '.claude/skills/gmail-calendar/SKILL.md'))).toBe(true)
   expect((await terminals()).value).toEqual([])
 
-  // Any write regenerates the file whole, without the built-in parts.
   install(MAIN_PLUGINS)
   await writeVaultSettings(root, { committed: { plugins: { pdf: true } } })
   const text = await readFile(join(root, '.holi/settings/plugins.yaml'), 'utf8')

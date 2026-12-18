@@ -1,26 +1,3 @@
-/**
- * The `meeting.*` capabilities (docs/features/meetings.md).
- *
- * **The UI door** is the Meetings surface: start and stop a meeting, hand
- * main each chunk of audio, read, rename and delete meetings, split, merge and edit its groups,
- * make a task from lines of it and find related ones, change a task, send
- * one to Claude or a Holi, correct a transcript line, export the minutes,
- * ask the scribe for its next batch now or tell it something (a note, or a
- * change to the groups), and keep this machine's profiles.
- *
- * **The CLI door** is the scribe's alone: `holi meeting group` and
- * `context`, each taking the calling session from `$CLAUDE_JOB_DIR` (`job`).
- * A session that is not the scribe of a meeting that is running is refused,
- * so another session cannot write a meeting's groups. The scribe cites
- * transcript lines by index and code derives the rest (`topics.ts`); tasks
- * and sending are a person's.
- *
- * **The speech key** is the UI's alone: `meeting.key.*` says whether one is
- * set and where it came from, sets, removes and tests it. The key goes in
- * and never comes back out (`speech-key.ts`).
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { vaultRelPath } from '@holi/shared'
 import {
   cap,
@@ -58,27 +35,19 @@ import { topicPatchParam } from './topics'
 
 export const MEETING_NAMESPACES = ['meeting'] as const
 
-/** A Claude Code background session's job id. */
 const JOB_ID = /^[0-9a-f]{8}$/
 const MAX_TELL = 4000
-/** How long a related-lines query may be: an ask, a title and keywords. */
 const MAX_QUERY = 4000
-/** The most lines a task or a related query's exclusions name. */
 const MAX_LINES = 5000
-/** A transcript line's words, as a person corrects them. */
 const MAX_LINE = 2000
-/** A Holi's id: its folder's name. */
 const HOLI_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/
 
 export interface MeetingCapabilitiesDeps {
   meetings: Meetings
   profiles: Profiles
   speechKey: SpeechKey
-  /** The speech service chosen on this machine. */
   services: JsonFileStore<SpeechService>
-  /** The speech service changed: wake every vault's waiting uploads. */
   serviceChanged(): void
-  /** The vault this plugin runs in: every verb acts there alone. */
   remote: string
 }
 
@@ -93,7 +62,6 @@ function number(raw: Record<string, unknown>, key: string, integer = false): num
   return value
 }
 
-/** The calling session, which the `holi` script fills in from inside one. */
 function sessionParam(raw: Record<string, unknown>): string {
   const session = raw['session']
   if (typeof session !== 'string' || !JOB_ID.test(session)) {
@@ -105,14 +73,12 @@ function sessionParam(raw: Record<string, unknown>): string {
   return session
 }
 
-/** Who a card goes to: the vault's agent, or a Holi by its id. */
 function targetParam(raw: unknown): SendTarget | undefined {
   if (raw === undefined || raw === null) return undefined
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     throw new CapabilityError('BAD_REQUEST', 'target is {kind: agent} or {kind: holi, id}')
   }
   const t = raw as Record<string, unknown>
-  // `claude` is what a send said before the vault's agent was chosen.
   if (t['kind'] === 'agent' || t['kind'] === 'claude') return { kind: 'agent' }
   if (t['kind'] === 'holi' && typeof t['id'] === 'string' && HOLI_ID.test(t['id'])) {
     return { kind: 'holi', id: t['id'] }
@@ -124,7 +90,6 @@ const meetingParams = (raw: unknown) => ({
   meetingId: stringParam(paramsObject(raw), 'meetingId'),
 })
 
-/** A list of transcript lines, by their `i`. */
 function linesParam(raw: Record<string, unknown>, key: string): number[] {
   const lines = raw[key]
   if (
@@ -137,8 +102,6 @@ function linesParam(raw: Record<string, unknown>, key: string): number[] {
   return lines as number[]
 }
 
-/** The vault folder a meeting goes in: '' the root, else a safe vault
- *  path, never inside another meeting. */
 function folderParam(raw: unknown): string | undefined {
   if (raw === undefined || raw === null) return undefined
   if (typeof raw !== 'string') throw new CapabilityError('BAD_REQUEST', 'folder must be a path')
@@ -155,8 +118,6 @@ function folderParam(raw: unknown): string | undefined {
   return folder
 }
 
-/** A meeting folder to start in: a safe vault path ending in `.meeting`,
- *  never inside another meeting. */
 function meetingPathParam(raw: unknown): string | undefined {
   if (raw === undefined || raw === null) return undefined
   const bad = () =>
@@ -167,7 +128,6 @@ function meetingPathParam(raw: unknown): string | undefined {
   return raw
 }
 
-/** The group, and suggestion, a task was made from. */
 function fromParam(raw: unknown): { topicId: string; suggestionId?: string } | undefined {
   if (raw === undefined || raw === null) return undefined
   if (typeof raw !== 'object' || Array.isArray(raw)) {
@@ -179,18 +139,14 @@ function fromParam(raw: unknown): { topicId: string; suggestionId?: string } | u
   return { topicId, ...(suggestionId === undefined ? {} : { suggestionId }) }
 }
 
-/** What `holi meeting context` tells the scribe. */
 export interface ScribeContext {
   meeting: { title: string; startedAt: number; phase: MeetingPhase }
   profile: Pick<
     MeetingProfile,
     'name' | 'platform' | 'focus' | 'ignore' | 'language' | 'glossary' | 'instructions'
   >
-  /** The tasks people made. */
   tasks: Array<Pick<Card, 'id' | 'kind' | 'title' | 'status'>>
-  /** The groups, in order, as a batch lists them. */
   groups: GroupLine[]
-  /** The index of the last transcript line, -1 before any. */
   lastSegment: number
 }
 
@@ -222,7 +178,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** The New menu's meeting: its folder, made for Record to start in. */
     'meeting.prepare': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -239,7 +194,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** One chunk of captured audio: a 16 kHz, 16-bit WAV, base64. */
     'meeting.chunk': cap({
       doors: ['ui'],
       drain: true,
@@ -264,7 +218,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** The renderer gave up on a chunk: the transcript goes on past it. */
     'meeting.chunk.lost': cap({
       doors: ['ui'],
       drain: true,
@@ -313,7 +266,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A person renames a meeting: its title, not its folder. */
     'meeting.rename': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -326,7 +278,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A person deletes a finished meeting; the tasks made from it stay. */
     'meeting.delete': cap({
       doors: ['ui'],
       params: meetingParams,
@@ -337,7 +288,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A person's change to a task: its words, or accepting or dismissing it. */
     'meeting.card': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -357,9 +307,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
     'meeting.group': cap({
       doors: ['cli'],
       cli: {
-        // As an argument or on stdin (a here-string): Claude Code's shell
-        // checks refuse JSON in a heredoc. Both at once is refused as given
-        // twice.
         args: ['json?'],
         summary:
           "write one of this meeting's groups: {startIndex,title,keywords,summary?,decisions?,questions?,suggestions?,people?} as the argument or on stdin (the scribe's)",
@@ -374,7 +321,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
         here(ctx)
         return meetings.group(session, json)
       },
-      // What the scribe is told: the group as saved, and what it could not change.
       text: ({ topic, kept }) =>
         [
           JSON.stringify({
@@ -427,15 +373,12 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
           `meeting: ${c.meeting.title} (${c.meeting.phase})`,
           `profile: ${c.profile.name}`,
           `last segment: ${c.lastSegment}`,
-          // As every batch lists them.
           groupsBlock(c.groups),
           c.tasks.length === 0 ? 'tasks the person made: none' : 'tasks the person made:',
           ...c.tasks.map((t) => `  ${t.id}\t${t.kind}\t${t.title}`),
         ].join('\n'),
     }),
 
-    /** Send a card to an agent, with how the person wants it done: a Claude
-     *  session, or a Holi. A person's press; the UI calls it Send. */
     'meeting.build': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -461,7 +404,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A person corrects a transcript line's words. */
     'meeting.segment.edit': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -479,8 +421,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A person replaces a misheard word in the transcript: the first line
-     *  it is in, or every line. Each changed line is a correction. */
     'meeting.segment.replace': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -501,8 +441,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** The minutes as a markdown file where the person chose in the save
-     *  dialog: in the vault, written as every vault file is. */
     'meeting.export': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -515,8 +453,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A note from the person to the scribe, sent at once; `minutes` asks
-     *  it to change the groups the minutes are built from. */
     'meeting.tell': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -543,8 +479,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** Start the assistant of a meeting that records again, after it
-     *  stopped or could not start: on the vault's agent as it is now. */
     'meeting.scribe.restart': cap({
       doors: ['ui'],
       params: meetingParams,
@@ -555,7 +489,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** The scribe's next batch now, however little transcript waits. */
     'meeting.summarise': cap({
       doors: ['ui'],
       params: meetingParams,
@@ -566,9 +499,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A person's task from lines of the meeting (a group's, a
-     *  suggestion's, related ones, a stretch's) and what they want done.
-     *  Made at once, accepted; Send sends it. */
     'meeting.task.create': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -592,8 +522,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** The windows of the meeting outside `exclude` that best match a
-     *  query: what Send offers to carry along. */
     'meeting.related': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -614,7 +542,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A person starts a new group at a line. */
     'meeting.group.split': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -627,7 +554,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A person joins a group to the one before it. */
     'meeting.group.merge': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -640,8 +566,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A person joins a group to another's topic, from anywhere in the
-     *  meeting: one topic, each group's lines where they were. */
     'meeting.group.join': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -658,7 +582,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A person separates a joined topic into its groups again. */
     'meeting.group.separate': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -671,7 +594,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** A person edits a group's words: theirs from then on. */
     'meeting.group.edit': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -709,14 +631,12 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** Whether a speech key is set, and where it came from: never the key. */
     'meeting.key.status': cap({
       doors: ['ui'],
       params: noParams,
       run: (): Promise<SpeechKeyStatus> => speechKey.status(),
     }),
 
-    /** Keep a speech key on this machine, then send what waited for one. */
     'meeting.key.set': cap({
       doors: ['ui'],
       params: (raw) => ({ key: speechKeyParam(paramsObject(raw)) }),
@@ -726,7 +646,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** Remove this machine's key: the vault's `SYV_API_KEY` applies, if any. */
     'meeting.key.clear': cap({
       doors: ['ui'],
       params: noParams,
@@ -736,10 +655,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** Transcribe with syv.ai (`url` null) or another service that answers
-     *  `/audio/transcriptions`: its address and model, on this machine. A key
-     *  saved for the service before stays bound to it, and goes to the new
-     *  one only with `moveKey`, the person's confirmation. */
     'meeting.service.set': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -754,7 +669,6 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
     }),
 
-    /** Ask the service whether the key in use works, spending no credits. */
     'meeting.key.test': cap({
       doors: ['ui'],
       params: noParams,

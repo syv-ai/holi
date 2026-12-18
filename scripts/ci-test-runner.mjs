@@ -3,7 +3,6 @@ import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { constants, freemem, loadavg, totalmem } from 'node:os'
 import { basename, join } from 'node:path'
 
-// Test output stays on the runner's masked streams; artifacts contain only these events.
 async function main() {
   const [directory, command, ...args] = process.argv.slice(2)
   if (!directory || !command) {
@@ -82,7 +81,6 @@ async function main() {
   })
   sample()
   const timer = setInterval(sample, 60_000)
-  // Keep test process-group signals away from the observer and hosted runner.
   const isolated = process.platform !== 'win32'
   const child = spawn(command, args, { stdio: 'inherit', detached: isolated })
   let cancellation
@@ -102,7 +100,6 @@ async function main() {
     if (cancellation) return
     terminationSignal = signal
     send(signal)
-    // Cancellation grace is not a test deadline. Include descendants after root exit.
     cancellation = new Promise((resolve) => {
       setTimeout(() => {
         send('SIGKILL')

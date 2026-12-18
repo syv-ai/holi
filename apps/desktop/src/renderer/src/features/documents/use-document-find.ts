@@ -1,48 +1,72 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/react'
+import { findNext, findPrev, getSearchState, setSearchState } from 'prosemirror-search'
+import { TextSelection } from '@tiptap/pm/state'
 
 import { isMac } from '@/lib/platform'
 
 import type { FindRequest } from './document-find-bar'
 
-/**
- * Finding in the document: the find bar's request, ⌘F inside the view and
- * (from outside every view) in the document in front. `viewRef` is the
- * document view's root.
- */
 export function useDocumentFind(
   editor: Editor | null,
   viewRef: React.RefObject<HTMLDivElement | null>,
   active = true,
 ) {
   const apple = isMac()
-  /** The find bar, open while set; a new request refocuses it. */
   const [find, setFind] = useState<FindRequest | null>(null)
+  const previous = useRef<{
+    doc: Editor['state']['doc']
+    selection: Editor['state']['selection']
+    query: NonNullable<ReturnType<typeof getSearchState>>['query']
+  } | null>(null)
 
-  /**
-   * ⌘F (Ctrl+F elsewhere) anywhere in this document's view opens its own find
-   * bar, so each view of a split has its own. The selection seeds the query
-   * when it is one line. With the bar open, ⌘G and ⇧⌘G step from the text
-   * too, and Escape in the text closes it.
-   */
   function isFindKey(event: KeyboardEvent | React.KeyboardEvent) {
     const mod = apple ? event.metaKey : event.ctrlKey
     return mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f'
   }
 
-  function openFind() {
+  function openFind(vimSearch = false) {
     if (!editor) return
     const { from, to, $from, $to } = editor.state.selection
-    const text = from < to && $from.sameParent($to) ? editor.state.doc.textBetween(from, to) : null
-    setFind((current) => ({ token: (current?.token ?? 0) + 1, text }))
+    const query = getSearchState(editor.state)?.query
+    if (vimSearch && !find?.vimSearch && query)
+      previous.current = { doc: editor.state.doc, selection: editor.state.selection, query }
+    const text = vimSearch
+      ? find && !find.vimSearch
+        ? (query?.search ?? null)
+        : null
+      : from < to && $from.sameParent($to)
+        ? editor.state.doc.textBetween(from, to)
+        : null
+    setFind((current) => ({ token: (current?.token ?? 0) + 1, text, vimSearch }))
   }
 
-  /**
-   * ⌘F with focus outside every view (the sidebar after opening a document
-   * from it, or nothing at all) finds in the document in front: the only
-   * view, or a split's focused member. A view that took the key itself has
-   * already claimed it, and a dialog keeps its keys.
-   */
+  function cancelFind() {
+    if (find?.vimSearch && editor && !editor.isDestroyed && previous.current) {
+      const tr = setSearchState(editor.state.tr, previous.current.query)
+      if (editor.state.doc === previous.current.doc)
+        tr.setSelection(previous.current.selection).scrollIntoView()
+      editor.view.dispatch(tr)
+    }
+    setFind(null)
+  }
+
+  function nextVimMatch(reverse: boolean) {
+    if (!editor) return
+    const { state, view } = editor
+    if (!reverse && state.selection.empty) {
+      const query = getSearchState(state)?.query
+      if (!query?.valid) return
+      const hit = query.findNext(state, state.selection.head + 1) ?? query.findNext(state, 0)
+      if (hit)
+        view.dispatch(
+          state.tr.setSelection(TextSelection.create(state.doc, hit.from, hit.to)).scrollIntoView(),
+        )
+      return
+    }
+    ;(reverse ? findPrev : findNext)(state, view.dispatch)
+  }
+
   const openFindRef = useRef(openFind)
   openFindRef.current = openFind
   useEffect(() => {
@@ -60,5 +84,5 @@ export function useDocumentFind(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, apple, active])
 
-  return { find, setFind, apple, isFindKey, openFind }
+  return { find, setFind, apple, isFindKey, openFind, cancelFind, nextVimMatch }
 }

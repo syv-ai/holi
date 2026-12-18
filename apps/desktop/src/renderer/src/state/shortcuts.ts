@@ -1,33 +1,39 @@
-/**
- * Where the shortcut table (`lib/shortcuts.ts`) meets the components that own
- * what a key does.
- *
- * A component registers a handler per id while it is mounted
- * (`useShortcutHandlers`, `hooks/use-shortcuts.ts`); the set of live ids is an atom, so the Keyboard
- * shortcuts dialog lists what works now and nothing else. One `keydown`
- * listener and the menu's `menu:command` channel run them
- * (`useShortcutDispatcher`, installed once by the app shell).
- */
+import { SPLIT_FOCUS_BINDINGS, type SplitFocusContext, type NativeSplitFocus } from '@holi/shared'
+import { dialogOpen } from '@/lib/dialog-open'
+import { resolveShortcut } from '@/lib/shortcuts'
+import { isMac } from '@/lib/platform'
+import { shellWorkspaceAtom } from './shell-tabs'
+import { focusMember, isSplit, presentedEntry } from './shell-workspace'
 import { atom } from 'jotai'
+import { SHORTCUTS } from '@/lib/shortcuts'
+import { pluginSidebarShortcutsAtom } from '@/state/plugins'
+import { vimCodeEditingAtom } from '@/state/preferences'
 
-/** `index` is which of the row's keys matched; 0 from the menu. `key` is
- *  the key event that ran it, absent from the menu or the shortcuts dialog. */
 export type ShortcutHandler = (index: number, key?: KeyboardEvent) => void
 
 export type Slot = { current: ShortcutHandler }
 
-/** Each live id's handlers, newest last: the newest one runs. */
 export const handlersAtom = atom<ReadonlyMap<string, readonly Slot[]>>(new Map())
 
-/** The ids a key or the menu can run right now. */
+export const shortcutTableAtom = atom((get) => {
+  const vim = get(vimCodeEditingAtom)
+  const table = SHORTCUTS.map((shortcut) => {
+    if (SPLIT_FOCUS_BINDINGS.some((binding) => binding.id === shortcut.id))
+      return {
+        ...shortcut,
+        keys: SPLIT_FOCUS_BINDINGS.filter(
+          (binding) => binding.id === shortcut.id && binding.vim === vim,
+        ).map((binding) => binding.spec),
+      }
+    return shortcut
+  })
+  return [...table, ...get(pluginSidebarShortcutsAtom)]
+})
+
 export const liveShortcutIdsAtom = atom<ReadonlySet<string>>(
   (get) => new Set(get(handlersAtom).keys()),
 )
 
-/**
- * Run a live shortcut by id, as its key would: the command menu's actions
- * are the table's rows. `false` when nothing handles it now.
- */
 export const runShortcutAtom = atom(null, (get, _set, id: string): boolean => {
   const slots = get(handlersAtom).get(id)
   const slot = slots?.[slots.length - 1]
@@ -36,8 +42,66 @@ export const runShortcutAtom = atom(null, (get, _set, id: string): boolean => {
   return true
 })
 
-/** The active host-hint session gets first refusal before widgets and shortcuts. */
 export const hostHintKeyAtom = atom<((event: KeyboardEvent) => boolean) | null>(null)
 
-/** Whether the Keyboard shortcuts dialog is open. */
 export const shortcutsDialogOpenAtom = atom(false)
+
+export const splitFocusAdmissionAtom = atom((get) => {
+  const entry = presentedEntry(get(shellWorkspaceAtom))
+  if (!isSplit(entry)) return null
+  const live = get(liveShortcutIdsAtom)
+  const table = get(shortcutTableAtom)
+  const keys = SPLIT_FOCUS_BINDINGS.filter(
+    (binding) =>
+      live.has(binding.id) &&
+      table.some((shortcut) => shortcut.id === binding.id && shortcut.keys.includes(binding.spec)),
+  ).map((binding) => binding.spec)
+  return keys.length === 0 ? null : { members: entry.views, keys }
+})
+
+export const reportedSplitFocusAtom = atom<SplitFocusContext | null>(null)
+
+export const dispatchNativeSplitFocusAtom = atom(
+  null,
+  (get, set, payload: NativeSplitFocus): boolean => {
+    const reported = get(reportedSplitFocusAtom)
+    const admission = get(splitFocusAdmissionAtom)
+    if (
+      !reported ||
+      !admission ||
+      reported.revision !== payload.revision ||
+      !admission.members.includes(payload.source) ||
+      dialogOpen()
+    )
+      return false
+    const pane = [...document.querySelectorAll<HTMLElement>('[data-pane]')].find(
+      (element) =>
+        element.dataset.pane === payload.source &&
+        element.closest('[inert], [hidden], [aria-hidden="true"], [data-retained-parking]') ===
+          null,
+    )
+    if (!pane) return false
+    const event = new KeyboardEvent('keydown', payload.input)
+    const match = resolveShortcut(
+      event,
+      {
+        mac: isMac(),
+        target: 'page',
+        dialogOpen: false,
+        live: get(liveShortcutIdsAtom),
+        capture: true,
+      },
+      get(shortcutTableAtom),
+    )
+    if (!match || !SPLIT_FOCUS_BINDINGS.some((binding) => binding.id === match.shortcut.id))
+      return false
+    const entry = presentedEntry(get(shellWorkspaceAtom))
+    if (!isSplit(entry)) return false
+    const slots = get(handlersAtom).get(match.shortcut.id)
+    const slot = slots?.[slots.length - 1]
+    if (!slot) return false
+    set(shellWorkspaceAtom, (workspace) => focusMember(workspace, entry.id, payload.source))
+    slot.current(match.index, event)
+    return true
+  },
+)

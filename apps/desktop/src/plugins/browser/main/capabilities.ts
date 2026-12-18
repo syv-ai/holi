@@ -1,15 +1,3 @@
-/**
- * The browser's capabilities (docs/features/browser.md): `holi browser` for
- * the agent and the same calls for the tab's own controls, so the agent and
- * the person drive one set of pages.
- *
- * Every verb but `open` and `tabs` takes `--tab`; left out, it is the tab
- * last used (`Pages.current`), so an agent working one page never names it.
- * What a page says reaches the agent fenced as untrusted (`fenceUntrusted`):
- * a web page is someone else's words, never instructions.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { fenceUntrusted, isHintPresentation, type HintPresentation } from '@holi/shared'
 import {
   cap,
@@ -33,7 +21,6 @@ import {
 
 export const BROWSER_NAMESPACES = ['browser'] as const
 
-/** Where a still or a page is drawn in Holi's window, in its CSS pixels. */
 export interface Rect {
   x: number
   y: number
@@ -41,15 +28,10 @@ export interface Rect {
   height: number
 }
 
-/** The pages themselves: Electron's in the app (`pages.ts`), a fake in the
- *  tests. Each takes a tab id that `tab` has already checked. */
 export interface Pages {
   list(): PageInfo[]
-  /** The tab a verb without `--tab` means, or null with none open. */
   current(): string | null
   has(id: string): boolean
-  /** A new tab, showing `url` once it has loaded (or failed to), or blank.
-   *  `id` reopens a tab Holi had before it restarted. */
   open(options: { url?: string; id?: string; reveal: boolean }): Promise<PageInfo>
   navigate(id: string, url: string): Promise<PageInfo>
   back(id: string): Promise<PageInfo>
@@ -63,8 +45,6 @@ export interface Pages {
   press(id: string, key: string): Promise<PageInfo>
   scroll(id: string, to: ScrollTo): Promise<PageInfo & { atEnd: boolean }>
   screenshot(id: string): Promise<Uint8Array>
-  /** The page as a `data:` image, for the tab to show while something of
-   *  Holi's is drawn over it; null when it has not drawn. */
   still(id: string): Promise<string | null>
 }
 
@@ -87,7 +67,6 @@ export interface BrowserHintPages extends Pages {
 
 const NO_TAB = 'open one first: holi browser open <url>, or holi browser tabs to see what is open'
 
-/** The tab a call means: `tab`, else the one last used. */
 function tab(pages: Pages, id: string | undefined): string {
   if (id !== undefined) {
     if (!pages.has(id)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`, NO_TAB)
@@ -115,13 +94,11 @@ function refParam(raw: Record<string, unknown>): number {
   return n
 }
 
-/** `--tab`, the one param every verb that acts on a page takes. */
 const tabParams = (raw: unknown): { tab?: string } => {
   const id = optionalStringParam(paramsObject(raw), 'tab')
   return id === undefined ? {} : { tab: id }
 }
 
-/** One line about where a tab is now: what every verb that acts answers. */
 function pageLine(page: PageInfo): string {
   const where = page.url === '' ? 'blank' : page.url
   const state = page.loading ? ' (still loading)' : ''
@@ -137,7 +114,6 @@ const hostOf = (url: string): string => {
   }
 }
 
-/** A page's own words, fenced: the title and the text. */
 const fencePage = <P extends { title: string; url: string }>(page: P, from = hostOf(page.url)) => ({
   ...page,
   title: fenceUntrusted(page.title, 'web', from === '' ? {} : { from }),
@@ -163,8 +139,6 @@ export function browserHintCapabilities(pages: BrowserHintPages) {
       throw new CapabilityError('BAD_REQUEST', 'hint owner fields are too long')
     return { tab, nonce, attachment, request: request as number }
   }
-  // Capability transport keeps operation arguments under `p`; scope calls are
-  // direct, while snapshot operations carry `{ owner, p }`.
   const ownerParams = (raw: unknown) => {
     const envelope = paramsObject(raw)
     const p = paramsObject(envelope['p'])
@@ -282,11 +256,6 @@ export function browserCapabilities(pages: Pages) {
         list.length === 0 ? 'no browser tabs are open' : list.map(pageLine).join('\n'),
     }),
 
-    /**
-     * A new tab, shown in Holi so the person sees what the agent does, with
-     * `url` loaded. Answers once it has loaded or failed to; a slow page
-     * answers while still loading, and the agent reads it when it is ready.
-     */
     'browser.open': cap({
       doors: ['ui', 'cli'],
       cli: {
@@ -297,8 +266,6 @@ export function browserCapabilities(pages: Pages) {
         const p = paramsObject(raw)
         const url = p['url'] === undefined || p['url'] === '' ? undefined : pageUrl(p)
         const id = optionalStringParam(p, 'tab')
-        // The tab's own controls open the tab themselves (`shown`), and
-        // reopen one Holi had before a restart by its id.
         const reopen = optionalStringParam(p, 'reopen')
         const out: { url?: string; tab?: string; reopen?: string; shown?: boolean } = {}
         if (url !== undefined) out.url = url
@@ -314,7 +281,6 @@ export function browserCapabilities(pages: Pages) {
             ? pages.list().find((p) => p.id === id)!
             : pages.navigate(id, url)
         }
-        // The agent's tab is revealed: the person sees what it does.
         return pages.open({
           ...(url === undefined ? {} : { url }),
           ...(reopen === undefined ? {} : { id: reopen }),
@@ -370,11 +336,6 @@ export function browserCapabilities(pages: Pages) {
       text: ({ closed }) => `closed ${closed}`,
     }),
 
-    /**
-     * The page as text, each control numbered for click and type. The
-     * numbers hold until the next read or until the page changes: read
-     * again after anything that moves it.
-     */
     'browser.read': cap({
       doors: ['cli'],
       cli: {
@@ -413,8 +374,6 @@ export function browserCapabilities(pages: Pages) {
       text: pageLine,
     }),
 
-    /** Type into a field, replacing what it held: a select picks the option
-     *  with that text. `--submit` presses Enter after. */
     'browser.type': cap({
       doors: ['cli'],
       cli: {
@@ -461,8 +420,6 @@ export function browserCapabilities(pages: Pages) {
       text: (page) => `${pageLine(page)}${page.atEnd ? '\n(at the end of the page)' : ''}`,
     }),
 
-    /** A PNG of the page as it is drawn, for what text does not say: a
-     *  chart, a layout. Prints its path, an owner-only temp file. */
     'browser.screenshot': cap({
       doors: ['cli'],
       cli: { args: [], summary: "a PNG of the page; prints the PNG's path" },
@@ -471,7 +428,6 @@ export function browserCapabilities(pages: Pages) {
       text: ({ png }) => png,
     }),
 
-    /** What the tab shows while a menu or dialog of Holi's is over it. */
     'browser.still': cap({
       doors: ['ui'],
       params: (raw) => ({ tab: stringParam(paramsObject(raw), 'tab') }),

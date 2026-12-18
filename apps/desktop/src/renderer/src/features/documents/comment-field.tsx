@@ -1,8 +1,3 @@
-/**
- * Where a comment or a reply is written: a text box that completes `@login`
- * from the vault's members (a mention reaches them with their next pull,
- * docs/features/note-comments.md), sent with ⌘Enter or its button.
- */
 import { useRef, useState } from 'react'
 import { useEditorActivity } from '@/hooks/use-editor-activity'
 import { useAtomValue } from 'jotai'
@@ -15,7 +10,6 @@ import { SuggestionField } from '@/composites/suggestion-field'
 import { useVimField } from '@/hooks/use-vim-field'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 
-/** The `@word` the caret is at the end of, or null. */
 function mentionAt(text: string, caret: number): { start: number; query: string } | null {
   const match = /(^|[\s(])@([A-Za-z0-9-]*)$/.exec(text.slice(0, caret))
   if (!match) return null
@@ -24,7 +18,6 @@ function mentionAt(text: string, caret: number): { start: number; query: string 
 
 const MAX_SUGGESTIONS = 5
 
-/** Tab takes a mention as Enter does, and keeps the writing in the box. */
 const PICK_KEYS = ['Enter', 'Tab']
 
 export function CommentField({
@@ -39,7 +32,6 @@ export function CommentField({
   placeholder: string
   submitLabel: string
   autoFocus?: boolean
-  /** Rejects to keep the text, so nothing typed is lost. */
   onSubmit: (body: string) => Promise<void>
   onCancel?: () => void
 }) {
@@ -82,7 +74,6 @@ export function CommentField({
       setText('')
       setCaret(0)
     } catch {
-      // The caller says what went wrong; the text stays to send again.
     } finally {
       setBusy(false)
     }
@@ -119,7 +110,6 @@ export function CommentField({
           onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
           onKeyDown={(event) => {
             vim.vimFieldProps.onKeyDown?.(event)
-            // A key the mention list took, Escape closing it included, arrives prevented.
             if (event.defaultPrevented || event.nativeEvent.isComposing) return
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
               event.preventDefault()

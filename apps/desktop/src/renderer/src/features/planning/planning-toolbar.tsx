@@ -1,16 +1,3 @@
-/**
- * The planning view's one bar: Search, Filter and Sort on the left; the
- * people, the layout and New task on the right.
- * One toolbar and one filter for Board, List and Table, so switching layout
- * keeps what the person narrowed to. Stats counts every task, so it drops
- * the three. A layout's own controls (List and Table's group toggle, Table's
- * Display) ride in `extra`. It spans the view as a bar of its own, and
- * `PanelBody` (`panel-body.tsx`) holds what it narrows.
- *
- * Search, Filter and Sort are icons while they do nothing. Search opens a
- * field that takes focus; Filter and Sort open their menus, and once either
- * narrows or orders the tasks its icon is followed by what it is set to.
- */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Priority, StatusDef } from '@holi/shared'
 import {
@@ -59,10 +46,8 @@ import {
 import type { PlanningLayout } from '@/state/planning'
 import { PlanningDropdownMenu, PlanningPeopleStack } from './planning-visibility'
 
-/** The Board's column picker (`PlanningToolbar`'s `columns`). */
 interface BoardColumnsChoice {
   statuses: readonly StatusDef[]
-  /** The ids of the columns shown. */
   shown: readonly string[]
   onToggle: (id: string, shown: boolean) => void
 }
@@ -78,7 +63,6 @@ function toggled<T>(list: readonly T[], item: T, on: boolean): T[] {
   return on ? (list.includes(item) ? [...list] : [...list, item]) : list.filter((x) => x !== item)
 }
 
-/** What the filters pick, in one short phrase: the first and how many more. */
 function filterSummary(filter: PlanningFilter): string | null {
   const picked = [
     ...filter.priorities.map((p) => (p === 'none' ? 'No priority' : priorityName(p))),
@@ -110,13 +94,11 @@ export function PlanningToolbar({
   onFilterChange: (filter: PlanningFilter) => void
   sort: PlanningSort
   onSortChange: (sort: PlanningSort) => void
-  /** Everyone a task can be filtered by. */
   people: readonly string[]
   tags: readonly string[]
   projects: readonly string[]
   onNewTask: () => void
   extra?: ReactNode
-  /** The Board's columns to pick from: every status, and the ones shown. */
   columns?: BoardColumnsChoice
 }) {
   const narrows = layout !== 'stats'
@@ -204,8 +186,6 @@ export function PlanningToolbar({
   )
 }
 
-/** The Search icon, or the field it opens: open while it holds a query, and
- *  closed again by its clear button or by leaving it empty. */
 function SearchControl({
   filter,
   onFilterChange,
@@ -217,7 +197,6 @@ function SearchControl({
   const searchVim = useVimField('planning-search', filter.search)
   const field = useRef<HTMLInputElement>(null)
   const open = opened || filter.search !== ''
-  // It opens because the person asked for it, so it takes the focus.
   useEffect(() => {
     if (opened) field.current?.focus()
   }, [opened])

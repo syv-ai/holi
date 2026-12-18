@@ -35,7 +35,6 @@ const json = (res, body, status = 200) => {
   res.end(JSON.stringify(body))
 }
 
-/** Create isolated local providers for a controlled native connection-upgrade run. */
 export async function createUpgradeProviders(root) {
   const owned = new Set()
   const servers = new Set()
@@ -162,13 +161,25 @@ export async function createUpgradeProviders(root) {
           json(res, {
             access_token: 'fixture-access-token',
             token_type: 'Bearer',
-            expires_in: 3600,
+            expires_in: 1,
           })
         })
         return
       }
       if (method !== 'GET') return json(res, {}, 405)
       if (host === 'www.googleapis.com' && path === '/calendar/v3/users/me/calendarList')
+        return json(res, {
+          items: [
+            {
+              id: 'primary',
+              summary: 'Fixture calendar',
+              primary: true,
+              accessRole: 'owner',
+              timeZone: 'UTC',
+            },
+          ],
+        })
+      if (host === 'www.googleapis.com' && path === '/calendar/v3/calendars/primary/events')
         return json(res, { items: [] })
       if (host === 'gmail.googleapis.com' && path.endsWith('/profile'))
         return json(res, {

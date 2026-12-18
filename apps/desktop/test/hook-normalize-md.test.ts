@@ -1,10 +1,3 @@
-/**
- * `normalize-md` — safe, idempotent, invisible changes only.
- *
- * The constraint that shapes every test here: the editor autosaves and Holi
- * auto-commits, so this transform can fire on a file the user has open, in the
- * middle of a sentence. Anything that moves text moves their cursor.
- */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,7 +8,6 @@ import type { StagedChanges } from '../src/main/vault/hooks/staged'
 
 let root: string
 
-/** Tasks, still a core claim: the canonical form the vault's claims give. */
 const normalizeMd = (at: string, staged: StagedChanges) => run(at, staged, [taskClaim])
 const dirs: string[] = []
 
@@ -35,7 +27,6 @@ async function file(rel: string, text: string): Promise<void> {
 
 const read = (rel: string) => readFile(join(root, rel), 'utf8')
 
-/** Only staged files are considered — this never sweeps the whole vault. */
 const staging = (paths: string[]): StagedChanges => ({
   added: paths,
   modified: [],
@@ -44,8 +35,6 @@ const staging = (paths: string[]): StagedChanges => ({
 
 describe('what it fixes', () => {
   it('strips a single trailing space and a trailing tab', async () => {
-    // The genuinely invisible case: one space or a tab renders as nothing and
-    // nobody put it there on purpose.
     await file('a.md', '# Title \n\nsome text\t\n')
     const result = await normalizeMd(root, staging(['a.md']))
     expect(result.changed).toEqual(['a.md'])
@@ -59,8 +48,6 @@ describe('what it fixes', () => {
   })
 
   it('leaves a file that is already normal completely alone', async () => {
-    // Idempotent, and it must not even appear in `changed` — a transform that
-    // reports work it did not do makes the log useless.
     await file('a.md', '# Title\n\nsome text\n')
     const result = await normalizeMd(root, staging(['a.md']))
     expect(result.changed).toEqual([])
@@ -79,8 +66,6 @@ describe('what it fixes', () => {
 
 describe('what it must never touch', () => {
   it('never reflows prose', async () => {
-    // The autosave-plus-auto-commit argument: a reflow fires mid-sentence on a
-    // file someone has open and moves their cursor.
     const long = `# Title\n\n${'word '.repeat(60).trim()}\n`
     await file('a.md', long)
     const result = await normalizeMd(root, staging(['a.md']))
@@ -89,7 +74,6 @@ describe('what it must never touch', () => {
   })
 
   it('leaves CRLF alone', async () => {
-    // A Windows collaborator's line endings are not a defect in their file.
     const crlf = '# Title\r\n\r\nsome text\r\n'
     await file('a.md', crlf)
     const result = await normalizeMd(root, staging(['a.md']))
@@ -120,8 +104,6 @@ describe('what it must never touch', () => {
     expect(result.changed).toEqual([])
   })
 
-  // Without its space `a.` is not a list item, and `#` then text is not a
-  // heading: the line would change what it is while someone pauses on it.
   it('keeps the one space after the marker of an empty item or heading', async () => {
     const text = '1. first\n    a. \n- \n- [ ] \n> 2. \n## \n'
     await file('a.md', text)
@@ -137,8 +119,6 @@ describe('what it must never touch', () => {
   })
 
   it('keeps a markdown hard line break (two trailing spaces)', async () => {
-    // Two trailing spaces are a <br>. Stripping them is not whitespace tidying,
-    // it silently changes how the note renders.
     const text = 'first line  \nsecond line\n'
     await file('a.md', text)
     const result = await normalizeMd(root, staging(['a.md']))
@@ -172,9 +152,6 @@ describe('task files', () => {
   })
 
   it('sorts a leftover `title:` to the end, where the unknown keys live', async () => {
-    // The title is the body's first heading now, so a key left over from an
-    // older file is an unknown one — carried through untouched, and after the
-    // keys the format does know.
     await file('task.fix-login.md', '---\ntitle: Fix login\nstatus: todo\n---\n\nbody\n')
     await normalizeMd(root, staging(['task.fix-login.md']))
     const text = await read('task.fix-login.md')

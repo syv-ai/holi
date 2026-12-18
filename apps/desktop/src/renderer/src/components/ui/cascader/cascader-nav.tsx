@@ -25,9 +25,6 @@ import { Slot } from "radix-ui"
 import { cn } from "@/lib/cn"
 import { ChevronRightIcon, ChevronLeftIcon } from "lucide-react"
 
-/* -------------------------------------------------------------------------- */
-/*                                  Separator                                 */
-/* -------------------------------------------------------------------------- */
 
 function PathChevron() {
   return (
@@ -35,24 +32,7 @@ function PathChevron() {
   )
 }
 
-/* -------------------------------------------------------------------------- */
-/*                            asChild for built parts                         */
-/* -------------------------------------------------------------------------- */
 
-/**
- * The child element `Slot.Root` should be handed, with this part's own content
- * already cloned inside it, REPLACING that element's own children.
- *
- * `CascaderBreadcrumb` and `CascaderValue` BUILD their children, so handing
- * `Slot.Root` that content directly deleted the part: Radix clones its child to
- * merge props onto it, and a Fragment or an array rejects them. Answers `null`
- * for anything that is not a single element, so the caller falls back to its
- * default tag rather than vanishing.
- *
- * The base twin ships no counterpart: Base UI's `useRender` already splits the
- * element (`render`) from the content (the merged `children`), and this is the
- * same split expressed the Radix way.
- */
 function cascaderSlotChild(
   child: React.ReactNode,
   content: React.ReactNode
@@ -65,18 +45,11 @@ function cascaderSlotChild(
   )
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                     Nav                                    */
-/* -------------------------------------------------------------------------- */
 
 export interface CascaderNavProps extends React.ComponentProps<"div"> {
   asChild?: boolean
 }
 
-/**
- * Header: back control, search input, and the separator under them. The
- * breadcrumb belongs with the list below: it describes the rows, not the field.
- */
 function CascaderNav({
   className,
   asChild = false,
@@ -89,9 +62,6 @@ function CascaderNav({
     <Comp
       data-slot="cascader-nav"
       className={cn(
-        /* `py-1`, not `py-1.5`: the row inside sets its own per-style height,
-           so even padding read too tall. 6px beside the field, 4px above and
-           below. */
         "border-border/60 flex shrink-0 flex-col gap-1 border-b px-1.5 py-1",
         className
       )}
@@ -102,9 +72,6 @@ function CascaderNav({
   )
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                    Back                                    */
-/* -------------------------------------------------------------------------- */
 
 export interface CascaderBackProps extends Omit<
   React.ComponentProps<"button">,
@@ -114,7 +81,6 @@ export interface CascaderBackProps extends Omit<
   children?: React.ReactNode
 }
 
-/** Pops one level. Renders nothing at the root, so no dead header space. */
 function CascaderBack({
   className,
   asChild = false,
@@ -124,9 +90,6 @@ function CascaderBack({
   const { popLevel, labels, mode } = useCascaderActions()
   const { path } = useCascaderState()
 
-  // Returning early is safe only because the context read above is this
-  // component's last hook: one below this line would change the hook count
-  // between the root level and any deeper one.
   const hidden = mode !== "drill" || path.length === 0
   if (hidden) return null
 
@@ -140,7 +103,6 @@ function CascaderBack({
       onClick={() => popLevel()}
       className={cn(
         "text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring/50 flex shrink-0 items-center justify-center rounded-md outline-hidden transition-colors focus-visible:ring-2",
-        /* A notch under the row height: an affordance, not a second field. */
         "size-6",
         className
       )}
@@ -153,33 +115,18 @@ function CascaderBack({
   )
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                 Breadcrumb                                 */
-/* -------------------------------------------------------------------------- */
 
 export interface CascaderBreadcrumbProps extends Omit<
   React.ComponentProps<"nav">,
   "children"
 > {
-  /** Maximum visible node segments before the middle collapses. */
   maxSegments?: number
   collapse?: CascaderCollapse
-  /** Clicking a segment navigates back to that level. Defaults to true. */
   interactive?: boolean
   asChild?: boolean
-  /**
-   * With `asChild`, the single element the trail renders into: the trail is
-   * built here and becomes that element's children. Ignored without `asChild`.
-   */
   children?: React.ReactElement
 }
 
-/**
- * Compact trail of the current level AND its ancestors, collapsed by the same
- * helper as `CascaderValue` so panel and trigger cannot disagree. The current
- * level IS the last crumb: dropping it read as a rendering bug, a trail naming
- * only the places you are not.
- */
 function CascaderBreadcrumb({
   className,
   maxSegments = 3,
@@ -192,25 +139,18 @@ function CascaderBreadcrumb({
   const { goToDepth, mode, labels } = useCascaderActions()
   const { path, index } = useCascaderState()
 
-  // The WHOLE path, current level included; unresolvable entries drop out.
   const nodes = path
     .map((value) => index.byValue.get(value))
     .filter(Boolean) as CascaderNode[]
   const segments = collapseCascaderPath(nodes, { maxSegments, collapse })
-  // `collapseCascaderPath` never collapses the last node away, so this is
-  // always the final segment - derived rather than assumed, so a `collapse`
-  // mode that ever changes that cannot mark an ancestor as the current page.
   const currentValue = nodes.length ? nodes[nodes.length - 1]!.value : null
 
-  // See `CascaderBack`: no hook may run below this early return.
   const hidden = mode !== "drill" || nodes.length === 0
   if (hidden) return null
 
   const goTo = (node: CascaderNode) => {
     const depth = path.indexOf(node.value)
     if (depth < 0) return
-    // `goToDepth`, not a bare `setPath`: it reports `reason: "breadcrumb"`,
-    // clears the query and drops any pending navigation.
     goToDepth(depth + 1)
   }
 
@@ -241,8 +181,6 @@ function CascaderBreadcrumb({
       ) : (
         <span
           data-slot="cascader-breadcrumb-item"
-          /* The level on screen: a span because it goes nowhere, plus
-             `aria-current="page"` so it is not read as one of a flat list. */
           {...(segment.node.value === currentValue
             ? { "aria-current": "page" as const }
             : null)}
@@ -257,8 +195,6 @@ function CascaderBreadcrumb({
     </React.Fragment>
   ))
 
-  // See `cascaderSlotChild`: the trail is built here, so `asChild` works only
-  // if the consumer's element receives it.
   const slotChild = asChild ? cascaderSlotChild(children, trail) : null
 
   const shared = {
@@ -266,9 +202,6 @@ function CascaderBreadcrumb({
     "aria-label": labels.breadcrumbLabel,
     className: cn(
       "text-muted-foreground flex min-w-0 shrink-0 items-center gap-0.5 pt-1.5 pb-0.5 text-xs",
-      // Lines up with the ROWS, not the header: each style's list padding plus
-      // its row inset. vega/mira/rhea `p-1`+`pl-2`, nova `p-1`+`pl-1.5`, maia
-      // `p-1`+`pl-3`, lyra `pl-2`, luma/sera `p-1.5`+`pl-3`, per style-*.css.
       "px-2.5",
       className
     ),
@@ -282,24 +215,15 @@ function CascaderBreadcrumb({
   )
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                    Input                                   */
-/* -------------------------------------------------------------------------- */
 
 export interface CascaderInputProps extends ComboboxPrimitive.Input.Props {
-  /** Renders the back control inline, before the field. Defaults to true. */
   showBack?: boolean
 }
 
-/** Base UI hands its input handlers an event carrying the veto hook. */
 type CascaderInputKeyEvent = Parameters<
   NonNullable<ComboboxPrimitive.Input.Props["onKeyDown"]>
 >[0]
 
-/**
- * Search field. MUST render inside the positioner: only there does Base UI skip
- * the refill from the committed selection that would fight every level swap.
- */
 function CascaderInput({
   className,
   showBack = true,
@@ -327,8 +251,6 @@ function CascaderInput({
   const { currentParent, query, path, expanded, renderedItems, treeRows } =
     useCascaderState()
 
-  // Root wording under a global search: naming the level on screen would
-  // promise a narrower search than the one that runs.
   const resolvedPlaceholder =
     placeholder ??
     resolveCascaderSearchLabel(
@@ -336,22 +258,11 @@ function CascaderInput({
       searchScope === "global" ? undefined : currentParent?.label
     )
 
-  // Not `showBack`: `CascaderBack` renders nothing at the root or outside
-  // drill mode, where the field's own leading `px-1.5` is wanted. Beside the
-  // button it stacks with the row's `gap-1` into a 10px hole, hence `ps-0`.
   const backVisible = showBack && mode === "drill" && path.length > 0
 
   const hintId = `${baseId}-hint`
-  // Base UI names no list while inline; columns mode moves the real listbox to
-  // the deepest panel, which is the `path.length` one.
   const listId = `${baseId}-column-${mode === "columns" ? path.length : 0}`
 
-  // The direction the HINT is worded for. `handleKeyDown` re-reads
-  // `isCascaderRtl` per keystroke; this is text on screen before any key, so
-  // the same check runs once against the mounted DOM (on the hint span, so no
-  // second ref into Base UI's input). SSR renders the "ltr" default and
-  // corrects on hydration. `direction` is the only dep: a `dir` attribute and
-  // the stylesheet are declarations, not state, so nothing to resubscribe to.
   const hintRef = React.useRef<HTMLSpanElement>(null)
   const [hintDir, setHintDir] = React.useState<"ltr" | "rtl">("ltr")
   React.useLayoutEffect(() => {
@@ -360,12 +271,6 @@ function CascaderInput({
     setHintDir(isCascaderRtl(hint, direction) ? "rtl" : "ltr")
   }, [direction])
 
-  /**
-   * Moves the highlight to `targetIndex` in `treeRows`. Base UI has no
-   * imperative setter (`actionsRef` is `{ unmount }`), so the move is arrow
-   * presses, sound only because `useListNavigation` fires `onItemHighlighted`
-   * SYNCHRONOUSLY per keydown. A press that fails to close the gap ends it.
-   */
   const moveHighlightTo = (field: HTMLInputElement, targetIndex: number) => {
     const rowIndex = () => {
       const highlighted = getHighlighted()
@@ -390,12 +295,6 @@ function CascaderInput({
     }
   }
 
-  /**
-   * The tree pattern's two level keys; Base UI leaves both alone (list
-   * navigation is vertical-only, the chip handler no-ops without
-   * `Combobox.Chips`). Passed in rather than hardcoded because RTL swaps them:
-   * APG defines them as "toward the children", not as a physical arrow.
-   */
   const handleTreeKeyDown = (
     event: CascaderInputKeyEvent,
     field: HTMLInputElement,
@@ -420,13 +319,9 @@ function CascaderInput({
       if (!row.branch) return
       event.preventDefault()
       if (!row.expanded) {
-        // `navigate`, not `toggleExpanded`: it waits for an unloaded branch's
-        // children, so the keyboard path in matches the expander.
         navigate(row.node)
         return
       }
-      // `flattenCascaderTree` emits children right after their parent, so the
-      // first child is the next row. The depth check covers an empty branch.
       const child = treeRows[rowIndex + 1]
       if (child && child.depth === row.depth + 1) {
         moveHighlightTo(field, rowIndex + 1)
@@ -434,9 +329,6 @@ function CascaderInput({
       return
     }
 
-    // A query holds every hit's ancestors open without adding them to
-    // `expanded`, so the toggle would ADD such a row: it would open a disabled
-    // one for good. That row moves to its parent instead, as a closed one does.
     const heldByQuery = isDisabled(row.node) && !expanded.has(row.node.value)
     if (row.branch && row.expanded && !heldByQuery) {
       event.preventDefault()
@@ -464,10 +356,6 @@ function CascaderInput({
       field.selectionStart === query.length &&
       field.selectionEnd === query.length
 
-    // ArrowDown at the END of the list hands real focus to the pinned footer,
-    // the key a combobox is actually navigated with; Tab still works and still
-    // skips the scroll area. An EMPTY list hands off at once, and the footer
-    // owns the way back. Counted from state, so a windowed list still answers.
     if (event.key === "ArrowDown" && !event.altKey) {
       const rowCount = mode === "tree" ? treeRows.length : renderedItems.length
       const lastValue =
@@ -483,18 +371,12 @@ function CascaderInput({
         const stop = panel ? getCascaderFooterStops(panel)[0] : undefined
         if (stop) {
           event.preventDefault()
-          // Base UI's handler is deliberately NOT vetoed: its wrap's first
-          // press CLEARS the highlight, so no stale row stays active behind the
-          // focused command, and the emptied highlight completes the ring.
           stop.focus()
           return
         }
       }
     }
 
-    // The level keys are LOGICAL, not physical: in RTL, ArrowLeft opens a
-    // branch and ArrowRight goes back. They act only at the caret edge, and
-    // those guards do NOT mirror: `selectionStart === 0` is the logical start.
     const rtl = isCascaderRtl(field, direction)
     const forwardKey = rtl ? "ArrowLeft" : "ArrowRight"
     const backKey = rtl ? "ArrowRight" : "ArrowLeft"
@@ -520,8 +402,6 @@ function CascaderInput({
       }
     }
 
-    // Backspace on an empty query pops a level too, so the keyboard way out of
-    // a level is symmetric with typing into it.
     if (
       (event.key === backKey && caretAtStart) ||
       (event.key === "Backspace" && query.length === 0)
@@ -538,9 +418,6 @@ function CascaderInput({
       data-slot="cascader-input-row"
       className={cn(
         "flex shrink-0 items-center gap-1",
-        /* Each style sizes a combobox search field only as a DIRECT child of
-           the popup; this row is nested, so the ladder is mirrored here rather
-           than hardcoding one height for all eight styles. */
         "h-8"
       )}
     >
@@ -549,16 +426,11 @@ function CascaderInput({
         data-slot="cascader-input"
         placeholder={resolvedPlaceholder}
         onKeyDown={handleKeyDown}
-        /* Nothing on screen says the level keys exist. */
         aria-describedby={[ariaDescribedBy, hintId].filter(Boolean).join(" ")}
-        /* Conditional: an explicit `undefined` deletes Base UI's own value. */
         {...(mode === "tree" ? { "aria-haspopup": "tree" as const } : null)}
-        /* Base UI omits BOTH `aria-expanded` and `aria-controls` while inline,
-           and an embedded panel is permanently expanded, so supply both. */
         {...(inline
           ? { "aria-expanded": true, "aria-controls": listId }
           : null)}
-        /* No trigger to carry the invalid state in the `inline` case. */
         {...(invalid ? { "aria-invalid": true, "data-invalid": "" } : null)}
         className={cn(
           "placeholder:text-muted-foreground h-full w-full min-w-0 flex-1 bg-transparent px-1.5 text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50",
@@ -568,44 +440,31 @@ function CascaderInput({
         {...props}
       />
       <span id={hintId} ref={hintRef} className="sr-only">
-        {/* `hintDir`, not `direction`: the context alone misses an RTL app that
-            uses a `dir` attribute instead of `DirectionProvider`. */}
+        {
+}
         {labels.keyboardHint(mode, hintDir)}
       </span>
     </div>
   )
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                    Value                                   */
-/* -------------------------------------------------------------------------- */
 
 export interface CascaderValueProps extends Omit<
   React.ComponentProps<"span">,
   "children"
 > {
-  /** `path` shows the full trail, `leaf` only the node, `count` only a total. */
   display?: CascaderValueDisplay
   maxSegments?: number
   collapse?: CascaderCollapse
   separator?: React.ReactNode
-  /** Renders the selected node's icon before the trail. */
   showIcon?: boolean
   placeholder?: React.ReactNode
   asChild?: boolean
-  /**
-   * A function replaces the whole rendering, receiving the resolved selection
-   * and path; with `asChild`, the element the display renders into instead.
-   */
   children?:
     | ((selected: CascaderNode[], path: CascaderNode[]) => React.ReactNode)
     | React.ReactElement
 }
 
-/**
- * Trigger display. Defaults to the collapsed selection path rather than a bare
- * leaf label, which in a nested picker is frequently ambiguous.
- */
 function CascaderValue({
   className,
   display = "path",
@@ -621,13 +480,10 @@ function CascaderValue({
   const { labels, multiple, resolveNode } = useCascaderActions()
   const { index, selectedValues } = useCascaderState()
 
-  // `resolveNode`, not `index.byValue`: a selection missing from `items` (async
-  // children, a removed item) must still render a label, not an empty trigger.
   const selected = selectedValues.map(resolveNode)
 
   const resolvedPath =
     selectedValues.length === 1 ? getCascaderPath(index, selectedValues[0]) : []
-  // No ancestor chain: fall back to the node so `display="path"` shows a leaf.
   const path =
     resolvedPath.length > 0
       ? resolvedPath
@@ -635,8 +491,6 @@ function CascaderValue({
         ? selected
         : []
 
-  // Split on the type, not on `asChild`, so passing the wrong one is a type
-  // error at the call site instead of a silent no-op.
   const renderContent = typeof children === "function" ? children : undefined
   const slotElement = typeof children === "function" ? undefined : children
 
@@ -698,8 +552,6 @@ function CascaderValue({
     )
   }
 
-  // See `cascaderSlotChild`: `Slot.Root` cannot clone the Fragment the default
-  // branch produces, so the consumer's element has to receive the content.
   const slotChild = asChild ? cascaderSlotChild(slotElement, content) : null
 
   const shared = {

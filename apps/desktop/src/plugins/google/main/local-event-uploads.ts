@@ -57,8 +57,6 @@ const secretPath = (path: string) => {
   return isSecretPath(normalized) || isLocalOnlyPath(normalized)
 }
 
-/** Owns one explicitly staged file at a time per event. Upload dispatch is journaled first
- * and is never replayed; status only reads Drive and Calendar. */
 export function createLocalEventUploads(
   userData: string,
   receipts: PermissionReceipts,
@@ -116,9 +114,7 @@ export function createLocalEventUploads(
       journals.delete(journal.operationId)
       try {
         await load(journal.operationId)
-      } catch {
-        // The disk record remains the only recovery authority.
-      }
+      } catch {}
       throw error
     } finally {
       await file?.close().catch(() => undefined)
@@ -578,14 +574,12 @@ export function createLocalEventUploads(
           found.size === String(current.size) &&
           found.md5Checksum === current.md5Checksum
         ) {
-          // Read-only observation can inform the person, but never changes authorization to attach.
           return status(
             current,
             `https://drive.google.com/open?id=${encodeURIComponent(current.driveId)}`,
           )
         }
       } catch (error) {
-        /* 404 and other failures do not prove the upload did not happen. */
         if (googleReconnectNeeded(error))
           return status(current, null, 'Reconnect Google to check whether the file reached Drive.')
       }

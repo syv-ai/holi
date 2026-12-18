@@ -1,4 +1,3 @@
-/** Resolved installed Kbd appearance, never guest-authored CSS or markup. */
 export interface HintPresentation {
   backgroundColor: string
   color: string
@@ -21,7 +20,6 @@ const color = (value: unknown): value is string =>
     value,
   )
 
-/** Validate before crossing into an isolated page; properties have fixed meanings. */
 export function isHintPresentation(value: unknown): value is HintPresentation {
   if (!value || typeof value !== 'object') return false
   const p = value as HintPresentation

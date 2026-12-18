@@ -112,7 +112,6 @@ describe('vault paths in a terminal on Windows', () => {
     expect(vaultLinks('Read /c/Users/Ada Lovelace/Holi/syv/vault/notes/a.md', has, root)).toEqual([
       { path: 'notes/a.md', start: 5, end: 52 },
     ])
-    // Another drive, or a sibling folder of the clone, is still no file of the vault.
     expect(paths('Read /d/Users/Ada Lovelace/Holi/syv/vault/notes/a.md', root)).toEqual([])
     expect(paths('Read /c/Users/Ada Lovelace/Holi/syv/other/notes/a.md', root)).toEqual([])
   })

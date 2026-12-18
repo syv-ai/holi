@@ -1,11 +1,3 @@
-/**
- * The vault's working set.
- *
- * Every case here is about the mismatch the coordinator exists for: the pause is
- * the VAULT's and the turn bracket is each SESSION's. So the questions are how
- * many times the vault is paused and resumed, which turns share a settle commit,
- * and which of them are told they overlapped another session.
- */
 import { describe, expect, it, vi } from 'vitest'
 import {
   createManagedTurnBrackets,
@@ -43,13 +35,11 @@ describe('telling a turn ended', () => {
     coordinator.noteIdle('b')
     coordinator.begin('c')
     coordinator.forget('c')
-    // Not mid-turn: a Stop with no turn open is nothing to tell.
     coordinator.end('d')
     expect(ended).toEqual(['a', 'b'])
   })
 })
 
-/** The recording is fire-and-forget, so a test has to let the microtasks run. */
 const settle = () => new Promise((r) => setTimeout(r, 10))
 
 function rig(
@@ -69,8 +59,6 @@ function rig(
   let resumes = 0
   const appended: TurnRecord[] = []
 
-  /** Like a plugin's vault context: bound to one vault, and it refuses to
-   *  commit in a vault Holi has left. */
   const left = () => Promise.reject(new Error(`${VAULT} is not open`))
   const ctx: TurnVault = {
     root: '/work',
@@ -189,7 +177,6 @@ describe('the working set', () => {
     expect([...r.coordinator.working]).toEqual(['a', 'b'])
 
     r.coordinator.end('a')
-    // The vault is still busy: `b` is mid-turn and holds the pause.
     expect(r.resumes()).toBe(0)
     expect([...r.coordinator.working]).toEqual(['b'])
 
@@ -197,7 +184,6 @@ describe('the working set', () => {
     expect(r.resumes()).toBe(1)
     expect(r.coordinator.working.size).toBe(0)
     await settle()
-    // One pause, one resume, whatever happened in between.
     expect(r.pauses()).toHaveLength(1)
   })
 
@@ -221,7 +207,6 @@ describe('the working set', () => {
     r.coordinator.begin('b')
     r.coordinator.end('a')
     await settle()
-    // `b` still holds the pause, and `a`'s next prompt must already see its end.
     expect(r.resumes()).toBe(0)
     expect(r.appended).toEqual([expect.objectContaining({ sessionId: 'a', end: 'tree-a' })])
 
@@ -234,8 +219,6 @@ describe('the working set', () => {
   })
 
   it("answers the last turn out's Stop with the settle commit, and no other", async () => {
-    // Its tree is where that turn left the vault, the commit's transforms
-    // included; a turn that ended under another gets nothing to wait for.
     const r = rig({ snapshot: () => Promise.resolve('tree-a') })
     r.coordinator.begin('a')
     r.coordinator.begin('b')
@@ -243,8 +226,6 @@ describe('the working set', () => {
     await expect(r.coordinator.end('b')).resolves.toBe('end-sha')
     await expect(r.coordinator.end('ghost')).resolves.toBeNull()
 
-    // Nothing landed (a clean tree, or a refused commit): HEAD may lack the
-    // turn's own edits, so it is not answered.
     const clean = rig({ commitNow: () => Promise.resolve(null) })
     clean.coordinator.begin('a')
     await expect(clean.coordinator.end('a')).resolves.toBeNull()
@@ -278,7 +259,6 @@ describe('the working set', () => {
     r.coordinator.begin('a')
     r.coordinator.begin('a')
     expect(r.pauses()).toHaveLength(1)
-    // And it is not two members to leave: one `end` empties the set.
     r.coordinator.end('a')
     expect(r.resumes()).toBe(1)
   })
@@ -389,9 +369,8 @@ describe('the safety cap', () => {
       const r = rig({ turnSafetyMs: 50 })
       r.coordinator.begin('a')
       await vi.advanceTimersByTimeAsync(30)
-      r.coordinator.begin('b') // its own cap starts now, 20ms behind a's
+      r.coordinator.begin('b')
       await vi.advanceTimersByTimeAsync(25)
-      // `a` is capped, `b` is not.
       expect([...r.coordinator.working]).toEqual(['b'])
       expect(r.resumes()).toBe(0)
     } finally {
@@ -416,12 +395,10 @@ describe('the safety cap', () => {
 
 describe('a confirmed idle', () => {
   it('releases a session whose Stop never arrived', async () => {
-    // Escaping a permission prompt fires no `Stop` hook at all, measured over
-    // 166s. Before the listing existed, only the ten-minute cap ended that turn.
     const r = rig({ idleConfirmMs: 1000 })
     r.coordinator.begin('a')
     r.coordinator.noteIdle('a')
-    expect([...r.coordinator.working]).toEqual(['a']) // one reading is not enough
+    expect([...r.coordinator.working]).toEqual(['a'])
     r.tick(1000)
     r.coordinator.noteIdle('a')
     expect(r.coordinator.working.size).toBe(0)
@@ -440,9 +417,6 @@ describe('a confirmed idle', () => {
   })
 
   it('needs the two readings CONSECUTIVE, so a busy one in between resets it', () => {
-    // Without this, one spurious idle sits as half a pair for the rest of the
-    // turn, and the next idle — however many busy readings later — resumes the
-    // vault and takes a settle commit while the agent is still working.
     const r = rig({ idleConfirmMs: 1000 })
     r.coordinator.begin('a')
     r.coordinator.noteIdle('a')
@@ -467,7 +441,6 @@ describe('a confirmed idle', () => {
     r.coordinator.noteIdle('a')
     r.tick(5000)
     r.coordinator.end('a')
-    // A reading from the previous turn must not be half of the next turn's pair.
     r.coordinator.begin('a')
     r.coordinator.noteIdle('a')
     expect([...r.coordinator.working]).toEqual(['a'])
@@ -488,7 +461,7 @@ describe('a session that died', () => {
     r.coordinator.begin('a')
     r.coordinator.forget('a')
     expect(r.coordinator.working.size).toBe(0)
-    expect(r.resumes()).toBe(1) // the vault is never left paused behind a dead session
+    expect(r.resumes()).toBe(1)
     await settle()
     expect(r.appended).toEqual([])
   })
@@ -542,7 +515,6 @@ describe('what is not recorded', () => {
   })
 
   it('falls back to head() when the turn committed nothing, asking once', async () => {
-    // A clean tree is not asked again: the Stop hook waits on this answer.
     let asks = 0
     const r = rig({ commitNow: () => (asks++, Promise.resolve(null)) })
     r.coordinator.begin('a')
@@ -553,8 +525,6 @@ describe('what is not recorded', () => {
   })
 
   it("asks again when the resume's own pull refused the commit", async () => {
-    // Resuming the vault starts a pull of its own, so the first ask can
-    // answer busy with the turn's work still uncommitted.
     let asks = 0
     const r = rig({ commitNow: () => Promise.resolve(asks++ === 0 ? 'busy' : 'settle-sha') })
     r.coordinator.begin('a')

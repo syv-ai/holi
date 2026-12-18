@@ -31,6 +31,10 @@ import { createConsentStore } from '../src/plugins/community/main/consent'
 import { createInstallStore } from '../src/plugins/community/main/store'
 import { createSupervisor } from '../src/plugins/community/main/supervisor'
 
+import { installCommunityCatalogue } from '../src/plugins/community/test/catalogue'
+
+installCommunityCatalogue()
+
 const execFileAsync = promisify(execFile)
 const roots: string[] = []
 async function run(bin: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) {
@@ -234,7 +238,6 @@ describe('community refresh-skills through the generated CLI and live bridge', (
 
   afterEach(async () => {
     try {
-      // Every scenario must leave unrelated vault and install state untouched.
       if (f) expect(await captureFacts(f)).toEqual(before)
     } finally {
       try {

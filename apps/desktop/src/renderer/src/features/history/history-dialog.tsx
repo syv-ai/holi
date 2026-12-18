@@ -1,11 +1,3 @@
-/**
- * A file's history, after GitHub's commits page: the commits grouped under
- * their day on a timeline, filtered by who and by when. A row opens what
- * the commit changed in the file; its buttons copy the sha, open the change,
- * or show the file as that commit left it. A folder's history (a vault app's
- * bundle) is every commit under it, and a commit shows the changes to each
- * of its files there; a folder has no "file at this commit".
- */
 import { useEffect, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import {
@@ -80,15 +72,12 @@ export function HistoryDialog({
   onRetry: () => void
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** A commit to open on, by its sha or a prefix of it: the dialog shows its
-   *  changes once the list has it, until something else is picked. */
   sha?: string
 }) {
   const [author, setAuthor] = useState<string | null>(null)
   const [period, setPeriod] = useState<Period>('all')
   const [picked, setPicked] = useState<Detail>(null)
   const [opening, setOpening] = useState<string | null>(sha ?? null)
-  // Each opening starts on `sha` again: the dialog stays mounted between them.
   const [openedFor, setOpenedFor] = useState({ open, sha })
   const [target, setTarget] = useState<
     | { key: string; kind: 'loading' }
@@ -196,8 +185,6 @@ export function HistoryDialog({
         </DialogHeader>
         <DialogBody>
           {detail !== null ? (
-            // A grid item sizes to its content by default; min-w-0 lets the
-            // code scroll inside the dialog instead of widening it.
             <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="outline" size="sm" onClick={() => setDetail(null)}>
@@ -409,7 +396,7 @@ function CommitList({
                   <GitCommitHorizontalIcon aria-hidden="true" className="size-4" />
                   Commits on {day.label}
                 </h3>
-                {/* The day's line runs down beside its commits. */}
+                {}
                 <div className="border-border ms-2 border-s ps-4">
                   <ul className="divide-border border-border divide-y rounded-lg border">
                     {day.commits.map((commit) => (
@@ -449,7 +436,6 @@ function IconAction({
           size="icon-sm"
           aria-label={label}
           onClick={(event) => {
-            // The row opens the change; a button does its own thing.
             event.stopPropagation()
             onClick()
           }}

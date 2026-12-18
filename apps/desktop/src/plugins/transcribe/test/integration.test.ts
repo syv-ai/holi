@@ -1,11 +1,3 @@
-/**
- * The two sides of a meeting, run together: the renderer's encoding and its
- * typed client on one end, the real capability registry and engine on the
- * other, with only the speech service, the agent and the vault faked. Each
- * call crosses as the IPC carries it (params as JSON, results cloned), so a
- * verb, a param or a result shape that drifts between the surface and the
- * engine fails here rather than in a meeting.
- */
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,8 +29,6 @@ const REMOTE = 'syv/vault'
 const RATE = 16_000
 const BUILD = 'b0b0b0b0'
 
-/** Eight seconds as the capture closes them: the microphone talks for the
- *  first four, the computer for the last four. */
 function stereoChunk(): ArrayBuffer {
   const left = new Float32Array(8 * RATE)
   const right = new Float32Array(8 * RATE)
@@ -50,7 +40,6 @@ function stereoChunk(): ArrayBuffer {
   return encodeWav([left, right], RATE)
 }
 
-/** The speech service: one line in each half of the chunk. */
 const service = vi.fn<Fetch>(async () =>
   Response.json({
     text: '',
@@ -89,8 +78,6 @@ async function rig() {
   )
   const ctx = { remote: REMOTE, root: engine.root, bundle: null } as CapabilityContext
 
-  // The renderer's client, typed as `meeting-cap.ts` types it, over the
-  // registry instead of tRPC: params go as JSON, results come back cloned.
   const client = new Proxy(
     {},
     {
@@ -104,7 +91,6 @@ async function rig() {
     },
   ) as CapClient<ReturnType<typeof meetingCapabilities>>
 
-  /** A `holi meeting …` command from inside the scribe's session. */
   const holi = async (argv: string[], stdin: string | null = null) => {
     const request = resolveArgv(['meeting', ...argv], registry.commands(), stdin, SCRIBE)
     if (request.kind !== 'run') throw new Error(`not a run: ${JSON.stringify(request)}`)
@@ -132,7 +118,6 @@ it('a profile the editor saves comes back as it was sent, and its id is one main
 
   await r.client['profiles.delete'](REMOTE, { id: 'default' })
   await r.client['profiles.delete'](REMOTE, { id: sent.id })
-  // With none left, main answers its default, which the editor then shows.
   expect((await r.client['profiles.list'](REMOTE)).map((p) => p.id)).toEqual(['default'])
 })
 
@@ -142,7 +127,6 @@ it('a recorded chunk becomes Me and Them lines in a group the scribe writes, and
     profile: { ...uiProfile, asrModel: 'syvai/hviske-v5.3' },
   })
 
-  // Record: start, then a chunk as the recorder uploads it.
   const { meetingId } = await r.client.start(REMOTE, {
     profileId: uiProfile.id,
     title: uiMeeting.title,
@@ -154,7 +138,6 @@ it('a recorded chunk becomes Me and Them lines in a group the scribe writes, and
   ).toEqual({ ok: true })
   await until(async () => (await r.client.get(REMOTE, { meetingId })).segments.length === 2)
 
-  // The profile reached the speech service.
   const form = service.mock.calls[0]![1].body as FormData
   expect(form.get('model')).toBe('syvai/hviske-v5.3')
   expect(form.get('language')).toBe(uiProfile.language)
@@ -181,7 +164,6 @@ it('a recorded chunk becomes Me and Them lines in a group the scribe writes, and
   expect(state.chunks).toEqual([
     expect.objectContaining({ n: 0, start: 0, duration: 8, state: 'done', tries: 1 }),
   ])
-  // The scribe, at the CLI door, once a batch has carried it the lines.
   r.meetings.scribe.hearSessions([{ id: SCRIBE, state: 'idle' }])
   await r.client.summarise(REMOTE, { meetingId })
   await until(async () => (await r.client.get(REMOTE, { meetingId })).scribeCursor === 1)
@@ -202,13 +184,11 @@ it('a recorded chunk becomes Me and Them lines in a group the scribe writes, and
 
   let m = await r.client.get(REMOTE, { meetingId })
   expect(m.minutes).toContain('## Drøftelse\n\n### Nu: Export to CSV (fra 0:00)\n')
-  // The surface's fixture is a meeting mid-call: this one has its fields.
   expect(Object.keys(m).sort()).toEqual(Object.keys(uiMeeting).sort())
   expect(m.topics[0]!.suggestions).toEqual([
     { id: 's1', kind: 'feature', title: 'Export to CSV', why: 'Finance asked.', segments: [0, 1] },
   ])
 
-  // Send the suggestion: the panel finds related lines, then makes the task and sends it.
   const related = await r.client.related(REMOTE, { meetingId, query: 'CSV', exclude: [0, 1] })
   expect(related).toEqual([])
   const task = await r.client['task.create'](REMOTE, {
@@ -222,24 +202,20 @@ it('a recorded chunk becomes Me and Them lines in a group the scribe writes, and
     id: 'c1',
     status: 'accepted',
     origin: 'person',
-    // Copied from the transcript by code.
     quotes: [
       { i: 0, speaker: 'Me', start: 0.5, text: 'Can we export the board to CSV?' },
       { i: 1, speaker: 'Them', start: 4.5, text: 'Yes, finance has asked for that.' },
     ],
   })
-  // A person's patch: the task main answers is the one the surface puts.
   const owned = await r.client.card(REMOTE, { meetingId, cardId: 'c1', patch: { owner: 'Anna' } })
   expect(owned).toMatchObject({ id: 'c1', owner: 'Anna' })
 
-  // Send: the session id the surface hands to "show this session".
   const { sessionId } = await r.client.build(REMOTE, { meetingId, cardId: 'c1' })
   expect(sessionId).toBe(BUILD)
   m = await r.client.get(REMOTE, { meetingId })
   expect(m.cards[0]).toMatchObject({ status: 'building', buildSessionId: BUILD })
   expect(m.cards[0]!.taskPath).toMatch(/^Meetings\/.+\/task\..+\.local\.md$/)
 
-  // What the surface hears: the meeting, and the list.
   await until(() => r.heard<MeetingState>('meeting')?.cards[0]?.status === 'building')
   expect(r.heard<MeetingState>('meeting')).toEqual(m)
   expect(r.heard<MeetingSummary[]>('meetings')).toEqual(await r.client.list(REMOTE))
@@ -252,8 +228,6 @@ it('a recorded chunk becomes Me and Them lines in a group the scribe writes, and
     folder: m.folder,
   })
 
-  // Stop, as the recorder does once every upload has settled: main finishes
-  // on its own, and a late chunk is refused.
   expect(await r.client.stop(REMOTE, { meetingId })).toEqual({ ok: true })
   expect((await r.client.get(REMOTE, { meetingId })).phase).toBe('finishing')
   await expect(

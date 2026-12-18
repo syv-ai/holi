@@ -1,16 +1,3 @@
-/**
- * One vault app on the Apps page, on ReUI's card pattern: the inset
- * image is the app's preview, the picture taken the last time it ran here, or its own icon on a muted
- * plate when it has none; the Trending badge says whether the app is shared
- * through the vault or personal to this machine; Featured is its folder; the
- * blurb is its manifest's description; Get Started opens it. The name, which
- * the example has no place for, sits above the description.
- *
- * The card is a context menu's trigger: right-click it, or press the menu
- * key (or Shift+F10) with its Open button focused, for Open, Open beside,
- * Ask about this app, Reveal in Files, Copy path, Refresh preview and
- * Archive.
- */
 import { useEffect, useRef, useState, type ComponentType } from 'react'
 import { ArrowRightIcon, FolderIcon, LockIcon, RefreshCwIcon, UsersIcon } from 'lucide-react'
 import { isLocalOnlyPath } from '@holi/shared'
@@ -29,8 +16,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 type Description = { kind: 'loading' } | { kind: 'ready'; text: string | null } | { kind: 'error' }
 
-/** The manifest's description, read again when `stamp` (the newest of the
- *  app's files) moves or Retry is pressed. */
 function useDescription(
   describe: (() => Promise<string | null>) | undefined,
   stamp: string,
@@ -50,8 +35,6 @@ function useDescription(
     return () => {
       live = false
     }
-    // `describe` is a fresh closure every render; the app and its files are
-    // what decide when to read again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stamp, attempt, visible])
   return [
@@ -65,9 +48,6 @@ function useDescription(
 
 type Preview = { kind: 'loading' } | { kind: 'ready'; url: string | null }
 
-/** The app's preview, read again when `stamp` or `version` moves. One that
- *  cannot be read is no preview: the icon plate stands in, as for an app
- *  that never ran here. */
 function usePreview(
   preview: (() => Promise<string | null>) | undefined,
   stamp: string,
@@ -88,22 +68,17 @@ function usePreview(
     return () => {
       live = false
     }
-    // `preview` is a fresh closure every render; the app's files and its
-    // picture being taken again are what decide when to read again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stamp, version, visible])
   return state
 }
 
-/** What the card's menu can do; an action left out is not offered. */
 export interface AppCardActions {
   onOpenBeside: () => void
-  /** A chat about the app, beside; absent while no agent can start one. */
   onAsk?: () => void
   onReveal: () => void
   onCopyPath: () => void
   onRefreshPreview?: () => void
-  /** Archive the app, or bring it back when it is archived. */
   onArchive?: () => void
 }
 
@@ -123,14 +98,10 @@ export function AppCard({
   path: string
   name: string
   icon: ComponentType<{ className?: string }>
-  /** The newest mtime among the app's files. */
   stamp: string
   describe?: () => Promise<string | null>
-  /** Its picture, a `data:` URL, or null when it has none. */
   preview?: () => Promise<string | null>
-  /** Moves when its picture is taken again or let go. */
   previewVersion?: number
-  /** Whether its async card content should be read now. */
   visible?: boolean
   archived?: boolean
   onOpen: () => void
@@ -212,8 +183,6 @@ export function AppCard({
   )
 
   if (actions === undefined) return card
-  /** What opens somewhere else (a tab, a split, the sidebar) keeps the
-   *  focus it moved there: the menu does not hand it back to the card. */
   const away = (run: () => void) => () => {
     leaving.current = true
     run()
@@ -255,7 +224,6 @@ export function AppCard({
   )
 }
 
-/** A card while the vault's files are still loading, in the card's shape. */
 export function AppCardSkeleton() {
   return (
     <Card className="w-full" aria-hidden="true">

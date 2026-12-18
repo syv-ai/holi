@@ -1,4 +1,3 @@
-/** What Read all the things is, for both of its sides. */
 import type { PluginInfo } from '@holi/shared'
 
 export const READER_INFO: PluginInfo = {

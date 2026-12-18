@@ -1,7 +1,3 @@
-/**
- * The memory lint at its pure seam. It is a shipped vault file (plain node, no
- * Holi), so it is imported from where it ships.
- */
 import { parseWikiLinks } from '@holi/shared'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error: a plain .mjs vault file with no type declarations
@@ -132,12 +128,10 @@ describe('memory lint', () => {
       '.holi/memory/shared-live.md': expiring('2026-10-30', 'shared, live'),
       '.holi/memory/bad-date.local.md': expiring('next week', 'badly dated'),
       '.holi/memory/live.local.md': expiring('2026-10-21', 'live'),
-      // Past its expires and pointing nowhere: already gone as far as anyone is concerned.
       '.holi/memory/gone.local.md': memory(
         'type: project\ndescription: for yesterday\nexpires: 2026-10-20',
         'See [[nowhere.md]].',
       ),
-      // The same, but a description YAML rejects: the sweep cannot read it, so it stays.
       '.holi/memory/stuck.local.md': memory(
         'type: project\ndescription: broken: colon\nexpires: 2026-10-20',
       ),

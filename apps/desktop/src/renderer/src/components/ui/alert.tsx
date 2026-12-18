@@ -77,14 +77,26 @@ function AlertDescription({
   )
 }
 
-function AlertAction({ className, ...props }: React.ComponentProps<"div">) {
+const alertActionVariants = cva("flex gap-1.5", {
+  variants: {
+    placement: {
+      default:
+        "max-sm:col-start-2 max-sm:mt-2 max-sm:justify-start sm:col-start-3 sm:row-start-1 sm:justify-end sm:self-center",
+      below: "col-start-2 row-start-3 mt-2 justify-start",
+    },
+  },
+  defaultVariants: { placement: "default" },
+})
+
+function AlertAction({
+  className,
+  placement,
+  ...props
+}: React.ComponentProps<"div"> & VariantProps<typeof alertActionVariants>) {
   return (
     <div
       data-slot="alert-action"
-      className={cn(
-        "flex gap-1.5 max-sm:col-start-2 max-sm:mt-2 max-sm:justify-start sm:col-start-3 sm:row-start-1 sm:justify-end sm:self-center",
-        className
-      )}
+      className={cn(alertActionVariants({ placement }), className)}
       {...props}
     />
   )

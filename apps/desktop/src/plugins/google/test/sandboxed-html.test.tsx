@@ -69,7 +69,6 @@ afterEach(() => {
   cleanup()
 })
 
-/** Wait for the real frame document before capturing the identity under test. */
 async function initialFrame(container: HTMLElement): Promise<HTMLIFrameElement> {
   const rendered = container.querySelector('iframe')
   expect(rendered, 'SandboxedHtml must render an iframe').not.toBeNull()

@@ -1,7 +1,3 @@
-/**
- * An agent tab's actions in its tab bar: a new overview (Claude Code's agent
- * list) or another session in a tab of its own.
- */
 import { render, screen, waitFor } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'

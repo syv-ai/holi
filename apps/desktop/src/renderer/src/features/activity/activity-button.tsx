@@ -1,8 +1,3 @@
-/**
- * The sidebar's activity popover (docs/features/activity.md): one row per
- * commit, newest first, with everyone on it, what it touched, its size and
- * its age. A row opens to its files; a file opens in a tab.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ActivityIcon } from 'lucide-react'
 import { useState } from 'react'

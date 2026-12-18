@@ -1,19 +1,3 @@
-/**
- * The device flow, as a ritual: press once, read a code, type it into a browser
- * that is already signed in to GitHub. Laid out after ReUI's `auth-5`: a pitch
- * on the left, the one act on the right, over the ambient light. No card: the
- * plain page is already the quiet surface a card would add. Once the flow
- * starts the pitch steps aside and the act glides to the middle of the window,
- * because from then on the code is all that matters.
- *
- * **Two phases, one screen.** `auth.signIn` returns the code to show and opens
- * the browser itself (the URI GitHub handed back, never a hardcoded one).
- * `auth.awaitSignIn` then holds its request open until GitHub answers, so this
- * component makes one call and waits rather than polling `auth.status`.
- *
- * The token never arrives here. `awaitSignIn` resolves with the viewer and
- * nothing else; the credential stops in main and goes to the keychain.
- */
 import { SiGithub } from '@icons-pack/react-simple-icons'
 import { useSetAtom } from 'jotai'
 import { Check, Copy } from 'lucide-react'
@@ -30,12 +14,9 @@ import { trpc } from '@/lib/trpc'
 import { sessionAtom } from '@/state/session'
 import { openExternal } from '@/lib/open-external'
 
-/** A layout change settling: restrained, a hint of bounce and never a wobble. */
 const settle = { type: 'spring', duration: 0.4, bounce: 0.15 } as const
-/** What reduced motion swaps in: the change, without the travel. */
 const instant = { duration: 0 } as const
 
-/** The pane's two columns once the pitch is showing: the pitch, then the sign-in card. */
 const SIGN_IN_COLUMNS = {
   '--sign-in-columns': 'minmax(0,1fr) minmax(0,420px)',
 } as React.CSSProperties
@@ -44,9 +25,6 @@ type Phase =
   | { kind: 'idle' }
   | { kind: 'starting' }
   | { kind: 'waiting'; userCode: string; verificationUri: string }
-  /** `denied` is the user pressing Cancel on github.com: a normal outcome, and
-   *  worded as one. `expired` is the code timing out. Both, like `failed`,
-   *  put the button back as "Try again". */
   | { kind: 'denied' }
   | { kind: 'expired' }
   | { kind: 'failed'; message: string }
@@ -59,16 +37,9 @@ export function SignIn() {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [copied, setCopied] = useState(false)
   const running = useRef(false)
-  /** Which press of the button is current. Cancel returns to the button at
-   *  once, but main only notices at its next poll, so the older flow's
-   *  `cancelled` can land after a new press; it must not overwrite that one. */
   const attempt = useRef(0)
-  /** Held so the "Copied" tick reverts even if the flow resolves first, and is
-   *  cleared on unmount rather than firing setState into a dead component. */
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // A flow left running holds a polling loop in main against a code nobody is
-  // going to type, so cancel on unmount.
   useEffect(
     () => () => {
       if (running.current) void trpc.auth.cancelSignIn.mutate()
@@ -77,17 +48,13 @@ export function SignIn() {
     [],
   )
 
-  // The clipboard write can reject (no permission, headless). That must never
-  // escape into the sign-in flow; the code is on screen to type by hand.
   async function copyCode(code: string) {
     try {
       await navigator.clipboard.writeText(code)
       setCopied(true)
       if (copiedTimer.current) clearTimeout(copiedTimer.current)
       copiedTimer.current = setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // no-op: the visible code is the fallback
-    }
+    } catch {}
   }
 
   async function start() {
@@ -102,8 +69,6 @@ export function SignIn() {
       if (mine !== attempt.current) return
       running.current = false
       if (result.kind === 'granted') setSession(result.viewer)
-      // `cancelled` is US stopping (an unmount, or a second sign-in
-      // superseding this one), so it goes quietly back to the button.
       else if (result.kind === 'cancelled') setPhase({ kind: 'idle' })
       else setPhase({ kind: result.kind })
     } catch (err) {
@@ -124,16 +89,13 @@ export function SignIn() {
   const focused = phase.kind === 'starting' || phase.kind === 'waiting'
 
   return (
-    // The window's own tint (index.css, Glass), with the arcade running
-    // under it, as on the New tab.
     <div
       data-glass-ground=""
       className="relative isolate h-screen w-full overflow-hidden bg-background text-foreground"
     >
       <ScreenArcade />
 
-      {/* Only the content scrolls: a scroller reserves its gutter inside
-          itself, and the backdrop and grain must reach under it. */}
+      {}
       <div className="relative h-full overflow-y-auto">
         <div className="flex min-h-full flex-col px-6 py-7 sm:px-12 sm:py-10 lg:px-14 lg:py-12">
           <header className="flex items-center justify-between">
@@ -151,8 +113,7 @@ export function SignIn() {
               )}
               style={SIGN_IN_COLUMNS}
             >
-              {/* popLayout takes the leaving pitch out of the grid at once, so
-                the pane starts for the middle while the pitch fades. */}
+              {}
               <AnimatePresence mode="popLayout" initial={false}>
                 {!focused && (
                   <motion.div
@@ -191,9 +152,7 @@ export function SignIn() {
                     />
                   ) : (
                     <div className="flex flex-col items-center gap-3">
-                      {/* The mark at rest, the words on hover. Anything but the
-                        first offer stays open, because a status or "Try again"
-                        must be read without reaching for it. */}
+                      {}
                       <RevealButton
                         icon={SiGithub}
                         open={phase.kind !== 'idle'}
@@ -211,9 +170,7 @@ export function SignIn() {
                     </div>
                   )}
 
-                  {/* Sign-in grants a broad `repo` token (docs/features/auth.md); a
-                    fine-grained PAT is the tighter option, so the screen says so.
-                    Informational only: the device flow is the sole sign-in path. */}
+                  {}
                   <p className="text-center type-caption text-pretty">
                     Holi requests broad repo access.{' '}
                     <Button
@@ -263,10 +220,6 @@ function Pitch() {
   )
 }
 
-/** The code GitHub issued, shown one character per slot. Read-only: the code
- *  is typed on github.com, never here, so the slots are a display that keeps
- *  the code selectable and copyable. GitHub's codes are `XXXX-XXXX`; each
- *  hyphen-separated group becomes a slot group. */
 function Waiting({
   userCode,
   verificationUri,

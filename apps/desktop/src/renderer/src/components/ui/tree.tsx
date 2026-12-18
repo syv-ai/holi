@@ -48,10 +48,8 @@ function Tree({
       : {}
   const mergedProps = { ...props, ...containerProps }
 
-  // Extract style from mergedProps to merge with our custom styles
   const { style: propStyle, ...otherProps } = mergedProps
 
-  // Merge styles
   const mergedStyle = {
     ...propStyle,
     "--tree-indent": `${indent}px`,
@@ -75,7 +73,6 @@ interface TreeItemProps<T = any> extends Omit<HTMLAttributes<HTMLDivElement>, "i
   item: ItemInstance<T>
   indent?: number
   asChild?: boolean
-  /** A row that has just appeared: it rises in once. */
   arrived?: boolean
 }
 
@@ -93,10 +90,8 @@ function TreeItem<T = any>({
   const itemProps = typeof item.getProps === "function" ? item.getProps() : {}
   const mergedProps = { ...props, children, ...itemProps, "aria-label": props["aria-label"] ?? itemProps["aria-label"] }
 
-  // Extract style from mergedProps to merge with our custom styles
   const { style: propStyle, ...otherProps } = mergedProps
 
-  // Merge styles
   const mergedStyle = {
     ...propStyle,
     "--tree-padding": `${item.getItemMeta().level * indent}px`,
@@ -133,8 +128,6 @@ function TreeItem<T = any>({
     "aria-expanded": item.isExpanded(),
   }
 
-  // Headless-tree provides the treeitem role and keyboard handlers; a div
-  // permits accessible row actions without nesting interactive elements.
   const Comp = asChild ? Slot.Root : "div"
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {

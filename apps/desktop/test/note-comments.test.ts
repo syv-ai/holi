@@ -66,11 +66,9 @@ describe('pulledMentions', () => {
     file = withReply(file, 't', comment('bb', 'And some more discussion that is not for anyone.'))!
     const from = await commit({ [old]: file })
 
-    // Moved as it was: nothing new to announce.
     const plainMove = await commit({ [old]: null, [moved]: file })
     expect(await pulledMentions(root, from, plainMove, 'ada')).toEqual([])
 
-    // Moved with a new comment in it: only that one.
     const replied = withReply(file, 't', comment('ccc', 'Ping @ada again.'))!
     const to = await commit({ [moved]: replied })
     const found = await pulledMentions(root, from, to, 'ada')
@@ -120,7 +118,6 @@ describe('a comment written while a pull lands', () => {
     await writeFile(sidecar, formatCommentsFile(base))
 
     await changeNoteComments(root, 'a.md', (file) => {
-      // The pull's write, between this change's read and its write.
       writeFileSync(sidecar, formatCommentsFile(withReply(base, 't', comment('bb', 'pulled'))!))
       return withReply(file, 't', comment('ccc', 'mine'))
     })

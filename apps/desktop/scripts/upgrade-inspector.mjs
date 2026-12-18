@@ -27,7 +27,6 @@ function classifyProtocolError(code, message) {
   return 'protocol-error'
 }
 
-/** Caller owns the process: stop it before close unless deliberately resuming startup. */
 export async function connectUpgradeInspector(record, { signal, timeoutMs = 15_000 } = {}) {
   const deadline = Date.now() + timeoutMs
   let url
@@ -180,11 +179,8 @@ export async function connectUpgradeInspector(record, { signal, timeoutMs = 15_0
     signal?.removeEventListener('abort', onAbort)
     socket.removeEventListener('message', onMessage)
     socket.removeEventListener('close', onClose)
-    // Keep the error listener until the closing handshake settles.
     socket.close()
   }
-  // A failed connection must not disconnect a paused app before its owner can
-  // stop it. Its inspector is disposed once the actual owned process exits.
   record.exited.then((exit) => {
     refreshChildExit(exit)
     close()

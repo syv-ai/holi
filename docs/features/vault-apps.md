@@ -10,6 +10,9 @@ the note as it was, in a session the person can watch and add to ([editor](edito
 
 ## How it works
 
+The plugin boundary and capability rationale is recorded in
+[ADR 0013](../adr/0013-plugin-capability-seams.md).
+
 - **An app is a bundle: a directory named `<name>.app` holding `index.html` and
   `app.yaml`**, both at its root, anywhere in the vault except the agent surface, and not inside
   another bundle. Like a note it is identified by its vault-relative path (`Finance/Budget.app`);
@@ -277,8 +280,7 @@ the note as it was, in a session the person can watch and add to ([editor](edito
 ## Rules
 
 - An app is a web app the user wrote: it may reach all vault content except the agent surface
-  (`AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `USER.local.md`, `.claude/`, `.holi/memory/`,
-  `.holi/schedules/`; see the
+  (`AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `USER.local.md`, `.claude/`, `.holi/memory/`; see the
   [glossary](../glossary.md)). The reason is escalation, not privacy: an app that could write
   `.claude/hooks/google-send-gate.mjs` could make the agent send mail unprompted.
 - An app's slash command is not offered, and refuses to run, in a note no app may read

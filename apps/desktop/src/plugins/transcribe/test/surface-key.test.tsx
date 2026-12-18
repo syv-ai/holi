@@ -1,13 +1,3 @@
-/**
- * The speech service in the Meetings tab: the notice while meetings cannot
- * be transcribed, Record opening the setup instead of recording, Save sending
- * the key to main through a password field, another service set by its
- * address and model, the fix beside a meeting that waits on its key, and the
- * header's control, which shows where the key comes from and never the key.
- *
- * Each test renders the whole tab, so each has 15 s, as `file-view.test.tsx`
- * does: a loaded machine is slow, not wrong.
- */
 import { render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
@@ -40,7 +30,6 @@ const calls = (name: string): unknown[] =>
     .filter((c) => c.name === name)
     .map((c) => (c.paramsJson === undefined ? undefined : JSON.parse(c.paramsJson)))
 
-/** Main's answer to `meeting.key.status`, as the test moves it along. */
 let status: SpeechKeyStatus = {
   set: false,
   source: null,
@@ -124,7 +113,6 @@ test('without a key, Record opens the speech service, where the key is saved', a
   const notice = screen.getByRole('alert', { name: 'Speech service' })
   expect(within(notice).getByText('Set up transcription before you record')).toBeInTheDocument()
 
-  // Record sets up first: nothing starts recording without transcription.
   await userEvent.click(screen.getByRole('button', { name: 'Record' }))
   const dialog = await screen.findByRole('dialog', { name: 'Speech service' })
   expect(calls('meeting.start')).toEqual([])

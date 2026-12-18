@@ -23,7 +23,6 @@ describe('copyNotes', () => {
   it('duplicates content verbatim and does NOT rewrite links (copies point at the originals)', async () => {
     const root = await vault({ 'a.md': 'body with [[other.md]]' })
     await copyNotes(root, [{ from: 'a.md', to: 'a copy.md' }])
-    // The original survives, and the copy keeps the link untouched.
     expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('body with [[other.md]]')
     expect(await readFile(join(root, 'a copy.md'), 'utf8')).toBe('body with [[other.md]]')
   })

@@ -10,10 +10,8 @@ import { writeMarkdownCaptionEnvelope } from '@holi/shared'
 import { fontPathArgs, renderPdf } from '../main/render'
 import { commentSafeString } from '../main/mermaid'
 import { resolveTypstBin } from '../main/typst-bin'
-// The ACTUAL seeded template — this test proves that exact file compiles.
 import plainTemplateTyp from '../main/vault/once/.holi/document-templates/plain/template.typ?raw'
 
-/** A 1×1 PNG. */
 const DOT_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
@@ -414,7 +412,7 @@ describeTypst('renderPdf (integration — needs typst; first run fetches cmarker
 
   it('renders a real markdown note through the Plain template to a %PDF', async () => {
     const typst = await resolveTypstBin()
-    if (typst === null) return // no typst on this machine — skip, don't fail
+    if (typst === null) return
 
     const root = await work()
     const templateDir = join(root, '.holi/document-templates/plain')
@@ -736,7 +734,6 @@ describeTypst('renderPdf (integration — needs typst; first run fetches cmarker
     expect(photo).toBeDefined()
     expect(caption).toBeDefined()
     expect(caption!.rect.origin.y).toBeGreaterThan(photo!.rect.origin.y)
-    // Typst compiled the literal attack-shaped cell as text, not code.
     expect(text).toContain('#panic')
     expect(text).toContain('literal')
     expect(text).toContain('inline')
@@ -746,8 +743,6 @@ describeTypst('renderPdf (integration — needs typst; first run fetches cmarker
       await cp(outPath, join(process.env.HOLI_PDF_TEST_ARTIFACT_DIR, 'reference-table.pdf'))
     }
 
-    // Explicit user HTML forces the ordinary Markdown fallback. Preserve that
-    // existing rendering contract rather than globally removing raw comments.
     const unsafeNote = join(root, 'unsafe.md')
     const unsafeSource = writeMarkdownCaptionEnvelope(
       '| Value |\n| --- |\n| <!--raw-typst [User raw fallback]--> |',
@@ -794,9 +789,6 @@ describeTypst('renderPdf (integration — needs typst; first run fetches cmarker
       expect(await readFile(fallbackNote, 'utf8')).toBe(fallbackSource)
     }
 
-    // cmarker treats [@key] as a Typst citation, not a CommonMark link. Without
-    // its required bibliography label it fails normally; it is never reinterpreted
-    // as a portable table-cell reference by the caption adapter.
     const citationNote = join(root, 'citation.md')
     const citationSource = writeMarkdownCaptionEnvelope(
       '| Value |\n| --- |\n| [@citation] |',
@@ -1586,7 +1578,7 @@ describeTypst('renderPdf (integration — needs typst; first run fetches cmarker
 
   it('renders declared metadata (Date/Recipient) as a header — larger than an empty-meta render', async () => {
     const typst = await resolveTypstBin()
-    if (typst === null) return // no typst on this machine — skip, don't fail
+    if (typst === null) return
 
     const root = await work()
     const templateDir = join(root, '.holi/document-templates/plain')
@@ -1665,9 +1657,6 @@ describeTypst('renderPdf (integration — needs typst; first run fetches cmarker
   }, 30_000)
 })
 
-// The seeded source templates, copied into a temp vault so the relative
-// `../_brand` imports and the Raleway `--font-path` resolve exactly as in a real
-// vault. Proves the branded set compiles end-to-end through renderPdf.
 const SRC_TEMPLATES = fileURLToPath(
   new URL('../main/vault/once/.holi/document-templates', import.meta.url),
 )

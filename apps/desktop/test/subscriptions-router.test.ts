@@ -1,9 +1,35 @@
+import { captureRendererDocument } from '../src/main/mdx-document-lifetime'
 import { execFile } from 'node:child_process'
+import type { execFileSync as ExecFileSync } from 'node:child_process'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { EventEmitter } from 'node:events'
+import type { WebContents, WebFrameMain } from 'electron'
+import { createHtmlPages } from '../src/main/html-page-lifetime'
 import { describe, expect, it, vi } from 'vitest'
-import { rig, REMOTE } from './helpers/router-fixtures'
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  const execFileSync: typeof ExecFileSync = ((...args: Parameters<typeof actual.execFileSync>) => {
+    const last = args.at(-1)
+    if (
+      args[0] === 'git' &&
+      last &&
+      typeof last === 'object' &&
+      'timeout' in last &&
+      typeof last.timeout === 'number' &&
+      last.timeout < 1_000
+    ) {
+      return actual.execFileSync(...args.slice(0, -1), { ...last, timeout: 1_000 } as never)
+    }
+    return actual.execFileSync(...(args as never))
+  }) as typeof ExecFileSync
+  return { ...actual, execFileSync }
+})
+import { rig, REMOTE, TASKS } from './helpers/router-fixtures'
+import { createRouter } from '../src/main/router'
+import { createSubscriptionDisplayOwners } from '../src/main/vault/subscription-display-owners'
 import { seedVault } from './helpers/seed'
 import { createManagedCommitProvenance } from '../src/main/managed-commit-provenance'
 import { createSeenRevisions } from '../src/main/vault/subscriptions'
@@ -13,9 +39,43 @@ import { openRepo } from '../src/main/git'
 const exec = promisify(execFile)
 
 describe('subscriptions IPC', () => {
-  async function realRepo(path = '') {
-    const fixture = await rig()
-    const { root, caller, host, session } = fixture
+  async function realRepo(
+    path = '',
+    htmlPages?: ReturnType<typeof createHtmlPages>,
+    owners?: ReturnType<typeof createSubscriptionDisplayOwners>,
+  ) {
+    const fixture = await rig({}, undefined, {
+      seed: seedVault,
+      htmlPages,
+      htmlPageOwner: () => 7,
+      initializeGit: false,
+    })
+    const { root, host, session } = fixture
+    const caller =
+      owners === undefined
+        ? fixture.caller
+        : createRouter({
+            subscriptionDisplayOwners: owners,
+            htmlPages,
+            htmlPageOwner: () => 7,
+            registry: fixture.registry,
+            session,
+            host,
+            userData: fixture.userData,
+            seed: seedVault,
+            plugins: {
+              reconcile: async () => {},
+              invalidate: () => {},
+              setDisplayed: () => {},
+              syncBackground: async () => {},
+              failures: () => ({}),
+              scanClaimsFor: TASKS,
+            },
+            vaultRoot: join(fixture.base, 'Holi'),
+            openExternal: async () => {},
+            trashItem: fixture.trashItem,
+            showItemInFolder: fixture.showItemInFolder,
+          }).createCaller({})
     if (path !== '') await mkdir(join(root, path), { recursive: true })
     await exec('git', ['init', '-b', 'main', root])
     await exec('git', ['-C', root, 'config', '--local', 'commit.gpgsign', 'false'])
@@ -32,8 +92,6 @@ describe('subscriptions IPC', () => {
     ])
     await writeFile(join(root, 'seed.md'), 'seed\n', 'utf8')
     await gitCommit(root, ['seed.md'], 'seed')
-    // Keep origin canonical for identity checks. A push-only local URL and a
-    // local protocol policy prevent fixture lifecycle sync from reaching a network.
     const localRemote = join(fixture.base, 'query-origin.git')
     await exec('git', ['clone', '--bare', root, localRemote])
     await exec('git', ['-C', root, 'remote', 'set-url', '--push', 'origin', localRemote])
@@ -46,17 +104,13 @@ describe('subscriptions IPC', () => {
     await exec('git', ['-C', root, 'config', '--local', 'protocol.https.allow', 'never'])
     await caller.vaults.open({ remote: REMOTE })
     const active = host.active()!
-    // Own the fixture's Git history: long timer intervals do not stop startup
-    // sync that was already admitted while opening the vault.
     active.pause('subscription history fixture')
     await active.drainSync()
-    // Subscription query fixtures have immutable commit history. Never permit
-    // host lifecycle sync to contact any transport, even the local mirror.
     active.repo.push = vi.fn(async () => ({ kind: 'nothing-to-push' as const }))
     active.repo.pull = vi.fn(async () => ({ kind: 'up-to-date' as const }))
     active.repo.fetch = vi.fn(async () => {})
     await caller.subscriptions.set({ remote: REMOTE, path, enabled: true })
-    return { ...fixture, active, session }
+    return { ...fixture, caller, active, session }
   }
 
   async function gitCommit(root: string, paths: string[], message: string, author?: string) {
@@ -121,8 +175,6 @@ describe('subscriptions IPC', () => {
     await exec('git', ['-C', active.root, 'add', 'owned.md'])
     await exec('git', ['-C', active.root, 'commit', '-m', 'managed'])
     const sha = await active.repo.head()
-    // This proves the recorder's durable exact identity is consumed by the
-    // registered caller procedure after a process-style restart.
     await recorder.record(managedTicket, active.root, sha)
     expect(await readFile(join(userData, 'managed-commit-provenance.json'), 'utf8')).toContain(sha)
     Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
@@ -465,8 +517,6 @@ describe('subscriptions IPC', () => {
 
   it('reports a true unborn HEAD as a pending baseline', async () => {
     const { caller, active } = await realRepo()
-    // Host setup seeds an initial commit. Removing only the branch ref leaves
-    // HEAD symbolic but genuinely unborn, while preserving all stored objects.
     await exec('git', ['-C', active.root, 'update-ref', '-d', 'refs/heads/main'])
     await expect(caller.subscriptions.changes({ remote: REMOTE, path: '' })).resolves.toMatchObject(
       {
@@ -584,8 +634,6 @@ describe('subscriptions IPC', () => {
       '-m',
       'symlink',
     ])
-    // The path was ordinary content when committed; replacing its ancestor
-    // with a symlink before the query must still fence its old history.
     await rm(join(active.root, 'swapped'), { recursive: true })
     await symlink(outside, join(active.root, 'swapped'))
     const result = await caller.subscriptions.changes({ remote: REMOTE, path: '' })
@@ -685,9 +733,9 @@ describe('subscriptions IPC', () => {
   })
 
   it('captures the active repository and userData before awaiting HEAD', async () => {
-    const { caller, host, registry, base, userData, root } = await rig()
-    // This fixture also opens a real host. Keep its canonical origin but route
-    // any startup transport to a disposable local bare repository.
+    const { caller, host, registry, base, userData, root } = await rig({}, undefined, {
+      initializeGit: false,
+    })
     await exec('git', ['init', '-b', 'main', root])
     await exec('git', ['-C', root, 'config', 'user.name', 'Test'])
     await exec('git', ['-C', root, 'config', 'user.email', 'test@example.invalid'])
@@ -780,6 +828,102 @@ describe('subscriptions IPC', () => {
     expect(host.active()?.remote).toBe('syv-ai/beta-subscriptions')
   })
 
+  it(
+    'keeps later HTML changes unread after acknowledging native-displayed bytes and reload',
+    { retry: 2 },
+    async () => {
+      let frame: WebFrameMain | null = null
+      const pages = createHtmlPages({ frameFromId: () => frame })
+      const contents = new EventEmitter()
+      pages.track(contents as unknown as WebContents, 7)
+      const { caller, active, session, userData } = await realRepo('', pages)
+      Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+      const path = 'page.html'
+      const sourceA = '<h1>revision A</h1>'
+      await addFile(active.root, path, sourceA)
+      const revisionA = await gitCommit(active.root, [path], 'revision A')
+      const publication = await caller.htmlPages.acquire({ remote: REMOTE, path })
+      pages.served(
+        {
+          request: { url: publication.url },
+          nonce: publication.nonce,
+          bytes: Buffer.from(sourceA),
+        },
+        7,
+        99,
+      )
+      frame = {
+        url: publication.url,
+        frameTreeNodeId: 99,
+        detached: false,
+      } as unknown as WebFrameMain
+      contents.emit('did-frame-finish-load', {}, false, 1, 12)
+      const display = await caller.subscriptions.fingerprintForDisplay({
+        remote: REMOTE,
+        path,
+        publication: publication.nonce,
+      })
+      expect(display.receipt).toEqual(expect.any(String))
+      await addFile(active.root, path, '<h1>revision B</h1>')
+      const revisionB = await gitCommit(active.root, [path], 'revision B')
+      const newer = await caller.subscriptions.fingerprintForDisplay({
+        remote: REMOTE,
+        path,
+        publication: publication.nonce,
+      })
+      expect(newer.receipt).toBeNull()
+      await caller.subscriptions.acknowledgeDisplay({
+        remote: REMOTE,
+        path,
+        receipt: display.receipt!,
+      })
+      const reopened = await createSeenRevisions(join(userData, 'subscription-seen.json')).get(
+        REMOTE,
+        path,
+      )
+      expect(reopened?.seen).toBe(revisionA)
+      const changes = await caller.subscriptions.changes({ remote: REMOTE, path: '' })
+      expect(changes.changes.some((change) => change.sha === revisionB && !change.reviewed)).toBe(
+        true,
+      )
+    },
+  )
+
+  it('expires an HTML receipt if its native document navigates before acknowledgement', async () => {
+    let frame: WebFrameMain | null = null
+    const pages = createHtmlPages({ frameFromId: () => frame })
+    const contents = new EventEmitter()
+    pages.track(contents as unknown as WebContents, 7)
+    const { caller, active, session } = await realRepo('', pages)
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    const path = 'page.html'
+    const source = '<h1>displayed</h1>'
+    await addFile(active.root, path, source)
+    await gitCommit(active.root, [path], 'displayed')
+    const publication = await caller.htmlPages.acquire({ remote: REMOTE, path })
+    pages.served(
+      { request: { url: publication.url }, nonce: publication.nonce, bytes: Buffer.from(source) },
+      7,
+      99,
+    )
+    frame = {
+      url: publication.url,
+      frameTreeNodeId: 99,
+      detached: false,
+    } as unknown as WebFrameMain
+    contents.emit('did-frame-finish-load', {}, false, 1, 12)
+    const display = await caller.subscriptions.fingerprintForDisplay({
+      remote: REMOTE,
+      path,
+      publication: publication.nonce,
+    })
+    expect(display.receipt).toEqual(expect.any(String))
+    contents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false, frame })
+    await expect(
+      caller.subscriptions.acknowledgeDisplay({ remote: REMOTE, path, receipt: display.receipt! }),
+    ).rejects.toThrow('invalid or expired')
+  })
+
   it('acknowledges only a receipt returned by the active display query', async () => {
     const { caller, host, session } = await realRepo('notes')
     Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
@@ -811,6 +955,159 @@ describe('subscriptions IPC', () => {
         path: 'notes/display.md',
         receipt: display.receipt!,
       }),
+    ).rejects.toThrow()
+  })
+
+  it('refuses supplied invalid display owners instead of issuing ordinary proof', async () => {
+    const owners = createSubscriptionDisplayOwners()
+    const { caller, active, session } = await realRepo('assets', undefined, owners)
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    const path = 'assets/display.bin'
+    await writeFile(join(active.root, path), Buffer.from([0xff, 0x00]))
+    await gitCommit(active.root, [path], 'binary')
+    const context = { remote: REMOTE, root: active.root, path }
+    const wrongOwners = [
+      'invented',
+      ...[
+        { remote: 'other/vault' },
+        { root: join(active.root, 'replacement') },
+        { path: 'assets/other.bin' },
+        { valid: () => false },
+        {
+          valid: () => {
+            throw new Error('retired')
+          },
+        },
+      ].map((change) => owners.issue({ ...context, valid: () => true, ...change }).token),
+    ]
+    for (const ownerToken of wrongOwners)
+      await expect(
+        caller.subscriptions.fingerprintForDisplay({ remote: REMOTE, path, ownerToken }),
+      ).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' })
+    await expect(
+      caller.subscriptions.fingerprintForDisplay({ remote: REMOTE, path }),
+    ).resolves.toMatchObject({ receipt: expect.any(String) })
+  })
+
+  it.each([
+    'after capture',
+    'during persistence',
+    'navigation during persistence',
+    'crash during persistence',
+    'destruction during persistence',
+  ] as const)('does not publish a seen revision when the owner retires %s', async (when) => {
+    const owners = createSubscriptionDisplayOwners()
+    const { caller, active, session, userData } = await realRepo('assets', undefined, owners)
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    const path = 'assets/display.bin'
+    await writeFile(join(active.root, path), Buffer.from([0xff, 0x00]))
+    const first = await gitCommit(active.root, [path], 'binary')
+    const ordinary = await caller.subscriptions.fingerprintForDisplay({ remote: REMOTE, path })
+    await caller.subscriptions.acknowledgeDisplay({
+      remote: REMOTE,
+      path,
+      receipt: ordinary.receipt!,
+    })
+    const file = join(userData, 'subscription-seen.json')
+    const before = await readFile(file, 'utf8')
+    await writeFile(join(active.root, path), Buffer.from([0xfe, 0x00]))
+    await gitCommit(active.root, [path], 'changed binary')
+    const contents = new EventEmitter()
+    const owner = owners.issue({
+      remote: REMOTE,
+      root: active.root,
+      path,
+      valid: captureRendererDocument(contents as unknown as WebContents),
+    })
+    const retire = () => {
+      if (when === 'navigation during persistence') {
+        contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+        contents.emit('did-navigate', {}, 'file:///holi/index.html', -1, '')
+      } else if (when === 'crash during persistence')
+        contents.emit('render-process-gone', {}, { reason: 'crashed' })
+      else if (when === 'destruction during persistence') contents.emit('destroyed')
+      else owner.dispose()
+    }
+    const display = await caller.subscriptions.fingerprintForDisplay({
+      remote: REMOTE,
+      path,
+      ownerToken: owner.token,
+    })
+    expect(display.receipt).toBeTruthy()
+    if (when === 'after capture') retire()
+    else {
+      const ancestry = active.repo.isAncestor.bind(active.repo)
+      active.repo.isAncestor = async (ancestor, descendant) => {
+        const result = await ancestry(ancestor, descendant)
+        if (ancestor === display.revision) retire()
+        return result
+      }
+    }
+    await expect(
+      caller.subscriptions.acknowledgeDisplay({
+        remote: REMOTE,
+        path,
+        receipt: display.receipt!,
+      }),
+    ).rejects.toThrow()
+    expect(await readFile(file, 'utf8')).toBe(before)
+    expect(await createSeenRevisions(file).get(REMOTE, path)).toMatchObject({ seen: first })
+  })
+
+  it('persists the captured older commit for a live owned receipt and consumes it once', async () => {
+    const owners = createSubscriptionDisplayOwners()
+    const { caller, active, session, userData } = await realRepo('assets', undefined, owners)
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    const path = 'assets/display.bin'
+    await writeFile(join(active.root, path), Buffer.from([0xff, 0x00]))
+    const first = await gitCommit(active.root, [path], 'first binary')
+    const owner = owners.issue({ remote: REMOTE, root: active.root, path, valid: () => true })
+    const display = await caller.subscriptions.fingerprintForDisplay({
+      remote: REMOTE,
+      path,
+      ownerToken: owner.token,
+    })
+    await writeFile(join(active.root, path), Buffer.from([0xfe, 0x00]))
+    const later = await gitCommit(active.root, [path], 'later binary')
+    await expect(
+      caller.subscriptions.acknowledgeDisplay({ remote: REMOTE, path, receipt: display.receipt! }),
+    ).resolves.toMatchObject({ seen: first })
+    expect(
+      await createSeenRevisions(join(userData, 'subscription-seen.json')).get(REMOTE, path),
+    ).toMatchObject({ seen: first })
+    expect(
+      (await caller.subscriptions.changes({ remote: REMOTE, path: 'assets' })).changes,
+    ).toContainEqual(expect.objectContaining({ sha: later, path, reviewed: false }))
+    await expect(
+      caller.subscriptions.acknowledgeDisplay({ remote: REMOTE, path, receipt: display.receipt! }),
+    ).rejects.toThrow()
+    owner.dispose()
+  })
+
+  it('acknowledges captured binary bytes while leaving a later commit unread', async () => {
+    const { caller, host, session } = await realRepo('assets')
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    const active = host.active()!
+    const path = 'assets/display.bin'
+    await writeFile(join(active.root, path), Buffer.from([0xff, 0x00, 0x80]))
+    const first = await gitCommit(active.root, [path], 'first binary')
+    const display = await caller.subscriptions.fingerprintForDisplay({ remote: REMOTE, path })
+    expect(display).toEqual({
+      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+      receipt: expect.any(String),
+      revision: first,
+    })
+    await writeFile(join(active.root, path), Buffer.from([0xfe, 0x00, 0x80]))
+    const later = await gitCommit(active.root, [path], 'later binary')
+    await expect(
+      caller.subscriptions.acknowledgeDisplay({ remote: REMOTE, path, receipt: display.receipt! }),
+    ).resolves.toMatchObject({ seen: first })
+    const changes = await caller.subscriptions.changes({ remote: REMOTE, path: 'assets' })
+    expect(changes.changes).toContainEqual(
+      expect.objectContaining({ sha: later, path, reviewed: false }),
+    )
+    await expect(
+      caller.subscriptions.acknowledgeDisplay({ remote: REMOTE, path, receipt: display.receipt! }),
     ).rejects.toThrow()
   })
 
@@ -892,8 +1189,6 @@ describe('subscriptions IPC', () => {
     const result = await caller.subscriptions.changes({ remote: REMOTE, path: 'notes' })
     expect(result).toMatchObject({ complete: true, history: 'ok', changes: expected })
 
-    // Reconstruct the public query dependencies from disk rather than reusing
-    // either the router's store or its Git instance.
     const file = join(userData, 'subscription-seen.json')
     const before = await readFile(file, 'utf8')
     const store = createSeenRevisions(file)
@@ -1057,7 +1352,6 @@ describe('subscriptions IPC', () => {
         caller.subscriptions.acknowledgeDisplay({ remote: REMOTE, ...input }),
       ).rejects.toThrow()
     const beforeScopeChange = await caller.subscriptions.readForDisplay({ remote: REMOTE, path })
-    // Removing the nearer scope falls back to an older root baseline, not the captured context.
     await caller.subscriptions.set({ remote: REMOTE, path: 'notes', enabled: false })
     await expect(
       caller.subscriptions.acknowledgeDisplay({

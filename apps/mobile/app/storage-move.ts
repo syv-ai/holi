@@ -5,22 +5,9 @@ import {
   vaultRelPath,
 } from '@holi/shared/mobile-path-safety'
 import { formatWikiLink, parseWikiLinks, rewriteWikiLinksLosslessly } from '@holi/shared/wiki-links'
-import { rewriteMarkdownMoveLinks } from '@holi/shared/markdown-move-links'
+import { rewriteMarkdownMoveLinks, rewriteNoteMoveLinks } from '@holi/shared/markdown-move-links'
 import type { NativeFiles, StorageCheckpointCallback } from './native-files'
-
-function utf8Encode(value: string): Uint8Array {
-  return new Uint8Array(
-    Array.from(unescape(encodeURIComponent(value)), (character) => character.charCodeAt(0)),
-  )
-}
-
-function utf8Decode(value: Uint8Array): string {
-  const hasBom = value[0] === 0xef && value[1] === 0xbb && value[2] === 0xbf
-  const content = hasBom ? value.subarray(3) : value
-  return `${hasBom ? '\uFEFF' : ''}${decodeURIComponent(
-    Array.from(content, (byte) => `%${byte.toString(16).padStart(2, '0')}`).join(''),
-  )}`
-}
+import { utf8Decode, utf8Encode } from './utf8'
 
 const prefix = 'move-'
 const suffix = '.json'
@@ -28,7 +15,7 @@ const maxJournalBytes = 16 * 1024 * 1024
 
 type Change = { path: string; before: number[] | null; after: number[] | null }
 type Journal = {
-  schema: 2 | 3
+  schema: 2 | 3 | 4
   root: string
   operationId: string
   from: string
@@ -42,15 +29,28 @@ const equal = (a: Uint8Array | null, b: Uint8Array | null) =>
   a === null
     ? b === null
     : b !== null && a.length === b.length && a.every((byte, i) => byte === b[i])
-const rewriteDocumentLinks = (text: string, documentPath: string, from: string, to: string) => {
-  const bom = text.startsWith('\uFEFF')
-  const rewritten = rewriteWikiLinksLosslessly(bom ? text.slice(1) : text, from, to)
-  const markdown = rewriteMarkdownMoveLinks(rewritten.text, documentPath, from, to)
-  return {
-    text: `${bom ? '\uFEFF' : ''}${markdown}`,
-    count: rewritten.count + (markdown !== rewritten.text ? 1 : 0),
+const rewriteDocumentLinks = (
+  text: string,
+  documentPath: string,
+  from: string,
+  to: string,
+  schema = 4,
+) => {
+  if (schema === 3) {
+    const bom = text.startsWith('\uFEFF')
+    const rewritten = rewriteWikiLinksLosslessly(bom ? text.slice(1) : text, from, to)
+    const markdown = rewriteMarkdownMoveLinks(rewritten.text, documentPath, from, to, {
+      references: false,
+    })
+    return {
+      text: `${bom ? '\uFEFF' : ''}${markdown}`,
+      count: rewritten.count + (markdown !== rewritten.text ? 1 : 0),
+    }
   }
+  const rewritten = rewriteNoteMoveLinks(text, documentPath, from, to)
+  return { text: rewritten, count: rewritten !== text ? 1 : 0 }
 }
+
 const rewriteLegacyDocumentLinks = (text: string, from: string, to: string) => {
   const bom = text.startsWith('\uFEFF')
   const rewritten = rewriteWikiLinksLosslessly(bom ? text.slice(1) : text, from, to)
@@ -90,7 +90,7 @@ function validateJournal(raw: Uint8Array, root: string, name: string): Journal {
   const candidate = value as Partial<Journal>
   if (
     Object.keys(value).sort().join(',') !== 'changes,from,operationId,root,schema,to' ||
-    ![2, 3].includes(candidate.schema as number) ||
+    ![2, 3, 4].includes(candidate.schema as number) ||
     candidate.root !== root ||
     typeof candidate.operationId !== 'string' ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -169,7 +169,7 @@ function validateJournal(raw: Uint8Array, root: string, name: string): Journal {
   const rewrite = (text: string, documentPath: string) =>
     candidate.schema === 2
       ? rewriteLegacyDocumentLinks(text, from, to)
-      : rewriteDocumentLinks(text, documentPath, from, to)
+      : rewriteDocumentLinks(text, documentPath, from, to, candidate.schema)
   const moved = rewrite(sourceText, from)
   if (!equal(decode((changes[1] as Change).after), utf8Encode(moved.text)))
     throw new Error('Invalid moved-note postimage')
@@ -230,7 +230,6 @@ async function apply(
   await checkpoint(callback, 'file', 'after', journal.operationId, change.path)
 }
 
-/** Owns durable move planning and idempotent recovery; callers serialize it with storage access. */
 export async function recoverMoves(
   adapter: NativeFiles,
   root: string,
@@ -255,9 +254,7 @@ export async function recoverMoves(
       validatedPaths.add(validated)
       foldedPaths.add(folded)
     }
-    // Check move-specific namespace constraints before any pending journal can mutate files.
     for (const change of journal.changes) await adapter.checkMovePath(root, change.path)
-    // Reject journals that omit any currently visible inbound-link file.
     const changedPaths = new Set(journal.changes.map(({ path }) => path))
     for (const entry of await adapter.list(root)) {
       if (
@@ -273,10 +270,9 @@ export async function recoverMoves(
       const rewritten =
         journal.schema === 2
           ? rewriteLegacyDocumentLinks(currentText, journal.from, journal.to)
-          : rewriteDocumentLinks(currentText, entry.path, journal.from, journal.to)
+          : rewriteDocumentLinks(currentText, entry.path, journal.from, journal.to, journal.schema)
       if (rewritten.count) throw new Error(`Move recovery omitted backlink at ${entry.path}`)
     }
-    // Check every operation's precondition before any recovery mutation.
     const states = await Promise.all(
       journal.changes.map((change) => adapter.readOptional(root, change.path)),
     )
@@ -362,11 +358,10 @@ export async function moveNote(
       })
   }
   const operationId = adapter.operationId()
-  const journal: Journal = { schema: 3, root, operationId, from: source, to: target, changes }
+  const journal: Journal = { schema: 4, root, operationId, from: source, to: target, changes }
   const name = journalName(operationId)
   const journalBytes = utf8Encode(JSON.stringify(journal))
   if (journalBytes.length > maxJournalBytes) throw new Error('Move recovery journal is too large')
-  // Validate the exact serialized evidence before publishing anything recoverMoves cannot accept.
   validateJournal(journalBytes, root, name)
   const checkPreconditions = async () => {
     for (const change of changes) {
@@ -376,13 +371,11 @@ export async function moveNote(
         throw new Error(`Move precondition changed at ${change.path}`)
     }
   }
-  // Enumeration omits symlinks; inspect every path before recording a move.
   await checkPreconditions()
   await checkpoint(callback, 'journal', 'before', operationId)
   await adapter.privatePublish(root, name, journalBytes, null)
   await adapter.privateConfirm(root, name, journalBytes)
   await checkpoint(callback, 'journal', 'after', operationId)
-  // Revalidate the complete plan immediately before mutation.
   await checkPreconditions()
   await recoverMoves(adapter, root, validatePath, callback)
   const movedBytes = await adapter.read(root, target)

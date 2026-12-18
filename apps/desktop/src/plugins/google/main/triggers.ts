@@ -1,5 +1,3 @@
-/** Account-bound, demand-driven Google trigger watches. A removed watch is never
- * reused: outstanding reads retain its old lease and cannot publish into a new one. */
 import type { CalendarOverrides } from './calendar'
 import type { GoogleData } from './data'
 import type { Disposer, PluginCtx } from '../../../main/plugin-api'

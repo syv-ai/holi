@@ -8,44 +8,56 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { saveBuffersOnBlur } from '@/lib/buffer-registry'
 import { listenForQuitFlush } from '@/lib/quit-flush'
 import { stampPlatform } from '@/lib/platform'
-import { hostPluginVaults, installedPluginsAtom } from '@/state/plugins'
+import { hostPluginVaults, installedPluginsAtom, runningPluginsAtom } from '@/state/plugins'
 import { reportUiToMain } from '@/state/ui-report'
 import { watchPendingSkills } from '@/state/skills'
 import { subscribeToUpdates } from '@/state/updates'
 import { subscribeToVault } from '@/state/vaults'
 import { subscribeToUnread } from '@/state/unread'
+import { openTabDescriptorsAtom, subscribeToWorkspaces } from '@/state/shell-tabs'
+import { activeRemoteAtom } from '@/state/vaults'
+import { tabKey } from '@/state/tab-descriptor'
 import { RENDERER_PLUGINS } from '../../plugins/renderer'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import './index.css'
 
-/** One store, so the push subscriptions outlive every component: one owned by
- *  a component would stop when it unmounts and the vault would go quietly
- *  stale. */
 const store = createStore()
 stampPlatform()
-// Fullscreen hides the lights, and the room kept for them with them.
 window.holi.window.onFullScreen((on) => {
   if (on) document.documentElement.dataset.fullscreen = ''
   else delete document.documentElement.dataset.fullscreen
 })
-// The plugins this build has: the one place the renderer imports them.
 checkPluginCatalogue(RENDERER_PLUGINS.map((p) => p.info))
 store.set(installedPluginsAtom, RENDERER_PLUGINS)
 subscribeToVault(store, RENDERER_PLUGINS)
 subscribeToUnread(store)
+subscribeToWorkspaces(store)
 subscribeToUpdates(store)
 watchPendingSkills(store)
 hostPluginVaults(store)
 reportUiToMain(store)
 
-/**
- * Main is quitting and wants buffers on disk before it commits. Subscribed
- * here, not in the editor, so it answers with no editor open. Main receives a
- * correlated success or failure response before deciding whether to quit.
- */
-listenForQuitFlush(window.holi.vault)
-// Leaving the window saves too, syntax-gated (`docs/features/editor.md`).
+listenForQuitFlush(window.holi.vault, async () => {
+  const remote = store.get(activeRemoteAtom)
+  if (remote === null) return
+  const tabs = store.get(openTabDescriptorsAtom(remote))
+  await Promise.all(
+    store
+      .get(runningPluginsAtom)
+      .flatMap((plugin) =>
+        plugin.windowClosing ? [plugin.windowClosing(remote, tabs, store)] : [],
+      ),
+  )
+  const captured = new Set(tabs.map(tabKey))
+  const currentTabs = store.get(openTabDescriptorsAtom(remote))
+  if (
+    store.get(activeRemoteAtom) !== remote ||
+    currentTabs.some((tab) => !captured.has(tabKey(tab)))
+  ) {
+    throw new Error('The active vault or open tabs changed while preparing to close')
+  }
+})
 saveBuffersOnBlur()
 
 createRoot(document.getElementById('root')!).render(

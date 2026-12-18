@@ -66,8 +66,6 @@ async function setup() {
         const capture = addresses.get(address)
         if (!capture) throw new Error('unknown address')
         valid(capture)
-        // Native evaluation dispatches before awaiting its response. Run the
-        // actual expression in its own DOM world, including nonce validation.
         const result = dom.window.eval(expression)
         if (expression.includes('hints.enableChild(true)')) childEnableCalls++
         const paused = evaluation

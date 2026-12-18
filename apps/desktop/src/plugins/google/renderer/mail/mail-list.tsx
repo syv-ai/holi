@@ -11,8 +11,9 @@ import {
   CalendarDaysIcon,
   ChevronDownIcon,
   FilePenIcon,
-  FilterIcon,
   InboxIcon,
+  Columns2Icon,
+  PanelTopIcon,
   MailXIcon,
   RefreshCwIcon,
   ReplyIcon,
@@ -22,14 +23,17 @@ import {
   StarIcon,
   XIcon,
 } from 'lucide-react'
+import { useAtomValue } from 'jotai'
+import { selectedGoogleAccountIdAtom } from '../account'
+import { useMailLabels } from '../use-mail-labels'
+import { MAIL_LABEL_NAMES, type MailLabelState } from '../../shared/mail-labels'
+import { MailLabelIndicators } from './mail-label-indicators'
 import { Badge } from '@/components/ui/badge'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -52,7 +56,6 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { LabelBadge } from '@/composites/label-badge'
 import { cn } from '@/plugin-api'
 import { ThreadMenu, type ThreadActions } from '../thread-menu'
 import { useErrorToast } from '../use-error-toast'
@@ -60,41 +63,21 @@ import { CatchUpButton, type CatchUpControl } from './catch-up-button'
 import { listStamp } from '../mail-stamp'
 import { MailMarkerStatus } from '../mail-marker-icon'
 import type { MailMarkerStatus as MarkerState } from '../use-mail-markers'
-import { CATEGORIES, MAILBOXES, initialsOf, type MailFolder } from './data'
+import { MAILBOXES, initialsOf, type MailFolder } from './data'
+import { MailLabelFilter } from './mail-header'
 import { senderIconUrl } from './sender-icon'
 import type { DraftSummary, MailState, ThreadSummary } from './use-mail'
 import { useMailListViewport } from './use-mail-list-viewport'
 
-// ── Filter Tabs ──
+type MailView = 'inbox' | 'sent' | 'drafts' | 'unread' | 'starred'
 
-/** The pills that narrow the inbox. Starred is Gmail's `is:starred`, the
- *  list's starred folder, so it and Unread are one or the other. */
-type FilterTab = 'all' | 'unread' | 'starred'
-
-const TABS: { id: FilterTab; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'unread', label: 'Unread' },
-  { id: 'starred', label: 'Starred' },
+const MAIL_VIEWS: { id: MailView; label: string; folder: MailFolder; unread: boolean }[] = [
+  { id: 'inbox', label: 'Inbox', folder: 'inbox', unread: false },
+  { id: 'sent', label: 'Sent', folder: 'sent', unread: false },
+  { id: 'drafts', label: 'Drafts', folder: 'drafts', unread: false },
+  { id: 'unread', label: 'Unread', folder: 'inbox', unread: true },
+  { id: 'starred', label: 'Starred', folder: 'starred', unread: false },
 ]
-
-/** Each Gmail tab's badge: a solid variant per tab, so a tab reads by its
- *  colour before its word. Primary and no tab say nothing. */
-const CATEGORY_BADGES = {
-  social: 'success',
-  promotions: 'warning',
-  updates: 'info',
-  forums: 'focus',
-} as const
-
-function categoryChip(
-  category: ThreadSummary['category'],
-): { label: string; variant: (typeof CATEGORY_BADGES)[keyof typeof CATEGORY_BADGES] } | null {
-  if (category === null || category === 'primary') return null
-  const label = CATEGORIES.find((c) => c.value === category)?.label
-  return label === undefined ? null : { label, variant: CATEGORY_BADGES[category] }
-}
-
-// ── Mail Preview Item ──
 
 function MailRow({
   id,
@@ -114,6 +97,7 @@ function MailRow({
       id={id}
       ref={measureRef}
       role="listitem"
+      data-host-hint
       aria-current={isSelected ? 'true' : undefined}
       tabIndex={0}
       onClick={onClick}
@@ -121,7 +105,9 @@ function MailRow({
         if (
           e.target !== e.currentTarget &&
           e.target instanceof HTMLElement &&
-          e.target.closest('button, a, input, select, textarea, [role="button"], [role="checkbox"]')
+          e.target.closest(
+            'button, a, input, select, textarea, [role="button"], [role="checkbox"], [tabindex="0"]',
+          )
         )
           return
         if (e.key === 'Enter' || e.key === ' ') {
@@ -143,8 +129,6 @@ function MailRow({
   )
 }
 
-/** A row's avatar. The icon is shown whole, inset, rather than cropped to the
- *  circle; the initials stay until it loads and stand in if it never does. */
 function SenderAvatar({ name, email }: { name: string; email: string }) {
   const icon = senderIconUrl(email)
   return (
@@ -167,6 +151,8 @@ function MailItem({
   isSelected,
   onClick,
   marker,
+  labels,
+  visible,
   onRetryMarker,
   onPrimaryMarker,
   measureRef,
@@ -175,14 +161,15 @@ function MailItem({
   isSelected: boolean
   onClick: () => void
   marker: MarkerState
+  labels: MailLabelState | undefined
+  visible: boolean
   onRetryMarker: () => void
   onPrimaryMarker: () => void
   measureRef?: Ref<HTMLDivElement>
 }) {
-  const chip = categoryChip(thread.category)
   return (
     <MailRow id={thread.id} isSelected={isSelected} onClick={onClick} measureRef={measureRef}>
-      {/* Unread indicator */}
+      {}
       <div className="flex w-2 shrink-0 justify-center pt-3 md:pt-3.5">
         {thread.unread && (
           <span
@@ -193,12 +180,12 @@ function MailItem({
         )}
       </div>
 
-      {/* Avatar: the sender's site icon, else their initials */}
+      {}
       <SenderAvatar name={thread.from.name} email={thread.from.email} />
 
-      {/* Content */}
+      {}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Sender row */}
+        {}
         <div className="mb-1 flex items-center justify-between gap-1">
           <div className="flex min-w-0 items-center gap-1">
             <span
@@ -214,7 +201,7 @@ function MailItem({
             )}
           </div>
 
-          {/* Timestamp + icons */}
+          {}
           <div className="flex shrink-0 items-center gap-1">
             <Button
               type="button"
@@ -271,7 +258,7 @@ function MailItem({
           </div>
         </div>
 
-        {/* Subject */}
+        {}
         <div className="mb-1 grid">
           <p
             className={cn(
@@ -283,23 +270,10 @@ function MailItem({
           </p>
         </div>
 
-        {/* Preview, with Gmail's tab and the person's own labels at its end:
-            one line a badge's height, so every card is as tall as the next. */}
-        <div className="flex h-5 min-w-0 items-center gap-2">
+        {}
+        <div className="flex min-h-5 min-w-0 items-center gap-2">
           <p className="type-caption min-w-0 flex-1 truncate leading-snug">{thread.snippet}</p>
-          <div className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 overflow-hidden">
-            {chip !== null && <Badge variant={chip.variant}>{chip.label}</Badge>}
-            {thread.detailsPending ? (
-              <Skeleton
-                variant="shimmer"
-                className="h-5 w-16 shrink-0"
-                role="status"
-                aria-label="Loading mail details"
-              />
-            ) : (
-              thread.labels.map((label) => <LabelBadge key={label} name={label} />)
-            )}
-          </div>
+          <MailLabelIndicators labels={labels?.labels ?? []} visible={visible} />
         </div>
       </div>
     </MailRow>
@@ -345,7 +319,6 @@ function DraftItem({ draft, onClick }: { draft: DraftSummary; onClick: () => voi
   )
 }
 
-/** Loading, in the rows' own shape. */
 function MailSkeleton({ label, measureRef }: { label: string; measureRef?: Ref<HTMLDivElement> }) {
   return (
     <div role="status" aria-label={label}>
@@ -368,7 +341,6 @@ function MailSkeleton({ label, measureRef }: { label: string; measureRef?: Ref<H
   )
 }
 
-/** The list's empty, error and disconnected states, in the block's look. */
 function ListMessage({
   icon,
   title,
@@ -394,29 +366,26 @@ function ListMessage({
   )
 }
 
-// ── Mail List ──
-
 interface MailListProps {
   mail: MailState
-  /** The account menu, full width at the top of the column. */
-  account: ReactNode
-  /** Switch mailbox from the mailbox menu. */
-  onSelectFolder: (folder: MailFolder) => void
-  /** Change inbox/unread/starred state in one navigation transaction. */
+
+  account?: ReactNode
+
   onSelectTab: (folder: MailFolder, unreadOnly: boolean) => void
   onCompose: () => void
   onOpenDraft: (draft: DraftSummary) => void
   onOpenConnections: () => void
   catchUp: CatchUpControl
-  /** What a row's context menu does to its thread. */
+
   threadActions: ThreadActions
   visible: boolean
+  singleColumn?: boolean
+  onToggleLayout?: () => void
 }
 
 export function MailList({
   mail,
   account,
-  onSelectFolder,
   onSelectTab,
   onCompose,
   onOpenDraft,
@@ -424,17 +393,24 @@ export function MailList({
   catchUp,
   threadActions,
   visible,
+  singleColumn = false,
+  onToggleLayout,
 }: MailListProps) {
+  const accountSub = useAtomValue(selectedGoogleAccountIdAtom) ?? null
   const [query, setQuery] = useState(mail.searchQuery)
   const rowIds = mail.list.kind === 'ready' ? mail.list.threads.map((thread) => thread.id) : []
+  const labels = useMailLabels({
+    remote: mail.remote,
+    accountSub,
+    ids: mail.showsDrafts ? [] : rowIds,
+  })
   const viewport = useMailListViewport(
     visible,
     rowIds,
     mail.listScope,
     mail.reportVisibleRowCount ?? (() => {}),
   )
-  // A search sent from elsewhere (an address's Filter inbox to) shows in the
-  // field, adjusted while rendering rather than in an effect.
+
   const [shownSearch, setShownSearch] = useState(mail.searchQuery)
   if (shownSearch !== mail.searchQuery) {
     setShownSearch(mail.searchQuery)
@@ -442,31 +418,25 @@ export function MailList({
   }
   const [searchOpen, setSearchOpen] = useState(false)
   const searchId = useId()
-  /** Starred is a pill on the inbox, so the title still says Inbox. */
+
   const mailbox = MAILBOXES.find((m) => m.id === mail.folder) ?? MAILBOXES[0]!
   const inbox = mail.folder === 'inbox' && !mail.searching
-  /** Sent and Drafts have no unread or starred pills. */
-  const filterable = mail.folder === 'inbox' || mail.folder === 'starred'
-  const categoryLabel = CATEGORIES.find((c) => c.value === mail.category)?.label ?? 'All tabs'
 
+  const filterable = mail.folder === 'inbox' || mail.folder === 'starred'
   const title = mail.searching
     ? 'Search'
-    : inbox && mail.category !== null
-      ? categoryLabel
+    : mail.label !== null
+      ? MAIL_LABEL_NAMES[mail.label]
       : mail.folder === 'starred'
         ? 'Starred'
         : mailbox.label
-  const unreadCount = !inbox
-    ? null
-    : mail.category === null
-      ? (mail.counts?.unread ?? null)
-      : (mail.categoryCounts?.[mail.category]?.count ?? null)
+  const unreadCount = inbox && mail.label === null ? (mail.counts?.unread ?? null) : null
 
   const clearSearch = () => {
     setQuery('')
     mail.search('')
   }
-  /** The field stays while it holds a query or a search is showing. */
+
   const searchShown = searchOpen || query !== '' || mail.searching
   const toggleSearch = () => {
     if (!searchShown) return setSearchOpen(true)
@@ -474,8 +444,6 @@ export function MailList({
     if (query !== '' || mail.searching) clearSearch()
   }
 
-  // Why the last write did not stick, and why some threads are missing: a
-  // toast each, not a line above the list (docs/ui-system.md, States).
   useErrorToast('mail-write', mail.writeError, { onClose: mail.dismissWriteError })
   const partial =
     mail.list.kind === 'ready' && !mail.showsDrafts
@@ -504,8 +472,6 @@ export function MailList({
             label: partial.label,
             onClick: () => {
               void Promise.resolve(partial.retry()).finally(() => {
-                // Sonner dismisses action toasts. Re-show the still-current
-                // warning after the retry has published its result.
                 showPartialError()
               })
             },
@@ -600,11 +566,6 @@ export function MailList({
                 ? 'Nothing unread'
                 : `Nothing in ${title}`
           }
-          description={
-            inbox && mail.category !== null
-              ? 'Gmail’s tabs only apply if your inbox uses them.'
-              : undefined
-          }
           action={
             mail.searching ? (
               <Button variant="outline" size="xs" onClick={clearSearch}>
@@ -637,17 +598,20 @@ export function MailList({
                   : { kind: 'ready' as const, marker: intent.marker }
             return (
               <ThreadMenu
-                key={thread.id}
+                key={`${mail.remote}:${accountSub}:${thread.id}`}
                 thread={displayed}
                 actions={threadActions}
                 onOpen={() => mail.openThread(thread)}
                 visible={visible}
+                labels={labels}
               >
                 <MailItem
                   thread={displayed}
                   isSelected={mail.openId === thread.id}
                   measureRef={thread.id === rowIds[0] ? viewport.rowRef : undefined}
                   marker={marker}
+                  labels={labels.get(thread.id)}
+                  visible={visible}
                   onRetryMarker={() => {
                     mail.markers.invalidate([thread.id])
                     void mail.retryMarker(thread.id)
@@ -661,7 +625,7 @@ export function MailList({
         </div>
         {list.nextPageToken !== null && (
           <div className="flex justify-center px-3 py-3">
-            {/* A button, not an infinite scroll: Gmail is rate limited. */}
+            {}
             <Button
               variant="outline"
               size="xs"
@@ -676,214 +640,213 @@ export function MailList({
     )
   })()
 
-  const tab: FilterTab =
-    mail.folder === 'starred' ? 'starred' : mail.unreadOnly && filterable ? 'unread' : 'all'
+  const selectedView: MailView =
+    mail.folder === 'starred'
+      ? 'starred'
+      : mail.folder === 'sent'
+        ? 'sent'
+        : mail.folder === 'drafts'
+          ? 'drafts'
+          : mail.unreadOnly
+            ? 'unread'
+            : 'inbox'
+  const navigationRef = useRef<HTMLDivElement>(null)
+  const viewsRef = useRef<HTMLDivElement>(null)
+  const [viewsFit, setViewsFit] = useState(true)
+  useLayoutEffect(() => {
+    const navigation = navigationRef.current
+    const views = viewsRef.current
+    if (navigation === null || views === null) return
+    const measure = () => setViewsFit(views.scrollWidth <= navigation.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(navigation)
+    observer.observe(views)
+    return () => observer.disconnect()
+  }, [])
 
-  const selectTab = (next: FilterTab) => {
-    onSelectTab(next === 'starred' ? 'starred' : 'inbox', next === 'unread')
+  const selectView = (value: string) => {
+    const view = MAIL_VIEWS.find((item) => item.id === value)
+    if (view !== undefined) onSelectTab(view.folder, view.unread)
   }
 
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
-      {/* ── Account ── */}
-      <div className="border-border shrink-0 border-b p-2">{account}</div>
-
-      {/* ── Header: the mailbox is the title's menu ── */}
-      <div className="border-border flex h-(--header-height) shrink-0 items-center justify-between border-b px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <DropdownMenu key={`mailbox-${visible ? 'visible' : 'hidden'}`}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="secondary"
-                size="lg"
-                aria-label={`Mailbox: ${mailbox.label}`}
-                className="min-w-0"
-              >
-                <span className="truncate">{mail.searching ? 'Search' : mailbox.label}</span>
-                <ChevronDownIcon
-                  data-icon="inline-end"
-                  className="text-muted-foreground"
-                  aria-hidden="true"
-                />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" size="roomy">
-              <DropdownMenuRadioGroup
-                value={mail.searching ? '' : mailbox.id}
-                onValueChange={(value) => onSelectFolder(value as MailFolder)}
-              >
-                {MAILBOXES.map((m) => (
-                  <DropdownMenuRadioItem key={m.id} value={m.id}>
-                    {m.label}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {unreadCount !== null && unreadCount > 0 && (
-            <Badge radius="full" variant="secondary">
-              {unreadCount}
-            </Badge>
-          )}
-        </div>
-
-        {/* Header tools */}
-        <div className="flex items-center gap-0.5">
-          {inbox && <CatchUpButton control={catchUp} visible={visible} />}
-          {/* Search: Gmail's own grammar, in a field that opens below */}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Search"
-                aria-expanded={searchShown}
-                aria-controls={searchShown ? searchId : undefined}
-                onClick={toggleSearch}
-              >
-                <SearchIcon aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            {visible && <TooltipContent>Search</TooltipContent>}
-          </Tooltip>
-          {/* Refresh */}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Refresh mail"
-                aria-busy={mail.refreshing}
-                disabled={mail.refreshing}
-                onClick={mail.refresh}
-              >
-                <RefreshCwIcon
-                  aria-hidden="true"
-                  className={mail.refreshing ? 'motion-pulse' : undefined}
-                />
-              </Button>
-            </TooltipTrigger>
-            {visible && <TooltipContent>Refresh</TooltipContent>}
-          </Tooltip>
-
-          {/* Gmail's tabs: the inbox's own subdivisions */}
-          {inbox && (
-            <DropdownMenu
-              key={`category-${visible ? 'visible' : 'hidden'}`}
-              onOpenChange={(open) => {
-                if (open && mail.categoryCounts === null) mail.loadCategoryCounts()
-              }}
-            >
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label={`Inbox tab: ${categoryLabel}`}>
-                  <FilterIcon aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" size="roomy">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel className="type-caption">Gmail tab</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={mail.category ?? 'all'}
-                    onValueChange={(value) =>
-                      mail.setCategory(
-                        value === 'all' ? null : (value as NonNullable<typeof mail.category>),
-                      )
-                    }
-                  >
-                    {CATEGORIES.map((category) => {
-                      const count =
-                        category.value === null
-                          ? mail.counts?.unread
-                          : mail.categoryCounts?.[category.value]
-                      const shown =
-                        typeof count === 'number'
-                          ? count
-                          : count == null
-                            ? null
-                            : `${count.count}${count.more ? '+' : ''}`
-                      return (
-                        <DropdownMenuRadioItem
-                          key={category.value ?? 'all'}
-                          value={category.value ?? 'all'}
-                        >
-                          {category.label}
-                          {shown !== null && shown !== 0 && (
-                            <span className="type-caption ml-auto tabular-nums">{shown}</span>
-                          )}
-                        </DropdownMenuRadioItem>
-                      )
-                    })}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-
-          {/* Compose */}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Compose new email"
-                onClick={onCompose}
-              >
-                <SquarePenIcon aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            {visible && <TooltipContent>Compose</TooltipContent>}
-          </Tooltip>
-        </div>
-      </div>
-
-      {searchShown && (
-        <MailSearchField
-          id={searchId}
-          query={query}
-          onChange={setQuery}
-          onSubmit={() => mail.search(query.trim())}
-          onClear={() => {
-            if (query === '' && !mail.searching) setSearchOpen(false)
-            else clearSearch()
-          }}
-          clearable={query !== '' || mail.searching}
-          focus={searchOpen}
-        />
-      )}
-
-      {/* ── Filter Tabs + Mail Content ── */}
-      <Tabs value={tab} onValueChange={(v) => selectTab(v as FilterTab)} className="min-h-0 flex-1">
-        {/* Tab bar row: only on the inbox, where the pills apply */}
-        {filterable && (
-          <div className="border-border/60 flex shrink-0 items-center overflow-x-auto border-b px-1.5 py-1.5 md:px-2">
-            <TabsList>
-              {TABS.map((t) => (
-                <TabsTrigger key={t.id} value={t.id} className="flex-none">
-                  {t.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+    <Tabs
+      value={selectedView}
+      onValueChange={selectView}
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      <div className="flex flex-1 flex-col overflow-hidden">
+        {}
+        {account === undefined ? null : (
+          <div className="border-border flex h-(--header-height) shrink-0 items-center border-b px-2">
+            <div className="min-w-0 flex-1">{account}</div>
           </div>
         )}
 
-        <TabsContent value={tab} className="max-h-full min-h-0 grow">
+        {}
+        <div className="border-border flex min-h-(--header-height) shrink-0 flex-col gap-2 border-b px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <div ref={navigationRef} className="relative min-w-0 flex-1">
+              <div
+                ref={viewsRef}
+                aria-hidden={!viewsFit}
+                inert={!viewsFit}
+                className={cn('w-max overflow-hidden', !viewsFit && 'invisible absolute')}
+              >
+                <TabsList>
+                  {MAIL_VIEWS.map((view) => (
+                    <TabsTrigger key={view.id} value={view.id} className="flex-none">
+                      {view.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </div>
+              {!viewsFit && (
+                <DropdownMenu key={`mail-views-${visible ? 'visible' : 'hidden'}`}>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      aria-label={`Mail view: ${MAIL_VIEWS.find((view) => view.id === selectedView)?.label}`}
+                    >
+                      {MAIL_VIEWS.find((view) => view.id === selectedView)?.label}
+                      <ChevronDownIcon data-icon="inline-end" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" size="roomy">
+                    <DropdownMenuRadioGroup value={selectedView} onValueChange={selectView}>
+                      {MAIL_VIEWS.map((view) => (
+                        <DropdownMenuRadioItem key={view.id} value={view.id}>
+                          {view.label}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+            {unreadCount !== null && unreadCount > 0 && (
+              <Badge radius="full" variant="secondary">
+                {unreadCount}
+              </Badge>
+            )}
+          </div>
+
+          {}
+          <div className="ms-auto flex shrink-0 items-center gap-0.5">
+            {inbox && <CatchUpButton control={catchUp} visible={visible} />}
+            {}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Search"
+                  aria-expanded={searchShown}
+                  aria-controls={searchShown ? searchId : undefined}
+                  onClick={toggleSearch}
+                >
+                  <SearchIcon aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              {visible && <TooltipContent>Search</TooltipContent>}
+            </Tooltip>
+            {}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Refresh mail"
+                  aria-busy={mail.refreshing}
+                  disabled={mail.refreshing}
+                  onClick={mail.refresh}
+                >
+                  <RefreshCwIcon
+                    aria-hidden="true"
+                    className={mail.refreshing ? 'motion-pulse' : undefined}
+                  />
+                </Button>
+              </TooltipTrigger>
+              {visible && <TooltipContent>Refresh</TooltipContent>}
+            </Tooltip>
+
+            {}
+            {!mail.showsDrafts && <MailLabelFilter mail={mail} visible={visible} />}
+
+            {onToggleLayout !== undefined && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={
+                      singleColumn ? 'Use split mail layout' : 'Use single-column mail layout'
+                    }
+                    onClick={onToggleLayout}
+                  >
+                    <>
+                      {singleColumn ? (
+                        <Columns2Icon aria-hidden="true" />
+                      ) : (
+                        <PanelTopIcon aria-hidden="true" />
+                      )}
+                    </>
+                  </Button>
+                </TooltipTrigger>
+                {visible && (
+                  <TooltipContent>
+                    {singleColumn ? 'Use split layout' : 'Use single-column layout'}
+                  </TooltipContent>
+                )}
+              </Tooltip>
+            )}
+            {}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Compose new email"
+                  onClick={onCompose}
+                >
+                  <SquarePenIcon aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              {visible && <TooltipContent>Compose</TooltipContent>}
+            </Tooltip>
+          </div>
+        </div>
+
+        {searchShown && (
+          <MailSearchField
+            id={searchId}
+            query={query}
+            onChange={setQuery}
+            onSubmit={() => mail.search(query.trim())}
+            onClear={() => {
+              if (query === '' && !mail.searching) setSearchOpen(false)
+              else clearSearch()
+            }}
+            clearable={query !== '' || mail.searching}
+            focus={visible && searchOpen}
+          />
+        )}
+
+        {}
+        <TabsContent value={selectedView} className="max-h-full min-h-0 grow">
           <div ref={viewport.viewportRef} className="h-full min-h-0 grow">
             <ScrollArea className="h-full grow [&>[data-slot=scroll-area-viewport]>div]:block! [&>[data-slot=scroll-area-viewport]>div]:h-full">
               {body}
             </ScrollArea>
           </div>
         </TabsContent>
-      </Tabs>
-    </div>
+      </div>
+    </Tabs>
   )
 }
 
-/**
- * The search field, opened from the header's Search. It wraps to show the
- * whole query and grows to fit it: its box follows the text's measured
- * height through `motion-grow`, so a new line opens rather than jumps.
- * Enter sends Gmail's grammar; Escape clears, then closes.
- */
 function MailSearchField({
   id,
   query,
@@ -899,8 +862,7 @@ function MailSearchField({
   onSubmit: () => void
   onClear: () => void
   clearable: boolean
-  /** Opened by Search, so the caret goes there; not when a search arrives
-   *  from elsewhere. */
+
   focus: boolean
 }) {
   const field = useRef<HTMLDivElement>(null)

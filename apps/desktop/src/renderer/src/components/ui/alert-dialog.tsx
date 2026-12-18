@@ -37,7 +37,6 @@ function AlertDialogOverlay({
     <AlertDialogPrimitive.Overlay
       data-slot="alert-dialog-overlay"
       className={cn(
-        // Holi: fades on the house motion (docs/ui-system.md, Motion).
         "fixed inset-0 z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs data-open:motion-in-fade data-closed:motion-out-fade",
         className
       )}
@@ -58,8 +57,6 @@ function AlertDialogContent({
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"
         className={cn(
-          // Holi: grows from its centre and shrinks back on the house motion (docs/ui-system.md, Motion).
-          // One width, the dialog's `sm`, and the dialog's padding (docs/ui-system.md, Dialogs and popovers).
           "group/alert-dialog-content fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-105 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-xl bg-popover px-5 pt-5 pb-4 text-popover-foreground ring-1 ring-foreground/10 outline-none data-open:motion-in-origin data-closed:motion-out-origin",
           className
         )}
@@ -87,8 +84,6 @@ function AlertDialogHeader({
   )
 }
 
-/** Holi: flush with the dialog, as `DialogFooter` is: end-aligned, Cancel
- *  first and the confirming action last. */
 function AlertDialogFooter({
   className,
   ...props
@@ -173,7 +168,6 @@ function AlertDialogAction({
 
 function AlertDialogCancel({
   className,
-  // Holi: Cancel is `ghost`, as in every dialog's footer.
   variant = "ghost",
   size = "default",
   ...props

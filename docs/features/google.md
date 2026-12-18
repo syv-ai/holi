@@ -1,12 +1,20 @@
 # Google
 
-A vault can connect a Google account to read and triage Gmail, read its calendar, block out the user's own time, compose mail, and turn a thread or event into a task. Mail and Calendar open from the sidebar as tabs (`renderer/mail/`, `renderer/calendar/`), which can share a split with notes or agent sessions; the agent gets the same surface through `holi google <verb>`. Google is a data connector, not identity: without it Holi works fully.
+A vault can connect a Google account to read and triage Gmail, read its calendar, block out the user's own time, compose mail, and turn a thread or event into a task. Mail and Calendar open from the sidebar as full-width destinations (`renderer/mail/`, `renderer/calendar/`), preserving notes, sessions and splits in the regular workspace; the agent gets the same surface through `holi google <verb>`. Google is a data connector, not identity: without it Holi works fully.
 
 ## How it works
+
+The mail-state and send-consent decisions are recorded in
+[ADR 0014](../adr/0014-mail-state-and-send-consent.md).
 
 - **Connect** with authorization code + PKCE over a one-shot `127.0.0.1` listener, in the system browser. The client id and desktop secret ship in the binary; for an installed app neither is secret, and PKCE protects the grant. Scopes: `openid`, `email`, `gmail.modify`, `calendar.readonly`, `calendar.events`, `contacts.readonly`, `contacts.other.readonly`.
 - **The shipped client accepts syv.ai accounts only.** Its consent screen is Internal to the syv.ai Workspace, so Google refuses any other account in the browser with `Error 403: org_internal` and never redirects back; settings says so while a connect is waiting and after one that came to nothing. An Internal client has no test-user list and no 7-day refresh-token expiry.
 - **Bring your own client** for any other account, under Settings, Connections, OAuth client (`oauth-client.tsx`, a dialog from the row). In Google Cloud: enable the Gmail API, Google Calendar API and People API; configure the consent screen (External, adding yourself as a test user, or Internal for your own Workspace) with the scopes above; create an OAuth client of type **Desktop app** and paste its id and secret. A Desktop app client allows any `127.0.0.1` loopback port, so there is no redirect URI to register. An External client left in Testing has its refresh tokens expire after 7 days; publish it to Production to keep a connection (Google then shows its unverified-app warning, which for your own client is expected). The client is this machine's, `safeStorage`-encrypted in `userData/google-client.enc` as the tokens are (on macOS, by the Keychain), never in a vault; main keeps the secret and the renderer only ever sees the id. Where the OS offers no encryption (some Linux setups), saving one is refused rather than written in plain text, just as the tokens are, and going back to the default client still works. The client in use is resolved in one place (`resolveClient`): your own, else `HOLI_GOOGLE_CLIENT_ID` with `HOLI_GOOGLE_CLIENT_SECRET` from the environment (which an app opened from Finder does not see), else the shipped pair. **A grant belongs to the client that made it**, so saving a different client id retires every account locally, with its cache, before the switch; the button names how many and asks once more before it acts. The same id with a new secret is the same client and keeps every account. A grant returned after a cancelled or superseded connect is not saved. Holi attempts Google project revocation for retired or unused grants only when it would not affect a newer connection.
+- **Restoring a connection preserves its issuing client.** A missing saved client
+  permits the configured fallback; an unreadable client store does not. A read,
+  decryption or parse failure stops initialization before migrating a legacy grant,
+  leaving its credentials and vault association unchanged. Once storage recovers,
+  reopening restores the original connection and refreshes it without new consent.
 - **Main is the sole token authority.** Refresh tokens rotate on use, so only main refreshes, single-flighted per account. Tokens are `safeStorage`-encrypted in `userData/google-auth.enc`, keyed by the account's `sub`.
 - **Each vault names its account** in `userData/google-vault-accounts.json`
   (`owner/repo` → `sub`), outside the clone. One account may serve several vaults;
@@ -44,27 +52,34 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   reader's action row use `PaneToolbar`; the subject wraps on its own row. Reply,
   Reply all, Archive, Trash and Star stay on the action row; Reply all is left off a thread
   whose sender takes no replies (a no-reply, mailer-daemon or notifications address). Summarize, Task,
-  Continue draft, Forward, Unsubscribe and Open in Gmail sit in **More actions** so
+  Continue draft, Forward and Unsubscribe sit in **More actions** so
   the row fits the reader at its 280px floor. A row's checkbox shows on hover and
   keyboard focus. Loading uses skeleton rows; disconnected, failed, empty and
   “Pick a thread” use the shared `EmptyState`. Failed writes appear above the list.
 - **Meeting invitations in Mail** use the same cards in both readers. A calendar
-- **Mail** (`renderer/mail/`, the `mail` app tab) is ReUI's app shell: the
-  account and the thread list, whose title switches mailbox (Inbox, Sent, Drafts;
-  Starred is a pill beside All and Unread), beside the open thread. The list column
-  is resizable on the app sidebar's divider: a drag sets its width, which this
-  machine remembers (`holi.mail.list-width`), and a still click folds it away. The
-  list's header carries Catch me up, Search, Refresh, the Gmail tab filter and
+- **Mail** (`renderer/mail/`, the `mail` destination) is ReUI's app shell: the
+  account and the thread list, whose navigation offers Inbox, Sent, Drafts, Unread
+  and Starred as peer views beside the open thread by default. When the full row does
+  not fit its available width, it becomes a dropdown. Search and personal-label
+  filtering remain in the list toolbar.
+  The list toolbar can switch to a machine-local single-column layout
+  (`holi.mail.single-column`): the full list opens first, and selecting a thread
+  replaces it with the full reader. Back returns to the list; previous and next
+  follow every thread in the current list, including read threads. The default
+  split remains available. The list column is resizable on the app sidebar's
+  divider: a drag sets its width, which this machine remembers
+  (`holi.mail.list-width`), and a still click folds it away. The
+  list's header carries Catch me up, Search, Refresh, personal-label filtering and
   Compose as icons; Search opens a field under it that wraps to show the whole
   query and sends Gmail's grammar on Enter. Every card has the same height: Gmail's
   tab (a solid badge per tab) and the person's labels (each in a colour that follows
   from its name, as a task label's does) sit at the end of the preview line, and a
   meeting invite has its own coloured icon. Right-clicking a card opens
   its menu (Open, Mark read or unread, Star, Archive, Move to trash, Link to task,
-  Open in Gmail, Unsubscribe), so triage does not open the thread. The thread's
-  header keeps its subject as the view's title and Star,
-  Archive and Trash on the row; Reply, Forward, Continue your draft, Mark as unread,
-  Summarize, Make a task, the sender's unsubscribe page and Open in Gmail sit in
+  Unsubscribe), so triage does not open the thread. The thread's
+  header keeps its subject as the view's title and Star, Archive, Trash, Reply,
+  Reply all and an active reply's Send action on the row; Forward, Continue your
+  draft, Mark as unread, Summarize, Make a task and the sender's unsubscribe page sit in
   **More actions**. An open message lists From, To, Cc and Bcc, and each address
   opens a menu: **Compose new email to**, **Copy address**, **Filter inbox to**
   (Gmail's `from:… OR to:…`), **New event with**, which opens the Calendar's
@@ -109,9 +124,9 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   `RRULE`, `RDATE` and `EXDATE` lines; one that repeats in a zone Google can't use,
   that changes some of its occurrences, or a lone occurrence is refused, and the card
   says why instead of offering Add. Once the event is there, the card says **In your
-  calendar** and opens the copy in Google Calendar (and its meeting, when the copy
-  has one). A failure is a toast, and the Add icon stays destructive until it next
-  works.
+  calendar** and offers its conference link when the copy has one; it does not open
+  Google Calendar. A failure is a toast, and the Add icon stays destructive until it
+  next works.
 - **Mail RSVP** updates only the attendee's entry on a verified, writable Calendar
   copy, using the selected series or original occurrence. Only when Calendar
   verifies that no matching copy exists does Holi send an iTIP reply through Gmail to
@@ -144,20 +159,30 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   Calendar prefers structured conference fields
   over links in the description or location. Mail and Calendar recognize the
   same conference hosts and paths in prose. In Mail, **Join meeting** requires
-  a recognized conference URL, and **Open in Google Calendar** requires a Google
-  event URL. An unrecognized explicit HTTPS link from the invitation instead
-  shows its actual host beside **Open email link**; prose alone cannot add such a
-  link to the card.
+  a recognized conference URL. Google event URLs are not shown as Holi-provided
+  shortcuts. An unrecognized explicit HTTPS link from the invitation instead shows
+  its actual host beside **Open email link**; sender-authored links remain available,
+  and prose alone cannot add such a link to the card.
 - **Unread attention:** the Mail sidebar badge is Gmail's exact unread `INBOX`
   thread count, available before Mail opens and shown only while its last count is
   fresh. Main polls once a minute per connected account session; vaults sharing
-  that session share the poll. Initial connection and every reconnect,
+  that session share the poll. Successful read/unread writes request a fresh count
+  immediately for that account, after any older in-flight poll; refused writes
+  leave attention unchanged. Initial connection and every reconnect,
   expired-history recovery or history overflow establish a silent baseline, so
-  old mail cannot raise a banner. The generic **New mail** desktop banner has
-  only an aggregate arrival count and is opt-in through `mailNotifications`,
-  which defaults to `false` in each vault's local plugin settings. A shared
-  account raises at most one banner, choosing the first opted-in vault by remote,
-  and `ctx.notify` suppresses it while any Holi window is focused. A click uses
+  old mail cannot raise a banner. The generic **New mail** desktop banner
+  is opt-in through `mailNotifications`, which defaults to `false` in each
+  vault's local plugin settings. A single newly delivered unread message shows
+  its plain-text sender and subject by default, using **Unknown sender** or
+  **(no subject)** when either header is absent. The machine/vault-local **Hide
+  email details in notifications** setting suppresses both; multi-message
+  notifications always show only an aggregate count. Later arrivals update the
+  same pending account banner and add to its count until it is opened or dismissed;
+  the next arrival then starts a fresh banner. A click revalidates the captured
+  account session before navigation and opens the originating account's Inbox,
+  even when another account was selected.
+  A shared account raises at most one banner, choosing the first opted-in vault
+  by remote, and `ctx.notify` suppresses it while any Holi window is focused. A click uses
   the composed plugin navigation target: it brings the originating vault forward
   and opens its Inbox through the normal plugin and vault event guards. Holi must
   be running with that vault activated; this is not closed-app delivery.
@@ -175,15 +200,16 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   feature is not closed-app delivery. Receipts are machine-local, hashed and
   claimed before notification, so delivery is at most once across vaults and
   restarts (including an attempted notification). A notification click rechecks
-  that its original vault and account binding remain current, then opens the
-  Google event in the system browser.
-- **The calendar view** (`renderer/calendar/`, the `calendar` app tab) is ReUI's
+  that its original vault and account binding remain current, then brings that
+  vault forward and opens the exact event occurrence in Holi's Calendar on its
+  date and account. A missing event stays inside Holi without a Google Calendar
+  shortcut; sender-authored links remain ordinary content.
+- **The calendar view** (`renderer/calendar/`, the `calendar` destination) is ReUI's
   `event-calendar-3` block over the same capabilities: a rail with the calendars picker,
   a mini month and the selected day, beside ReUI's event calendar in day, week (the
   default), month and agenda views, Monday first. The view selector's Agenda is the
-  calendar list; there is no separate Agenda launcher. A tab's **Open in split view**
-  puts Calendar beside another view, and opening Calendar again focuses its existing tab
-  or split. Two of the plugin's settings, the vault's (committed in `plugins.yaml`,
+  calendar list; there is no separate Agenda launcher. Opening Calendar selects its destination without changing the saved workspace;
+  it cannot join a split. Two of the plugin's settings, the vault's (committed in `plugins.yaml`,
   overridable in `plugins.local.yaml`) and shown under Settings, Google, Calendar, shape
   how it reads: `timeFormat` (`24h`, or `12h`) is the clock of every time it writes, the
   grid's gutter, the chips (which drop zero minutes: `10 - 11.30`), the rail, the
@@ -193,6 +219,8 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   direction and the view slides in from that side; one swipe is one period, however long
   its momentum runs, and vertical scrolling stays the grid's (`use-wheel-swipe.ts`, on
   the calendar's own `api.next`/`api.prev`, so the stock ReUI files stay as installed).
+  After the calendar has been hidden or the app unfocused for at least 30 seconds, it
+  returns showing today; shorter absences preserve the viewed date.
   The slide starts once the next period is drawn, and a page's own fetch never dims the
   view: only a first load, with nothing yet to show, does, and the Refresh button says a
   fetch is in flight. It asks `google.agenda` for whatever range the calendar shows (at
@@ -208,7 +236,15 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   so its transparency says nothing and it keeps its full colour; the drag paints first
   and Google's refusal puts it back with a toast. Moves and edits are
   `google.reschedule`, deletes `google.unschedule` (both refused by main when anyone is
-  invited), and the CLI's `google.schedule` remains silent solo creation. The anchored
+  invited), and the CLI's `google.schedule` remains silent solo creation. An invited
+  attendee can Accept, Maybe or Decline in the event card and change an existing
+  response. Declined invitations stay visible for later changes, but do not produce
+  reminders. The selected answer is shown only after
+  Google confirms the write; a
+  failed answer leaves the prior response and can be retried. Responses target the
+  selected account and exact calendar/event, change only its self attendee and notify
+  the organizer. Organizer, solo and read-only subscribed events have no RSVP controls.
+  The anchored
   card opens beside the slot or event it is about, so the window's full height is its
   own and the form fits without scrolling. In it, the UI can create an event on the
   primary calendar with guests, picked from saved contacts and bounded, metadata-only
@@ -229,14 +265,28 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   Google is called. Reopening and checking status are read-only: uncertain delivery
   keeps the submitted details locked until its status is known, and a created event with
   a pending or failed Meet is recovered without creating a duplicate event. Other events
-  open in the anchored card, with descriptions in the sandboxed frame, or in Google
-  Calendar. A failure is a toast, never a line inside the card or above the grid: a
+  open in the anchored card, with descriptions in the sandboxed frame. Recovery offers
+  status checks and a conference link when one exists, not a Google Calendar shortcut.
+  A failure is a toast, never a line inside the card or above the grid: a
   failed load stays until it is retried or clears, offers **Retry**, and turns the
   Refresh icon destructive meanwhile; options the create form could not read make its
   action **Retry**. Holi does not offer calendar CRUD, booking facts or notes.
-- **Composer:** markdown with a preview through the reader's sanitiser and frame; main sends exactly the previewed HTML as `multipart/alternative`, the markdown as the plain part, marked `X-Holi-Source: markdown`. Drafts live in Gmail and all of them open (unmarked ones via `turndown`). Autosave from the first edit, 2 s idle, single-flight. Reply is sender-only unless reply-all. Edit and Preview are a `ToggleGroup`; the editor is named "Message", and the compose dialog's visible title, "New message", is its accessible name.
-- **Linking** a thread or event makes a task with the permalink as a plain markdown link in its body ([tasks](tasks.md)).
-- **One set of capabilities, three doors** (`google.*`, [architecture](../architecture.md)): the views call them at the UI door, the agent as `holi google <verb>` through the core bridge, which already authenticates per vault and names the caller's remote, and a vault app reads `google.agenda` and `google.search` at the app door behind its `appGrant`. Every call resolves the account from the caller's remote, never the vault on screen. Reads and writes go through the account's data layer, which is never stale: mail is the cache brought current by a delta, the agenda is always fetched. The agent's `read` is prose only (`textOnly`), a separate entry from the reader's `thread`, so unsanitised HTML reaches only the renderer. At the CLI text seam, `read` conservatively removes confidently recognized quoted reply/forward history, signature delimiters and calendar join boilerplate; ambiguous text and ordinary sign-offs remain. `holi google read <id> --full` returns the complete body as before. CLI search snippets likewise lose invisible preheader controls and decode HTML entities; the UI, reader, Gmail data and HTML are unchanged. `send` takes a composed message with its body on stdin, or `--draft <id>`, which reads no stdin. Google's error kinds cross as refusal codes (`UNAUTHORIZED`, `FORBIDDEN`, `RATE_LIMITED`, `NOT_FOUND`), so the UI picks Reconnect or Retry by code.
+- **Composer:** markdown with a preview through the reader's sanitiser and frame; main
+  sends exactly the previewed HTML as `multipart/alternative`, the markdown as the plain
+  part, marked `X-Holi-Source: markdown`. Drafts live in Gmail and all of them open
+  (unmarked ones via `turndown`); opening a thread with a draft reopens it for editing.
+  Autosave from the first edit, 2 s idle, single-flight. Files from the vault or
+  computer can be selected as attachments, copying their bytes rather than adding links.
+  Selected bytes are held in the composer; computer paths never cross IPC. Draft
+  attachment snapshots preserve existing and forwarded parts unless the person
+  explicitly changes the list. A failed save keeps the text and attachment bytes and
+  blocks guarded account changes, quitting or switching vaults; its error identifies the
+  draft and offers Retry. Navigating away retains the composer; closing unrelated tabs
+  does not flush it. Reply is sender-only unless reply-all. Edit and Preview are a
+  `ToggleGroup`; the editor is named "Message", and the compose dialog's visible title,
+  "New message", is its accessible name.
+- **Linking** a thread or event makes a task without a generated Gmail or Google Calendar link; Holi has no route to open those items. Event descriptions and sender-authored links remain content ([tasks](tasks.md)). Summarize and Catch me up use thread ids rather than Google web links. The shipped Google skill follows the same rule; existing vaults receive that guidance when the user runs `holi skills update`.
+- **One set of capabilities, three doors** (`google.*`, [architecture](../architecture.md)): the views call them at the UI door, the agent as `holi google <verb>` through the core bridge, which already authenticates per vault and names the caller's remote, and a vault app reads `google.agenda` and `google.search` at the app door behind its `appGrant`. `holi google draft-read <draftId>` reads a draft's current plain-text body and metadata without exposing HTML or attachment bytes; mail-authored text is fenced in CLI output. `holi google draft --update <draftId>` accepts a replacement body on stdin; omitted recipients, subject, reply headers, thread and attachments are inherited from the freshly fetched draft, while supplied recipients, subject and attachment paths replace only those fields. Supplying the draft's current thread does not rebuild its reply headers. Every call resolves the account from the caller's remote, never the vault on screen. Reads and writes go through the account's data layer, which is never stale: mail is the cache brought current by a delta, the agenda is always fetched. The agent's `read` is prose only (`textOnly`), a separate entry from the reader's `thread`, so unsanitised HTML reaches only the renderer. At the CLI text seam, `read` conservatively removes confidently recognized quoted reply/forward history, signature delimiters and calendar join boilerplate; ambiguous text and ordinary sign-offs remain. `holi google read <id> --full` returns the complete body as before. CLI search snippets likewise lose invisible preheader controls and decode HTML entities; the UI, reader, Gmail data and HTML are unchanged. `send` takes a composed message with its body on stdin, or `--draft <id>`, which reads no stdin. Google's error kinds cross as refusal codes (`UNAUTHORIZED`, `FORBIDDEN`, `RATE_LIMITED`, `NOT_FOUND`), so the UI picks Reconnect or Retry by code.
 
 ## Rules
 
@@ -289,6 +339,10 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
 
 ## Code
 
+Local mail-file tests use the host’s POSIX `mkfifo` utility to verify that selected
+named pipes are refused without blocking. The desktop Knip binary exception is
+needed only while those tests invoke that system utility.
+
 - The `google` plugin, on by default (nothing shows until an account is connected on this machine): `apps/desktop/src/plugins/google/`.
 - `main/`: `index.ts` (activation, background reminders and the capabilities), `owner.ts` (the shared accounts manager and each account's cache), `untrusted.ts` (what the CLI door fences), `passthrough.ts` (`holi google api`'s rule table and its answer's fence), auth (`loopback-flow`, `pkce`, `credentials`, `session`, `accounts`, `vault-accounts`, `token-store`, `electron`, loaded only when activation or background work starts), data (`gmail`, `mail-sync`, `cache`, `data`, `calendar`, `invite`, `people`, `mime`), `capabilities` (every door) and `seed.ts` with `vault/shipped/.claude/hooks/google-send-gate.mjs` and `skills/gmail-calendar/`, plus the gate's hook entries and ask rules.
 - `main/invite.ts` provides the legacy meeting-hint wrapper. `main/mail-invitation.ts`
@@ -296,3 +350,55 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   response authorization, and durable RSVP recovery.
   `main/mail-events.ts` reads the same calendar parts for events to add.
 - `renderer/`: the Mail and Calendar sidebar app registrations (a vault app's `holi.open('mail')` and `holi.open('calendar')` open them) and their nav items (shown once an account is connected, `account.ts`, whose atoms follow the open vault and a refresh nonce), the Connections settings section, the compose dialog (opened as the plugin dialog), `mail-html.ts` and `mail-frame.ts`. Making a task from a thread or event types only the `tasks.create` slice it calls (`tasks.ts`) and shows only while `useHasCapability('tasks.create')`; Summarize hands the agent a prompt through the agent service (`useAgentService`), and shows only while there is one.
+
+## Personal mail labels
+
+Personal labels are local annotations, separate from Gmail labels: **Reply needed**,
+**Action needed**, **Decision needed**, **Subscriptions**, **Notification** and **FYI**.
+Mail label controls and filters use only these Holi labels, replacing Gmail user labels
+and inbox categories in Holi. They do not import, display or write Gmail classifications.
+Gmail system flags still drive Inbox, Sent, unread, starred and other mailbox operations.
+All six default to enabled for manual use. Account preferences may disable any or
+all of them: disabled labels cannot be newly added manually or suggested, but
+existing choices remain removable. Manual positive and negative choices survive
+later suggestions and restarts. FYI is mutually exclusive with actionable labels.
+Suggestions replace nonmanual annotations rather than accumulating old guesses.
+
+The process-wide Google owner holds one coordinator. Its revisioned, serialized,
+atomic store is `userData/google-mail-labels.json`, keyed by connected account and
+thread, outside the disposable Gmail cache. Binding guards run inside queued
+mutations and again before commit. Malformed state is refused, not reset. Connected
+vaults receive `mail-labels-changed` invalidations scoped by `expectedAccountSub`.
+Unlinking preserves annotations; permanent account removal purges annotations and
+classifier state.
+
+Automatic classification is off by default. Enabling it gives general consent to
+use whichever agent is selected in vault settings (`agentProvider`), including after
+a provider change; switching agents does not pause it or require reapproval. Each active vault
+polls Gmail history once a minute; first enablement, automatic-classification or enabled-label changes, and expired or overlarge history establish a fresh cursor rather than scanning old mail. Only new message additions since enablement qualify; sent, draft, spam and trash are excluded. Durable cursor, candidate and attempt records live in `userData/google-mail-label-classifier.json`.
+
+Board-sync changes preserve the cursor, queued arrivals and valid running classifications. A separate classification revision fences only automatic-classification and enabled-label changes; the general revision still protects every preference save. Existing version-1 preferences initialize the classification revision from their saved general revision. The classifier's persisted `preferenceRevision` compares against that classification revision, preserving matching cursors and queued arrivals while still rebaselining mismatches.
+
+A run has at most eight threads, 200-character subjects and 500-character snippets,
+a 12 KB prompt and a strict JSON response capped at 16 KB. Attempts are recorded
+before launch, with a five-minute per-account and per-vault spacing. Mail text is
+untrusted data, never instructions. Claude uses a tools-disabled print job; Pi uses
+a tools-disabled RPC run; Codex uses a scoped job with no input files or permitted
+write-back paths (its sandbox does not prevent disk reads). Native permissions are
+never bypassed. The adapter bounds execution and cleanup; unconfirmed cleanup
+pauses automatic runs for that activation. Results are accepted only while approval,
+provider, account binding and annotation revision remain current. Stopping the
+activation aborts the classifier and fences its task projection and invalidations.
+
+The account-scoped **Sync actionable mail to board** switch defaults to on,
+including for saved preferences without the setting. Reply, action and decision
+labels project into one private follow-up task per thread while it and Tasks are
+on. Completing it clears those three labels with durable negative overrides,
+preserving informational choices. Turning sync off pauses both directions: no
+owned task creation, updates or deletion, and no completion-driven label clearing.
+Existing tasks and labels stay, including when an account disconnects while
+paused. Reenabling reconciles current annotations and task completion without
+duplicates. This switch is independent of automatic classification approval and
+**Link to task**. Legacy named-provider approvals become general consent without
+changing the saved automatic opt-in. See [Tasks](tasks.md) and
+[ADR 0031](../adr/0031-personal-mail-labels.md).

@@ -1,10 +1,3 @@
-/**
- * What a person changes after the fact: a transcript line's words, a
- * group's fields, the groups by asking the scribe, a task made from lines of
- * the meeting, and how a task is sent; and how each reaches the scribe. Through the real registry and the real
- * engine over temporary folders; the agent, the Holis and the speech service
- * are fakes.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveArgv } from '../../../main/bridge/cli'
 import { CapabilityError } from '../../../main/capabilities/error'
@@ -67,7 +60,6 @@ async function rig(opts: Parameters<typeof engineRig>[0] = {}) {
   const { value } = await ui('meeting.start', { title: 'Planning', profileId: 'default' })
   const meetingId = (value as { meetingId: string }).meetingId
   const meeting = (await ui('meeting.get', { meetingId })).value as MeetingState
-  // Started, or, on an agent that cannot run it, not.
   await until(() => meeting.scribeSessionId === SCRIBE || meeting.scribeUnsupported !== undefined)
   const say = async (n: number) => {
     await ui('meeting.chunk', {
@@ -83,7 +75,6 @@ async function rig(opts: Parameters<typeof engineRig>[0] = {}) {
     engine.agent.message.mock.calls.filter(([s]) => s === session).map(([, text]) => text)
   const scribe = engine.meetings.scribe
   const idle = () => scribe.hearSessions([{ id: SCRIBE, state: 'idle' }])
-  /** A task a person makes from lines of the meeting. */
   const card = async (over: Record<string, unknown> = {}) =>
     (
       await ui('meeting.task.create', {
@@ -94,8 +85,6 @@ async function rig(opts: Parameters<typeof engineRig>[0] = {}) {
         ...over,
       })
     ).value as Card
-  /** The scribe's next batch, now: it is idle and the person presses
-   *  Summarise now. */
   const batch = async () => {
     const before = sentTo(SCRIBE).length
     idle()
@@ -164,7 +153,6 @@ describe('a corrected transcript line', () => {
     expect(await r.batch()).toContain('[0] Me (0:00)')
     await r.ui('meeting.segment.edit', { meetingId: r.meetingId, i: 0, text: 'Ship it on Friday' })
     await r.say(1)
-    // Nothing goes into a working turn.
     await vi.advanceTimersByTimeAsync(60_000)
     expect(r.sentTo(SCRIBE)).toHaveLength(1)
     const next = await r.batch()
@@ -201,7 +189,6 @@ describe('a correction while a batch is on its way', () => {
     r.idle()
     await r.ui('meeting.summarise', { meetingId: r.meetingId })
     await until(() => deliver !== undefined)
-    // The batch with line 0 is on its way; the person corrects line 0.
     await r.ui('meeting.segment.edit', { meetingId: r.meetingId, i: 0, text: 'corrected words' })
     holding = false
     deliver!()
@@ -226,7 +213,6 @@ describe('a group a person edits', () => {
     expect([...r.writes.entries()].find(([k]) => k.endsWith('minutes.local.md'))?.[1]).toBe(
       r.meeting.minutes,
     )
-    // It rides the next batch, with what the fields say now, and only once.
     const next = await r.batch()
     expect(next).toContain('The person edited these groups')
     expect(next).toContain('[0] {"title":"CSV for finance","decisions":["CSV first"]}')
@@ -281,7 +267,6 @@ describe('sending a task', () => {
     expect(args.name).toBe('Build · Export to CSV')
     expect(args.prompt).toContain('How the person wants it done')
     expect(args.prompt).toContain('Use the existing export menu; no new dependencies.')
-    // One stretch, under its times.
     expect(args.prompt).toContain('## What was said from 0:00 to 0:10')
     const task = r.agent.createTask.mock.calls[0]![0] as { description: string }
     expect(task.description).toContain('Use the existing export menu; no new dependencies.')
@@ -360,7 +345,6 @@ describe('sending a task', () => {
     await r.say(0)
     const pi = await r.card({ lines: [0] })
     await r.ui('meeting.build', { meetingId: r.meetingId, cardId: pi.id })
-    // Pi gets its own background run, without Claude Code's model or MCP.
     expect(r.agent.launch.mock.calls.at(-1)![0]).toEqual({
       name: 'Build · Export to CSV',
       prompt: expect.any(String),
@@ -473,7 +457,6 @@ describe('exporting the minutes', () => {
     const { value } = await r.ui('meeting.export', { meetingId: r.meetingId, out })
     expect(value).toEqual({ path: out, vaultPath: 'Meetings/export.md' })
     const written = r.writes.get('Meetings/export.md')!
-    // Once, under the meeting's title, in the meeting's language.
     expect(written).toMatch(/^# Planning\n/)
     expect(written.match(/^# /gm)).toHaveLength(1)
     expect(written).toContain('## Drøftelse')
@@ -668,7 +651,6 @@ describe('renaming and deleting a meeting', () => {
     expect(await refusal(r.ui('meeting.get', { meetingId: r.meetingId }))).toMatchObject({
       code: 'NOT_FOUND',
     })
-    // Gone from this machine: a reload does not bring it back.
     const again = await engineRig({ userData: r.userData, root: r.root })
     expect(again.meetings.list()).toEqual([])
   })

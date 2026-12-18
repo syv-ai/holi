@@ -25,13 +25,6 @@ async function scratch(): Promise<string> {
   return join(d, 'github-auth.enc')
 }
 
-/**
- * A stand-in for Electron's `safeStorage`.
- *
- * Deliberately **not** the identity function: a store that "worked" by writing
- * the plaintext straight through would pass an identity-backed round-trip test,
- * and refusing to write plaintext is the one thing this module exists to do.
- */
 const MARKER = 'enc:'
 
 interface FakeStorage extends SafeStorageLike {
@@ -83,8 +76,6 @@ describe('TokenStore', () => {
   })
 
   it('writes no plaintext token to disk', async () => {
-    // The assertion that actually pins encrypted storage. Read the raw bytes rather
-    // than going back through the store, because the store is the thing on trial.
     const file = await scratch()
     await new TokenStore(file, fakeStorage()).write(auth())
 
@@ -148,7 +139,6 @@ describe('TokenStore', () => {
   })
 
   it('reads null when the file does not exist', async () => {
-    // First launch. Signed out is a state, not an error.
     expect(await new TokenStore(await scratch(), fakeStorage()).read()).toBeNull()
   })
 
@@ -159,16 +149,12 @@ describe('TokenStore', () => {
   })
 
   it('reads null when the envelope version is unknown', async () => {
-    // A file written by a future format. Signing the user out is recoverable;
-    // guessing at the bytes is not.
     const file = await scratch()
     await writeFile(file, JSON.stringify({ v: 99, data: 'ZW5jOg==' }), 'utf8')
     expect(await new TokenStore(file, fakeStorage()).read()).toBeNull()
   })
 
   it('reads null when decryption fails', async () => {
-    // A keychain re-keyed by an OS upgrade. This must be a sign-out, not a
-    // crash on launch — there is no way back from a crash on launch.
     const file = await scratch()
     const storage = fakeStorage()
     await new TokenStore(file, storage).write(auth())
@@ -178,8 +164,6 @@ describe('TokenStore', () => {
   })
 
   it('throws EncryptionUnavailableError rather than writing plaintext', async () => {
-    // Linux with no keyring, or macOS before app.whenReady(). A token in a
-    // plaintext file is precisely what encrypted storage exists to prevent.
     const file = await scratch()
     const storage = fakeStorage()
     storage.available = false
@@ -260,7 +244,6 @@ describe('TokenStore', () => {
   })
 
   it('clears when nothing is stored', async () => {
-    // Sign-out can be pressed twice, and the second press is not a failure.
     const store = new TokenStore(await scratch(), fakeStorage())
     await expect(store.clear()).resolves.toBeUndefined()
   })

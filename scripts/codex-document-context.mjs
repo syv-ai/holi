@@ -13,7 +13,6 @@ const contains = (request, role, marker) =>
   marker.length > 0 &&
   request?.input?.some((item) => item.role === role && text(item).includes(marker))
 
-/** Verify captured native requests and lifecycle observations, not serialized marker presence. */
 export function validateDocumentContextProof(proof) {
   const errors = []
   const fail = (condition, message) => {

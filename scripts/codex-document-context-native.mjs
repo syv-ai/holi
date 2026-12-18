@@ -21,7 +21,6 @@ const text = (message) =>
     ? message.content
     : (message?.content ?? []).map((part) => part.text ?? '').join('')
 
-/** Capture native developer context without using a person's configuration or credentials. */
 export async function runNativeDocumentContext({ binary = process.env.CODEX_BIN, output } = {}) {
   if (!binary || !output) throw Error('Supply CODEX_BIN and an explicit output directory')
   if (process.platform !== 'darwin')
@@ -38,7 +37,6 @@ export async function runNativeDocumentContext({ binary = process.env.CODEX_BIN,
     throw Error('CODEX_BIN must name the native Mach-O executable, not a JavaScript launcher')
   }
   output = resolve(output)
-  // Never overwrite a previous proof or its failure diagnostics.
   await mkdir(output, { recursive: false, mode: 0o700 })
   const proof = {
     schema,

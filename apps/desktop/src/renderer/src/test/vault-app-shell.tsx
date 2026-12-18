@@ -1,5 +1,3 @@
-/** Test adapter for the real retained-tab renderer. A plugin supplies its
- * surface through the same registry seam as production, never a core import. */
 import { Provider, createStore, getDefaultStore, useAtomValue } from 'jotai'
 import { emptyVaultSnapshot, type ColorScheme } from '@holi/shared'
 import { Button } from '@/components/ui/button'
@@ -23,7 +21,6 @@ import {
 import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 import { act, render } from './render'
 
-/** Change the actual theme input, without exposing writable core state to plugins. */
 export function setTestColorScheme(scheme: ColorScheme): void {
   getDefaultStore().set(colorSchemeAtom, scheme)
 }
@@ -71,7 +68,6 @@ export function mountVaultAppShell(surface: Surface) {
     ]),
   })
   install(true)
-  // Both open but unvisited: rendering the shell must not execute either.
   store.set(shellWorkspaceAtom, (ws) =>
     selectEntry(openTab(openTab(openTab(ws, paths[0]!), paths[1]!), 'away'), 'away'),
   )

@@ -19,12 +19,6 @@ function selectionFor(paths: readonly FieldPath[]): Selection {
   return root
 }
 
-/**
- * Select own-property paths while retaining array shape and order. A terminal
- * path wins over any narrower selections, so overlapping selectors are
- * order-independent. Missing object properties are omitted; null/scalar values
- * reached before a path ends become null (including at the root).
- */
 export function projectJsonFields(value: unknown, paths: readonly FieldPath[]): unknown {
   const root = selectionFor(paths)
 

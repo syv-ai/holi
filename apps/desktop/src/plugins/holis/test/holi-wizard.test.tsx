@@ -1,10 +1,3 @@
-/**
- * The new-Holi wizard: it explains, then walks who a Holi is, what it does,
- * what it may do without asking and a habit, and creates it through the one
- * create path; then the approval opens, as for any new Holi. A bare `Edit` is
- * refused before anything is written, and `learn` is only the explaining
- * steps.
- */
 import { render, screen, waitFor } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
@@ -22,7 +15,6 @@ vi.mock('../renderer/holis-cap', () => ({
 vi.mock('../renderer/habits-cap', () => ({
   habitsCap: { save: (...a: unknown[]) => save(...a) },
 }))
-// The automations plugin is on: its `schedules.save` is offered.
 vi.mock('@/lib/trpc', () => ({
   trpc: { cap: { names: { query: async () => ['schedules.save'] } } },
 }))
@@ -67,25 +59,11 @@ function setup(mode: 'create' | 'learn') {
 
 const next = () => userEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
-/**
- * Enter a line of free text as one paste rather than key by key. Typing
- * re-renders the whole wizard per character, and this flow enters some eighty
- * of them: two thirds of the first test's time, which ran it past Vitest's 5 s
- * on a loaded machine. No step here is about keystrokes; the two fields that
- * act on Enter are still typed.
- */
 async function fill(label: string, text: string) {
   await userEvent.click(screen.getByLabelText(label))
   await userEvent.paste(text)
 }
 
-/**
- * The whole wizard in one test: seven steps, some sixteen clicks, each a step
- * the wizard renders. With the typing gone that is still ~3 s on a busy
- * machine, too close to Vitest's 5 s default for one flow, so it gets the
- * budget of a long test. A budget only bounds a failure; every wait in it is
- * on a condition.
- */
 const WHOLE_FLOW = { timeout: 15_000 }
 
 test('walks the steps and creates a Holi, then asks for approval', WHOLE_FLOW, async () => {
@@ -101,7 +79,6 @@ test('walks the steps and creates a Holi, then asks for approval', WHOLE_FLOW, a
   expect(screen.getByText('On a schedule')).toBeTruthy()
   await next()
 
-  // Who it is: the name follows the face until typed.
   const name = screen.getByLabelText('Name') as HTMLInputElement
   expect(name.value).toBe('Captain')
   await userEvent.clear(name)
@@ -115,14 +92,12 @@ test('walks the steps and creates a Holi, then asks for approval', WHOLE_FLOW, a
   await fill('Documents it takes', 'kunder/**/*.md')
   await next()
 
-  // What it may do: a bare Edit is refused, a folder becomes its rule.
   await userEvent.type(screen.getByLabelText('Another Claude Code rule'), 'Edit{Enter}')
   expect(screen.getByText(/lets a run write anywhere/)).toBeTruthy()
   await userEvent.type(screen.getByLabelText('A folder it may write'), 'tilbud{Enter}')
   expect(screen.getByText('Edit(tilbud/**)')).toBeTruthy()
   await next()
 
-  // A habit, written off.
   await userEvent.click(screen.getByRole('switch', { name: 'Give it a habit' }))
   expect(screen.getByRole('button', { name: 'Continue' })).toHaveProperty('disabled', true)
   await fill('What it does each time', 'Digest kunder/.')
@@ -151,7 +126,6 @@ test('walks the steps and creates a Holi, then asks for approval', WHOLE_FLOW, a
       },
     }),
   )
-  // Not approved by making it: the approval opens, as for any new Holi.
   expect(store.get(holiWizardAtom)).toBeNull()
   expect(store.get(pendingApprovalAtom)?.holi.id).toBe('proposal')
   expect(await screen.findByText('Run Proposal on this machine?')).toBeTruthy()

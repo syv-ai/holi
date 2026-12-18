@@ -18,9 +18,6 @@ function setup(over: Record<string, unknown> = {}) {
 
 test('renders one row per descriptor, in the list’s own order', () => {
   setup()
-  // Asserted against the list, never a hardcoded number, so adding a setting is
-  // adding a row and nothing else. The RITUAL's subset: a preference it does
-  // not ask about renders in the settings tab instead (`askedAtBirth`).
   const rows = screen.getAllByRole('group')
   expect(rows).toHaveLength(RITUAL_SETTING_DESCRIPTORS.length)
   expect(rows.map((r) => r.getAttribute('data-setting'))).toEqual(
@@ -34,8 +31,6 @@ test('every row says what it is, and the act says where to change them later', (
     const row = screen.getByRole('group', { name: d.label })
     expect(within(row).getByText(d.explanation)).toBeInTheDocument()
   }
-  // A step that changes something and does not say where to change it later
-  // is a dead end for anyone who wants to change their mind. Said once.
   expect(screen.getByText(SETTINGS_FILE)).toBeInTheDocument()
 })
 
@@ -66,8 +61,6 @@ test('the transforms are one row of several switches', async () => {
   expect(within(row).getAllByRole('switch')).toHaveLength(CORE_TRANSFORMS.length)
 
   await userEvent.click(within(row).getByRole('switch', { name: /Fix links when a file moves/ }))
-  // The whole block comes back, not just the switch that moved: a patch naming
-  // one transform must not read as an answer about the others.
   expect(onChange).toHaveBeenCalledWith('hooks', {
     relink: false,
     'normalize-md': true,
@@ -84,15 +77,12 @@ test('a transform switch shows the vault’s current answer', () => {
 })
 
 test('warns about the shared-vault collision on the daily-note row', () => {
-  // This sentence is the reason the row exists: the collision is said out loud
-  // rather than guessed from the collaborator count.
   setup()
   const row = screen.getByRole('group', { name: 'Keep a daily note' })
   expect(within(row).getByText(/everyone writes the same file/i)).toBeInTheDocument()
 })
 
 test('falls back to the descriptor default when an answer is missing', () => {
-  // A vault whose settings file predates a row still renders it.
   setup({ colorScheme: undefined })
   const row = screen.getByRole('group', { name: 'Appearance' })
   const fallback = RITUAL_SETTING_DESCRIPTORS.find((d) => d.key === 'colorScheme')!

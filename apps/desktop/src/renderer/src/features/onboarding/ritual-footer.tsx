@@ -5,14 +5,12 @@ import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/cn'
 import type { Act } from '@/state/onboarding-flow'
 
-/** What the footer's right-hand button does on an act, and what Enter does. */
 export interface RitualPrimary {
   label: string
   run: () => void
   disabled?: boolean
 }
 
-/** The ritual's foot: Back or Dismiss on the left, the act's primary action on the right. */
 export function RitualFooter({
   act,
   view,
@@ -30,7 +28,6 @@ export function RitualFooter({
   dismissible: boolean
   naming: boolean
   submitting: boolean
-  /** The one-time awakening of "Create vault". */
   waking: boolean
   primary: RitualPrimary | undefined
   onBack: () => void

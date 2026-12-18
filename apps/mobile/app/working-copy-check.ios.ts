@@ -3,7 +3,6 @@ import { createWorkingCopy, prepareWorkingCopyTree } from './working-copy'
 import { nativeFiles } from './native-files.ios'
 import { nativeWorkingCopy } from './native-working-copy.ios'
 
-/** Exercise the public status interface against a managed clone supplied by the native fixture. */
 export async function runWorkingCopyCheck(root: string, remote: string, branch: string) {
   try {
     const status = await createWorkingCopy(nativeWorkingCopy, { root, remote, branch }).status()
@@ -20,7 +19,6 @@ export async function runWorkingCopyCheck(root: string, remote: string, branch: 
 
 export type TreeFixtureMutation = { kind: 'ignore' | 'inventory' | 'head'; head?: string }
 
-/** Exercise real preparation; synthetic races model edits outside the storage queue. */
 export async function runWorkingCopyTreeCheck(
   root: string,
   remote: string,

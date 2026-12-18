@@ -313,7 +313,6 @@ function result(
       else tr.replaceWith(edit.range.from, edit.range.to, edit.replacement.content)
     }
     tr.doc.check()
-    // Changes name a position inside their replacement; deletes name surviving source content.
     const mapped = operator === 'c' ? caretPosition : tr.mapping.map(caretPosition, 1)
     const bounded = Math.max(0, Math.min(mapped, tr.doc.content.size))
     const position =
@@ -438,8 +437,6 @@ export function planVimOperator(state: EditorState, request: VimOperatorRequest)
     const lastBlock = lastLine.block
     const lastBlockLines = logicalLines(lastBlock)
     const lastLineIndex = lastBlockLines.findIndex((candidate) => candidate.from === lastLine.from)
-    // A doubled operator may consume complete logical lines, but may not leave a
-    // partially selected multiline textblock at the far end of its range.
     if (lastBlockLines.length > 1 && lastLineIndex !== lastBlockLines.length - 1) return rejected()
     const from = block.from - 1
     const to = lastBlock.to + 1

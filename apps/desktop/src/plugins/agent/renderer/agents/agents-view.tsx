@@ -1,20 +1,5 @@
 /**
- * The Agents mode's main view (docs/features/agent-sessions.md, The Agents
- * view): one of six things, picked in the sidebar.
- *
- * - **Home**, what a tab with nothing selected shows: that no session is
- *   open there, and New session. Never the Inbox, which is its own row.
- * - **The Inbox**: the sessions waiting on you, what the agent told you
- *   (`holi agent notify`, needs-you, mentions; docs/features/agent-inbox.md),
- *   and what other plugins add there (a Holi's report that asked for you).
- * - **History**: every conversation and run, open or closed, by day, with
- *   the search and its filter. Opening one puts it back in Sessions.
- * - **Memory**: what the agents remember, the vault's `.holi/memory/`.
- * - **A live session**, of any agent: its terminal, filling the view.
- * - **A row another plugin added**: that plugin's own view (its slot).
- *
- * After MonoCode's `SessionPane` (MIT, Copyright (c) 2026 Nick; see
- * NOTICE.md), cut to the mock's simplicity.
+ * After MonoCode's `SessionPane` (MIT, Copyright (c) 2026 Nick; see NOTICE.md).
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Inbox, SquarePen, TerminalSquare } from 'lucide-react'
@@ -68,8 +53,6 @@ function Bar({
   )
 }
 
-/** What needs the person, in one column: the sessions waiting on a prompt or
- *  a question, then what each plugin adds. Empty, it says what lands here. */
 function InboxView(): React.JSX.Element {
   const sessions = useAtomValue(agentSessionsAtom)
   const rows = useAtomValue(sessionRowsAtom)
@@ -129,9 +112,6 @@ function InboxView(): React.JSX.Element {
   )
 }
 
-/** Nothing selected: a tab with no session in it (one restored, or the
- *  Agents tab with its session closed). New sessions start straight in their
- *  terminal, so this only offers one. */
 function HomeView(): React.JSX.Element {
   const historyEnabled = useAtomValue(activeVaultSettingsAtom)?.agentHistory ?? true
   const create = useSetAtom(newSessionAtom)
@@ -153,7 +133,6 @@ function HomeView(): React.JSX.Element {
   )
 }
 
-/** Every conversation and run, under the search that narrows them. */
 function HistoryView(): React.JSX.Element {
   return (
     <>
@@ -170,8 +149,6 @@ function HistoryView(): React.JSX.Element {
   )
 }
 
-/** A managed Pi RPC process is not the person's native Pi TUI. Show only
- * status Pi reported, with follow-ups sent to this specific process. */
 function PiRunView({ session }: { session: AgentSession }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const [text, setText] = useState('')
@@ -253,7 +230,6 @@ function PiRunView({ session }: { session: AgentSession }): React.JSX.Element {
   )
 }
 
-/** What the agents remember, each memory opening its file. */
 function MemoryView(): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   return (
@@ -263,8 +239,7 @@ function MemoryView(): React.JSX.Element {
       </Bar>
       <div className="min-h-0 flex-1 overflow-y-auto" data-agents-memory="">
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-6 py-6">
-          {/* Keyed on the vault: another vault starts from loading, never
-              from the last one's memories. */}
+          {}
           <MemoryList key={remote ?? ''} />
         </div>
       </div>
@@ -272,14 +247,6 @@ function MemoryView(): React.JSX.Element {
   )
 }
 
-/**
- * A live session: its terminal, the whole view, and nothing drawn over it.
- * The agent's own TUI is the interface; what Holi adds is around it (the
- * sidebar row, its menu, the tab). A window of the view's own: the one its
- * New session opened, or a new window onto it that closes with the view (a
- * background session goes on without it; a session Holi runs is its
- * terminal, which stays).
- */
 function SessionView({ id, visible }: { id: string; visible: boolean }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const session = useAtomValue(agentSessionsAtom).find((row) => row.id === id)
@@ -290,8 +257,6 @@ function SessionView({ id, visible }: { id: string; visible: boolean }): React.J
   const [terminal, setTerminal] = useState<{ remote: string | null; id: string } | null>(
     owned === undefined ? null : { remote, id: owned },
   )
-  // A vault change renders before the old effect cleans up. Never give the
-  // next vault the previous window's id, even for that first render.
   const terminalId = terminal?.remote === remote ? terminal.id : null
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -316,20 +281,14 @@ function SessionView({ id, visible }: { id: string; visible: boolean }): React.J
     }
     return () => {
       gone = true
-      // The window closes with the view. Main keeps a session's own
-      // terminal open: only a window onto a background session ends.
       if (opened.current !== null) void agentCap.detach(remote, { id: opened.current })
       opened.current = null
-      // A closed session may become live again in the same view. Its old
-      // xterm is gone; wait for open() rather than reattaching that window.
       setTerminal(null)
       setOwned((t) => {
         const { [id]: _gone, ...rest } = t
         return rest
       })
     }
-    // Opened once per session shown (and per Retry); the geometry is only
-    // where it starts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remote, id, attempt, session?.closed])
 
@@ -374,9 +333,6 @@ function SessionView({ id, visible }: { id: string; visible: boolean }): React.J
     )
   }
   return (
-    // Keyed by the terminal: an xterm is bound to the terminal it was built
-    // for, so a window opened again (a Retry, or React's dev remount, which
-    // closes the first) gets an xterm of its own rather than a blank one.
     <SessionTerminal
       key={terminalId}
       terminalId={terminalId}
@@ -389,9 +345,6 @@ function SessionView({ id, visible }: { id: string; visible: boolean }): React.J
   )
 }
 
-/** One tab's view: `selection` is what the tab shows (null, the home), so
- *  two panes can show two sessions; the sidebar's selection is the focused
- *  tab's, which the shell keeps in step. */
 export function AgentsView({
   selection,
   visible = true,
@@ -413,11 +366,8 @@ export function AgentsView({
   const sessions = useAtomValue(agentSessionsAtom)
   const slots = useAtomValue(agentsSlotsAtom)
   const slot = view.kind === 'slot' ? slots.find((s) => s.plugin === view.owner) : undefined
-  // A plugin may draw the home; the agent's own says nothing is open.
   const Home = slots.find((s) => s.home !== undefined)?.home ?? HomeView
 
-  // A session that stopped, or a plugin turned off, is no longer something to
-  // show: its tab shows the home until it is closed.
   const missing =
     (view.kind === 'session' && !sessions.some((s) => s.id === view.id)) ||
     (view.kind === 'slot' && slot?.main === undefined)
@@ -437,8 +387,6 @@ export function AgentsView({
   }
 
   return (
-    // No ground of its own: on macOS the window is glass, and the shell's
-    // `main` tints it as the vault's Transparency asks (index.css, Glass).
     <div className="flex min-h-0 flex-1 flex-col" data-agents-main={view.kind}>
       {view.kind === 'session' && !missing ? (
         sessions.find((s) => s.id === view.id)?.provider === 'pi' && view.id.length === 8 ? (

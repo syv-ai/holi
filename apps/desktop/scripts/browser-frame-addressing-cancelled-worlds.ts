@@ -7,7 +7,6 @@ import {
 } from '../src/plugins/browser/main/frame-addressing'
 import { deferred, type Check } from './browser-frame-addressing-phase-fixture'
 
-/** Observe actual native worlds across cancelled replies, not adapter cache counters. */
 export async function proveCancelledWorldStability(
   contents: WebContents,
   frame: WebFrameMain,

@@ -147,7 +147,6 @@ async function run() {
     show: true,
     webPreferences: {
       preload: join(root, 'preload.cjs'),
-      // Native input waits for frames even while this disposable window is occluded.
       backgroundThrottling: false,
       contextIsolation: true,
       sandbox: true,
@@ -340,7 +339,6 @@ async function run() {
   assert.equal((clearedOccurrences.markdown.match(/X/g) ?? []).length, 1)
   mark('native-occurrence-shortcut-vim-operator-clears-extra-edits')
 
-  // Fixture setup selects known production-schema positions; every Vim action is a trusted native key.
   await evaluate(`window.richTextVimFixture.setup('<p>a👩‍💻bc</p>',1)`)
   await key('Escape')
   await key('v')
@@ -781,9 +779,6 @@ async function run() {
   await evaluate(`window.richTextVimFixture.setup('<p>target</p>',7)`)
   await key('Escape')
   await key('v', [shortcut])
-  // sendInputEvent sends the shortcut key but Electron does not dispatch the
-  // operating-system paste event for it; exercise the same native clipboard
-  // insertion through webContents after the shortcut reaches the focused editor.
   if ((await state()).markdown === 'target') win.webContents.paste()
   await wait(
     `window.richTextVimFixture.state().markdown === ${JSON.stringify(`target${clipboardToken}`)}`,
@@ -801,7 +796,6 @@ async function run() {
     pastedDocument: (await state()).markdown,
   })
 
-  // Production schema samples include marks, links, wiki links, code, lists, tables, and Mermaid.
   const schema = initialState.json.content.map((node: { type: string }) => node.type)
   for (const type of [
     'heading',

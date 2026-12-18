@@ -41,7 +41,6 @@ import {
 } from "@/components/ui/tooltip"
 import { RepeatIcon } from "lucide-react"
 
-/** Event color presets; each stays legible on light and dark surfaces. */
 const EVENT_CALENDAR_COLORS: Array<{ name: string; value: string }> = [
   { name: "Blue", value: "var(--color-blue-500)" },
   { name: "Emerald", value: "var(--color-emerald-500)" },
@@ -55,63 +54,26 @@ const EVENT_CALENDAR_COLORS: Array<{ name: string; value: string }> = [
   { name: "Indigo", value: "var(--color-indigo-500)" },
 ]
 
-/**
- * Drag-ghost surfaces, shared verbatim by every view. A move CARRIES the
- * event: the dnd engine attaches a full clone to the cursor
- * (data-slot=event-calendar-drag-carry), so this in-grid ghost is only the
- * dashed placeholder for the snapped drop slot. A resize STRETCHES instead:
- * the chip itself at the proposed extent, dashed rather than solid.
- */
 const EVENT_CALENDAR_GHOST = {
   move: "rounded-sm border border-dashed border-(--ec-event-color)/50 bg-(--ec-event-color)/8",
   resize:
     "rounded-sm border border-dashed border-(--ec-event-color)/70 overflow-hidden",
   invalid: "bg-destructive text-destructive-solid-foreground",
   invalidResize: "bg-destructive text-destructive-solid-foreground",
-  /** Applied to the clone inside an invalid resize ghost. */
   invalidContent:
     "bg-destructive text-destructive-solid-foreground dark:bg-destructive **:text-inherit",
 } as const
 
-/**
- * Fade-out truncation for stacked timed blocks, where squeezed cascade
- * columns clip titles into a mash of glyphs; a right-edge mask fade reads
- * cleaner than an ellipsis at those widths. Masked ONLY below a 10rem
- * container: mask-image forces text off subpixel antialiasing, so masking
- * wide chips makes the whole grid read bolder and shimmer while resizing.
- * Wide chips keep the plain ellipsis. Exported for consumer renderEvent.
- */
 const EVENT_CALENDAR_FADE_TRUNCATE =
   "w-full truncate @max-[10rem]:text-clip @max-[10rem]:[mask-image:linear-gradient(to_right,#000_calc(100%-0.75rem),transparent)] @max-[10rem]:rtl:[mask-image:linear-gradient(to_left,#000_calc(100%-0.75rem),transparent)]"
 
-/**
- * The drag-to-create selection, shared by every view, with the range printed
- * inside. `box` is the timed grid's single minute-positioned rectangle;
- * `segment` is one day-cell slice of a multi-cell draft, rounded only on the
- * run's two ends so it reads as one box rather than a row of them.
- *
- * Holi: a clear brand-tinted fill and no outline (colour, not borders; see
- * docs/ui-system.md), where upstream draws a dashed outline over a faint
- * wash. `hover` is Holi's too: the slot a click would create, fainter.
- */
 const EVENT_CALENDAR_SLOT_DRAFT = {
   box: "rounded-sm bg-primary/25",
   segment: "",
   segmentStart: "rounded-s-sm",
   segmentEnd: "rounded-e-sm",
-  /**
-   * The wash for segmented views, on the CELL not the overlay: the overlay
-   * stacks above the chips, so tinting it would wash them instead.
-   */
   surface: "bg-primary/20",
   hover: "rounded-sm bg-primary/10",
-  /**
-   * The range readout. `leading-none` is load-bearing: the shortest timed
-   * draft is one snap interval tall (16px at the default 15-minute snap and
-   * 4rem hour height), and looser leading renders ~18px, clipped by the
-   * draft's own overflow-hidden.
-   */
-  // Holi: foreground text, never brand text on its own brand tint.
   label:
     "text-foreground truncate px-1 py-0.5 text-[0.6875rem] leading-none font-medium",
 } as const
@@ -126,7 +88,6 @@ interface EventCalendarChipContextValue<TData = unknown> {
 const EventCalendarChipContext =
   createContext<EventCalendarChipContextValue<any> | null>(null)
 
-/** The chip's subject; usable inside renderEvent content and chip children. */
 function useEventCalendarEventChip<
   TData = unknown,
 >(): EventCalendarChipContextValue<TData> {
@@ -144,21 +105,11 @@ interface EventCalendarEventProps<TData = unknown> extends Omit<
   "children"
 > {
   segment: EventCalendarSegment<TData>
-  /** Replaces the default chip CONTENT; the wrapper stays calendar-owned. */
   children?: ReactNode
-  /**
-   * Static drag clone: the chip as-is but inert - no gestures, resize
-   * handles, selection/drag state, focus or pointer events.
-   */
   preview?: boolean
   asChild?: boolean
 }
 
-/**
- * The one interactive event element in every view. The wrapper owns a11y,
- * data attributes, selection and drag/resize wiring; content comes from
- * children, else renderEvent, else the built-in default.
- */
 function EventCalendarEvent<TData = unknown>({
   segment,
   className,
@@ -187,14 +138,10 @@ function EventCalendarEvent<TData = unknown>({
     (state) => state.drag?.occurrence.key === occurrence.key,
     { calendar: instance }
   )
-  // reactive, unlike gestures.canResize: api.setInteractions({ resize })
-  // must add/remove the handles without waiting for an unrelated re-render
   const resizeOn = useEventCalendarSelector<TData, boolean>(
     (state) => state.interactions.resize,
     { calendar: instance }
   )
-  // A preview clone must never inherit the source's selected/dragging state
-  // (the drag key matches, which would dim the clone itself).
   const isSelected = preview ? false : isSelectedRaw
   const isDragging = preview ? false : isDraggingRaw
 
@@ -205,8 +152,6 @@ function EventCalendarEvent<TData = unknown>({
   const interactive = view !== "agenda" && !preview
   const timedBlock = inTimeGrid && !isBar
   const horizontalBar = isBar && !inTimeGrid
-  // >= compactEventMinutes renders the stacked (title over time) layout, where
-  // squeezed cascade columns fade-truncate instead of clipping into neighbors
   const stackedBlock =
     timedBlock &&
     (segment.endMin ?? 0) - (segment.startMin ?? 0) >=
@@ -214,14 +159,13 @@ function EventCalendarEvent<TData = unknown>({
 
   const defaultContent = (
     <>
-      {/* leading dot for single-row chips (month cells, all-day bars); a
-          time-grid block takes its color from the tinted surface instead, and
-          in its stacked layout a dot would sit alone on the first line */}
+      {
+
+}
       {!timedBlock && (
         <span
           aria-hidden
           data-slot="event-calendar-event-dot"
-          // -me-0.5 tightens only the dot-to-title gap; the chip keeps gap-1.5
           className="-me-0.5 size-1.5 shrink-0 rounded-full bg-(--ec-event-color)"
         />
       )}
@@ -239,8 +183,8 @@ function EventCalendarEvent<TData = unknown>({
       >
         {event.title}
       </span>
-      {/* month cells are narrow: a compact never-shrinking start time keeps
-          the title readable; grids show the full range */}
+      {
+}
       {!occurrence.allDay &&
         segment.isStart &&
         (view === "month" ? (
@@ -269,9 +213,6 @@ function EventCalendarEvent<TData = unknown>({
     </>
   )
 
-  // Per-day time text for a multi-day event: "From 9:00 AM", "All day",
-  // "Until 5:00 PM". Boundaries come from the occurrence vs segment.day, never
-  // the packing flags - lane merging rewrites those on shared segments.
   const agendaTimeText = (() => {
     if (view !== "agenda") return ""
     if (occurrence.allDay) return settings.i18n.labels.allDay
@@ -306,7 +247,6 @@ function EventCalendarEvent<TData = unknown>({
     )
   })()
 
-  // Agenda default row: time column, color-dot badge, plain title
   const agendaDefaultContent = (
     <>
       <span className="text-muted-foreground w-40 shrink-0 truncate tabular-nums">
@@ -327,10 +267,6 @@ function EventCalendarEvent<TData = unknown>({
     </>
   )
 
-  // Memoized so a drag - which re-renders the lane on every pointer move -
-  // never re-invokes the consumer's renderEvent per frame: a referentially
-  // stable element lets React skip the custom subtree instead of flickering it.
-  // The render fns are deps, so an inline arrow from the consumer defeats it.
   const customContent = useMemo(() => {
     const renderProps = { occurrence, segment, view, isDragging, isSelected }
     return view === "agenda"
@@ -356,15 +292,10 @@ function EventCalendarEvent<TData = unknown>({
     occurrence.allDay,
     { locale: settings.locale }
   )
-  // native hover tooltip text; a formatter returning undefined drops the title
   const label = settings.i18n.functions.formatEventLabel
     ? settings.i18n.functions.formatEventLabel(event.title, timeLabel)
     : `${event.title}, ${timeLabel}`
 
-  // Optional styled tooltip (viewConfig.eventTooltip, default off). It replaces
-  // the native title so the two never stack, and a preview never gets one. A
-  // falsy renderEventTooltip result (including the false/"" of `cond && <node>`)
-  // falls back to the label; an empty label leaves no content and skips it.
   const tooltipOpts =
     typeof viewConfig.eventTooltip === "object" ? viewConfig.eventTooltip : null
   const tooltipContent =
@@ -380,9 +311,6 @@ function EventCalendarEvent<TData = unknown>({
 
   const showResize =
     interactive && resizeOn && !event.readOnly && event.resizable !== false
-  // Hover grip pill (mirrors the gantt bars) marking the resize direction.
-  // Shown on compact sub-compactEventMinutes blocks too: the 1.5rem chip
-  // min-height leaves edge room without colliding with the centered title.
   const grip = (
     <span
       aria-hidden
@@ -477,25 +405,18 @@ function EventCalendarEvent<TData = unknown>({
             : ""
         }`
       }
-      // A background tint alone conveys selection, so the chip is a real toggle
-      // wherever it is interactive (agenda rows never select, previews are inert).
       aria-pressed={interactive ? isSelected : undefined}
       aria-hidden={preview || undefined}
       tabIndex={preview ? -1 : undefined}
-      // merged, not spread: every tint, ring and dot reads --ec-event-color,
-      // so a consumer style prop must not replace it (base uses mergeProps)
       style={
         {
           "--ec-event-color": event.color ?? "var(--color-primary)",
           ...style,
         } as CSSProperties
       }
-      // Consumer handler first, then the calendar's own, matching the order
-      // mergeProps gives base, so neither side loses its listener.
       onPointerDown={(e: React.PointerEvent<HTMLButtonElement>) => {
         onPointerDown?.(e)
         e.stopPropagation()
-        // suppress the trailing slot-create click when this press yields no drag
         markChipPress(instance)
         if (interactive) gestures.beginMove(e, segment)
       }}
@@ -503,9 +424,7 @@ function EventCalendarEvent<TData = unknown>({
         onClick?.(e)
         e.stopPropagation()
         if (wasRecentDrag()) return
-        // consumer first: e.preventDefault() opts out of built-in selection
         settings.onEventClick?.(occurrence, e)
-        // the agenda is a read-only list: a click never selects/focuses a row
         if (e.defaultPrevented || view === "agenda") return
         instance.api.selectEvent(occurrence.key)
       }}
@@ -519,16 +438,11 @@ function EventCalendarEvent<TData = unknown>({
         "focus-visible:ring-ring/50 outline-none focus-visible:ring-2",
         preview && "pointer-events-none",
         view === "agenda"
-          ? // plain list row: color lives in the dot badge, not a tinted pill;
-            // hover AND selection surfaces are owned by the agenda row wrapper
+          ?
             "gap-3 rounded-md text-sm"
           : cn(
-              // @container removes intrinsic sizing; only grid chips are containers
-              // py-1: room above/below inline badges (attendee pill etc.)
               "@container gap-1.5 rounded-sm px-1.5 py-1 leading-normal",
-              // soft tint + inset ring, not an accent border: legible on both themes
               "bg-(--ec-event-color)/15 hover:bg-(--ec-event-color)/25",
-              // a flat tint reads darker on a dark surface, so lift it there
               "dark:bg-(--ec-event-color)/20 dark:hover:bg-(--ec-event-color)/30",
               "inset-ring inset-ring-(--ec-event-color)/15",
               "transition-[background-color,box-shadow] duration-150",

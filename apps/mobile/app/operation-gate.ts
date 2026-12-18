@@ -23,7 +23,6 @@ export function validateStoragePath(raw: string): VaultRelPath {
   return path
 }
 
-/** Serialize a checkout: reads refuse pending Git recovery; writes recover it before storage. */
 export async function withVaultOperation<T>(
   adapter: NativeFiles,
   root: string,
@@ -44,7 +43,6 @@ export async function withVaultOperation<T>(
         })
     } else {
       await adapter.recoverGit(canonicalRoot)
-      // A false success must not expose an unresolved native transaction to storage.
       if (await adapter.gitRecoveryPending(canonicalRoot))
         throw Object.assign(new Error('Vault Git recovery did not finish'), {
           refusal: {

@@ -1,42 +1,29 @@
 import { ChildProcess } from 'node:child_process'
 
-/** `empty` is authenticated native Job zero; `not-started` proves no helper was created. */
 export type OwnedCompletion = 'empty' | 'not-started'
 
 export interface ManagedOwnedChild extends ChildProcess {
-  /** Always present on Windows; omitted on POSIX. Never inferred from a missing pid. */
   readonly ownedCompletion?: Promise<OwnedCompletion>
 }
 
-/** Cleanup authority for this exact launch, not for a pid or a later replacement.
- * @public plugin seam */
+/** @public */
 export interface OwnedProgramCleanupLease {
-  /** Idempotent: resolve only after physical drain; retain the failure if drain cannot be proved. */
   revoke(): Promise<void>
 }
 
-/** Private retained-launch seam. The backend need not expose its native conduit. */
 interface RetainedOwnedProgramLease extends OwnedProgramCleanupLease {
-  /** First call owns admission. If aborted before the release grant, reject with
-   * signal.reason after joining the preparing broker; the caller still joins revoke.
-   * After the grant, only the native decision determines commit. */
   commit(signal?: AbortSignal): Promise<void>
 }
 
-/** Private fourth execProgram callback argument. The first argument stays the original
- * command/output error (not replaced by stderr or a later timeout); cleanup failure
- * goes in this metadata. A settled handoff carries its still-revocable lease. */
 export type RetainedExecMetadata =
   | { readonly kind: 'settled'; readonly lease?: RetainedOwnedProgramLease }
   | {
       readonly kind: 'unconfirmed'
-      /** If present, the Job was proved empty; only resource cleanup is unconfirmed. */
       readonly ownership?: 'empty'
       readonly cause: unknown
       readonly lease: OwnedProgramCleanupLease
     }
 
-/** A retained EMPTY joined, but its parent's Job handle cleanup did not. */
 export class OwnedProgramResourceCleanupError extends Error {
   declare readonly cause: unknown
 
@@ -49,13 +36,12 @@ export class OwnedProgramResourceCleanupError extends Error {
   }
 }
 
-/** @public plugin seam */
+/** @public */
 export class UnconfirmedOwnedProgramError extends Error {
   declare readonly cause: unknown
 
   constructor(
     cause: unknown,
-    /** Undefined for malformed/legacy adapters that supplied no cleanup authority. */
     readonly lease?: OwnedProgramCleanupLease,
     readonly commandError: Error | null = null,
   ) {
@@ -64,13 +50,11 @@ export class UnconfirmedOwnedProgramError extends Error {
   }
 }
 
-/** @public plugin seam */
+/** @public */
 export interface OwnedProgramResult {
   readonly code: number | null
   readonly signal: NodeJS.Signals | null
-  /** First child/stdio/collection error. Nonzero status is reported separately. */
   readonly error: Error | null
-  /** Undefined on POSIX, where callers still own process-group teardown. */
   readonly ownership: OwnedCompletion | undefined
 }
 
@@ -78,10 +62,7 @@ const joins = new WeakMap<ManagedOwnedChild, Promise<OwnedProgramResult>>()
 const outputGraceMs = 5000
 const ignoreLateError = () => undefined
 
-/** Call synchronously after launch, before events. Callers keep reading output and
- * requesting stop as before, through child.kill on Windows. Rejoins share the first
- * observation (including platform), not another race against the receipt.
- * @public plugin seam */
+/** @public */
 export function joinOwnedProgram(
   child: ManagedOwnedChild,
   platform: NodeJS.Platform,
@@ -96,7 +77,6 @@ export function joinOwnedProgram(
     reject = rej
   })
   joins.set(child, promise)
-  // Owners may wait until stop to await this promise, but observation starts now.
   void promise.catch(ignoreLateError)
 
   if (platform === 'win32') observeWindowsOwnedProgram(child, resolve, reject)
@@ -112,7 +92,6 @@ export function joinOwnedProgram(
 }
 
 type OwnedStatus = Pick<OwnedProgramResult, 'code' | 'signal'>
-// HANDOFF belongs to the private exec adapter, never to ManagedOwnedChild.
 type WindowsExecChild = ChildProcess & {
   readonly ownedCompletion?: Promise<OwnedCompletion | 'handoff'>
 }
@@ -128,9 +107,6 @@ interface WindowsExecPolicy {
   }
 }
 
-/** The shared Windows join. Exec supplies error/stop policy and, only in retained
- * mode, the ACK and handoff policy. None of those policies can substitute for
- * status, output settlement, or the receipt. */
 export function observeWindowsOwnedProgram(
   child: WindowsExecChild,
   complete: (result: OwnedProgramResult) => void,
@@ -195,7 +171,6 @@ export function observeWindowsOwnedProgram(
       for (const output of outputs) {
         if (output.settled) continue
         record(new Error(`Owned program ${output.name} did not settle within ${outputGraceMs} ms`))
-        // destroy() requests teardown; only the stream can report its completion.
         output.awaitingClose = true
         output.stream?.destroy()
       }
@@ -204,7 +179,6 @@ export function observeWindowsOwnedProgram(
 
   const kill = child.kill
   const ownKill: ChildProcess['kill'] = function (this: ChildProcess, signal) {
-    // The owned adapter's kill is a stop request, not Node's signal-zero probe.
     if (signal === 0) return ChildProcess.prototype.kill.call(this, 0)
     const result = kill.call(this, signal)
     boundOutput()
@@ -215,7 +189,6 @@ export function observeWindowsOwnedProgram(
     if (child.kill === ownKill) child.kill = kill
   })
 
-  // Handle child errors before looking at the adapter's receipt (including getters).
   detach.push(
     observeErrors(child, (failure, fromChild) => {
       record(failure)
@@ -279,7 +252,6 @@ export function observeWindowsOwnedProgram(
     const receipt: unknown = child.ownedCompletion
     if (receipt == null)
       throw new TypeError('Windows owned program has no authenticated ownership completion')
-    // Even a valid completion literal is not proof without a receipt container.
     if (typeof receipt !== 'object' && typeof receipt !== 'function')
       throw new TypeError('Invalid Windows ownership receipt container')
     void Promise.resolve<unknown>(receipt).then((value) => {
@@ -299,8 +271,6 @@ export function observeWindowsOwnedProgram(
       advance()
     }, unconfirmed)
   } catch (cause) {
-    // Covers receipt property access and synchronous failures subscribing to a
-    // Promise. Promise.resolve itself assimilates foreign thenables safely.
     queueMicrotask(() => unconfirmed(cause, true))
   }
   return { record, canAcknowledge }
@@ -314,8 +284,6 @@ function observeErrors(child: ChildProcess, onError: (error: Error, fromChild: b
     source.on('error', record)
     detach.push(() => {
       source.off('error', record)
-      // Proof failure may precede native teardown. Keep late errors handled
-      // without retaining the join or changing its reported first error.
       source.on('error', ignoreLateError)
     })
     if ('errored' in source && source.errored) record(source.errored)

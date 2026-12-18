@@ -1,24 +1,29 @@
-/**
- * Google's renderer side (docs/features/google.md): Mail and Calendar, their
- * nav items once an account is connected, and the Connections section of the
- * settings tab.
- */
 import { Cable, CalendarDays, Mail } from 'lucide-react'
 import { PLUGINS_FILE, PLUGINS_LOCAL_FILE } from '@holi/shared'
-import { openTabAtom, type RendererPlugin } from '@/plugin-api'
+import { openTabAtom, type RendererPlugin, type SidebarApp } from '@/plugin-api'
 import { GOOGLE_INFO } from '../info'
-import { MAIL_ATTENTION_EVENT, OPEN_MAIL_EVENT } from '../shared/types'
+import {
+  MAIL_ATTENTION_EVENT,
+  OPEN_CALENDAR_EVENT,
+  OPEN_MAIL_EVENT,
+  type OpenCalendarEventRequest,
+  type OpenMailEventRequest,
+} from '../shared/types'
 import { googleConnectedAtom } from './account'
 import { ConnectionsSection } from './connections-section'
+import { mailLabelsChanged } from './use-mail-labels'
 import { CalendarView } from './calendar/calendar-view'
 import { CalendarSettingsSection } from './calendar/calendar-settings-section'
 import { MailShell } from './mail/mail-shell'
 import { mailAttentionChanged, mailUnreadAtom, startMailAttention } from './mail-attention-state'
 import { requestMailNavigationAtom } from './mail-navigation'
+import { activeRemoteRevisionValueAtom } from '@/plugin-api'
+import { requestCalendarNavigationAtom, isOpenCalendarEventRequest } from './calendar-navigation'
 
-export const googleRenderer: RendererPlugin = {
+export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp[] } = {
   info: GOOGLE_INFO,
   events: {
+    'mail-labels-changed': mailLabelsChanged,
     [MAIL_ATTENTION_EVENT]: mailAttentionChanged,
     [OPEN_MAIL_EVENT]: ({ remote, payload }, store) => {
       if (
@@ -27,8 +32,31 @@ export const googleRenderer: RendererPlugin = {
         (payload as { mailbox?: unknown }).mailbox !== 'inbox'
       )
         return
-      store.set(requestMailNavigationAtom, { remote, mailbox: 'inbox' })
+      const request = payload as Partial<OpenMailEventRequest>
+      if (
+        request.mailbox !== 'inbox' ||
+        typeof request.expectedAccountSub !== 'string' ||
+        typeof request.expectedBindingRevision !== 'string' ||
+        request.expectedBindingRevision.length === 0
+      )
+        return
+      store.set(requestMailNavigationAtom, {
+        remote,
+        mailbox: 'inbox',
+        expectedAccountSub: request.expectedAccountSub,
+        expectedBindingRevision: request.expectedBindingRevision,
+      })
       store.set(openTabAtom, { kind: 'app', id: 'mail' })
+    },
+    [OPEN_CALENDAR_EVENT]: ({ remote, payload }, store) => {
+      if (!isOpenCalendarEventRequest(payload)) return
+      const request: OpenCalendarEventRequest = payload
+      store.set(requestCalendarNavigationAtom, {
+        ...request,
+        remote,
+        remoteRevision: store.get(activeRemoteRevisionValueAtom),
+      })
+      store.set(openTabAtom, { kind: 'app', id: 'calendar' })
     },
   },
   vault: (remote, store) => startMailAttention(remote, store),
@@ -42,6 +70,8 @@ export const googleRenderer: RendererPlugin = {
       keepMounted: true,
       visible: googleConnectedAtom,
       unreadAtom: mailUnreadAtom,
+      sidebar: 'own',
+      shortcut: '⇧⌘M',
     },
     {
       id: 'calendar',
@@ -51,6 +81,8 @@ export const googleRenderer: RendererPlugin = {
       render: CalendarView,
       keepMounted: true,
       visible: googleConnectedAtom,
+      sidebar: 'own',
+      shortcut: '⇧⌘C',
     },
   ],
   settingsSections: [
@@ -60,8 +92,6 @@ export const googleRenderer: RendererPlugin = {
       icon: Cable,
       description: 'The accounts this vault reads mail and calendar from.',
       headings: [],
-      // Nothing on disk in the vault: a Google grant is the machine's, held by
-      // main's credential storage, and the renderer never sees a token.
       files: [],
       Component: ConnectionsSection,
     },

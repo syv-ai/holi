@@ -36,7 +36,6 @@ function checked<T>(operation: (error: interop.Reference<NSError>) => T): T {
   return value
 }
 
-/** Narrow iOS adapter; intentionally does not expose status, commit or merge operations. */
 export const nativeGit = {
   version(): string {
     return HoliNativeGit.alloc().init().embeddedVersion()

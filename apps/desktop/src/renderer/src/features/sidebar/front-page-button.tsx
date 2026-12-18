@@ -6,18 +6,20 @@ import { SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar'
 import { useTabLook } from '@/features/shell/tab-look'
 import { frontPageAtom } from '@/state/front-page'
 import { railTooltip } from './rail-tooltip'
+import { RailShortcutHint } from './sidebar-apps'
+import type { DestinationItemProps } from './sidebar-apps'
 
-/**
- * The footer's first button: the vault's front page (docs/features/home.md)
- * forward where it is open, else in the pane in front; ⌘-click opens it
- * beside. Its tooltip says what the front page is.
- */
 export function FrontPageButton({
   activeId,
   onOpen,
+  item,
+  hintSide = 'top',
 }: {
+  hintSide?: 'right' | 'top'
   activeId: string | null
   onOpen: (beside: boolean) => void
+
+  item?: DestinationItemProps
 }) {
   const frontPage = useAtomValue(frontPageAtom) ?? null
   const look = useTabLook()
@@ -29,19 +31,21 @@ export function FrontPageButton({
         : look(frontPage).title
   const active = frontPage !== null && activeId === frontPage
   return (
-    <SidebarMenuItem>
-      <SidebarMenuButton
-        tooltip={railTooltip('Front page', what)}
-        isActive={active}
-        aria-current={active ? 'page' : undefined}
-        aria-label={`Front page, ${what}`}
-        onClick={(event) => onOpen(event.metaKey || event.ctrlKey)}
-        variant="fill"
-        size="rail"
-      >
-        <HouseIcon aria-hidden="true" />
-        <span>Front page</span>
-      </SidebarMenuButton>
+    <SidebarMenuItem {...item}>
+      <RailShortcutHint shortcutId="frontPage.open" side={hintSide}>
+        <SidebarMenuButton
+          tooltip={railTooltip('Front page', what, 'frontPage.open')}
+          isActive={active}
+          aria-current={active ? 'page' : undefined}
+          aria-label={`Front page, ${what}`}
+          onClick={(event) => onOpen(event.metaKey || event.ctrlKey)}
+          variant="fill"
+          size="rail"
+        >
+          <HouseIcon aria-hidden="true" />
+          <span>Front page</span>
+        </SidebarMenuButton>
+      </RailShortcutHint>
     </SidebarMenuItem>
   )
 }

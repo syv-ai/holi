@@ -1,13 +1,3 @@
-/**
- * The event form's fields, from ReUI's `event-calendar-3` block: a calendar
- * date picker, a 15-minute time select and a calendar's colour dot, plus a
- * location field that offers places used before. Times and dates read in the
- * person's language, as the rest of the Agenda does.
- *
- * Dropped from the block: the guests combobox and the calendar select. Holi
- * never invites anyone (an invitation emails them, `docs/features/google.md`)
- * and writes only to the primary calendar.
- */
 import { memo, type CSSProperties } from 'react'
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
@@ -27,7 +17,6 @@ import { useTimeFormat } from './calendar-settings'
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
-// 15-minute time steps shared by the start/end selects.
 const TIME_STEPS = Array.from(
   { length: 96 },
   (_, i) => `${pad(Math.floor(i / 4))}:${pad((i % 4) * 15)}`,
@@ -37,8 +26,6 @@ const TIME_OPTIONS = {
   '12h': TIME_STEPS.map((value) => ({ value, label: clockLabel(value, '12h') })),
 } satisfies Record<TimeFormat, { value: string; label: string }[]>
 
-/** A calendar's color swatch (matches the round event-chip dots). The colour
- *  is Google's, not a token: there is no token for "Jane's calendar". */
 export function CalendarDot({ color }: { color: string }) {
   return (
     <span
@@ -49,9 +36,6 @@ export function CalendarDot({ color }: { color: string }) {
   )
 }
 
-/** Start/end 15-minute time picker (96 options), plus an off-grid value an
- *  event already has. Memoised: its options are most of the form's render, so
- *  typing a title must not redraw them (pass a stable `onChange`). */
 export const TimeSelect = memo(function TimeSelect({
   id,
   value,
@@ -90,7 +74,6 @@ export const TimeSelect = memo(function TimeSelect({
   )
 })
 
-/** Calendar-date picker; value is a "yyyy-MM-dd" string. */
 export function DateField({
   id,
   value,
@@ -131,10 +114,6 @@ export function DateField({
 
 const MAX_PLACES = 8
 
-/**
- * A location: free text, with the places in `suggestions` that contain what is
- * typed dropping below it (all of them, most recent first, while it is empty).
- */
 export function LocationField({
   id,
   value,
@@ -145,7 +124,6 @@ export function LocationField({
   id?: string
   value: string
   onChange: (value: string) => void
-  /** Ranked by the caller: filtered here, never re-sorted. */
   suggestions: readonly string[]
   disabled?: boolean
 }) {

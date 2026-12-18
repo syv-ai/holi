@@ -553,7 +553,6 @@ async function prepareEnvironment(env) {
 
 function seatbeltPolicy(root) {
   const escaped = root.replaceAll('"', '\\"')
-  // Match the native producer's read-only, network-denied version probe.
   return `(version 1) (allow default) (deny network*) (deny file-write*) (allow file-write* (subpath "${escaped}") (literal "/dev/null"))`
 }
 

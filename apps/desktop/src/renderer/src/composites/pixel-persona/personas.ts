@@ -1,30 +1,13 @@
-/**
- * The Holis' faces: pixel personas on a 32×32 grid, one parametric sprite
- * dressed per character (hair, skin, top, glasses, beard, height). In the dark
- * theme the same character suits up as a superhero: suit, cape, mask and a 7
- * on the chest.
- *
- * From syv.ai's website personas (syv.ai's own `lib/personas.ts`): the
- * generator and the ten looks are theirs. Here each one is a character, named
- * by `@holi/shared`'s `HOLI_MASCOTS`, not the person it was drawn after. The
- * colours are the figures' own paint, categorical identity, not theme tokens.
- *
- * Pure and browser-safe. Draw at whole multiples of the grid so every pixel
- * stays sharp; a tall character stands `TALL_LIFT` pixels higher, its head
- * above the frame, so whatever draws it lets it out of its box.
- */
 import { holiMascotOf, type HoliMascot } from '@holi/shared'
 
 type Hair = 'short' | 'quiff' | 'curly' | 'shaved' | 'fringe' | 'sidepart' | 'swept'
 type Top = 'tee' | 'shirt' | 'blazer' | 'jacket' | 'sweater'
 type Face = 'stubble' | 'beard' | 'goatee'
 
-/** The superhero a character becomes in the dark. */
 type Hero = {
   suit: string
   cape: string
   mask: string
-  /** The shield behind the 7. */
   emblem: string
 }
 
@@ -34,30 +17,22 @@ type Persona = {
   skin: string
   top: Top
   topColor: string
-  /** Second colour: the tee under a jacket, the shirt under a blazer, a shirt's collar. */
   inner?: string
   glasses?: boolean
   face?: Face
-  /** Taller than the rest: stands `TALL_LIFT` pixels higher, head above the frame. */
   tall?: boolean
   hero: Hero
 }
 
-/**
- * The grid a persona is drawn on.
- * @public exported for its test
- */
+/** @public */
 export const PERSONA_GRID = 32
 
-/**
- * How many pixels higher a tall persona stands. Its head draws above the frame.
- * @public exported for its test
- */
+/** @public */
 export const TALL_LIFT = 5
 
 const GOLD = '#f2c230'
 
-/** @public exported for its test */
+/** @public */
 export const PERSONAS: Record<HoliMascot, Persona> = {
   captain: {
     hair: 'shaved',
@@ -154,10 +129,7 @@ export const PERSONAS: Record<HoliMascot, Persona> = {
   },
 }
 
-/** The character a `mascot` names: a persona's own name, an older arcade
- *  name mapped onto its stand-in, or the strategist for anything else.
- * @public exported for its test
- */
+/** @public */
 export function personaId(name: string): HoliMascot {
   return holiMascotOf(name) ?? 'strategist'
 }
@@ -166,10 +138,6 @@ type Pose = 'rest' | 'waveA' | 'waveB'
 type Mouth = 'smile' | 'closed' | 'open'
 export type Frame = { pose: Pose; mouth: Mouth; blink: boolean }
 
-/*
-  Hair as rows of 18 columns (x 7–24) from y = 2. The head spans x 10–21.
-  H hair, h highlight, d shadow, K skin, L skin highlight, S shaved shadow.
-*/
 const HAIR: Record<Hair, string[]> = {
   short: [
     '..................',
@@ -252,7 +220,6 @@ const HAIR: Record<Hair, string[]> = {
   ],
 }
 
-/** Shift a #rrggbb colour toward black (k < 0) or white (k > 0). */
 function shade(hex: string, k: number): string {
   const n = parseInt(hex.slice(1), 16)
   const ch = [n >> 16, (n >> 8) & 255, n & 255].map((c) =>
@@ -273,7 +240,6 @@ function lum(hex: string): number {
   return 0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)
 }
 
-/** A light and a dark edge for a cloth colour, so dark clothes still read on a dark ground. */
 function edges(hex: string): { hi: string; lo: string } {
   const light = lum(hex) > 140
   return {
@@ -282,16 +248,11 @@ function edges(hex: string): { hi: string; lo: string } {
   }
 }
 
-/** A horizontal run of same-coloured pixels. */
 export type Run = { x: number; y: number; w: number; fill: string }
 
-/**
- * Compose one frame into horizontal runs of same-coloured pixels, top to bottom.
- * @public exported for its test
- */
+/** @public */
 export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
   const px = new Map<number, string>()
-  // A pixel's key: rows run from -TALL_LIFT, so offset them to stay positive.
   const key = (x: number, y: number): number => (y + 8) * 64 + x
   const set = (x: number, y: number, c: string): void => {
     px.set(key(x, y), c)
@@ -316,7 +277,6 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
   const ink = '#16171a'
   const hand = heroMode ? shade(h.suit, -0.2) : skin
 
-  // The cape hangs behind everything, with a standing collar behind the neck.
   if (heroMode) {
     const capeS = shade(h.cape, -0.3)
     rect(2, 22, 29, 31, h.cape)
@@ -327,7 +287,6 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
     rect(7, 20, 24, 21, h.cape)
   }
 
-  // Torso and arms, lit from the left.
   rect(10, 21, 21, 21, top)
   rect(8, 22, 23, 22, top)
   rect(7, 23, 24, 31, top)
@@ -341,10 +300,8 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
     rect(27, 24, 27, 31, topS)
   }
 
-  // Neckline and front.
   if (heroMode) {
     rect(13, 21, 18, 21, topS)
-    // The shield with the 7.
     rect(13, 24, 18, 26, h.emblem)
     rect(14, 27, 17, 27, h.emblem)
     rect(15, 28, 16, 28, h.emblem)
@@ -376,7 +333,6 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
     set(15, 28, inner)
     set(15, 31, inner)
   } else {
-    // Blazer or jacket open over a shirt or tee.
     rect(12, 21, 19, 31, inner)
     rect(14, 21, 17, 21, skin)
     rect(15, 22, 16, 22, skin)
@@ -413,7 +369,6 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
     }
   }
 
-  // The waving arm, two frames.
   if (f.pose !== 'rest') {
     const b = f.pose === 'waveB' ? 1 : 0
     rect(24, 22, 26, 24, top)
@@ -439,12 +394,10 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
     rect(28 + b, 14, 28 + b, 17, heroMode ? shade(hand, -0.2) : skinS)
   }
 
-  // Neck.
   rect(13, 19, 18, 20, skin)
   rect(13, 19, 18, 19, skinD)
   rect(18, 20, 18, 20, skinS)
 
-  // Head, rounded, lit from the left.
   rect(11, 6, 20, 6, skin)
   rect(10, 7, 21, 16, skin)
   rect(11, 17, 20, 17, skin)
@@ -453,13 +406,11 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
   rect(20, 17, 20, 17, skinS)
   rect(18, 18, 19, 18, skinS)
   rect(11, 8, 11, 10, skinL)
-  // Ears.
   rect(9, 11, 9, 13, skin)
   set(9, 12, skinS)
   rect(22, 11, 22, 13, skinS)
   set(22, 12, skinD)
 
-  // Facial hair.
   if (p.face) {
     const c = p.face === 'beard' ? hair : mix(skin, hair, 0.38)
     if (p.face === 'goatee') {
@@ -495,13 +446,11 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
     }
   }
 
-  // Brows, eyes, nose, mouth.
   const brow = p.hair === 'shaved' ? shade(p.hairColor, -0.25) : hairD
   const browY = p.glasses && !heroMode ? 10 : 11
   rect(12, browY, 14, browY, brow)
   rect(17, browY, 19, browY, brow)
   if (heroMode) {
-    // Domino mask over the eyes.
     rect(11, 11, 20, 13, h.mask)
     rect(11, 14, 14, 14, h.mask)
     rect(17, 14, 20, 14, h.mask)
@@ -546,7 +495,6 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
     set(21, 12, g)
   }
 
-  // Hair over the head.
   const paint: Record<string, string> = {
     H: hair,
     h: hairH,
@@ -562,9 +510,6 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
     }
   })
 
-  // Tall: the whole figure stands TALL_LIFT pixels higher, shoulders and all,
-  // and the torso runs on below to the frame's edge. The head rises above the
-  // frame (negative rows).
   let out = px
   let firstRow = 0
   if (p.tall) {
@@ -579,7 +524,6 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
     }
   }
 
-  // Merge into runs.
   const runs: Run[] = []
   for (let y = firstRow; y < PERSONA_GRID; y++) {
     let x = 0
@@ -598,19 +542,11 @@ export function drawPersona(p: Persona, f: Frame, heroMode = false): Run[] {
   return runs
 }
 
-/**
- * The head-and-shoulders window the small slots show: 20 pixels square, from
- * the top of the hair to the line of the shoulders, the head centred. A tall
- * character is drawn at everyone's height here, so heads line up in a list.
- * @public exported for its test
- */
+/** @public */
 export const HEAD_CROP = { x: 6, y: 2, size: 20 } as const
 
-/** How a persona is framed: the whole figure (32 wide, `TALL_LIFT` of
- *  headroom above the 32 rows), or the head-and-shoulders window. */
 export type PersonaCrop = 'full' | 'head'
 
-/** The box a crop occupies, in sprite pixels. */
 export function cropBox(crop: PersonaCrop): { x: number; y: number; w: number; h: number } {
   return crop === 'head'
     ? { x: HEAD_CROP.x, y: HEAD_CROP.y, w: HEAD_CROP.size, h: HEAD_CROP.size }
@@ -619,10 +555,6 @@ export function cropBox(crop: PersonaCrop): { x: number; y: number; w: number; h
 
 const cache = new Map<string, readonly Run[]>()
 
-/**
- * A character's frame as runs, cut to its crop: memoised, since a list of
- * Holis draws the same few frames over and over.
- */
 export function personaRuns(
   name: string,
   frame: Frame,

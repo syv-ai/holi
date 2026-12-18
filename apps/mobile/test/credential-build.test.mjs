@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { test } from 'vitest'
 import { snapshotCredentialSource } from '../scripts/credential-build.mjs'
@@ -21,6 +21,7 @@ test('archives committed build inputs from the mobile package directory', async 
       sourceHead,
       run: (_stage, exe, args, options) => runCommand(exe, args, { cwd, ...options }),
     })
+    await import(pathToFileURL(join(source, 'apps/mobile/scripts/build-libgit2-ios.mjs')).href)
     for (const path of ['pnpm-lock.yaml', 'apps/mobile/App_Resources/iOS/Info.plist']) {
       const { stdout } = await git('git', ['show', `${sourceHead}:${path}`], {
         cwd,

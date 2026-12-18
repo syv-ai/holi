@@ -61,7 +61,6 @@ class LayoutObserver implements ResizeObserver {
       [...this.targets].map((target) => {
         const contentRect = target.getBoundingClientRect()
         const size = [{ inlineSize: targetWidth(target), blockSize: contentRect.height }]
-        // The fixture uses no borders/padding and a 1:1 device pixel ratio.
         return {
           target,
           contentRect,
@@ -80,12 +79,8 @@ const originalResizeObserver = globalThis.ResizeObserver
 const originalOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
 const originalOffsetLeft = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetLeft')
 
-/** jsdom has no layout engine; provide the panel-group geometry the installed
- * resizable primitives observe, with a separate border-box size per target. */
 function installLayoutAdapter() {
   globalThis.ResizeObserver = LayoutObserver
-  // The installed separator sorts panels by physical position, including for
-  // keyboard resizing. Keep the group below the title bar's click coordinates.
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.matches('[data-group]')) return new DOMRect(0, 100, groupWidth, 100)
     if (this.matches('[data-panel], [data-slot="resizable-handle"]')) {
@@ -111,13 +106,20 @@ function deliverLayout() {
   act(() => observers.forEach((observer) => observer.deliver()))
 }
 
-function SidebarWidthHarness({ app = null }: { app?: string | null }) {
-  const fold = useSidebarFold(app)
+function SidebarWidthHarness({
+  app = null,
+  railWidth = 0,
+}: {
+  app?: string | null
+
+  railWidth?: number
+}) {
+  const fold = useSidebarFold(app, railWidth)
   return (
     <>
       <TitleBar
         sidebarOpen={fold.sidebarOpen}
-        sidebarWidth={fold.sidebarWidth}
+        sidebarWidth={fold.sidebarWidth + railWidth}
         leadRef={fold.leadRef}
         onToggleSidebar={fold.toggleSidebar}
       >
@@ -130,7 +132,7 @@ function SidebarWidthHarness({ app = null }: { app?: string | null }) {
           minSize={208}
           maxSize={360}
           collapsible
-          collapsedSize={48}
+          collapsedSize={railWidth ? 0 : 48}
           groupResizeBehavior="preserve-pixel-size"
           onResize={fold.onPanelResize}
         >
@@ -166,16 +168,15 @@ function createSettingsStore() {
     settings: {
       ...VAULT_SETTING_DEFAULTS,
       warnings: [],
-      foldSidebarForApps: true,
     },
   })
   return store
 }
 
-function renderHarness(app: string | null = null, store = createSettingsStore()) {
+function renderHarness(app: string | null = null, store = createSettingsStore(), railWidth = 0) {
   return render(
     <Provider store={store}>
-      <SidebarWidthHarness app={app} />
+      <SidebarWidthHarness app={app} railWidth={railWidth} />
     </Provider>,
   )
 }
@@ -207,6 +208,7 @@ afterEach(() => {
   }
   observers.clear()
   localStorage.removeItem('holi.sidebar.width')
+  localStorage.removeItem('holi.sidebar.open')
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -235,8 +237,6 @@ describe('sidebar width consumer', () => {
 
     const separator = screen.getByRole('separator')
     const startX = separator.getBoundingClientRect().left
-    // jsdom has no PointerEvent constructor; MouseEvent supplies the pointer
-    // coordinates/buttons exercised by the installed resizer's mouse path.
     fireEvent(
       separator,
       new MouseEvent('pointerdown', {
@@ -267,6 +267,7 @@ describe('sidebar width consumer', () => {
         button: 0,
       }),
     )
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 0)))
     const resizedWidth = localStorage.getItem('holi.sidebar.width')
     expect(resizedWidth).not.toBe('280')
     expect(resizedWidth).not.toBeNull()
@@ -288,6 +289,22 @@ describe('sidebar width consumer', () => {
 
     expectWidthsToAlign()
     expect(localStorage.getItem('holi.sidebar.width')).toBe(resizedWidth)
+  })
+
+  it('saves the target keyboard width before a delayed resize observation', async () => {
+    installLayoutAdapter()
+    groupWidth = 1000
+    localStorage.setItem('holi.sidebar.width', '248')
+    renderHarness()
+    deliverLayout()
+
+    const separator = screen.getByRole('separator')
+    fireEvent.keyDown(separator, { key: 'ArrowRight', shiftKey: true })
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 0)))
+    deliverLayout()
+
+    expect(localStorage.getItem('holi.sidebar.width')).toBe('298')
+    expectWidthsToAlign()
   })
 
   it('tracks expanded allocation after the group grows and shrinks while folded without saving system sizes', async () => {
@@ -357,61 +374,117 @@ describe('sidebar width consumer', () => {
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
     expectWidthsToAlign()
     expect(localStorage.getItem('holi.sidebar.width')).toBeNull()
+    expect(localStorage.getItem('holi.sidebar.open')).toBeNull()
   })
 
-  it('reconciles an app opened before matching vault settings load', async () => {
+  it.each([0, 48])(
+    'restores collapse and width with navigation rail width %s',
+    async (railWidth) => {
+      installLayoutAdapter()
+      groupWidth = 1000
+      localStorage.setItem('holi.sidebar.width', '280')
+      const view = renderHarness(null, createSettingsStore(), railWidth)
+      deliverLayout()
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+      await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+      expect(localStorage.getItem('holi.sidebar.open')).toBe('false')
+      expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBe(
+        railWidth ? 0 : 48,
+      )
+      view.unmount()
+
+      const collapsed = renderHarness(null, createSettingsStore(), railWidth)
+      deliverLayout()
+      expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+      expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBe(
+        railWidth ? 0 : 48,
+      )
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Expand sidebar' }))
+      await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+      expect(localStorage.getItem('holi.sidebar.open')).toBe('true')
+      expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBeCloseTo(280, 0)
+      collapsed.unmount()
+
+      renderHarness(null, createSettingsStore(), railWidth)
+      deliverLayout()
+      expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
+    },
+  )
+
+  it.each([0, 48])('remembers keyboard folds with navigation rail width %s', async (railWidth) => {
     installLayoutAdapter()
     groupWidth = 1000
-    const store = createStore()
-    store.set(activeRemoteAtom, 'team/workspace')
-    const view = renderHarness('calendar', store)
+    localStorage.setItem('holi.sidebar.width', '280')
+    const view = renderHarness(null, createSettingsStore(), railWidth)
+    deliverLayout()
+    fireEvent.keyDown(screen.getByRole('separator'), { key: 'Enter' })
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 0)))
+    deliverLayout()
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    expect(localStorage.getItem('holi.sidebar.width')).toBe('280')
+    view.unmount()
+
+    const collapsed = renderHarness(null, createSettingsStore(), railWidth)
+    deliverLayout()
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBe(
+      railWidth ? 0 : 48,
+    )
+    fireEvent.keyDown(screen.getByRole('separator'), { key: 'Enter' })
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 0)))
+    deliverLayout()
+    expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBeCloseTo(280, 0)
+    collapsed.unmount()
+
+    renderHarness(null, createSettingsStore(), railWidth)
     deliverLayout()
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
+    expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBeCloseTo(280, 0)
+  })
 
-    act(() => store.set(activeRemoteAtom, 'team/other'))
-    act(() =>
-      store.set(vaultSettingsAtom, {
-        remote: 'team/other',
-        settings: {
-          ...VAULT_SETTING_DEFAULTS,
-          warnings: [],
-          foldSidebarForApps: true,
-        },
-      }),
+  it('does not save app-driven collapse over the user preference', async () => {
+    installLayoutAdapter()
+    groupWidth = 1000
+    localStorage.setItem('holi.sidebar.open', 'true')
+    const view = renderHarness(null)
+    deliverLayout()
+    view.rerender(
+      <Provider store={createSettingsStore()}>
+        <SidebarWidthHarness app="calendar" />
+      </Provider>,
     )
     await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
-
     expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    expect(localStorage.getItem('holi.sidebar.open')).toBe('true')
     view.rerender(
-      <Provider store={store}>
+      <Provider store={createSettingsStore()}>
         <SidebarWidthHarness />
       </Provider>,
     )
     await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
+    expect(localStorage.getItem('holi.sidebar.open')).toBe('true')
+    expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBeCloseTo(248, 0)
   })
 
-  it('does not replace a manual toggle made while app settings are loading', async () => {
+  it('spans the navigation rail in the title band and folds the sidebar to nothing beside it', async () => {
     installLayoutAdapter()
     groupWidth = 1000
-    const store = createStore()
-    store.set(activeRemoteAtom, 'team/workspace')
-    renderHarness('calendar', store)
+    localStorage.setItem('holi.sidebar.width', '248')
+    renderHarness(null, createSettingsStore(), 48)
     deliverLayout()
 
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Collapse sidebar' }))
-    act(() =>
-      store.set(vaultSettingsAtom, {
-        remote: 'team/workspace',
-        settings: {
-          ...VAULT_SETTING_DEFAULTS,
-          warnings: [],
-          foldSidebarForApps: true,
-        },
-      }),
-    )
-    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+    const panel = document.querySelector<HTMLElement>('[data-panel]')!
+    const lead = document.querySelector<HTMLElement>('[data-window-band="lights"]')!
+    const titleLead = () => Number(lead.style.getPropertyValue('--lead-width').replace('px', ''))
+    expect(titleLead()).toBeCloseTo(panel.offsetWidth + 48 + 1, 0)
 
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+    deliverLayout()
+
+    expect(panel.offsetWidth).toBe(0)
+    expect(lead).not.toHaveAttribute('data-open')
     expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
   })
 
@@ -424,8 +497,6 @@ describe('sidebar width consumer', () => {
     deliverLayout()
 
     const toggle = screen.getByRole('button', { name: 'Collapse sidebar' })
-    // Synchronous public clicks keep both gestures before the settling clock,
-    // without userEvent/RTL's zero-delay async wrapper waiting on fake timers.
     fireEvent.click(toggle)
     fireEvent.click(toggle)
     await act(async () => {

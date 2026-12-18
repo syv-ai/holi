@@ -1,10 +1,3 @@
-/**
- * New task, from the toolbar or a column's +: a title, a description written
- * as a note is (`NoteField`: its markdown is the task file's body), and the
- * task's fields as a row of chips (`TaskFields`). Written in one create, one
- * file, in the chosen project's folder (the vault root without one). Private
- * unless Sharing says otherwise, as every new task is (docs/features/tasks.md).
- */
 import { useEffect, useRef, useState } from 'react'
 import type { StatusDef, Task } from '@holi/shared'
 
@@ -62,7 +55,6 @@ export function NewTaskDialog({
   const [title, setTitle] = useState('')
   const vim = useVimField('new-task-title', title)
   const [description, setDescription] = useState('')
-  // A cleared draft starts a new description editor, which holds its own text.
   const [draft, setDraft] = useState(0)
   const [fields, setFields] = useState(() => emptyDraft(defaultStatus, defaultFolder))
   const [busy, setBusy] = useState(false)
@@ -150,7 +142,6 @@ export function NewTaskDialog({
         onInteractOutside={(event) => !dialogFocused && event.preventDefault()}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return
-          // Enter in a one-line field creates, as the form it replaced did.
           if (
             event.key === 'Enter' &&
             event.target instanceof HTMLInputElement &&

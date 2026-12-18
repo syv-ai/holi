@@ -1,3 +1,5 @@
+import { SPLIT_FOCUS_EVENTS, type NativeSplitFocus } from '@holi/shared'
+import { activeRemoteAtom } from '@/state/vaults'
 import { useSetAtom, useStore } from 'jotai'
 import { useEffect, useRef } from 'react'
 
@@ -5,19 +7,15 @@ import { isMac } from '@/lib/platform'
 import { keyTargetOf, resolveShortcut } from '@/lib/shortcuts'
 import { dialogOpen } from '@/lib/dialog-open'
 import {
+  dispatchNativeSplitFocusAtom,
   handlersAtom,
   hostHintKeyAtom,
   liveShortcutIdsAtom,
+  shortcutTableAtom,
   type ShortcutHandler,
   type Slot,
 } from '@/state/shortcuts'
 
-/**
- * Register `handlers` while the caller is mounted. An `undefined` entry is a
- * shortcut that does not apply now (Mail with no account), so it is neither
- * run nor listed. Handlers may close over fresh state on every render: the
- * registration follows the set of ids, and each slot reads the latest one.
- */
 export function useShortcutHandlers(
   handlers: Readonly<Record<string, ShortcutHandler | undefined>>,
 ): void {
@@ -55,11 +53,6 @@ export function useShortcutHandlers(
   }, [ids, setHandlers])
 }
 
-/**
- * The `keydown` listeners over the table, one per phase, and the menu's ids.
- * Installed once; they read the handlers through the store, so registering
- * one never re-subscribes them.
- */
 export function useShortcutDispatcher(): void {
   const store = useStore()
 
@@ -68,8 +61,6 @@ export function useShortcutDispatcher(): void {
       const slots = store.get(handlersAtom).get(id)
       slots?.[slots.length - 1]?.current(index, key)
     }
-    // Two phases: a `capture` row runs before the focused widget sees the
-    // key, and is kept from it; every other row lets the widget go first.
     const listener =
       (capture: boolean) =>
       (e: KeyboardEvent): void => {
@@ -78,13 +69,17 @@ export function useShortcutDispatcher(): void {
           e.stopPropagation()
           return
         }
-        const match = resolveShortcut(e, {
-          mac: isMac(),
-          target: keyTargetOf(e.composedPath()[0] ?? e.target),
-          dialogOpen: dialogOpen(),
-          live: store.get(liveShortcutIdsAtom),
-          capture,
-        })
+        const match = resolveShortcut(
+          e,
+          {
+            mac: isMac(),
+            target: keyTargetOf(e.composedPath()[0] ?? e.target),
+            dialogOpen: dialogOpen(),
+            live: store.get(liveShortcutIdsAtom),
+            capture,
+          },
+          store.get(shortcutTableAtom),
+        )
         if (match === null) return
         e.preventDefault()
         if (capture) e.stopPropagation()
@@ -94,12 +89,16 @@ export function useShortcutDispatcher(): void {
     const onCapturedKey = listener(true)
     window.addEventListener('keydown', onKey)
     window.addEventListener('keydown', onCapturedKey, true)
-    // Absent in a test or a page without the preload bridge.
+    const offNative = window.holi?.plugin.on(SPLIT_FOCUS_EVENTS, (event) => {
+      if (event.remote === store.get(activeRemoteAtom) && event.name === 'key')
+        store.set(dispatchNativeSplitFocusAtom, event.payload as NativeSplitFocus)
+    })
     const offMenu = window.holi?.menu?.onCommand((id) => run(id, 0))
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('keydown', onCapturedKey, true)
       offMenu?.()
+      offNative?.()
     }
   }, [store])
 }

@@ -54,8 +54,6 @@ describe('the release verification git reader', () => {
     expect(read.toString('ascii').trim()).toBe(head)
   })
 
-  // Explorer starts a Windows program with its search path under `Path`; only Windows reads
-  // that name as PATH, so elsewhere there is nothing to rename.
   it.skipIf(process.platform !== 'win32')(
     'finds git when the environment names its path variable Path',
     async () => {
@@ -87,7 +85,6 @@ describe('the release verification git reader', () => {
     process.env.HOME = home
     process.env.USERPROFILE = home
     try {
-      // Plain git reads it, so the reader's empty answer means isolation, not a missing file.
       const env = Object.fromEntries(
         Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
       )
@@ -96,7 +93,6 @@ describe('the release verification git reader', () => {
       ).toBe('yes\n')
       const global = await createGitReader(root).read(['config', '--global', '--list'])
       expect(global.toString('utf8')).toBe('')
-      // The null device it names: os.devNull on POSIX, `NUL` where git rejects `\\.\nul`.
       const hooks = await createGitReader(root).read(['config', '--get', 'core.hooksPath'])
       expect(hooks.toString('utf8').trim()).toBe(process.platform === 'win32' ? 'NUL' : '/dev/null')
     } finally {
@@ -115,8 +111,6 @@ const FILES: Record<string, string> = {
   'shared/template.md': 'template\nline\n',
   'shared/run.sh': '#!/bin/sh\ntrue\n',
 }
-// Git symlinks (mode 120000), as Prezzi's skills hold them: to a directory, to a file, one
-// nested inside the linked directory, one inside a real subdirectory, and one to a 100755 file.
 const LINKS: Record<string, string> = {
   'skills/demo/references': '../../shared/refs',
   'skills/demo/template.md': '../../shared/template.md',
@@ -124,7 +118,6 @@ const LINKS: Record<string, string> = {
   'skills/demo/sub/linked.md': '../../../shared/template.md',
   'skills/demo/run.sh': '../../shared/run.sh',
 }
-// What the vault's agent gets: every link read through to the release's own bytes.
 const PUBLISHED: Record<string, string> = {
   'SKILL.md': 'pinned\nsecond line\n',
   'sub/note.md': 'note\n',
@@ -135,13 +128,6 @@ const PUBLISHED: Record<string, string> = {
   'run.sh': '#!/bin/sh\ntrue\n',
 }
 
-/**
- * A release whose skill holds Git symlinks, installed as a clone with `core.symlinks=false`:
- * what Git for Windows checks out, so each link is a plain file holding its target's path.
- * Built with plumbing, so it needs no symlink permission on any platform. `path` puts the plugin
- * in that folder of its repository (named after its id), as a repository of several plugins does;
- * `extra` adds files and links at the repository's root.
- */
 async function symlinkRelease(
   autocrlf: boolean,
   path = '',
@@ -280,7 +266,6 @@ describe('a release checkout without symlinks (Windows by default, or core.symli
       const f = await symlinkRelease(autocrlf)
       await f.pinPublication()
       expect(await published(f.vault)).toEqual(PUBLISHED)
-      // The 100755 target stays executable where the file system records the bit.
       const runMode = (await stat(join(f.vault, '.claude/skills/demo/run.sh'))).mode
       if (process.platform !== 'win32') expect(runMode & 0o111).not.toBe(0)
       expect(JSON.parse(await readFile(join(f.vault, pluginPinPath('demo')), 'utf8')).id).toBe(
@@ -317,8 +302,6 @@ describe('a release checkout without symlinks (Windows by default, or core.symli
     await expect(lstat(join(f.vault, pluginPinPath('demo')))).rejects.toThrow()
   })
 
-  // What a link points to in the checkout is checked against the release, as a real symlink's
-  // target is: an edit there is refused rather than hidden behind the release's own bytes.
   it.each([
     {
       change: 'a file under a linked directory edited',
@@ -328,7 +311,6 @@ describe('a release checkout without symlinks (Windows by default, or core.symli
     {
       change: 'a linked file edited',
       edit: (dir: string) => writeFile(join(dir, 'shared/template.md'), 'template\nlinf\n'),
-      // Two links reach it; the walk meets sub/linked.md first.
       refusal: /differs from authenticated metadata: skills\/demo\/sub\/linked\.md/,
     },
     {
@@ -356,7 +338,6 @@ describe('a release checkout without symlinks (Windows by default, or core.symli
     await expect(lstat(join(f.vault, '.claude/skills/demo'))).rejects.toThrow()
   })
 
-  // A link whose target runs through another link, whose own rest is a third: each is followed.
   const chain = {
     'skills/demo/references': '../../alias/refs2',
     alias: 'shared',
@@ -383,13 +364,11 @@ describe('a release checkout without symlinks (Windows by default, or core.symli
 
   it('refuses a link target that a junction in the checkout carries out of the plugin', async () => {
     const f = await symlinkRelease(false)
-    // The same bytes, so only where they live can refuse them.
     const outside = join(f.root, 'outside-refs')
     await mkdir(outside)
     await writeFile(join(outside, 'a.md'), 'a\n')
     await writeFile(join(outside, 'inner'), '../inner')
     await rm(join(f.pluginDir, 'shared/refs'), { recursive: true })
-    // A junction needs no privilege on Windows; elsewhere this is a directory symlink.
     await symlink(outside, join(f.pluginDir, 'shared/refs'), 'junction')
     await expect(f.pinPublication()).rejects.toThrow(
       'skill source escapes plugin: skills/demo/references',
@@ -400,7 +379,6 @@ describe('a release checkout without symlinks (Windows by default, or core.symli
 })
 
 describe('a release checkout with real symlinks', () => {
-  // Git writes a plain file where it may not create a link; CI's runners may, so there it fails.
   it('publishes the links through the symlinks themselves, never as placeholders', async (context) => {
     const f = await symlinkRelease(false, '', {}, true)
     const link = await lstat(join(f.releaseDir, 'skills/demo/references'))

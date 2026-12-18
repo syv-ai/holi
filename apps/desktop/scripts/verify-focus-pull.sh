@@ -1,24 +1,6 @@
 #!/usr/bin/env bash
-#
-# FR-9's focus pull, verified in the running app.
-#
-# The interval pull was proved end to end in plan 4; the focus pull was not, and
-# could not be: `Page.bringToFront` over CDP does not make Electron emit `focus`
-# on a window that already has it, so the rig that proved everything else could
-# not reach this one path. macOS does emit a real one when the app genuinely
-# regains frontmost status, and `osascript` can drive that — no human required,
-# which is the difference between a check and a check that gets run again.
-#
-# Everything is local: a bare repo plays GitHub, a second clone plays the
-# teammate, and `vaults.add` on a pre-cloned path adopts it with its file:///
-# origin intact. No OAuth app, no token, no network.
-#
-#   cd apps/desktop && ./scripts/verify-focus-pull.sh
-#
 set -euo pipefail
 
-# Bare `node`/`npx` are broken on this machine — see the handoff. Everything
-# goes through pnpm exec.
 run_node() { pnpm exec node "$@"; }
 
 ROOT=/tmp/holi-focus-check
@@ -28,7 +10,6 @@ cd "$here/.."
 
 cleanup() {
   if [[ -n "${APP_PID:-}" ]]; then kill "$APP_PID" 2>/dev/null || true; fi
-  # Scoped, never a bare `pkill -f electron`: the agent's own host is Electron.
   pkill -f "better-holi-final/node_modules/.pnpm/electron@" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -44,7 +25,6 @@ echo '# Notes' > "$ROOT/teammate/README.md"
 git -C "$ROOT/teammate" add -A
 git -C "$ROOT/teammate" commit -qm 'seed'
 git -C "$ROOT/teammate" push -q origin main
-# Pre-cloned, so vaults.add adopts it rather than reaching for GitHub.
 git clone -q "$ROOT/origin.git" "$ROOT/local/notes"
 
 echo "== launch"
@@ -67,8 +47,6 @@ git -C "$ROOT/teammate" add -A
 git -C "$ROOT/teammate" commit -qm 'focus-pull'
 git -C "$ROOT/teammate" push -q origin main
 
-# The pull interval is 180 s and the app has been up for a fraction of that, so
-# anything arriving in the next few seconds arrived because of the focus.
 echo "== switch away and back"
 osascript -e 'tell application "Finder" to activate'
 sleep 1

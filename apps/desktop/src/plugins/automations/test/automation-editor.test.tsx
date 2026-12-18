@@ -1,9 +1,3 @@
-/**
- * The editor's Triggers hold the file's `on:` events as sentences beside its
- * times: one read from the file shows, Add trigger adds an event, a glob
- * outside the vault is refused before saving, and Save writes them with the
- * times. A run events started reads Event, with what started it.
- */
 import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'

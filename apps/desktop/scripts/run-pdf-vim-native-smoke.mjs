@@ -164,7 +164,6 @@ try {
     ).catch((error) => String(error))
     throw new Error(`timeout waiting for ${description}; ${diagnostics}`)
   }
-  // Find Electron's ephemeral debugging endpoint from its stdout.
   const endpoint = await wait(
     async () =>
       fetch(`http://127.0.0.1:${debugPort}/json/version`)
@@ -219,7 +218,6 @@ try {
       pending.set(callId, { resolve, reject })
       ws.send(JSON.stringify({ id: callId, sessionId, method, params }))
     })
-  // Flattened sessions place target responses on the browser websocket.
   await call('Page.enable')
   await call('Runtime.enable')
   evaluate = async (expression) => {
@@ -401,7 +399,6 @@ try {
   await key('Escape')
   await until(`!document.querySelector('[data-host-hints]')`, 'cancel light capture')
 
-  // Exercise Chromium's state-preserving native move rather than recreating the viewer.
   await evaluate(
     `(()=>{const owner=document.querySelector('holi-pdf-container');window.__pdfMove={owner,root:owner.shadowRoot,parent:owner.parentElement};const parking=document.createElement('div');parking.style.height='600px';parking.dataset.smokeParking='';document.querySelector('[data-pane-id="b"]').append(parking);parking.moveBefore(owner,null)})()`,
   )
@@ -428,7 +425,6 @@ try {
   )
   await key('Escape')
 
-  // Isolation/lifetime checks through actual production PdfViewer instances and the host shell.
   await evaluate(`window.__holiPdfSmoke.remote('synthetic/vault-b')`)
   await until(`window.__holiPdfSmoke.state().remote==='synthetic/vault-b'`, 'vault B active')
   await key('f')

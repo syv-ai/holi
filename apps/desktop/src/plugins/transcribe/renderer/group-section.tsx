@@ -1,17 +1,3 @@
-/**
- * One topic of the minutes: a closed group as the scribe wrote it, or as the
- * person corrected it. Folded, it is one row to scan: its number, title,
- * gist (the first summary bullet) and its time. Open, it has two tabs: the
- * summary, decisions, open questions, the scribe's suggestions as compact rows,
- * each with Send (or, once sent, its run), and its keywords; and its
- * transcript, the topic's own lines word for word. Its actions show on
- * hover, focus or when open: Send (the whole topic, `send-panel.tsx`), and
- * under its menu Edit (every field in place, `meeting.group.edit`; what a
- * person edits is theirs, and the scribe leaves it) and Merge with the previous
- * (`meeting.group.merge`). A topic the scribe has still to write, after a split
- * or a merge, says so. A joined topic reads as one: each list across all
- * its groups, and its menu edits one group at a time (Edit part).
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { ChevronRight, Copy, Ellipsis, GripVertical, SendHorizontal } from 'lucide-react'
@@ -60,7 +46,6 @@ export function Keywords({ topic }: { topic: Topic }): React.JSX.Element | null 
   )
 }
 
-/** Bullets under a quiet heading; nothing when there are none. */
 function Items({
   title,
   items,
@@ -81,7 +66,6 @@ function Items({
   )
 }
 
-/** One suggestion: its kind and title, and Send, or the run it was sent to. */
 function SuggestionRow({
   meeting,
   topic,
@@ -124,7 +108,6 @@ function SuggestionRow({
   )
 }
 
-/** The fields a person edits of a topic. */
 type Draft = Pick<Topic, TopicField>
 
 const draftOf = (t: Topic): Draft => ({
@@ -138,7 +121,6 @@ const draftOf = (t: Topic): Draft => ({
 const tidy = (items: readonly string[]): string[] =>
   items.map((x) => x.trim()).filter((x) => x !== '')
 
-/** The fields of `draft` that differ from `topic`, as main takes them. */
 function patchOf(topic: Topic, draft: Draft): Partial<Draft> {
   const patch: Partial<Draft> = {}
   if (draft.title.trim() !== topic.title) patch.title = draft.title.trim()
@@ -149,7 +131,6 @@ function patchOf(topic: Topic, draft: Draft): Partial<Draft> {
   return patch
 }
 
-/** A topic's fields open for editing, saved together. */
 function TopicEditor({
   meeting,
   topic,
@@ -244,11 +225,6 @@ function TopicEditor({
   )
 }
 
-/**
- * A topic's own lines, word for word: each correctable in place and able to
- * start a new topic, as in the whole transcript, and Copy for the lot. A
- * joined topic's stretches each under their own heading.
- */
 function TopicTranscript({
   meeting,
   parts,
@@ -309,9 +285,6 @@ function TopicTranscript({
   )
 }
 
-/** An open topic's words: its bullets, decisions, open questions,
- *  suggestions and keywords, each one list across a joined topic's groups,
- *  in meeting order. */
 function TopicBody({
   meeting,
   parts,
@@ -357,7 +330,6 @@ function TopicBody({
   )
 }
 
-/** Another topic this one can join, as the menu offers it. */
 export interface JoinTarget {
   id: string
   label: string
@@ -374,15 +346,11 @@ export function GroupSection({
   onJoin,
 }: {
   meeting: MeetingState
-  /** The topic's groups: one, or several a person joined, the head first. */
   parts: readonly Topic[]
-  /** Each group's place in the meeting, counted from 1, as the strip numbers it. */
   numbers: readonly number[]
-  /** The meeting's first topic: none before it to merge with. */
   first: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** The other topics it can join. */
   targets: readonly JoinTarget[]
   onJoin: (into: string) => void
 }): React.JSX.Element {

@@ -4,28 +4,29 @@ import { activeRemoteRevisionValueAtom } from '@/plugin-api'
 import { googleAccountRevisionAtom, mailContinuityAtom, useGoogleAccount } from '../account'
 import { toast } from 'sonner'
 import { googleCap } from '../google-cap'
+import type { MailLabelId } from '../../shared/mail-labels'
 import { codeOf, explainWriteFailure, isDisconnected, messageOf } from '../google-errors'
 
 type Page = Awaited<ReturnType<typeof googleCap.search>>
 type Summary = Page['threads'][number]
-type Params = NonNullable<Parameters<typeof googleCap.search>[1]>
+type Params = Omit<NonNullable<Parameters<typeof googleCap.search>[1]>, 'mailbox'> & {
+  mailbox?: 'inbox' | 'sent' | 'all'
+  starred?: boolean
+}
 type Counts = Awaited<ReturnType<typeof googleCap.mailCounts>>
-type CategoryCounts = Awaited<ReturnType<typeof googleCap.categoryCounts>>
 type List =
   | { kind: 'loading' }
   | (Page & { kind: 'ready'; recoveryError?: string })
   | { kind: 'disconnected' }
   | { kind: 'error'; message: string }
 
-/** Owns a mounted Mail list: incremental reads, continuation, counts and optimistic
- * writes share one lifetime. Searches remain manual; hidden owners accept no results.
- * Marker operations use the same write seam, retaining their own overlay/error UI. */
 export function useMailList({
   remote,
   account,
   visible,
   drafts,
   supported,
+  label = null,
   params,
   watchNotFound,
   visibleRowCount,
@@ -35,6 +36,7 @@ export function useMailList({
   visible: boolean
   drafts: boolean
   supported: boolean
+  label?: MailLabelId | null
   params: Params
   watchNotFound: () => (ids: readonly string[]) => void
   visibleRowCount?: number | null
@@ -49,12 +51,6 @@ export function useMailList({
       : null
   const [documentVisible, setDocumentVisible] = useState(() => !document.hidden)
   const enabled = visible && documentVisible
-  const activation = useMemo(
-    () => ({ categories: false }),
-    // Counts activation survives query changes, not changes of actor.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [remote, account, remoteRevision, accountRevision],
-  )
   const key = JSON.stringify([
     remote,
     account,
@@ -62,6 +58,7 @@ export function useMailList({
     accountRevision,
     drafts,
     supported,
+    label,
     params,
   ])
   const owner = useMemo(
@@ -73,7 +70,6 @@ export function useMailList({
       activity: 0,
       request: 0,
       countsRequest: 0,
-      categoryRequest: 0,
       pendingRead: null as { replaceOnInvalidation: boolean } | null,
       prefetch: null as Promise<void> | null,
       detailVersion: 0,
@@ -88,13 +84,14 @@ export function useMailList({
         token: string
         loadedIds: string[]
       } | null,
+      labelPages: 0,
+      labelLimit: undefined as number | undefined,
       more: false,
       promoting: false,
       recovery: false,
       resetting: false,
       writes: 0,
       reconcile: false,
-      // Failed removals and Undo must revalidate IDs no longer in the displayed slice.
       restorationIds: new Set<string>(),
       undoToasts: new Set<string | number>(),
       cursor: undefined as NonNullable<Page['uiList']>['cursor'] | undefined,
@@ -106,10 +103,6 @@ export function useMailList({
   current.current = owner
   const [listState, setListState] = useState<{ owner: typeof owner; value: List }>()
   const [countsState, setCountsState] = useState<{ owner: typeof owner; value: Counts }>()
-  const [categoryState, setCategoryState] = useState<{
-    owner: typeof owner
-    value: CategoryCounts | null
-  }>()
   const [working, setWorking] = useState<'more' | 'retry' | 'refresh' | null>(null)
   const [writeError, setWriteError] = useState<string | null>(null)
   const active = useCallback(
@@ -139,17 +132,7 @@ export function useMailList({
           setCountsState({ owner, value })
       })
       .catch(() => undefined)
-    if (activation.categories) {
-      const categoryAt = ++owner.categoryRequest
-      void googleCap
-        .categoryCounts(remote, { expectedAccountSub: account! })
-        .then((value) => {
-          if (active() && owner.revision === revision && owner.categoryRequest === categoryAt)
-            setCategoryState({ owner, value })
-        })
-        .catch(() => undefined)
-    }
-  }, [active, owner, remote, account, activation])
+  }, [active, owner, remote, account])
   const enrichPending = useCallback(() => {
     if (
       !active() ||
@@ -287,7 +270,6 @@ export function useMailList({
           owner.list.nextPageToken === null)
       )
         return
-      // Only the physical read that owns this slot may release it, even after a write.
       if (owner.pendingRead !== null) {
         if (kind === 'manual' || kind === 'initial') owner.reconcile = true
         return
@@ -296,7 +278,7 @@ export function useMailList({
         loadCounts()
         return
       }
-      const force = kind === 'retry' || (kind === 'manual' && owner.recovery)
+      const force = label === null && (kind === 'retry' || (kind === 'manual' && owner.recovery))
       if (owner.recovery && !force && kind !== 'more') return
       if (force && verifiedAccount !== account) {
         setListState({
@@ -310,7 +292,6 @@ export function useMailList({
       const append = kind === 'more'
       const refresh = previous.kind === 'ready' && !append
       owner.countsRequest++
-      owner.categoryRequest++
       const at = ++owner.request
       const revision = owner.revision
       const activity = owner.activity
@@ -329,7 +310,7 @@ export function useMailList({
         owner.revision === revision &&
         owner.activity === activity
       const before = store.get(mailContinuityAtom)?.epoch
-      const buffered = append ? owner.buffer : null
+      const buffered = append && label === null ? owner.buffer : null
       const loadedIds = [
         ...new Set([
           ...((append || supported) && previous.kind === 'ready'
@@ -356,34 +337,66 @@ export function useMailList({
       let published = false
       const reportNotFound = watchNotFound()
       try {
-        const page = useBuffer
-          ? buffered!.page
-          : await googleCap.search(remote, {
-              ...params,
-              ...(visibleRowCount === undefined ? {} : { basic: true }),
-              ...(visibleRowCount !== undefined && visibleRowCount !== null
-                ? { limit: visibleRowCount }
-                : {}),
+        let labelPage: Page | undefined
+        let labelPages = 0
+        if (label !== null) {
+          owner.labelLimit ??= visibleRowCount ?? 50
+          let pageToken = append && previous.kind === 'ready' ? previous.nextPageToken! : undefined
+          const range = append ? 1 : Math.max(1, owner.labelPages)
+          const threads: Summary[] = []
+          for (let index = 0; index < range; index++) {
+            labelPage = await googleCap.mailLabelThreads(remote, {
               expectedAccountSub: account,
-              ...(force ? { refresh: true } : {}),
-              ...(append && previous.kind === 'ready'
-                ? { pageToken: previous.nextPageToken! }
-                : {}),
-              uiList: {
-                owner: `${remoteRevision}:${accountRevision}:${account ?? 'unbound'}`,
-                request: {
-                  loadedIds,
-                  ...(owner.cursor === undefined || owner.restorationIds.size > 0
-                    ? {}
-                    : { cursor: owner.cursor }),
-                  ...(supported && (refresh || force) ? { refresh: true } : {}),
-                },
-              },
+              label,
+              mailbox: params.mailbox ?? 'inbox',
+              unread: params.unread,
+              starred: params.starred,
+              limit: owner.labelLimit,
+              ...(pageToken === undefined ? {} : { pageToken }),
             })
-        published = !page.historyRecoveryRequired
+            if (!valid()) return
+            labelPages++
+            threads.push(...labelPage.threads)
+            if (labelPage.nextPageToken === null) break
+            pageToken = labelPage.nextPageToken
+          }
+          labelPage = { ...labelPage!, threads }
+        }
+        const page: Page = useBuffer
+          ? buffered!.page
+          : labelPage !== undefined
+            ? labelPage
+            : await googleCap.search(remote, {
+                ...params,
+                mailbox: params.mailbox === 'all' ? undefined : params.mailbox,
+                query: params.starred
+                  ? [params.query, 'is:starred'].filter(Boolean).join(' ')
+                  : params.query,
+                ...(visibleRowCount === undefined ? {} : { basic: true }),
+                ...(visibleRowCount !== undefined && visibleRowCount !== null
+                  ? { limit: visibleRowCount }
+                  : {}),
+                expectedAccountSub: account,
+                ...(force ? { refresh: true } : {}),
+                ...(append && previous.kind === 'ready'
+                  ? { pageToken: previous.nextPageToken! }
+                  : {}),
+                uiList: {
+                  owner: `${remoteRevision}:${accountRevision}:${account ?? 'unbound'}`,
+                  request: {
+                    loadedIds,
+                    ...(owner.cursor === undefined || owner.restorationIds.size > 0
+                      ? {}
+                      : { cursor: owner.cursor }),
+                    ...(supported && (refresh || force) ? { refresh: true } : {}),
+                  },
+                },
+              })
+        published = label !== null || !page.historyRecoveryRequired
         if (!valid()) return
+        if (label !== null) owner.labelPages = append ? owner.labelPages + labelPages : labelPages
         if (page.notFoundThreadIds) reportNotFound(page.notFoundThreadIds)
-        if (page.historyRecoveryRequired) {
+        if (label === null && page.historyRecoveryRequired) {
           owner.buffer = null
           owner.recovery = true
           owner.cursor = undefined
@@ -404,20 +417,22 @@ export function useMailList({
           return
         }
         if (force && !page.unreadableThreadIds?.length) owner.recovery = false
-        if (!append) owner.cursor = page.uiList?.cursor
+        if (!append && label === null) owner.cursor = page.uiList?.cursor
         const retained =
-          (append || (supported && (refresh || force))) && previous.kind === 'ready'
+          (append || (label === null && supported && (refresh || force))) &&
+          previous.kind === 'ready'
             ? previous.threads
             : []
         const rows = new Map(retained.map((thread) => [thread.id, thread]))
-        for (const id of [...(page.uiList?.removedIds ?? []), ...(page.notFoundThreadIds ?? [])])
+        const uiList = label === null ? page.uiList : undefined
+        for (const id of [...(uiList?.removedIds ?? []), ...(page.notFoundThreadIds ?? [])])
           rows.delete(id)
         for (const thread of page.threads) rows.set(thread.id, thread)
         const unreadable = new Set(page.unreadableThreadIds ?? [])
         for (const id of unreadable) rows.delete(id)
         for (const id of [
-          ...(page.uiList?.revalidatedIds ?? []).filter((id) => !unreadable.has(id)),
-          ...(page.uiList?.removedIds ?? []),
+          ...(uiList?.revalidatedIds ?? []).filter((id) => !unreadable.has(id)),
+          ...(uiList?.removedIds ?? []),
           ...(page.notFoundThreadIds ?? []),
           ...page.threads.map((thread) => thread.id).filter((id) => !unreadable.has(id)),
         ])
@@ -475,6 +490,7 @@ export function useMailList({
             void latestRead.current('manual')
           }
           if (
+            label === null &&
             valid() &&
             owner.pendingRead === null &&
             owner.prefetch === null &&
@@ -502,6 +518,10 @@ export function useMailList({
               try {
                 const next = await googleCap.search(remote, {
                   ...params,
+                  mailbox: params.mailbox === 'all' ? undefined : params.mailbox,
+                  query: params.starred
+                    ? [params.query, 'is:starred'].filter(Boolean).join(' ')
+                    : params.query,
                   basic: true,
                   limit: visibleRowCount,
                   pageToken: base.token,
@@ -522,9 +542,7 @@ export function useMailList({
                   !owner.recovery
                 )
                   owner.buffer = { ...base, page: next }
-              } catch {
-                /* Background lookahead is opportunistic; the next click retries. */
-              }
+              } catch {}
             })()
             owner.prefetch = job
             void job.finally(() => {
@@ -539,6 +557,7 @@ export function useMailList({
       remote,
       account,
       supported,
+      label,
       drafts,
       owner,
       params,
@@ -601,7 +620,6 @@ export function useMailList({
       if (owner.pendingRead?.replaceOnInvalidation) owner.reconcile = true
       owner.activity++
       owner.countsRequest++
-      owner.categoryRequest++
       for (const id of owner.undoToasts) toast.dismiss(id)
       owner.undoToasts.clear()
     }
@@ -624,6 +642,33 @@ export function useMailList({
         void latestRead.current('more')
     }
   }, [visibleRowCount, active, owner])
+
+  useEffect(() => {
+    const refreshLabels = (eventRemote: unknown, eventAccount: unknown) => {
+      if (eventRemote !== remote || eventAccount !== account || !owner.live) return
+      owner.buffer = null
+      owner.revision++
+      owner.reconcile = true
+      if (active() && owner.pendingRead === null && owner.writes === 0) {
+        owner.reconcile = false
+        void latestRead.current('manual')
+      }
+    }
+    const local = (event: Event) => {
+      if (
+        !(event instanceof CustomEvent) ||
+        typeof event.detail !== 'object' ||
+        event.detail === null
+      )
+        return
+      const detail = event.detail as { remote?: unknown; account?: unknown }
+      refreshLabels(detail.remote, detail.account)
+    }
+    window.addEventListener('holi-mail-labels-changed', local)
+    return () => {
+      window.removeEventListener('holi-mail-labels-changed', local)
+    }
+  }, [remote, account, owner, active])
 
   const invalidateRead = () => {
     owner.buffer = null
@@ -683,7 +728,6 @@ export function useMailList({
   return {
     list: listState?.owner === owner ? listState.value : owner.list,
     counts: countsState?.owner === owner ? countsState.value : null,
-    categoryCounts: categoryState?.owner === owner ? categoryState.value : null,
     working,
     refreshing: working === 'refresh',
     writeError,
@@ -708,10 +752,6 @@ export function useMailList({
     loadMore: () => {
       void read('more')
     },
-    loadCategoryCounts: () => {
-      activation.categories = true
-      loadCounts()
-    },
     write,
     offerRemovalUndo: (
       kind: 'archive' | 'trash',
@@ -721,7 +761,6 @@ export function useMailList({
       if (!active() || ids.length === 0) return
       const subject = ids.length === 1 ? 'Thread' : `${ids.length} threads`
       const id = toast(kind === 'archive' ? `${subject} archived` : `${subject} moved to Trash`, {
-        // This is the Undo toast lifetime, not an animation duration.
         duration: Infinity,
         closeButton: true,
         onDismiss: (item) => {

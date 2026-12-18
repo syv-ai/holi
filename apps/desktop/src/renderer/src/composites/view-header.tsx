@@ -1,12 +1,3 @@
-/**
- * The top row of a view in a tab: a document, a file, a session, the apps.
- * One height everywhere (56px) and one line that never wraps, so two views
- * side by side line up. It is a size container (`view-header`): what it
- * holds answers to the pane's width, not the window's, so a split narrows
- * it the way a small window would. Its parts give way in order, the
- * breadcrumb's folders first, then labels, then secondary actions, and the
- * title truncates last (it keeps at least a short name's room).
- */
 import type { ReactNode, Ref } from 'react'
 
 import { cn } from '@/lib/cn'
@@ -35,10 +26,6 @@ export function ViewHeader({
   )
 }
 
-/** The title, on one line with an optional badge after it. Given a vault
- *  `path`, the title ends that file's breadcrumb (`VaultBreadcrumb`). One
- *  `text-sm` line centred in the 56px row, so it sits on the baseline of the
- *  sidebar's vault row beside it (12px, a 32px button, 12px). */
 export function ViewHeaderTitle({
   title,
   badge,

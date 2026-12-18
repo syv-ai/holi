@@ -1,11 +1,3 @@
-/**
- * Comment threads on notes for the agent (docs/features/note-comments.md):
- * `holi comments list|add|reply|resolve|reopen`. What the agent writes is
- * signed with the signed-in person's login and marked as their agent's.
- * Holi's own panel reaches the same module through the router.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import {
   anchorAt,
   formatNoteComments,
@@ -33,14 +25,9 @@ import {
 export const COMMENT_NAMESPACES = ['comments'] as const
 
 export interface CommentCapabilitiesDeps {
-  /** The signed-in GitHub login, or null when nobody is signed in. */
   login(): string | null
 }
 
-/** A note's vault path and text, refusing what takes no comments
- *  (`isCommentableNote`, on the normalised path, with the vault's claims) or
- *  what a read may not reach
- *  (the shared fences, through `readNote`). */
 async function noteText(
   ctx: CapabilityContext,
   path: string,
@@ -52,11 +39,6 @@ async function noteText(
   return { rel, text: await readNote(ctx, rel) }
 }
 
-/**
- * `path`'s threads, placed in its text. A note that is gone but whose sidecar
- * is still here (it was deleted, and its threads stay) has them all detached,
- * with `gone` set; a note with neither is NOT_FOUND.
- */
 async function threadsOf(
   ctx: CapabilityContext,
   path: string,
@@ -81,8 +63,6 @@ async function threadsOf(
   }
 }
 
-/** The note a reply or a resolve is about: one with threads, even when the
- *  note itself is gone, so a deleted note's threads can still be closed. */
 async function threadNote(ctx: CapabilityContext, path: string): Promise<string> {
   await threadsOf(ctx, path)
   return shownPath(path)
@@ -99,7 +79,6 @@ const threadParams = (raw: unknown) => {
   return { path: stringParam(p, 'path'), thread: stringParam(p, 'thread') }
 }
 
-/** What a list says about one note in the vault-wide listing. */
 function summary(path: string, threads: LocatedThread[], gone: boolean): string | null {
   const open = threads.filter((t) => !isResolved(t))
   if (open.length === 0) return null
@@ -136,8 +115,6 @@ export const commentCapabilities = (deps: CommentCapabilitiesDeps) => {
         if (path !== undefined) return { path, threads: (await threadsOf(ctx, path)).threads }
         const notes: { path: string; threads: LocatedThread[]; gone: boolean }[] = []
         for (const note of await commentedNotes(ctx.root)) {
-          // A sidecar that cannot be read is nothing to review. One whose note
-          // was deleted is listed: its threads stay until someone acts on them.
           const found = await threadsOf(ctx, note).catch(() => null)
           if (found !== null) notes.push({ path: note, ...found })
         }

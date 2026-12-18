@@ -91,7 +91,6 @@ describe('prefillValues', () => {
 
   it('formats a Date-typed frontmatter value as YYYY-MM-DD for a date field', () => {
     const fields = [field({ key: 'date', type: 'date' })]
-    // yaml parses an unquoted ISO date to a JS Date.
     const fm = parseFrontmatter('---\ndate: 2026-07-08\n---\n')
     expect(prefillValues(fields, fm, today)).toEqual({ date: '2026-07-08' })
   })

@@ -214,7 +214,6 @@ describe('real Mermaid renderer', () => {
       polyfillSvgLayout()
       const result = await renderMermaid(source, 'default').catch(() => null)
       if (!result) {
-        // Mermaid may reject unsupported syntax; either outcome must leave no error SVG behind.
         expect(document.body.querySelectorAll('svg')).toHaveLength(0)
         return
       }

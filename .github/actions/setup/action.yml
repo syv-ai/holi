@@ -1,6 +1,3 @@
-# What every release job does before it packages: pnpm, Node, the workspace's
-# dependencies, and the desktop app's build. The job checks out first, since
-# this action is read from the checkout.
 name: Install and build
 description: Install pnpm, Node and the dependencies, then build the desktop app
 runs:
@@ -19,7 +16,6 @@ runs:
 
     - name: Build
       shell: bash
-      # The renderer bundle exceeds Node's default ~2 GiB heap on macOS ARM64.
       env:
         NODE_OPTIONS: --max-old-space-size=4096
       run: pnpm --filter @holi/desktop build

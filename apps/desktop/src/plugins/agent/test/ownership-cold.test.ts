@@ -125,8 +125,6 @@ it.each(['ignore', 'inherit'] as const)(
     let exited: Promise<unknown> | undefined
     const loseController = () => {
       controller.abort()
-      // These are the exact private descriptors retained by this one launch;
-      // closing them is the OS effect of Main disappearing without a disposer.
       for (const fd of native.fds) closeSync(fd)
     }
     try {
@@ -194,14 +192,13 @@ it.each(['ignore', 'inherit'] as const)(
             state: 'confirmed',
             proof: 'kernel-absence',
           }),
-        { timeout: 4000 }, // EOF's anchor keeps the group reserved for the full grace.
+        { timeout: 4000 },
       )
       await fixture.enter(A)
       expect(await fixture.call(A, 'agent.terminals')).toEqual([])
       expect(await fixture.call(B, 'agent.terminals')).toEqual([])
       await expect(access(cwd)).rejects.toMatchObject({ code: 'ENOENT' })
       await expect(access(ownershipRecordPath)).rejects.toMatchObject({ code: 'ENOENT' })
-      // Verify the ledger before recovery's deleted record can no longer be read.
       for (const pid of [
         root,
         -root,
@@ -287,8 +284,6 @@ it.each(['output', 'settled', 'failed', 'outer only', 'outer and caller'] as con
       expect(inspectPosixOwnership(path)).toEqual({ state: 'confirmed', proof: 'settled' })
       expect(await readFile(join(cwd, 'output'), 'utf8')).toBe('only-copy')
       if (phase === 'settled' || phase === 'outer and caller') {
-        // Emulate the crash after copy/release and their durable receipt, but
-        // before the caller could delete its two source directories.
         await writeFile(join(data, 'published'), await readFile(join(cwd, 'output')))
         linked.settleCaller()
       } else if (phase === 'failed') {
@@ -301,7 +296,7 @@ it.each(['output', 'settled', 'failed', 'outer only', 'outer and caller'] as con
           mode: 0o600,
         })
       }
-      controller.abort() // Virtual Main death: the stale caller never gets its output/copy back.
+      controller.abort()
       probe.mockClear()
       const next = activationOwnership(data, vault, signal())!
       if (phase === 'settled' || phase === 'outer and caller') {
@@ -590,7 +585,6 @@ it.each([
         const link = await readFile(join(retired, 'link'), 'utf8')
         await writeFile(join(retired, 'link'), link.replace('ad012345abcd', 'ad012345abce'))
       } else if (phase === 'wrong journal') {
-        // Complete and correctly framed, but not the proof that was cached.
         await writeFile(join(currentNative, 'journal'), journal.replace(/ROOT \d+/, 'ROOT 999999'))
       } else if (phase === 'caller failed') {
         await writeFile(
@@ -685,8 +679,6 @@ it.each([
       if (phase === 'interrupted drain' || phase === 'caller settled' || phase === 'retired')
         record.beginCallerFinalization()
       if (phase === 'never drained' || phase === 'interrupted drain') {
-        // Main disappears before it can record physical settlement. The
-        // native anchor still owns EOF teardown; do not reconstruct signals.
         lostController = true
         for (const fd of native.fds) closeSync(fd)
       } else {
@@ -704,7 +696,6 @@ it.each([
       })
       const next = activationOwnership(data, vault, signal())!
       if (phase === 'retired' || phase === 'outer only') {
-        // Outer settlement is not a substitute for durable caller settlement.
         const entry = dirname(dirname(path))
         await writeFile(join(entry, 'settled'), `HOLI-AGENT-1 ${basename(entry)}\nSETTLED\n`, {
           mode: 0o600,
@@ -776,7 +767,6 @@ it.each(
     let goWrites = 0
     let phaseAtDrain: string | undefined
     const manager = createPiBackground({
-      // Direct Stop/leave: deliberately no activation-signal invalidation.
       bin: () => executable,
       allocateOwnership: (id, proof) => {
         const record = registry.allocate('pi', id, proof)
@@ -808,9 +798,7 @@ it.each(
                   join(dirname(dirname(recordPath!)), 'caller-finalizing'),
                   'utf8',
                 )
-              } catch {
-                // Assert after cleanup rather than throwing ahead of revocation.
-              }
+              } catch {}
               return drain()
             },
           }
@@ -836,8 +824,6 @@ it.each(
         })
       }
       native.onRead = (value) => {
-        // Resolving the START wait queues the startup continuation behind the
-        // Stop call, but ahead of any work deferred by Stop itself.
         if (gate === 'queued GO' && value.split('\n').includes('START')) scheduleStop()
       }
       native.holdWrite = (value) => {
@@ -887,7 +873,6 @@ it.each(
     })),
   ),
 )('validates $proof beside outer settlement ($phase)', async ({ phase, proof }) => {
-  // Disk-only fixture: no process or PID is created, even for native failure.
   const data = await realpath(await mkdtemp(join(tmpdir(), 'holi-outer-receipt-')))
   const probe = vi.spyOn(process, 'kill').mockImplementation(() => {
     throw new Error('An outer settlement must never probe the kernel')

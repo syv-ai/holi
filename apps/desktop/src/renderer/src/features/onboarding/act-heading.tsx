@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 
-/** An act's title and the sentence under it: the same two lines on every act,
- *  so moving through the ritual changes what is asked and not how it looks. */
 export function ActHeading({
   title,
   description,

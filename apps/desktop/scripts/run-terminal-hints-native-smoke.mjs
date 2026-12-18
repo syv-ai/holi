@@ -132,7 +132,6 @@ try {
     child.once('error', reject)
     child.once('close', resolve)
   })
-  // Driver is native CDP Input, using Electron's actual renderer and production components.
   const poll = async () => {
     for (let n = 0; n < 100; n++) {
       const response = await fetch(`http://127.0.0.1:${debugPort}/json/list`).catch(() => null)
@@ -141,8 +140,6 @@ try {
     }
     throw new Error('Electron CDP endpoint did not become ready')
   }
-  // The runner uses an isolated Chromium debugging port, not the user's profile or app.
-  // BrowserWindow's command line is configured by Electron's standard environment switch.
   const targets = await poll()
   const target = targets.find((item) => item.type === 'page')
   assert(target?.webSocketDebuggerUrl, 'missing native renderer CDP target')
@@ -362,7 +359,6 @@ try {
   await trustedKey('Escape')
   await waitFor(`!document.querySelector('[data-host-hints]')`, 'dark capture session canceled')
 
-  // A foreground stock Dialog cancels the old session and owns the f shortcut.
   await trustedClick('[aria-label="Show terminal hints"]')
   await waitFor(`!!document.querySelector('[data-host-hints]')`, 'dialog invalidation hint session')
   await evaluate(`window.__holiNativeSmokeSetDialog(true)`)
@@ -372,8 +368,6 @@ try {
     'stock Dialog owns focus before shortcut input',
   )
   await waitFor(`!document.querySelector('[data-host-hints]')`, 'opening Dialog canceled old hints')
-  // Focus arrives before the stock Dialog's entrance animation has settled.
-  // Capture hint geometry only once its actual browser animations finish.
   await evaluate(`Promise.all(document.getAnimations().filter(animation =>
     Number.isFinite(animation.effect?.getComputedTiming().endTime)
   ).map(animation => animation.finished.catch(() => {})))`)
@@ -474,7 +468,6 @@ try {
     'vim re-enabled hints',
   )
 
-  // Create another real shell through the production New terminal control.
   const terminalCountBeforeCreate = await evaluate(
     `document.querySelectorAll('[data-panel-terminal]').length`,
   )
@@ -621,7 +614,6 @@ try {
     'https://example.com/holi-native-hint-proof',
   )
 
-  // Maximize is a production panel action in the same coordinator namespace as links.
   await trustedClick('[aria-label="Show terminal hints"]')
   await waitFor(`!!document.querySelector('[data-host-hints]')`, 'control hint session')
   const control = (await hintDetails()).find((entry) => entry.target.includes('Maximize panel'))
@@ -643,7 +635,6 @@ try {
     'shell focus restored after panel control interaction',
   )
 
-  // Ordinary f+Enter are delivered to the real foreground PTY when hints are off.
   await trustedKey('f')
   await trustedKey('Enter')
   await waitFor(
@@ -651,7 +642,6 @@ try {
     'ordinary f and Enter reached child',
   )
 
-  // Clear the visible URL using real child output, then prove control-only hints also cancel on output.
   await waitForLiveWrite(
     'native-shell',
     'CONTROL_ONLY_PROOF',
@@ -670,7 +660,6 @@ try {
     'control-only screen has no native targets',
   )
 
-  // The harness-only bounded command traverses IPC to the actual PTY and makes real output.
   await trustedClick('[aria-label="Show terminal hints"]')
   await waitFor(`!!document.querySelector('[data-host-hints]')`, 'output invalidation hint session')
   await waitForLiveWrite(
@@ -681,7 +670,6 @@ try {
   )
   await waitFor(`!document.querySelector('[data-host-hints]')`, 'real PTY output invalidated hints')
 
-  // A long fixture URL starts above the viewport; visible continuation remains a target.
   await waitForLiveWrite(
     'native-shell',
     'LONG_FIXTURE_DONE',
@@ -763,7 +751,6 @@ try {
   await trustedKey('Escape')
   await waitFor(`!document.querySelector('[data-host-hints]')`, 'vault A hint session canceled')
 
-  // Real native Control-C must cancel hint mode and deliver byte 0x03 to the PTY.
   const writesBeforeSigint = await evaluate(
     `window.__holiNativeSmokeTerminalWrites?.['native-shell']?.count ?? 0`,
   )

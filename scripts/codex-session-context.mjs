@@ -28,7 +28,6 @@ const promptOf = (request) => {
     : user?.content?.map((part) => part.text ?? '').join('')
 }
 
-/** Validate retained observations before accepting a native feasibility classification. */
 export function validateContextEvidence(value) {
   try {
     if (value?.schema !== schema || value.version !== '0.169.0') return false
@@ -245,7 +244,6 @@ export function validateContextEvidence(value) {
   }
 }
 
-/** Run the isolated native matrix and retain its complete private evidence outside the checkout. */
 export async function runContextHarness({
   output = process.env.HOLI_CODEX_CONTEXT_EVIDENCE ??
     join(tmpdir(), `holi764-evidence-${randomUUID()}.json`),

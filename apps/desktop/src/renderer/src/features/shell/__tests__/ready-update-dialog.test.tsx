@@ -63,7 +63,6 @@ describe('ReadyUpdateDialog', () => {
   test('shows ready version and saves Later once per version and channel', async () => {
     mount()
     expect(await screen.findByRole('dialog', { name: 'Holi 1.1.0 is ready' })).toBeInTheDocument()
-    // The portal is queryable before Radix enables its interactive layer.
     await waitFor(() =>
       expect(
         getComputedStyle(screen.getByRole('button', { name: 'Later' })).pointerEvents,
@@ -171,7 +170,6 @@ describe('ReadyUpdateDialog', () => {
     let finishInstall!: (result: Awaited<ReturnType<typeof trpc>>) => void
     mount()
     const restart = await screen.findByRole('button', { name: 'Restart now' })
-    // The notes were asked for on open; the next call is the install.
     await waitFor(() =>
       expect(trpc).toHaveBeenCalledWith(expect.objectContaining({ path: 'updates.notes' })),
     )

@@ -6,8 +6,6 @@ export type FrameHintMeasurement = {
   scale: { x: number; y: number }
 }
 
-// A function declaration suitable for CDP Runtime.callFunctionOn. It deliberately
-// depends only on the authenticated owner element (`this`) and its own arguments.
 export const FRAME_HINT_MEASURE = `function measureFrameOwner(input) {
   try {
     const owner = this;

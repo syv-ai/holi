@@ -33,7 +33,7 @@ it('requires separate consent for a static import, its redirect, and a transitiv
     const control = await mdx.externalResources(owner)
     expect(control).toMatchObject({
       generation,
-      pending: [{ origin, purpose: 'mdx-dependency-diagnostics' }],
+      pending: [{ origin, purpose: 'mdx-external-code-preview' }],
     })
     expect(control.approved).toHaveLength(index)
     expect(JSON.stringify(control)).not.toContain('opaque=value')
@@ -116,8 +116,6 @@ it.each(['transitive import', 'redirect chain'] as const)(
       await compile(inFlight, 2)
       await mdx.approveExternalResource(await request(inFlight, middle))
       await compile(inFlight, 3)
-      // Deduplicating a direct and indirect discovery into one offer must not erase
-      // the dependency on the upstream grant.
       await compile(pending, 1, `import '${child}'\n${source}`)
       await compile(other, 1, `import '${independent}'\n`)
       const obsolete = await request(pending, child)

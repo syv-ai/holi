@@ -99,8 +99,6 @@ void (async () => {
         peek:name=>requests[name]
       });`,
     )
-    // Fixture-only subframe preload deliberately supplies IPC to hostile frames.
-    // Production does not enable this; this proves the main-process defense too.
     const preferences = {
       contextIsolation: true,
       sandbox: true,

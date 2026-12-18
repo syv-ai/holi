@@ -28,8 +28,6 @@ export class CalendarScanError extends Error {}
 const MIME_TYPE = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+)[ \t]*\/[ \t]*([!#$%&'*+.^_`|~0-9A-Za-z-]+)$/
 const GENERIC_MEDIA_TYPE = 'application/octet-stream'
 
-// MIME permits comments between tokens. A comment is whitespace, never part
-// of a token or a quoted parameter. The walker bounds header size first.
 function mimeDeclaration(value: string) {
   const unfolded = value.replace(/\r\n[\t ]+/g, ' ')
   if (/[\x00-\x08\x0a-\x1f\x7f]/.test(unfolded)) return null
@@ -65,9 +63,6 @@ function mimeDeclaration(value: string) {
 }
 
 function mediaType(value: string | undefined) {
-  // A malformed declaration can still be a calendar *hint*, but cannot prove
-  // its method or authorize traversal. Keep simple malformed calendar leaves
-  // visible to the scan so they cannot silently disappear as evidence.
   return value === undefined
     ? undefined
     : (mimeDeclaration(value)?.mediaType ?? value.split(';', 1)[0]!.trim().toLowerCase())
@@ -95,8 +90,6 @@ function routingMediaType(part: RawPart): string | undefined {
   const container = declarations.find(({ parsed, bareType }) =>
     containerType.test(parsed?.mediaType ?? bareType ?? ''),
   )
-  // Only a verified container permits looking at children. A generic Gmail
-  // wrapper may defer to the header; concrete declarations must agree.
   if (!container && !part.parts?.length) return undefined
   const routing = container?.parsed?.mediaType
   if (!routing || declarations.some(({ parsed }) => !parsed?.parameters))
@@ -137,8 +130,6 @@ function isFullPart(part: RawPart, routing: string | undefined): boolean {
         (typeof body.attachmentId !== 'string' || !body.attachmentId)))
   )
     return false
-  // A container needs its children; a leaf needs its body or an attachment
-  // descriptor. Gmail may omit inline data for an empty body.
   return (
     Boolean(parts?.length) ||
     (!routing?.startsWith('multipart/') &&
@@ -147,8 +138,6 @@ function isFullPart(part: RawPart, routing: string | undefined): boolean {
   )
 }
 
-/** Validate before visiting or descending. Only unmasked full responses require
- * a complete part tree. A forwarded message stays an opaque attachment. */
 export function createMimeWalk(maxDepth = 16, format: 'partial' | 'full' = 'partial') {
   let nodes = 2048
   let headerBytes = 2 * 1024 * 1024
@@ -215,9 +204,6 @@ export function createMimeWalk(maxDepth = 16, format: 'partial' | 'full' = 'part
   }
 }
 
-/** Validate the declarations of a possible calendar leaf. Undefined defers to
- * the iCalendar METHOD; null is unreadable leaf evidence, not a failed walk.
- * Discovery is deliberately independent so conflicts cannot erase the hint. */
 export function calendarMimeMethod(part: RawPart): string | undefined | null {
   const headers = contentTypes(part)
   if (headers.length > 1 || (headers.length === 1 && typeof headers[0] !== 'string')) return null
@@ -227,9 +213,6 @@ export function calendarMimeMethod(part: RawPart): string | undefined | null {
     if (value === undefined) continue
     const type = mimeDeclaration(value)
     if (!type?.parameters) return null
-    // A generic wrapper may defer to a concrete declaration. Gmail also uses
-    // application/ics for a text/calendar attachment. A filename can discover
-    // a leaf without either alias, but cannot reconcile two concrete types.
     if (type.mediaType !== GENERIC_MEDIA_TYPE) {
       const concrete = isCalendarMediaType(type.mediaType) ? 'text/calendar' : type.mediaType
       if (concreteType !== undefined && concreteType !== concrete) return null

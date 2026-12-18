@@ -13,7 +13,6 @@ const disabledModes = (): TerminalModes => ({
   sgrMouse: false,
 })
 
-/** Observes split terminal output and only forwards wheel input to a live Pi TUI. */
 export function createPiWheelRouter(write: (data: string) => void) {
   let modes = disabledModes()
   let state: 'ground' | 'escape' | 'csi' | 'string' | 'string-escape' = 'ground'
@@ -55,8 +54,6 @@ export function createPiWheelRouter(write: (data: string) => void) {
             pending = ''
             state = 'string'
           } else {
-            // ESC c is RIS. Handle it in stream order; other escape sequences
-            // cannot alter the modes used for routing.
             if (char === 'c') {
               modes = disabledModes()
               distance = 0

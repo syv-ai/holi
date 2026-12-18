@@ -57,7 +57,7 @@ type Lease = {
   resourceOwner: MdxResourceOwner
   consent: ReturnType<ReturnType<typeof createMdxConsentCoordinator>['attach']>
   graphCurrent: (() => boolean) | null
-  publication: { graph: MdxArtifactGraph; current(): boolean } | null
+  publication: { graph: MdxArtifactGraph; source: string; current(): boolean } | null
   highExecutionEpoch: number
   execution: Execution | null
 }
@@ -87,6 +87,13 @@ export interface MdxDiagnostics {
   }): Promise<MdxArtifactGraph>
   presentExecution(input: MdxExecutionIntent): Promise<MdxExecutionState>
   executionState(input: MdxExecutionRef): MdxExecutionState
+  displayedExecution(input: MdxExecutionRef): {
+    source: string
+    remote: string
+    root: string
+    path: string
+    current(): boolean
+  }
   release(input: { lease: string }): Acknowledgement | Promise<Acknowledgement>
   externalResources(input: { lease: string }): Promise<MdxExternalResourceState>
   approveExternalResource(input: { lease: string; requestId: string }): Promise<{ ok: true }>
@@ -113,6 +120,13 @@ export function createMdxDiagnostics(options: {
   createResourceOwner(isCurrent: () => Promise<boolean>): MdxResourceOwner
   retireResourceOwner(owner: MdxResourceOwner): void
   executionHost?: MdxExecutionHost
+  navigation?(
+    identity: Identity,
+    root: string,
+    sourcePath: string,
+    href: string,
+    live: () => boolean,
+  ): Promise<{ heading: string } | null>
   focused?(remote: string, reference: MdxExecutionRef): void
   inspect(
     owner: MdxResourceOwner,
@@ -391,11 +405,12 @@ export function createMdxDiagnostics(options: {
           generation: input.generation,
           entry: lease.path,
           modules: compiled.modules,
+          resources: compiled.resources,
         }
         if (Buffer.byteLength(JSON.stringify(graph), 'utf8') > MAX_MDX_ARTIFACT_GRAPH_BYTES)
           fail('MDX artifact graph exceeds its transport limit')
         lease.graphCurrent = compiled.current
-        lease.publication = { graph, current: compiled.current }
+        lease.publication = { graph, source: input.source, current: compiled.current }
         return { diagnostics, artifact: { id: graph.id, generation: graph.generation } }
       }
       return { diagnostics }
@@ -480,6 +495,27 @@ export function createMdxDiagnostics(options: {
             options.focused?.(lease.identity.remote, reference)
         },
         placement,
+        activateLink: async (href) => {
+          const live = () =>
+            wanted() &&
+            execution.state.kind === 'ready' &&
+            valid() &&
+            lease.publication === published &&
+            lease.highGeneration === reference.generation &&
+            lease.highExecutionEpoch === reference.epoch &&
+            execution.revision === revision &&
+            execution.placement !== null
+          const revision = execution.revision
+          if (!live() || !options.navigation) return null
+          const result = await options.navigation(
+            lease.identity,
+            lease.root,
+            lease.path,
+            href,
+            live,
+          )
+          return live() && result ? { heading: result.heading, current: live } : null
+        },
       })
       execution.guest = guest
       const failed = () => {
@@ -682,8 +718,8 @@ export function createMdxDiagnostics(options: {
     async compileModules(input) {
       try {
         return await compileSource(input, true)
-      } catch {
-        throw new Error('MDX module compilation unavailable')
+      } catch (error) {
+        throw new Error('MDX module compilation unavailable', { cause: error })
       }
     },
     async acquireArtifact(input) {
@@ -776,6 +812,32 @@ export function createMdxDiagnostics(options: {
       const { lease } = executionPublication(input)
       return lease.highExecutionEpoch === input.epoch ? (lease.execution?.state ?? idle) : idle
     },
+    displayedExecution(input) {
+      const { lease, published, valid } = executionPublication(input)
+      const execution = lease.execution
+      const current = () => {
+        try {
+          return (
+            valid() &&
+            lease.execution === execution &&
+            lease.highExecutionEpoch === input.epoch &&
+            execution?.state.kind === 'ready' &&
+            execution.placement !== null &&
+            execution.guest !== undefined
+          )
+        } catch {
+          return false
+        }
+      }
+      if (!current()) throw new Error('MDX presentation is not ready')
+      return {
+        source: published.source,
+        remote: lease.identity.remote,
+        root: lease.root,
+        path: lease.path,
+        current,
+      }
+    },
     async release(input) {
       const lease = leases.get(input.lease)
       const execution = lease?.execution
@@ -810,14 +872,15 @@ export function createMdxDiagnostics(options: {
         )
           acquisition.invalidated = true
       }
+      const localDependencyChanged = ({ path }: { path: string }) =>
+        !/^https:\/\//i.test(path) && sameOrDescendant(path.toLowerCase(), normalized)
       for (const lease of [...leases.values()]) {
         if (
           lease.identity.remote === canonicalRemote &&
           (sameOrDescendant(lease.path.toLowerCase(), normalized) ||
             lease.controller?.emitArtifacts === true ||
-            lease.publication?.graph.modules.some((module) =>
-              sameOrDescendant(module.path.toLowerCase(), normalized),
-            ))
+            lease.publication?.graph.modules.some(localDependencyChanged) ||
+            lease.publication?.graph.resources?.some(localDependencyChanged))
         )
           drop(lease)
       }

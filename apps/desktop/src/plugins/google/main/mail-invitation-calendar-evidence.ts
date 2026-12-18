@@ -13,19 +13,15 @@ export function calendarTargetParts(target: string): [string, string] | null {
       typeof binding[1] === 'string'
     )
       return [binding[0], binding[1]]
-  } catch {
-    // Not a locator. No request may be made with this value.
-  }
+  } catch {}
   return null
 }
 
-/** Existence evidence only, independent of confirmation and ETags. */
 export type CalendarLocator = {
   accountSub: string
   uid: string
   recurrenceId: string | null
   target: string
-  /** Unknown on sparse observations and older attempts. */
   organizer?: string
   series?: boolean
   occurrenceUnverified?: true
@@ -40,8 +36,6 @@ function slot(recurrenceId: string | null): [kind: number, value: string] {
   return Number.isFinite(instant) ? [2, String(instant)] : [0, '']
 }
 
-/** Only different comparable original slots disprove overlap. A root,
- * unverifiable or floating slot, or different time basis, cannot. */
 export function distinctSlots(a: string | null, b: string | null): boolean {
   const [kind, value] = slot(a)
   const [otherKind, otherValue] = slot(b)
@@ -96,14 +90,8 @@ export class CalendarEvidenceStoreError extends Error {
   }
 }
 
-// Encode provider strings losslessly, including embedded NULs and lone UTF-16
-// surrogates. Empty indexes below denote unknown, never a provider string.
 const indexText = (value: string | undefined) => (value === undefined ? '' : JSON.stringify(value))
 
-/** Machine evidence, not a provider cache. Never reset this file on failure.
- * The retained history is capped per account; the footprint table grows by one
- * small row per distinct lost scope, with no eviction. Lookups only ask whether
- * a footprint exists, never materialize that history. */
 export function createCalendarEvidence(filename: string) {
   let connection: DatabaseSync | undefined
 
@@ -162,8 +150,6 @@ export function createCalendarEvidence(filename: string) {
   }
 
   return {
-    // Releasing the file handle is not retirement of the process-owned
-    // invitation session. Other vaults may reopen it with the same evidence.
     close() {
       connection?.close()
       connection = undefined
@@ -263,8 +249,6 @@ export function createCalendarEvidence(filename: string) {
               if (targets.size < CALENDAR_RESOURCE_BUDGET) targets.add(target)
               else incomplete = true
             }
-            // These are prefix existence checks or a point lookup, even when
-            // one UID has a large history of distinct comparable slots.
             if (!incomplete) {
               incomplete = Boolean(
                 kind === 0

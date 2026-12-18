@@ -1,10 +1,3 @@
-/**
- * `+40 −3`: how much a commit changed. A composite because both history lists
- * show it (the vault's sums a whole commit, a note's just that file).
- *
- * Nothing is drawn when both are zero: a merge commit has no diff of its own
- * for `--numstat`, and `+0 −0` would read as a commit that did nothing.
- */
 export function Churn({
   added,
   removed,

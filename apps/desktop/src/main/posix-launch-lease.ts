@@ -15,9 +15,6 @@ import {
 
 const signals = osConstants.signals
 const knownSignals = new Set(Object.values(signals))
-// Before GO there is no provider with its own signal handlers. The platform's
-// default-terminating signals cancel admission; stop/continue and ignored
-// signals keep their existing forwarding semantics once the provider is admitted.
 const nonTerminatingSignals = new Set([
   signals.SIGCHLD,
   signals.SIGCONT,
@@ -67,9 +64,7 @@ function prepareOwned<T>(path: string | undefined, build: (record: OwnershipReco
       .catch((failure: unknown) => {
         try {
           record?.fail('preparation')
-        } catch {
-          /* preserve the cleanup failure */
-        }
+        } catch {}
         throw failure
       })
     markPosixNonAdmission(error, cleanup)
@@ -88,8 +83,6 @@ export type PosixLaunch = Pick<
   'executable' | 'args' | 'options' | 'bind' | 'cancel' | 'drain'
 >
 
-/** Node-pty adapter: launch exactly once with the returned executable/args and
- * private env, then bind the native PID or cancel with the native outcome. */
 export function preparePosixLaunch(
   file: string,
   args: string[],
@@ -106,7 +99,6 @@ export function preparePosixLaunch(
   return { executable, args: argv, options: launchOptions, bind, cancel, drain }
 }
 
-/** ChildProcess adapter: inherited descriptors work even with uid/gid options. */
 export function preparePosixSpawn(
   file: string,
   args: string[],
@@ -180,9 +172,7 @@ function prepare(
     firstError = error
     try {
       record?.fail(stage)
-    } catch {
-      // Preserve the original live failure; a partial disk record is not proof.
-    }
+    } catch {}
   }
 
   const collect = () =>
@@ -199,7 +189,7 @@ function prepare(
           throw new Error('POSIX launch root PID mismatch.')
       } else if (phase === 'reaper' && kind === 'REAPER') {
         if (receipt.pid === root) throw new Error('Invalid POSIX launch reaper.')
-        reaper = receipt.pid // Retain authority before sending RACK, even on startup failure.
+        reaper = receipt.pid
         phase = 'rack'
       } else if (phase === 'anchor' && kind === 'READY') {
         if (receipt.anchor === root || receipt.anchor === reaper || receipt.reaper !== reaper)
@@ -225,7 +215,6 @@ function prepare(
   function execution(): number | null | undefined {
     collect()
     if (firstError) throw firstError
-    // Before commit an EOF is startup failure, not exec completion.
     if (phase === 'committed') return receipts.execution()
   }
 
@@ -258,8 +247,6 @@ function prepare(
   }
 
   function proveAbsent(): true | undefined {
-    // First join the reaper: it can still fork an anchor and join it to the
-    // root group. An unacknowledged reaper cannot leave that group at all.
     if (reaper !== undefined && (!absent(reaper) || !absent(-reaper))) return
     if (anchor !== undefined && !absent(anchor)) return
     if (root !== undefined && (!absent(root) || !absent(-root))) return
@@ -272,9 +259,6 @@ function prepare(
     )
       return
     if (root === undefined && wrong === undefined && bound === undefined) return
-    // A named FIFO can look closed before startup. Only accept a fresh EOF
-    // after kernel absence; if there are more records, prove again with the
-    // resulting identities and protocol state, including on the error path.
     if (collect()) return true
   }
 
@@ -292,7 +276,6 @@ function prepare(
       settle()
     } catch (error) {
       note(error, 'drain')
-      // EOF is an independent wakeup, not a replacement for the first error.
       try {
         closeControl()
         await wait(deadline, 'joining POSIX launch fallback', proveAbsent, true)
@@ -309,9 +292,7 @@ function prepare(
               `root=${root} reaper=${reaper} anchor=${anchor}`,
             ].join('\n'),
           )
-        } catch {
-          /* original failure wins */
-        }
+        } catch {}
       }
       throw firstError
     }
@@ -320,8 +301,6 @@ function prepare(
   function drain(): Promise<void> {
     if (cancelling) return cancelling
     if (!startup) throw new Error('Bind or cancel the POSIX launch before draining it.')
-    // A physical stop before the GO write closes admission in this turn,
-    // rather than waiting for startup to admit the provider and then sending T.
     if (!goWritten) return cancel('possibly-launched')
     return (drainPromise ??= (async () => {
       const deadline = performance.now() + timeout
@@ -329,7 +308,7 @@ function prepare(
       try {
         await startup
         await requestedStop
-        if (bound !== undefined) absent(-bound) // Preflight is read-only; it is never the final proof.
+        if (bound !== undefined) absent(-bound)
         if (!acceptedStop) {
           await wait(deadline, 'sending POSIX teardown', () => {
             if (transport.post(Buffer.from('T')) === 1) {
@@ -381,12 +360,7 @@ function prepare(
         }
         return
       }
-      // Never infer absence from a missing startup receipt. A native call
-      // that threw may already have forked, or not even have entered exec.
       const deadline = performance.now() + timeout
-      // Join the interrupted startup before inspecting absence, so an actual
-      // staging error that raced the stop stays sticky. This is the raw startup
-      // promise, not bind's result, which may itself wait for this cleanup.
       if (!goWritten) await startup?.catch(() => {})
       await finish(deadline, false)
     })())
@@ -394,8 +368,6 @@ function prepare(
 
   function stopBeforeCommit(): boolean {
     if (goWritten) return false
-    // Acceptance closes admission in this turn. It is not a cleanup receipt;
-    // bind and the explicit owner drain still join the same cancellation.
     void drain().catch(() => {})
     return true
   }
@@ -442,8 +414,6 @@ function prepare(
           const frame = Buffer.from(byte)
           return stage(label, () => {
             if (transport.post(frame) !== 1) return
-            // Writing GO, not reading its acknowledgement, is the admission
-            // linearization point: the anchor may open exec as soon as it reads G.
             if (next === 'go-sent') goWritten = true
             phase = next
             return true
@@ -484,8 +454,6 @@ function prepare(
     canceledBeforeCommit: () => canceled && !goWritten,
     failExecution(error: unknown): Promise<void> {
       note(error)
-      // Cancellation may race an owner already joining drain. Wake the
-      // native anchor without replacing that promise or its first error.
       if (drainPromise) {
         closeControl()
         return drainPromise
@@ -518,8 +486,6 @@ function prepare(
         const pendingSignal = { sig }
         await wait(deadline, 'sending POSIX signal', () => {
           if (transport.post(frame) !== frame.length) return
-          // Publish acceptance in the write turn. The native acknowledgement
-          // can be collected by exec/lifecycle polling before await resumes.
           if (command) acceptedStop = command
           else pendingSignals.push(pendingSignal)
           return true

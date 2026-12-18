@@ -5,7 +5,6 @@ import type { Editor } from '@tiptap/react'
 import { Button } from '@/components/ui/button'
 import { RichTextToolbar } from './rich-text-toolbar'
 
-/** Hover- and keyboard-reachable actions shared by rendered media node views. */
 export function RenderedMediaToolbar({
   children,
   editor,

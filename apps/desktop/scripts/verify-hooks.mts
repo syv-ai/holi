@@ -1,17 +1,3 @@
-/**
- * Hand-verification rig for the vault pre-commit transforms.
- *
- * Stands up the real bridge server against a scratch vault, then leaves it
- * running so you can `git mv` and `git commit` in a terminal and watch what
- * happens to the files. A scratch vault, never a real one: these transforms
- * rewrite files, and the point of the exercise is to see them do it.
- *
- *   pnpm exec vite-node scripts/verify-hooks.mts /tmp/hookvault
- *
- * The e2e test covers the same chain; this exists so a person can look at the
- * log and the diff and judge whether they read sensibly, which no assertion
- * does.
- */
 import { execFile } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'

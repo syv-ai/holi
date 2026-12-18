@@ -11,7 +11,6 @@ export function kernelGroupAbsent(group: number) {
   )
 }
 
-/** Record ancestry only for diagnostics; neither these PIDs nor the receipt convey authority. */
 function leaseAncestry(root: number) {
   const rows = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,pgid='], {
     encoding: 'utf8',
@@ -22,8 +21,6 @@ function leaseAncestry(root: number) {
     .trim()
     .split('\n')
     .map((line) => line.trim().split(/\s+/).map(Number))
-  // A fast provider may already have exited by the synthetic spawn event.
-  // Its anchor still holds the root group and the reaper is in its own group.
   const pair = rows.find(
     ([pid, parent, group]) =>
       pid !== root &&
@@ -35,7 +32,6 @@ function leaseAncestry(root: number) {
   return { anchor: pair[0]!, reaper: pair[1]! }
 }
 
-/** Diagnostic only; a process-table scan is not an absence proof. */
 export function groupMembers(group: number): number[] {
   return execFileSync('/bin/ps', ['-axo', 'pid=,pgid='], {
     encoding: 'utf8',
@@ -87,8 +83,6 @@ export async function posixFixtureLedger(prefix = 'holi-posix-proof-') {
           owners.add(reaper)
           receipt(pid, { control, anchor, reaper })
         } catch (error) {
-          // ChildProcess event listeners must not leak synchronous diagnostic
-          // failures as uncaught exceptions. Surface them during fixture reap.
           ancestryFailures.push(error)
         }
       }
@@ -107,8 +101,6 @@ export async function posixFixtureLedger(prefix = 'holi-posix-proof-') {
       if (failures.length) throw new AggregateError(failures, `Failed to reap fixtures in ${root}`)
     },
     async remove() {
-      // The fixture caller closes its retained ownership channel first. Never
-      // try to recover authority from a process-table snapshot or PID receipt.
       await vi.waitFor(
         () => {
           for (const group of groups) kernelGroupAbsent(group)

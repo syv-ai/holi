@@ -11,13 +11,11 @@ type Parsed = NonNullable<ReturnType<typeof parseCalendarMail>>
 type EmbeddedOccurrence = Parsed['value']['embeddedOccurrences'][number]
 export type Candidate = Parsed & {
   mail: Mail
-  /** Evidence from a master, never an independent response parent. */
   embedded?: EmbeddedOccurrence
   embeddedCancellation?: true
 }
 type RevisionSelection = {
   scopes: Incoming[]
-  /** Scoped navigation evidence, false for a withheld slot, or null for no applicable evidence. */
   selectSeriesSlot: (series: Candidate, slot: string) => Incoming | false | null
 }
 type Incoming = {
@@ -85,14 +83,9 @@ function blocked(selected: Candidate, reason: string): Incoming {
   }
 }
 
-/** Treat validated cancellation entries as revision evidence for their own
- * scope. An embedded exception never replaces the containing REQUEST. */
 function expandCancellations(candidate: Candidate, mailbox: string): Candidate[] {
   const { value } = candidate
   if (candidate.joinOnly) return [candidate]
-  // A multi-scope CANCEL with an invalid interval cannot cancel any slot.
-  // Keep its identifiable siblings as read-only revisions rather than reviving
-  // an older REQUEST for one of those scopes.
   if (value.method === 'CANCEL' && value.embeddedOccurrences.length)
     return [candidate, ...embeddedCandidates(candidate)]
   if (!value.cancellations.length) return [candidate]
@@ -111,7 +104,6 @@ function expandCancellations(candidate: Candidate, mailbox: string): Candidate[]
           recurrenceRange,
           details: {
             ...value.details,
-            // The representative's DTSTART may refer to a different occurrence.
             ...(sameGroup(identity, value.details.identity) ? {} : { start: null, end: null }),
             identity,
             organizer,
@@ -152,8 +144,6 @@ function representationsDiffer([first, ...others]: Set<string>[]): boolean {
   )
 }
 
-/** Non-calendar alternatives are renditions of the prose. If two branches
- * carry calendar material, however, they must describe the same evidence. */
 export function hasConflictingAlternatives(parts: AlternativePart[]): boolean {
   return alternativeBranches(parts).some((branches) =>
     representationsDiffer(
@@ -162,9 +152,6 @@ export function hasConflictingAlternatives(parts: AlternativePart[]): boolean {
   )
 }
 
-/** The stable master representation deliberately excludes live exceptions'
- * version fields. Compare those separately, within each MIME alternative and
- * original slot, without making them part of the master's RSVP revision. */
 export function disputedEmbeddedAlternatives(
   parts: (AlternativePart & { candidate: Candidate | null })[],
   mailbox: string,
@@ -235,8 +222,6 @@ export function representationOf(candidate: Candidate, mailbox: string): string 
 }
 
 function isCancellation({ value, joinOnly }: Candidate): boolean {
-  // Organizer admission and attendee-removal expansion precede selection.
-  // The parser sets cancelled for a REQUEST only with validated STATUS:CANCELLED.
   return !joinOnly && value.details.cancelled
 }
 
@@ -266,8 +251,6 @@ function embeddedCandidates(parent: Candidate): Candidate[] {
       recurrenceRange: embedded.recurrenceRange,
       details: {
         ...embedded.details,
-        // An incomplete exception can disqualify the parent's slot, but the
-        // inherited association is not evidence of a live, verified event.
         organizer: parent.value.details.organizer,
       },
       revisionMaterial: embedded.revisionMaterial,
@@ -292,14 +275,9 @@ export function selectInvitationRevisions(
   owners: Thread['owners'],
   disputedEmbedded: ReadonlySet<EmbeddedOccurrence>,
 ): RevisionSelection {
-  // Arrival breaks ties among equivalent deliveries. Sequence and DTSTAMP
-  // order revisions within a scope, and establish whether an applicable CANCEL is newer.
   const candidates = deliveries
     .flatMap((candidate) => expandCancellations(candidate, mailbox))
     .sort(deliveryOrder)
-  // Publications/exports can identify a meeting, but say nothing about a
-  // REQUEST's revision or response. Keep real REQUESTs (including ambiguous
-  // ones) and CANCELs in the ordering for their own scope.
   const requestScopes = new Set(
     candidates
       .filter((candidate) => candidate.value.method === 'REQUEST' && identityOf(candidate).uid)
@@ -385,8 +363,6 @@ export function selectInvitationRevisions(
       }
       if (!barrier || revisionOrder(cancellation, barrier) !== -1) barrier = cancellation
     }
-    // An unusable interval cannot confirm cancellation. It can withhold a
-    // slot, and on reinstatement it still breaks continuity with older replies.
     if (unresolved.length) return { conflict: true }
     for (const { identity } of unusable) {
       if (!barrier || revisionOrder(identity, barrier) !== -1) barrier = identity
@@ -405,7 +381,6 @@ export function selectInvitationRevisions(
     const key = JSON.stringify([master, organizer, method])
     let embedded = embeddedBySeries.get(key)
     if (!embedded) {
-      // A later master does not erase material already described for this slot.
       embedded = (groups.get(master) ?? [])
         .filter(
           ({ value }) =>
@@ -424,8 +399,6 @@ export function selectInvitationRevisions(
     organizer: string,
     embedded: Candidate[],
   ) {
-    // A floating or mismatched original slot cannot be assigned an instant
-    // or DATE. Do not treat it as absent evidence.
     if (
       embedded.some(
         (candidate) =>
@@ -445,9 +418,6 @@ export function selectInvitationRevisions(
       )
       occurrence = selectScope(group, group, mailbox, owners, equivalent, coveringCancellation)
     }
-    // MIME alternatives aren't independent deliveries, and a live range
-    // exception cannot describe later rows exactly. Only newer exact evidence
-    // can resolve the ambiguity, no matter which delivery rendered first.
     const newerThan = (candidate: Candidate) =>
       occurrence && revisionOrder(identityOf(occurrence.selected), identityOf(candidate)) === 1
     if (
@@ -478,7 +448,7 @@ export function selectInvitationRevisions(
       const direct = group.filter(
         (candidate) => !candidate.embeddedCancellation && !candidate.embedded,
       )
-      if (!direct.length) return [] // No card for a slot described only in a master.
+      if (!direct.length) return []
       const displayed = selected.embeddedCancellation
         ? selectScope(direct, eligible, mailbox, owners, equivalent, coveringCancellation).selected
         : selected
@@ -508,8 +478,6 @@ export function selectInvitationRevisions(
         ]
       if (canonical.selected.embedded)
         return [blocked(displayed, 'This occurrence was updated in the series invitation')]
-      // Only a top-level occurrence can be actionable. Earlier embedded
-      // material still constrains its Calendar match and Sent lineage.
       return [canonical]
     }),
     selectSeriesSlot(series: Candidate, recurrenceId: string) {
@@ -538,8 +506,6 @@ export function selectInvitationRevisions(
         )
           return false
         if (!cancellation) {
-          // Ambiguous or incomplete evidence is not the same as an unknown
-          // slot, even if Calendar still lists a confirmed row there.
           if (occurrence.reason || !(embedded ? embedded.fields : value.request)) return false
           if (embedded || value.method === 'REQUEST') return occurrence
         }
@@ -569,8 +535,6 @@ function selectScope(
   const newest = stamps[0] ?? null
   const unknownOrder = history.filter((candidate) => identityOf(candidate).dtstamp === null)
   const latest = history.filter((candidate) => identityOf(candidate).dtstamp === newest)
-  // A separate delivery can represent an equivalent embedded revision, but
-  // only after the conflict checks below establish that the material agrees.
   const selected =
     latest.find(({ embedded, embeddedCancellation }) => !embedded && !embeddedCancellation) ??
     latest[0]!
@@ -595,15 +559,11 @@ function selectScope(
         'This invitation has an unusable cancellation revision',
     )
 
-  // Compare series/range cancellation with each covered occurrence, not
-  // arrival order. An older cancellation is still a barrier for Sent evidence.
   const { conflict, cancelledBy, barrier } = coveringCancellation(identityOf(selected), organizer)
   if (conflict) return blocked(selected, 'This occurrence conflicts with a series cancellation')
   if (cancelledBy) return { ...blocked(selected, 'This invitation was cancelled'), cancelledBy }
   const newerThanCancellation = (candidate: Candidate) =>
     !barrier || revisionOrder(identityOf(candidate), barrier) === 1
-  // For Sent continuity walk backwards through equal event material and the
-  // connected mailbox's state, not other guests' response parameters.
   const lineage = [...latest]
   for (const stamp of stamps.slice(1)) {
     const deliveries = history.filter((candidate) => identityOf(candidate).dtstamp === stamp)
@@ -618,18 +578,12 @@ function selectScope(
   const provenParents = new Set<string>()
   const possibleParents = new Set<string>()
   for (const candidate of lineage) {
-    // The containing message is not an occurrence RSVP parent, and a
-    // malformed REQUEST can order revisions but cannot anchor a reply.
     if (candidate.embedded || !candidate.value.request) continue
-    // Ownership disputes cannot erase the link from known REQUEST material
-    // to a claimed parent. Such a link can withhold, but never confirm, an answer.
     for (const claim of candidate.mail.claims) possibleParents.add(claim)
     const parent = candidate.mail.replyHeaders?.inReplyTo
     if (
       parent &&
       owners.get(parent) === candidate.mail.messageId &&
-      // Only one Gmail message may own the parent. Within it, other scopes
-      // and the join-only sidecars excluded from ordering aren't REQUEST evidence.
       candidates.every(
         (other) =>
           other.mail.messageId !== candidate.mail.messageId ||
@@ -645,10 +599,8 @@ function selectScope(
 function covers(cancel: Revision, selected: Revision, possible = false): boolean {
   const first = cancel.recurrenceId
   const slot = selected.recurrenceId
-  if (cancel.uid !== selected.uid || !slot || first === slot) return false // Exact cancellation was handled by scope selection.
+  if (cancel.uid !== selected.uid || !slot || first === slot) return false
   if (!first) return true
-  // Parser-normalized dates, UTC instants and floating clocks sort within
-  // their own value kind. Never convert between kinds to infer coverage.
   return slotKind(first) === slotKind(slot) ? slot > first : possible
 }
 
@@ -656,7 +608,6 @@ function slotKind(id: string) {
   return id.length === 10 ? 'date' : id.endsWith('Z') ? 'instant' : 'floating'
 }
 
-/** Order only; equal version fields do not establish equal material. */
 export function revisionOrder(a: Revision, b: Revision): -1 | 0 | 1 | null {
   if (a.sequence !== b.sequence) return a.sequence > b.sequence ? 1 : -1
   if (a.dtstamp === b.dtstamp) return 0
@@ -696,8 +647,6 @@ export function onLineage(incoming: Incoming, revision: Revision, mailbox: strin
     current.dtstamp <= revision.dtstamp
   )
     return false
-  // A journal receipt can anchor a parent no longer present in the thread.
-  // Every visible candidate back to that anchor must still agree.
   const anchor = revision.dtstamp
   return incoming.history.every((candidate) => {
     const stamp = identityOf(candidate).dtstamp
@@ -717,9 +666,6 @@ export function supersedes(incoming: Incoming, revision: Revision, mailbox: stri
   if (revisionOrder(current, revision) !== 1) return false
   if (current.sequence !== revision.sequence) return true
   if (onLineage(incoming, revision, mailbox)) return false
-  // Old journals hashed everybody's response into materialKey. A different
-  // hash alone is not proof that a legacy reservation was superseded.
-  // Equal sequence and strict order require usable stamps on both sides.
   const prevStamp = revision.dtstamp!
   return (
     (revision.mailboxResponse !== undefined &&

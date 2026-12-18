@@ -1,11 +1,3 @@
-/**
- * Find in a code file: CodeMirror's own search (`@codemirror/search`) holds
- * the query and steps and replaces through it, while the bar is ours
- * (`composites/find-bar.tsx`), so its panel never opens. Its highlighter draws
- * only with that panel open, so the matches are drawn here instead, every
- * match a quiet tint and the one the selection is on a stronger one, in the
- * find tokens the document's find uses.
- */
 import { getSearchQuery, search, SearchQuery, setSearchQuery } from '@codemirror/search'
 import {
   RangeSetBuilder,
@@ -24,8 +16,6 @@ import {
 
 import type { FindCount, FindOptions } from '../../composites/find-bar'
 
-/** As many matches as the count says exactly; past it, "1000+" would lie
- *  less than a slow keystroke. */
 const COUNT_LIMIT = 1000
 
 export function codeQuery(options: FindOptions): SearchQuery {
@@ -35,12 +25,10 @@ export function codeQuery(options: FindOptions): SearchQuery {
     wholeWord: options.wholeWord,
     regexp: options.regexp,
     replace: options.replace,
-    // A typed `\n` is two characters, not a line break.
     literal: true,
   })
 }
 
-/** The bar is open: only then are matches drawn. */
 const setCodeFindOpen = StateEffect.define<boolean>()
 
 const findOpen = StateField.define<boolean>({
@@ -86,19 +74,16 @@ const highlighter = ViewPlugin.fromClass(
   { decorations: (plugin) => plugin.decorations },
 )
 
-/** What a code editor needs for its find bar. */
 export function codeFind(): Extension {
   return [search(), findOpen, highlighter]
 }
 
-/** Put `options` in force (or clear it, with the bar closed). */
 export function setCodeQuery(view: EditorView, options: FindOptions, open: boolean): void {
   view.dispatch({
     effects: [setSearchQuery.of(codeQuery(options)), setCodeFindOpen.of(open)],
   })
 }
 
-/** How many matches there are, and which one (1-based) the selection is on. */
 export function codeFindCount(state: EditorState): FindCount {
   const query = getSearchQuery(state)
   if (!state.field(findOpen, false) || !query.valid) {

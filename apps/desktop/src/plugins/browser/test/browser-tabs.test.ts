@@ -1,4 +1,3 @@
-/** The browser's pages and the shell's tabs onto them (docs/features/browser.md). */
 import { createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { browserEvents, browserVault, pagesAtom } from '../renderer/state'
@@ -125,7 +124,6 @@ test('a delayed page-close event cannot erase a shell tab reopened in the meanti
   store.set(closeSurfaceTabAtom, 'browser', 'p1')
   store.set(openSurfaceAtom, 'browser', 'p1')
 
-  // The old WebContents close event arrives after shell undo restored the id.
   store.set(pagesAtom, [])
   await vi.waitFor(() =>
     expect(open).toHaveBeenCalledWith('o/vault', {

@@ -1,4 +1,3 @@
-/** Browser expression for the selected, unparked session's terminal text. */
 export function sessionTerminalTextExpression(id) {
   return (
     'document.querySelector(' +

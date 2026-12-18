@@ -1,19 +1,3 @@
-/**
- * Vault apps' capabilities (docs/features/vault-apps.md): `apps.*`, which is
- * Holi's own UI driving an app (its bridge calls, approvals and log) and the
- * agent's `holi apps open` and `holi apps init`; and `store.*`, an app's own
- * records, reached by the app through its bridge and by the agent through
- * `holi store`.
- *
- * **`apps.call` is how a frame's call reaches main**, and it opens only the
- * UI door: `AppFrame` forwards each bridge call through it, naming the bundle
- * it mounted, and it hands the call to the app door. A frame's own calls go
- * through the app door, whose allowlist is what was registered for it, so no
- * method name an app sends can reach `apps.call` or `apps.grant`: an app can
- * neither call on another's behalf nor approve itself.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BrowserWindow } from 'electron'
@@ -46,31 +30,23 @@ import { initAppOp, openAppOp } from './ops'
 import { bundleStamp, type AppPreviews } from './previews'
 import { storeCheck, storeDelete, storeGet, storeList, storePut } from './store'
 
-/**
- * The bundle a store call is about: the calling frame's at the app door, where
- * a `bundle` param is ignored so one app cannot address another's data, and
- * the one the agent named at the CLI door.
- */
 function bundleOf(ctx: CapabilityContext, named: unknown): string {
   const bundle = ctx.bundle ?? (typeof named === 'string' ? named : '')
   if (!isAppBundlePath(bundle)) throw new CapabilityError('BAD_REQUEST', `not an app: ${bundle}`)
   return bundle
 }
 
-/** A `bundle` param from Holi's own UI, which must name an app. */
 function bundleParam(p: Record<string, unknown>): string {
   const bundle = stringParam(p, 'bundle')
   if (!isAppBundlePath(bundle)) throw new CapabilityError('BAD_REQUEST', `not an app: ${bundle}`)
   return bundle
 }
 
-/** `collection`, plus `bundle` for the CLI door (resolved in `run`). */
 function storeParams(raw: unknown) {
   const p = paramsObject(raw)
   return { bundle: p.bundle, collection: stringParam(p, 'collection'), p }
 }
 
-/** A value from the app is an object already; from the CLI it is JSON text. */
 function valueParam(value: unknown): unknown {
   if (typeof value !== 'string') return value
   try {
@@ -83,20 +59,11 @@ function valueParam(value: unknown): unknown {
 const compact = (value: unknown) => JSON.stringify(value)
 
 export interface AppCapabilitiesDeps {
-  /** The apps' events: `open` asks the renderer to open (or reload) a
-   *  bundle's tab in the active pane, if that vault is the one on screen. */
   events: Pick<PluginCtx, 'emit'>
-  /** The app door, which the apps code opened. Read when a call arrives. */
   appDoor(): AppDoor
-  /** This machine's approvals of apps' `dangerously-allow` reads. */
   grants: AppGrants
-  /** This machine's pictures of its apps, for their cards. */
   previews: AppPreviews
-  /** Per-activation placement authority for in-flight app preview captures. */
   previewPlacements: Map<string, { generation: number; rect: PreviewRect | null }>
-  /** The window's pixels inside `rect` (CSS pixels from the top left of the
-   *  page), as a small JPEG; null when there is nothing to take, such as a
-   *  hidden window. Electron's, injected so this file loads under Node. */
   capture(rect: PreviewRect, window: BrowserWindow, current: () => boolean): Promise<Buffer | null>
   issueFrameLease(
     bundle: string,
@@ -109,7 +76,6 @@ export interface AppCapabilitiesDeps {
   ): import('../../../main/plugin-api').AppFrameLease | null
 }
 
-/** Where on the page an app's frame is, in CSS pixels. */
 export interface PreviewRect {
   x: number
   y: number
@@ -117,8 +83,6 @@ export interface PreviewRect {
   height: number
 }
 
-/** The frame's rect from the renderer: whole, non-negative and of a size a
- *  window can have. */
 export function previewRect(raw: unknown): PreviewRect {
   const r = raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const out: Record<string, number> = {}
@@ -135,8 +99,6 @@ export function previewRect(raw: unknown): PreviewRect {
   return out as unknown as PreviewRect
 }
 
-/** The finished apps the snapshot lists: an entry document and a manifest
- *  at the bundle's root. */
 function finishedApps(files: readonly { path: string }[]): string[] {
   const has = new Set(files.map((f) => f.path))
   const bundles = new Set<string>()
@@ -150,15 +112,11 @@ function finishedApps(files: readonly { path: string }[]): string[] {
 const readManifest = (root: string, bundle: string) =>
   readFile(join(root, vaultRelPath(`${bundle}/${APP_MANIFEST_FILE}`)), 'utf8').catch(() => null)
 
-/** A bundle path as `apps.open` and `apps.init` take it. Where the OS writes it
- *  with backslashes or a drive (the check hook hands the agent one to run), it
- *  is read as the vault path it names; elsewhere it is exactly what was typed.
- *  @public */
+/** @public */
 export const bundleArg = (root: string, path: string, platform = process.platform): string =>
   platform === 'win32' ? pathUnderRoot(root, path, platform) : path
 
 export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
-  /** Frame document authority is issued only to Holi's UI door, never an app. */
   'apps.frameLease': cap({
     doors: ['ui'],
     params: (raw) => ({ bundle: bundleParam(paramsObject(raw)) }),
@@ -187,11 +145,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     },
     run: async (_ctx, { bundle, token }) => deps.releaseFrameLease(token, bundle),
   }),
-  /**
-   * One bridge call from the frame `AppFrame` mounted for `bundle`, through
-   * the app door. Not a write itself: the call it carries refreshes the vault
-   * when it writes.
-   */
   'apps.call': cap({
     doors: ['ui'],
     params: (raw) => {
@@ -215,18 +168,14 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     },
   }),
 
-  /** Which of the app's `dangerously-allow` reads this person has approved
-   *  on this machine: what `AppFrame` asks before it mounts the frame. */
   'apps.grants': cap({
     doors: ['ui'],
     params: (raw) => ({ bundle: bundleParam(paramsObject(raw)) }),
     run: async (ctx, { bundle }) => {
       const status = await deps.grants.status(ctx.remote, ctx.root, bundle)
-      // Only asked when there is something to approve: it names the code.
       if (!status.affordances.some((a) => !a.granted)) {
         return { ...status, reasons: {}, added: null, lastChange: null }
       }
-      // The app's own words for why, shown quoted beside the ask.
       const reasons = (await manifestOf(ctx.root, bundle))?.allowReasons ?? {}
       const { added, last } = await bundleAuthorship(ctx.root, bundle)
       const logins = (await ctx.core.members().catch(() => [])).map((m) => m.login)
@@ -236,8 +185,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     },
   }),
 
-  /** The app's `description` from its manifest, for its card on the Apps
-   *  page; null when it gives none. */
   'apps.describe': cap({
     doors: ['ui'],
     params: (raw) => ({ bundle: bundleParam(paramsObject(raw)) }),
@@ -246,8 +193,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     }),
   }),
 
-  /** The finished apps whose manifest says `archived: true`: the ones the
-   *  launchers leave out and the Apps page lists under Archived. */
   'apps.archived': cap({
     doors: ['ui'],
     params: noParams,
@@ -263,9 +208,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     },
   }),
 
-  /** Archive an app, or bring it back: `archived: true` in its manifest, or
-   *  the key gone, every other line kept. A write like any other edit, so it
-   *  syncs through autosave; nothing is moved or deleted. */
   'apps.archive': cap({
     doors: ['ui'],
     writes: true,
@@ -288,8 +230,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     },
   }),
 
-  /** The app's preview for its card, a `data:` URL; null when this machine
-   *  has none that is still current. */
   'apps.preview': cap({
     doors: ['ui'],
     params: (raw) => ({ bundle: bundleParam(paramsObject(raw)) }),
@@ -298,9 +238,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     }),
   }),
 
-  /** Take the app's preview from its frame, where it sits on the page now:
-   *  `AppFrame` asks once the app has loaded and settled. False when the
-   *  window had nothing to give. */
   'apps.capturePreview': cap({
     doors: ['ui'],
     params: (raw) => {
@@ -353,7 +290,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     },
   }),
 
-  /** Let the app's preview go: its card shows the icon until it runs again. */
   'apps.forgetPreview': cap({
     doors: ['ui'],
     params: (raw) => ({ bundle: bundleParam(paramsObject(raw)) }),
@@ -363,9 +299,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     },
   }),
 
-  /** The person approved the dialog. UI door only, so an app can never
-   *  approve itself. False: the app changed since the dialog was shown, so
-   *  ask again. */
   'apps.grant': cap({
     doors: ['ui'],
     params: (raw) => {
@@ -384,11 +317,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
       deps.grants.grant(ctx.remote, ctx.root, bundle, affordances, codeHash),
   }),
 
-  /**
-   * One line of an app's log, from its frame: what it reported going wrong
-   * (`app-log.ts`). Not a write: the log is machine-local and the vault's
-   * cache does not need to hear about it.
-   */
   'apps.log': cap({
     doors: ['ui'],
     params: (raw) => {
@@ -413,11 +341,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     },
   }),
 
-  /**
-   * The slash commands of `bundles` (the finished apps the renderer knows),
-   * from each manifest: what the notes editor's slash menu lists. A bundle
-   * with no manifest, or none it can read, adds nothing.
-   */
   'apps.commands': cap({
     doors: ['ui'],
     params: (raw) => {
@@ -442,7 +365,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     },
   }),
 
-  /** Open a finished app's tab, or reload it. Reversible: the tab closes. */
   'apps.open': cap({
     doors: ['cli'],
     cli: {
@@ -452,9 +374,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     params: pathParams,
     run: async (ctx, { path }) => {
       const result = await openAppOp(ctx.root, bundleArg(ctx.root, path))
-      // The tab opens only once the app is known to be openable: a refusal
-      // that still opened a tab would show the agent a blank frame and tell it
-      // the reason at the same time.
       if (!result.ok) throw new CapabilityError('BAD_REQUEST', result.error)
       deps.events.emit(ctx.remote, 'open', { bundle: result.bundle })
       return { bundle: result.bundle }
@@ -462,11 +381,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     text: ({ bundle }) => `opened ${bundle}`,
   }),
 
-  /**
-   * The app's log (`log.local.txt`), from its last load on: what its console
-   * said, what went wrong and what Holi refused, since `holi apps open` last
-   * (re)loaded it. `--all` prints the whole day the log keeps.
-   */
   'apps.console': cap({
     doors: ['cli'],
     cli: {
@@ -494,9 +408,6 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
       entries.length === 0 ? `nothing in ${bundle}'s log` : entries.join('\n'),
   }),
 
-  /** Scaffold a bundle, or finish one by writing its manifest: the agent's
-   *  `holi apps init`, the explorer's New App and the tree's "Finish this
-   *  app". Never overwrites, so it is safe to run twice. */
   'apps.init': cap({
     doors: ['ui', 'cli'],
     cli: { args: ['path'], summary: 'scaffold <path>, a folder ending in .app' },
@@ -571,14 +482,11 @@ export const storeCapabilities = () => ({
     text: (deleted) => (deleted ? 'deleted' : 'no such record'),
   }),
 
-  /** The check hook's question: is this hand-written data file valid? */
   'store.check': cap({
     doors: ['cli'],
     cli: { args: ['path'], summary: 'problems with a data file you wrote by hand' },
     params: pathParams,
     run: async (ctx, { path }) => {
-      // The hook passes the path the agent's tool wrote, which may be absolute.
-      // On Windows it names the file with backslashes, and a drive letter in either case.
       const rel = pathUnderRoot(ctx.root, path)
       const bundle = appBundleOf(rel)
       if (bundle === null) throw new CapabilityError('BAD_REQUEST', `not inside an app: ${path}`)

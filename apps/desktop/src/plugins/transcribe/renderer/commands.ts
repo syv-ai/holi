@@ -1,9 +1,3 @@
-/**
- * Start meeting and Stop meeting, in the command menu. Start
- * records with the picked profile (the Default without one), both audio
- * sources and no title, and brings the Meetings tab forward, where it says
- * so if transcription is not set up yet.
- */
 import { atom, type Getter, type Setter } from 'jotai'
 import { AudioLines, Square } from 'lucide-react'
 import type { CommandMenuEntry } from '@/plugin-api'
@@ -27,7 +21,6 @@ function stopMeeting(_get: Getter, set: Setter): void {
 const idle = (get: Getter) => get(recorderAtom).phase === 'idle'
 const recording = (get: Getter) => get(recorderAtom).phase === 'recording'
 
-/** Meetings under Go to, beside its place in the sidebar. */
 const goToMeetings = (get: Getter): CommandMenuEntry => ({
   id: 'open',
   label: 'Meetings',

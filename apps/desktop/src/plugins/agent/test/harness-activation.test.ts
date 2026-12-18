@@ -71,8 +71,6 @@ describe('real agent lifecycle repair regressions', () => {
         expect(contexts.get(A)!.activationSignal.aborted).toBe(true)
         expect(contexts.get(B)!.activationSignal.aborted).toBe(false)
         await entered.promise
-        // The dependent, not a wrapper around an already-completed agent disposer,
-        // holds teardown. Real agent state and registration still exist here.
         expect(adapters.watchCloses).toBe(closedBefore)
         expect(registry.has('agent.sessions', A)).toBe(true)
         if (doorKind === 'direct') {
@@ -194,8 +192,6 @@ describe('real agent lifecycle repair regressions', () => {
       let restoreTimer = () => {}
       adapters.version.mockImplementationOnce(() => {
         if (kind === 'timer') {
-          // A native watcher event arms the real listing watcher's debounce.
-          // Its actual unwatch cleanup, not a fake session host, clears it.
           const watcher = [...adapters.watchers].at(-1)!
           watcher.emit('change', 'change', 'sessions/fixture.json')
           const clear = globalThis.clearTimeout
@@ -327,8 +323,6 @@ it('serializes overlapping PTY history updates across activations and drains sto
   await bExitObserved.promise
   releaseBExit.resolve()
   await bMutationAdmitted.promise
-  // B reached its real PTY exit callback and queued its real history mutation
-  // while A's jsonFileStore rename remains blocked.
   let stoppedA = false
   const teardownA = host.stop(A).then(() => {
     stoppedA = true
@@ -498,8 +492,6 @@ it('binds real hook reports, inbox delivery, and native commands to activation v
     )
   }
   try {
-    // The same real Claude job id and conversation id deliberately exist in
-    // both listings. Only cwd distinguishes the owners.
     const listingEntered = deferred()
     const releaseListing = deferred()
     let gated = false
@@ -539,7 +531,6 @@ it('binds real hook reports, inbox delivery, and native commands to activation v
     const channelA = await inbox('A')
     const channelB = await inbox('B')
 
-    // Genuine HTTP hook routes populate the two activation-local channels.
     for (const [remote, channel] of [
       [A, channelA],
       [B, channelB],
@@ -602,7 +593,6 @@ it('binds real hook reports, inbox delivery, and native commands to activation v
     const settledA = await post(A, '/turn/end', '&job=abc12345&pending=2')
     expect(settledA.status).toBe(200)
 
-    // Background work for A remains activation-bound even while B owns the display.
     host.setDisplayed(B)
     await expect(
       call(A, 'agent.message', { session: 'abc12345', text: 'message A' }),
@@ -619,8 +609,6 @@ it('binds real hook reports, inbox delivery, and native commands to activation v
     expect(received.A.join('')).not.toContain('message B')
     expect(received.B.join('')).not.toContain('message A')
 
-    // A tiny real Pi RPC child gives the actual capability dispatch distinct
-    // owner replies without substituting the session host or dispatch table.
     const rpc = join(userData, 'pi-rpc-fixture')
     await writeFile(
       rpc,
@@ -675,8 +663,6 @@ it('binds real hook reports, inbox delivery, and native commands to activation v
       call(B, 'agent.message', { session: 'deadbeef', text: 'wrong owner' }),
     ).rejects.toThrow()
 
-    // Stop is dispatched to each activation's real Claude CLI adapter, not to
-    // the displayed vault. Its command cwd and private config target are asserted.
     host.setDisplayed(B)
     expect(await call(A, 'agent.stop', { id: 'abc12345' })).toMatchObject({ ok: true })
     host.setDisplayed(A)
@@ -690,8 +676,6 @@ it('binds real hook reports, inbox delivery, and native commands to activation v
     expect(stopConfigDirs[1]).toContain('fixture-b-')
     expect(stopConfigDirs[0]).not.toBe(stopConfigDirs[1])
 
-    // Leaving A unregisters its HTTP routes and releases its channel. Restart
-    // A creates fresh routes; B's activation and channel remain live.
     await host.stop(A)
     expect((await post(A, '/turn/start', '&job=abc12345', JSON.stringify(channelA))).status).toBe(
       404,
@@ -745,9 +729,6 @@ it('binds real hook reports, inbox delivery, and native commands to activation v
         .map(([, , opts]) => opts.cwd),
     ).toContain(roots[A])
 
-    // Keep B busy through the cross-vault assertions above so the real idle
-    // recheck cannot release its turn during teardown. Then explicitly end it
-    // and wait for the B-owned record before exercising the actual recheck.
     const baseB = execFileSync('git', ['-C', roots[B], 'rev-parse', 'HEAD'], {
       encoding: 'utf8',
     }).trim()
@@ -761,9 +742,6 @@ it('binds real hook reports, inbox delivery, and native commands to activation v
       })
     })
 
-    // A second turn is intentionally left to the listing's idle confirmation.
-    // This crosses the production 1.1s recheck interval and waits on the
-    // persisted record rather than sleeping or relying on host.stopAll.
     listingStatusB = 'idle'
     expect(
       (await post(B, '/turn/start', `&job=abc12345&pid=${process.pid}`, JSON.stringify(channelB)))
@@ -889,8 +867,6 @@ it.each(['success', 'failure'] as const)(
       listingStatus[A] = 'waiting'
       listingStatus[B] = 'waiting'
       for (const remote of [A, B] as const) expect((await postStatusline(remote)).status).toBe(204)
-      // Drive the public fs.watch change event for each vault's sessions path;
-      // the production watcher still performs the refresh and inbox write.
       await call(A, 'agent.sessions')
       for (const remote of [A, B] as const) {
         const sessionsDir = join(configDirs[remote], 'sessions')
@@ -994,8 +970,6 @@ it('persists concurrent provider turn reports through each activated vault route
   const { host, enter, call, roots, setActive } = await rig(undefined, undefined, true)
   await enter(A)
   await enter(B)
-  // Force each real background-session host to finish attaching to its vault
-  // before driving the provider's registered hook routes.
   for (const remote of [A, B] as const) {
     setActive(remote)
     await call(remote, 'agent.sessions')
@@ -1004,8 +978,6 @@ it('persists concurrent provider turn reports through each activated vault route
   const routesFor = (remote: string) => adapters.routes.get(remote)!
   const report = (remote: string, path: string, job: string) => {
     const query = new URLSearchParams({ job })
-    // The fake Claude process is not in a real listing, so identify the active
-    // producer with this live test process just as a hook supplies its PID.
     if (path === '/turn/start') query.set('pid', String(process.pid))
     return routesFor(remote).get(path)!.handle(remote, query, '', new AbortController().signal)
   }
@@ -1195,8 +1167,6 @@ it('rejects late UI config dispatch after A releases ownership but before unregi
     stopping = host.stop(A)
     await enteredDispose.promise
 
-    // A's real disposer has released its sole owner handle, but the host still
-    // serves its capabilities until this wrapper lets stopOne finish.
     await enter(B)
     const codex = {
       ...PRESETS[1]!,
@@ -1262,7 +1232,6 @@ it.skipIf(process.platform === 'win32').each(['empty', 'unlinked'] as const)(
       const stopping = host.stop(A).finally(() => {
         stopped = true
       })
-      // Observe rejection while checking that cleanup is still waiting for the sweep.
       const result = stopping.catch((error: unknown) => error)
       try {
         await expect(call(A, 'agent.sessions')).rejects.toThrow('no such method')
@@ -1714,11 +1683,7 @@ it('keeps admitted HTTP turn finalization bound to its revoked activation', asyn
     await headEntered.promise
     expect((await post(B, '/turn/start')).status).toBe(204)
     ending = post(A, '/turn/end')
-    // Ending the turn synchronously removes it from the coordinator before its
-    // response waits for the captured base read and settle finalization.
     await turnEnded.promise
-    // The turn-end signal proves the actual HTTP route admitted and ended this
-    // turn before activation revoke; the dependent now holds its disposer.
     stopping = host.stop(A)
     await disposerEntered.promise
     expect(contexts.get(A)!.activationSignal.aborted).toBe(true)

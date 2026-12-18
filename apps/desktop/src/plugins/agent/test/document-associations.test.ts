@@ -36,7 +36,6 @@ describe('durable Claude document associations', () => {
     try {
       const store = await openDocumentAssociations(root)
       await store.set('1234abcd', 'notes/Original.md')
-      // An unreadable destination cannot be treated as an empty store.
       await rename(file, `${file}.saved`)
       await mkdir(file)
       await expect(store.set('5678abcd', 'notes/New.md')).rejects.toThrow()

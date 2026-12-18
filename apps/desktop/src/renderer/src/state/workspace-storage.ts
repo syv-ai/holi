@@ -1,9 +1,8 @@
-/** Machine-local workspace storage. Only reversible view keys and layout metadata
- * cross this seam: never editor buffers or the Reopen closed tab history. */
 import {
   emptyWorkspace,
   entryId,
   MAX_SPLIT,
+  normalizeDestinations,
   trackRecent,
   type ShellEntry,
   type ShellWorkspace,
@@ -53,8 +52,6 @@ function restore(value: unknown): ShellWorkspace {
     if (members.length === 0) continue
     const match = typeof entry.id === 'string' ? /^holi:split:([1-9]\d*)$/.exec(entry.id) : null
     const n = match === null ? null : Number(match[1])
-    // A broken split still has useful views. Flatten it in place rather than
-    // inventing an identity or letting two split panels share one.
     if (
       members.length < 2 ||
       members.length > MAX_SPLIT ||
@@ -104,23 +101,33 @@ function restore(value: unknown): ShellWorkspace {
           ),
         ]
       : []
-  return trackRecent({
-    ...ws,
-    entries,
-    active:
-      value.active === null || (typeof value.active === 'string' && open.has(value.active))
-        ? value.active
-        : entries.length
-          ? entryId(entries[0]!)
-          : null,
-    seq,
-    recent: uniqueReferences(value.recent, open),
-    sticky: uniqueReferences(value.sticky, views),
-  })
+  const recent = Array.isArray(value.recent)
+    ? [
+        ...new Set(
+          value.recent.filter(
+            (key): key is string => typeof key === 'string' && (open.has(key) || viewKey(key)),
+          ),
+        ),
+      ]
+    : []
+  return trackRecent(
+    normalizeDestinations({
+      ...ws,
+      entries,
+      destination: viewKey(value.destination) ? value.destination : null,
+      active:
+        value.active === null || (typeof value.active === 'string' && open.has(value.active))
+          ? value.active
+          : entries.length
+            ? entryId(entries[0]!)
+            : null,
+      seq,
+      recent,
+      sticky: uniqueReferences(value.sticky, views),
+    }),
+  )
 }
 
-/** Read once per Jotai store, before any write (including an unmounted store).
- * Separate keys mean a write for one remote never rewrites another's snapshot. */
 export function readWorkspaces(): Record<string, ShellWorkspace> {
   const all: Record<string, ShellWorkspace> = {}
   try {
@@ -131,22 +138,19 @@ export function readWorkspaces(): Record<string, ShellWorkspace> {
       if (!/^[^/]+\/[^/]+$/.test(remote)) continue
       try {
         all[remote] = restore(JSON.parse(localStorage.getItem(key) ?? 'null'))
-      } catch {
-        // One corrupt workspace must not prevent another vault restoring.
-      }
+      } catch {}
     }
-  } catch {
-    // Storage unavailable: workspaces still last this app session.
-  }
+  } catch {}
   return all
 }
 
 export function writeWorkspace(remote: string, ws: ShellWorkspace): void {
   if (!/^[^/]+\/[^/]+$/.test(remote)) return
   try {
-    const { entries, active, seq, recent, sticky } = ws
-    localStorage.setItem(PREFIX + remote, JSON.stringify({ entries, active, seq, recent, sticky }))
-  } catch {
-    // Quota or storage access refused: keep the live workspace usable.
-  }
+    const { entries, active, destination, seq, recent, sticky } = ws
+    localStorage.setItem(
+      PREFIX + remote,
+      JSON.stringify({ entries, active, destination, seq, recent, sticky }),
+    )
+  } catch {}
 }

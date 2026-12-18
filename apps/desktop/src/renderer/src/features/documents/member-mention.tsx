@@ -1,9 +1,3 @@
-/**
- * `@` completes a vault member's login and writes it as the text `@login`,
- * the form a comment's mention takes (docs/features/note-comments.md) and the
- * one GitHub reads. Only people offered by `members` are listed; an `@` that
- * names no one stays as typed.
- */
 import type { Ref } from 'react'
 import { PluginKey } from '@tiptap/pm/state'
 import { Extension } from '@tiptap/react'
@@ -25,7 +19,6 @@ type MentionMenuProps = SuggestionProps<string, string> & {
 }
 
 function MentionMenu({ ref, editor, items, command }: MentionMenuProps) {
-  // Nobody by that name: the `@` is just text.
   if (items.length === 0) return null
   return (
     <RichTextSuggestionMenu
@@ -47,13 +40,11 @@ function MentionMenu({ ref, editor, items, command }: MentionMenuProps) {
 }
 
 interface MemberMentionOptions {
-  /** The people to offer, asked on every keystroke of the query. */
   members: () => readonly string[]
 }
 
 export const MemberMention = Extension.create<MemberMentionOptions>({
   name: 'memberMention',
-  // Above StarterKit's 100, so Enter picks a person before a paragraph splits.
   priority: 200,
 
   addOptions() {

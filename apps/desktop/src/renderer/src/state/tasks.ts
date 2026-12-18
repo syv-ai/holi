@@ -1,13 +1,3 @@
-/** The board's state (`docs/features/tasks.md`).
- *
- * Tasks are **derived from the vault snapshot**, not held in a store of their
- * own: the board is a view of it. A write goes to the router and then re-reads;
- * glob-and-parse is imperceptible at a vault's scale, so there is no index.
- *
- * Deliberately absent: **presence** (two people on one task file is an ordinary
- * git conflict) and **`related[]`** (a task links by writing wiki-links in its
- * body; backrefs are a grep).
- */
 import type { Task, TaskStatus } from '@holi/shared'
 import {
   isClosedStatus,
@@ -35,18 +25,12 @@ import {
   snapshotAtom,
 } from './vaults'
 
-/** The snapshot's claimed task files: the tasks, and those that would not
- *  parse. */
 export const snapshotTasksAtom = atom((get) => snapshotTasks(get(snapshotAtom)))
 
-/** Tasks by path. The path is the identity, so this needs no id and no join. */
 export const tasksAtom = atom<Map<string, Task>>(
   (get) => new Map(get(snapshotTasksAtom).items.map((t) => [t.path, t])),
 )
 
-/** Task files that would not parse, rendered as error cards. Never hidden:
- * omitting one from the board is indistinguishable from data loss. */
-/** Every tag used by a task, sorted: what a tags field suggests. */
 export const taskTagsAtom = atom((get) =>
   [...new Set(get(snapshotTasksAtom).items.flatMap((t) => t.tags))].sort((a, b) =>
     a.localeCompare(b),
@@ -69,14 +53,11 @@ export const taskProjectsAtom = atom((get) => {
 
 export const brokenTasksAtom = atom((get) => get(snapshotTasksAtom).broken)
 
-/** How many tasks are still open, by the vault's own statuses (any status
- *  not filed under `completed`): the badge on the sidebar's Board. */
 export const openTaskCountAtom = atom((get) => {
   const isClosed = get(isClosedAtom)
   return get(snapshotTasksAtom).items.filter((t) => !isClosed(t.status)).length
 })
 
-/** Due-task attention for the displayed vault; null while its snapshot is loading. */
 export const taskDueAttentionAtom = atom((get) => {
   const remote = get(activeRemoteAtom)
   if (!remote || get(openedRemoteAtom) !== remote) return null
@@ -103,17 +84,6 @@ export const taskDueAttentionAtom = atom((get) => {
   return { open, overdue, dueToday, due: overdue + dueToday }
 })
 
-// ------------------------------------------------------------------- writes
-//
-// Every write re-reads the vault. No optimistic patching and no
-// mutation-result-as-truth: the file on disk is the only truth.
-
-/** The tasks capabilities the renderer calls (`tasks.create`). */
-/**
- * The tasks plugin's verbs Planning uses (`plugins/tasks/main/capabilities.ts`),
- * typed by hand because core never imports a plugin. Dispatch checks the
- * params at runtime.
- */
 type TaskVerbs = {
   'tasks.create': UiCapability<
     {
@@ -146,11 +116,7 @@ export const createTaskAtom = atom(
       status: TaskStatus
       folder: string
       description?: string
-      /** Committed and synced; private by default, a `.local.` file on this
-       *  machine only (docs/features/tasks.md). */
       shared?: boolean
-      /** Set before the task exists (quick add, full create): written with
-       *  the create, one file, one write. */
       extra?: Partial<
         Pick<
           Task,
@@ -174,9 +140,6 @@ export const createTaskAtom = atom(
   },
 )
 
-/** A field edit from the detail view.
- *
- * **No `version` token.** Between machines git arbitrates. */
 export const patchTaskAtom = atom(
   null,
   async (get, set, path: string, patch: Record<string, unknown>) => {
@@ -187,8 +150,6 @@ export const patchTaskAtom = atom(
   },
 )
 
-/** Ranks several cards in one pass and one re-read: the unranked cards a drop
- * pins above itself (`rankAt`). */
 export const rankTasksAtom = atom(
   null,
   async (get, set, ranks: { path: string; order: number }[]) => {
@@ -201,18 +162,10 @@ export const rankTasksAtom = atom(
   },
 )
 
-/** Moves a card between columns: the vertical axis, and the card's checkbox.
- * Done is completion, which main applies to any status write, so a recurring
- * task rolls to its next occurrence (`completeTask`). The horizontal axis is
- * `moveTaskAtom`, because it moves the file and rewrites inbound wiki-links. */
 export const setTaskStatusAtom = atom(null, (_get, set, path: string, status: TaskStatus) =>
   set(patchTaskAtom, path, { status }),
 )
 
-/** The horizontal axis: moves a card to another lane, which moves the file into
- * that folder and rewrites inbound wiki-links in one pass (`tasks.move`). A
- * `status` rides along for a diagonal drop, so it is never half-dropped, and
- * `order` for where in the cell it was dropped. Returns the moved path. */
 export const moveTaskAtom = atom(
   null,
   async (
@@ -225,7 +178,6 @@ export const moveTaskAtom = atom(
   ): Promise<string | null> => {
     const remote = get(activeRemoteAtom)
     if (!remote) return null
-    // The rank rides along too, so a drop lands where it was aimed in one write.
     const moved = await tasksCap.move(remote, {
       path,
       folder,
@@ -237,15 +189,10 @@ export const moveTaskAtom = atom(
   },
 )
 
-/** Deletes task files: a card's Delete, and clearing a Done column. Every
- *  file is asked for at once and the vault is re-read once; git history keeps
- *  what was shared. */
 export const deleteTasksAtom = atom(null, async (get, set, paths: readonly string[]) => {
   const remote = get(activeRemoteAtom)
   if (!remote || paths.length === 0) return
 
-  // Match file-tree deletion: establish a restore point before freezing the
-  // editors, then flush again while they cannot accept further changes.
   await flushAllBuffers()
   await trpc.sync.commitNow.mutate()
   const release = freezeBuffers()
@@ -276,12 +223,6 @@ export const deleteTasksAtom = atom(null, async (get, set, paths: readonly strin
   }
 })
 
-/**
- * Sharing is a rename (docs/features/tasks.md): a private task is
- * `task.<name>.local.md`, on this machine only, and sharing drops the marker,
- * so the file is committed and synced. Inbound links follow. Resolves to the
- * task's new path, or null when nothing moved.
- */
 export const shareTaskAtom = atom(null, async (_get, set, path: string) => {
   const to = sharedTaskPath(path)
   if (to === null) return null
@@ -289,12 +230,6 @@ export const shareTaskAtom = atom(null, async (_get, set, path: string) => {
   return to
 })
 
-/**
- * The other way: the marker added, so the task leaves every teammate's board
- * on their next sync. Only this machine's local files have their links
- * rewritten: a shared note must not be committed pointing at a file the
- * others will never have. Git history keeps the shared version.
- */
 export const makeTaskPrivateAtom = atom(null, async (_get, set, path: string) => {
   const to = privateTaskPath(path)
   if (to === null) return null

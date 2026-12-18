@@ -1,9 +1,3 @@
-/**
- * The document's band, after the rich-text block's page header: its
- * breadcrumb from the vault down to its name, who has written it (GitHub),
- * then one cluster of quiet controls: the save state, History, the comments
- * and properties toggles, undo and redo, and the document menu.
- */
 import { type Ref, useEffect, useRef, useState } from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
 import type { Editor } from '@tiptap/react'
@@ -24,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Toggle } from '@/components/ui/toggle'
 import { SaveStatus } from '@/composites/save-status'
 import { IconButton } from '@/composites/icon-button'
+import { documentSessionViewAtom } from '@/state/shell-tabs'
 import {
   documentSessionAvailableAtom,
   documentSessionCleanupAtom,
@@ -47,7 +42,6 @@ const SAVE_LABEL: Record<SaveState, string> = {
   error: 'Not saved',
 }
 
-/** Faces shown before the rest fold into "+N". */
 const MAX_FACES = 4
 const VIM_MODE_LABELS: Record<string, string> = {
   normal: 'normal',
@@ -56,7 +50,6 @@ const VIM_MODE_LABELS: Record<string, string> = {
   'visual-line': 'Visual Line',
 }
 
-/** Who has written the file: GitHub accounts where commits link to one. */
 function Contributors({ path }: { path: string }) {
   const data = useFileAuthors(path)
   if (data.length === 0) return null
@@ -73,7 +66,6 @@ function Contributors({ path }: { path: string }) {
           role="group"
           tabIndex={0}
           aria-label={label}
-          // Gives way below a 576px pane: the History dialog names them too.
           className="hidden @xl/view-header:flex"
         />
       </TooltipTrigger>
@@ -90,23 +82,19 @@ interface DocumentHeaderProps extends Omit<DocumentActionsProps, 'editor'> {
   saveState: SaveState
   vimMode?: 'normal' | 'insert' | 'visual' | 'visual-line' | ''
   taskDone?: { pending: boolean; error: string | null; onDone: () => void }
-  /** An agent run is editing the document. */
   locked: boolean
-  /** The comments panel's toggle, with the open threads' count; null for a
-   *  file that takes no comments. */
   comments?: {
     count: number
     open: boolean
     onOpenChange: (open: boolean) => void
   } | null
-  /** Whether a document's properties sit in a sidebar (`propertiesLayout`);
-   *  null for a document that has none. */
   properties?: {
     disabled: boolean
     sidebar: boolean
     onSidebarChange: (sidebar: boolean) => void
   } | null
   visible?: boolean
+  focused?: boolean
   compact?: boolean
 }
 
@@ -123,10 +111,13 @@ export function DocumentHeader({
   properties = null,
   compact = false,
   visible = true,
+  focused = visible,
   ...actions
 }: DocumentHeaderProps) {
   const state = useRichTextState(editor)
   const sessionAvailable = useAtomValue(documentSessionAvailableAtom)
+  const sessionView = useAtomValue(documentSessionViewAtom)(path)
+  const toggleSessionView = useSetAtom(documentSessionViewAtom)
   const cleanup = useAtomValue(documentSessionCleanupAtom)(path)
   const retryCleanup = useSetAtom(retryDocumentSessionCleanupAtom)
   const startSession = useSetAtom(startDocumentSessionAtom)
@@ -142,10 +133,9 @@ export function DocumentHeader({
     setSessionPending(false)
     setSessionError(null)
     return () => {
-      // A late result belongs to the document and visibility it started with.
       request.current = null
     }
-  }, [path, visible])
+  }, [path, visible, focused])
 
   const sessionBlocked =
     !sessionAvailable || locked || !visible || sessionPending || cleanup !== null
@@ -192,9 +182,6 @@ export function DocumentHeader({
   const commentsLabel =
     comments && comments.count > 0 ? `Comments, ${comments.count} open` : 'Comments'
 
-  // One row at every width (`ViewHeader`): as the pane narrows the
-  // breadcrumb's folders go first, then the faces and undo and redo (⌘Z
-  // still works); the title truncates and the menu always stays.
   return (
     <>
       <ViewHeader ref={ref}>
@@ -220,15 +207,26 @@ export function DocumentHeader({
         <Contributors path={path} />
         <div className="flex shrink-0 items-center gap-1">
           <SaveStatus kind={saveState} label={SAVE_LABEL[saveState]} name={title} />
-          <FileHistoryButton path={path} visible={visible} />
+          <FileHistoryButton path={path} visible={visible && focused} />
           {visible && path.endsWith('.md') ? (
             <IconButton
               type="button"
-              label={sessionPending ? 'Starting document session…' : 'Start document session'}
-              body={sessionExplanation}
-              aria-disabled={sessionBlocked}
+              label={
+                sessionView
+                  ? 'Close document agent'
+                  : sessionPending
+                    ? 'Starting document session…'
+                    : 'Start document session'
+              }
+              body={
+                sessionView
+                  ? 'Close the agent pane. The session keeps running.'
+                  : sessionExplanation
+              }
+              aria-disabled={sessionView ? undefined : sessionBlocked}
+              aria-pressed={sessionView !== null}
               aria-busy={sessionPending}
-              onClick={() => void onStartSession()}
+              onClick={() => (sessionView ? toggleSessionView(path) : void onStartSession())}
             >
               <BotIcon aria-hidden="true" />
             </IconButton>
@@ -288,7 +286,7 @@ export function DocumentHeader({
           ) : null}
         </div>
       </ViewHeader>
-      {visible && (cleanup !== null || sessionError?.path === path) ? (
+      {visible && focused && (cleanup !== null || sessionError?.path === path) ? (
         <div className="max-w-3xl px-4 pt-3">
           <Alert>
             <AlertTriangleIcon aria-hidden="true" />

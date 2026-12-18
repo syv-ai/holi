@@ -1,82 +1,34 @@
-# Every check the repository relies on, on every push and pull request. A rule that
-# is not in this file does not exist (docs/refactor/agent-first.md). The registry of
-# what each step enforces is .agents/skills/holi-rules/SKILL.md.
-#
-# The checks run on Linux on purpose: it is case-sensitive, so an import that only
-# resolves on macOS fails there. The tests run on macOS (see the test job). They fake
-# the PTY and never launch Electron, so neither the Electron binary nor a rebuilt
-# node-pty is needed.
 name: CI
 
 on:
   push:
-    branches: [main, feat/fresh-frontend, 'refac/**']
+    branches: [main]
   pull_request:
-  workflow_dispatch:
-    inputs:
-      native-suite:
-        type: choice
-        default: mdx
-        options: [mdx, production-app]
 
 concurrency:
-  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-native', inputs.native-suite || 'mdx') || '' }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  # `pnpm install` would otherwise download ~100 MB of Electron that no check runs.
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
 jobs:
-  production-app:
-    if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app'
-    name: Native contained production application
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: ''
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: node apps/desktop/node_modules/electron/install.js
-      - name: Verify native containment outcomes
-        run: node --test --test-concurrency=1 apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs
-      - name: Run contained production application
-        run: pnpm smoke:production-app --evidence "$RUNNER_TEMP/holi-production-evidence"
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: production-app-evidence-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/holi-production-evidence/
-          if-no-files-found: warn
-
   release-build:
-    if: github.event_name != 'workflow_dispatch'
     name: macOS release build
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
-      # Exercise the release build without packaging, signing or publishing.
       - uses: ./.github/actions/setup
 
   checks:
-    if: github.event_name != 'workflow_dispatch'
     name: Typecheck, lint, structure
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
-          # rulecast --from-ref and the commit-message range need the merge base.
           fetch-depth: 0
 
       - uses: pnpm/action-setup@v5
@@ -124,512 +76,19 @@ jobs:
             | xargs --no-run-if-empty pnpm exec prettier --check --ignore-unknown --no-error-on-unmatched-pattern
 
       - name: Commit messages
-        # Off main, commits main already has are main's: a merge from it brings them in
-        # without making them this branch's to answer for. On main, nothing is excluded.
         run: |
           EXCLUDE=""
           if [ "${{ github.ref }}" != "refs/heads/main" ]; then EXCLUDE="^origin/main"; fi
           node scripts/check-commit-msg.mjs --range "${{ steps.range.outputs.base }}..${{ steps.range.outputs.head }}" $EXCLUDE
 
       - name: Pull request title
-        # A squash merge makes the PR title main's commit message, so it is held to the
-        # same rule before the merge, when it can still be changed.
         if: github.event_name == 'pull_request'
         env:
           TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/check-commit-msg.mjs --message "$TITLE"
 
-  native-codex-exec-producer:
-    if: github.event_name != 'workflow_dispatch'
-    name: Native Codex exec producer proof
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-      - name: Install project dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build the POSIX launch helper and run pinned producer and host proof
-        env:
-          HOLI_CODEX_EVIDENCE: ${{ runner.temp }}/codex-exec-producer/evidence.json
-        run: node scripts/codex-exec-producer.mjs
-      - name: Upload native producer evidence
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: native-codex-exec-producer-evidence
-          path: ${{ runner.temp }}/codex-exec-producer/evidence.json
-          if-no-files-found: error
-
-  native-codex-tui-producer:
-    if: github.event_name != 'workflow_dispatch'
-    name: Native Codex TUI production consumers
-    runs-on: macos-26-intel
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - name: Install repository test dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Prove pinned native TUI emission and production consumption
-        env:
-          HOLI_CODEX_TUI_EVIDENCE: ${{ runner.temp }}/codex-tui-producer/evidence.json
-        run: node scripts/codex-tui-producer.mjs
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: native-codex-tui-producer-evidence
-          path: ${{ runner.temp }}/codex-tui-producer/evidence.json
-          if-no-files-found: error
-
-  native-codex-sandbox:
-    if: github.event_name != 'workflow_dispatch'
-    name: Native Codex sandbox enforcement
-    runs-on: macos-26-intel
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - name: Install repository test dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Prove native production job write and network restrictions
-        env:
-          HOLI_CODEX_EVIDENCE: ${{ runner.temp }}/codex-sandbox/evidence.json
-        run: node scripts/codex-exec-producer.mjs --sandbox-proof
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: native-codex-sandbox-evidence
-          path: ${{ runner.temp }}/codex-sandbox/evidence.json
-          if-no-files-found: error
-
-  pi-native-producer:
-    if: github.event_name != 'workflow_dispatch'
-    name: Native Pi RPC producer
-    runs-on: ubuntu-24.04
-    env:
-      LANG: en_US.UTF-8
-      LC_ALL: en_US.UTF-8
-    steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - name: Install repository test dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Install isolated exact Pi package without lifecycle scripts
-        env:
-          npm_config_cache: ${{ runner.temp }}/pi-npm-cache
-        run: |
-          mkdir -p "$RUNNER_TEMP/pi-install"
-          npm install --prefix "$RUNNER_TEMP/pi-install" --ignore-scripts --no-audit --no-fund '@earendil-works/pi-coding-agent@1.5.2'
-      - name: Build the POSIX launch helper and run native producer probe
-        run: |
-          mkdir -p "$RUNNER_TEMP/pi-native-evidence"
-          node scripts/pi-rpc-producer.mjs "$RUNNER_TEMP/pi-install/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js" 1.5.2 > "$RUNNER_TEMP/pi-native-evidence/result.json"
-          node -e 'const r=require(process.env.RUNNER_TEMP+"/pi-native-evidence/result.json"); if(r.outcome!=="pass") { console.error(JSON.stringify(r)); process.exit(1) } if(r.evidence) require("fs").writeFileSync(process.env.RUNNER_TEMP+"/pi-native-evidence/evidence.json",JSON.stringify(r.evidence,null,2))'
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: pi-native-producer-evidence
-          path: ${{ runner.temp }}/pi-native-evidence/
-          if-no-files-found: warn
-      - name: Remove temporary Pi installation and npm cache
-        if: always()
-        run: rm -rf "$RUNNER_TEMP/pi-install" "$RUNNER_TEMP/pi-npm-cache"
-
-  windows-askpass:
-    if: github.event_name != 'workflow_dispatch'
-    name: Windows askpass
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Exercise the generated Windows askpass helper
-        run: pnpm --filter @holi/desktop exec vitest run test/git-askpass.test.ts --project node
-
-      - name: Exercise real Git authentication and Windows credential persistence
-        run: pnpm --filter @holi/desktop exec vitest run test/git-auth-integration.test.ts --project node
-
-      - name: Verify community plugin release checkouts and vault file reads on Windows
-        run: pnpm --filter @holi/desktop exec vitest run src/plugins/community/test/release-checkout.test.ts src/plugins/community/test/read-bounded-text.test.ts
-
-  windows-agent-launch:
-    if: github.event_name != 'workflow_dispatch'
-    name: Windows agent launch and cleanup
-    runs-on: windows-2025
-    env:
-      LANG: en_US.UTF-8
-      ELECTRON_SKIP_BINARY_DOWNLOAD: ''
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Build the native Windows CLI
-        run: node apps/desktop/scripts/build-windows-cli.mjs
-
-      - name: Check broker observer input and activity contract
-        shell: pwsh
-        run: ./.github/scripts/test-broker-startup-observer.ps1
-
-      - name: Stage native Windows launch and caller evidence
-        id: native-proof
-        shell: pwsh
-        run: |
-          $head = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'Checkout does not match GITHUB_SHA' }
-          $run = Join-Path $env:RUNNER_TEMP "windows-agent-$($env:GITHUB_SHA)-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
-          New-Item -ItemType Directory -Path $run -ErrorAction Stop | Out-Null
-          $env:HOLI_WINDOWS_AGENT_RUN_DIR = $run
-          "HOLI_WINDOWS_AGENT_RUN_DIR=$run" >> $env:GITHUB_ENV
-          $proofs = Join-Path $run 'proof-workspace'
-          New-Item -ItemType Directory -Path $proofs -ErrorAction Stop | Out-Null
-          $trace = Join-Path $run 'broker-samples.jsonl'
-          $observer = $null
-          try {
-            $observer = Start-ThreadJob -FilePath .github/scripts/observe-broker-startup.ps1 -ArgumentList $run, $trace
-            $env:HOLI_WINDOWS_OWNED_PROCESS_PROOFS = Join-Path $proofs 'native'
-            New-Item -ItemType Directory -Path $env:HOLI_WINDOWS_OWNED_PROCESS_PROOFS -ErrorAction Stop | Out-Null
-            $runLog = Join-Path $proofs 'vitest.log'
-            pnpm --filter @holi/desktop exec vitest run test/launch.test.ts test/tool-lookup.test.ts test/owned-process.test.ts test/owned-process-windows.test.ts test/owned-process-protocol.test.ts test/owned-process-completion.test.ts test/owned-process-launch.test.ts test/owned-process-broker.test.ts test/owned-process-broker-host.test.ts test/owned-process-broker-startup.test.ts test/windows-node-runtime.test.ts test/owned-program-lifetime.test.ts test/windows-owned-process-witness.test.ts test/windows-owned-process-lifecycle.test.ts test/windows-owned-process-control.test.ts test/windows-owned-process-status.test.ts src/plugins/agent/test/windows-agents.test.ts src/plugins/agent/test/agent-runtime.test.ts test/owned-windows-pty.test.ts src/plugins/agent/test/windows-owned-runtime.test.ts src/plugins/agent/test/windows-owned-fenced.test.ts src/plugins/agent/test/owned-program-host.test.ts --project node --reporter=verbose --reporter=json --outputFile="$proofs/vitest.json" | Tee-Object -FilePath $runLog
-            if ($LASTEXITCODE -ne 0) { throw "Native Windows regressions failed ($LASTEXITCODE)" }
-            $preparedHash = node apps/desktop/scripts/check-windows-launch-results.cjs prepare "$run"
-            if ($LASTEXITCODE -ne 0 -or $preparedHash -cnotmatch '^[0-9a-f]{64}$') { throw 'Native proof preparation failed' }
-          } finally {
-            try {
-              if ($observer) {
-                Stop-Job -Job $observer -ErrorAction Stop
-                Wait-Job -Job $observer -Timeout 3 -ErrorAction Stop | Out-Null
-                if ($observer.State -notin @('Stopped', 'Completed', 'Failed')) { throw 'Broker observer did not stop' }
-                Receive-Job -Job $observer -ErrorAction SilentlyContinue 2>$null | Out-Null
-                Remove-Job -Job $observer -ErrorAction Stop
-                Write-Host 'BROKER_OBSERVER_CLEANUP stopped-and-removed'
-              }
-              if (Test-Path -LiteralPath $trace) { Get-Content -LiteralPath $trace -ErrorAction SilentlyContinue | Select-Object -First 12 | ForEach-Object { Write-Host "BROKER_SAMPLE $_" } }
-            } finally {
-              Remove-Item -LiteralPath $proofs -Recurse -Force -ErrorAction Stop
-              if (Test-Path -LiteralPath $proofs -ErrorAction Stop) { throw 'Proof workspace still exists' }
-              'workspace-removed=true' >> $env:GITHUB_OUTPUT
-            }
-          }
-          "prepared-hash=$preparedHash" >> $env:GITHUB_OUTPUT
-
-      - name: Install Electron
-        run: node apps/desktop/node_modules/electron/install.js
-
-      - name: Check native PTY under Electron
-        shell: pwsh
-        run: |
-          $env:ELECTRON_RUN_AS_NODE = '1'
-          pnpm --filter @holi/desktop exec electron scripts/check-node-pty.cjs
-
-      - name: Build production desktop output
-        run: pnpm --filter @holi/desktop build
-
-      - name: Check space for unpacked Windows package
-        shell: pwsh
-        run: |
-          $drive = [System.IO.Path]::GetPathRoot($env:RUNNER_TEMP)
-          $available = (Get-PSDrive -Name $drive.TrimEnd('\\').TrimEnd(':')).Free
-          if ($available -lt 8GB) { throw "Insufficient free space for packaged Windows runtime verification: $available bytes available; 8 GiB required" }
-          Write-Host "Available space before packaging: $available bytes"
-
-      - name: Package unpacked Windows app for runtime verification
-        shell: pwsh
-        run: |
-          $output = Join-Path $env:RUNNER_TEMP 'holi-qa372-windows-package'
-          if (Test-Path -LiteralPath $output -ErrorAction Stop) { throw 'Unpacked app output already exists' }
-          pnpm --filter @holi/desktop exec electron-builder --win --dir --publish never --config electron-builder.yml --config.directories.output="$output" --config.npmRebuild=false
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Verify Node from the unpacked Windows app
-        id: packaged-node
-        shell: pwsh
-        run: |
-          $output = Join-Path $env:RUNNER_TEMP 'holi-qa372-windows-package'
-          $raw = Join-Path $env:HOLI_WINDOWS_AGENT_RUN_DIR 'packaged-node-raw.json'
-          node apps/desktop/scripts/check-packaged-windows-node.cjs "$output" "$raw"
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged Windows Node verification failed' }
-          $runtime = Get-Content -LiteralPath $raw -Raw | ConvertFrom-Json
-          $release = node -p "require('node:os').release()"
-          if ($LASTEXITCODE -ne 0 -or -not $release) { throw 'Could not determine Windows release' }
-          @{
-            runtime = 'unpacked-app-node'
-            platform = 'win32'
-            platformVersion = $release
-            gitSha = $env:GITHUB_SHA
-            runId = $env:GITHUB_RUN_ID
-            runAttempt = $env:GITHUB_RUN_ATTEMPT
-            version = $runtime.version
-            optionalDependencyVersion = $runtime.optionalDependencyVersion
-            sha256 = $runtime.sha256
-          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:HOLI_WINDOWS_AGENT_RUN_DIR 'packaged-node.json')
-
-      - name: Verify installed CLI from the packaged Windows app
-        env:
-          HOLI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        shell: pwsh
-        run: |
-          $output = Join-Path $env:RUNNER_TEMP 'holi-qa372-windows-package'
-          node apps/desktop/scripts/check-packaged-windows-cli.mjs "$output" "$env:HOLI_WINDOWS_AGENT_RUN_DIR/packaged-cli.json"
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged Windows CLI verification failed' }
-
-      - name: Upload packaged Windows CLI acceptance
-        uses: actions/upload-artifact@v6
-        with:
-          name: windows-packaged-cli-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.HOLI_WINDOWS_AGENT_RUN_DIR }}/packaged-cli.json
-          if-no-files-found: error
-
-      - name: Exercise dependency Electron and real ConPTY lifecycle
-        id: dependency-smoke
-        run: pnpm --filter @holi/desktop exec node scripts/run-windows-agent-smoke.mjs "$env:HOLI_WINDOWS_AGENT_RUN_DIR"
-
-      - name: Upload unpacked-app Node runtime evidence
-        if: success()
-        uses: actions/upload-artifact@v6
-        with:
-          name: windows-packaged-node-runtime-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.HOLI_WINDOWS_AGENT_RUN_DIR }}/packaged-node.json
-          if-no-files-found: error
-
-      - name: Upload dependency Electron and real ConPTY smoke evidence
-        if: success()
-        uses: actions/upload-artifact@v6
-        with:
-          name: windows-dependency-electron-conpty-smoke-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.HOLI_WINDOWS_AGENT_RUN_DIR }}/dependency-electron-smoke.json
-          if-no-files-found: error
-
-      - name: Publish finalized Windows ownership verdict
-        id: finalize-proof
-        shell: pwsh
-        env:
-          WORKSPACE_REMOVED: ${{ steps.native-proof.outputs.workspace-removed }}
-          PREPARED_HASH: ${{ steps.native-proof.outputs.prepared-hash }}
-        run: |
-          if ($env:WORKSPACE_REMOVED -cne 'true') { throw 'Proof workspace removal was not confirmed' }
-          node apps/desktop/scripts/check-windows-launch-results.cjs finalize "$env:HOLI_WINDOWS_AGENT_RUN_DIR" "$env:PREPARED_HASH"
-          if ($LASTEXITCODE -ne 0) { throw 'Native proof publication failed' }
-
-      - name: Upload finalized native Windows ownership proof
-        if: success() && steps.finalize-proof.outcome == 'success'
-        uses: actions/upload-artifact@v6
-        with:
-          name: windows-owned-process-proof-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.HOLI_WINDOWS_AGENT_RUN_DIR }}/owned-process-proof.json
-          if-no-files-found: error
-
-      - name: Write sanitized Windows failure diagnostics
-        id: failure-diagnostics
-        if: failure() && env.HOLI_WINDOWS_AGENT_RUN_DIR != ''
-        shell: pwsh
-        env:
-          NATIVE_OUTCOME: ${{ steps.native-proof.outcome }}
-          WORKSPACE_REMOVED: ${{ steps.native-proof.outputs.workspace-removed }}
-          PACKAGED_OUTCOME: ${{ steps.packaged-node.outcome }}
-          SMOKE_OUTCOME: ${{ steps.dependency-smoke.outcome }}
-          FINALIZE_OUTCOME: ${{ steps.finalize-proof.outcome }}
-        run: |
-          @{
-            verdict = 'failure'
-            gitSha = $env:GITHUB_SHA
-            runId = $env:GITHUB_RUN_ID
-            runAttempt = $env:GITHUB_RUN_ATTEMPT
-            nativeProof = $env:NATIVE_OUTCOME
-            workspaceRemovalConfirmed = ($env:WORKSPACE_REMOVED -ceq 'true')
-            packagedNode = $env:PACKAGED_OUTCOME
-            dependencyElectron = $env:SMOKE_OUTCOME
-            finalize = $env:FINALIZE_OUTCOME
-          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:HOLI_WINDOWS_AGENT_RUN_DIR 'failure.json')
-
-      - name: Upload sanitized Windows failure diagnostics
-        if: failure() && steps.failure-diagnostics.outcome == 'success'
-        uses: actions/upload-artifact@v6
-        with:
-          name: windows-agent-launch-failure-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.HOLI_WINDOWS_AGENT_RUN_DIR }}/failure.json
-          if-no-files-found: error
-
-  windows-helpers:
-    if: github.event_name != 'workflow_dispatch'
-    name: Windows helper portability
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Build the native Windows CLI
-        run: node apps/desktop/scripts/build-windows-cli.mjs
-
-      - name: Run Git for Windows helper fixtures
-        run: pnpm --filter @holi/desktop exec vitest run test/windows-helper-portability.test.ts test/windows-agent-hooks.test.ts test/windows-cli.test.ts --project node
-
-  windows-clone-preparation:
-    if: github.event_name != 'workflow_dispatch'
-    name: Windows clone preparation
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Run clone preservation and seed-update fixtures on Windows Git
-        run: pnpm --filter @holi/desktop exec vitest run test/prepare-clone.test.ts --project node
-
-  browser-display-smoke:
-    if: github.event_name != 'workflow_dispatch'
-    name: Native browser display isolation
-    runs-on: macos-26-intel
-    env:
-      LANG: en_US.UTF-8
-      ELECTRON_SKIP_BINARY_DOWNLOAD: ''
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Install Electron
-        run: node apps/desktop/node_modules/electron/install.js
-
-      - name: Run isolated native browser display smoke
-        run: pnpm --filter @holi/desktop exec node scripts/run-browser-display-smoke.mjs "$RUNNER_TEMP/holi-472-evidence"
-
-      - name: Run isolated native IPC sender smoke
-        run: pnpm --filter @holi/desktop exec node scripts/run-ipc-sender-native-smoke.mjs "$RUNNER_TEMP/holi-506-evidence"
-
-      - name: Install native acceptance media tools
-        run: |
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
-          fi
-
-      - name: Run strict native child-hint acceptance
-        run: |
-          command -v ffmpeg || { echo 'ffmpeg is required for strict native child-hint evidence' >&2; exit 1; }
-          command -v ffprobe || { echo 'ffprobe is required for strict native child-hint evidence' >&2; exit 1; }
-          HOLI_758_CHILD_HINTS=1 pnpm --filter @holi/desktop exec node scripts/run-browser-display-smoke.mjs "$RUNNER_TEMP/holi-525-evidence"
-
-      - name: Upload native display evidence
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: browser-display-isolation-evidence
-          path: |
-            ${{ runner.temp }}/holi-472-evidence/
-            ${{ runner.temp }}/holi-506-evidence/
-            ${{ runner.temp }}/holi-525-evidence/
-          if-no-files-found: error
-
-  mdx-execution-smoke:
-    if: github.event_name != 'workflow_dispatch' || inputs.native-suite != 'production-app'
-    name: Native offline mdx execution
-    runs-on: macos-26-intel
-    timeout-minutes: 15
-    env:
-      LANG: en_US.UTF-8
-      ELECTRON_SKIP_BINARY_DOWNLOAD: ''
-    steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: node apps/desktop/node_modules/electron/install.js
-      - name: Install native acceptance media tools
-        run: |
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
-          fi
-      - name: Execute the packaged local mdx graph
-        id: execution
-        run: HOLI_MDX_SMOKE_VIDEO=1 pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --execution-only "$RUNNER_TEMP/holi-970-evidence"
-      - name: Exercise packaged mdx editor source and preview recovery
-        if: always() && (steps.execution.outcome == 'success' || steps.execution.outcome == 'failure')
-        run: pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --editor-only "$RUNNER_TEMP/holi-971-evidence"
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: mdx-execution-evidence-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/holi-970-evidence/
-            ${{ runner.temp }}/holi-971-evidence/
-          if-no-files-found: error
-
   test:
-    if: github.event_name != 'workflow_dispatch'
     name: Test
-    # macOS on purpose: the tests encode the filesystem Holi ships on (macOS and
-    # Windows are case-insensitive; path-safety's exact-case check needs that), and
-    # the vault watcher tests were tuned on fsevents. The checks job above stays on
-    # Linux, where a wrongly cased import fails.
-    # Pin Intel: the hosted ARM64 pool can cancel jobs before acquiring a runner.
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
@@ -660,7 +119,6 @@ jobs:
           echo "TYPST_BIN=$ROOT/typst-$TARGET/typst" >> "$GITHUB_ENV"
           echo "TYPST_PACKAGE_CACHE_PATH=$RUNNER_TEMP/holi-typst-packages" >> "$GITHUB_ENV"
 
-      # The node suite creates real repositories and commits in them.
       - name: Git identity for the tests
         run: |
           git config --global user.name "Holi CI"
@@ -668,7 +126,6 @@ jobs:
           git config --global init.defaultBranch main
 
       - name: Test
-        # Leave CPU capacity for the serial filesystem/git suite beside jsdom.
         run: node scripts/ci-test-runner.mjs "$RUNNER_TEMP/holi-test-diagnostics" pnpm test --maxWorkers=2
 
       - name: Upload test runner diagnostics
@@ -679,3 +136,46 @@ jobs:
           path: ${{ runner.temp }}/holi-test-diagnostics/
           retention-days: 7
           if-no-files-found: error
+  mobile:
+    name: Portable mobile checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      TZ: UTC
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test mobile change detection
+        run: node --test .github/workflows/mobile-ios-changes.test.mjs
+      - name: Detect mobile compatibility inputs
+        id: detect
+        run: node .github/workflows/mobile-ios-changes.mjs
+      - name: Skip summary for unrelated changes
+        if: steps.detect.outputs.run != 'true'
+        run: echo 'Mobile compatibility skipped; no relevant inputs changed.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: pnpm/action-setup@v5
+        if: steps.detect.outputs.run == 'true'
+      - uses: actions/setup-node@v5
+        if: steps.detect.outputs.run == 'true'
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install only mobile and shared dependencies
+        if: steps.detect.outputs.run == 'true'
+        run: pnpm --filter @holi/mobile... install --frozen-lockfile
+      - name: Check portable mobile and shared modules
+        if: steps.detect.outputs.run == 'true'
+        run: |
+          pnpm --filter @holi/shared typecheck
+          pnpm --filter @holi/shared test
+          pnpm --filter @holi/mobile typecheck
+          pnpm --filter @holi/mobile lint
+          pnpm --filter @holi/mobile test

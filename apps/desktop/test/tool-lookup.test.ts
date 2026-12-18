@@ -10,8 +10,6 @@ import {
   withPath,
 } from '../src/main/bin'
 
-/** Both branches run on any machine: the OS is a parameter, and the
- *  filesystem is the set of files a test says exist. */
 const files = (...paths: string[]) => {
   const set = new Set(paths)
   return (path: string) => set.has(path)
@@ -63,7 +61,6 @@ describe('PATH keys', () => {
   it('names the key an Explorer launch has, and PATH when there is none', () => {
     expect(pathKey({ Path: 'x' }, 'win32')).toBe('Path')
     expect(pathKey({}, 'win32')).toBe('PATH')
-    // POSIX environment names are case-sensitive: `Path` is not the PATH.
     expect(pathKey({ Path: 'x' }, 'linux')).toBe('PATH')
     expect(readPath({ Path: 'x' }, 'linux')).toBe('')
   })

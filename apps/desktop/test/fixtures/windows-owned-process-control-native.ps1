@@ -241,7 +241,6 @@ function Find-Root([string]$image, [string]$nonce, [int]$helper) {
   if (![IO.Path]::IsPathRooted($image) -or $nonce -cnotmatch '^[0-9a-f]{32}$' -or $helper -le 0) { throw 'invalid-root-query' }
   $name = [IO.Path]::GetFileName($image).Replace("'", "\'")
   $path = $image.Replace('\', '\\').Replace("'", "\'")
-  # Project only PIDs. Missing metadata on a possible child of this helper is not absence.
   $base = "SELECT ProcessId FROM Win32_Process WHERE Name = '$name'"
   $unknown = "$base AND ParentProcessId = $helper AND (ExecutablePath IS NULL OR (ExecutablePath = '$path' AND CommandLine IS NULL))"
   if (@(Get-CimInstance -Query $unknown -ErrorAction Stop).Count -gt 0) { throw 'unknown-root-query' }

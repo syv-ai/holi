@@ -12,15 +12,8 @@ import {
 } from '../../../../test/fixtures/posix-fixture-ledger'
 import { randomUUID } from 'node:crypto'
 
-/** Above the OS pid ceiling — nothing real can ever share it. */
 const NO_SUCH_PID = 999_999
 
-/**
- * The kill path asks the OS what a pid is before signalling it, so these tests
- * state that answer explicitly instead of depending on which pids happen to
- * exist on the machine running them. That dependency is exactly what made the
- * old group kill dangerous: see the comment on AgentRuntime.signal().
- */
 const probes = {
   leader: () => 'group-leader' as PidState,
   alive: () => 'alive' as PidState,
@@ -37,7 +30,6 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
 })
 
-/** Fake PTY: records writes/resizes/kills, exits on command. */
 class FakePty implements PtyProcess {
   readonly writes: string[] = []
   readonly resizes: Array<[number, number]> = []
@@ -88,8 +80,6 @@ function fakeSpawn(pid?: number) {
   return { spawn, spawns }
 }
 
-/** The POSIX branch of `buildAgentEnv`, whatever machine runs this; the
- *  Windows branch is `windows-launch.test.ts`. */
 const buildPosixEnv = (base: NodeJS.ProcessEnv, opts: Parameters<typeof buildAgentEnv>[1] = {}) =>
   buildAgentEnv(base, { platform: 'linux', ...opts })
 
@@ -109,16 +99,10 @@ describe('buildAgentEnv', () => {
     expect(env.PATH?.startsWith('/usr/bin:')).toBe(true)
     expect(env.HOME).toBe('/Users/nic')
     expect(env.TERM).toBe('xterm-256color')
-    // No configDir given → no redirect, and the key is absent rather than empty.
     expect(env.CLAUDE_CONFIG_DIR).toBeUndefined()
   })
 
   it('inherits no parent session identity when Holi is launched from a Claude Code shell', () => {
-    // Found in the running app: the vault agent printed "Transcript saving is off
-    // — inherited CLAUDE_CODE_CHILD_SESSION marker" whenever the dev app was
-    // started from a Claude Code terminal, because every one of these rides in on
-    // `process.env`. The messaging pair is the sharper half: it is a live channel
-    // back into the parent session, which a vault agent must not hold.
     const env = buildPosixEnv({
       PATH: '/usr/bin',
       CLAUDE_CODE_CHILD_SESSION: '1',
@@ -135,9 +119,6 @@ describe('buildAgentEnv', () => {
   })
 
   it('leaves CLAUDE_CODE_* settings the user chose deliberately', () => {
-    // Not a blanket prefix strip: several CLAUDE_CODE_* variables are documented
-    // configuration, and swallowing them would break someone tuning the agent on
-    // purpose. Only the parent-session markers go.
     const env = buildPosixEnv({
       PATH: '/usr/bin',
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8192',
@@ -154,17 +135,12 @@ describe('buildAgentEnv', () => {
   })
 
   it('drops an inherited DISABLE_ALTERNATE_SCREEN, which would beat NO_FLICKER', () => {
-    // Claude Code checks its explicit "off" BEFORE our "on", and its "off" is
-    // `NO_FLICKER=false` OR `DISABLE_ALTERNATE_SCREEN` set at all. Inherited
-    // from a shell profile it silently wins and the flicker comes back.
     const env = buildPosixEnv({ PATH: '/usr/bin', CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1' })
     expect(env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN).toBeUndefined()
     expect(env.CLAUDE_CODE_NO_FLICKER).toBe('1')
   })
 
   it('keeps CLAUDE_CODE_ACCESSIBILITY, which also disables the renderer', () => {
-    // It disables the same renderer, and that is the point: a screen-reader user
-    // asking for flat output outranks our preference about flicker.
     expect(
       buildPosixEnv({ PATH: '/usr/bin', CLAUDE_CODE_ACCESSIBILITY: '1' }).CLAUDE_CODE_ACCESSIBILITY,
     ).toBe('1')
@@ -174,14 +150,9 @@ describe('buildAgentEnv', () => {
     expect(buildPosixEnv({ PATH: '/usr/bin' }).CLAUDE_CODE_NO_FLICKER).toBe('1')
   })
 
-  /**
-   * The send gate and the ask rules match command text, so the command text
-   * has to be predictable: the agent types the bare `holi`.
-   */
   it('prepends the Holi bin dir to PATH so the bare names resolve', () => {
     const env = buildPosixEnv({ PATH: '/usr/bin:/bin', HOME: '/h' }, { binDir: '/data/bin' })
 
-    // Prepended, not appended: another `holi` earlier in PATH would win.
     expect(env.PATH!.startsWith('/data/bin:/usr/bin:/bin:')).toBe(true)
   })
 
@@ -189,11 +160,9 @@ describe('buildAgentEnv', () => {
     const env = buildPosixEnv({ PATH: '/usr/bin:/bin', HOME: '/h' }, { binDir: '/data/bin' })
     const path = env.PATH!.split(':')
 
-    // What a Dock launch lacks: Homebrew's, the home directory's.
     expect(path).toContain('/opt/homebrew/bin')
     expect(path).toContain('/h/.local/bin')
     expect(path.indexOf('/opt/homebrew/bin')).toBeGreaterThan(path.indexOf('/bin'))
-    // A node the machine has wins, so the last resort is the last entry.
     expect(path.at(-1)).toBe('/data/bin/fallback')
   })
 
@@ -227,20 +196,12 @@ describe('buildAgentEnv', () => {
     expect(env.HOLI_BRIDGE_TOKEN).toBeUndefined()
   })
 
-  /**
-   * The vault agent runs on Holi's own config directory, not the machine's
-   * `~/.claude` — that is what keeps home skills, plugins, marketplaces and the
-   * machine's MCP servers out of a vault session.
-   */
   it('points the agent at Holi own config directory when given one', () => {
     const env = buildPosixEnv({ PATH: '/usr/bin' }, { configDir: '/data/agent-config' })
     expect(env.CLAUDE_CONFIG_DIR).toBe('/data/agent-config')
   })
 
   it('strips an inherited CLAUDE_CONFIG_DIR (reserved)', () => {
-    // Stronger than the HOLI_* keys: an inherited value would silently put the
-    // agent back on the machine config this decision exists to keep out — or on
-    // a directory a committed `.env` chose.
     const base = { PATH: '/usr/bin', CLAUDE_CONFIG_DIR: '/Users/ada/.claude' }
     expect(buildPosixEnv(base).CLAUDE_CONFIG_DIR).toBeUndefined()
     expect(buildPosixEnv(base, { configDir: null }).CLAUDE_CONFIG_DIR).toBeUndefined()
@@ -261,7 +222,6 @@ describe('buildAgentEnv', () => {
 
 describe('AgentRuntime.pid', () => {
   it('is the child pid while running, and null once it has exited', () => {
-    // The join key to `claude agents --json`: a row there is keyed by pid.
     const { spawn, spawns } = fakeSpawn(31337)
     const runtime = new AgentRuntime({ spawnPty: spawn })
 
@@ -305,7 +265,6 @@ describe('AgentRuntime', () => {
     const exits: Array<{ exitCode: number; running: boolean }> = []
     const runtime = new AgentRuntime({ spawnPty: spawn })
     runtime.onData((d) => data.push(d))
-    // The owner remains indexed until the exit callback returns.
     runtime.onExit((e) => {
       exits.push({ exitCode: e.exitCode, running: runtime.isRunning })
     })
@@ -415,7 +374,6 @@ describe('AgentRuntime', () => {
     runtime.onExit(callback)
     runtime.start(spawnArgs)
 
-    // node-pty 1.1.0's Unix onexit sets this flag before waiting for socket close.
     pty._boundClose = true
     expect(draining).toHaveBeenCalledOnce()
     expect(proof).toHaveBeenCalledOnce()
@@ -503,7 +461,7 @@ describe('AgentRuntime', () => {
 
     runtime.write('hi\r')
     runtime.resize(120, 40)
-    runtime.resize(0, -5) // clamps to >= 1
+    runtime.resize(0, -5)
     expect(spawns[0]!.pty.writes).toEqual(['hi\r'])
     expect(spawns[0]!.pty.resizes).toEqual([
       [120, 40],
@@ -512,7 +470,7 @@ describe('AgentRuntime', () => {
   })
 
   it('a cooperative child dies on SIGTERM alone', async () => {
-    const { spawn, spawns } = fakeSpawn(NO_SUCH_PID) // not a group leader → observable pty.kill
+    const { spawn, spawns } = fakeSpawn(NO_SUCH_PID)
     const runtime = new AgentRuntime({
       platform: 'linux',
       spawnPty: spawn,
@@ -522,7 +480,7 @@ describe('AgentRuntime', () => {
     runtime.start(spawnArgs)
     const pty = spawns[0]!.pty
     const killed = runtime.kill()
-    pty.exit(0) // exits during the grace window
+    pty.exit(0)
     await killed
     expect(pty.kills).toEqual(['SIGTERM'])
     expect(runtime.isRunning).toBe(false)
@@ -540,7 +498,7 @@ describe('AgentRuntime', () => {
     runtime.start(spawnArgs)
     const pty = spawns[0]!.pty
     const killed = runtime.kill()
-    await new Promise((r) => setTimeout(r, 80)) // outlast the grace period
+    await new Promise((r) => setTimeout(r, 80))
     expect(pty.kills).toEqual(['SIGTERM', 'SIGKILL'])
     pty.exit(137)
     await killed
@@ -555,13 +513,13 @@ describe('AgentRuntime', () => {
       killGraceMs: 30,
       probePid: probes.alive,
     })
-    await runtime.kill() // never started — resolves immediately
+    await runtime.kill()
     expect(spawns).toHaveLength(0)
 
     runtime.start(spawnArgs)
-    spawns[0]!.pty.exit(0) // the child died on its own
+    spawns[0]!.pty.exit(0)
     expect(runtime.isRunning).toBe(false)
-    await runtime.kill() // resolves immediately, sends nothing
+    await runtime.kill()
     expect(spawns[0]!.pty.kills).toEqual([])
   })
 
@@ -581,18 +539,12 @@ describe('AgentRuntime', () => {
       pty.exit(0)
       await killed
       expect(killSpy).toHaveBeenCalledWith(-4242, 'SIGTERM')
-      expect(pty.kills).toEqual([]) // the group kill covers the child
+      expect(pty.kills).toEqual([])
     } finally {
       killSpy.mockRestore()
     }
   })
 
-  /**
-   * The 2026-09-09 regression: a reaped child's pid can already belong to an
-   * unrelated process, and `kill(-pid)` would take down that stranger's whole
-   * process group. A pid the OS no longer knows as ours must be signalled in
-   * no way at all — not the group, not the pty.
-   */
   it('never signals a pid the OS has already reaped', async () => {
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true)
     try {
@@ -607,7 +559,7 @@ describe('AgentRuntime', () => {
       runtime.start(spawnArgs)
       const pty = spawns[0]!.pty
       const killed = runtime.kill()
-      await new Promise((r) => setTimeout(r, 60)) // outlast the grace escalation
+      await new Promise((r) => setTimeout(r, 60))
       expect(killSpy).not.toHaveBeenCalled()
       expect(pty.kills).toEqual([])
       pty.exit(0)
@@ -618,18 +570,8 @@ describe('AgentRuntime', () => {
   })
 })
 
-/**
- * The probe itself, against the real OS.
- *
- * Everything above stubs it, which is what makes those tests deterministic and
- * also what would let a broken probe pass all of them. This asks the machine.
- * It uses an owned, held-open process group so both probe outcomes remain
- * valid for the duration of the assertions.
- */
 describe('defaultProbePid', () => {
   it('refuses pid 0, pid 1 and anything that is not a real pid', () => {
-    // 0 means "my own process group" and 1 is launchd. Signalling the negative
-    // of either is the worst thing this file could do.
     expect(defaultProbePid(0)).toBe('gone')
     expect(defaultProbePid(1)).toBe('gone')
     expect(defaultProbePid(-5)).toBe('gone')

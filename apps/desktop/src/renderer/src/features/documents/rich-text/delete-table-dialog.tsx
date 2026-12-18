@@ -8,10 +8,8 @@ import { ConfirmDialog } from '@/composites/confirm-dialog'
 import { TOAST_SUCCESS_ICON } from './icons'
 import { findBlockTarget, deleteBlock } from './rich-text-block-actions'
 
-// Long enough to reach Undo from the keyboard (WCAG 2.2.1).
 const UNDO_TOAST_MS = 8000
 
-/** Tables have no title, so the heading above one names it. */
 function tableName(editor: Editor) {
   const table = findParentNodeClosestToPos(
     editor.state.selection.$from,
@@ -36,13 +34,11 @@ interface DeleteTableDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
-/** Confirms before a whole table goes, then offers Undo. */
 export function DeleteTableDialog({ editor, open, onOpenChange }: DeleteTableDialogProps) {
   const activity = useEditorActivity(editor)
   const [name, setName] = useState('This table')
   const [shownOpen, setShownOpen] = useState(open)
 
-  // Named once on open, so the copy holds through the closing animation.
   if (open !== shownOpen) {
     setShownOpen(open)
     if (open && editor) setName(tableName(editor))
@@ -92,7 +88,6 @@ export function DeleteTableDialog({ editor, open, onOpenChange }: DeleteTableDia
       }
       confirmLabel="Delete Table"
       destructive
-      // The bar that opened it hides with the table, so focus lands in the page.
       onCloseAutoFocus={(event) => {
         event.preventDefault()
         if (activity.focused) editor?.view.focus()

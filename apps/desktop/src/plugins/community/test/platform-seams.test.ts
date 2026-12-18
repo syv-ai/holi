@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { gitSearchPath, inPinsDir, nullDevice } from '../main/skill-release'
 import { slashRelative } from '../main/skill-transaction'
 
-// Each platform's branch, run on whatever machine runs the tests.
 describe('the null device git verification hands git', () => {
   it.each([
     ['darwin', '/dev/null'],

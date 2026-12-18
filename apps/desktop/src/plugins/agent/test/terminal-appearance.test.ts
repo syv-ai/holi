@@ -17,7 +17,6 @@ describe('TerminalAppearanceProtocol', () => {
     const renderer = new Terminal({ allowProposedApi: true })
     const replies: string[] = []
     const setters: string[] = []
-    // The lower-priority handler represents xterm's normal color handling.
     renderer.parser.registerOscHandler(11, (data) => {
       if (data === '?') replies.push('duplicate color reply')
       else setters.push(data)
@@ -77,6 +76,42 @@ describe('TerminalAppearanceProtocol', () => {
     expect(protocol.feed('\x1b[?2031l')).toEqual([])
     expect(protocol.update({ ...appearance, background: '#00000000' })).toBe(false)
     expect(protocol.notification()).toBe('\x1b[?997;1n')
+  })
+
+  it('answers OSC 7501 feature detection and reports only bounded root state', () => {
+    const protocol = new TerminalAppearanceProtocol()
+    const statuses: unknown[] = []
+    expect(protocol.feed('\x1b]7501;?\x1b\\', (status) => statuses.push(status))).toEqual([
+      '\x1b]7501;?\x1b\\',
+    ])
+    const report =
+      '\x1b]7501;state=blocked:app=pi:kind=permission:msg=' +
+      Buffer.from('Approve tool?').toString('base64') +
+      '\x07'
+    protocol.feed(report.slice(0, 17), (status) => statuses.push(status))
+    protocol.feed(report.slice(17), (status) => statuses.push(status))
+    expect(statuses).toEqual([{ state: 'blocked', kind: 'permission', message: 'Approve tool?' }])
+    protocol.feed('\x1b]7501;state=idle\x1b\\', (status) => statuses.push(status))
+    protocol.feed('\x1b]7501;state=blocked:kind=question:msg=YQ==:prompt=unsafe\x07', (status) =>
+      statuses.push(status),
+    )
+    expect(statuses).toEqual([
+      { state: 'blocked', kind: 'permission', message: 'Approve tool?' },
+      { state: 'idle' },
+      { state: 'blocked', kind: 'question', message: 'a' },
+    ])
+  })
+
+  it('bounds reports, ignores non-root metadata, and treats clear as status removal', () => {
+    const protocol = new TerminalAppearanceProtocol()
+    const statuses: unknown[] = []
+    const feed = (body: string) =>
+      protocol.feed(`\x1b]7501;${body}\x1b\\`, (status) => statuses.push(status))
+    feed('state=working:app=pi:child=blocked')
+    feed('state=working:msg=YQ==')
+    feed('state=clear')
+    feed(`state=working:msg=${'A'.repeat(3000)}`)
+    expect(statuses).toEqual([{ state: 'working' }, { state: 'working', message: 'a' }, null])
   })
 
   it('rejects invalid payloads and safely answers extended xterm palette queries', () => {

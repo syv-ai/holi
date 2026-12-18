@@ -1,47 +1,14 @@
-/**
- * Comment threads on a note (docs/features/note-comments.md): where they are
- * kept, how a thread finds its passage again after the note changed, how two
- * people's comments merge, and who a comment mentions.
- *
- * **A sidecar per note.** A note's threads live in
- * `.holi/comments/<note path>.json`, committed like the note, so a thread never
- * touches the note's text, its diffs or anything exported from it, and one file
- * per note keeps a merge to the two people who commented on the same note.
- *
- * **Keyed, never listed.** Threads and comments are objects keyed by a random
- * id, not arrays, so two comments added on two machines are two keys and merge
- * without a conflict (`mergeCommentsText`). The text is `formatRecord`'s:
- * keys sorted, so equal content is equal bytes.
- *
- * **Anchored to a quote, not a position.** A thread holds the text it is about
- * with a little context either side and the line it was on, and is placed
- * again every time the note is read (`locateAnchor`), the way the W3C's
- * TextQuoteSelector does it. A thread whose passage cannot be found is
- * detached: still listed, never dropped.
- *
- * Browser-safe: no `node:` imports.
- */
 import { formatRecord } from './app-store'
 import { fileKind } from './file-kind'
 import { isAgentSurfacePath } from './path-safety'
 import { mentionedLogins, sameLogin } from './logins'
 
-/** Where every note's threads live. */
 export const COMMENTS_DIR = '.holi/comments'
 
-/** The sidecar holding `notePath`'s threads. */
 export function commentsPathFor(notePath: string): string {
   return `${COMMENTS_DIR}/${notePath}.json`
 }
 
-/**
- * Whether `path` may have comment threads: a markdown note, not a file one of
- * `claims` takes (a task, whose body is its plugin's own editor) and not on
- * the agent surface (`AGENTS.md`, `.claude/`, the vault's memory), which is
- * the agent's instructions rather than a document people review. `claims` are
- * the running plugins' path claims, so a file whose plugin is off is a note
- * again. The panel, the router and `holi comments` all ask this.
- */
 export function isCommentableNote(
   path: string,
   claims: readonly { match(path: string): boolean }[],
@@ -51,41 +18,29 @@ export function isCommentableNote(
   )
 }
 
-/** The note a sidecar belongs to, or null for a path that is not one. */
 export function notePathOfComments(path: string): string | null {
   if (!path.startsWith(`${COMMENTS_DIR}/`) || !path.endsWith('.json')) return null
   const note = path.slice(COMMENTS_DIR.length + 1, -'.json'.length)
   return note === '' ? null : note
 }
 
-/** How much text either side of a quote the anchor keeps. */
 export const ANCHOR_CONTEXT = 32
 
-/** What a thread is about: the passage, the text around it, and its line. */
 export interface CommentAnchor {
   quote: string
   prefix: string
   suffix: string
-  /** 1-based, where the passage started when the thread was made. A hint for
-   *  choosing between equal matches, never a position on its own. */
   line: number
 }
 
 export interface NoteComment {
   id: string
-  /** The GitHub login of the person who wrote it. */
   author: string
-  /** Written by that person's agent, through `holi comments`, on their
-   *  behalf. Set by that CLI and nothing else: what the person types in the
-   *  panel is theirs, and has no `agent`. */
   agent?: true
-  /** ISO 8601. */
   at: string
-  /** Markdown text. */
   body: string
 }
 
-/** The last resolve or reopen. A thread that has neither is open. */
 export interface CommentStatus {
   resolved: boolean
   by: string
@@ -95,19 +50,11 @@ export interface CommentStatus {
 export interface CommentThread {
   id: string
   anchor: CommentAnchor
-  /** Oldest first; the first opened the thread. */
   comments: NoteComment[]
   status: CommentStatus | null
 }
 
-/**
- * The sidecar as it is on disk: its JSON object, kept whole. Holi checks only
- * the fields it uses, when it uses them, so a key it does not know (a newer
- * Holi's, a hand edit's) and a thread or comment it cannot read are written
- * back as they came. No edit and no merge loses them.
- */
 export interface CommentsFile {
-  /** By thread id. What `commentThreads` cannot read stays here unread. */
   threads: Record<string, unknown>
   [key: string]: unknown
 }
@@ -141,8 +88,6 @@ function readStatus(v: unknown): CommentStatus | null {
   return { resolved: v.resolved, by: v.by, at: v.at }
 }
 
-/** A thread as Holi reads it, or null when it has no quote or no comment it
- *  can read. Comments it cannot read are left out of the view, not the file. */
 function readThread(id: string, v: unknown): CommentThread | null {
   if (!isObject(v)) return null
   const anchor = readAnchor(v.anchor)
@@ -156,12 +101,6 @@ function readThread(id: string, v: unknown): CommentThread | null {
   return { id, anchor, comments: comments.sort(byTime), status: readStatus(v.status) }
 }
 
-/**
- * A sidecar's text. Lenient, since a person may have edited it by hand: what
- * cannot be read is kept, not refused (see `CommentsFile`). Null only when it
- * is not a JSON object, or its `threads` is not one, which Holi will not write
- * over.
- */
 export function parseCommentsFile(text: string): CommentsFile | null {
   let raw: unknown
   try {
@@ -176,7 +115,6 @@ export function parseCommentsFile(text: string): CommentsFile | null {
 
 export const emptyCommentsFile = (): CommentsFile => ({ threads: {} })
 
-/** A sidecar's text: keys sorted, so equal threads are equal bytes. */
 export function formatCommentsFile(file: CommentsFile): string {
   return formatRecord(file)
 }
@@ -184,8 +122,6 @@ export function formatCommentsFile(file: CommentsFile): string {
 const byTime = (a: { at: string; id: string }, b: { at: string; id: string }): number =>
   a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 
-/** The threads Holi can read, in reading order: by line, then by when each
- *  was opened. */
 export function commentThreads(file: CommentsFile): CommentThread[] {
   const threads = Object.entries(file.threads).flatMap(([id, t]) => readThread(id, t) ?? [])
   const opened = (t: CommentThread) => t.comments[0]?.at ?? ''
@@ -200,7 +136,6 @@ export function commentThreads(file: CommentsFile): CommentThread[] {
 export const isResolved = (t: { status: CommentStatus | null }): boolean =>
   t.status?.resolved === true
 
-/** `file` with a new thread opened by `comment`. */
 export function withThread(
   file: CommentsFile,
   id: string,
@@ -211,8 +146,6 @@ export function withThread(
   return { ...file, threads: { ...file.threads, [id]: { anchor, comments: { [cid]: rest } } } }
 }
 
-/** Thread `threadId` changed by `edit`, its other keys kept; null when there
- *  is no thread by that id Holi can read. */
 function withThreadEdit(
   file: CommentsFile,
   threadId: string,
@@ -223,8 +156,6 @@ function withThreadEdit(
   return { ...file, threads: { ...file.threads, [threadId]: edit(thread) } }
 }
 
-/** `file` with `comment` added to thread `threadId`, or null when there is no
- *  such thread. */
 export function withReply(
   file: CommentsFile,
   threadId: string,
@@ -237,8 +168,6 @@ export function withReply(
   }))
 }
 
-/** `file` with thread `threadId` resolved or reopened, or null when there is
- *  no such thread. */
 export function withStatus(
   file: CommentsFile,
   threadId: string,
@@ -247,16 +176,12 @@ export function withStatus(
   return withThreadEdit(file, threadId, (t) => ({ ...t, status }))
 }
 
-// ------------------------------------------------------------------ anchoring
-
-/** Where each line of `doc` starts, the first at 0. */
 function lineStarts(doc: string): number[] {
   const out = [0]
   for (let i = doc.indexOf('\n'); i !== -1; i = doc.indexOf('\n', i + 1)) out.push(i + 1)
   return out
 }
 
-/** 1-based line of offset `pos`, given `doc`'s `lineStarts`. */
 function lineAt(starts: readonly number[], pos: number): number {
   let lo = 0
   let hi = starts.length - 1
@@ -268,7 +193,6 @@ function lineAt(starts: readonly number[], pos: number): number {
   return lo + 1
 }
 
-/** The anchor for `doc.slice(from, to)`. */
 export function anchorAt(doc: string, from: number, to: number): CommentAnchor {
   return {
     quote: doc.slice(from, to),
@@ -285,8 +209,6 @@ function occurrences(doc: string, needle: string): number[] {
   return out
 }
 
-/** How much of `prefix` ends right before `pos`, plus how much of `suffix`
- *  starts right at `end`. */
 function contextScore(doc: string, from: number, to: number, a: CommentAnchor): number {
   let score = 0
   while (
@@ -306,8 +228,6 @@ export interface AnchorRange {
   to: number
 }
 
-/** The best of `candidates`: most context matching, then nearest the line.
- *  `lines` is `doc`'s `lineStarts`, worked out once per placement. */
 function best(
   doc: string,
   lines: () => readonly number[],
@@ -329,22 +249,8 @@ function best(
   return pick
 }
 
-/** The shortest a quote's head or tail may be and still mean something. */
 const MIN_PIECE = 6
 
-/**
- * Where `anchor`'s passage is in `doc` now, or null when it cannot be found
- * (the thread is then detached). Tried in order, the first that finds anything
- * winning:
- *
- * 1. **The quote, exactly**: wherever it moved to. Several matches are told
- *    apart by the context around them, then by the line.
- * 2. **Between its context**: the text before and after the passage are still
- *    there with something between them, of a plausible length: the passage was
- *    edited in place.
- * 3. **Between its own ends**: the quote's first and last thirds are still
- *    there, a plausible distance apart: it was edited in the middle.
- */
 export function locateAnchor(doc: string, anchor: CommentAnchor): AnchorRange | null {
   const q = anchor.quote
   let starts: number[] | null = null
@@ -377,15 +283,9 @@ export function locateAnchor(doc: string, anchor: CommentAnchor): AnchorRange | 
   return best(doc, lines, anchor, ends)
 }
 
-// ---------------------------------------------------------------------- merge
-
 const same = (a: unknown, b: unknown): boolean =>
   a === b || (a !== undefined && b !== undefined && formatRecord(a) === formatRecord(b))
 
-/**
- * One key's three-way choice: what changed on one side wins, an absent value
- * counts as a change (a deletion), and `both` settles a change on both sides.
- */
 function pick(
   base: unknown,
   ours: unknown,
@@ -394,14 +294,11 @@ function pick(
 ): unknown {
   if (same(ours, theirs) || same(theirs, base)) return ours
   if (same(ours, base)) return theirs
-  // Changed on both sides. A deletion against an edit keeps the edit: a
-  // comment someone answered is not one to lose.
   if (ours === undefined) return theirs
   if (theirs === undefined) return ours
   return both(ours, theirs)
 }
 
-/** Every key of three objects merged with `pick`; `both` is told the key. */
 function mergeKeyed(
   base: Json,
   ours: Json,
@@ -419,17 +316,12 @@ function mergeKeyed(
   return out
 }
 
-/** Both sides changed one value Holi has no rule for (a comment's text, a
- *  thread's anchor, a key it does not know): a hand edit on each side, and
- *  keeping either would drop the other. A comment is written once, so this is
- *  also both sides holding one comment id differently. */
 class BothChanged extends Error {}
 
 const conflict = (): never => {
   throw new BothChanged()
 }
 
-/** Resolved on one machine, reopened on another: the later one stands. */
 function laterStatus(ours: unknown, theirs: unknown): unknown {
   const o = readStatus(ours)
   const t = readStatus(theirs)
@@ -448,16 +340,6 @@ function mergeThread(ours: unknown, theirs: unknown, base: unknown): unknown {
   )
 }
 
-/**
- * Three-way merge of one sidecar: the git merge driver's body. Threads and
- * comments are unioned by id, so concurrent comments never conflict; a resolve
- * against a reopen keeps the later. Keys it does not know merge the same way,
- * one side's change winning. It refuses text that is not a sidecar, and one
- * value both sides changed with no rule to settle it (a comment's text, an
- * anchor, an unknown key): git then records an ordinary conflict, rather than
- * the merge keeping one side and dropping the other. `base` is null when both
- * sides created the file.
- */
 export function mergeCommentsText(
   base: string | null,
   ours: string,
@@ -481,20 +363,12 @@ export function mergeCommentsText(
   }
 }
 
-// ------------------------------------------------------------------- mentions
-
 export interface CommentMention {
   threadId: string
   comment: NoteComment
-  /** The passage the thread is about. */
   quote: string
 }
 
-/**
- * The comments in `after` that `before` did not have, that mention `login`
- * and were written by someone else: what a pull brought that is addressed to
- * the person signed in here.
- */
 export function newMentions(
   before: CommentsFile | null,
   after: CommentsFile,
@@ -514,22 +388,13 @@ export function newMentions(
   return out
 }
 
-// ---------------------------------------------------------------- the CLI form
-
-/** A GitHub login is at most 39 letters, digits and hyphens. An author or
- *  resolver is whatever a teammate's sidecar says, so what is printed of one
- *  keeps only that. */
 export const loginOf = (author: string): string =>
   author.replace(/[^A-Za-z0-9-]/g, '').slice(0, 39) || 'Someone'
 
-/** A sidecar's id as printed: an id is a short token, so one that could break
- *  a line or hide characters is not printed at all. */
 function idOf(id: string): string {
   return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : '(unprintable id)'
 }
 
-/** `YYYY-MM-DD HH:MM`, in local time unless a zone is given (tests pass UTC).
- *  A time that does not parse is not printed: it is a teammate's text. */
 function minute(iso: string, timeZone: string | undefined): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return 'at an unknown time'
@@ -547,27 +412,15 @@ function minute(iso: string, timeZone: string | undefined): string {
   return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`
 }
 
-/** Who wrote a comment, as the panel, the inbox and `holi comments list` say
- *  it: the login, and "via agent" when their agent wrote it. */
 export const commentByline = (c: Pick<NoteComment, 'author' | 'agent'>): string =>
   c.agent === true ? `${c.author} via agent` : c.author
 
-/** A thread as `holi comments list` prints it, with where it is now. Every
- *  part of it comes from a sidecar a teammate may have written: the bodies
- *  and the passage are shown as quoted data, and the rest only in the shapes
- *  it has (a login, a token, a time). */
 export interface LocatedThread extends CommentThread {
-  /** 1-based line the passage is on now, or null when it is detached. */
   line: number | null
 }
 
-/** A teammate's text with its invisible format characters (`\p{Cf}`: bidi
- *  overrides, zero-width joiners) removed, so what prints is what is there. */
 const visible = (text: string): string => text.replace(/\p{Cf}/gu, '')
 
-/** A body as quoted lines. Every character a terminal or a model may take as
- *  a line break starts a new quoted line, so no line of a body can pass for
- *  one of ours. */
 const quoted = (text: string): string[] =>
   visible(text)
     .split(/\r\n|[\r\n\u2028\u2029\u0085\v\f]/)

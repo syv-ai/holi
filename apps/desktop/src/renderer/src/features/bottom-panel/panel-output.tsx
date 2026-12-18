@@ -17,20 +17,7 @@ import { createOutputColumns, outputDetail } from './output-columns'
 import { LogLoadError, LogLoading, LogTable, NoMatchingLines } from './log-table'
 import { EmptyState } from '@/composites/empty-state'
 
-/**
- * The bottom panel's Output (docs/features/status-bar.md): what Holi did in
- * the background, in the panel's log grid (`log-table.tsx`). The search and
- * the filters live in the panel header (`output-search.tsx`). Seeing the
- * Output marks its errors seen, so the status bar's dot goes out.
- */
-export function PanelOutput({
-  visible,
-  onRetry,
-}: {
-  /** On screen: the panel open on Output. */
-  visible: boolean
-  onRetry: () => void
-}) {
+export function PanelOutput({ visible, onRetry }: { visible: boolean; onRetry: () => void }) {
   const all = useAtomValue(activityEntriesAtom)
   const load = useAtomValue(activityLoadAtom)
   const [query, setQuery] = useAtom(activityQueryAtom)

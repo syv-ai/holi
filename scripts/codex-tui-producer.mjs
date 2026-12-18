@@ -32,7 +32,6 @@ const promptWasObserved = (text, prompt) =>
       text.includes('enterconfirm') &&
       text.includes('escskip')
 
-/** Read the worker's bounded, nonce-bound evidence and final settlement protocol. */
 export function inspectCodexTuiEvidence(bytes, receipt, identity) {
   if (!Buffer.isBuffer(bytes) || bytes.length > 4 * 1024 * 1024)
     throw new Error('Native evidence size exceeded')
@@ -223,7 +222,6 @@ export function inspectCodexTuiEvidence(bytes, receipt, identity) {
   return { proof, native, settled, complete }
 }
 
-/** Own the pinned installation, bounded native worker and evidence-preserving cleanup. */
 export async function runCodexTuiProducer({
   npm = 'npm',
   pnpm = 'pnpm',

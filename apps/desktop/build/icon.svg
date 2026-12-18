@@ -1,6 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Holi's app icon in the default dark theme: the same drawing as
-       src/renderer/src/lib/app-icon.ts, which redraws it in the theme in force. -->
   <defs>
     <clipPath id="squircle"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
     <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">

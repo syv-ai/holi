@@ -37,7 +37,6 @@ type Lease = {
   readonly sourceVersion: number
 }
 
-/** Owns the diagnostics lease and compile lifecycle for one visible source editor. */
 export function useMdxDiagnostics(input: Input) {
   const { view, remote, path, context, trusted, visible, sourceRevision } = input
   const viewer = useAtomValue(sessionAtom)
@@ -119,8 +118,6 @@ export function useMdxDiagnostics(input: Input) {
       setState({ kind: 'checking' })
       const current = () =>
         owner.current() && owner.generation === next && previewRequested.current === executable
-      // Source changes arrive inside CodeMirror's update listener, which cannot
-      // dispatch another transaction until the current one has finished.
       queueMicrotask(() => {
         if (current()) clear(target, expectedScope)
       })
@@ -137,7 +134,6 @@ export function useMdxDiagnostics(input: Input) {
           return
         }
         refreshAttempt.current = key
-        // Retire authority now, not when React next runs the lease effect.
         lifetime.current++
         setState({ kind: 'checking' })
         setOwnershipRevision((revision) => revision + 1)
@@ -167,7 +163,9 @@ export function useMdxDiagnostics(input: Input) {
                   target.dispatch(setDiagnostics(target.state, mapped))
                   owner.compiledGeneration = next
                   setArtifactPublication(
-                    artifact ? { reference: { lease: owner.id, ...artifact }, current } : null,
+                    artifact
+                      ? { reference: { lease: owner.id, ...artifact }, current, source }
+                      : null,
                   )
                   setState(
                     mapped.length ? { kind: 'syntax-error', diagnostics } : { kind: 'clean' },
@@ -270,7 +268,6 @@ export function useMdxDiagnostics(input: Input) {
       lease.current = null
       if (current) release(current.id)
     }
-    // `scope` includes editor identity so a replacement view gets its own lease.
   }, [scope, clear, schedule, retryRevision, ownershipRevision])
 
   const sourceChanged = useCallback(
@@ -349,6 +346,7 @@ export function useMdxDiagnostics(input: Input) {
     requested: requested && Boolean(source.trim()),
     host: input.preview?.host ?? noPreviewHost,
     publication: artifactPublication,
+    source,
     remote,
     path,
     retryRevision: previewRetry,
@@ -366,7 +364,7 @@ export function useMdxDiagnostics(input: Input) {
             }
           : !artifactPublication?.current()
             ? { kind: 'loading' }
-            : guestState
+            : guestState.state
   const retryPreview = useCallback(() => {
     setArtifactPublication(null)
     setPreviewRetry((value) => value + 1)
@@ -379,6 +377,7 @@ export function useMdxDiagnostics(input: Input) {
     retry: retryPreview,
     resources,
     preview: previewState,
+    displayed: guestState.displayed,
   }
 }
 

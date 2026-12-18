@@ -1,7 +1,3 @@
-/**
- * What a page's head says about it (docs/features/links.md). No network: the
- * pages are written here, and the fetch is a fake.
- */
 import { describe, expect, it } from 'vitest'
 import { fetchPreview, parseHead } from '../main/unfurl'
 
@@ -48,7 +44,6 @@ describe('parseHead', () => {
 })
 
 describe('fetchPreview', () => {
-  /** Every host is a public one, unless named here. */
   const resolve = async (host: string): Promise<string[]> =>
     host === 'router.example' ? ['192.168.1.1'] : ['93.184.216.34']
   const page = (body: string, type = 'text/html; charset=utf-8', status = 200): typeof fetch =>
@@ -71,7 +66,6 @@ describe('fetchPreview', () => {
       preview: bare,
       keep: true,
     })
-    // A login wall stays one; the site's own error may pass.
     expect((await fetchPreview(bare.url, page('', 'text/html', 401), resolve)).keep).toBe(true)
     expect((await fetchPreview(bare.url, page('', 'text/html', 503), resolve)).keep).toBe(false)
     const refused = (async () => {
@@ -112,14 +106,12 @@ describe('fetchPreview', () => {
       return (async () =>
         new Response(null, { status: 302, headers: { location: to(++n) } })) as typeof fetch
     }
-    // Into this network: refused at the hop, not fetched.
     const inward = await fetchPreview(
       'https://example.com/',
       hops(() => 'http://127.0.0.1/admin'),
       resolve,
     )
     expect(inward.preview.title).toBeUndefined()
-    // Forever: given up after five.
     let asked = 0
     const forever = (async () => {
       asked++

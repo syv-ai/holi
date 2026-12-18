@@ -1,0 +1,1219 @@
+import { rewriteNoteMoveLinks } from '@holi/shared/markdown-move-links'
+import type { NoteMetadata } from './note-metadata'
+import {
+  validWorkingCopyCommitMetadata,
+  throwIfAcquisitionCancelled,
+  type AcquisitionOptions,
+  type WorkingCopyCommitMetadata,
+  type WorkingCopyCommitResult,
+  type WorkingCopyStatus,
+} from './working-copy'
+import { markdownBody } from '@holi/shared/markdown-body'
+import {
+  isInIgnoredDir,
+  isLocalOnlyPath,
+  isRemote,
+  isSecretPath,
+  isValidWorkingCopyBranch,
+  vaultRelPath,
+  type VaultRelPath,
+} from '@holi/shared/mobile-path-safety'
+import { utf8Decode, utf8Encode } from './utf8'
+
+type Settings = {
+  get(key: string): string | undefined
+  set(key: string, value: string): void
+  remove(key: string): void
+  keys?(): string[]
+}
+type Stored = { path: VaultRelPath; bytes: Uint8Array; revision: string }
+type Storage = {
+  read(path: VaultRelPath): Promise<Stored>
+  save(path: VaultRelPath, bytes: Uint8Array, revision: string): Promise<Stored>
+  entries?(): Promise<Array<{ path: VaultRelPath; kind: 'file' | 'directory' }>>
+  move?(from: VaultRelPath, to: VaultRelPath, revision: string): Promise<Stored>
+}
+export type NoteDraftState = {
+  currentLFBody: string
+  savedSource: string
+  dirty: boolean
+  saving: boolean
+  durability: 'saved-file' | 'durable-draft' | 'memory-only'
+  error?: string
+  editable: boolean
+  recoveredLFBodies?: string[]
+  relocationPending?: boolean
+}
+export type NoteDraftHandle = {
+  getState(): NoteDraftState
+  subscribe(listener: (state: NoteDraftState) => void): () => void
+  change(body: string): void
+  flush(): Promise<void>
+  retry(): Promise<void>
+  reloadSaved?(): Promise<void>
+}
+export type NoteMoveResult = {
+  path: VaultRelPath
+  draft: NoteDraftHandle
+  metadataError?: string
+  recoveryError?: string
+}
+type Candidate = { source: string; body: string; revision: string }
+type DraftRecord = {
+  version: 3
+  remote: string
+  branch: string
+  path: string
+  basis: string
+  source: string
+  revision: string
+  savedBody: string
+  body: string
+  candidate?: Candidate
+  recovered?: string[]
+}
+const prefix = 'holi.mobile.note-draft.v2:'
+const keyFor = (remote: string, branch: string, path: VaultRelPath) =>
+  `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(branch)}:${encodeURIComponent(path)}`
+const publicMarkdown = (path: string) =>
+  path.toLowerCase().endsWith('.md') &&
+  !path.split('/').some((part) => part.startsWith('.')) &&
+  !isLocalOnlyPath(path) &&
+  !isSecretPath(path) &&
+  !isInIgnoredDir(path)
+
+function parseRecord(raw: string, remote: string, branch: string, path: VaultRelPath): DraftRecord {
+  const value: unknown = JSON.parse(raw)
+  if (!value || typeof value !== 'object') throw new Error('Invalid draft record')
+  const record = value as Partial<DraftRecord>
+  const fields = [
+    'version',
+    'remote',
+    'branch',
+    'path',
+    'basis',
+    'source',
+    'revision',
+    'savedBody',
+    'body',
+    'candidate',
+    'recovered',
+  ]
+  if (
+    Object.keys(value).some((field) => !fields.includes(field)) ||
+    fields.some((field) => !['candidate', 'recovered'].includes(field) && !(field in value))
+  )
+    throw new Error('Invalid draft record')
+  if (
+    record.version !== 3 ||
+    record.remote !== remote ||
+    record.branch !== branch ||
+    record.path !== path ||
+    typeof record.basis !== 'string' ||
+    typeof record.source !== 'string' ||
+    typeof record.revision !== 'string' ||
+    !record.revision ||
+    typeof record.savedBody !== 'string' ||
+    typeof record.body !== 'string' ||
+    record.body.includes('\r')
+  )
+    throw new Error('Invalid draft record')
+  if (
+    record.recovered !== undefined &&
+    (!Array.isArray(record.recovered) ||
+      record.recovered.some((body) => typeof body !== 'string' || body.includes('\r')))
+  )
+    throw new Error('Invalid draft record')
+  const projection = markdownBody(record.basis)
+  if (record.savedBody.includes('\r') || projection.replace(record.savedBody) !== record.source)
+    throw new Error('Invalid draft record')
+  if (record.candidate !== undefined) {
+    const c = record.candidate
+    if (
+      !c ||
+      typeof c.source !== 'string' ||
+      typeof c.body !== 'string' ||
+      typeof c.revision !== 'string' ||
+      !c.revision ||
+      c.body.includes('\r') ||
+      c.revision !== record.revision ||
+      projection.replace(c.body) !== c.source
+    )
+      throw new Error('Invalid draft record')
+  }
+  return record as DraftRecord
+}
+
+export function createNoteDrafts(options: {
+  remote: string
+  branch: string
+  storage: Storage
+  settings: Settings
+  metadataFor?: () => NoteMetadata
+  commitWorkingCopy?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyCommitResult>
+  publishWorkingCopy?: (
+    metadata: WorkingCopyCommitMetadata,
+    options?: AcquisitionOptions,
+  ) => Promise<void>
+  integrateFetched?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyStatus['merge']>
+  fetchWorkingCopy?: (options?: AcquisitionOptions) => Promise<void>
+  recoverBeforeCheckpoint?: () => Promise<void>
+}) {
+  if (!isRemote(options.remote)) throw new Error('Invalid vault identity')
+  if (!isValidWorkingCopyBranch(options.branch)) throw new Error('Invalid branch')
+  const remote = options.remote.toLowerCase()
+  let relocationRequests = 0
+  const requests = new Map<string, Promise<NoteDraftHandle>>()
+  let operations: Promise<unknown> = Promise.resolve()
+  const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
+    const task = operations.then(work)
+    operations = task.catch(() => {})
+    return task
+  }
+  const controls = new WeakMap<
+    NoteDraftHandle,
+    {
+      snapshot(): DraftRecord
+      flush(): Promise<void>
+      adopt(record: DraftRecord): void
+      stale(error: string): void
+    }
+  >()
+  const forwarded = new WeakMap<NoteDraftHandle, NoteDraftHandle>()
+  const currentHandle = (handle: NoteDraftHandle, key: string) =>
+    forwarded.get(handle) ?? handles.get(key)
+  const handles = new Map<string, NoteDraftHandle>()
+  const openings = new Map<string, Promise<NoteDraftHandle>>()
+  const listeners = new Map<NoteDraftHandle, Set<(state: NoteDraftState) => void>>()
+  const latestHandle = (handle: NoteDraftHandle): NoteDraftHandle => {
+    const next = forwarded.get(handle)
+    return next ? latestHandle(next) : handle
+  }
+  const notify = (handle: NoteDraftHandle) => {
+    const state = handle.getState()
+    for (const [subscribed, callbacks] of listeners) {
+      if (latestHandle(subscribed) === latestHandle(handle))
+        for (const listener of callbacks) listener(state)
+    }
+  }
+  const open = async (pathInput: string): Promise<NoteDraftHandle> => {
+    let path = vaultRelPath(pathInput)
+    if (!publicMarkdown(path)) throw new Error(`Not a public Markdown note: ${path}`)
+    let key = keyFor(remote, options.branch, path)
+    const existing = handles.get(key)
+    if (existing) {
+      const state = existing.getState()
+      if (state.dirty || state.saving || state.error) return existing
+      handles.delete(key)
+    }
+    const opening = openings.get(key)
+    if (opening) return opening
+    const openingTask = (async () => {
+      let raw: string | undefined
+      try {
+        raw = options.settings.get(key)
+      } catch {
+        return blockedHandle('', '', 'Draft recovery unavailable', 'memory-only')
+      }
+      let record: DraftRecord | undefined
+      if (raw !== undefined) {
+        try {
+          record = parseRecord(raw, remote, options.branch, path)
+        } catch {
+          const failed = blockedHandle('', '', 'Draft recovery unavailable', 'memory-only')
+          handles.set(key, failed)
+          return failed
+        }
+      }
+      let saved: Stored
+      try {
+        saved = await options.storage.read(path)
+      } catch {
+        if (record) {
+          const failed = blockedHandle(
+            record.body,
+            record.source,
+            'Note could not be read',
+            'durable-draft',
+          )
+          handles.set(key, failed)
+          return failed
+        }
+        throw new Error('Note could not be read')
+      }
+      if (
+        existing &&
+        (existing.getState().dirty || existing.getState().saving || existing.getState().error)
+      ) {
+        handles.set(key, existing)
+        return existing
+      }
+      const source = utf8Decode(saved.bytes)
+      let projection: ReturnType<typeof markdownBody>
+      try {
+        projection = markdownBody(record?.basis ?? source)
+      } catch {
+        return blockedHandle(
+          record?.body ?? '',
+          source,
+          'Draft recovery unavailable',
+          'memory-only',
+        )
+      }
+      let staleSource = false
+      let candidateReconciled = false
+      let recovered = record?.recovered ?? []
+      if (record) {
+        const intent =
+          record.body !== record.savedBody ||
+          !!record.candidate ||
+          record.recovered?.includes(record.body) === true
+        if (!intent) {
+          if (source !== record.source || saved.revision !== record.revision) record = undefined
+        } else if (record.candidate && source === record.candidate.source) {
+          candidateReconciled = true
+          record = {
+            ...record,
+            source,
+            revision: saved.revision,
+            savedBody: record.candidate.body,
+            candidate: undefined,
+          }
+        } else if (source !== record.source || saved.revision !== record.revision) {
+          staleSource = true
+        }
+      }
+      if (!record) {
+        try {
+          projection = markdownBody(source)
+        } catch {
+          return blockedHandle('', source, 'Note content is unavailable', 'memory-only')
+        }
+      }
+      let basis = record?.basis ?? source
+      let revision = record?.revision ?? saved.revision
+      let savedSource = record?.source ?? source
+      let savedBody = record?.savedBody ?? projection.text
+      let currentBody = record?.body ?? projection.text
+      let candidate = record?.candidate
+      let error: string | undefined = staleSource
+        ? 'Saved note changed; draft was not replayed'
+        : undefined
+      let dirty = currentBody !== savedBody || !!candidate
+      let saving = false
+      let durability: NoteDraftState['durability'] = dirty ? 'durable-draft' : 'saved-file'
+      let writeFailed = false
+      let automaticBlocked = false
+      let stale = staleSource
+      let generation = 0
+      let serial: Promise<void> = Promise.resolve()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const schedule = (delay = 500) => {
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(() => {
+          timer = undefined
+          if (!automaticBlocked)
+            void enqueue(async () => {
+              await recoverPending()
+              await flush(true)
+            }).catch(() => {})
+        }, delay)
+      }
+      const state = (): NoteDraftState => ({
+        currentLFBody: currentBody,
+        savedSource,
+        dirty,
+        saving,
+        durability,
+        error,
+        editable: !stale,
+        recoveredLFBodies: [...recovered],
+        ...(relocationPending(path) ? { relocationPending: true } : {}),
+      })
+      const serialize = () =>
+        JSON.stringify({
+          version: 3,
+          remote,
+          branch: options.branch,
+          path,
+          basis,
+          source: savedSource,
+          revision,
+          savedBody,
+          body: currentBody,
+          ...(candidate ? { candidate } : {}),
+          ...(recovered.length ? { recovered } : {}),
+        } satisfies DraftRecord)
+      const persist = () => {
+        const next = serialize()
+        try {
+          options.settings.set(key, next)
+          writeFailed = false
+          durability = dirty || candidate ? 'durable-draft' : 'saved-file'
+          if (!automaticBlocked && !dirty && !candidate) error = undefined
+          return true
+        } catch {
+          writeFailed = true
+          durability = 'memory-only'
+          error = 'Draft persistence failed'
+          return false
+        }
+      }
+      const handle: NoteDraftHandle = {
+        subscribe(listener) {
+          let subscriptions = listeners.get(handle)
+          if (!subscriptions) listeners.set(handle, (subscriptions = new Set()))
+          subscriptions.add(listener)
+          listener(handle.getState())
+          return () => {
+            subscriptions?.delete(listener)
+            if (!subscriptions?.size) listeners.delete(handle)
+          }
+        },
+        getState: () => {
+          const current = currentHandle(handle, key)
+          return current && current !== handle ? current.getState() : state()
+        },
+        change(body) {
+          const current = currentHandle(handle, key)
+          if (current && current !== handle) return current.change(body)
+          if (stale) throw new Error('Saved note changed')
+          if (body === currentBody && !writeFailed) return
+          if (body.includes('\r')) throw new Error('Native Markdown body must use LF line endings')
+          generation++
+          currentBody = body
+          dirty = currentBody !== savedBody || !!candidate
+          persist()
+          notify(handle)
+          if (dirty && !error) schedule()
+          else if (!dirty && timer) {
+            clearTimeout(timer)
+            timer = undefined
+          }
+        },
+        reloadSaved() {
+          const current = currentHandle(handle, key)
+          if (current && current !== handle)
+            return current.reloadSaved?.() ?? Promise.reject(new Error('Draft recovery is blocked'))
+          const task = enqueue(async () => {
+            await recoverPending()
+            return serial.then(async () => {
+              if (!stale) throw new Error('Saved note reload requires a stale draft')
+              try {
+                const latest = await options.storage.read(path)
+                const source = utf8Decode(latest.bytes)
+                const body = markdownBody(source).text
+                const retained = [...recovered, currentBody]
+                options.settings.set(
+                  key,
+                  JSON.stringify({
+                    version: 3,
+                    remote,
+                    branch: options.branch,
+                    path,
+                    basis: source,
+                    source,
+                    revision: latest.revision,
+                    savedBody: body,
+                    body,
+                    recovered: retained,
+                  } satisfies DraftRecord),
+                )
+                basis = savedSource = source
+                revision = latest.revision
+                savedBody = currentBody = body
+                recovered = retained
+                candidate = undefined
+                dirty = saving = stale = writeFailed = automaticBlocked = false
+                durability = 'saved-file'
+                error = undefined
+                generation++
+              } catch (cause) {
+                error = cause instanceof Error ? cause.message : 'Draft recovery could not be saved'
+                throw cause
+              } finally {
+                notify(handle)
+              }
+            })
+          })
+          return task
+        },
+        retry() {
+          automaticBlocked = false
+          error = undefined
+          notify(handle)
+          return handle.flush()
+        },
+        flush() {
+          return enqueue(async () => {
+            await recoverPending()
+            await flush()
+          })
+        },
+      }
+      const flush = (automatic = false): Promise<void> => {
+        const current = currentHandle(handle, key)
+        if (current && current !== handle) return controls.get(current)?.flush() ?? current.flush()
+        if (timer) {
+          clearTimeout(timer)
+          timer = undefined
+        }
+        const task = serial.then(async () => {
+          if (automatic && automaticBlocked) return
+          if (writeFailed && !persist()) {
+            notify(handle)
+            throw new Error('Draft persistence failed')
+          }
+          if (!dirty && !candidate) {
+            if (!automatic && !stale) {
+              automaticBlocked = false
+              error = undefined
+              notify(handle)
+            }
+            return
+          }
+          saving = true
+          error = undefined
+          notify(handle)
+          try {
+            let current = await options.storage.read(path)
+            let currentSource = utf8Decode(current.bytes)
+            if (candidate) {
+              if (currentSource === candidate.source) {
+                savedSource = candidate.source
+                revision = current.revision
+                savedBody = candidate.body
+                candidate = undefined
+                dirty = currentBody !== savedBody
+                if (!persist()) throw new Error('Draft persistence failed')
+              } else if (currentSource !== savedSource || current.revision !== revision) {
+                throw new Error('Saved note changed')
+              }
+            } else if (currentSource !== savedSource || current.revision !== revision) {
+              throw new Error('Saved note changed')
+            }
+            if (!dirty) return
+            const body = currentBody
+            const captured = generation
+            const target = markdownBody(basis).replace(body)
+            candidate = { source: target, body, revision }
+            if (!persist()) {
+              candidate = undefined
+              throw new Error('Draft persistence failed')
+            }
+            current = await options.storage.read(path)
+            currentSource = utf8Decode(current.bytes)
+            if (candidate && currentSource !== savedSource) throw new Error('Saved note changed')
+            const published = await options.storage.save(path, utf8Encode(target), revision)
+            const publishedSource = utf8Decode(published.bytes)
+            savedSource = publishedSource
+            revision = published.revision
+            savedBody = body
+            candidate = undefined
+            dirty = currentBody !== savedBody
+            if (!persist()) throw new Error('Draft persistence failed')
+            if (generation === captured && currentBody === savedBody) dirty = false
+            automaticBlocked = false
+            notify(handle)
+            if (dirty) schedule(0)
+          } catch (cause) {
+            automaticBlocked = true
+            if (timer) {
+              clearTimeout(timer)
+              timer = undefined
+            }
+            error = cause instanceof Error ? cause.message : 'Note save failed'
+            if (error === 'Saved note changed') stale = true
+            else if (candidate) {
+              const latest = await options.storage.read(path).catch(() => undefined)
+              if (latest) {
+                const latestSource = utf8Decode(latest.bytes)
+                if (latestSource !== savedSource && latestSource !== candidate.source) {
+                  stale = true
+                  error = 'Saved note changed'
+                }
+              }
+            }
+            notify(handle)
+            throw cause
+          } finally {
+            saving = false
+            notify(handle)
+          }
+        })
+        serial = task.catch(() => {})
+        return task
+      }
+      controls.set(handle, {
+        snapshot: () => JSON.parse(serialize()) as DraftRecord,
+        flush: () => flush(),
+        stale(message) {
+          stale = true
+          automaticBlocked = true
+          error = message
+          recovered = [...recovered, currentBody]
+          persist()
+          notify(handle)
+        },
+        adopt(next) {
+          const previousKey = key
+          path = vaultRelPath(next.path)
+          key = keyFor(remote, options.branch, path)
+          basis = next.basis
+          savedSource = next.source
+          revision = next.revision
+          savedBody = next.savedBody
+          currentBody = next.body
+          recovered = next.recovered ?? []
+          candidate = undefined
+          dirty = currentBody !== savedBody
+          stale = automaticBlocked = writeFailed = false
+          error = undefined
+          handles.delete(previousKey)
+          handles.set(key, handle)
+          persist()
+          notify(handle)
+          if (dirty && !error) schedule()
+        },
+      })
+      if (existing) forwarded.set(existing, handle)
+      handles.set(key, handle)
+      if (candidateReconciled) persist()
+      if (dirty && !error) schedule()
+      return handle
+    })()
+    openings.set(key, openingTask)
+    try {
+      return await openingTask
+    } finally {
+      openings.delete(key)
+    }
+  }
+  type Evidence = {
+    version: 1
+    remote: string
+    branch: string
+    from: VaultRelPath
+    to: VaultRelPath
+    notes: Array<{ record: DraftRecord; after: string }>
+    settled?: true
+  }
+  const moveKey = `holi.mobile.note-move.v1:${encodeURIComponent(remote)}:${encodeURIComponent(options.branch)}`
+  const rewrite = (source: string, path: string, from: string, to: string) =>
+    rewriteNoteMoveLinks(source, path, from, to)
+  const readEvidence = (): Evidence | undefined => {
+    const raw = options.settings.get(moveKey)
+    if (raw === undefined) return undefined
+    const value = JSON.parse(raw) as Evidence
+    if (
+      value.version !== 1 ||
+      value.remote !== remote ||
+      value.branch !== options.branch ||
+      vaultRelPath(value.from) !== value.from ||
+      vaultRelPath(value.to) !== value.to ||
+      !publicMarkdown(value.from) ||
+      !publicMarkdown(value.to) ||
+      value.from === value.to ||
+      (value.settled !== undefined && value.settled !== true) ||
+      !Array.isArray(value.notes) ||
+      !value.notes.length
+    )
+      throw new Error('Invalid relocation recovery')
+    const seen = new Set<string>()
+    for (const note of value.notes) {
+      const path = vaultRelPath(note.record.path)
+      const record = parseRecord(JSON.stringify(note.record), remote, options.branch, path)
+      if (
+        !publicMarkdown(path) ||
+        path === value.to ||
+        seen.has(path) ||
+        note.after !== rewrite(record.source, path, value.from, value.to) ||
+        record.candidate
+      )
+        throw new Error('Invalid relocation recovery')
+      seen.add(path)
+    }
+    if (!seen.has(value.from)) throw new Error('Missing relocation source')
+    return value
+  }
+  const relocationPending = (path: VaultRelPath): boolean => {
+    try {
+      return readEvidence()?.to === path
+    } catch {
+      return true
+    }
+  }
+  const rewrittenBody = (record: DraftRecord, evidence: Evidence, body = record.body): string => {
+    const projection = markdownBody(record.basis)
+    const prefix = projection.replace(body ? '\0' : '')
+    const head = rewrite(
+      body ? prefix.slice(0, -1) : prefix,
+      record.path,
+      evidence.from,
+      evidence.to,
+    )
+    return rewrite(projection.replace(body), record.path, evidence.from, evidence.to)
+      .slice(head.length)
+      .replace(/\r\n|\r/g, '\n')
+  }
+  const transform = (record: DraftRecord, evidence: Evidence, saved: Stored): DraftRecord => ({
+    ...record,
+    path: saved.path,
+    basis: rewrite(record.basis, record.path, evidence.from, evidence.to),
+    source: utf8Decode(saved.bytes),
+    revision: saved.revision,
+    savedBody: rewrittenBody(record, evidence, record.savedBody),
+    body: rewrittenBody(record, evidence),
+    candidate: undefined,
+  })
+  const retained = (path: VaultRelPath) => handles.get(keyFor(remote, options.branch, path))
+  const reconcile = async (evidence = readEvidence(), complete = true): Promise<NoteMoveResult> => {
+    if (!evidence || !options.storage.entries) throw new Error('Relocation recovery unavailable')
+    if (evidence.settled) return finish(evidence, undefined, complete)
+    const entries = await options.storage.entries()
+    if (entries.some((entry) => entry.path === evidence.from)) {
+      if (!entries.some((entry) => entry.path === evidence.to)) {
+        let unchanged = true
+        for (const note of evidence.notes) {
+          const saved = await options.storage.read(vaultRelPath(note.record.path))
+          if (
+            utf8Decode(saved.bytes) !== note.record.source ||
+            saved.revision !== note.record.revision
+          )
+            unchanged = false
+        }
+        if (unchanged) options.settings.remove(moveKey)
+      }
+      throw new Error('Relocation has not been proven; original draft retained')
+    }
+    const witnessed: Array<{ record: DraftRecord; saved: Stored }> = []
+    for (const note of evidence.notes) {
+      const path = vaultRelPath(note.record.path === evidence.from ? evidence.to : note.record.path)
+      const saved = await options.storage.read(path)
+      if (utf8Decode(saved.bytes) !== note.after) {
+        if (note.record.path !== evidence.from && note.after === note.record.source) continue
+        throw new Error('Relocation postimage changed')
+      }
+      witnessed.push({ record: note.record, saved })
+    }
+    let recoveryError: string | undefined
+    for (const { record: original, saved } of witnessed) {
+      const oldPath = vaultRelPath(original.path)
+      const handle = retained(oldPath) ?? retained(saved.path)
+      const control = handle && controls.get(handle)
+      try {
+        let record = control?.snapshot()
+        if (!record) {
+          const raw =
+            options.settings.get(keyFor(remote, options.branch, saved.path)) ??
+            options.settings.get(keyFor(remote, options.branch, oldPath))
+          if (raw !== undefined) {
+            const parsed = JSON.parse(raw) as DraftRecord
+            record = parseRecord(raw, remote, options.branch, vaultRelPath(parsed.path))
+          } else record = original
+        }
+        const alreadyAdopted =
+          record.path === saved.path &&
+          record.source === utf8Decode(saved.bytes) &&
+          record.revision === saved.revision &&
+          !record.candidate &&
+          record.basis === rewrite(original.basis, original.path, evidence.from, evidence.to) &&
+          (oldPath !== saved.path || original.source !== utf8Decode(saved.bytes))
+
+        if (!alreadyAdopted) {
+          if (
+            record.path !== original.path ||
+            record.source !== original.source ||
+            record.revision !== original.revision ||
+            record.candidate
+          )
+            throw new Error('Retained draft conflicts with relocation recovery')
+          record = transform(record, evidence, saved)
+          control?.adopt(record)
+        }
+        options.settings.set(keyFor(remote, options.branch, saved.path), JSON.stringify(record))
+      } catch {
+        recoveryError = 'Relocation draft bookkeeping failed'
+      }
+    }
+    if (!recoveryError) {
+      try {
+        options.settings.set(moveKey, JSON.stringify({ ...evidence, settled: true }))
+      } catch {
+        recoveryError = 'Relocation recovery confirmation failed'
+      }
+    }
+    return finish(evidence, recoveryError, complete)
+  }
+  const finish = async (
+    evidence: Evidence,
+    recoveryError?: string,
+    complete = true,
+  ): Promise<NoteMoveResult> => {
+    let metadataError: string | undefined
+    if (complete) {
+      try {
+        options.metadataFor?.().move(evidence.from, evidence.to)
+      } catch {
+        metadataError = 'Relocation metadata update failed'
+      }
+    } else metadataError = 'Relocation metadata update pending'
+    let draft = retained(evidence.to)
+    if (!draft && recoveryError) {
+      const source = evidence.notes.find((note) => note.record.path === evidence.from)!
+      draft = blockedHandle(source.record.body, source.after, recoveryError, 'durable-draft')
+    }
+    if (!draft) {
+      try {
+        draft = await open(evidence.to)
+      } catch {
+        recoveryError = 'Relocated draft unavailable'
+        draft = blockedHandle('', '', recoveryError, 'memory-only')
+      }
+    }
+    if (!controls.has(draft)) recoveryError ??= 'Relocated draft unavailable'
+    if (!recoveryError && !metadataError) {
+      try {
+        const sourceKey = keyFor(remote, options.branch, evidence.from)
+        const original = evidence.notes.find((note) => note.record.path === evidence.from)!.record
+        if (options.settings.get(sourceKey) === JSON.stringify(original))
+          options.settings.remove(sourceKey)
+        options.settings.remove(moveKey)
+        notify(draft)
+      } catch {
+        recoveryError = 'Relocation recovery cleanup failed'
+      }
+    }
+    return {
+      path: evidence.to,
+      draft,
+      ...(metadataError ? { metadataError } : {}),
+      ...(recoveryError ? { recoveryError } : {}),
+    }
+  }
+  const move = async (fromInput: string, toInput: string): Promise<NoteMoveResult> => {
+    if (!options.storage.move || !options.storage.entries)
+      throw new Error('Note relocation is unavailable')
+    if (readEvidence()) throw new Error('Resolve the pending relocation first')
+    const from = vaultRelPath(fromInput),
+      to = vaultRelPath(toInput)
+    if (
+      !publicMarkdown(from) ||
+      !publicMarkdown(to) ||
+      from.normalize('NFD').toLowerCase() === to.normalize('NFD').toLowerCase()
+    )
+      throw new Error('Move requires distinct public notes')
+    if (retained(to) || options.settings.get(keyFor(remote, options.branch, to)) !== undefined)
+      throw new Error('Destination has retained draft recovery')
+    const source = retained(from) ?? (await open(from))
+    const entries = await options.storage.entries()
+    const parent = to.split('/').slice(0, -1).join('/')
+    if (
+      (parent && !entries.some((entry) => entry.path === parent && entry.kind === 'directory')) ||
+      entries.some(
+        (entry) => entry.path.normalize('NFD').toLowerCase() === to.normalize('NFD').toLowerCase(),
+      )
+    )
+      throw new Error('Move destination is unavailable')
+    const selected = new Set<NoteDraftHandle>([source])
+    for (const entry of entries) {
+      if (entry.kind !== 'file' || !publicMarkdown(entry.path) || entry.path === from) continue
+      const raw = options.settings.get(keyFor(remote, options.branch, entry.path))
+      let handle = retained(entry.path)
+      const record = handle
+        ? controls.get(handle)?.snapshot()
+        : raw === undefined
+          ? undefined
+          : parseRecord(raw, remote, options.branch, entry.path)
+      if (!record) continue
+      const current = markdownBody(record.basis).replace(record.body)
+      if (
+        rewrite(record.source, entry.path, from, to) !== record.source ||
+        rewrite(current, entry.path, from, to) !== current
+      ) {
+        handle ??= await open(entry.path)
+        selected.add(handle)
+      }
+    }
+    for (const handle of selected) {
+      const control = controls.get(handle)
+      if (!control || !handle.getState().editable)
+        throw new Error('Required draft recovery is blocked')
+      do {
+        await control.flush()
+      } while (handle.getState().dirty)
+      if (handle.getState().error) throw new Error('Required draft could not be flushed')
+    }
+    const sourceRecord = controls.get(source)!.snapshot()
+    const notes: Evidence['notes'] = []
+    for (const entry of entries) {
+      if (entry.kind !== 'file' || !publicMarkdown(entry.path)) continue
+      const handle = retained(entry.path)
+      const raw = options.settings.get(keyFor(remote, options.branch, entry.path))
+      let record = handle
+        ? controls.get(handle)?.snapshot()
+        : raw === undefined
+          ? undefined
+          : parseRecord(raw, remote, options.branch, entry.path)
+      if (entry.path === from) record = sourceRecord
+      const stored = await options.storage.read(entry.path)
+      const saved = utf8Decode(stored.bytes)
+      if (
+        entry.path === from &&
+        (saved !== sourceRecord.source || stored.revision !== sourceRecord.revision)
+      ) {
+        controls.get(source)!.stale('Saved note changed')
+        throw new Error('Saved note changed')
+      }
+      const after = rewrite(saved, entry.path, from, to)
+      if (record && entry.path !== from && after === saved && record.source !== saved) {
+        const bodySource = markdownBody(record.basis).replace(record.body)
+        if (
+          rewrite(record.source, entry.path, from, to) === record.source &&
+          rewrite(bodySource, entry.path, from, to) === bodySource
+        )
+          continue
+      }
+      if (entry.path === from || after !== saved || record) {
+        if (!record) {
+          const opened = await open(entry.path)
+          record = controls.get(opened)?.snapshot()
+        }
+        if (!record || record.candidate || record.source !== saved)
+          throw new Error('Required draft changed')
+        notes.push({ record, after })
+      }
+    }
+    const evidence: Evidence = { version: 1, remote, branch: options.branch, from, to, notes }
+    options.settings.set(moveKey, JSON.stringify(evidence))
+    let published: Stored
+    try {
+      published = await options.storage.move(from, to, sourceRecord.revision)
+    } catch (cause) {
+      try {
+        return await reconcile(evidence)
+      } catch {
+        throw cause
+      }
+    }
+    try {
+      return await reconcile(evidence)
+    } catch {
+      const control = controls.get(source)!
+      const record = control.snapshot()
+      if (record.path === from) control.adopt(transform(record, evidence, published))
+      for (const note of evidence.notes) {
+        if (note.record.path === from) continue
+        const handle = retained(vaultRelPath(note.record.path))
+        const backlink = handle && controls.get(handle)
+        if (handle && backlink && handle.getState().editable)
+          handle.change(rewrittenBody(backlink.snapshot(), evidence))
+      }
+      let metadataError: string | undefined
+      try {
+        options.metadataFor?.().move(from, to)
+      } catch {
+        metadataError = 'Relocation metadata update failed'
+      }
+      return {
+        path: to,
+        draft: source,
+        recoveryError: 'Relocation bookkeeping requires recovery',
+        ...(metadataError ? { metadataError } : {}),
+      }
+    }
+  }
+  const recoverPending = async () => {
+    const evidence = readEvidence()
+    if (!evidence || evidence.settled) return
+    try {
+      const result = await reconcile(evidence, false)
+      if (result.recoveryError) throw new Error(result.recoveryError)
+    } catch (cause) {
+      if (options.settings.get(moveKey) !== undefined) throw cause
+    }
+  }
+  const hasPendingDrafts = () => {
+    let pending = [...handles.values()].some((handle) => {
+      const state = handle.getState()
+      return state.dirty || state.saving || state.error !== undefined
+    })
+    try {
+      const prefixForSelection = `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(options.branch)}:`
+      for (const settingKey of options.settings.keys!()) {
+        if (!settingKey.startsWith(prefixForSelection)) continue
+        const path = vaultRelPath(decodeURIComponent(settingKey.slice(prefixForSelection.length)))
+        const raw = options.settings.get(settingKey)
+        if (raw === undefined) continue
+        const record = parseRecord(raw, remote, options.branch, path)
+        if (
+          record.body !== record.savedBody ||
+          record.candidate ||
+          record.recovered?.includes(record.body)
+        )
+          pending = true
+      }
+    } catch {
+      pending = true
+    }
+    return pending
+  }
+  const checkpointQueued = async (captured: WorkingCopyCommitMetadata) => {
+    await options.recoverBeforeCheckpoint?.()
+    await recoverPending()
+    if (readEvidence()) throw new Error('Relocation recovery is unresolved')
+    if (!options.settings.keys) throw new Error('Draft recovery enumeration unavailable')
+    const prefixForSelection = `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(options.branch)}:`
+    const paths = new Set<VaultRelPath>()
+    for (const settingKey of options.settings.keys()) {
+      if (!settingKey.startsWith(prefixForSelection)) continue
+      let path: VaultRelPath
+      try {
+        path = vaultRelPath(decodeURIComponent(settingKey.slice(prefixForSelection.length)))
+        if (keyFor(remote, options.branch, path) !== settingKey || !publicMarkdown(path))
+          throw new Error('Invalid retained draft key')
+      } catch {
+        throw new Error('Draft recovery is unresolved')
+      }
+      paths.add(path)
+    }
+    for (const [key, handle] of handles) {
+      const path = vaultRelPath(
+        controls.get(handle)?.snapshot().path ??
+          decodeURIComponent(key.slice(prefixForSelection.length)),
+      )
+      paths.add(path)
+    }
+    for (const path of paths) {
+      const key = keyFor(remote, options.branch, path)
+      let handle = retained(path)
+      if (handle && !controls.has(handle)) {
+        handles.delete(key)
+        handle = undefined
+      }
+      const raw = options.settings.get(key)
+      let record: DraftRecord | undefined
+      if (raw !== undefined) {
+        try {
+          record = parseRecord(raw, remote, options.branch, path)
+        } catch {
+          throw new Error('Draft recovery is unresolved')
+        }
+      }
+      const hasIntent =
+        !!record &&
+        (record.body !== record.savedBody ||
+          !!record.candidate ||
+          !!record.recovered?.includes(record.body))
+      if (
+        !hasIntent &&
+        !handle?.getState().dirty &&
+        !handle?.getState().saving &&
+        !handle?.getState().error
+      )
+        continue
+      const opened = handle ?? (await open(path))
+      if (!controls.has(opened) || !opened.getState().editable)
+        throw new Error('Required draft recovery is blocked')
+      do {
+        await controls.get(opened)!.flush()
+      } while (opened.getState().dirty)
+      if (opened.getState().error || opened.getState().saving || opened.getState().dirty)
+        throw new Error('Required draft could not be published')
+    }
+    for (const handle of handles.values()) {
+      const state = handle.getState()
+      if (
+        state.error ||
+        !state.editable ||
+        state.relocationPending ||
+        state.durability === 'memory-only'
+      )
+        throw new Error('Required draft recovery is blocked')
+    }
+    const commit = await options.commitWorkingCopy!(captured)
+    return { commit, pending: hasPendingDrafts() }
+  }
+  const checkpoint = async (input: WorkingCopyCommitMetadata) => {
+    const metadata = {
+      message: input?.message,
+      author: { name: input?.author?.name, email: input?.author?.email },
+    }
+    if (!options.commitWorkingCopy || !validWorkingCopyCommitMetadata(metadata))
+      throw new Error('Invalid checkpoint request')
+    const captured = {
+      message: metadata.message,
+      author: { name: metadata.author.name, email: metadata.author.email },
+    }
+    return enqueue(() => checkpointQueued(captured))
+  }
+
+  const publish = async (input: WorkingCopyCommitMetadata, operation: AcquisitionOptions = {}) => {
+    const { signal } = operation
+    throwIfAcquisitionCancelled(signal)
+    const metadata = {
+      message: input?.message,
+      author: { name: input?.author?.name, email: input?.author?.email },
+    }
+    if (
+      !options.publishWorkingCopy ||
+      !options.commitWorkingCopy ||
+      !validWorkingCopyCommitMetadata(metadata)
+    )
+      throw new Error('Invalid publication request')
+    const captured = {
+      message: metadata.message,
+      author: { name: metadata.author.name, email: metadata.author.email },
+    }
+    return enqueue(async () => {
+      throwIfAcquisitionCancelled(signal)
+      const checkpoint = await checkpointQueued(captured)
+      throwIfAcquisitionCancelled(signal)
+      await options.publishWorkingCopy!(captured, { signal })
+      return { checkpoint, pending: hasPendingDrafts() }
+    })
+  }
+
+  const integrateFetched = async (input: WorkingCopyCommitMetadata) => {
+    const metadata = {
+      message: input?.message,
+      author: { name: input?.author?.name, email: input?.author?.email },
+    }
+    if (
+      !options.integrateFetched ||
+      !options.commitWorkingCopy ||
+      !validWorkingCopyCommitMetadata(metadata)
+    )
+      throw new Error('Invalid integration request')
+    const captured = {
+      message: metadata.message,
+      author: { name: metadata.author.name, email: metadata.author.email },
+    }
+    return enqueue(async () => {
+      const checkpoint = await checkpointQueued(captured)
+      const merge = await options.integrateFetched!(captured)
+      return { checkpoint, merge, pending: hasPendingDrafts() }
+    })
+  }
+  const fetchAndIntegrate = async (
+    input: WorkingCopyCommitMetadata,
+    operation: AcquisitionOptions = {},
+  ) => {
+    const { signal } = operation
+    throwIfAcquisitionCancelled(signal)
+    const metadata = {
+      message: input?.message,
+      author: { name: input?.author?.name, email: input?.author?.email },
+    }
+    if (
+      !options.fetchWorkingCopy ||
+      !options.integrateFetched ||
+      !options.commitWorkingCopy ||
+      !validWorkingCopyCommitMetadata(metadata)
+    )
+      throw new Error('Invalid integration request')
+    const captured = {
+      message: metadata.message,
+      author: { name: metadata.author.name, email: metadata.author.email },
+    }
+    return enqueue(async () => {
+      throwIfAcquisitionCancelled(signal)
+      const checkpoint = await checkpointQueued(captured)
+      throwIfAcquisitionCancelled(signal)
+      await options.fetchWorkingCopy!({ signal })
+      throwIfAcquisitionCancelled(signal)
+      const merge = await options.integrateFetched!(captured)
+      return { checkpoint, merge, pending: hasPendingDrafts() }
+    })
+  }
+  return {
+    checkpoint,
+    publish,
+    integrateFetched,
+    fetchAndIntegrate,
+    async open(path: string): Promise<NoteDraftHandle> {
+      const safe = vaultRelPath(path)
+      if (!publicMarkdown(safe)) throw new Error(`Not a public Markdown note: ${safe}`)
+      const waiting = requests.get(safe)
+      if (waiting) return waiting
+      try {
+        if (options.settings.get(moveKey) === undefined && !relocationRequests) {
+          const handle = retained(safe)
+          const state = handle?.getState()
+          if (handle && state && (state.dirty || state.saving || state.error))
+            return Promise.resolve(handle)
+        }
+      } catch {
+        return Promise.resolve(blockedHandle('', '', 'Draft recovery unavailable', 'memory-only'))
+      }
+      const task = enqueue(async () => {
+        await recoverPending()
+        return open(safe)
+      })
+      requests.set(safe, task)
+      void task.finally(() => requests.delete(safe)).catch(() => {})
+      return task
+    },
+    move(from: string, to: string) {
+      relocationRequests++
+      return enqueue(() => move(from, to)).finally(() => relocationRequests--)
+    },
+    retryMoveRecovery(path: string) {
+      relocationRequests++
+      return enqueue(async () => {
+        const safe = vaultRelPath(path)
+        const evidence = readEvidence()
+        if (!evidence || (safe !== evidence.from && safe !== evidence.to))
+          throw new Error('No relocation recovery for this note')
+        return reconcile(evidence)
+      }).finally(() => relocationRequests--)
+    },
+    async flushAll() {
+      await Promise.all(
+        [...handles.values()]
+          .filter((handle) => !handle.getState().error && handle.getState().editable)
+          .map((handle) => handle.flush().catch(() => {})),
+      )
+    },
+  }
+}
+
+function blockedHandle(
+  body: string,
+  source: string,
+  error: string,
+  durability: NoteDraftState['durability'],
+): NoteDraftHandle {
+  return {
+    subscribe(listener) {
+      listener({
+        currentLFBody: body,
+        savedSource: source,
+        dirty: true,
+        saving: false,
+        durability,
+        error,
+        editable: false,
+      })
+      return () => {}
+    },
+    getState: () => ({
+      currentLFBody: body,
+      savedSource: source,
+      dirty: true,
+      saving: false,
+      durability,
+      error,
+      editable: false,
+    }),
+    change: () => {
+      throw new Error('Draft recovery is blocked')
+    },
+    flush: async () => {
+      throw new Error('Draft recovery is blocked')
+    },
+    retry: async () => {
+      throw new Error('Draft recovery is blocked')
+    },
+  }
+}

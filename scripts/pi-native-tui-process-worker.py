@@ -46,7 +46,7 @@ def main() -> None:
         try:
             _emit(fd=3, event={"type": "interrupted", "signal": _signal})
         except OSError:
-            # Losing the observer must not interrupt owned session drainage.
+
             pass
 
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -105,6 +105,24 @@ def main() -> None:
                             _emit(
                                 fd=3, event={"type": "input-ack", "id": message["id"]}
                             )
+                        elif action == "resize":
+                            fcntl.ioctl(
+                                master,
+                                termios.TIOCSWINSZ,
+                                struct.pack("HHHH", message["rows"], message["columns"], 0, 0),
+                            )
+                            rows, columns, _, _ = struct.unpack(
+                                "HHHH", fcntl.ioctl(master, termios.TIOCGWINSZ, bytes(8))
+                            )
+                            _emit(
+                                fd=3,
+                                event={
+                                    "type": "resize-ack",
+                                    "id": message["id"],
+                                    "columns": columns,
+                                    "rows": rows,
+                                },
+                            )
                         elif action == "stop":
                             _signal_group(anchor=anchor, sig=signal.SIGTERM)
                         elif action == "kill-native":
@@ -113,7 +131,7 @@ def main() -> None:
                             running = False
                             break
     finally:
-        # B has never been reaped by A: its PID cannot have been recycled.
+
         _signal_group(anchor=anchor, sig=signal.SIGTERM)
         try:
             os.write(commands_write, b"kill\n")
@@ -130,7 +148,7 @@ def main() -> None:
         finally:
             _signal_group(anchor=anchor, sig=signal.SIGKILL)
         os.waitpid(anchor, 0)
-        # No signals after waitpid: absence probes may only fail conservatively.
+
         deadline = time.monotonic() + 2
         while _group_exists(anchor=anchor) and time.monotonic() < deadline:
             time.sleep(0.02)
@@ -203,7 +221,7 @@ def _anchor(*, spec: NativeSpec, commands: int, events: int) -> None:
             while b"\n" in buffer:
                 command, _, buffer = buffer.partition(b"\n")
                 if command == b"kill" and not reaped:
-                    # Only B signals C, and only before B has reaped C.
+
                     os.kill(native, signal.SIGKILL)
 
 
@@ -268,7 +286,7 @@ def _group_exists(*, anchor: int) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        # EPERM is not evidence that the owned group has disappeared.
+
         return True
 
 

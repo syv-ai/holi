@@ -152,7 +152,6 @@ describe('a harness command line', () => {
     expect(bare.refuses?.({ resume: '0b5c2f3e-1d2a-4c5b-8e9f-0a1b2c3d4e5f' })).toMatch(/by its id/)
     expect(bare.refuses?.({})).toBeNull()
     expect(bare.unattended).toMatch(/only in a terminal/)
-    // Without a `--` before {prompt}, the CLI would read it as an option.
     expect(harnessProvider(AIDER).refuses?.({ prompt: '-rf' })).toMatch(/as an option/)
   })
 
@@ -164,7 +163,6 @@ describe('a harness command line', () => {
   })
 })
 
-/** A file in memory, as `jsonFileStore` keeps one. */
 function memoryStore(initial: HarnessFile = { version: 1, harnesses: [] }) {
   let file = initial
   return {
@@ -493,7 +491,6 @@ describe('the harness registry', () => {
     expect(presetEnv).toEqual({ A: '1', B: '2' })
     expect(HOLI_BIN).toBe(join(TARGET.binDir, 'holi'))
     expect(PATH?.split(delimiter)[0]).toBe(TARGET.binDir)
-    // Put back as Holi has it: no entry at all.
     await reg.remove('codex')
     expect(codex.label).toBe('Codex')
     expect(store.now().harnesses).toEqual([])
@@ -504,7 +501,6 @@ describe('the harness registry', () => {
   it("gives Claude Code's terminals none of its preset, which its supervisor would not read", async () => {
     const store = memoryStore({
       version: 1,
-      // Written by hand: the record refuses it, the registry ignores it anyway.
       harnesses: [{ ...PRESETS[0]!, command: { bin: 'claude', args: ['--x'] }, env: { B: '2' } }],
     })
     const reg = await registry(store)

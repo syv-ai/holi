@@ -14,10 +14,7 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, join, posix, relative, sep, win32 } from 'node:path'
 
-/**
- * Internal filesystem seam used to deterministically exercise transaction failures.
- * @public
- */
+/** @public */
 export const skillTransactionFs = { rename }
 import { exactPath } from '@holi/shared/path-safety-node'
 import { CapabilityError } from '../../../main/plugin-api'
@@ -27,11 +24,6 @@ export type SkillSnapshot = {
   name: string
   files: FileSnapshot[]
   directories: string[]
-  /**
-   * The Git symlinks a skill reaches in an authenticated release, by their path in the plugin
-   * folder, each with its link text: what a checkout without symlinks (Windows by default, or
-   * `core.symlinks=false`) writes there as a file.
-   */
   links?: { path: string; target: Buffer }[]
 }
 type Plan = {
@@ -57,7 +49,6 @@ const fail = (message: string): never => {
   throw new CapabilityError('BAD_REQUEST', message)
 }
 
-// A release must remain small enough to inspect and stage without unbounded work.
 const MAX_FILES = 256
 const MAX_BYTES = 8 * 1024 * 1024
 const MAX_DEPTH = 24
@@ -101,7 +92,6 @@ const readBounded = async (
   }
 }
 const identity = (info: Awaited<ReturnType<typeof lstat>>) => {
-  // If the filesystem cannot attest identity, refuse later destructive recovery actions.
   if (Number(info.dev) === 0 || Number(info.ino) === 0) return `unattested:${randomUUID()}`
   return `${info.dev}:${info.ino}:${Number(info.mode) & 0o170000}`
 }
@@ -190,7 +180,6 @@ const validateExpectedSnapshot = (snapshot: SkillSnapshot) => {
   if (snapshot.files.reduce((total, file) => total + file.bytes.length, 0) > MAX_BYTES)
     fail('authenticated skill metadata exceeds filesystem limits')
 }
-/** `path` relative to `root` with `/` between its parts, whichever separator the platform uses. */
 export const slashRelative = (
   root: string,
   path: string,
@@ -257,11 +246,6 @@ async function snapshotSource(
   const expectedFiles = new Map(expected?.files.map((file) => [file.path, file]))
   const expectedDirs = new Set(expected?.directories ?? [])
   const linkTexts = new Map(expected?.links?.map(({ path, target }) => [path, target]))
-  // The one way a checkout may differ in kind from its authenticated release: a Git symlink
-  // checked out as a plain file holding exactly its link text, where git checks links out that
-  // way (Windows by default, or `core.symlinks=false` anywhere). It is followed as a symlink is,
-  // to its target in the checkout, which is then compared with the release like any other entry.
-  // Where the placeholder at `path` points, relative to the plugin, or null if it is none.
   const placeholderTarget = async (
     path: string,
     info: Stats,
@@ -276,8 +260,6 @@ async function snapshotSource(
     seen.add(at)
     return posix.normalize(posix.join(posix.dirname(at), text.toString('utf8')))
   }
-  // Every placeholder along a path is followed, the joined rest included, as the release side
-  // resolves each link in a chain; `seen` refuses a chain that comes back to a link.
   const resolvePlaceholders = async (target: string, seen: Set<string>): Promise<string> => {
     const parts = target.split('/')
     if (parts[0] === '..' || posix.isAbsolute(target)) return join(rootReal, target)
@@ -296,8 +278,6 @@ async function snapshotSource(
     const target = await placeholderTarget(path, info, seen)
     return target === null ? null : resolvePlaceholders(target, seen)
   }
-  // Canonical, as a real symlink's target is, so a junction or link along the way is held to the
-  // same escape and cycle checks; a missing target fails here with ENOENT, as a dangling link does.
   const follow = async (path: string, info: Stats) => {
     const followed = await followPlaceholder(path, info)
     if (followed) return realpath(followed)
@@ -412,7 +392,6 @@ async function writeSnapshot(snapshot: SkillSnapshot, path: string): Promise<voi
   }
 }
 
-/** Snapshot, validate and publish skills with guarded rollback for observed failures (not crash-atomic). */
 export async function transactSkillRefresh(
   sources: readonly { path: string; name: string }[],
   codeDir: string,
@@ -420,11 +399,8 @@ export async function transactSkillRefresh(
   options: {
     force: boolean
     guard: () => void | Promise<void>
-    /** Authenticated Git snapshot metadata; undeclared source entries are rejected before opening files. */
     expectedSnapshots?: readonly SkillSnapshot[]
-    /** Validates detached copies of the exact bytes and modes that the private snapshot will publish. */
     validateSnapshot?: (snapshots: readonly SkillSnapshot[]) => Promise<void> | void
-    /** Keep rollback originals as machine-local recovery copies after success. */
     retainOriginals?: boolean
   },
 ): Promise<string[]> {
@@ -614,7 +590,6 @@ export async function transactSkillRefresh(
       await options.guard()
       if ((await fingerprint(plan.target)) !== plan.before)
         fail(`skill destination changed during refresh: ${plan.name}`)
-      // Guard callbacks can mutate staging; validate the exact private snapshot afterward.
       await assertStage()
       const stagedSnapshot = await snapshotSource(
         dirname(stage),
@@ -684,7 +659,6 @@ export async function transactSkillRefresh(
     for (const record of [...records].reverse()) {
       if (!record.published && !record.backedUp) continue
       try {
-        // Rollback deliberately ignores cancellation, but never follows a replaced parent.
         const targetRel = relative(vault, record.target).split(sep).join('/')
         const parentRel = relative(vault, dirname(record.target)).split(sep).join('/')
         await assertStage()

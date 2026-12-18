@@ -4,16 +4,11 @@ import { checkBookArchive, checkOfficeArchive } from '../renderer/archive-size'
 
 interface Entry {
   name: string
-  /** What it unpacks to. */
   size: number
-  /** What its directory claims it unpacks to, as a hostile file may lie;
-   *  given, the entry is deflated, otherwise stored. */
   declare?: number
-  /** Flagged a directory (the MS-DOS attribute), whatever it holds. */
   directory?: boolean
 }
 
-/** A zip of `entries`. `count` is what the end record says it holds. */
 function zip(entries: Entry[], count = entries.length): Uint8Array<ArrayBuffer> {
   const locals: Buffer[] = []
   const central: Buffer[] = []

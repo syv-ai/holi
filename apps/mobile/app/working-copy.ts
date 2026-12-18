@@ -1,4 +1,5 @@
 import {
+  authorizeMobileGitTree,
   mobileGitPathPolicy,
   isRemote,
   isValidWorkingCopyBranch,
@@ -9,13 +10,37 @@ import {
 import { withVaultLock } from './vault-lock'
 import { withVaultOperation } from './operation-gate'
 import type { NativeFiles } from './native-files'
+import { createCancellation } from './device-auth'
+
+export type AcquisitionSignal = NonNullable<ReturnType<typeof createCancellation>['signal']>
+export type AcquisitionOptions = { signal?: AcquisitionSignal }
+
+export class AcquisitionCancelled extends Error {
+  readonly cancelled = true
+  constructor() {
+    super('Vault acquisition cancelled')
+  }
+}
+
+export function throwIfAcquisitionCancelled(signal?: AcquisitionSignal): void {
+  if (signal?.aborted) throw new AcquisitionCancelled()
+}
+
+export function isAcquisitionCancelled(error: unknown): boolean {
+  return (
+    error instanceof AcquisitionCancelled ||
+    (typeof error === 'object' &&
+      error !== null &&
+      'cancelled' in error &&
+      error.cancelled === true)
+  )
+}
 
 export type WorkingCopyChange = {
   path: VaultRelPath
   staged: boolean
   worktree: boolean
   conflict: boolean
-  /** Opaque native status bits, normalized into the three flags above. */
 }
 
 type WorkingCopyMerge = {
@@ -23,6 +48,99 @@ type WorkingCopyMerge = {
   headOID: string
   incomingOID: string
   baseOID: string
+}
+
+export type MergeResultEntries = Readonly<
+  Record<string, { oid: string; mode: 0o100644 | 0o100755 }>
+>
+
+export type MergeAcknowledgment = {
+  acknowledgmentId: string
+  mergeId: string
+  resultTreeOID: string
+}
+
+export type MergeCompletion = {
+  outcome: 'completed'
+  treeOID: string
+  branch: string
+  commitOID: string
+  parentOIDs: [string, string]
+}
+
+const mergeUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const mergeOID = /^[0-9a-f]{40}$/
+
+function exactMatch(value: unknown, pattern: RegExp, length: number): value is string {
+  return typeof value === 'string' && value.length === length && pattern.test(value)
+}
+
+export function parseMergeAcknowledgment(
+  value: unknown,
+  expectedMergeId: string,
+): MergeAcknowledgment {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    Object.keys(value).length !== 3 ||
+    !['acknowledgmentId', 'mergeId', 'resultTreeOID'].every((key) => Object.hasOwn(value, key))
+  )
+    throw new Error('Invalid native merge acknowledgment')
+  const { acknowledgmentId, mergeId, resultTreeOID } = value as Record<string, unknown>
+  if (
+    !exactMatch(acknowledgmentId, mergeUUID, 36) ||
+    mergeId !== expectedMergeId ||
+    !exactMatch(resultTreeOID, mergeOID, 40)
+  )
+    throw new Error('Invalid native merge acknowledgment')
+  return { acknowledgmentId, mergeId: expectedMergeId, resultTreeOID }
+}
+
+function parseMergeCompletion(
+  value: unknown,
+  branch: string,
+  merge: WorkingCopyMerge,
+): MergeCompletion {
+  const invalid = () => new Error('Invalid native merge completion')
+  const keys = ['outcome', 'treeOID', 'branch', 'commitOID', 'parentOIDs']
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Object.keys(value).length !== keys.length ||
+    !keys.every((key) => Object.hasOwn(value, key))
+  )
+    throw invalid()
+  const receipt = value as Record<string, unknown>
+  const { outcome, treeOID, commitOID, parentOIDs } = receipt
+  if (
+    outcome !== 'completed' ||
+    receipt.branch !== branch ||
+    !exactMatch(treeOID, mergeOID, 40) ||
+    !exactMatch(commitOID, mergeOID, 40) ||
+    !Array.isArray(parentOIDs) ||
+    parentOIDs.length !== 2 ||
+    !exactMatch(parentOIDs[0], mergeOID, 40) ||
+    !exactMatch(parentOIDs[1], mergeOID, 40) ||
+    parentOIDs[0] !== merge.headOID ||
+    parentOIDs[1] !== merge.incomingOID ||
+    parentOIDs[0] === parentOIDs[1] ||
+    parentOIDs.includes(commitOID)
+  )
+    throw invalid()
+  return { outcome, treeOID, branch, commitOID, parentOIDs: [parentOIDs[0], parentOIDs[1]] }
+}
+
+function captureMergeResult(entries: MergeResultEntries): MergeResultEntries {
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries))
+    throw new Error('Invalid merge result inventory')
+  const captured = Object.entries(entries).map(([path, entry]) => {
+    const { oid, mode } = entry ?? {}
+    if (!exactMatch(oid, mergeOID, 40) || (mode !== 0o100644 && mode !== 0o100755))
+      throw new Error('Invalid merge result entry')
+    return [path, Object.freeze({ oid, mode })] as const
+  })
+  authorizeMobileGitTree(captured.map(([path]) => ({ path, kind: 'file' })))
+  return Object.freeze(Object.fromEntries(captured))
 }
 
 export type WorkingCopyStatus = {
@@ -34,7 +152,6 @@ export type ManagedWorkingCopyIdentity = {
   remote: string
   branch: string
   nativeId: string
-  /** Private recovery locations retained after interrupted acquisitions. */
   retainedAcquisitions?: string[]
 }
 
@@ -52,9 +169,7 @@ export type WorkingCopyRefusal = {
   nativeError?: NativeErrorDetails
 }
 
-/** Semantic native transport seam: implementations own safe preparation and durable identity checks. */
 export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
-  /** Verify the retained identity, then recover integration, moves and acquisition under the root lock. */
   recover(
     root: string,
     expected: { remote: string; branch: string; nativeId?: string },
@@ -64,6 +179,7 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     remote: string,
     branch: string,
     credential: string,
+    signal?: AcquisitionSignal,
   ): Promise<ManagedWorkingCopyIdentity>
   binding(root: string): Promise<ManagedWorkingCopyIdentity>
   reopen(root: string): Promise<ManagedWorkingCopyIdentity>
@@ -71,12 +187,26 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     root: string,
     identity: ManagedWorkingCopyIdentity,
     credential: string,
+    signal?: AcquisitionSignal,
   ): Promise<void | WorkingCopyRefusal>
   integrate(
     root: string,
     identity: ManagedWorkingCopyIdentity,
     metadata?: WorkingCopyCommitMetadata,
   ): Promise<void | WorkingCopyRefusal>
+  acknowledgeMerge(
+    root: string,
+    identity: ManagedWorkingCopyIdentity,
+    mergeId: string,
+    resultEntries: MergeResultEntries,
+  ): Promise<MergeAcknowledgment | WorkingCopyRefusal>
+  completeMerge(
+    root: string,
+    identity: ManagedWorkingCopyIdentity,
+    mergeId: string,
+    acknowledgmentId: string,
+    metadata: WorkingCopyCommitMetadata,
+  ): Promise<MergeCompletion | WorkingCopyRefusal>
   abortMerge(
     root: string,
     identity: ManagedWorkingCopyIdentity,
@@ -86,10 +216,15 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     root: string,
     identity: ManagedWorkingCopyIdentity,
     credential: string,
+    signal?: AcquisitionSignal,
   ): Promise<void | WorkingCopyRefusal>
+  commit(
+    root: string,
+    identity: ManagedWorkingCopyIdentity,
+    metadata: WorkingCopyCommitMetadata,
+  ): Promise<WorkingCopyCommitResult>
 }
 
-/** Native adapter exposes semantic identity and status, never libgit2 constants. */
 export type PreparedWorkingCopyTree = {
   treeOID: string
   parentOID: string
@@ -113,6 +248,7 @@ export interface NativeCommitPublication {
     branch: string,
     policy: (rawPath: string) => number,
     metadata: WorkingCopyCommitMetadata,
+    expectedNativeId?: string,
   ): Promise<WorkingCopyCommitResult>
 }
 
@@ -130,9 +266,7 @@ export interface NativeWorkingCopy {
   recoveryPending(root: string): Promise<boolean>
   canonicalRoot(root: string): Promise<string>
   identity(root: string): Promise<{ remotes: string[]; branch: string | null; attached: boolean }>
-  /** Metadata only: must not read or hash working-tree file contents. */
   candidates(root: string): Promise<Array<{ path: string }>>
-  /** Inspect an authorized path (e.g. detect symlink escape) without running hooks or filters. */
   authorize(root: string, path: VaultRelPath): Promise<boolean>
   status(
     root: string,
@@ -150,10 +284,20 @@ function nonemptyText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && !value.includes('\0')
 }
 
+export function validWorkingCopyCommitMetadata(value: unknown): value is WorkingCopyCommitMetadata {
+  if (!value || typeof value !== 'object') return false
+  const metadata = value as Partial<WorkingCopyCommitMetadata>
+  return (
+    nonemptyText(metadata.message) &&
+    !!metadata.author &&
+    validGitActor(metadata.author.name) &&
+    validGitActor(metadata.author.email)
+  )
+}
+
 function validGitActor(value: unknown): value is string {
   return (
     nonemptyText(value) &&
-    // libgit2 strips these edge characters; don't silently change the requested actor.
     !/^[ ,:;"'\\]|[ ,:;"'\\]$/.test(value) &&
     ![...value].some((character) => {
       const code = character.charCodeAt(0)
@@ -162,7 +306,6 @@ function validGitActor(value: unknown): value is string {
   )
 }
 
-/** Validate an untrusted receipt after decoding it without coercing native values. */
 export function parseWorkingCopyCommitResult(
   value: unknown,
   expectedBranch: string,
@@ -186,9 +329,7 @@ export function parseWorkingCopyCommitResult(
   throw invalid()
 }
 
-/** Commit the complete authorized working tree while holding its canonical-root lock.
- * @public Exercised by the portable working-copy commit tests; native publication is not implemented yet.
- */
+/** @public */
 export async function commitWorkingCopy(
   files: NativeFiles,
   native: Pick<NativeWorkingCopy, 'identity'> & NativeCommitPublication,
@@ -205,9 +346,7 @@ export async function commitWorkingCopy(
     !isRemote(remote) ||
     typeof branch !== 'string' ||
     !isValidWorkingCopyBranch(branch) ||
-    !nonemptyText(message) ||
-    !validGitActor(name) ||
-    !validGitActor(email)
+    !validWorkingCopyCommitMetadata(metadata)
   )
     throw new Error('Invalid working-copy commit request')
   return withVaultOperation(files, root, async (canonicalRoot) => {
@@ -228,7 +367,6 @@ export async function commitWorkingCopy(
   })
 }
 
-/** Prepare a complete native tree after storage recovery, refusing ambiguous or unsafe candidates. */
 export async function prepareWorkingCopyTree(
   files: NativeFiles,
   native: Pick<NativeWorkingCopy, 'identity'> & NativeTreePreparation,
@@ -260,14 +398,13 @@ export async function prepareWorkingCopyTree(
   })
 }
 
-/** Acquires or reopens a managed clone and offers credential-scoped network operations. */
 export function createManagedWorkingCopy(
   native: ManagedWorkingCopyNative,
   vault: { remote: string; root: string; branch: string },
-  credential: string,
+  credential?: string | (() => string | undefined),
 ) {
   const { remote, root, branch } = vault
-  if (!isRemote(remote) || !isValidWorkingCopyBranch(branch) || !credential)
+  if (!isRemote(remote) || !isValidWorkingCopyBranch(branch))
     throw new Error('Invalid working copy request')
   let canonical: Promise<string> | undefined
   let acquiredNativeId: string | undefined
@@ -290,22 +427,71 @@ export function createManagedWorkingCopy(
       throw new Error('Working copy identity does not match vault')
     acquiredNativeId ??= identity.nativeId
   }
-  const operate = async (action: 'fetch' | 'publish') => {
+  const requireCredential = () => {
+    const token = typeof credential === 'function' ? credential() : credential
+    if (!token) throw new Error('GitHub credential is required')
+    return token
+  }
+  const captureMetadata = (metadata?: WorkingCopyCommitMetadata) => {
+    const request =
+      metadata === undefined
+        ? undefined
+        : {
+            message: metadata.message,
+            author: { name: metadata.author?.name, email: metadata.author?.email },
+          }
+    if (
+      request &&
+      (!nonemptyText(request.message) ||
+        !validGitActor(request.author.name) ||
+        !validGitActor(request.author.email))
+    )
+      throw new Error('Invalid working-copy commit request')
+    return (
+      request &&
+      Object.freeze({ message: request.message, author: Object.freeze({ ...request.author }) })
+    )
+  }
+  const integrateFetched = async (metadata?: WorkingCopyCommitMetadata) => {
+    const request = captureMetadata(metadata)
     const root = await rootPath()
     return withVaultLock(root, async () => {
       await recover(root)
       const identity = await native.reopen(root)
       assertIdentity(identity)
-      const result = await native[action](root, identity, credential)
+      const integrated = await native.integrate(root, identity, request)
+      if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })
+      return await native.mergeStatus(root)
+    })
+  }
+  const operate = async (action: 'fetch', options: AcquisitionOptions = {}) => {
+    const { signal } = options
+    throwIfAcquisitionCancelled(signal)
+    const token = requireCredential()
+    const root = await rootPath()
+    return withVaultLock(root, async () => {
+      throwIfAcquisitionCancelled(signal)
+      await recover(root)
+      throwIfAcquisitionCancelled(signal)
+      const identity = await native.reopen(root)
+      assertIdentity(identity)
+      throwIfAcquisitionCancelled(signal)
+      const result = await native[action](root, identity, token, signal)
       if (result) throw Object.assign(new Error(result.message), { refusal: result })
     })
   }
   return {
-    async acquire() {
+    async acquire(options: AcquisitionOptions = {}) {
+      const { signal } = options
+      throwIfAcquisitionCancelled(signal)
+      const token = requireCredential()
       const root = await rootPath()
+      throwIfAcquisitionCancelled(signal)
       return withVaultLock(root, async () => {
+        throwIfAcquisitionCancelled(signal)
         await recover(root)
-        const identity = await native.prepare(root, remote, branch, credential)
+        throwIfAcquisitionCancelled(signal)
+        const identity = await native.prepare(root, remote, branch, token, signal)
         assertIdentity(identity)
         return identity
       })
@@ -319,39 +505,84 @@ export function createManagedWorkingCopy(
         return identity
       })
     },
-    fetch: () => operate('fetch'),
-    fetchAndIntegrate: async (metadata?: WorkingCopyCommitMetadata) => {
-      const request =
-        metadata === undefined
-          ? undefined
-          : {
-              message: metadata.message,
-              author: { name: metadata.author?.name, email: metadata.author?.email },
-            }
-      if (
-        request &&
-        (!nonemptyText(request.message) ||
-          !validGitActor(request.author.name) ||
-          !validGitActor(request.author.email))
-      )
-        throw new Error('Invalid working-copy commit request')
-      const frozenRequest =
-        request &&
-        Object.freeze({ message: request.message, author: Object.freeze({ ...request.author }) })
+    fetch: (options?: AcquisitionOptions) => operate('fetch', options),
+    fetchAndIntegrate: async (
+      metadata?: WorkingCopyCommitMetadata,
+      options: AcquisitionOptions = {},
+    ) => {
+      const { signal } = options
+      throwIfAcquisitionCancelled(signal)
+      const request = captureMetadata(metadata)
+      const token = requireCredential()
       const root = await rootPath()
       return withVaultLock(root, async () => {
+        throwIfAcquisitionCancelled(signal)
         await recover(root)
+        throwIfAcquisitionCancelled(signal)
         const identity = await native.reopen(root)
         assertIdentity(identity)
-        const fetched = await native.fetch(root, identity, credential)
+        throwIfAcquisitionCancelled(signal)
+        const fetched = await native.fetch(root, identity, token, signal)
         if (fetched) throw Object.assign(new Error(fetched.message), { refusal: fetched })
-        const integrated = await native.integrate(root, identity, frozenRequest)
+        throwIfAcquisitionCancelled(signal)
+        const integrated = await native.integrate(root, identity, request)
         if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })
       })
     },
+    integrateFetched,
+    async acknowledgeMerge(mergeId: string, resultEntries: MergeResultEntries) {
+      if (!exactMatch(mergeId, mergeUUID, 36)) throw new Error('Invalid merge identity')
+      const entries = captureMergeResult(resultEntries)
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        const identity = await native.binding(root)
+        assertIdentity(identity)
+        const result = await native.acknowledgeMerge(root, identity, mergeId, entries)
+        if (result && typeof result === 'object' && 'code' in result)
+          throw Object.assign(new Error(result.message), { refusal: result })
+        return parseMergeAcknowledgment(result, mergeId)
+      })
+    },
+    async completeMerge(
+      mergeId: string,
+      acknowledgmentId: string,
+      metadata: WorkingCopyCommitMetadata,
+    ) {
+      if (!exactMatch(mergeId, mergeUUID, 36) || !exactMatch(acknowledgmentId, mergeUUID, 36))
+        throw new Error('Invalid merge or acknowledgment identity')
+      const message = metadata?.message,
+        name = metadata?.author?.name,
+        email = metadata?.author?.email
+      if (!nonemptyText(message) || !validGitActor(name) || !validGitActor(email))
+        throw new Error('Invalid working-copy commit request')
+      const request = Object.freeze({ message, author: Object.freeze({ name, email }) })
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        const identity = await native.binding(root)
+        assertIdentity(identity)
+        const merge = await native.mergeStatus(root)
+        if (merge?.id !== mergeId) throw new Error('The requested merge is not active')
+        const result = await native.completeMerge(
+          root,
+          identity,
+          mergeId,
+          acknowledgmentId,
+          request,
+        )
+        if (result && typeof result === 'object' && 'code' in result)
+          throw Object.assign(new Error(result.message), { refusal: result })
+        try {
+          return parseMergeCompletion(result, identity.branch, merge)
+        } catch (error) {
+          throw Object.assign(new Error('Invalid native merge completion'), {
+            cause: error,
+            refusal: { code: 'rejected', message: 'Invalid native merge completion' },
+          })
+        }
+      })
+    },
     async abortMerge(mergeId: string) {
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mergeId))
-        throw new Error('Invalid merge identity')
+      if (!exactMatch(mergeId, mergeUUID, 36)) throw new Error('Invalid merge identity')
       const root = await rootPath()
       return withVaultLock(root, async () => {
         const identity = await native.binding(root)
@@ -360,11 +591,90 @@ export function createManagedWorkingCopy(
         if (result) throw Object.assign(new Error(result.message), { refusal: result })
       })
     },
-    publish: () => operate('publish'),
+    commitLocal: async (metadata: WorkingCopyCommitMetadata) => {
+      const request = captureMetadata(metadata)
+      if (!request) throw new Error('Invalid working-copy commit request')
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        const initial = await native.binding(root)
+        assertIdentity(initial)
+        await recover(root)
+        const identity = await native.reopen(root)
+        assertIdentity(identity)
+        if (identity.nativeId !== initial.nativeId)
+          throw new Error('Working copy identity changed during recovery')
+        const merge = await native.mergeStatus(root)
+        if (merge)
+          throw Object.assign(new Error('A retained merge is active'), {
+            refusal: { code: 'retained-merge', message: 'A retained merge is active' },
+          })
+        const result = await native.commit(root, identity, request)
+        try {
+          return parseWorkingCopyCommitResult(result, branch)
+        } catch (error) {
+          throw Object.assign(new Error('Invalid native working-copy commit'), {
+            cause: error,
+            refusal: { code: 'rejected', message: 'Invalid native working-copy commit' },
+          })
+        }
+      })
+    },
+    publish: async (metadata?: WorkingCopyCommitMetadata, options: AcquisitionOptions = {}) => {
+      const { signal } = options
+      throwIfAcquisitionCancelled(signal)
+      const request = captureMetadata(metadata)
+      const token = requireCredential()
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        throwIfAcquisitionCancelled(signal)
+        await recover(root)
+        throwIfAcquisitionCancelled(signal)
+        const identity = await native.reopen(root)
+        assertIdentity(identity)
+        throwIfAcquisitionCancelled(signal)
+        const activeMerge = await native.mergeStatus(root)
+        if (activeMerge)
+          throw Object.assign(new Error('A retained merge is active'), {
+            refusal: { code: 'retained-merge', message: 'A retained merge is active' },
+          })
+        const attemptPublish = async (binding: ManagedWorkingCopyIdentity) => {
+          throwIfAcquisitionCancelled(signal)
+          const result = await native.publish(root, binding, token, signal)
+          if (result) throw Object.assign(new Error(result.message), { refusal: result })
+        }
+        try {
+          await attemptPublish(identity)
+        } catch (error) {
+          const refusal =
+            typeof error === 'object' && error !== null && 'refusal' in error
+              ? (error as { refusal?: WorkingCopyRefusal }).refusal
+              : undefined
+          if (refusal?.code !== 'non-fast-forward') throw error
+          throwIfAcquisitionCancelled(signal)
+          const fetched = await native.fetch(root, identity, token, signal)
+          if (fetched) throw Object.assign(new Error(fetched.message), { refusal: fetched })
+          throwIfAcquisitionCancelled(signal)
+          const current = await native.reopen(root)
+          assertIdentity(current)
+          throwIfAcquisitionCancelled(signal)
+          const integrated = await native.integrate(root, current, request)
+          if (integrated)
+            throw Object.assign(new Error(integrated.message), { refusal: integrated })
+          throwIfAcquisitionCancelled(signal)
+          const retainedMerge = await native.mergeStatus(root)
+          if (retainedMerge)
+            throw Object.assign(new Error('Integration retained a merge'), {
+              refusal: { code: 'retained-merge', message: 'Integration retained a merge' },
+            })
+          const retryIdentity = await native.reopen(root)
+          assertIdentity(retryIdentity)
+          await attemptPublish(retryIdentity)
+        }
+      })
+    },
   }
 }
 
-/** Read-only status for an already-attached managed clone. Never performs storage recovery. */
 export function createWorkingCopy(
   native: NativeWorkingCopy,
   vault: {

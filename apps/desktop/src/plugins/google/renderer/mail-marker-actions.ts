@@ -24,7 +24,6 @@ interface Intent {
   sequence: number
 }
 
-/** Coalesces writes independently per thread and ignores work from retired owners. */
 export class MailMarkerActions {
   private owner = ''
   private generation = 0
@@ -84,7 +83,6 @@ export class MailMarkerActions {
     void this.flush(id)
   }
 
-  /** Invalidates all pending work when a mounted surface is disposed. */
   dispose(): void {
     this.generation++
     this.queued.clear()
@@ -97,14 +95,12 @@ export class MailMarkerActions {
     this.lastActivation = null
   }
 
-  /** Forget optimistic state when another mail write owns the resulting value. */
   invalidate(id: string): void {
     this.intended.delete(id)
     this.sequences.set(id, (this.sequences.get(id) ?? 0) + 1)
     this.queued.delete(id)
   }
 
-  /** Retry a failed state read without replaying the potentially refused write. */
   async retry(id: string): Promise<void> {
     const work = () => this.retryOwned(id)
     if (this.deps.runMutation) await this.deps.runMutation(work)
@@ -145,8 +141,6 @@ export class MailMarkerActions {
   }
 
   private async drain(id: string, generation: number): Promise<void> {
-    // A retired transaction must leave newer intents for their own mutation owner.
-    // flush restarts them only after the previous runMutation wrapper has exited.
     while (generation === this.generation && this.queued.has(id)) {
       const intent = this.queued.get(id)!
       this.queued.delete(id)

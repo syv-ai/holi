@@ -1,10 +1,3 @@
-/**
- * A note's text as a form field: the note editor's preset and markdown
- * (`createNoteFieldExtensions`), so what it hands back is what the same text
- * in a note would write. Formatting, `[[wiki-links]]` and `@` for a vault
- * member; no slash menu and no block handles. It grows with its text up to a
- * cap, then scrolls. Enter is a new line; ⌘Enter submits.
- */
 import { useEffect, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { vimCodeEditingAtom } from '@/state/preferences'
@@ -24,14 +17,10 @@ export function NoteField({
   onChange,
   onSubmit,
 }: {
-  /** The field's accessible name. */
   label: string
   placeholder: string
-  /** Markdown to start from; later changes are not read. */
   defaultValue?: string
-  /** The text as markdown, on every edit. */
   onChange: (markdown: string) => void
-  /** ⌘Enter. */
   onSubmit?: () => void
 }) {
   const members = useAtomValue(memberLoginsAtom)
@@ -40,7 +29,6 @@ export function NoteField({
   const latest = useRef({ members, onChange, onSubmit })
   latest.current = { members, onChange, onSubmit }
 
-  // Built once: useEditor rebuilds the editor when its extensions change.
   const [extensions] = useState(() => [
     ...createNoteFieldExtensions({ placeholder, members: () => latest.current.members }),
     RichTextVim.configure({
@@ -49,7 +37,6 @@ export function NoteField({
     }),
     Extension.create({
       name: 'noteFieldSubmit',
-      // Above StarterKit's 100, whose hard break also claims ⌘Enter.
       priority: 200,
       addKeyboardShortcuts: () => ({
         'Mod-Enter': () => {
@@ -70,7 +57,6 @@ export function NoteField({
         role: 'textbox',
         'aria-label': label,
         'aria-multiline': 'true',
-        // The group draws its focus ring off its control.
         'data-slot': 'input-group-control',
       },
     },
@@ -109,7 +95,6 @@ export function NoteField({
       )
         return
       if (view.dom.getAttribute('aria-haspopup') === 'listbox') {
-        // Let the suggestion extension dismiss its list, but not the owning dialog.
         event.preventDefault()
         return
       }

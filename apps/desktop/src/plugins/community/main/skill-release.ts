@@ -23,23 +23,11 @@ export type GitReader = {
 
 const GIT_TIMEOUT_MS = 5_000
 
-/**
- * The null device as git accepts it. Git for Windows rejects `os.devNull` (`\\.\nul`) as
- * `GIT_CONFIG_GLOBAL` ("unable to access '\\.\nul': Invalid argument") and as `HOME` whenever it
- * looks for config there ('\\.\nul/.config/git/config'); only `core.hooksPath` takes it. So
- * every verification command would fail there; `NUL` names the same device. Elsewhere this is
- * `os.devNull`.
- * @public exported for its test
- */
+/** @public */
 export const nullDevice = (platform: NodeJS.Platform = process.platform): string =>
   platform === 'win32' ? 'NUL' : '/dev/null'
 
-/**
- * The search path git is found on: on Windows the variable under whatever case it was given
- * (`Path` when Explorer starts Holi), elsewhere `PATH`. When that gives nothing, it is `PATH`
- * exactly as named if set (an empty `PATH` stays empty), else `/usr/bin:/bin`, on Windows too.
- * @public exported for its test
- */
+/** @public */
 export const gitSearchPath = (
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
@@ -117,10 +105,7 @@ export function createGitReader(root: string, signal?: AbortSignal): GitReader {
   }
 }
 
-/**
- * Kept accessible for portable filesystem-mode tests.
- * @public
- */
+/** @public */
 export function gitModeMatches(
   mode: string,
   filesystemMode: number,
@@ -253,7 +238,6 @@ export function makeAuthenticatedBlobReader(
   }
 }
 
-/** Read-only verification of a private snapshot against immutable Git objects. */
 export async function validateSkillSnapshot(
   root: string,
   commit: string,
@@ -322,9 +306,7 @@ export async function validateSkillSnapshot(
     const prefix = [sourcePath, skill].filter(Boolean).join('/')
     const expectedFiles = new Map<string, { bytes: Buffer; mode: number }>()
     const expectedDirs = new Set<string>()
-    // Every link the skill reaches, by its path in the plugin folder, with its link text.
     const links = new Map<string, Buffer>()
-    // Resolve path links asynchronously while preserving the virtual output path.
     const resolveLink = async (linkPath: string, seen: Set<string>): Promise<string> => {
       if (!cleanPath(linkPath)) throw new Error('invalid skill symlink path')
       const parts = linkPath.split('/')
@@ -450,17 +432,13 @@ export async function validateSkillSnapshot(
   return authenticated
 }
 
-/**
- * Whether `file` lies in the vault's pins folder, read with the platform's own separator.
- * @public exported for its test
- */
+/** @public */
 export const inPinsDir = (
   root: string,
   file: string,
   platform: NodeJS.Platform = process.platform,
 ): boolean => slashRelative(root, file, platform).startsWith(PLUGIN_PINS_DIR)
 
-/** Read pins strictly: a malformed or symlink pin cannot hide a competing claim. */
 export async function assertNoCompetingSkillClaims(
   vaultRoot: string,
   id: string,
@@ -557,7 +535,6 @@ export async function assertManifestPinned(
     throw new Error('manifest differs from pinned Git object')
 }
 
-/** Authenticate the release checkout and return exact Git-backed guide snapshots. */
 export async function prepareAuthenticatedRelease(input: {
   root: string
   commit: string

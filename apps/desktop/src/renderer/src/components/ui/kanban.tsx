@@ -1,10 +1,4 @@
 // ReUI: @reui/kanban (`npx shadcn@latest view @reui/kanban` shows the published source)
-/**
- * ReUI's kanban (`@reui/kanban`), as the registry ships it, on dnd-kit. Holi's
- * changes are only what its build asks for: the `cn` import,
- * `import.meta.env.DEV` for the duplicate-id warning, and reads of a column
- * that cannot be missing written for `noUncheckedIndexedAccess` (`col`).
- */
 import * as React from "react"
 import type { CSSProperties, HTMLAttributes, ReactNode } from "react"
 import {
@@ -108,7 +102,6 @@ const ItemContext = createContext<{
 
 const IsOverlayContext = createContext(false)
 
-/** A column's items, empty for an id the value does not hold. */
 function col<T>(
   value: Record<string, T[]>,
   key: string | UniqueIdentifier
@@ -129,18 +122,6 @@ const dropAnimationConfig: DropAnimation = {
   }),
 }
 
-/**
- * Client-mount gate for the `createPortal` call in KanbanOverlay, which needs
- * `document.body` and so must not run on the server or during hydration.
- *
- * A never-notifying subscription makes `useSyncExternalStore` return the server
- * snapshot (`false`) while rendering on the server and while hydrating, then the
- * client snapshot (`true`) once mounted - the same gate the previous
- * `useLayoutEffect(() => setMounted(true), [])` provided, minus the extra render
- * pass that `react-hooks/set-state-in-effect` flags. All three functions are
- * module-scoped so their identities stay stable; an inline `getSnapshot` is the
- * classic cause of an infinite re-subscribe loop.
- */
 const subscribeToNothing = () => () => {}
 const getIsMounted = () => true
 const getIsMountedOnServer = () => false
@@ -192,7 +173,6 @@ export interface KanbanRootProps<T> extends Omit<
   onDragEnd?: (event: DragEndEvent) => void
   onDragCancel?: (event: DragCancelEvent) => void
   accessibility?: React.ComponentProps<typeof DndContext>["accessibility"]
-  /** Cancel a sensor's release when its owner became unavailable mid-drag. */
   cancelDrop?: React.ComponentProps<typeof DndContext>["cancelDrop"]
   asChild?: boolean
   modifiers?: Modifiers
@@ -220,10 +200,6 @@ function Kanban<T>({
   const setColumns = onValueChange
   const [activeId, setActiveId] = useState<UniqueIdentifier | null>(null)
 
-  // Always-current mirrors so the drag handlers can read fresh values without
-  // widening their dependency arrays (keeps handler identity stable). The
-  // handlers only fire after commit, so syncing the mirrors in an effect is
-  // safe. Assigning to a ref during render breaks under concurrent rendering.
   const valueRef = useRef(value)
   const getItemValueRef = useRef(getItemValue)
   useLayoutEffect(() => {
@@ -277,9 +253,6 @@ function Kanban<T>({
     [columns, columnIds, getItemValue, isColumn]
   )
 
-  // The droppable under the pointer, not the one the dragged rect overlaps
-  // most: in the gap between columns that overlap flips with every live-preview
-  // move, and each flip re-runs dragOver until React bails out.
   const lastOverIdRef = useRef<UniqueIdentifier | null>(null)
   const collisionDetection = useCallback<CollisionDetection>(
     (args) => {
@@ -292,12 +265,10 @@ function Kanban<T>({
         })
       }
 
-      // Keyboard drags carry no pointer.
       if (!args.pointerCoordinates) return rectIntersection(args)
 
       let overId = getFirstCollision(pointerWithin(args), "id")
       if (overId != null) {
-        // Over a column's empty space: resolve to its closest item, if any.
         if (isColumn(overId)) {
           const itemIds = new Set(
             col(columns, overId as string).map(getItemValue)
@@ -314,7 +285,6 @@ function Kanban<T>({
         return [{ id: overId }]
       }
 
-      // Between droppables: hold the last target so the preview stays put.
       return lastOverIdRef.current != null
         ? [{ id: lastOverIdRef.current }]
         : rectIntersection(args)
@@ -446,7 +416,6 @@ function Kanban<T>({
           (item: T) => getItemValue(item) === over.id
         )
 
-        // If dropping on the column itself, not an item
         if (isColumn(over.id)) {
           overIndex = overItems.length
         }
@@ -491,10 +460,8 @@ function Kanban<T>({
       const origin = dragOriginRef.current
 
       if (restoreOnCancel && origin && !onMove) {
-        // Escape/cancel: undo the live-preview reshuffle applied during dragOver.
         setColumns(origin.value)
       } else if (onValueCommit && origin && !onMove) {
-        // No restore requested: the live preview stays visible, so commit it.
         commitChange(valueRef.current, event, "item")
       }
 
@@ -521,14 +488,11 @@ function Kanban<T>({
       onDragEnd?.(event)
 
       if (!over) {
-        // Released over nothing. In default mode the live preview during
-        // dragOver may have already moved the item, so commit the current value.
         commitChange(valueRef.current, event, "item")
         dragOriginRef.current = null
         return
       }
 
-      // Handle item move callback
       if (onMove && !isColumn(active.id)) {
         const activeContainer = findContainer(active.id)
         const overContainer = findContainer(over.id)
@@ -551,13 +515,10 @@ function Kanban<T>({
             overIndex,
           })
         }
-        // In onMove mode the consumer owns applying the item move, so do not
-        // fire onValueCommit for item moves; column reorders still commit below.
         dragOriginRef.current = null
         return
       }
 
-      // Handle column reordering
       if (isColumn(active.id) && isColumn(over.id)) {
         const activeIndex = columnIds.indexOf(active.id as string)
         const overIndex = columnIds.indexOf(over.id as string)
@@ -578,7 +539,6 @@ function Kanban<T>({
         return
       }
 
-      // A column drag that ends over a non-column droppable is not an item move.
       if (isColumn(active.id)) {
         dragOriginRef.current = null
         return
@@ -587,7 +547,6 @@ function Kanban<T>({
       const activeContainer = findContainer(active.id)
       const overContainer = findContainer(over.id)
 
-      // Handle item reordering within the same column
       if (
         activeContainer &&
         overContainer &&
@@ -613,8 +572,6 @@ function Kanban<T>({
           setColumns(newColumns)
           commitChange(newColumns, event, "item")
         } else {
-          // Cross-column moves are applied during dragOver, so the current
-          // value is already final.
           commitChange(columns, event, "item")
         }
       } else {
@@ -690,9 +647,6 @@ function Kanban<T>({
 
 export interface KanbanBoardProps extends HTMLAttributes<HTMLDivElement> {
   asChild?: boolean
-  /** `row` lays the columns in one scrolling line instead of a grid, with
-   *  room under them that only the end of the scroll shows (and that a
-   *  horizontal scrollbar sits in). */
   variant?: "grid" | "row" | "wrap"
 }
 
@@ -838,8 +792,6 @@ function KanbanColumnHandle({
       {...attributes}
       {...listeners}
       className={cn(
-        /* Keyboard focus shows it too. focus-within would also match the focus
-           a mousedown gives the handle, so it would stay shown after a drag. */
         "opacity-0 transition-opacity group-hover/kanban-column:opacity-100 focus-visible:opacity-100 has-focus-visible:opacity-100",
         cursor && (isDragging ? "cursor-grabbing!" : "cursor-grab!"),
         className

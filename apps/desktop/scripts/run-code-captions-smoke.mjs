@@ -426,8 +426,6 @@ try {
   }
 }
 
-// This receipt is written only after Electron exited successfully, every named
-// outcome and artifact passed, the clipboard was restored, and owned data was removed.
 await assert.rejects(access(root), { code: 'ENOENT' })
 const resultPath = join(evidence, 'result.json')
 const result = JSON.parse(await readFile(resultPath, 'utf8'))

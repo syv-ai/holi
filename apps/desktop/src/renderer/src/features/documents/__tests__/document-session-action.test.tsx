@@ -11,10 +11,21 @@ import { activeRemoteAtom } from '@/state/vaults'
 import { openTabAtom } from '@/state/shell-tabs'
 import { DocumentHeader } from '../document-header'
 import { documentSessionCleanupAtom } from '@/state/agents-slots'
-import { shellWorkspaceAtom } from '@/state/shell-tabs'
-import { activeEntry, entryViews, focusedTab } from '@/state/shell-workspace'
-import { parseTabKey } from '@/state/tab-descriptor'
-// This integration test installs the actual agent contribution; production core stays plugin-free.
+import {
+  captureDocumentSessionAtom,
+  openDocumentSessionAtom,
+  shellWorkspaceAtom,
+} from '@/state/shell-tabs'
+import {
+  activeEntry,
+  combineOnStrip,
+  entryId,
+  entryViews,
+  focusedTab,
+} from '@/state/shell-workspace'
+import { parseTabKey, tabKey } from '@/state/tab-descriptor'
+// eslint-disable-next-line no-restricted-imports
+import { agentCap } from '../../../../../plugins/agent/renderer/agent-cap'
 // eslint-disable-next-line no-restricted-imports
 import { agentRenderer } from '../../../../../plugins/agent/renderer/index'
 // eslint-disable-next-line no-restricted-imports -- Exercise the real plugin view at the shell seam.
@@ -29,6 +40,7 @@ vi.mock('../../../../../plugins/agent/renderer/agent-cap', () => ({
     start: vi.fn(() =>
       Promise.resolve({ ok: true, sessionId: 'p123456789abc', terminalId: 'document-terminal' }),
     ),
+    open: vi.fn(() => Promise.resolve({ ok: true, terminalId: 'document-terminal' })),
     stop: vi.fn(() => Promise.resolve({ ok: true })),
     detach: vi.fn(() => Promise.resolve({ ok: true })),
   },
@@ -71,6 +83,7 @@ const cleanup = vi.fn<(args: { remote: string; id: string }) => Promise<AskResul
 let store: ReturnType<typeof createStore>
 
 beforeEach(() => {
+  vi.mocked(agentCap.stop).mockClear()
   store = createStore()
   start.mockReset().mockResolvedValue({ ok: true })
   cleanup.mockReset().mockResolvedValue({ ok: true })
@@ -193,6 +206,23 @@ test.each(['claude', 'codex', 'pi'])(
     expect(screen.queryByText(/start a session/i)).not.toBeInTheDocument()
     const paired = activeEntry(store.get(shellWorkspaceAtom))
     expect(paired && entryViews(paired)[0]).toBe(PATH)
+    const action = screen.getByRole('button', { name: 'Close document agent' })
+    expect(action).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(action)
+    expect(screen.queryByTestId('session-terminal')).not.toBeInTheDocument()
+    expect(activeEntry(store.get(shellWorkspaceAtom))).toBe(PATH)
+    expect(agentCap.stop).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Start document session' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+    act(() =>
+      store.set(openTabAtom, { kind: 'session', owner: 'agent', id: 'session:p123456789abc' }),
+    )
+    expect(await screen.findByTestId('session-terminal')).toHaveAttribute(
+      'data-session-id',
+      'p123456789abc',
+    )
   },
 )
 
@@ -373,3 +403,70 @@ test.each(['path', 'visibility'] as const)(
     )
   },
 )
+
+test('dismissing an agent preserves other split members and works while the document is locked', async () => {
+  render(header({ locked: true }))
+  act(() => {
+    store.set(
+      openTabAtom,
+      { kind: 'session', owner: 'agent', id: 'session:existing' },
+      { beside: true },
+    )
+    store.set(openTabAtom, { kind: 'doc', path: 'notes/Other.md' }, { beside: true })
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Close document agent' }))
+  const entry = activeEntry(store.get(shellWorkspaceAtom))
+  expect(entry && entryViews(entry)).toEqual([PATH, 'notes/Other.md'])
+  expect(screen.getByRole('button', { name: 'Start document session' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  )
+  expect(start).not.toHaveBeenCalled()
+  expect(agentCap.stop).not.toHaveBeenCalled()
+})
+
+test('the second document closes only its own adjacent agent after combining two pairs', async () => {
+  const secondPath = 'notes/Second.md'
+  const firstSession = { kind: 'session', owner: 'agent', id: 'session:first' } as const
+  const secondSession = { kind: 'session', owner: 'agent', id: 'session:second' } as const
+  render(header({ path: secondPath }))
+  act(() => {
+    store.set(openTabAtom, { kind: 'doc', path: PATH })
+    store.set(openDocumentSessionAtom, store.get(captureDocumentSessionAtom)(PATH)!, firstSession)
+    const firstPair = activeEntry(store.get(shellWorkspaceAtom))!
+    store.set(openTabAtom, { kind: 'doc', path: secondPath })
+    store.set(
+      openDocumentSessionAtom,
+      store.get(captureDocumentSessionAtom)(secondPath)!,
+      secondSession,
+    )
+    const secondPair = activeEntry(store.get(shellWorkspaceAtom))!
+    store.set(shellWorkspaceAtom, (workspace) =>
+      combineOnStrip(workspace, entryId(secondPair), entryId(firstPair)),
+    )
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Close document agent' }))
+  const remaining = activeEntry(store.get(shellWorkspaceAtom))!
+  expect(entryViews(remaining)).toEqual([PATH, tabKey(firstSession), secondPath])
+  expect(agentCap.stop).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Start document session' }))
+  expect(start).toHaveBeenCalledExactlyOnceWith({ path: secondPath })
+  expect(entryViews(activeEntry(store.get(shellWorkspaceAtom))!)).toEqual([
+    PATH,
+    tabKey(firstSession),
+    secondPath,
+  ])
+})
+
+test('a session in another entry does not turn the document action into a close control', () => {
+  render(header())
+  act(() => store.set(openTabAtom, { kind: 'session', owner: 'agent', id: 'session:other' }))
+  expect(screen.queryByRole('button', { name: 'Close document agent' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Start document session' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  )
+  expect(store.get(shellWorkspaceAtom).entries).toContain(
+    tabKey({ kind: 'session', owner: 'agent', id: 'session:other' }),
+  )
+})

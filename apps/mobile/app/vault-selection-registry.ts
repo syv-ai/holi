@@ -92,6 +92,27 @@ export function createVaultSelectionRegistry(store: VaultSelectionStore) {
       selections.push({ remote: selection.remote, branch: selection.branch })
       persist({ ...state, selections })
     },
+    activate(selection: VaultSelection): void {
+      if (
+        !selection ||
+        typeof selection.remote !== 'string' ||
+        typeof selection.branch !== 'string' ||
+        !isRemote(selection.remote) ||
+        !isValidWorkingCopyBranch(selection.branch)
+      )
+        throw new Error('Invalid vault selection')
+      const state = read()
+      const id = identity(selection.remote)
+      const existing = state.selections.find((entry) => identity(entry.remote) === id)
+      const selections = existing
+        ? state.selections.map((entry) =>
+            identity(entry.remote) === id
+              ? { remote: existing.remote, branch: selection.branch }
+              : entry,
+          )
+        : [...state.selections, { ...selection }]
+      persist({ selections, selected: existing?.remote ?? selection.remote })
+    },
     select(remote: string): void {
       if (typeof remote !== 'string' || !isRemote(remote))
         throw new Error('Invalid vault selection')

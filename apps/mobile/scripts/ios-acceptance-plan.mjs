@@ -1,5 +1,4 @@
 const INTEGRATION_CHECKPOINTS = [
-  // The first registered private artifact represents preparation before its bytes are written.
   { name: 'artifact-writing', phase: 'artifact-writing', occurrence: 1 },
   { name: 'staged', phase: 'staged' },
   { name: 'lock-acquired', phase: 'lock-acquired', path: 'index.lock' },
@@ -31,7 +30,6 @@ const RECLAMATION_CHECKPOINTS = [
   { phase: 'journal-proof-moved', reinterrupt: true },
 ]
 
-/** Select approved integration crashes from observed native checkpoints. */
 export function selectIOSIntegrationCases(
   integrationCases,
   observedCheckpoints = integrationCases,
@@ -68,7 +66,6 @@ export function selectIOSIntegrationCases(
   })
 }
 
-/** Select commit publication deaths only from observed native checkpoints. */
 export function selectIOSCommitCases(commitCases, observedCheckpoints = commitCases) {
   return COMMIT_CHECKPOINTS.map((wanted) => {
     const candidates = commitCases.filter(
@@ -83,7 +80,6 @@ export function selectIOSCommitCases(commitCases, observedCheckpoints = commitCa
   })
 }
 
-/** Select approved reclamation crashes from observed native checkpoints. */
 export function selectIOSReclamationCases(reclamationWindows) {
   return RECLAMATION_CHECKPOINTS.map((wanted) => {
     const found = reclamationWindows.filter(
@@ -103,7 +99,39 @@ export function selectIOSReclamationCases(reclamationWindows) {
   })
 }
 
-export const IOS_RETAINED_DEATHS = 3
+export function verifyIOSAcceptanceAccounting(summary, acceptedDeaths) {
+  const deaths = Object.values(acceptedDeaths)
+  if (!deaths.every((count) => Number.isSafeInteger(count) && count >= 0))
+    throw new Error('Invalid accepted iOS death count')
+  const total = deaths.reduce((sum, count) => sum + count, 0)
+  if (
+    summary.verifiedDeaths !== total ||
+    summary.interruptedRequests !== total ||
+    summary.confirmedLaunches !== total + 1 ||
+    summary.launchAttempts !== summary.confirmedLaunches
+  )
+    throw new Error('iOS process accounting does not match the accepted scenarios')
+  return total
+}
+
+export function selectIOSMergeCompletionCases(checkpoints) {
+  const observed = (phase) => {
+    const matches = checkpoints.filter((checkpoint) => checkpoint.phase === phase)
+    if (matches.length !== 1) throw new Error(`Expected one merge completion barrier for ${phase}`)
+    return matches[0]
+  }
+  return [
+    {
+      name: 'before-ref-retry',
+      initial: observed('merge-completion-prepared'),
+    },
+    {
+      name: 'after-ref-reinterrupted',
+      initial: observed('commit-ref-published'),
+      cold: { phase: 'merge-completion-recovering' },
+    },
+  ]
+}
 
 export function selectIOSRetainedCases(publicationCheckpoints, abortCheckpoints) {
   const cases = [

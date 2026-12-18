@@ -1,14 +1,3 @@
-/**
- * Custom range: a task made from a stretch of the meeting that is not one
- * topic. The dialog's two-thumb timeline, the presets that set it (the last
- * few minutes, the whole meeting, a closed topic), the preview of the lines
- * in range, and Create, which calls `meeting.task.create` with those lines
- * and opens the new task in the task panel. From the live rail and from the
- * review.
- *
- * Each test renders the whole tab, so each has 15 s, as `file-view.test.tsx`
- * does: a loaded machine is slow, not wrong.
- */
 import { act, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
@@ -31,9 +20,7 @@ const calls = (name: string): unknown[] =>
     .filter((c) => c.name === name)
     .map((c) => (c.paramsJson === undefined ? undefined : JSON.parse(c.paramsJson)))
 
-/** The clock every test reads, held still so a slow machine cannot add a second. */
 const NOW = Date.now()
-/** Recording for 200 s: its lines run 0:00 to 1:58. */
 const live: MeetingState = { ...meeting, startedAt: NOW - 200_000 }
 
 afterEach(() => {
@@ -104,7 +91,6 @@ async function openDialog(): Promise<HTMLElement> {
 test('presets set the slider, the preview counts the lines, and Create makes the task and opens it', async () => {
   show(live)
   const dialog = await openDialog()
-  // The last five minutes to begin with: the whole of a 200 s meeting.
   expect(thumbs(dialog)).toEqual([0, 200])
   expect(within(dialog).getByRole('radio', { name: 'Last 5 min' })).toBeChecked()
   expect(within(dialog).getByLabelText('Lines in range')).toHaveTextContent('12 lines')
@@ -131,7 +117,6 @@ test('presets set the slider, the preview counts the lines, and Create makes the
       kind: 'action',
     },
   ])
-  // It opens in the task panel, ready to send, and sits in the rail.
   const panel = await screen.findByRole('dialog', { name: 'Turn this into a spec' })
   expect(within(panel).getByText('To-do from 1:20 to 1:58, 4 lines')).toBeInTheDocument()
   expect(within(panel).getByRole('button', { name: 'Send to the agent' })).toBeInTheDocument()
@@ -196,7 +181,6 @@ test('parking the open dialog releases modal effects and keeps its draft and tim
 }, 15_000)
 
 test('a range with nothing said in it cannot be made', async () => {
-  // Recording for 400 s; the last line ended at 1:58.
   show({ ...live, startedAt: NOW - 400_000 })
   const dialog = await openDialog()
   await userEvent.click(within(dialog).getByRole('radio', { name: 'Last 2 min' }))

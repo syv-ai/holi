@@ -14,8 +14,6 @@ import { activeVaultSettingsAtom, loadVaultSettingsAtom } from '@/state/settings
 import { activeRemoteAtom } from '@/state/vaults'
 import { SettingsLayerContext } from './settings-layer-context'
 
-/** Write one setting to its own file, or to `target` for a setting either
- *  file answers apart (a front page: yours, or the vault's). */
 export type SettingsWrite = (
   key: VaultSettingKey | 'plugins',
   value: unknown,
@@ -23,7 +21,6 @@ export type SettingsWrite = (
 ) => Promise<void>
 
 export function useVaultSettings(): {
-  /** `null` until the open vault's settings are read, never another vault's. */
   resolved: ResolvedVaultSettings | null
   write: SettingsWrite
 } {
@@ -59,9 +56,6 @@ export function useVaultSettings(): {
   }
 }
 
-/** The write alone, for a control outside the settings pages (the document
- *  header's properties toggle): it reads nothing, and does nothing until the
- *  open vault's settings have been read. */
 export function useSettingsWrite(): SettingsWrite {
   const remote = useAtomValue(activeRemoteAtom)
   const resolved = useAtomValue(activeVaultSettingsAtom)

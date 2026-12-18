@@ -1,8 +1,3 @@
-/**
- * A document tab says Updated when its text changed while another tab was in
- * front, and only then: not for a new file time alone (the save on leaving,
- * the commit's tidy), and not once it is looked at again.
- */
 import { act, renderHook, waitFor } from '@/test/render'
 import { emptyVaultSnapshot } from '@holi/shared'
 import { createStore, Provider } from 'jotai'
@@ -28,7 +23,6 @@ afterEach(() => read.mockReset())
 function setup() {
   const store = createStore()
   store.set(activeRemoteAtom, REMOTE)
-  // Both open, the plan behind the other.
   store.set(shellWorkspaceAtom, openTab(openTab(emptyWorkspace(), PLAN), OTHER))
   const at = (time: string) =>
     store.set(snapshotAtom, {
@@ -61,8 +55,6 @@ test('a hidden document whose text changed says Updated until it is shown', asyn
 })
 
 test('a new time with the same text, or only the tidy, is not a change', async () => {
-  // What the tab left with: a stray space, no final newline. The commit's
-  // tidy dropped one and added the other.
   sawText(REMOTE, PLAN, '# Q4 \n\nShip it.')
   const { store, at } = setup()
   read.mockResolvedValue('# Q4\n\nShip it.\n')
@@ -70,4 +62,16 @@ test('a new time with the same text, or only the tidy, is not a change', async (
   await waitFor(() => expect(read).toHaveBeenCalled())
   await act(async () => {})
   expect(store.get(changedDocsAtom).size).toBe(0)
+})
+
+test('a file covered by a destination stays Updated until its workspace is displayed', async () => {
+  sawText(REMOTE, PLAN, '# Original')
+  const { store, at } = setup()
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(openTab(ws, PLAN), 'holi:app:mail')))
+  read.mockResolvedValue('# Changed behind Mail')
+  act(() => at('2026-10-25T10:09:00Z'))
+  await waitFor(() => expect(store.get(changedDocsAtom).has(PLAN)).toBe(true))
+  expect(docTabs(store.get(shellWorkspaceAtom)).showing.size).toBe(0)
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, PLAN)))
+  expect(store.get(changedDocsAtom).has(PLAN)).toBe(false)
 })

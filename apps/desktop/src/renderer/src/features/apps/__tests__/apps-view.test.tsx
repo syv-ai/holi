@@ -1,10 +1,4 @@
-import { emptyWorkspace } from '@/state/shell-workspace'
-/**
- * The Apps page: a card per vault app on ReUI's card, with its icon,
- * whether it is shared or personal, its folder, its name, its manifest's
- * description and Open; a skeleton while the vault loads; and the empty
- * states for no apps and for the plugin being off.
- */
+import { emptyWorkspace, openInSplit, openTab, setSticky } from '@/state/shell-workspace'
 import { atom, createStore, Provider } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
@@ -15,7 +9,7 @@ import { agentsSelectionAtom } from '@/state/agents-slots'
 import { openNextBeside } from '@/state/alt-open'
 import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import { revealInFilesRequestAtom } from '@/state/reveal-in-files'
-import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 import { useSessionTabs } from '../../../hooks/use-session-tabs'
 import { AppsView } from '../apps-view'
@@ -52,7 +46,6 @@ function withApps({
   describe?: (remote: string, id: string) => Promise<string | null>
   loaded?: boolean
   create?: () => Promise<string | null>
-  /** More of the `app` surface: previews, the archive. */
   extra?: Record<string, unknown>
 } = {}) {
   const store = createStore()
@@ -202,8 +195,6 @@ test("an app's preview fills its plate, and one without keeps the icon", async (
   expect(preview).toHaveBeenCalledWith('syv-ai/site', 'Home.local.app')
 })
 
-/** The menu a card opens: a right-click, or the menu key on its focused
- *  Open button, both a `contextmenu` event the card's trigger hears. */
 function openMenu(name: string) {
   fireEvent.contextMenu(screen.getByRole('button', { name: `Open ${name}` }))
   return screen.getByRole('menu')
@@ -249,22 +240,22 @@ test("right-click offers the app's actions, and each does its thing", async () =
   expect(refresh).toHaveBeenCalledWith('tools/Budget.app')
 })
 
-test('Open beside opens the app in split view, as ⌥-click does', async () => {
+test('Open beside from Apps opens a regular app tab without changing the saved split', async () => {
   const store = withApps()
-  store.set(shellWorkspaceAtom, {
-    ...emptyWorkspace(),
-    entries: ['holi:apps'],
-    active: 'holi:apps',
-    closed: [],
-    seq: 0,
-    recent: [],
-  })
+  store.set(
+    shellWorkspaceAtom,
+    setSticky(openInSplit(openTab(emptyWorkspace(), 'Plan.md'), 'Ideas.md'), 'Plan.md', true),
+  )
+  const saved = store.get(shellWorkspaceAtom)
+  store.set(openTabAtom, { kind: 'apps' })
   renderView(store)
   await userEvent.click(within(openMenu('Budget')).getByRole('menuitem', { name: 'Open beside' }))
   const ws = store.get(shellWorkspaceAtom)
-  expect(ws.entries).toHaveLength(1)
-  expect(ws.entries[0]).toMatchObject({
-    views: ['holi:apps', 'tools/Budget.app'],
+  expect(ws).toEqual({
+    ...saved,
+    entries: [...saved.entries, 'tools/Budget.app'],
+    active: 'tools/Budget.app',
+    recent: ['tools/Budget.app', 'holi:apps', ...saved.recent],
   })
 })
 
@@ -282,7 +273,6 @@ test("Archive hides the card behind Archived, and the toast's Undo brings it bac
   expect(calls).toEqual([{ id: 'tools/Budget.app', archived: true }])
   expect(screen.queryByRole('button', { name: 'Open Budget' })).not.toBeInTheDocument()
 
-  // Listed under Archived, with Unarchive in its menu.
   const toggle = screen.getByRole('button', { name: 'Show the archived apps' })
   expect(toggle.textContent).toContain('1')
   await userEvent.click(toggle)
@@ -292,7 +282,6 @@ test("Archive hides the card behind Archived, and the toast's Undo brings it bac
   ).toBeInTheDocument()
   fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
 
-  // The toast says so and undoes it; the undo offers no second toast.
   expect(toasts.toast).toHaveBeenCalledTimes(1)
   const [title, options] = toasts.toast.mock.calls[0] as [
     string,
@@ -306,28 +295,22 @@ test("Archive hides the card behind Archived, and the toast's Undo brings it bac
   )
   expect(calls[1]).toEqual({ id: 'tools/Budget.app', archived: false })
   expect(toasts.toast).toHaveBeenCalledTimes(1)
-  // Nothing archived: no Archived toggle.
   expect(screen.queryByRole('button', { name: /archived apps/ })).not.toBeInTheDocument()
 })
 
-/** The shell's selection-to-tab rule, as the app shell mounts it. */
 function SessionTabs() {
   useSessionTabs(null)
   return null
 }
 
-test('Ask about this app opens a new chat beside the page, carrying the app', async () => {
+test('Ask about this app carries the app into a new chat tab without splitting the destination', async () => {
   const store = withApps()
-  store.set(shellWorkspaceAtom, {
-    ...emptyWorkspace(),
-    entries: ['holi:apps'],
-    active: 'holi:apps',
-    closed: [],
-    seq: 0,
-    recent: [],
-  })
-  // A chat slot as the chat plugin's is: with no text it opens its
-  // new-session page, beside when asked, holding the context.
+  store.set(
+    shellWorkspaceAtom,
+    setSticky(openInSplit(openTab(emptyWorkspace(), 'Plan.md'), 'Ideas.md'), 'Plan.md', true),
+  )
+  const saved = store.get(shellWorkspaceAtom)
+  store.set(openTabAtom, { kind: 'apps' })
   const started: ConversationStart[] = []
   store.set(installedPluginsAtom, [
     {
@@ -361,8 +344,11 @@ test('Ask about this app opens a new chat beside the page, carrying the app', as
     },
   ])
   await vi.waitFor(() =>
-    expect(store.get(shellWorkspaceAtom).entries[0]).toMatchObject({
-      views: ['holi:apps', 'holi:agents'],
+    expect(store.get(shellWorkspaceAtom)).toEqual({
+      ...saved,
+      entries: [...saved.entries, 'holi:agents'],
+      active: 'holi:agents',
+      recent: ['holi:agents', 'holi:apps', ...saved.recent],
     }),
   )
 })

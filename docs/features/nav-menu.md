@@ -1,66 +1,37 @@
 # Nav menu
 
-The nav's items: the places that are not files, each with its state (`useNavItems`). The sidebar
-shows the board from them ([sidebar](sidebar.md)); the rest are reached from the
-[command palette](command-palette.md). `NavMenu`, a dropdown menu of them, and `useNavItems` are not in the renderer today (the code is gone, see [not-built](../not-built.md)); the sidebar and ⌘K reach the same places. They are the surfaces that are not files: Home, Search, the vault's apps, the board,
-settings, and, once Google is connected, email and the agenda.
+Navigation uses the sidebar's rail or footer and the [command palette](command-palette.md).
+There is no separate `NavMenu` dropdown or `useNavItems` module in the renderer.
 
-## How it works
+## Destinations and tabs
 
-- **Items, in order:** Home, Search, Apps, Board, Mail, Agenda, Agents, Sync, Update, Settings, so
-  Settings always ends the list. The surface items are rail items from the surface registry
-  (`{surface, order, visible?, badge?}`, label and icon from the surface; see [tabs and panes](tabs-panes.md)),
-  sorted by `order` among core's own Search (10) and Sync (70), with Apps (20) the apps plugin's rail item,
-  Board (30) the tasks plugin's and Agents (60) the agent's; `visible` and `badge` (a count and a tone,
-  or null for none) are atoms, read by one derived atom. Home goes Home (below); Search opens the command menu
-  ([command palette](command-palette.md)); Board opens the board. Its attention count combines
-  open tasks due today and overdue, regardless of board filters; the expanded row shows that count
-  as `N due`, and the collapsed rail shows the
-  same number. The Board tooltip breaks it down into overdue, due today and total open tasks. When
-  nothing is due or overdue, the expanded row falls back to the open-task count; the collapsed rail
-  has no count badge. Mail, Agenda and Settings open their tabs. Agents goes to Claude Code's
-  agent list, the tab ⌘J goes to, and is green while any
-  of the vault's sessions is running ([agent sessions](agent-sessions.md)). Sync is the vault's sync state as a glyph whose colour and turning carry it, and opens
-  a panel with the state in words, its action and the history ([vaults and sync](vaults-sync.md)).
-  Update (75) is there only while an update to Holi is ready or failed to download, or this release
-  has newer skills for the open vault, and opens a panel with Restart to update, Try again, or
-  Update skills and Not now ([updates](updates.md)).
-- **An item may carry a state on its glyph:** `tone` colours it (busy, warn, alert, live) and
-  `motion` loops it (`orbit`, `pulse`), only while that state is in flight.
-- **Apps is a drill-down.** A rail item whose surface has `instances` is one: Apps is the `app`
-  surface's, and its children are the vault's finished apps, most recently opened first (the
-  recents), then the rest by name ([vault apps](vault-apps.md)); in the menu it is a submenu. It is
-  absent when the vault has no finished apps.
-- **Mail and Agenda** appear only while a Google account is connected. `undefined` (not asked
-  main yet) hides them too, so they never flash in.
-- **The menu** is the house `DropdownMenu` behind one icon button, Go to: one row per item with
-  its glyph, label and count; a group (Apps) or a panel (Sync, Update) opens as a submenu. Its
-  motion is every popup's (`motion-in-origin`, `motion-out-origin`).
-- **The active surface** reads as current (`aria-current`), and an app's parent Apps item with it.
-- **Sessions** are one row each directly above the menu, under the file tree, only while running:
-  no header, nothing to resize or collapse ([agent sessions](agent-sessions.md)).
-- **Home** opens the vault's library ([home](home.md)), a tab of its own opened leftmost like the
-  board.
+Board, the Apps launcher and sidebar apps such as Mail, Calendar and Meetings are
+full-width destinations. The rail, footer, palette, shortcuts and plugin openers
+select the same destination without creating a tab entry. The regular tab strip
+stays visible, unselected, and files, sessions and splits remain open behind it.
+Selecting a strip entry returns to that workspace; ⌃Tab chooses its most recent
+entry and ⌘W returns without closing a hidden file. Destinations cannot split or
+be dropped into tabs. See [tabs and split view](tabs-panes.md) and
+[ADR 0030](../adr/0030-workspace-destinations.md).
 
-## Rules
+Individual vault apps, files, sessions, Settings, Graph and Catch up remain tabs.
+Current navigation and sidebar hosting follow the displayed destination, not the
+hidden active regular tab. Availability and counts come from the same registered
+contributions in either navigation layout; unavailable plugins leave no rail item.
+Appearance can independently hide Board and Apps from both layouts without disabling
+those destinations or their shortcuts and palette commands.
 
-- The items are built from shared state only (the rail's items with their badges, the workspace,
-  the command menu), so the sidebar and the menu can never disagree about where you can go.
-- **An item can carry a panel** instead of an action or children (Sync, Update): it gets `close`
-  to close its menu when its work is done.
-- Home is a destination, not "close everything": a tab of its own, so it can become a dashboard
-  without changing what opening it means, and it closes nothing.
+## Front page
 
-## Rejected
+Front page opens the configured target through the same shell opener. A destination
+target selects that destination, even when requested beside; a file target remains
+a regular tab. Opening a destination never clears the workspace. The configured
+front-page landing still applies on the first visit to a vault in an app session.
+See [Home](home.md) and [sidebar](sidebar.md).
 
-- A morphing dock (a bar of shortcuts that springs open into the list, rows cascading in): its own
-  motion language beside every other popup's, for the job a dropdown does.
-- The sidebar's Apps section: Finish this app is on the tree's app row, and Show App Files there
-  replaces its Edit Source.
-- Home as closing all tabs or emptying the pane: the first destroys the working set, and neither
-  can grow into a dashboard.
+## Code
 
-## Where it lives
-
-- `apps/desktop/src/renderer/src/state/plugins.ts`: the rail items plugins contribute (`railAtom`), the surfaces they open.
-- `apps/desktop/src/renderer/src/features/sidebar/app-sidebar.tsx`: where the destinations are today.
+- `apps/desktop/src/renderer/src/features/sidebar/sidebar-apps.tsx`: destination rows.
+- `apps/desktop/src/renderer/src/features/sidebar/navigation-rail.tsx`: rail ordering.
+- `apps/desktop/src/renderer/src/features/shell/app-shell.tsx`: presentation and openers.
+- `apps/desktop/src/renderer/src/state/shell-tabs.ts`: per-vault workspace and navigation.

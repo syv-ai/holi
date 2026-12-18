@@ -6,19 +6,14 @@ import { editorSelectionAtom } from '@/state/ui-report'
 
 import { selectionLines } from './document-comments'
 
-// How long a selection holds still before its lines are worked out.
 const SELECTION_DELAY_MS = 250
 
-/** `head` is the frontmatter and anything else the editor does not hold. */
 export function useSelectionReport(
   editor: Editor | null,
   path: string,
   head: React.RefObject<string>,
   active = true,
 ): void {
-  // The lines selected, for the agent's per-turn context: worked out once
-  // the selection holds still, since it serialises the document. A caret
-  // clears what this document reported, never another's.
   const setEditorSelection = useSetAtom(editorSelectionAtom)
   useEffect(() => {
     if (!editor || !active) return

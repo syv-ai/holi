@@ -1,10 +1,3 @@
-/**
- * Send a card to an agent: a primary button that sends, and beside it, when
- * the vault has Holis, a picker of who it goes to: the vault's agent, or a
- * Holi. A Holi
- * this machine has not approved is listed, but cannot be picked until it is.
- * The pick is remembered for the next card.
- */
 import type { PickableHoli } from '@holi/shared'
 import { useAtom } from 'jotai'
 import { useState } from 'react'
@@ -39,7 +32,6 @@ export function SendButton({
   const agent = useAgentName()
   const displayed = useMeetingsDisplayed()
   const [menuOpen, setMenuOpen] = useState(false)
-  // A Holi picked before that is gone, or no longer approved, is the agent again.
   const holi =
     picked.kind === 'holi'
       ? holis.find((h) => h.id === picked.id && h.status === 'approved')
