@@ -44,7 +44,6 @@ let application,
   child,
   childClosed,
   connection,
-  recording,
   cancelled,
   outcome = 'unverified',
   failure,
@@ -175,26 +174,30 @@ try {
   application = {
     close: async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
-      await bounded(childClosed, 'Electron closure')
+      const closed = await bounded(childClosed, 'Electron closure')
+      assert.equal(closed.code, 0, 'Electron fixture exited unsuccessfully')
     },
   }
-  connection = await chromium.connectOverCDP(await bounded(endpoint, 'Electron startup'))
+  connection = await chromium.connectOverCDP(await bounded(endpoint, 'Electron startup'), {
+    noDefaults: true,
+  })
   const browserContext = connection.contexts()[0]
   page =
     browserContext.pages()[0] ?? (await browserContext.waitForEvent('page', { timeout: 10000 }))
   page.on('console', (message) => logs.push(message.text()))
   page.on('pageerror', (error) => logs.push(String(error)))
-  recording = await browserContext.newCDPSession(page)
-  recording.on('Page.screencastFrame', (packet) => {
-    frames.push({ at: Date.now(), bytes: Buffer.from(packet.data, 'base64') })
-    void recording.send('Page.screencastFrameAck', { sessionId: packet.sessionId }).catch(() => {})
-  })
-  await recording.send('Page.startScreencast', {
-    format: 'jpeg',
-    quality: 75,
-    maxWidth: 980,
-    maxHeight: 680,
-  })
+  const captureFrame = async () => {
+    const encoded = await request('fixture.capture')
+    const bytes = Buffer.from(encoded, 'base64')
+    assert(bytes.length > 100, 'Native capture was empty')
+    const native = await proof()
+    assert.equal(native.native.visible, false, 'Native window became visible')
+    assert.equal(native.native.focused, false, 'Native window received focus')
+    assert.deepEqual(native.native.events, [], 'Native window activation was observed')
+    frames.push({ at: Date.now(), bytes })
+    return bytes
+  }
+  const snapshot = async (name) => writeFile(join(evidence, name + '.png'), await captureFrame())
   const request = (path, input) =>
     page.evaluate(
       async ({ path, input }) => {
@@ -246,7 +249,8 @@ try {
     await page.keyboard.press('Escape')
     await page.locator('[data-host-hints]').waitFor({ state: 'detached' })
   }
-  const hints = async () => {
+  const hints = async (deadline = Date.now() + 10000) => {
+    assert(Date.now() < deadline, 'Native hint discovery did not settle')
     let last = -1
     await until(async (proof) => {
       const stable = proof.offset === last
@@ -258,7 +262,20 @@ try {
     )
     await page.locator('#host-focus').focus()
     await page.keyboard.press('f')
-    await link.waitFor({ state: 'visible' })
+    await link.waitFor({ state: 'visible', timeout: Math.max(1, deadline - Date.now()) })
+    const key = await link.getAttribute('data-hint-key')
+    const before = await proof()
+    await captureFrame()
+    const currentKey = await link.evaluateAll((nodes) => nodes[0]?.getAttribute('data-hint-key'))
+    const after = await proof()
+    if (
+      currentKey !== key ||
+      before.offset !== after.offset ||
+      before.resizeReceipts.length !== after.resizeReceipts.length
+    ) {
+      if (await page.locator('[data-host-hints]').count()) await cancel()
+      return hints(deadline)
+    }
     const targets = await page
       .locator('[data-hint-target]')
       .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-hint-target')))
@@ -266,7 +283,7 @@ try {
       !targets.some((label) => /Allow this tool|Yes|No\.|command example/.test(label)),
       'Transcript became permission control',
     )
-    return link.getAttribute('data-hint-key')
+    return key
   }
   await start('success')
   await until(
@@ -282,8 +299,9 @@ try {
       await controls({ theme })
       const label = await hints(),
         before = await proof()
-      await page.screenshot({ path: join(evidence, path + '-' + theme + '.png') })
+      await snapshot(path + '-' + theme)
       await page.keyboard.type(label)
+      await captureFrame()
       const after = await until(
         (proof) => proof.opened.length === before.opened.length + 1,
         'original external callback',
@@ -295,6 +313,95 @@ try {
       )
       cases.push({ path, theme, action: 'native-link-activation', status: 'pass' })
     }
+  }
+  for (const [path, theme] of [
+    ['surface', 'light'],
+    ['agents', 'dark'],
+  ]) {
+    await controls({ path, theme })
+    const stale = await hints()
+    const before = await until((current) => {
+      const applied = current.resizeReceipts.at(-1)?.applied
+      return applied?.columns === current.geometry?.cols && applied?.rows === current.geometry?.rows
+    }, path + ' settled starting geometry')
+    const nativePid = before.nativePids.at(-1)
+    const settledA = before.resizeReceipts.at(-1).applied
+    assert(
+      Number.isInteger(nativePid) && nativePid > 1,
+      'Native terminal pid missing before resize',
+    )
+    const receiptCount = before.resizeReceipts.length
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
+    await controls({ layout: 'compact' })
+    const compact = await until((current) => {
+      const receipt = current.resizeReceipts.at(-1)
+      return (
+        current.resizeReceipts.length > receiptCount &&
+        receipt.applied.columns !== settledA.columns &&
+        receipt.applied.rows !== settledA.rows &&
+        receipt.requested.cols === current.geometry?.cols &&
+        receipt.requested.rows === current.geometry?.rows &&
+        current.offset > receipt.outputBefore
+      )
+    }, path + ' compact kernel resize and native redraw')
+    const compactReceipt = compact.resizeReceipts.at(-1)
+    assert.equal(compactReceipt.nativePid, nativePid)
+    assert.equal(compactReceipt.terminalId, before.terminalId)
+    assert.deepEqual(compactReceipt.applied, {
+      columns: compactReceipt.requested.cols,
+      rows: compactReceipt.requested.rows,
+    })
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
+    await page.locator('[data-host-hints]').waitFor({ state: 'detached' })
+    await snapshot(path + '-' + theme + '-compact')
+    const compactCount = compact.resizeReceipts.length
+    await controls({ layout: 'normal' })
+    const restored = await until((current) => {
+      const receipt = current.resizeReceipts.at(-1)
+      return (
+        current.resizeReceipts.length > compactCount &&
+        receipt.applied.columns === settledA.columns &&
+        receipt.applied.rows === settledA.rows &&
+        receipt.requested.cols === current.geometry?.cols &&
+        receipt.requested.rows === current.geometry?.rows &&
+        current.offset > receipt.outputBefore
+      )
+    }, path + ' restored kernel geometry and native redraw')
+    const restoredReceipt = restored.resizeReceipts.at(-1)
+    assert.equal(restoredReceipt.nativePid, nativePid)
+    assert.equal(restoredReceipt.terminalId, before.terminalId)
+    assert.deepEqual(restoredReceipt.applied, settledA)
+    assert.deepEqual(restoredReceipt.applied, {
+      columns: restoredReceipt.requested.cols,
+      rows: restoredReceipt.requested.rows,
+    })
+    await snapshot(path + '-' + theme + '-restored')
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
+    assert.equal(restored.nativePids.at(-1), nativePid)
+    const staleInputCount = (await proof()).writes.length
+    await page.keyboard.type(stale)
+    assert.deepEqual((await proof()).writes.slice(staleInputCount), [], 'Stale hint key leaked')
+    assert.equal(
+      (await proof()).opened.length,
+      before.opened.length,
+      'Old hint revived after resize',
+    )
+    await cancel()
+    const fresh = await hints()
+    const prior = await proof()
+    await page.keyboard.type(fresh)
+    await until(
+      (current) => current.opened.length === prior.opened.length + 1,
+      'fresh hint callback',
+    )
+    assert.deepEqual((await proof()).writes.slice(prior.writes.length), [], 'Hint key leaked')
+    cases.push({
+      action: path + '-native-resize-and-hint-rediscovery',
+      status: 'pass',
+      nativePid,
+      terminalId: before.terminalId,
+      geometry: { normal: settledA, compact: compactReceipt, restored: restoredReceipt },
+    })
   }
   await controls({ path: 'surface' })
   for (const [name, away, back] of [
@@ -310,6 +417,7 @@ try {
     await controls(away)
     await controls(back)
     await page.keyboard.type(label)
+    await captureFrame()
     assert.equal((await proof()).opened.length, before, name + ' revived stale target')
     await cancel()
     cases.push({ action: name + '-a-b-a-rejected', status: 'pass' })
@@ -322,17 +430,20 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
   await link.waitFor({ state: 'detached' })
   await page.keyboard.type(label)
+  await captureFrame()
   assert.equal((await proof()).opened.length, before.opened.length)
   await cancel()
   cases.push({ action: 'native-output-invalidates', status: 'pass' })
   await page.locator('.xterm-helper-textarea').focus()
   before = await proof()
   await page.keyboard.press('f')
+  await captureFrame()
   await until(
     (proof) => proof.writes.slice(before.writes.length).some(({ data }) => data === 'f'),
     'plain native f',
   )
   await page.keyboard.press('Control+c')
+  await captureFrame()
   await until(
     (proof) => proof.writes.slice(before.writes.length).some(({ data }) => data === '\u0003'),
     'native interrupt',
@@ -349,20 +460,22 @@ try {
   await page.locator('#host-focus').focus()
   before = await proof()
   await page.keyboard.press('f')
+  await captureFrame()
   const approvalTargets = await page
     .locator('[data-hint-target]')
     .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-hint-target')))
   assert(!approvalTargets.some((label) => /Yes|proceed|printf|cancel/.test(label)))
   assert.deepEqual((await proof()).writes.slice(before.writes.length), [])
-  await page.screenshot({ path: join(evidence, 'native-approval.png') })
+  await snapshot('native-approval')
   await cancel()
   await page.locator('.xterm-helper-textarea').focus()
   await page.keyboard.press('Escape')
+  await captureFrame()
   await until(
     (proof) => compact(proof.output).includes('youcanceledtherequest'),
     'native approval cancellation',
   )
-  await page.screenshot({ path: join(evidence, 'native-cancelled.png') })
+  await snapshot('native-cancelled')
   cases.push({ action: 'native-approval-cancelled-not-hinted', status: 'pass' })
   await request('fixture.quit')
   await application.close()
@@ -392,43 +505,71 @@ try {
       failure = [failure, 'Electron close: ' + error].filter(Boolean).join('; ')
     }
   }
-  await connection?.close().catch(() => {})
-  if (frames.length) {
-    const lines = ['ffconcat version 1.0']
-    for (let n = 0; n < frames.length; n++) {
-      const file = join(root, 'frames', n + '.jpg')
-      await writeFile(file, frames[n].bytes)
-      lines.push(
-        "file '" + file + "'",
-        'duration ' +
-          Math.max(0.04, ((frames[n + 1]?.at ?? frames[n].at + 500) - frames[n].at) / 1000),
-      )
+  if (child && child.exitCode === null && child.signalCode === null) {
+    child.kill('SIGKILL')
+    try {
+      await bounded(childClosed, 'Electron forced closure')
+      shutdown = true
+    } catch (error) {
+      failure = [failure, 'Electron forced closure: ' + error].filter(Boolean).join('; ')
+      shutdown = false
     }
-    await writeFile(join(root, 'frames.ffconcat'), lines.join('\n'))
-    const encoded = spawnSync(
-      'ffmpeg',
-      [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-f',
-        'concat',
-        '-safe',
-        '0',
-        '-i',
-        join(root, 'frames.ffconcat'),
-        '-vf',
-        'fps=12,format=yuv420p',
-        '-movflags',
-        '+faststart',
-        join(evidence, 'interaction.mp4'),
-      ],
-      { encoding: 'utf8', timeout: 60000 },
-    )
-    if (encoded.status !== 0) {
-      failure = 'Interaction encoding failed: ' + encoded.stderr
+  }
+  await connection?.close().catch(() => {})
+  try {
+    if (frames.length) {
+      const lines = ['ffconcat version 1.0']
+      for (let n = 0; n < frames.length; n++) {
+        const file = join(root, 'frames', n + '.png')
+        await writeFile(file, frames[n].bytes)
+        lines.push(
+          "file '" + file + "'",
+          'duration ' +
+            Math.max(0.04, ((frames[n + 1]?.at ?? frames[n].at + 500) - frames[n].at) / 1000),
+        )
+      }
+      await writeFile(join(root, 'frames.ffconcat'), lines.join('\n'))
+      const encoded = spawnSync(
+        'ffmpeg',
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          join(root, 'frames.ffconcat'),
+          '-vf',
+          'fps=12,format=yuv420p',
+          '-movflags',
+          '+faststart',
+          join(evidence, 'interaction.mp4'),
+        ],
+        { encoding: 'utf8', timeout: 60000 },
+      )
+      if (
+        encoded.status !== 0 ||
+        !(await readFile(join(evidence, 'interaction.mp4'))
+          .then((bytes) => bytes.length > 1000)
+          .catch(() => false))
+      ) {
+        failure =
+          'Interaction encoding failed: ' + (encoded.stderr || encoded.error || 'empty video')
+        outcome = 'unverified'
+      }
+    } else {
+      failure = 'Required interaction video has no captured frames'
       outcome = 'unverified'
     }
+    if (outcome === 'pass' && !frames.length) {
+      failure = 'Required interaction video missing'
+      outcome = 'unverified'
+    }
+  } catch (error) {
+    failure = 'Interaction recording failed: ' + error
+    outcome = 'unverified'
   }
   let native
   try {
@@ -473,7 +614,7 @@ try {
         cases,
         evidence:
           'Focused Electron fixture using real Codex plus production AgentSurface, AgentsView, SessionTerminal, preload and agentEvents; not full production application',
-        resize: 'Initial native geometry measured from xterm; dynamic native resize unsupported',
+        resize: 'xterm geometry receipts acknowledged by the owned native PTY',
         cleanup: {
           electronClosed: shutdown,
           nativeDrained: drained,

@@ -105,6 +105,24 @@ def main() -> None:
                             _emit(
                                 fd=3, event={"type": "input-ack", "id": message["id"]}
                             )
+                        elif action == "resize":
+                            fcntl.ioctl(
+                                master,
+                                termios.TIOCSWINSZ,
+                                struct.pack("HHHH", message["rows"], message["columns"], 0, 0),
+                            )
+                            rows, columns, _, _ = struct.unpack(
+                                "HHHH", fcntl.ioctl(master, termios.TIOCGWINSZ, bytes(8))
+                            )
+                            _emit(
+                                fd=3,
+                                event={
+                                    "type": "resize-ack",
+                                    "id": message["id"],
+                                    "columns": columns,
+                                    "rows": rows,
+                                },
+                            )
                         elif action == "stop":
                             _signal_group(anchor=anchor, sig=signal.SIGTERM)
                         elif action == "kill-native":

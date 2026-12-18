@@ -5,7 +5,9 @@ import {
   verifyPiProvenance,
 } from '../../../scripts/pi-native-tui-provenance.mjs'
 import { listPtySession, preparePiProcessBinding } from './production-native-processes.mjs'
+import { readCompletedHistory } from './production-native-history.mjs'
 import { join, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 const version = '1.5.2'
 
@@ -93,16 +95,25 @@ export async function stageProductionPi({ root, run, signal, installation }) {
   return { installation: targetReal, provenance }
 }
 
-export async function prepareProductionPi({ root, stageRoot = root, signal, installation, port }) {
+export async function prepareProductionPi({
+  root,
+  stageRoot = root,
+  signal,
+  installation,
+  port,
+  completion,
+}) {
   signal?.throwIfAborted()
   if (!installation) throw new Error('Pi must be staged before preparing the fixture')
   const staged = await stageProductionPi({ root: stageRoot, signal, installation })
   signal?.throwIfAborted()
   const config = join(root, 'pi-config')
   await mkdir(config, { mode: 0o700 })
+  if (completion)
+    await mkdir(join(config, 'sessions', 'completed', 'archive'), { recursive: true, mode: 0o700 })
   await writeFile(
     join(config, 'models.json'),
-    `${JSON.stringify({ providers: { fixture: { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', models: [{ id: 'fixture-model', name: 'Synthetic local fixture', contextWindow: 8192, maxTokens: 1024 }] } } }, null, 2)}\n`,
+    `${JSON.stringify({ providers: { fixture: { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'fixture-model', name: 'Synthetic local fixture', contextWindow: 8192, maxTokens: 1024 }] } } }, null, 2)}\n`,
     { mode: 0o600, flag: 'wx' },
   )
   await writeFile(
@@ -116,7 +127,7 @@ export async function prepareProductionPi({ root, stageRoot = root, signal, inst
     script: staged.provenance.executable,
     config,
   })
-  const transport = await prepareProductionModelTransport({ port })
+  const transport = await prepareProductionModelTransport({ port, completion })
   return {
     processBinding,
     provider: 'pi',
@@ -124,10 +135,20 @@ export async function prepareProductionPi({ root, stageRoot = root, signal, inst
     executable: process.execPath,
     script: staged.provenance.executable,
     config,
+    sessionDir: completion ? pathToFileURL(join(config, 'sessions', 'completed')).href : undefined,
     installation: staged.installation,
     endpoint: transport.endpoint,
     port: transport.port,
     requests: transport.requests,
+    readCompletedHistory({ cwd, conversationId, markers }) {
+      return readCompletedHistory({ provider: 'pi', config, cwd, conversationId, markers })
+    },
+    get completedCount() {
+      return transport.completedCount
+    },
+    get validationOutcome() {
+      return transport.validationOutcome
+    },
     get requestLogOverflow() {
       return transport.requestLogOverflow
     },
