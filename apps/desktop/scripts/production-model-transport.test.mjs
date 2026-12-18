@@ -1,9 +1,353 @@
 import assert from 'node:assert/strict'
+import { gzipSync } from 'node:zlib'
 import { request } from 'node:http'
 import test from 'node:test'
 import { prepareProductionModelTransport } from './production-model-transport.mjs'
 
-function send(port, { path = '/v1/responses', method = 'POST', body = {} } = {}) {
+const fixture = () => ({
+  model: 'gpt-5.1-codex-mini',
+  prompt: 'Holi synthetic job notification fixture',
+  answer: 'Synthetic local job completed.',
+  maxRequests: 2,
+  hold: false,
+})
+const body = (overrides = {}) => ({
+  model: 'gpt-5.1-codex-mini',
+  stream: true,
+  input: [
+    { role: 'developer', content: [{ type: 'input_text', text: 'Follow instructions.' }] },
+    {
+      type: 'message',
+      role: 'user',
+      content: [{ type: 'input_text', text: 'Holi synthetic job notification fixture' }],
+    },
+  ],
+  tools: [],
+  ...overrides,
+})
+
+function send(port, { path = '/v1/responses', value = body(), encoded = false } = {}) {
+  const bytes = Buffer.from(typeof value === 'string' ? value : JSON.stringify(value))
+  const payload = encoded ? gzipSync(bytes) : bytes
+  return fetch(`http://127.0.0.1:${port}${path}`, {
+    method: 'POST',
+    headers: encoded ? { 'content-encoding': 'gzip' } : {},
+    body: payload,
+  }).then(async (response) => ({ status: response.status, text: await response.text() }))
+}
+
+test('default mode refuses generations and logs only bounded sanitized metadata', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0 })
+  try {
+    const result = await send(transport.port, { value: '{"secret":"never-log"}' })
+    assert.equal(result.status, 503)
+    assert.equal(transport.requests[0].path, '/v1/responses')
+    assert.equal(JSON.stringify(transport.requests).includes('secret'), false)
+    assert.equal(JSON.stringify(transport.requests).includes('never-log'), false)
+    await send(transport.port, { path: '/private/synthetic-identity?token=never-log' })
+    assert.equal(transport.requests[1].path, '<other>')
+    assert.equal(JSON.stringify(transport.requests).includes('synthetic-identity'), false)
+    assert.equal(JSON.stringify(transport.requests).includes('never-log'), false)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('accepts bounded native message metadata without logging it', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const value = body()
+    Object.assign(value.input[1], {
+      id: 'synthetic-private-message-id',
+      status: 'completed',
+      phase: 'final_answer',
+      internal_chat_message_metadata_passthrough: {
+        turn_id: 'synthetic-private-correlation',
+        create_time: 123.5,
+        content_item_kinds: ['user_input'],
+        content_item_metadata: [{ provenance: { type: 'user' } }],
+      },
+    })
+    const result = await send(transport.port, { value })
+    assert.equal(result.status, 200)
+    assert.match(result.text, /Synthetic local job completed\./)
+    assert.equal(JSON.stringify(transport.requests).includes('synthetic-private-message-id'), false)
+    assert.equal(
+      JSON.stringify(transport.requests).includes('synthetic-private-correlation'),
+      false,
+    )
+  } finally {
+    await transport.close()
+  }
+})
+
+test('refuses deeply nested metadata without crashing the fixture', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const metadata = '{"content_item_metadata":' + '['.repeat(8000) + '0' + ']'.repeat(8000) + '}'
+    const value = JSON.stringify(body()).replace(
+      '"role":"user",',
+      '"role":"user","internal_chat_message_metadata_passthrough":' + metadata + ',',
+    )
+    assert.equal((await send(transport.port, { value })).status, 503)
+    assert.equal((await send(transport.port)).status, 200)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('accepts native Codex tool declarations but emits only synthetic text', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const tools = [
+      'exec_command',
+      'write_stdin',
+      'update_plan',
+      'apply_patch',
+      'view_image',
+      'request_user_input',
+    ].map((name) => ({
+      type: 'function',
+      name,
+      description: `Native ${name} declaration`,
+      parameters: { type: 'object', properties: {} },
+    }))
+    tools[3] = {
+      type: 'custom',
+      name: 'apply_patch',
+      format: { type: 'grammar', syntax: 'lark', definition: 'start: /.+/' },
+    }
+    const result = await send(transport.port, { value: body({ tools }) })
+    assert.equal(result.status, 200)
+    assert.match(result.text, /Synthetic local job completed\./)
+    assert.doesNotMatch(result.text, /tool_call|function_call/)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('accepts bounded function declarations in varied namespaces without invoking them', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const functions = ['exec_command', 'write_stdin', 'update_plan', 'view_image'].map((name) => ({
+      type: 'function',
+      name,
+      parameters: { type: 'object', properties: {} },
+    }))
+    const namespace = {
+      type: 'namespace',
+      name: 'clock',
+      description: 'native',
+      tools: functions,
+    }
+    const response = await send(transport.port, { value: body({ tools: [namespace] }) })
+    assert.equal(response.status, 200)
+    assert.match(response.text, /Synthetic local job completed\./)
+    assert.doesNotMatch(response.text, /function_call|custom_call/)
+    assert.equal(JSON.stringify(transport.requests).includes('exec_command'), false)
+    for (const tools of [
+      [{ ...namespace, name: {} }],
+      [{ ...namespace, name: { toString: null } }],
+      [
+        {
+          ...namespace,
+          name: 'nested',
+          tools: [{ type: 'namespace', name: 'nested', tools: functions }],
+        },
+      ],
+      [{ ...namespace, tools: [{ type: 'function', name: 'bad name' }] }],
+      [{ ...namespace, tools: [{ type: 'function', name: 'x'.repeat(65) }] }],
+      [
+        {
+          ...namespace,
+          tools: [
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+          ],
+        },
+      ],
+      [{ ...namespace, tools: [{ ...namespace }] }],
+    ]) {
+      const result = await send(transport.port, { value: body({ tools }) })
+      assert.equal(result.status, 503)
+      assert.equal(transport.requests.at(-1).refusal, 'tools')
+    }
+    assert.equal((await send(transport.port)).status, 200)
+    assert.equal(JSON.stringify(transport.requests).includes('native'), false)
+    assert.equal(JSON.stringify(transport.requests).includes('exec_command'), false)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('rejects invalid declaration shapes without recording declaration names', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const arbitrarySecret = 'private-secret-tool-name'
+    assert.equal(
+      (
+        await send(transport.port, {
+          value: body({ tools: [{ type: 'function', name: arbitrarySecret }] }),
+        })
+      ).status,
+      200,
+    )
+    for (const tool of [
+      { type: 'function', name: 'not a valid identifier' },
+      { type: 'custom', name: 'request_user_input' },
+    ]) {
+      assert.equal((await send(transport.port, { value: body({ tools: [tool] }) })).status, 503)
+      assert.equal(transport.requests.at(-1).refusal, 'tools')
+      assert.equal(transport.requests.at(-1).toolRefusal, 'identifier')
+    }
+    assert.equal(JSON.stringify(transport.requests).includes(arbitrarySecret), false)
+    assert.equal(JSON.stringify(transport.requests).includes('request_user_input'), false)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('refusal diagnostics use bounded categories without recording request data', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    await send(transport.port, { value: body({ model: 'private-model-name' }) })
+    const receipt = transport.requests[0]
+    assert.equal(receipt.refusal, 'model')
+    assert.equal(JSON.stringify(receipt).includes('private-model-name'), false)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('fixture diagnostics distinguish input refusals without exposing request data', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const unknownField = body()
+    unknownField.input[1].private_field_name = 'secret-token-value'
+    assert.equal((await send(transport.port, { value: unknownField })).status, 503)
+    assert.equal(transport.requests.at(-1).refusal, 'input-shape')
+    assert.equal(transport.requests.at(-1).inputRefusal, 'message-fields')
+    assert.equal(JSON.stringify(transport.requests).includes('private_field_name'), false)
+    assert.equal(JSON.stringify(transport.requests).includes('secret-token-value'), false)
+
+    const missingMarker = body()
+    missingMarker.input[1].content[0].text = 'ordinary user input'
+    assert.equal((await send(transport.port, { value: missingMarker })).status, 503)
+    assert.equal(transport.requests.at(-1).inputRefusal, 'marker')
+
+    assert.equal((await send(transport.port, { value: body({ stream: false }) })).status, 503)
+    assert.equal(transport.requests.at(-1).refusal, 'input-shape')
+    assert.equal(transport.requests.at(-1).inputRefusal, 'stream')
+  } finally {
+    await transport.close()
+  }
+})
+
+test('accepts bounded Responses arrays and gzip, returning faithful SSE events', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const result = await send(transport.port, { value: body(), encoded: true })
+    assert.equal(result.status, 200)
+    assert.match(result.text, /event: response\.created/)
+    assert.match(result.text, /event: response\.output_item\.added/)
+    assert.match(result.text, /event: response\.content_part\.added/)
+    assert.match(result.text, /event: response\.output_text\.delta/)
+    assert.match(result.text, /event: response\.output_text\.done/)
+    assert.match(result.text, /event: response\.output_item\.done/)
+    assert.match(result.text, /event: response\.completed/)
+    assert.match(result.text, /Synthetic local job completed\./)
+    assert.equal(transport.requests[0].admitted, true)
+    assert.match(transport.requests[0].responseId, /^resp_[a-f0-9]{32}$/)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('rejects malformed, tool, wrong model, path, and over-budget generations', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    for (const [path, value] of [
+      ['/v1/responses/alias', body()],
+      ['/v1/responses', body({ model: 'other' })],
+      ['/v1/responses', body({ input: [{ type: 'function_call_output', output: 'x' }] })],
+      [
+        '/v1/responses',
+        body({ input: [{ role: 'user', content: [{ type: 'bad', text: 'fixture' }] }] }),
+      ],
+      ['/v1/responses', body({ tools: [{ type: 'function', name: 'bad name' }] })],
+      ['/v1/responses', body({ tools: [{ type: 'mcp', name: 'exec_command' }] })],
+      [
+        '/v1/responses',
+        body({ tools: Array(33).fill({ type: 'function', name: 'exec_command' }) }),
+      ],
+    ])
+      assert.equal((await send(transport.port, { path, value })).status, 503)
+    assert.equal((await send(transport.port, { value: body() })).status, 200)
+    assert.equal((await send(transport.port, { value: body() })).status, 200)
+    assert.equal((await send(transport.port, { value: body() })).status, 503)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('held completions release in order and close drains held requests', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completionFixture: { ...fixture(), hold: true },
+  })
+  try {
+    const first = send(transport.port)
+    while (transport.pendingCompletionCount < 1)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(transport.requests[0].admitted, true)
+    assert.equal(transport.requests[0].responseId.startsWith('resp_'), true)
+    await transport.releaseNextCompletion()
+    assert.match((await first).text, /response\.completed/)
+  } finally {
+    await transport.close()
+  }
+  await assert.rejects(transport.releaseNextCompletion(), /No pending completion/)
+
+  const draining = await prepareProductionModelTransport({
+    port: 0,
+    completionFixture: { ...fixture(), hold: true },
+  })
+  const pending = send(draining.port)
+  while (draining.pendingCompletionCount < 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  await draining.close()
+  await assert.rejects(pending)
+  await assert.rejects(draining.releaseNextCompletion(), /No pending completion/)
+})
+
+test('completion interfaces cannot be combined, including Claude and a job fixture', async () => {
+  const completion = {
+    provider: 'claude',
+    turns: [{ prompt: 'prompt', reply: 'answer' }],
+  }
+  await assert.rejects(
+    prepareProductionModelTransport({ port: 0, completion, completionFixture: fixture() }),
+    /mutually exclusive/,
+  )
+})
+
+test('invalid opt-in fixture fails before binding', async () => {
+  await assert.rejects(
+    prepareProductionModelTransport({
+      port: 0,
+      completionFixture: { ...fixture(), model: 'other' },
+    }),
+    /invalid bounded synthetic completion fixture/,
+  )
+})
+
+function sendResume(port, { path = '/v1/responses', method = 'POST', body = {} } = {}) {
   const text = JSON.stringify(body)
   return new Promise((resolve, reject) => {
     const req = request(
@@ -26,7 +370,7 @@ function send(port, { path = '/v1/responses', method = 'POST', body = {} } = {})
   })
 }
 
-function frames(text) {
+function resumeFrames(text) {
   return text
     .trim()
     .split('\n\n')
@@ -54,26 +398,32 @@ test('deny remains default and completion is scoped to two validated Codex turns
   })
   const body = (input) => ({ stream: true, input })
   try {
-    assert.equal((await send(denied.port)).status, 503)
+    assert.equal((await sendResume(denied.port)).status, 503)
     assert.equal(
-      (await send(denied.port, { path: '/private-credential/v1/responses/secret?token=hidden' }))
-        .status,
+      (
+        await sendResume(denied.port, {
+          path: '/private-credential/v1/responses/secret?token=hidden',
+        })
+      ).status,
       503,
     )
     assert.deepEqual(
       denied.requests.map((entry) => entry.path),
       ['/v1/responses', '/v1/responses'],
     )
-    assert.equal((await send(transport.port, { body: body([null]) })).status, 400)
-    assert.equal(
-      (await send(transport.port, { body: body([{ role: 'assistant', content: 'first prompt' }]) }))
-        .status,
-      400,
-    )
-    assert.equal((await send(transport.port, { body: {} })).status, 400)
+    assert.equal((await sendResume(transport.port, { body: body([null]) })).status, 400)
     assert.equal(
       (
-        await send(transport.port, {
+        await sendResume(transport.port, {
+          body: body([{ role: 'assistant', content: 'first prompt' }]),
+        })
+      ).status,
+      400,
+    )
+    assert.equal((await sendResume(transport.port, { body: {} })).status, 400)
+    assert.equal(
+      (
+        await sendResume(transport.port, {
           path: '/private/v1/responses/credential',
           body: body([{ role: 'user', content: 'first prompt' }]),
         })
@@ -81,7 +431,7 @@ test('deny remains default and completion is scoped to two validated Codex turns
       400,
     )
     assert.equal(transport.completedCount, 0)
-    const first = await send(transport.port, {
+    const first = await sendResume(transport.port, {
       body: body([
         {
           role: 'developer',
@@ -109,7 +459,7 @@ test('deny remains default and completion is scoped to two validated Codex turns
       ]),
     })
     assert.equal(first.status, 200)
-    const parsed = frames(first.text)
+    const parsed = resumeFrames(first.text)
       .filter((frame) => frame.data && frame.data !== '[DONE]')
       .map((frame) => JSON.parse(frame.data))
     assert(
@@ -120,11 +470,14 @@ test('deny remains default and completion is scoped to two validated Codex turns
       ),
     )
     assert.equal(
-      (await send(transport.port, { body: body([{ role: 'user', content: 'second prompt' }]) }))
-        .status,
+      (
+        await sendResume(transport.port, {
+          body: body([{ role: 'user', content: 'second prompt' }]),
+        })
+      ).status,
       400,
     )
-    const second = await send(transport.port, {
+    const second = await sendResume(transport.port, {
       body: body([
         { role: 'user', content: 'first prompt' },
         { role: 'assistant', content: [{ type: 'output_text', text: 'first answer' }] },
@@ -135,8 +488,11 @@ test('deny remains default and completion is scoped to two validated Codex turns
     assert.equal(transport.completedCount, 2)
     assert.equal(transport.validationOutcome, 'complete')
     assert.equal(
-      (await send(transport.port, { body: body([{ role: 'user', content: 'second prompt' }]) }))
-        .status,
+      (
+        await sendResume(transport.port, {
+          body: body([{ role: 'user', content: 'second prompt' }]),
+        })
+      ).status,
       400,
     )
     assert.equal(transport.completedCount, 2)
@@ -165,7 +521,7 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
       stream: true,
       messages: [{ role: 'user', content: 'local background prompt' }],
     }
-    const withExtraMessage = await send(transport.port, {
+    const withExtraMessage = await sendResume(transport.port, {
       path: '/v1/messages',
       body: {
         ...requestBody,
@@ -182,7 +538,7 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
     assert.equal(transport.completedCount, 0)
     assert.equal(
       (
-        await send(transport.port, {
+        await sendResume(transport.port, {
           path: '/v1/messages',
           body: { ...requestBody, messages: [{ role: 'user', content: 'different prompt' }] },
         })
@@ -191,7 +547,7 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
     )
     assert.equal(
       (
-        await send(transport.port, {
+        await sendResume(transport.port, {
           path: '/v1/messages',
           body: { ...requestBody, system: { text: 'not valid system metadata' } },
         })
@@ -199,11 +555,11 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
       400,
     )
     assert.equal(transport.completedCount, 0)
-    const reply = await send(transport.port, { path: '/v1/messages', body: requestBody })
+    const reply = await sendResume(transport.port, { path: '/v1/messages', body: requestBody })
     assert.equal(reply.status, 200)
     assert.equal(transport.completedCount, 1)
     assert.equal(transport.validationOutcome, 'complete')
-    const parsed = frames(reply.text).map((frame) => ({
+    const parsed = resumeFrames(reply.text).map((frame) => ({
       event: frame.event,
       data: JSON.parse(frame.data),
     }))
@@ -223,7 +579,7 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
       'text',
     )
     assert.equal(
-      (await send(transport.port, { path: '/v1/messages', body: requestBody })).status,
+      (await sendResume(transport.port, { path: '/v1/messages', body: requestBody })).status,
       400,
     )
   } finally {
@@ -240,7 +596,7 @@ test('Claude accepts native text blocks and top-level system context without ext
     },
   })
   try {
-    const reply = await send(transport.port, {
+    const reply = await sendResume(transport.port, {
       path: '/v1/messages',
       body: {
         model: 'claude-fixture',
@@ -253,7 +609,7 @@ test('Claude accepts native text blocks and top-level system context without ext
       },
     })
     assert.equal(reply.status, 200)
-    const events = frames(reply.text).map((frame) => JSON.parse(frame.data))
+    const events = resumeFrames(reply.text).map((frame) => JSON.parse(frame.data))
     assert.equal(
       events.find((event) => event.type === 'content_block_delta').delta.text,
       'native answer',
@@ -293,7 +649,7 @@ test('Claude refuses invalid and oversized traffic without consuming the turn or
       { path: '/v1/messages', body: { ...body, system: [{ type: 'image', text: 'unexpected' }] } },
     ])
       assert.equal((await send(transport.port, options)).status, 400)
-    const oversized = await send(transport.port, {
+    const oversized = await sendResume(transport.port, {
       path: '/v1/messages',
       body: { ...body, system: 'x'.repeat(100_000) },
     }).catch(() => null)
@@ -302,7 +658,7 @@ test('Claude refuses invalid and oversized traffic without consuming the turn or
     for (let index = 0; index < traffic; index++) {
       assert.equal(
         (
-          await send(transport.port, {
+          await sendResume(transport.port, {
             path: '/private-secret-marker/v1/messages?token=private-secret-marker',
             body,
           })
@@ -313,7 +669,7 @@ test('Claude refuses invalid and oversized traffic without consuming the turn or
     assert(transport.requestLogOverflow)
     assert(transport.requests.length < traffic)
     assert(!JSON.stringify(transport.requests).includes('private-secret-marker'))
-    assert.equal((await send(transport.port, { path: '/v1/messages', body })).status, 200)
+    assert.equal((await sendResume(transport.port, { path: '/v1/messages', body })).status, 200)
   } finally {
     await transport.close()
   }
@@ -332,20 +688,46 @@ test('Pi responses are real parseable SSE and wrong endpoint refuses', async () 
     },
   })
   try {
-    const response = await send(transport.port, {
+    const response = await sendResume(transport.port, {
       path: '/v1/responses',
       body: { stream: true, messages: [{ role: 'user', content: 'one' }] },
     })
     assert.equal(response.status, 400)
-    const reply = await send(transport.port, {
+    const reply = await sendResume(transport.port, {
       path: '/v1/chat/completions',
       body: { stream: true, messages: [{ role: 'user', content: 'one' }] },
     })
     assert.equal(reply.status, 200)
-    const parsed = frames(reply.text)
+    const parsed = resumeFrames(reply.text)
       .filter((frame) => frame.data && frame.data !== '[DONE]')
       .map((frame) => JSON.parse(frame.data))
     assert(parsed.some((frame) => frame.choices[0].delta.content === 'answer one'))
+    const missingContext = await sendResume(transport.port, {
+      path: '/v1/chat/completions',
+      body: { stream: true, messages: [{ role: 'user', content: 'two' }] },
+    })
+    assert.equal(missingContext.status, 400)
+    const second = await sendResume(transport.port, {
+      path: '/v1/chat/completions',
+      body: {
+        stream: true,
+        messages: [
+          { role: 'user', content: 'one' },
+          { role: 'assistant', content: 'answer one' },
+          { role: 'user', content: 'two' },
+        ],
+      },
+    })
+    assert.equal(second.status, 200)
+    assert.equal(
+      (
+        await sendResume(transport.port, {
+          path: '/v1/chat/completions',
+          body: { stream: true, messages: [{ role: 'user', content: 'two' }] },
+        })
+      ).status,
+      400,
+    )
   } finally {
     await transport.close()
   }

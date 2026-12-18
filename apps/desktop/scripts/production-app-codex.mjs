@@ -106,6 +106,7 @@ export async function prepareProductionCodex({
   installation,
   port,
   completion,
+  completionFixture,
 }) {
   signal?.throwIfAborted()
   if (!installation) throw new Error('Codex must be staged before preparing the fixture')
@@ -119,7 +120,7 @@ export async function prepareProductionCodex({
     `sandbox_mode = "read-only"\nmodel = "gpt-5.1-codex-mini"\nmodel_provider = "synthetic"\nweb_search = "disabled"\ncheck_for_update_on_startup = false\n\n[model_providers.synthetic]\nname = "Synthetic local fixture"\nbase_url = "http://127.0.0.1:${port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n\n[analytics]\nenabled = false\n`,
     { mode: 0o600, flag: 'wx' },
   )
-  const transport = await prepareProductionModelTransport({ port, completion })
+  const transport = await prepareProductionModelTransport({ port, completion, completionFixture })
   return {
     provider: 'codex',
     provenance,
@@ -140,6 +141,12 @@ export async function prepareProductionCodex({
     },
     get requestLogOverflow() {
       return transport.requestLogOverflow
+    },
+    get pendingCompletionCount() {
+      return transport.pendingCompletionCount
+    },
+    releaseNextCompletion() {
+      return transport.releaseNextCompletion()
     },
     async close({ ptySession } = {}) {
       if (process.platform === 'linux') {
