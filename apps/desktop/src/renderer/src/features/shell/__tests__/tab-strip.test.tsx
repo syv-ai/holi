@@ -21,7 +21,6 @@ import type { ConversationStart } from '@/state/plugin-types'
 import { tabDragAtom } from '../use-tab-drag'
 import { isMac } from '@/lib/platform'
 import { sessionKey, tabKey } from '@/state/tab-descriptor'
-import { surfacesAtom } from '@/state/plugins'
 import type { Surface } from '@/state/plugin-types'
 import { AppWindowIcon } from 'lucide-react'
 
