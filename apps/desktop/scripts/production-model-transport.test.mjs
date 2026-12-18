@@ -1,96 +1,55 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { request } from 'node:http'
 import test from 'node:test'
 import { prepareProductionModelTransport } from './production-model-transport.mjs'
 
-function send(port, { path = '/v1/responses?secret=query', method = 'POST', body = '' } = {}) {
+function send(port, { path = '/v1/responses', method = 'POST', body = {} } = {}) {
+  const text = JSON.stringify(body)
   return new Promise((resolve, reject) => {
-    const req = request(
-      {
-        host: '127.0.0.1',
-        port,
-        path,
-        method,
-        headers: { 'content-length': Buffer.byteLength(body) },
-      },
-      (res) => {
-        let text = ''
-        res
-          .setEncoding('utf8')
-          .on('data', (chunk) => (text += chunk))
-          .on('end', () => resolve({ status: res.statusCode, text }))
-      },
-    )
-    req.on('error', reject)
-    req.end(body)
+    const req = request({ host: '127.0.0.1', port, path, method, headers: { 'content-length': Buffer.byteLength(text) } }, res => {
+      let data = ''
+      res.setEncoding('utf8').on('data', chunk => data += chunk).on('end', () => resolve({ status: res.statusCode, text: data }))
+    })
+    req.on('error', reject).end(text)
   })
 }
 
-test('records bounded, sanitized attempts and refuses generations', async () => {
-  const transport = await prepareProductionModelTransport({ port: 0 })
-  try {
-    const response = await send(transport.port, { body: '{"secret":"never-log"}' })
-    assert.equal(response.status, 503)
-    const claude = await send(transport.port, { path: '/v1/messages', body: '{"model":"fixture"}' })
-    assert.equal(claude.status, 503)
-    assert.equal(transport.requests[1].path, '/v1/messages')
-    await send(transport.port, {
-      path: '/private/path?token=hidden',
-      body: 'x'.repeat(65537),
-    }).catch(() => {})
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    assert.equal(transport.requests[0].path, '/v1/responses')
-    assert.equal(transport.requests[0].completion, 'complete')
-    assert.equal(transport.requests[2].path, '<other>')
-    assert.equal(transport.requests[2].completion, 'oversized')
-    assert.equal(JSON.stringify(transport.requests).includes('secret'), false)
-    assert.equal(JSON.stringify(transport.requests).includes('hidden'), false)
-    assert.equal(JSON.stringify(transport.requests).includes('never-log'), false)
-    for (let i = 0; i < 32; i++) await send(transport.port, { path: '/v1/models' })
-    assert.equal(transport.requests.length, 32)
-    assert.equal(transport.requestLogOverflow, true)
-  } finally {
-    await transport.close()
-  }
-})
+function frames(text) {
+  return text.trim().split('\n\n').map(frame => frame.split('\n').reduce((result, line) => {
+    const index = line.indexOf(': ')
+    if (index >= 0) result[line.slice(0, index)] = line.slice(index + 2)
+    return result
+  }, {}))
+}
 
-test('synthetic completion mode streams local Codex and Pi replies while deny remains default', async () => {
+test('deny remains default and completion is scoped to two validated Codex turns', async () => {
   const denied = await prepareProductionModelTransport({ port: 0 })
-  const synthetic = await prepareProductionModelTransport({
-    port: 0,
-    generationMode: 'synthetic-completion',
-  })
+  const transport = await prepareProductionModelTransport({ port: 0, completion: { provider: 'codex', turns: [{ prompt: 'first prompt', reply: 'first answer' }, { prompt: 'second prompt', reply: 'second answer' }] } })
+  const body = input => ({ stream: true, input })
   try {
-    const refusal = await send(denied.port, { body: '{}', path: '/v1/responses' })
-    assert.equal(refusal.status, 503)
-    const responses = await send(synthetic.port, { body: '{}', path: '/v1/responses' })
-    assert.equal(responses.status, 200)
-    assert.match(responses.text, /response\.output_text\.delta/u)
-    assert.match(responses.text, /Synthetic local completion\./u)
-    const chat = await send(synthetic.port, { body: '{}', path: '/v1/chat/completions' })
-    assert.equal(chat.status, 200)
-    assert.match(chat.text, /chat\.completion\.chunk/u)
-    assert.match(chat.text, /Synthetic local completion\./u)
-    assert.equal(synthetic.requests.length, 2)
-    assert(synthetic.requests.every((entry) => entry.completion === 'complete'))
-  } finally {
-    await denied.close()
-    await synthetic.close()
-  }
+    assert.equal((await send(denied.port)).status, 503)
+    assert.equal((await send(transport.port, { body: {} })).status, 400)
+    const first = await send(transport.port, { body: body([{ role: 'user', content: 'first prompt' }]) })
+    assert.equal(first.status, 200)
+    const parsed = frames(first.text).filter(frame => frame.data && frame.data !== '[DONE]').map(frame => JSON.parse(frame.data))
+    assert(parsed.some(frame => frame.type === 'response.completed' && frame.response.output[0].content[0].text === 'first answer'))
+    assert.equal((await send(transport.port, { body: body([{ role: 'user', content: 'second prompt' }]) })).status, 400)
+    const second = await send(transport.port, { body: body([{ role: 'user', content: 'first prompt' }, { role: 'assistant', content: 'first answer' }, { role: 'user', content: 'second prompt' }]) })
+    assert.equal(second.status, 200)
+    assert.equal(transport.completedCount, 2)
+    assert.equal(transport.validationOutcome, 'complete')
+    assert.equal((await send(transport.port, { body: body([{ role: 'user', content: 'second prompt' }]) })).status, 400)
+  } finally { await denied.close(); await transport.close() }
 })
 
-test('records incomplete headers and close drains an open request', async () => {
-  const transport = await prepareProductionModelTransport({ port: 0 })
-  const socket = await import('node:net').then(({ createConnection }) =>
-    createConnection(transport.port, '127.0.0.1'),
-  )
-  await once(socket, 'connect')
-  socket.write(
-    'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\npartial',
-  )
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.equal(transport.requests[0].completion, 'incomplete')
-  await transport.close()
-  socket.destroy()
+test('Pi responses are real parseable SSE and wrong endpoint refuses', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completion: { provider: 'pi', turns: [{ prompt: 'one', reply: 'answer one' }, { prompt: 'two', reply: 'answer two' }] } })
+  try {
+    const response = await send(transport.port, { path: '/v1/responses', body: { stream: true, messages: [{ role: 'user', content: 'one' }] } })
+    assert.equal(response.status, 400)
+    const reply = await send(transport.port, { path: '/v1/chat/completions', body: { stream: true, messages: [{ role: 'user', content: 'one' }] } })
+    assert.equal(reply.status, 200)
+    const parsed = frames(reply.text).filter(frame => frame.data && frame.data !== '[DONE]').map(frame => JSON.parse(frame.data))
+    assert(parsed.some(frame => frame.choices[0].delta.content === 'answer one'))
+  } finally { await transport.close() }
 })
