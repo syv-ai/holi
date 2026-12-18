@@ -73,6 +73,7 @@ export function createProductionMobileShell() {
         fetchWorkingCopy: (options) => workingCopy.fetch(options),
         publishWorkingCopy: (metadata, options) => workingCopy.publish(metadata, options),
         integrateFetched: (metadata) => workingCopy.integrateFetched(metadata),
+        workingCopyStatus: () => workingCopy.status(),
       })
       drafts.set(key, draftsForSelection)
     }

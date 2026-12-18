@@ -154,8 +154,13 @@ newer work remains pending. Clean projection records are not replayed, and unres
 settings, publication or relocation state refuses the operation. Offline operations
 never access credentials or network; publication uses the existing bounded non-fast-
 forward recovery and stops at retained conflicts without acknowledgment or completion.
-Nothing runs automatically. See [ADR 0032](adr/0032-mobile-note-draft-checkpoints.md)
-and [ADR 0037](adr/0037-mobile-note-draft-publication.md).
+`sync(metadata, { signal })` holds the same queue across checkpoint, fetch, integration,
+managed publication and a final working-copy status observation. It stops before push
+when integration reports a retained merge. Its outcome applies only to the fetched
+history and confirmed publication; newer drafts or working-copy changes remain pending,
+and it does not claim permanent remote freshness. Nothing runs automatically. See
+[ADR 0032](adr/0032-mobile-note-draft-checkpoints.md) and
+[ADR 0037](adr/0037-mobile-note-draft-publication.md).
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether

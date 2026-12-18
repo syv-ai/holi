@@ -3,7 +3,7 @@ import {
   CheckSquareIcon,
   FileTextIcon,
   InfoIcon,
-  ReplyIcon,
+  MessageCircleMoreIcon,
   ShoppingBagIcon,
   type LucideIcon,
 } from 'lucide-react'
@@ -11,7 +11,7 @@ import { MAIL_LABEL_NAMES, type MailLabelId } from '../../shared/mail-labels'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 const LABEL_ICONS: Record<MailLabelId, LucideIcon> = {
-  'reply-needed': ReplyIcon,
+  'reply-needed': MessageCircleMoreIcon,
   'action-needed': CheckSquareIcon,
   'decision-needed': FileTextIcon,
   subscriptions: ShoppingBagIcon,
