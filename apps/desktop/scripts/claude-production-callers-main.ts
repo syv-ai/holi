@@ -596,7 +596,8 @@ async function run() {
             changed = await nativeSize()
             acknowledged = resizes
               .slice(startResizeCount)
-              .findLast(
+              .reverse()
+              .find(
                 (resize) =>
                   resize.id === terminalId &&
                   resize.cols === changed.cols &&
@@ -634,7 +635,8 @@ async function run() {
             restored = await nativeSize()
             acknowledged = resizes
               .slice(restoreResizeCount)
-              .findLast(
+              .reverse()
+              .find(
                 (resize) =>
                   resize.id === terminalId &&
                   resize.cols === pending.before.cols &&
