@@ -226,8 +226,7 @@ export async function prepareProductionModelTransport({ port, completionFixture 
       } else if (body.stream !== true) {
         refusal = 'input-shape'
         entry.inputRefusal = 'stream'
-      }
-      else if (!validTools(body.tools)) refusal = 'tools'
+      } else if (!validTools(body.tools)) refusal = 'tools'
       else if (admitted >= fixture.maxRequests) refusal = 'budget'
       if (refusal) {
         if (fixture && request.method === 'POST' && request.url === '/v1/responses')
