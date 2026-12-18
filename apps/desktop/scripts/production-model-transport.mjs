@@ -84,8 +84,21 @@ function inputRefusal(input) {
     if (!['system', 'developer', 'user', 'assistant'].includes(message.role)) return 'role'
     if (!Array.isArray(message.content) || message.content.length === 0) return 'content-array'
     if (message.type !== undefined && message.type !== 'message') return 'message-type'
-    if (Object.keys(message).some((key) => !['type', 'role', 'content'].includes(key)))
+    if (
+      Object.keys(message).some(
+        (key) => !['type', 'role', 'content', 'id', 'status', 'phase'].includes(key),
+      )
+    )
       return 'message-fields'
+    if (message.id !== undefined && (typeof message.id !== 'string' || message.id.length > 256))
+      return 'message-id'
+    if (
+      message.status !== undefined &&
+      !['in_progress', 'completed', 'incomplete'].includes(message.status)
+    )
+      return 'message-status'
+    if (message.phase !== undefined && !['commentary', 'final_answer'].includes(message.phase))
+      return 'message-phase'
     for (const part of message.content) {
       if (!part || typeof part !== 'object' || Array.isArray(part)) return 'part-object'
       if (part.type !== 'input_text') return 'part-type'

@@ -52,6 +52,24 @@ test('default mode refuses generations and logs only bounded sanitized metadata'
   }
 })
 
+test('accepts bounded native message metadata without logging it', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const value = body()
+    Object.assign(value.input[1], {
+      id: 'synthetic-private-message-id',
+      status: 'completed',
+      phase: 'final_answer',
+    })
+    const result = await send(transport.port, { value })
+    assert.equal(result.status, 200)
+    assert.match(result.text, /Synthetic local job completed\./)
+    assert.equal(JSON.stringify(transport.requests).includes('synthetic-private-message-id'), false)
+  } finally {
+    await transport.close()
+  }
+})
+
 test('accepts native Codex tool declarations but emits only synthetic text', async () => {
   const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
   try {
