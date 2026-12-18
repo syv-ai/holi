@@ -489,11 +489,15 @@ test('shell switch and back retains Mail selection and scroll while checking for
 })
 
 test.each([
-  ['mailbox', 'Mailbox: Inbox'],
+  ['mail view', 'Mail view: Inbox'],
   ['personal mail label', 'Personal mail label: All labels'],
   ['account', 'Google account ada@syv.ai'],
 ] as const)('parked Mail closes its %s menu', async (_name, triggerName) => {
   const user = userEvent.setup()
+  if (_name === 'mail view') {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(200)
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(340)
+  }
   const { show } = await mountMailTabs()
   await screen.findByRole('list', { name: 'Inbox' })
   await user.click(screen.getByRole('button', { name: triggerName }))
@@ -633,9 +637,8 @@ test('a native mail notice focuses Inbox through the retained composer save guar
   const user = userEvent.setup()
   const { store, show } = await mountMailTabs()
   await screen.findByRole('list', { name: 'Inbox' })
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Sent' }))
-  await screen.findByRole('button', { name: 'Mailbox: Sent' })
+  await user.click(screen.getByRole('tab', { name: 'Sent' }))
+  expect(screen.getByRole('tab', { name: 'Sent' })).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('button', { name: 'Compose new email' }))
   const composer = await screen.findByRole('region', { name: 'Compose mail' })
   const subject = within(composer).getByRole('textbox', { name: 'Subject' })
@@ -661,7 +664,7 @@ test('a native mail notice focuses Inbox through the retained composer save guar
   await waitFor(() => expect(focusedView(store.get(shellWorkspaceAtom))).toBe(mailKey))
   expect(await screen.findByRole('region', { name: 'Compose mail' })).toBe(composer)
   await screen.findByText('Not saved')
-  expect(screen.getByRole('button', { name: 'Mailbox: Sent' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'Sent' })).toHaveAttribute('aria-selected', 'true')
   expect(subject).toHaveValue('unsaved notice draft')
 
   saveDraftMock.mockResolvedValue({ id: 'draft-1' })
@@ -679,7 +682,7 @@ test('a native mail notice focuses Inbox through the retained composer save guar
     ),
   )
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Compose mail' })).toBeNull())
-  expect(screen.getByRole('button', { name: 'Mailbox: Inbox' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'Inbox' })).toHaveAttribute('aria-selected', 'true')
 })
 
 test('Connections preserves a parked reply when flushing fails and disconnects only after it saves', async () => {
