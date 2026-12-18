@@ -47,6 +47,26 @@ test('default mode refuses generations and logs only bounded sanitized metadata'
   }
 })
 
+test('accepts native Codex tool declarations but emits only synthetic text', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const tools = ['exec_command', 'write_stdin', 'update_plan', 'apply_patch', 'view_image'].map(
+      (name) => ({
+        type: 'function',
+        name,
+        description: `Native ${name} declaration`,
+        parameters: { type: 'object', properties: {} },
+      }),
+    )
+    const result = await send(transport.port, { value: body({ tools }) })
+    assert.equal(result.status, 200)
+    assert.match(result.text, /Synthetic local job completed\./)
+    assert.doesNotMatch(result.text, /tool_call|function_call/)
+  } finally {
+    await transport.close()
+  }
+})
+
 test('accepts bounded Responses arrays and gzip, returning faithful SSE events', async () => {
   const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
   try {
@@ -79,6 +99,11 @@ test('rejects malformed, tool, wrong model, path, and over-budget generations', 
         body({ input: [{ role: 'user', content: [{ type: 'bad', text: 'fixture' }] }] }),
       ],
       ['/v1/responses', body({ tools: [{ type: 'function', name: 'anything' }] })],
+      ['/v1/responses', body({ tools: [{ type: 'mcp', name: 'exec_command' }] })],
+      [
+        '/v1/responses',
+        body({ tools: Array(33).fill({ type: 'function', name: 'exec_command' }) }),
+      ],
     ])
       assert.equal((await send(transport.port, { path, value })).status, 503)
     assert.equal((await send(transport.port, { value: body() })).status, 200)

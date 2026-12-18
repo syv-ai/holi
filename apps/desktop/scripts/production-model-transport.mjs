@@ -3,10 +3,17 @@ import { gunzipSync } from 'node:zlib'
 import { createServer } from 'node:http'
 
 const MAX_REQUEST_BYTES = 1024 * 1024
-const MAX_WIRE_BYTES = 65536
+const MAX_WIRE_BYTES = 1024 * 1024
 const MODEL = 'gpt-5.1-codex-mini'
 const PROMPT = 'Holi synthetic job notification fixture'
 const ANSWER = 'Synthetic local job completed.'
+const NATIVE_TOOLS = new Set([
+  'exec_command',
+  'write_stdin',
+  'update_plan',
+  'apply_patch',
+  'view_image',
+])
 
 function sanitizedRoute(target) {
   try {
@@ -26,6 +33,22 @@ function validFixture(fixture) {
     fixture.maxRequests >= 1 &&
     fixture.maxRequests <= 2 &&
     typeof fixture.hold === 'boolean'
+  )
+}
+
+function validTools(tools) {
+  return (
+    tools === undefined ||
+    (Array.isArray(tools) &&
+      tools.length <= 32 &&
+      tools.every(
+        (tool) =>
+          tool &&
+          typeof tool === 'object' &&
+          !Array.isArray(tool) &&
+          tool.type === 'function' &&
+          NATIVE_TOOLS.has(tool.name),
+      ))
   )
 }
 
@@ -169,7 +192,7 @@ export async function prepareProductionModelTransport({ port, completionFixture 
         body.model === MODEL &&
         body.stream === true &&
         validInput(body.input) &&
-        (body.tools === undefined || (Array.isArray(body.tools) && body.tools.length === 0)) &&
+        validTools(body.tools) &&
         admitted < fixture.maxRequests
       if (!valid) {
         response.writeHead(503, { 'content-type': 'application/json', connection: 'close' })
