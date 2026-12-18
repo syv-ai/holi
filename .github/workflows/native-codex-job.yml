@@ -48,7 +48,7 @@ jobs:
           )
           for package in "$root"/packages/*.deb; do dpkg-deb -x "$package" "$root/extracted"; done
           printf '%s\n' "$root/extracted/usr/bin" "$root/extracted/usr/sbin" >> "$GITHUB_PATH"
-          printf 'LD_LIBRARY_PATH=%s/extracted/usr/lib/x86_64-linux-gnu:%s/extracted/lib/x86_64-linux-gnu\n' "$root" "$root" >> "$GITHUB_ENV"
+          printf 'LD_LIBRARY_PATH=%s/extracted/usr/lib/x86_64-linux-gnu:%s/extracted/lib/x86_64-linux-gnu:%s/extracted/usr/lib/x86_64-linux-gnu/pulseaudio\n' "$root" "$root" "$root" >> "$GITHUB_ENV"
           printf 'PKG_CONFIG_PATH=%s/extracted/usr/lib/x86_64-linux-gnu/pkgconfig\n' "$root" >> "$GITHUB_ENV"
           printf 'XDG_DATA_DIRS=%s/extracted/usr/share:/usr/local/share:/usr/share\n' "$root" >> "$GITHUB_ENV"
           printf 'HOLI_DEP_ROOT=%s/extracted\n' "$root" >> "$GITHUB_ENV"
@@ -66,14 +66,16 @@ jobs:
           chmod 700 "$RUNNER_TEMP/holi-xres-owner"
           for tool in cc ip Xvfb xauth openbox dunst xterm dbus-daemon dbus-send dbus-monitor xprop xdotool ffmpeg ffprobe; do
             binary=$(command -v "$tool")
-            if ldd "$binary" | grep -q 'not found'; then
+            libraries=$(ldd "$binary")
+            if grep -Fq 'not found' <<< "$libraries"; then
               printf 'Unresolved runtime library for %s\n' "$tool" >&2
               ldd "$binary" >&2
               exit 1
             fi
           done
           for binary in "$RUNNER_TEMP/holi-xres-owner" "$(command -v node)"; do
-            if ldd "$binary" | grep -q 'not found'; then
+            libraries=$(ldd "$binary")
+            if grep -Fq 'not found' <<< "$libraries"; then
               printf 'Unresolved runtime library for %s\n' "$binary" >&2
               ldd "$binary" >&2
               exit 1
