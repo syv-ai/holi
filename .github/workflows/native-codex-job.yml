@@ -35,7 +35,7 @@ jobs:
           if ! command -v dunst >/dev/null || ! command -v Xvfb >/dev/null || ! command -v xdotool >/dev/null || ! command -v openbox >/dev/null; then
             (
               cd "$root/packages"
-              apt-get download xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libxres1 libx11-dev gcc iproute2 libstartup-notification0 libobrender32v5 libobt2v5 libimlib2 libxdo3 libpangoxft-1.0-0 xterm libutempter0 libxaw7 libxmu6
+              apt-get download xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libxres1 libx11-dev libx11-6 libxcb1 gcc iproute2 libstartup-notification0 libobrender32v5 libobt2v5 libimlib2 libxdo3 libpangoxft-1.0-0 xterm libutempter0 libxaw7 libxmu6
             )
             for package in "$root"/packages/*.deb; do dpkg-deb -x "$package" "$root/extracted"; done
             printf '%s\n' "$root/extracted/usr/bin" "$root/extracted/usr/sbin" >> "$GITHUB_PATH"
