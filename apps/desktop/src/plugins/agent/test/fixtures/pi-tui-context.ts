@@ -15,6 +15,7 @@ import type { AgentProvider } from '../../main/provider'
 import { createCodexTuiTerminals } from './codex-tui-terminal'
 
 type NativeHandle = {
+  nativePid?: number
   output: Buffer
   failure?: Error
   nativeExit?: { code: number; signal: string | null }
@@ -80,17 +81,17 @@ export async function createPiTuiContext({
     handle: NativeHandle
     argv: string[]
     stateDirectory: string
+    hostSession?: string
     receipt?: { drained: boolean }
   }> = []
   let closed: Promise<void> | undefined
-  let retiring = false
+  let contextClosing = false
   let launches = 0
   let providerLaunches = 0
-  let trustObservation: Promise<void> = Promise.resolve()
-  let trustDenied = false
-  let trustError: string | undefined
+  const trustObservations: Array<Promise<void>> = []
+  const trustResults: Array<{ denied: boolean; error?: string; stopping: boolean }> = []
   const launch = async (args: OpenArgs) => {
-    if (retiring) throw new Error('Pi fixture is closing')
+    if (contextClosing) throw new Error('Pi fixture is closing')
     if (!args.command) throw new Error(args.notInstalled)
     const inside = relative(directory, await realpath(args.cwd))
     if (!inside || inside.startsWith('..') || isAbsolute(inside))
@@ -175,30 +176,42 @@ export async function createPiTuiContext({
       handle: NativeHandle
       argv: string[]
       stateDirectory: string
+      hostSession?: string
       receipt?: { drained: boolean }
-    } = { handle, argv: commandArgs, stateDirectory }
+    } = { handle, argv: commandArgs, stateDirectory, hostSession: args.attach }
     native.push(entry)
     const deadline = Date.now() + 45_000
-    trustObservation = (async () => {
-      while (!retiring && !handle.nativeExit && Date.now() < deadline) {
+    const trustResult: { denied: boolean; error?: string; stopping: boolean } = {
+      denied: false,
+      stopping: false,
+    }
+    const trustObservation = (async () => {
+      while (
+        !contextClosing &&
+        !trustResult.stopping &&
+        !handle.nativeExit &&
+        Date.now() < deadline
+      ) {
         if (handle.failure) throw handle.failure
         const output = handle.output.toString('utf8').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
         if (/Trust project folder\?/.test(output)) {
-          trustDenied = true
+          trustResult.denied = true
           await handle.write('\x1b')
           return
         }
         await new Promise((resolve) => setTimeout(resolve, 50))
       }
     })().catch((error) => {
-      trustError = error instanceof Error ? error.message : String(error)
+      trustResult.error = error instanceof Error ? error.message : String(error)
     })
+    trustObservations.push(trustObservation)
+    trustResults.push(trustResult)
     return {
       get output() {
         return handle.output
       },
       get failure() {
-        return handle.failure ?? (trustError ? new Error(trustError) : undefined)
+        return handle.failure ?? (trustResult.error ? new Error(trustResult.error) : undefined)
       },
       get nativeExit() {
         return handle.nativeExit
@@ -208,7 +221,7 @@ export async function createPiTuiContext({
       resize: (columns: number, rows: number, canResize?: () => boolean) =>
         handle.resize(columns, rows, canResize),
       close: async () => {
-        retiring = true
+        trustResult.stopping = true
         await trustObservation
         return (entry.receipt = await handle.close())
       },
@@ -218,7 +231,9 @@ export async function createPiTuiContext({
   const terminals = {
     ...transport,
     open: (args: OpenArgs) =>
-      retiring ? { ok: false as const, message: 'Pi fixture is closing' } : transport.open(args),
+      contextClosing
+        ? { ok: false as const, message: 'Pi fixture is closing' }
+        : transport.open(args),
   }
   const base = piProvider({ resolveBin: () => bin, env: () => env })
   const provider: AgentProvider = withPreset(base, () => ({
@@ -325,7 +340,7 @@ export async function createPiTuiContext({
     throw error
   }
   async function close() {
-    retiring = true
+    contextClosing = true
     closed ??= (async () => {
       const failures: unknown[] = []
       for (const stop of [
@@ -348,7 +363,7 @@ export async function createPiTuiContext({
           failures.push(error)
         }
       }
-      await trustObservation
+      await Promise.all(trustObservations)
       for (const item of [...native].reverse()) {
         if (!item.receipt)
           try {
@@ -399,8 +414,14 @@ export async function createPiTuiContext({
       sessions: sessions.sessions(),
       requests: model.requests,
       requestCount: model.requests.length,
-      trustObservations: { denied: trustDenied, error: trustError },
-      native: native.map(({ handle, argv, stateDirectory, receipt }) => ({
+      trustObservations: {
+        denied: trustResults.some(({ denied }) => denied),
+        launches: trustResults.map(({ denied, error }) => ({ denied, error })),
+      },
+
+      native: native.map(({ handle, argv, stateDirectory, receipt, hostSession }) => ({
+        nativePid: handle.nativePid,
+        hostSession,
         argv,
         stateDirectory,
         receipt,
