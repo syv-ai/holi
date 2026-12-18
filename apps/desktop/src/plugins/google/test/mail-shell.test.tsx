@@ -528,8 +528,7 @@ test('removed selection cannot read the surviving default account through Drafts
     ])
     await act(async () => getDefaultStore().set(refreshGoogleAtom))
     await screen.findByRole('button', { name: 'Google account' })
-    await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-    await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
+    await user.click(await screen.findByRole('tab', { name: 'Drafts' }))
     expect(screen.queryByText('B private draft')).not.toBeInTheDocument()
     expect(draftsMock).not.toHaveBeenCalled()
     expect(contacts).not.toHaveBeenCalled()
@@ -951,8 +950,7 @@ test('readable mail metadata uses opaque semantic colors for rows, drafts, and a
   await user.hover(unreadRow)
   expect(unreadRow.className).toContain('hover:bg-accent/60')
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
+  await user.click(await screen.findByRole('tab', { name: 'Drafts' }))
   const draftList = await screen.findByRole('list', { name: 'Drafts' })
   const draftRow = within(draftList).getByRole('listitem')
   expect(within(draftRow).getByText('Grace Hopper')).toHaveClass('type-body')
@@ -966,8 +964,7 @@ test('readable mail metadata uses opaque semantic colors for rows, drafts, and a
   ).toBe(false)
   expect(draftRow.querySelector('[style*="opacity"]')).toBeNull()
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Drafts' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Inbox' }))
+  await user.click(await screen.findByRole('tab', { name: 'Inbox' }))
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
   const attachment = await screen.findByRole('button', { name: /^q2\.xlsx/ })
   const size = within(attachment).getByText('(20 KB)')
@@ -2138,8 +2135,7 @@ test('search sends Gmail grammar on Enter and escapes the folder', async () => {
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Sent' }))
+  await user.click(await screen.findByRole('tab', { name: 'Sent' }))
   await waitFor(() =>
     expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ mailbox: 'sent' })),
   )
@@ -2149,6 +2145,61 @@ test('search sends Gmail grammar on Enter and escapes the folder', async () => {
   await waitFor(() =>
     expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'from:jane' })),
   )
+})
+
+test('mail views collapse together and return after resizing without losing selection', async () => {
+  const user = userEvent.setup()
+  let availableWidth = 1000
+  let intrinsicWidth = 340
+  const callbacks = new Set<ResizeObserverCallback>()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.add(callback)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => availableWidth)
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() => intrinsicWidth)
+  try {
+    render(<MailShell />)
+    await screen.findByRole('list', { name: 'Inbox' })
+    const names = ['Inbox', 'Sent', 'Drafts', 'Unread', 'Starred']
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(names)
+    const resize = async () => {
+      await act(async () => {
+        for (const callback of callbacks) callback([], {} as ResizeObserver)
+      })
+    }
+    availableWidth = 200
+    await resize()
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Mail view: Inbox' }))
+    expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(names)
+    await user.click(screen.getByRole('menuitemradio', { name: 'Unread' }))
+    expect(await screen.findByRole('button', { name: 'Mail view: Unread' })).toBeVisible()
+    await waitFor(() =>
+      expect(searchMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ mailbox: 'inbox', unread: true }),
+      ),
+    )
+    availableWidth = 1000
+    await resize()
+    expect(screen.queryByRole('button', { name: 'Mail view: Unread' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Unread' })).toHaveAttribute('aria-selected', 'true')
+    intrinsicWidth = 1200
+    await resize()
+    expect(screen.getByRole('button', { name: 'Mail view: Unread' })).toBeVisible()
+    intrinsicWidth = 340
+    await resize()
+    expect(screen.getByRole('tab', { name: 'Unread' })).toBeVisible()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 test('starred is one atomic navigation from Inbox and clears unread', async () => {
@@ -2245,8 +2296,7 @@ test('drafts come from Gmail and say so when there are none', async () => {
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
+  await user.click(await screen.findByRole('tab', { name: 'Drafts' }))
 
   expect(await screen.findByText('No drafts')).toBeInTheDocument()
   expect(draftsMock).toHaveBeenCalled()
@@ -2309,9 +2359,8 @@ test('a failed composition save blocks thread, folder, compose, and account navi
   expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('unsaved words')
   expect(threadMock).not.toHaveBeenCalled()
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Sent' }))
-  expect(screen.getByRole('button', { name: 'Mailbox: Inbox' })).toBeInTheDocument()
+  await user.click(await screen.findByRole('tab', { name: 'Sent' }))
+  expect(screen.getByRole('tab', { name: 'Inbox' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('unsaved words')
 
   await user.click(screen.getByRole('button', { name: 'Compose new email' }))
