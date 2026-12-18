@@ -26,7 +26,37 @@ test('rejects invalid acceptance arguments before filesystem changes', async () 
     runProductionAppAcceptance({ evidence: '/tmp/not-created', scenario: 'unknown' }),
     /unknown production scenario/,
   )
+  await assert.rejects(
+    runProductionAppAcceptance({ evidence: '/tmp/not-created', bannerTarget: 'ended-codex' }),
+    /requires codex-banner scenario/,
+  )
+  await assert.rejects(
+    runProductionAppAcceptance({
+      evidence: '/tmp/not-created',
+      scenario: 'codex-banner',
+      bannerTarget: 'unknown',
+    }),
+    /unknown banner target/,
+  )
 })
+
+test(
+  'refuses ended Codex banners on unsupported platforms before creating evidence',
+  { skip: process.platform === 'linux' },
+  async () => {
+    const root = await temporaryRoot()
+    const evidence = join(root, 'evidence')
+    await assert.rejects(
+      runProductionAppAcceptance({
+        evidence,
+        scenario: 'codex-banner',
+        bannerTarget: 'ended-codex',
+      }),
+      /requires Linux PID namespace and process identity proof/,
+    )
+    await assert.rejects(access(evidence), { code: 'ENOENT' })
+  },
+)
 
 test(
   'recognizes Codex banner cancellation as a Linux-contained native scenario',

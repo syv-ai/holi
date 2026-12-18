@@ -29,6 +29,7 @@ export async function runLinuxProductionWorker({
   timeoutMs,
   scenario = 'notes',
   cancelWhenNativeReady = false,
+  bannerTarget = 'live',
 }) {
   const deadline = AbortSignal.timeout(timeoutMs)
   const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline
@@ -177,6 +178,8 @@ export async function runLinuxProductionWorker({
             )
               ? ['--scenario', scenario]
               : []),
+            '--banner-target',
+            bannerTarget,
             ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),
           ],
           {
