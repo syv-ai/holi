@@ -80,6 +80,21 @@ test('accepts bounded native message metadata without logging it', async () => {
   }
 })
 
+test('refuses deeply nested metadata without crashing the fixture', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const metadata = '{"content_item_metadata":' + '['.repeat(8000) + '0' + ']'.repeat(8000) + '}'
+    const value = JSON.stringify(body()).replace(
+      '"role":"user",',
+      '"role":"user","internal_chat_message_metadata_passthrough":' + metadata + ',',
+    )
+    assert.equal((await send(transport.port, { value })).status, 503)
+    assert.equal((await send(transport.port)).status, 200)
+  } finally {
+    await transport.close()
+  }
+})
+
 test('accepts native Codex tool declarations but emits only synthetic text', async () => {
   const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
   try {

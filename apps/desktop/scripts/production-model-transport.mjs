@@ -113,11 +113,17 @@ function inputRefusal(input) {
       return 'message-phase'
     const metadata = message.internal_chat_message_metadata_passthrough
     if (metadata !== undefined) {
+      let metadataLength
+      try {
+        metadataLength = JSON.stringify(metadata).length
+      } catch {
+        return 'message-metadata'
+      }
       if (
         !metadata ||
         typeof metadata !== 'object' ||
         Array.isArray(metadata) ||
-        JSON.stringify(metadata).length > 4096 ||
+        metadataLength > 4096 ||
         Object.keys(metadata).some(
           (key) =>
             !['turn_id', 'create_time', 'content_item_kinds', 'content_item_metadata'].includes(
