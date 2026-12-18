@@ -261,7 +261,7 @@ try {
     assert.deepEqual(after.writes, before.writes, 'hint key leaked to native input')
   }
   await wait(() => evaluate('typeof window.piHintFixture==="function"'), 'production renderer')
-  for (const caller of ['surface', 'agents'])
+  scenarios: for (const caller of ['surface', 'agents'])
     for (const theme of ['light', 'dark']) {
       const name = caller + '-' + theme
       await control({ mounted: false, path: caller, theme })
@@ -278,7 +278,7 @@ try {
         await snapshot('native-ready')
         child.kill('SIGTERM')
         outcome = 'cancelled'
-        break
+        break scenarios
       }
       await input('\u001b')
       await wait(async () => (await proof()).streams[0].closed, 'real native response cancellation')
@@ -455,6 +455,7 @@ try {
   }
 } catch (error) {
   failure = error
+  outcome = 'unverified'
   console.error(error)
 } finally {
   if (api && outcome !== 'cancelled')

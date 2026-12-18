@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, session } from 'electron'
 import { createPiTuiContext } from '../src/plugins/agent/test/fixtures/pi-tui-context'
@@ -19,16 +18,13 @@ const helper = process.env.HOLI_1322_HELPERS!
 const ptyHelper = process.env.HOLI_1322_PTY_HELPER!
 assert(root && evidence && bin && nodeBin && helper && ptyHelper)
 const remote = 'native-fixture/pi-links'
-const requireFromRoot = createRequire(join(root, 'package.json'))
-const helpers = requireFromRoot(helper) as Parameters<typeof createPiTuiContext>[0]['helpers']
+let helpers: Parameters<typeof createPiTuiContext>[0]['helpers']
 type NativeHandle = Awaited<
   ReturnType<NonNullable<Parameters<typeof createPiTuiContext>[0]['startOwned']>>
 >
-const { startOwnedPty } = requireFromRoot(ptyHelper) as {
-  startOwnedPty(
-    options: Record<string, unknown>,
-  ): Promise<NativeHandle & { waitForNativePid(timeout: number): Promise<number> }>
-}
+let startOwnedPty: (
+  options: Record<string, unknown>,
+) => Promise<NativeHandle & { waitForNativePid(timeout: number): Promise<number> }>
 type Context = Awaited<ReturnType<typeof createPiTuiContext>>
 type Slot = {
   context: Context
@@ -406,6 +402,8 @@ ipcMain.on('plugin:agent', (event, value) => {
   }
 })
 void (async () => {
+  helpers = await import(helper)
+  ;({ startOwnedPty } = await import(ptyHelper))
   await app.whenReady()
   const ses = session.defaultSession
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
