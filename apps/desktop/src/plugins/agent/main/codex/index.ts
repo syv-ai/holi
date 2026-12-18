@@ -1,6 +1,7 @@
 import { dirname } from 'node:path'
 import { isRunnable, resolveBin } from '../../../../main/plugin-api'
 import { buildAgentEnv } from '../claude/cli'
+import { hasCodexHistory } from '../native-history'
 import { personCodexHome, prepareCodexHome, releaseCodexHome } from './home'
 import { reconcileCodexSessionStart } from './hook-config'
 import { CONVERSATION_ID, PTY_SESSION_ID } from '../host/pty-sessions'
@@ -278,6 +279,10 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
     configure: async ({ root }) => {
       await reconcileCodexSessionStart(root)
       return { dir: personCodexHome(person()) }
+    },
+    async canResume(command, cwd, id) {
+      const home = command.env.CODEX_HOME ?? personCodexHome(person())
+      return hasCodexHistory(home, cwd, id)
     },
     terminal(target, opts = {}) {
       const path = bin()

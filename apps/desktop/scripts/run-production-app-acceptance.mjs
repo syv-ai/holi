@@ -247,13 +247,19 @@ export async function runProductionAppAcceptance({
   timeoutMs = deadlineMs,
   scenario = 'notes',
   cancelWhenNativeReady = false,
+  bannerTarget = 'live',
 } = {}) {
+  if (!['live', 'ended-codex'].includes(bannerTarget)) throw new TypeError('unknown banner target')
+  if (bannerTarget === 'ended-codex' && scenario !== 'codex-banner')
+    throw new TypeError('ended Codex banner target requires codex-banner scenario')
   if (
     ![
       'notes',
       'claude-inbox',
       'codex-inbox',
       'pi-inbox',
+      'codex-inbox-resume',
+      'pi-inbox-resume',
       'codex-banner',
       'codex-job-banner',
       'pi-banner',
@@ -263,7 +269,15 @@ export async function runProductionAppAcceptance({
     throw new TypeError('unknown production scenario')
   if (
     cancelWhenNativeReady &&
-    !['claude-inbox', 'codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner'].includes(scenario)
+    ![
+      'claude-inbox',
+      'codex-inbox',
+      'pi-inbox',
+      'codex-banner',
+      'pi-banner',
+      'codex-inbox-resume',
+      'pi-inbox-resume',
+    ].includes(scenario)
   )
     throw new TypeError('live native cancellation requires a native inbox scenario')
   if (
@@ -271,6 +285,8 @@ export async function runProductionAppAcceptance({
       'claude-inbox',
       'codex-inbox',
       'pi-inbox',
+      'codex-inbox-resume',
+      'pi-inbox-resume',
       'codex-banner',
       'codex-job-banner',
       'pi-banner',
@@ -293,6 +309,7 @@ export async function runProductionAppAcceptance({
       timeoutMs,
       scenario,
       cancelWhenNativeReady,
+      bannerTarget,
     })
   }
   if (process.platform === 'linux') {
@@ -327,6 +344,15 @@ export async function runProductionAppAcceptance({
   let runtime
   let app
   let client
+  const completion = ['codex-inbox-resume', 'pi-inbox-resume'].includes(scenario)
+    ? {
+        provider: scenario.startsWith('pi-') ? 'pi' : 'codex',
+        turns: [
+          { prompt: 'Holi resume acceptance first turn', reply: 'First local reply.' },
+          { prompt: 'Holi resume acceptance second turn', reply: 'Second local reply.' },
+        ],
+      }
+    : undefined
   let claude
   let codex
   let pi
@@ -381,6 +407,7 @@ export async function runProductionAppAcceptance({
       root: fixture,
       run: processRun(owned),
     })
+    if (completion) completion.cwd = profile.vaults[0].clone
     const bridgePort = await reservePort()
     let rendererPort
     do rendererPort = await reservePort()
@@ -389,13 +416,13 @@ export async function runProductionAppAcceptance({
       const stageRoot = dirname(await realpath(tmpdir()))
       const installation = join(
         stageRoot,
-        ['pi-inbox', 'pi-banner'].includes(scenario)
+        ['pi-inbox', 'pi-banner', 'pi-inbox-resume'].includes(scenario)
           ? 'pi-install'
           : scenario === 'claude-inbox'
             ? 'claude-install'
             : 'codex-install',
       )
-      const installVariable = ['pi-inbox', 'pi-banner'].includes(scenario)
+      const installVariable = ['pi-inbox', 'pi-banner', 'pi-inbox-resume'].includes(scenario)
         ? 'HOLI_PI_INSTALL'
         : scenario === 'claude-inbox'
           ? 'HOLI_CLAUDE_INSTALL'
@@ -415,7 +442,7 @@ export async function runProductionAppAcceptance({
           profile,
           signal: runSignal,
         })
-      else if (['pi-inbox', 'pi-banner'].includes(scenario)) {
+      else if (['pi-inbox', 'pi-banner', 'pi-inbox-resume'].includes(scenario)) {
         const nodeBin = join(runtime, 'pi-node-bin')
         await mkdir(nodeBin, { mode: 0o700 })
         await symlink(process.execPath, join(nodeBin, 'node'))
@@ -426,6 +453,7 @@ export async function runProductionAppAcceptance({
           installation,
           port,
           signal: runSignal,
+          ...(completion ? { completion } : {}),
         })
       } else
         codex = await prepareProductionCodex({
@@ -434,6 +462,7 @@ export async function runProductionAppAcceptance({
           installation,
           port,
           signal: runSignal,
+          ...(completion ? { completion } : {}),
           ...(scenario === 'codex-job-banner'
             ? {
                 completionFixture: {
@@ -460,6 +489,7 @@ export async function runProductionAppAcceptance({
                     args: [
                       ...pi.processBinding.nodeArgs,
                       pi.script,
+                      ...(pi.sessionDir ? ['--session-dir', pi.sessionDir] : []),
                       '--no-tools',
                       '--no-extensions',
                       '--no-skills',
@@ -502,7 +532,15 @@ export async function runProductionAppAcceptance({
         `agentProvider: ${pi ? 'pi' : claude ? 'claude' : 'codex'}\n`,
       )
     }
-    if (['codex-banner', 'codex-job-banner', 'pi-banner'].includes(scenario)) {
+    if (
+      [
+        'codex-banner',
+        'codex-job-banner',
+        'pi-banner',
+        'codex-inbox-resume',
+        'pi-inbox-resume',
+      ].includes(scenario)
+    ) {
       desktop = await startOwnedLinuxDesktop({
         owned,
         signal: runSignal,
@@ -594,6 +632,7 @@ export async function runProductionAppAcceptance({
           inspector: launched.inspector,
           profile,
           native,
+          completion,
           bridgePort,
           policyExecutable: process.env.HOLI_LINUX_POLICY,
           evidence: destination,
@@ -601,8 +640,11 @@ export async function runProductionAppAcceptance({
           root: runtime,
           run: processRun(owned),
           result: receipt.interaction,
-          applicationOutput: () => app.output(),
           desktop,
+          bannerTarget,
+          ...(scenario === 'codex-job-banner'
+            ? { applicationOutput: () => app.output() }
+            : { applicationOutput: launched.output }),
           onBannerVisible(visible) {
             if (!cancelWhenNativeReady) return
             receipt.cancellation = { trigger: 'visible-native-banner', ...visible }
@@ -610,7 +652,7 @@ export async function runProductionAppAcceptance({
             liveCancellation.abort(nativeCancellation)
           },
           onNativeReady(ready) {
-            if (desktop) return
+            if (desktop && !completion) return
             if (!cancelWhenNativeReady) return
             receipt.cancellation = { trigger: 'live-native-trust-prompt', ...ready }
             receipt.interaction.capture.fallback =
@@ -701,6 +743,24 @@ export async function runProductionAppAcceptance({
       await owned.stopAll()
       drained = owned.size === 0
       if (!drained) throw new Error('owned processes remain after cleanup')
+      if (bannerTarget === 'ended-codex') {
+        const cleanup = receipt.interaction?.cleanup
+        const terminalId = cleanup?.terminalId
+        const stdout = app?.output().stdout
+        if (!terminalId || !stdout || stdout.truncated)
+          throw new Error('owned Codex terminal exit evidence is unavailable or truncated')
+        const exits = stdout.tail
+          .split(/\r?\n/u)
+          .map((line) => /^\[agent-terminals\] terminal (.+) exited \(code (-?\d+)\)$/u.exec(line))
+          .filter((match) => match?.[1] === terminalId)
+        if (
+          exits.length !== 1 ||
+          cleanup.nativeExitAck?.terminalId !== terminalId ||
+          cleanup.nativeExitAck.exitCode !== Number(exits[0][2]) ||
+          cleanup.nativeExitAck.source !== 'owned-main-stdout'
+        )
+          throw new Error('owned Codex terminal exit acknowledgement did not survive cleanup')
+      }
     } catch (error) {
       cleanupError ??= error
     }
@@ -723,6 +783,7 @@ export async function runProductionAppAcceptance({
         .map((request) => ({ ...request }))
       if (native.requestLogOverflow)
         cleanupError ??= new Error('Synthetic Codex request log overflowed')
+      const resumeScenario = ['codex-inbox-resume', 'pi-inbox-resume'].includes(scenario)
       if (scenario === 'codex-job-banner') {
         const allowed = observation.generationRequests
         if (primaryError) observation.completionValidation = 'not reached'
@@ -742,6 +803,22 @@ export async function runProductionAppAcceptance({
           cleanupError ??= new Error(
             'Native jobs did not consume exactly the two authorized completions',
           )
+      } else if (resumeScenario && !cancelWhenNativeReady) {
+        observation.generationReceipt = {
+          completedCount: native.completedCount,
+          validationOutcome: native.validationOutcome,
+        }
+        if (native.completedCount !== 2 || native.validationOutcome !== 'complete')
+          cleanupError ??= new Error(
+            'Native resume fixture did not validate two completed local generations',
+          )
+      } else if (cancelWhenNativeReady) {
+        observation.generationReceipt = {
+          completedCount: 0,
+          validationOutcome: 'cancelled-before-generation',
+        }
+        if ((native.completedCount ?? 0) !== 0 || observation.generationRequests.length > 0)
+          cleanupError ??= new Error('Native cancellation generated a request before readiness')
       } else if (observation.generationRequests.length > 0)
         cleanupError ??= new Error('Native agent attempted a generation request')
     }
@@ -824,6 +901,9 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
   const scenarioIndex = args.indexOf('--scenario')
   const scenario = scenarioIndex >= 0 ? args[scenarioIndex + 1] : 'notes'
   if (scenarioIndex >= 0) args.splice(scenarioIndex, 2)
+  const bannerTargetIndex = args.indexOf('--banner-target')
+  const bannerTarget = bannerTargetIndex >= 0 ? args[bannerTargetIndex + 1] : 'live'
+  if (bannerTargetIndex >= 0) args.splice(bannerTargetIndex, 2)
   const cancelIndex = args.indexOf('--cancel-when-native-ready')
   const cancelWhenNativeReady = cancelIndex >= 0
   if (cancelWhenNativeReady) args.splice(cancelIndex, 1)
@@ -837,6 +917,8 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
       'claude-inbox',
       'codex-inbox',
       'pi-inbox',
+      'codex-inbox-resume',
+      'pi-inbox-resume',
       'codex-banner',
       'codex-job-banner',
       'pi-banner',
@@ -844,7 +926,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
     ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|codex-inbox|pi-inbox|codex-banner|codex-job-banner|pi-banner [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|codex-inbox|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {
@@ -865,8 +947,22 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
       signal: controller.signal,
       scenario,
       cancelWhenNativeReady,
+      bannerTarget,
     })
-      .then((receipt) => console.log(JSON.stringify(receipt, null, 2)))
+      .then((receipt) =>
+        console.log(
+          JSON.stringify(
+            {
+              status: receipt.status,
+              scenario: receipt.scenario,
+              evidence,
+              cleanup: receipt.cleanup,
+            },
+            null,
+            2,
+          ),
+        ),
+      )
       .catch((error) => {
         console.error(error.message)
         process.exitCode = 1

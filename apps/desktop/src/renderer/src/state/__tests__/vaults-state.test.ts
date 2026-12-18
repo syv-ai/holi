@@ -501,6 +501,56 @@ describe('vaults', () => {
     expect(holi.calls.filter((call) => call.path === 'settings.read')).toHaveLength(2)
   })
 
+  it('follows superseded settings reads until navigation settings publish', async () => {
+    const settingsReads = [deferred<unknown>(), deferred<unknown>(), deferred<unknown>()]
+    holi = installFakeHoli((op) => {
+      if (op.path === 'vaults.open') return snapshot()
+      if (op.path === 'settings.read')
+        return settingsReads[
+          holi!.calls.filter((call) => call.path === 'settings.read').length - 1
+        ]!.promise
+      return undefined
+    })
+    const store = createStore()
+    const handled = atom<string[]>([])
+    const plugin: RendererPlugin = {
+      info: { id: 'target', label: 'Target', default: true },
+      events: {
+        open: ({ remote }, target) => target.set(handled, (events) => [...events, remote]),
+      },
+    }
+    store.set(installedPluginsAtom, [plugin])
+    store.set(activeRemoteAtom, 'syv-ai/origin')
+    store.set(openedRemoteAtom, 'syv-ai/origin')
+    unsubscribe = subscribeToVault(store, [plugin])
+
+    holi.pushNavigate({
+      remote: 'syv-ai/target',
+      plugin: 'target',
+      name: 'open',
+      payload: {},
+      provenance: 'user',
+    })
+    await vi.waitFor(() =>
+      expect(holi?.calls.filter((call) => call.path === 'settings.read')).toHaveLength(1),
+    )
+    void store.set(loadVaultSettingsAtom, { force: true })
+    await vi.waitFor(() =>
+      expect(holi?.calls.filter((call) => call.path === 'settings.read')).toHaveLength(2),
+    )
+    settingsReads[0]!.resolve({ ...VAULT_SETTING_DEFAULTS, warnings: [] })
+    await Promise.resolve()
+    void store.set(loadVaultSettingsAtom, { force: true })
+    await vi.waitFor(() =>
+      expect(holi?.calls.filter((call) => call.path === 'settings.read')).toHaveLength(3),
+    )
+    settingsReads[1]!.resolve({ ...VAULT_SETTING_DEFAULTS, warnings: [] })
+    await Promise.resolve()
+    expect(store.get(handled)).toEqual([])
+    settingsReads[2]!.resolve({ ...VAULT_SETTING_DEFAULTS, warnings: [] })
+    await vi.waitFor(() => expect(store.get(handled)).toEqual(['syv-ai/target']))
+  })
+
   it('does not dispatch delayed settings after the destination leaves and returns', async () => {
     const settings = deferred<unknown>()
     holi = installFakeHoli((op) => {

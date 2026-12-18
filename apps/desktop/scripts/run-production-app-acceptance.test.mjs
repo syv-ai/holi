@@ -23,6 +23,14 @@ test('rejects invalid acceptance arguments before filesystem changes', async () 
     /live native cancellation requires a native inbox scenario/,
   )
   await assert.rejects(
+    runProductionAppAcceptance({
+      evidence: '/tmp/not-created',
+      scenario: 'codex-job-banner',
+      cancelWhenNativeReady: true,
+    }),
+    /live native cancellation requires a native inbox scenario/,
+  )
+  await assert.rejects(
     runProductionAppAcceptance({ evidence: '/tmp/not-created', scenario: 'unknown' }),
     /unknown production scenario/,
   )
@@ -41,6 +49,17 @@ test(
     )
   },
 )
+
+test('rejects ended Codex banners for job notifications before filesystem changes', async () => {
+  await assert.rejects(
+    runProductionAppAcceptance({
+      evidence: '/tmp/not-created',
+      scenario: 'codex-job-banner',
+      bannerTarget: 'ended-codex',
+    }),
+    /requires codex-banner scenario/,
+  )
+})
 
 test(
   'recognizes Codex banner cancellation as a Linux-contained native scenario',

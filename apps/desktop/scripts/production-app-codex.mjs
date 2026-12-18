@@ -3,6 +3,7 @@ import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { verifyCodexTuiProvenance } from '../../../scripts/codex-tui-provenance.mjs'
 import { listNativeProcesses, listPtySession } from './production-native-processes.mjs'
+import { readCompletedHistory } from './production-native-history.mjs'
 
 async function refuseSystemCodexConfiguration() {
   try {
@@ -104,6 +105,7 @@ export async function prepareProductionCodex({
   signal,
   installation,
   port,
+  completion,
   completionFixture,
 }) {
   signal?.throwIfAborted()
@@ -118,7 +120,7 @@ export async function prepareProductionCodex({
     `sandbox_mode = "read-only"\nmodel = "gpt-5.1-codex-mini"\nmodel_provider = "synthetic"\nweb_search = "disabled"\ncheck_for_update_on_startup = false\n\n[model_providers.synthetic]\nname = "Synthetic local fixture"\nbase_url = "http://127.0.0.1:${port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n\n[analytics]\nenabled = false\n`,
     { mode: 0o600, flag: 'wx' },
   )
-  const transport = await prepareProductionModelTransport({ port, completionFixture })
+  const transport = await prepareProductionModelTransport({ port, completion, completionFixture })
   return {
     provider: 'codex',
     provenance,
@@ -128,6 +130,15 @@ export async function prepareProductionCodex({
     endpoint: transport.endpoint,
     port: transport.port,
     requests: transport.requests,
+    readCompletedHistory({ cwd, conversationId, markers }) {
+      return readCompletedHistory({ provider: 'codex', config, cwd, conversationId, markers })
+    },
+    get completedCount() {
+      return transport.completedCount
+    },
+    get validationOutcome() {
+      return transport.validationOutcome
+    },
     get requestLogOverflow() {
       return transport.requestLogOverflow
     },

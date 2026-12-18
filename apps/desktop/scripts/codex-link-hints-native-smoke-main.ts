@@ -34,36 +34,52 @@ let cleanupWork: Promise<void> | undefined
 let starting: Promise<unknown> | undefined
 let failure: string | undefined
 let geometry: { cols: number; rows: number } | undefined
+const resizeReceipts: Array<{
+  requested: { cols: number; rows: number }
+  applied: { columns: number; rows: number }
+  outputBefore: number
+  nativePid: number
+  terminalId: string
+}> = []
+let resizeTail: Promise<void> = Promise.resolve()
 let fixtureMode: 'success' | 'approval' | undefined
 const lease = () => !cleanupWork
 const nativeEvents: string[] = []
-const proof = () => ({
-  native:
-    win && !win.isDestroyed()
-      ? {
-          visible: win.isVisible(),
-          focused: win.isFocused(),
-          events: nativeEvents,
-        }
-      : null,
-  offset: Buffer.byteLength(mirror),
-  output: mirror,
-  writes,
-  opened,
-  operations,
-  terminalId,
-  sessionId,
-  remote,
-  owners,
-  containment,
-  geometry,
-  error: failure,
-  snapshot: target?.snapshot(),
-})
+const nativePids: number[] = []
+const proof = async () => {
+  const snapshot = target?.snapshot()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  return {
+    native:
+      win && !win.isDestroyed()
+        ? {
+            visible: win.isVisible(),
+            focused: win.isFocused(),
+            events: nativeEvents,
+          }
+        : null,
+    offset: Buffer.byteLength(mirror),
+    output: mirror,
+    writes,
+    opened,
+    operations,
+    terminalId,
+    sessionId,
+    remote,
+    owners,
+    containment,
+    geometry,
+    resizeReceipts,
+    nativePids,
+    error: failure,
+    snapshot,
+  }
+}
 const cleanup = () =>
   (cleanupWork ??= (async () => {
     const errors: unknown[] = []
     await starting?.catch(() => {})
+    await resizeTail
     detach()
     for (const context of [...contexts].reverse()) {
       try {
@@ -83,7 +99,7 @@ const cleanup = () =>
       join(evidence, 'native-proof.json'),
       JSON.stringify(
         {
-          ...proof(),
+          ...(await proof()),
           contexts: contexts.map((context) => context.snapshot()),
           cleanup: {
             bridgeClosed,
@@ -147,7 +163,17 @@ const start = async (input: { cols: number; rows: number; mode: 'success' | 'app
           'Descendant network containment unproven',
         )
         containment.push({ policy, ...probe })
-        return startOwnedPty(options)
+        const handle = await startOwnedPty(options)
+        try {
+          assert(handle.waitForNativePid, 'Native PTY readiness seam missing')
+          const nativePid = await handle.waitForNativePid(5000)
+          assert(Number.isInteger(nativePid), 'Native PTY identity missing')
+          nativePids.push(nativePid)
+          return handle
+        } catch (error) {
+          await handle.close()
+          throw error
+        }
       },
     })
     target = context
@@ -205,16 +231,52 @@ ipcMain.on('plugin:agent', (event, value) => {
   if (value.remote !== remote || value.payload?.id !== (terminalId ?? 'codex-1') || cleanupWork)
     return
   if (value.name === 'pty-resize') {
-    geometry = { cols: value.payload.cols, rows: value.payload.rows }
+    const requested = { cols: value.payload.cols, rows: value.payload.rows }
+    if (!Number.isInteger(requested.cols) || !Number.isInteger(requested.rows)) return
+    geometry = requested
+    if (!terminalId || !target) return
+    const captured = target
+    const capturedId = terminalId
+    const capturedLease = lease
+    resizeTail = resizeTail
+      .then(async () => {
+        if (target !== captured || terminalId !== capturedId || cleanupWork) return
+        const outputBefore = Buffer.byteLength(mirror)
+        const applied = await captured.terminals.resize(
+          capturedId,
+          requested.cols,
+          requested.rows,
+          capturedLease,
+        )
+        if (!applied || target !== captured || terminalId !== capturedId) return
+        resizeReceipts.push({
+          requested,
+          applied,
+          outputBefore,
+          nativePid: nativePids.at(-1)!,
+          terminalId: capturedId,
+        })
+      })
+      .catch((error) => {
+        failure = String(error)
+      })
     return
   }
   if (!target) return
   if (value.name === 'pty-write') {
     assert(typeof value.payload.data === 'string' && value.payload.data.length <= 65536)
-    writes.push({ id: terminalId!, data: value.payload.data })
-    void target.terminals.write(terminalId!, value.payload.data, lease).catch((error) => {
-      failure = String(error)
-    })
+    const captured = target
+    const capturedId = terminalId!
+    const data = value.payload.data
+    writes.push({ id: capturedId, data })
+    resizeTail = resizeTail
+      .then(async () => {
+        if (target !== captured || terminalId !== capturedId || cleanupWork) return
+        await captured.terminals.write(capturedId, data, lease)
+      })
+      .catch((error) => {
+        failure = String(error)
+      })
   }
 })
 ipcMain.handle('holi:trpc', async (event, operation) => {
@@ -230,7 +292,7 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
     operations.push('fixture.native-editor-redraw')
     return { ok: true, data: null }
   }
-  if (operation.path === 'fixture.proof') return { ok: true, data: proof() }
+  if (operation.path === 'fixture.proof') return { ok: true, data: await proof() }
   if (operation.path === 'fixture.capture') {
     assert(win && !win.isDestroyed(), 'Native capture window is unavailable')
     const image = await win.webContents.capturePage(undefined, {

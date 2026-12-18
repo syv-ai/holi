@@ -4,6 +4,20 @@ import { createServer } from 'node:http'
 
 const MAX_REQUEST_BYTES = 1024 * 1024
 const MAX_WIRE_BYTES = 1024 * 1024
+const RESUME_BODY_BYTES = 65536
+const textOf = (content) =>
+  typeof content === 'string'
+    ? content
+    : Array.isArray(content)
+      ? content.every(
+          (part) =>
+            part &&
+            ['input_text', 'output_text', 'text'].includes(part.type) &&
+            typeof part.text === 'string',
+        )
+        ? content.map((part) => part.text).join('')
+        : null
+      : ''
 const MODEL = 'gpt-5.1-codex-mini'
 const PROMPT = 'Holi synthetic job notification fixture'
 const ANSWER = 'Synthetic local job completed.'
@@ -61,7 +75,7 @@ function toolRefusal(tools) {
   for (const tool of tools) {
     if (!tool || typeof tool !== 'object' || Array.isArray(tool)) return 'not-object'
     if (tool.type === 'namespace') {
-      if (!IDENTIFIER.test(tool.name)) return 'identifier'
+      if (typeof tool.name !== 'string' || !IDENTIFIER.test(tool.name)) return 'identifier'
       if (!Array.isArray(tool.tools)) return 'not-array'
       if (Object.keys(tool).some((key) => !NAMESPACE_FIELDS.includes(key)))
         return 'unsupported-type'
@@ -224,11 +238,34 @@ function streamingResponse(response, fixture, responseId) {
   return responseId
 }
 
-export async function prepareProductionModelTransport({ port, completionFixture }) {
+export async function prepareProductionModelTransport({ port, completion, completionFixture }) {
+  if (completion !== undefined && completionFixture !== undefined)
+    throw new TypeError('completion and completionFixture are mutually exclusive')
+  if (
+    completion !== undefined &&
+    (!completion ||
+      !['codex', 'pi'].includes(completion.provider) ||
+      !Array.isArray(completion.turns) ||
+      completion.turns.length !== 2 ||
+      completion.turns.some(
+        (turn) =>
+          !turn ||
+          typeof turn.prompt !== 'string' ||
+          typeof turn.reply !== 'string' ||
+          !turn.prompt ||
+          !turn.reply ||
+          turn.prompt.length > 4096 ||
+          turn.reply.length > 4096,
+      ))
+  )
+    throw new Error('Invalid synthetic completion fixture')
   const fixture = completionFixture && { ...completionFixture }
   if (completionFixture !== undefined && !validFixture(fixture))
     throw new TypeError('invalid bounded synthetic completion fixture')
-  const maxWireBytes = fixture ? MAX_WIRE_BYTES : 65536
+  const maxWireBytes = fixture ? MAX_WIRE_BYTES : RESUME_BODY_BYTES
+  const resumeEnabled = completion !== undefined
+  let completedCount = 0
+  let validationOutcome = 'pending'
   let admitted = 0
   let closed = false
   let requestLogOverflow = false
@@ -256,7 +293,7 @@ export async function prepareProductionModelTransport({ port, completionFixture 
         oversized = true
         entry.completion = 'oversized'
         request.destroy()
-      } else if (fixture) chunks.push(chunk)
+      } else if (fixture || resumeEnabled) chunks.push(chunk)
     })
     request.on('end', () => {
       if (closed || response.destroyed) return
@@ -265,7 +302,9 @@ export async function prepareProductionModelTransport({ port, completionFixture 
       try {
         let bytes = Buffer.concat(chunks)
         const encoding = request.headers['content-encoding']
-        if (encoding === 'gzip') bytes = gunzipSync(bytes, { maxOutputLength: MAX_REQUEST_BYTES })
+        if (encoding === 'gzip' && fixture)
+          bytes = gunzipSync(bytes, { maxOutputLength: MAX_REQUEST_BYTES })
+        else if (encoding === 'gzip') throw new Error('unsupported encoding')
         else if (encoding && encoding !== 'identity') throw new Error('unsupported encoding')
         if (bytes.length > MAX_REQUEST_BYTES) throw new Error('oversized')
         body = JSON.parse(bytes.toString('utf8'))
@@ -277,8 +316,133 @@ export async function prepareProductionModelTransport({ port, completionFixture 
         return
       }
       let refusal = null
-      if (!fixture) refusal = 'fixture'
-      else if (request.method !== 'POST' || request.url !== '/v1/responses') refusal = 'path'
+      if (!fixture && !resumeEnabled) refusal = 'fixture'
+      else if (resumeEnabled) {
+        const messages = body?.input ?? body?.messages
+        const nativeContext = (item) => {
+          if (!item || !['system', 'developer', 'user'].includes(item.role)) return false
+          const text = textOf(item.content)
+          return (
+            typeof text === 'string' &&
+            !!text &&
+            (item.role !== 'user' ||
+              (typeof completion.cwd === 'string' &&
+                (text.startsWith('# AGENTS.md instructions for ' + completion.cwd + '\n') ||
+                  (text.startsWith('<environment_context>') &&
+                    text.includes('<cwd>' + completion.cwd + '</cwd>')))))
+          )
+        }
+        const conversation = Array.isArray(messages)
+          ? messages.filter((item) => !nativeContext(item))
+          : null
+        const expected = completion.turns[completedCount]
+        const roles = completedCount === 0 ? ['user'] : ['user', 'assistant', 'user']
+        const expectedText =
+          completedCount === 0
+            ? [expected?.prompt]
+            : [completion.turns[0].prompt, completion.turns[0].reply, expected?.prompt]
+        const valid =
+          request.method === 'POST' &&
+          request.url ===
+            (completion.provider === 'codex' ? '/v1/responses' : '/v1/chat/completions') &&
+          body &&
+          body.stream === true &&
+          completedCount < 2 &&
+          Array.isArray(conversation) &&
+          conversation.length === roles.length &&
+          conversation.every(
+            (item, index) =>
+              item && item.role === roles[index] && textOf(item.content) === expectedText[index],
+          )
+        if (!valid) {
+          entry.generation = 'refused'
+          validationOutcome = completedCount === 2 ? 'complete' : 'refused'
+          response.writeHead(400, { 'content-type': 'application/json', connection: 'close' })
+          response.end('{"error":{"message":"Synthetic local fixture refused request"}}')
+          return
+        }
+        completedCount++
+        entry.generation = 'completed'
+        validationOutcome = completedCount === 2 ? 'complete' : 'incomplete'
+        const reply = completion.turns[completedCount - 1].reply
+        const id = `local-${completedCount}`
+        const itemId = `${id}-message`
+        const events =
+          completion.provider === 'codex'
+            ? [
+                { type: 'response.created', response: { id, status: 'in_progress' } },
+                {
+                  type: 'response.output_item.added',
+                  output_index: 0,
+                  item: { id: itemId, type: 'message', role: 'assistant', content: [] },
+                },
+                {
+                  type: 'response.content_part.added',
+                  item_id: itemId,
+                  output_index: 0,
+                  content_index: 0,
+                  part: { type: 'output_text', text: '' },
+                },
+                {
+                  type: 'response.output_text.delta',
+                  item_id: itemId,
+                  output_index: 0,
+                  content_index: 0,
+                  delta: reply,
+                },
+                {
+                  type: 'response.output_text.done',
+                  item_id: itemId,
+                  output_index: 0,
+                  content_index: 0,
+                  text: reply,
+                },
+                {
+                  type: 'response.content_part.done',
+                  item_id: itemId,
+                  output_index: 0,
+                  content_index: 0,
+                  part: { type: 'output_text', text: reply },
+                },
+                {
+                  type: 'response.output_item.done',
+                  output_index: 0,
+                  item: {
+                    id: itemId,
+                    type: 'message',
+                    role: 'assistant',
+                    content: [{ type: 'output_text', text: reply }],
+                  },
+                },
+                {
+                  type: 'response.completed',
+                  response: {
+                    id,
+                    status: 'completed',
+                    output: [
+                      {
+                        id: itemId,
+                        type: 'message',
+                        role: 'assistant',
+                        content: [{ type: 'output_text', text: reply }],
+                      },
+                    ],
+                  },
+                },
+              ].map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+            : [
+                `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`,
+                `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content: reply }, finish_reason: null }] })}\n\n`,
+                `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
+                'data: [DONE]\n\n',
+              ]
+        response.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          connection: 'close',
+        })
+        response.end(events.join(''))
+        return
+      } else if (request.method !== 'POST' || request.url !== '/v1/responses') refusal = 'path'
       else if (!body || typeof body !== 'object' || Array.isArray(body)) refusal = 'encoding'
       else if (body.model !== MODEL) refusal = 'model'
       else if (inputRefusal(body.input)) {
@@ -325,6 +489,12 @@ export async function prepareProductionModelTransport({ port, completionFixture 
     requests,
     get requestLogOverflow() {
       return requestLogOverflow
+    },
+    get completedCount() {
+      return completedCount
+    },
+    get validationOutcome() {
+      return validationOutcome
     },
     get pendingCompletionCount() {
       return held.length

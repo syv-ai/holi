@@ -1,0 +1,156 @@
+name: Ended Codex owned-banner acceptance
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ended-codex-banner-acceptance.yml'
+      - 'apps/desktop/scripts/run-production-app-acceptance.mjs'
+      - 'apps/desktop/scripts/production-app-linux.mjs'
+      - 'apps/desktop/scripts/production-app-codex.mjs'
+      - 'apps/desktop/scripts/production-app-inbox-scenario.mjs'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag, or commit to accept
+        required: true
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ended-codex-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ended-codex-banner:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Record source provenance
+        env:
+          REQUESTED_REF: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/holi-ended-codex-acceptance"
+          {
+            printf 'workflow_ref=%s\n' "$GITHUB_WORKFLOW_REF"
+            printf 'workflow_sha=%s\n' "$GITHUB_WORKFLOW_SHA"
+            printf 'requested_ref=%s\n' "$REQUESTED_REF"
+            printf 'checkout_sha=%s\n' "$(git rev-parse HEAD)"
+            printf 'runner_os=%s\n' "$(uname -a)"
+          } | tee "$RUNNER_TEMP/holi-ended-codex-acceptance/provenance.txt"
+
+      - name: Stage system tools without elevated privileges
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/holi-ended-codex-tools"
+          packages="$root/packages"
+          prefix="$root/prefix"
+          mkdir -p "$packages/partial" "$prefix"
+          apt-get -o Debug::NoLocking=true \
+            -o Dir::Cache::archives="$packages" \
+            -o Dir::State::extended_states="$root/extended-states" \
+            --download-only --assume-yes --no-install-recommends --no-upgrade install \
+            libxres-dev libx11-dev xvfb xauth iproute2 dbus-x11 \
+            openbox dunst xdotool x11-utils xterm ffmpeg
+          pushd "$packages"
+          apt-get download libxres1 libxres-dev libpulse0
+          popd
+          for package in "$packages"/*.deb; do
+            dpkg-deb --extract "$package" "$prefix"
+          done
+          printf '%s\n' "$prefix/usr/bin" "$prefix/usr/sbin" >> "$GITHUB_PATH"
+          printf 'LD_LIBRARY_PATH=%s\n' "$prefix/usr/lib/x86_64-linux-gnu:$prefix/usr/lib/x86_64-linux-gnu/pulseaudio${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          printf 'XDG_DATA_DIRS=%s\n' "$prefix/usr/share:/usr/local/share:/usr/share" >> "$GITHUB_ENV"
+          printf 'XDG_CONFIG_DIRS=%s\n' "$prefix/etc/xdg:/etc/xdg" >> "$GITHUB_ENV"
+
+      - name: Validate staged recorder dependencies
+        run: |
+          set -euo pipefail
+          ffmpeg -version
+          ffprobe -version
+
+      - uses: pnpm/action-setup@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Verify the native namespace prerequisites
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          unshare --user --map-current-user --net --pid --fork --mount-proc --keep-caps \
+            /bin/bash -c 'ip link set lo up'
+
+      - name: Build the production application
+        id: build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node apps/desktop/node_modules/electron/install.js
+          pnpm --filter @holi/desktop run rebuild:natives
+          pnpm --filter @holi/desktop build
+
+      - name: Compile XRes ownership helper
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/holi-ended-codex-tools/prefix"
+          cc -O2 -Wall -Wextra -Werror \
+            -I"$prefix/usr/include" -L"$prefix/usr/lib/x86_64-linux-gnu" \
+            apps/desktop/scripts/production-app-linux-xres-client-pid.c \
+            -o "$RUNNER_TEMP/holi-ended-codex-acceptance/xres-client-pid" -lXRes -lX11
+
+      - name: Run Linux runner regressions
+        run: |
+          node --test apps/desktop/scripts/run-production-app-acceptance.test.mjs \
+            apps/desktop/scripts/production-app-linux.test.mjs \
+            apps/desktop/scripts/production-app-codex.test.mjs \
+            apps/desktop/scripts/production-app-linux-desktop.test.mjs \
+            apps/desktop/scripts/production-native-processes.test.mjs
+
+      - name: Click the owned banner after the native Codex session ends
+        id: ordinary
+        env:
+          HOLI_XRES_HELPER: ${{ runner.temp }}/holi-ended-codex-acceptance/xres-client-pid
+        run: |
+          pnpm --filter @holi/desktop smoke:production-app \
+            --scenario codex-banner --banner-target ended-codex \
+            --evidence "$RUNNER_TEMP/holi-ended-codex-acceptance/ordinary"
+
+      - name: Cancel with a visible owned ended-Codex banner
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.ordinary.outcome != 'skipped' }}
+        env:
+          HOLI_XRES_HELPER: ${{ runner.temp }}/holi-ended-codex-acceptance/xres-client-pid
+        run: |
+          pnpm --filter @holi/desktop smoke:production-app \
+            --scenario codex-banner --banner-target ended-codex --cancel-when-native-ready \
+            --evidence "$RUNNER_TEMP/holi-ended-codex-acceptance/cancel-visible"
+
+      - name: Preserve the ordinary live Codex banner route
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.ordinary.outcome != 'skipped' }}
+        env:
+          HOLI_XRES_HELPER: ${{ runner.temp }}/holi-ended-codex-acceptance/xres-client-pid
+        run: |
+          pnpm --filter @holi/desktop smoke:production-app \
+            --scenario codex-banner \
+            --evidence "$RUNNER_TEMP/holi-ended-codex-acceptance/live"
+
+      - name: Upload acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ended-codex-owned-banner-${{ github.run_id }}
+          path: ${{ runner.temp }}/holi-ended-codex-acceptance
+          if-no-files-found: error
+          retention-days: 7

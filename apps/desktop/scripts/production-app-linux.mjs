@@ -29,6 +29,7 @@ export async function runLinuxProductionWorker({
   timeoutMs,
   scenario = 'notes',
   cancelWhenNativeReady = false,
+  bannerTarget = 'live',
 }) {
   const deadline = AbortSignal.timeout(timeoutMs)
   const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline
@@ -67,13 +68,15 @@ export async function runLinuxProductionWorker({
         run: (command, args, options) => owned.run(command, args, options),
         signal: bounded,
       })
-    } else if (['pi-inbox', 'pi-banner'].includes(scenario)) {
+    } else if (['pi-inbox', 'pi-banner', 'pi-inbox-resume'].includes(scenario)) {
       piInstall = await stageProductionPi({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
         signal: bounded,
       })
-    } else if (['codex-inbox', 'codex-banner', 'codex-job-banner'].includes(scenario)) {
+    } else if (
+      ['codex-inbox', 'codex-banner', 'codex-job-banner', 'codex-inbox-resume'].includes(scenario)
+    ) {
       codexInstall = await stageProductionCodex({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -181,9 +184,13 @@ export async function runLinuxProductionWorker({
               'codex-banner',
               'codex-job-banner',
               'pi-banner',
+              'codex-inbox-resume',
+              'pi-inbox-resume',
             ].includes(scenario)
               ? ['--scenario', scenario]
               : []),
+            '--banner-target',
+            bannerTarget,
             ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),
           ],
           {

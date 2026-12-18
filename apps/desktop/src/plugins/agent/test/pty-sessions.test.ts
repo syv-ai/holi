@@ -107,6 +107,31 @@ describe('nameOf', () => {
 })
 
 describe('sessions Holi runs', () => {
+  it('refuses archived native sessions without history before opening a terminal and retains the archive', async () => {
+    const id = 'p0123456789ab'
+    const conversationId = '123e4567-e89b-42d3-a456-426614174000'
+    const rows: import('../main/claude/listing').SessionSummary[] = [
+      {
+        id,
+        provider: 'pi',
+        name: 'Archived work',
+        state: 'idle',
+        startedAt: 1,
+        conversationId,
+      },
+    ]
+    const t = setup('pi', {
+      read: async () => rows,
+      write: async (next) => {
+        rows.splice(0, rows.length, ...next)
+      },
+    })
+    t.provider.canResume = async () => false
+    const result = await t.sessions.reopen(id, {}, () => true)
+    expect(result).toMatchObject({ ok: false })
+    expect(t.opened).toHaveLength(0)
+    expect(await t.sessions.past()).toEqual(rows)
+  })
   it('clears retained Pi input status on exit and ignores stale reports after id reuse', async () => {
     const t = setup('pi')
     const res = await t.sessions.start('pi', {}, () => true)
@@ -389,13 +414,17 @@ describe('sessions Holi runs', () => {
     if (!resumed.ok) throw new Error(resumed.message)
     expect(t.asked[0]?.resume).toBe(resumeId)
     expect(t.asked[0]?.conversation).toBeUndefined()
-    expect(t.sessions.sessions()[0]?.conversationId).toBeUndefined()
+    expect(t.sessions.sessions()[0]?.conversationId).toBe(resumeId)
     const resumedGeneration = t.asked[0]?.generation
     if (resumedGeneration === undefined) throw new Error('Resume generation was not supplied')
     expect(
       t.sessions.bindConversation('codex', resumed.sessionId, resumedGeneration, nativeId),
+    ).toBe(false)
+    expect(t.sessions.sessions()[0]?.conversationId).toBe(resumeId)
+    expect(
+      t.sessions.bindConversation('codex', resumed.sessionId, resumedGeneration, resumeId),
     ).toBe(true)
-    expect(t.sessions.sessions()[0]?.conversationId).toBe(nativeId)
+    expect(t.sessions.sessions()[0]?.conversationId).toBe(resumeId)
     await t.sessions.stop(resumed.sessionId)
 
     const picker = await t.sessions.start('codex', { resume: 'pick' }, () => true)
@@ -629,12 +658,32 @@ describe('sessions Holi runs', () => {
       expect.objectContaining({ id: started.sessionId, conversationId: originalId }),
     ])
 
+    const mismatch = setup('codex', store)
+    const mismatchedReopen = await mismatch.sessions.reopen(started.sessionId, {}, () => true)
+    expect(mismatchedReopen).toMatchObject({ ok: true })
+    const mismatchedGeneration = mismatch.asked[0]?.generation
+    if (!mismatchedGeneration) throw new Error('Codex generation missing')
+    const otherId = '323e4567-e89b-42d3-a456-426614174000'
+    expect(
+      mismatch.sessions.bindConversation('codex', started.sessionId, mismatchedGeneration, otherId),
+    ).toBe(false)
+    expect(mismatch.sessions.sessions()[0]?.conversationId).toBe(originalId)
+    expect(
+      mismatch.sessions.completeTurn('codex', started.sessionId, mismatchedGeneration, {
+        conversationId: otherId,
+      }),
+    ).toBe(false)
+    await mismatch.sessions.stop(started.sessionId)
+
     const bound = setup('codex', store)
     const reopenedBound = await bound.sessions.reopen(started.sessionId, {}, () => true)
     expect(reopenedBound).toMatchObject({ ok: true })
     const generation = bound.asked[0]?.generation
     if (!generation) throw new Error('Codex generation missing')
     const actualId = '223e4567-e89b-42d3-a456-426614174000'
+    expect(
+      bound.sessions.bindConversation('codex', started.sessionId, generation, originalId),
+    ).toBe(true)
     expect(bound.sessions.bindConversation('codex', started.sessionId, generation, actualId)).toBe(
       true,
     )

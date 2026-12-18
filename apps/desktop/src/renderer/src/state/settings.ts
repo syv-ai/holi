@@ -71,9 +71,11 @@ export const loadVaultSettingsAtom = atom(
       if (revision === get(settingsReadRevisionAtom) && get(activeRemoteAtom) === remote) {
         set(vaultSettingsAtom, { remote, settings })
       }
-      if (revision !== get(settingsReadRevisionAtom)) {
-        const latest = get(inFlightSettingsReadAtom)
-        if (latest?.remote === remote && latest.revision > revision) return await latest.promise
+      let latest = get(inFlightSettingsReadAtom)
+      while (latest?.remote === remote && latest.revision > revision) {
+        await latest.promise
+        if (latest.revision === get(settingsReadRevisionAtom)) break
+        latest = get(inFlightSettingsReadAtom)
       }
       return settings
     } finally {
