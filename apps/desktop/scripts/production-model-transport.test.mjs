@@ -166,6 +166,27 @@ test('accepts one bounded native function namespace and rejects unsafe namespace
   }
 })
 
+test('tool refusal diagnostics use fixed categories without recording tool names', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const arbitrarySecret = 'private-secret-tool-name'
+    for (const [tool, category] of [
+      [{ type: 'function', name: arbitrarySecret }, 'unknown-name'],
+      [{ type: 'function', name: 'request_permissions' }, 'native-permissions'],
+      [{ type: 'function', name: 'request_user_input' }, 'native-user-input'],
+    ]) {
+      assert.equal((await send(transport.port, { value: body({ tools: [tool] }) })).status, 503)
+      assert.equal(transport.requests.at(-1).refusal, 'tools')
+      assert.equal(transport.requests.at(-1).toolRefusal, category)
+    }
+    assert.equal(JSON.stringify(transport.requests).includes(arbitrarySecret), false)
+    assert.equal(JSON.stringify(transport.requests).includes('request_permissions'), false)
+    assert.equal(JSON.stringify(transport.requests).includes('request_user_input'), false)
+  } finally {
+    await transport.close()
+  }
+})
+
 test('refusal diagnostics use bounded categories without recording request data', async () => {
   const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
   try {
