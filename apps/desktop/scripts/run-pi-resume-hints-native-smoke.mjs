@@ -313,6 +313,88 @@ try {
       await hints(name + '-remembered')
       assert(await evaluate('window.piHintRemember()'), 'no actual native hint retained')
       await key('Escape')
+      const beforeCompact = await proof()
+      const geometryA = beforeCompact.resizeReceipts
+        .filter(
+          (receipt) =>
+            receipt.terminalId === state.terminalId &&
+            receipt.sessionId === state.sessionId &&
+            receipt.nativePid === firstLaunch.pid,
+        )
+        .at(-1)?.applied
+      assert(geometryA, 'initial geometry has no kernel acknowledgment')
+      await control({ compact: true })
+      await settle()
+      const compactReceipt = await wait(async () => {
+        const receipts = (await proof()).resizeReceipts
+        return receipts.find(
+          (receipt) =>
+            receipt.terminalId === state.terminalId &&
+            receipt.sessionId === state.sessionId &&
+            receipt.nativePid === firstLaunch.pid &&
+            receipt.outputBefore >= beforeCompact.offset &&
+            (receipt.applied.columns !== geometryA.columns ||
+              receipt.applied.rows !== geometryA.rows),
+        )
+      }, 'compact geometry acknowledged by native Pi')
+      await wait(async () => {
+        const p = await proof()
+        const rendered = await evaluate('window.piHintFixtureState()')
+        return p.offset > compactReceipt.outputBefore && rendered.text?.length > 0
+      }, 'native output delivered after compact resize')
+      await settle()
+      await snapshot(name + '-compact')
+      assert.equal(
+        await evaluate('window.piHintActivateRemembered()'),
+        false,
+        'pre-resize hint activated after compact layout',
+      )
+      await hints(name + '-compact-hint')
+      assert.equal(
+        await evaluate('window.piHintActivateRemembered()'),
+        false,
+        'old hint revived by compact-layout discovery',
+      )
+      const compactProof = await proof()
+      await control({ compact: false })
+      await settle()
+      const restored = await wait(async () => {
+        const receipts = (await proof()).resizeReceipts
+        return receipts.find(
+          (receipt) =>
+            receipt.terminalId === state.terminalId &&
+            receipt.sessionId === state.sessionId &&
+            receipt.nativePid === firstLaunch.pid &&
+            receipt.outputBefore >= compactProof.offset &&
+            receipt.applied.columns === geometryA.columns &&
+            receipt.applied.rows === geometryA.rows,
+        )
+      }, 'restored geometry acknowledged by same native Pi')
+      await wait(async () => {
+        const p = await proof()
+        const rendered = await evaluate('window.piHintFixtureState()')
+        return p.offset > restored.outputBefore && rendered.text?.length > 0
+      }, 'native output delivered after restored resize')
+      await settle()
+      await snapshot(name + '-restored')
+      assert.equal(
+        await evaluate('window.piHintActivateRemembered()'),
+        false,
+        'pre-resize hint activated after restored layout',
+      )
+      await hints(name + '-restored-hint')
+      assert.equal(
+        await evaluate('window.piHintActivateRemembered()'),
+        false,
+        'old hint revived after restored-layout discovery',
+      )
+      await activate(await hints(name + '-restored-current'))
+      const afterResize = await proof()
+      assert.equal(afterResize.state.terminalId, state.terminalId)
+      assert.equal(afterResize.state.sessionId, state.sessionId)
+      assert.equal(afterResize.launches.length, beforeCompact.launches.length)
+      assert.equal(afterResize.opened.length, beforeCompact.opened.length + 1)
+      assert.deepEqual(afterResize.writes, beforeCompact.writes)
       await control({ mounted: false })
       await settle()
       assert.equal(
@@ -424,6 +506,7 @@ try {
       )
       await snapshot(name + '-activated')
       const receipt = await proof()
+      assert.equal(receipt.resizePending, 0, 'native resize work remained outstanding')
       const renderer = await evaluate('window.piHintFixtureState()')
       assert(renderer.keyEvents.length && renderer.keyEvents.every((event) => event.trusted))
       assert.equal(receipt.native.visible, false)
