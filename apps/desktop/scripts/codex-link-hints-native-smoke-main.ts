@@ -32,6 +32,7 @@ const operations: string[] = []
 let win: BrowserWindow
 let target: Context | undefined
 let terminalId: string | null = null
+let terminalContext: Context | undefined
 let mirror = ''
 let detach = () => {}
 let cleanupWork: Promise<void> | undefined
@@ -50,6 +51,8 @@ let fixtureMode: 'success' | 'approval' | undefined
 const lease = () => !cleanupWork
 const nativeEvents: string[] = []
 const nativePids: number[] = []
+const currentOutput = () =>
+  target && terminalId ? target.terminals.snapshot(terminalId).output : ''
 const proof = async () => {
   const snapshot = target?.snapshot()
   await new Promise<void>((resolve) => setImmediate(resolve))
@@ -62,8 +65,8 @@ const proof = async () => {
             events: nativeEvents,
           }
         : null,
-    offset: Buffer.byteLength(mirror),
-    output: mirror,
+    offset: Buffer.byteLength(currentOutput()),
+    output: currentOutput(),
     writes,
     opened,
     operations,
@@ -214,9 +217,10 @@ const start = async (input: { cols: number; rows: number; mode: 'success' | 'app
 }
 const synchronizeCurrentTerminal = async (context: Context) => {
   const nextId = context.sessions.terminalOf(sessionId)
-  if (target !== context || terminalId === nextId) return
+  if (target !== context || (terminalContext === context && terminalId === nextId)) return
   detach()
   detach = () => {}
+  terminalContext = context
   terminalId = nextId
   mirror = ''
   if (!nextId) return
@@ -314,7 +318,7 @@ ipcMain.on('plugin:agent', (event, value) => {
     resizeTail = resizeTail
       .then(async () => {
         if (target !== captured || terminalId !== capturedId || cleanupWork) return
-        const outputBefore = Buffer.byteLength(mirror)
+        const outputBefore = Buffer.byteLength(captured.terminals.snapshot(capturedId).output)
         const applied = await captured.terminals.resize(
           capturedId,
           requested.cols,
