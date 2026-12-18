@@ -445,13 +445,13 @@ try {
         false,
         'pre-resize hint activated after restored layout',
       )
-      await hints(name + '-restored-hint')
+      const restoredHint = await hints(name + '-restored-hint')
       assert.equal(
         await evaluate('window.piHintActivateRemembered()'),
         false,
         'old hint revived after restored-layout discovery',
       )
-      await activate(await hints(name + '-restored-current'))
+      await activate(restoredHint)
       const afterResize = await proof()
       assert.equal(afterResize.state.terminalId, state.terminalId)
       assert.equal(afterResize.state.sessionId, state.sessionId)
