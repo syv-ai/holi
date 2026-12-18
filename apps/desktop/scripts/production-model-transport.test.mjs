@@ -43,6 +43,10 @@ test('default mode refuses generations and logs only bounded sanitized metadata'
     assert.equal(transport.requests[0].path, '/v1/responses')
     assert.equal(JSON.stringify(transport.requests).includes('secret'), false)
     assert.equal(JSON.stringify(transport.requests).includes('never-log'), false)
+    await send(transport.port, { path: '/private/synthetic-identity?token=never-log' })
+    assert.equal(transport.requests[1].path, '<other>')
+    assert.equal(JSON.stringify(transport.requests).includes('synthetic-identity'), false)
+    assert.equal(JSON.stringify(transport.requests).includes('never-log'), false)
   } finally {
     await transport.close()
   }
