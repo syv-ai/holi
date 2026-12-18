@@ -112,6 +112,11 @@ function workingCopy(root, protectedPath) {
     authorize: async (_root, path) => request('authorize', { path }),
     status: async (_root, paths) => request('status', { paths }),
     mergeStatus: async () => request('merge-status').merge,
+    inspectMerge: async () => request('merge-status').merge,
+    readMergeSide: async (_root, identity, mergeId, path, side) =>
+      request('merge-read-side', { identity, mergeId, path, side }),
+    captureMergeResult: async (_root, identity, mergeId) =>
+      request('merge-capture-result', { identity, mergeId }),
     acknowledgeMerge: async (_root, identity, mergeId, resultEntries) =>
       request('acknowledge', { identity, mergeId, resultEntries }),
     completeMerge: async (_root, identity, mergeId, acknowledgmentId, metadata) =>
@@ -1837,6 +1842,12 @@ test.skipIf(!enabled)(
     assert.equal(sideResponse.error, null)
     const side = sideResponse.result
     assert.equal(Buffer.from(side.bytes, 'base64').toString('hex'), '000302')
+    const managed = workingCopy(root)
+    assert.equal((await managed.inspectMerge()).id, mergeId)
+    assert.deepEqual(
+      (await managed.readMergeSide(mergeId, 'note.md', 'ours')).bytes,
+      Uint8Array.from([0, 3, 2]),
+    )
     for (const path of ['clean.md', 'unknown.md', 'local.md']) {
       const refused = invoke(root, 'merge-read-side', 0, {
         identity: binding,
@@ -1856,6 +1867,7 @@ test.skipIf(!enabled)(
     assert.equal(captured.error, null)
     const capture = captured.result
     assert.equal(capture.mergeId, mergeId)
+    assert.deepEqual(await managed.captureMergeResult(mergeId), capture.entries)
     assert.deepEqual(
       capture.entries,
       await resolutionManifest(root, [...Object.keys(oursFiles), 'clean.md', 'unrelated.md']),

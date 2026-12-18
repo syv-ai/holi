@@ -69,14 +69,13 @@ function inspect(flag: unknown) {
 it('preserves boolean flags and rejects numeric values outside Foundation booleans', () => {
   expect(inspect(true)).toEqual({ acknowledged: true, present: true })
   expect(inspect(false)).toEqual({ acknowledged: false, present: false })
+  expect(inspect(0)).toEqual({ acknowledged: false, present: false })
+  expect(inspect(1)).toEqual({ acknowledged: true, present: true })
   expect(inspect(new FoundationNumber(0))).toEqual({ acknowledged: false, present: false })
   expect(inspect(new FoundationNumber(1))).toEqual({ acknowledged: true, present: true })
 
   for (const value of [2, 0.5, Number.NaN]) {
-    expect(inspect(new FoundationNumber(value))).toMatchObject({
-      acknowledged: expect.any(Number),
-      present: expect.any(Number),
-    })
-    expect(inspect(new FoundationNumber(value)).acknowledged).not.toBe(true)
+    expect(() => inspect(new FoundationNumber(value))).toThrow()
+    expect(() => inspect(value)).toThrow()
   }
 })

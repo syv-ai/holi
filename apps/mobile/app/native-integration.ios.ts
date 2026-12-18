@@ -189,11 +189,12 @@ function nativeObject(value: unknown, key?: string): unknown {
       nativeObject(value.objectAtIndex(index)),
     )
   if (value instanceof NSString) return String(value)
-  if (value instanceof NSNumber) {
+  if (value instanceof NSNumber || typeof value === 'number') {
     const number = Number(value)
     if (key === 'acknowledged' || key === 'present') {
       if (number === 0) return false
       if (number === 1) return true
+      throw new Error('Invalid native boolean flag')
     }
     return number
   }
