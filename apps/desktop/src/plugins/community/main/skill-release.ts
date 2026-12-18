@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { lstat, readdir, realpath } from 'node:fs/promises'
-import { isAbsolute, join, posix, resolve } from 'node:path'
+import { isAbsolute, join, posix, relative, resolve } from 'node:path'
+import { devNull } from 'node:os'
 import { PLUGIN_PINS_DIR, parsePluginPin, parsePluginManifest } from '@holi/shared'
-import { readPath } from '../../../main/plugin-api'
 import { readBoundedRegularText } from './fetch'
-import { slashRelative, type SkillSnapshot } from './skill-transaction'
+import type { SkillSnapshot } from './skill-transaction'
 
 const MAX_TREE_BYTES = 16 * 1024 * 1024
 const MAX_TREE_ENTRIES = 10_000
@@ -23,22 +23,11 @@ export type GitReader = {
 
 const GIT_TIMEOUT_MS = 5_000
 
-/** @public */
-export const nullDevice = (platform: NodeJS.Platform = process.platform): string =>
-  platform === 'win32' ? 'NUL' : '/dev/null'
-
-/** @public */
-export const gitSearchPath = (
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform,
-): string => readPath(env, platform) || (env.PATH ?? '/usr/bin:/bin')
-
 export function createGitReader(root: string, signal?: AbortSignal): GitReader {
   return {
     read(args, maxBuffer = MAX_GIT_OUTPUT_BYTES) {
       return new Promise<Buffer>((resolveOutput, reject) => {
         if (signal?.aborted) return reject(new Error('Git verification cancelled'))
-        const NULL_DEVICE = nullDevice()
         const env = Object.fromEntries(
           Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
         )
@@ -53,7 +42,7 @@ export function createGitReader(root: string, signal?: AbortSignal): GitReader {
             '-c',
             'core.fsmonitor=false',
             '-c',
-            `core.hooksPath=${NULL_DEVICE}`,
+            `core.hooksPath=${devNull}`,
             '-c',
             'core.attributesFile=',
             ...args,
@@ -61,10 +50,10 @@ export function createGitReader(root: string, signal?: AbortSignal): GitReader {
           {
             cwd: root,
             env: {
-              PATH: gitSearchPath(env),
-              HOME: NULL_DEVICE,
+              PATH: env.PATH ?? '/usr/bin:/bin',
+              HOME: devNull,
               GIT_CONFIG_NOSYSTEM: '1',
-              GIT_CONFIG_GLOBAL: NULL_DEVICE,
+              GIT_CONFIG_GLOBAL: devNull,
               GIT_NO_REPLACE_OBJECTS: '1',
               GIT_NO_LAZY_FETCH: '1',
               GIT_TERMINAL_PROMPT: '0',
@@ -306,7 +295,6 @@ export async function validateSkillSnapshot(
     const prefix = [sourcePath, skill].filter(Boolean).join('/')
     const expectedFiles = new Map<string, { bytes: Buffer; mode: number }>()
     const expectedDirs = new Set<string>()
-    const links = new Map<string, Buffer>()
     const resolveLink = async (linkPath: string, seen: Set<string>): Promise<string> => {
       if (!cleanPath(linkPath)) throw new Error('invalid skill symlink path')
       const parts = linkPath.split('/')
@@ -315,11 +303,7 @@ export async function validateSkillSnapshot(
         const entry = entries.get(component)
         if (entry?.mode !== '120000') continue
         if (seen.has(component)) throw new Error('invalid or cyclic skill symlink')
-        const linkText = await readBlob(entry)
-        if (!sourcePath) links.set(component, linkText)
-        else if (component.startsWith(`${sourcePath}/`))
-          links.set(component.slice(sourcePath.length + 1), linkText)
-        const target = linkText.toString('utf8')
+        const target = (await readBlob(entry)).toString('utf8')
         if (isAbsolute(target) || target.includes('\\')) throw new Error('unsafe skill symlink')
         const resolvedTarget = posix.normalize(posix.join(posix.dirname(component), target))
         if (
@@ -400,7 +384,6 @@ export async function validateSkillSnapshot(
         bytes: file.bytes,
         mode: file.mode,
       })),
-      links: [...links].map(([path, target]) => ({ path, target })),
     }
     authenticated.push(expectedSnapshot)
     if (snapshot !== undefined) {
@@ -432,13 +415,6 @@ export async function validateSkillSnapshot(
   return authenticated
 }
 
-/** @public */
-export const inPinsDir = (
-  root: string,
-  file: string,
-  platform: NodeJS.Platform = process.platform,
-): boolean => slashRelative(root, file, platform).startsWith(PLUGIN_PINS_DIR)
-
 export async function assertNoCompetingSkillClaims(
   vaultRoot: string,
   id: string,
@@ -461,7 +437,7 @@ export async function assertNoCompetingSkillClaims(
       !info?.isFile() ||
       info.isSymbolicLink() ||
       resolve(file) !== file ||
-      !inPinsDir(root, file)
+      !relative(root, file).startsWith(PLUGIN_PINS_DIR)
     )
       throw new Error('unsafe plugin pin path')
     let parsed

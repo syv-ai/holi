@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { lstat, mkdir, mkdtemp, open, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   compareVersions,
@@ -45,20 +45,13 @@ export async function readBoundedRegularText(
   label: string,
   maxBytes = 256 * 1024,
 ): Promise<string> {
-  const linkInfo = constants.O_NOFOLLOW === undefined ? await lstat(path) : null
-  if (linkInfo?.isSymbolicLink())
-    throw new CapabilityError('BAD_REQUEST', `${label} is not a bounded regular file`)
   const handle = await open(
     path,
     constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0),
   )
   try {
     const info = await handle.stat()
-    if (
-      !info.isFile() ||
-      info.size > maxBytes ||
-      (linkInfo && (linkInfo.dev !== info.dev || linkInfo.ino !== info.ino))
-    )
+    if (!info.isFile() || info.size > maxBytes)
       throw new CapabilityError('BAD_REQUEST', `${label} is not a bounded regular file`)
     const bytes = Buffer.alloc(info.size)
     let offset = 0
