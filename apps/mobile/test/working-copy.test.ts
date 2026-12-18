@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { createCancellation } from '../app/device-auth'
 import { createVaultStorage } from '../app/vault-storage'
 import { createNodeFiles } from './native-files-node'
 import {
@@ -65,6 +66,103 @@ describe('managed working copy transport', () => {
     }
     return { native, calls }
   }
+
+  it.each(['fetch', 'fetchAndIntegrate', 'publish'] as const)(
+    'starts no %s transport for a cancelled request',
+    async (operation) => {
+      const cancellation = createCancellation()
+      cancellation.abort()
+      const { native, calls } = transport()
+      const copy = createManagedWorkingCopy(native, vault, 'token')
+      const pending =
+        operation === 'fetch'
+          ? copy.fetch({ signal: cancellation.signal })
+          : copy[operation](undefined, { signal: cancellation.signal })
+      await expect(pending).rejects.toMatchObject({ cancelled: true })
+      expect(calls).toEqual([])
+    },
+  )
+
+  it.each(['fetch', 'fetchAndIntegrate', 'publish'] as const)(
+    'starts no %s transport when cancelled behind the canonical-root hold',
+    async (operation) => {
+      let release!: () => void
+      let enter!: () => void
+      const entered = new Promise<void>((resolve) => {
+        enter = resolve
+      })
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const { native, calls } = transport({
+        recover: async () => {
+          enter()
+          await blocked
+        },
+      })
+      const owner = createManagedWorkingCopy(native, vault, 'token').reopen()
+      await entered
+      const cancellation = createCancellation()
+      const options = { signal: cancellation.signal }
+      const copy = createManagedWorkingCopy(native, { ...vault, root: '/alias' }, 'token')
+      native.canonicalRoot = async () => vault.root
+      const request =
+        operation === 'fetch' ? copy.fetch(options) : copy[operation](undefined, options)
+      const rejected = expect(request).rejects.toMatchObject({ cancelled: true })
+      options.signal = createCancellation().signal
+      cancellation.abort()
+      release()
+      await owner
+      await rejected
+      expect(calls).toEqual([])
+    },
+  )
+
+  it.each(['fetch', 'integrate'] as const)(
+    'does not retry publication when cancelled during non-fast-forward %s recovery',
+    async (phase) => {
+      const cancellation = createCancellation()
+      let published = 0
+      let integrated = 0
+      const { native } = transport({
+        publish: async () => {
+          published++
+          return { code: 'non-fast-forward', message: 'Advanced' }
+        },
+        fetch: async () => {
+          if (phase === 'fetch') cancellation.abort()
+        },
+        integrate: async () => {
+          integrated++
+          cancellation.abort()
+        },
+      })
+      await expect(
+        createManagedWorkingCopy(native, vault, 'token').publish(undefined, {
+          signal: cancellation.signal,
+        }),
+      ).rejects.toMatchObject({ cancelled: true })
+      expect(published).toBe(1)
+      expect(integrated).toBe(phase === 'fetch' ? 0 : 1)
+    },
+  )
+
+  it('lets a started integration finish despite cancellation', async () => {
+    const cancellation = createCancellation()
+    let finished = false
+    const { native } = transport({
+      integrate: async () => {
+        cancellation.abort()
+        finished = true
+      },
+    })
+    await expect(
+      createManagedWorkingCopy(native, vault, 'token').fetchAndIntegrate(undefined, {
+        signal: cancellation.signal,
+      }),
+    ).resolves.toBeUndefined()
+    expect(finished).toBe(true)
+  })
 
   it.each(['publish', 'commitLocal'] as const)(
     'validates %s metadata before accessing the checkout',

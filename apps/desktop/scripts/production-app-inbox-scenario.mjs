@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, lstat, readFile, readdir, readlink, realpath, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { join } from 'node:path'
 import { encodeScreencast } from './native-smoke-recording.mjs'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
@@ -121,6 +132,7 @@ export async function runProductionInboxScenario({
   result,
   onNativeReady,
   desktop,
+  completion,
   onBannerVisible,
 }) {
   const ui = createMdxSmokeUi(signal)
@@ -270,11 +282,12 @@ export async function runProductionInboxScenario({
           return sessionId && terminalId && (await observed()).exits.includes(terminalId)
             ? { stopped: true }
             : null
-        sessionId ??= live.id
-        result.sessionConversationId ??= live.conversationId
+        sessionId = live.id
+        result.sessionConversationId = live.conversationId
         const terminal = findTerminal(await cap('terminals'))
         if (!terminal) return null
-        terminalId ??= terminal.id
+        terminalId = terminal.id
+        result.terminalId = terminal.id
         return { stopped: false }
       },
       deadline,
@@ -341,7 +354,10 @@ export async function runProductionInboxScenario({
       terminalId,
       nativeIdentity,
     })
+    return drained
   }
+  if (completion && completion.provider !== native.provider)
+    throw new Error('Resume completion fixture provider does not match the pinned native provider')
   Object.assign(result, {
     provider: native.provider,
     source: native.provenance,
@@ -405,6 +421,7 @@ export async function runProductionInboxScenario({
       'Production app did not use the owned profile',
     )
     result.application = { ...inspect, terminalRenderer: 'xterm DOM (WebGL disabled)' }
+
     await openInbox()
     const providers = await cap('providers')
     assert.deepEqual(
@@ -623,6 +640,466 @@ export async function runProductionInboxScenario({
         return matches.length === 1 && matches[0].session === session ? matches[0] : null
       })
       return { selector: `li[data-inbox-entry=${JSON.stringify(entry.id)}] > button`, title: name }
+    }
+    if (completion) {
+      if (desktop) result.focusedResumeWindow = await desktop.focusApp(inspect.pid, signal)
+      const betaBefore = {
+        sessions: await cap('sessions', undefined, beta.remote),
+        terminals: await cap('terminals', undefined, beta.remote),
+        inbox: (await cap('inbox', undefined, beta.remote)).entries,
+      }
+      const turns = completion.turns
+      const tabKey = `holi:session:agent:session:${sessionId}`
+      const tab = `[data-tab-key="${tabKey}"]`
+      const pane = `[data-pane="${tabKey}"]`
+      let surface = `${pane} [data-session-terminal=${JSON.stringify(terminalId)}]`
+      const focused = () =>
+        evaluate(
+          `(() => { const e=document.querySelector(${JSON.stringify(surface)}); return document.hasFocus() && e?.checkVisibility() && e.contains(document.activeElement) && document.activeElement.matches('.xterm-helper-textarea') })()`,
+        )
+      const rows = () =>
+        evaluate(
+          `[...document.querySelectorAll(${JSON.stringify(`${surface} .xterm-rows > div`)})].map(row=>row.textContent).join(' ')`,
+        )
+      const key = async (value, code, number) => {
+        for (const type of ['rawKeyDown', 'keyUp'])
+          await page.call('Input.dispatchKeyEvent', {
+            type,
+            key: value,
+            code,
+            windowsVirtualKeyCode: number,
+          })
+      }
+      const submit = async (prompt, reply, index) => {
+        assert(await focused(), 'Native editor lost input focus')
+        await page.call('Input.insertText', { text: prompt })
+        await wait(`native input echo for turn ${index}`, async () =>
+          normalize(await rows()).includes(normalize(prompt)),
+        )
+        await capture(`completed-turn-${index}-input`)
+        await key('Enter', 'Enter', 13)
+        await wait(
+          `native completion turn ${index}`,
+          async () =>
+            native.completedCount === index && normalize(await rows()).includes(normalize(reply)),
+        )
+      }
+      const allSessions = async () => cap('sessions')
+      const allTerminals = async () => cap('terminals')
+      const assertCurrent = async () => {
+        const sessions = await allSessions()
+        const terminals = await allTerminals()
+        assert.equal(sessions.length, 1)
+        assert.equal(sessions[0].id, sessionId)
+        assert.equal(sessions[0].conversationId, conversationId)
+        assert.equal(terminals.length, 1)
+        assert.equal(terminals[0].id, terminalId)
+        assert.equal(terminals[0].launchedFor, sessionId)
+        assert.deepEqual(await processes(), [nativeIdentity])
+        if (native.provider === 'codex') {
+          assert.equal(nativeIdentity.HOLI_AGENT_SESSION, sessionId)
+          assert.equal(nativeIdentity.HOLI_AGENT_VAULT_ROOT, alpha.clone)
+          assert.equal(nativeIdentity.CODEX_HOME, native.config)
+        }
+        assert.equal(nativeIdentity.cwd, await realpath(alpha.clone))
+        assert.equal(nativeIdentity.ppid, inspect.pid)
+        assert.equal(nativeIdentity.group, nativeIdentity.pid)
+        assert.equal(nativeIdentity.sid, nativeIdentity.pid)
+        assert(nativeIdentity.startTicks)
+        assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(tab)}).length`), 1)
+        const events = await observed()
+        assert(!events.overflow)
+        assert.deepEqual(events.sessions, [sessionId])
+        assert.deepEqual(
+          events.terminals,
+          [originalTerminal, terminalId].filter((id, i, all) => all.indexOf(id) === i),
+        )
+        assert.deepEqual(events.exits, [originalTerminal])
+      }
+      let conversationId = session.conversationId
+      if (native.provider === 'pi') await key('Escape', 'Escape', 27)
+      else await key('Enter', 'Enter', 13)
+      await wait('native screen after folder trust decision', async () => {
+        const text = normalize(await rows())
+        return native.provider === 'pi'
+          ? text.includes('Use /trust to save a trust decision')
+          : text.includes('Hooks need review') || text.includes('Ask Codex to do anything')
+      })
+      if (native.provider === 'codex') {
+        const text = normalize(await rows())
+        if (text.includes('Hooks need review')) {
+          const hookText = await readFile(join(alpha.clone, '.codex/hooks.json'), 'utf8')
+          const hooks = JSON.parse(hookText).hooks
+          assert.deepEqual(Object.keys(hooks), ['SessionStart'])
+          const commands = hooks.SessionStart.flatMap((group) => group.hooks)
+          assert.equal(commands.length, 2)
+          assert(
+            commands.every((hook) => hook.type === 'command' && typeof hook.command === 'string'),
+          )
+          assert.equal(
+            commands.filter((hook) =>
+              hook.command.includes('http://127.0.0.1:$HOLI_BRIDGE_PORT/codex/session-start'),
+            ).length,
+            1,
+          )
+          assert.equal(
+            commands.filter((hook) =>
+              /^node -e "process\.stdout\.write\(Buffer\.from\('[A-Za-z0-9+/=]+','base64'\)\)"$/.test(
+                hook.command,
+              ),
+            ).length,
+            1,
+          )
+          await writeFile(join(evidence, 'codex-reviewed-hooks.json'), hookText, { flag: 'wx' })
+          result.nativeHookReview = {
+            count: commands.length,
+            sha256: createHash('sha256').update(hookText).digest('hex'),
+            method: 'observed native trust selector for production-generated hooks',
+          }
+          await capture('native-hook-review')
+          await key('ArrowDown', 'ArrowDown', 40)
+          await wait('native trust-all-and-continue selection', async () =>
+            normalize(await rows()).includes('› 2. Trust all and continue'),
+          )
+          await key('Enter', 'Enter', 13)
+        }
+        await wait('native Codex editor after hook decision', async () => {
+          const current = normalize(await rows())
+          return (
+            !current.includes('Hooks need review') &&
+            !current.includes('hooks need review before they can run') &&
+            current.includes('Ask Codex to do anything')
+          )
+        })
+        await capture('native-editor-ready')
+        const initial = (await cap('sessions')).find((session) => session.id === sessionId)
+        if (!initial?.conversationId) {
+          await page.call('Input.insertText', { text: '/new' })
+          await wait('native new-conversation command echo', async () =>
+            (await rows()).includes('/new'),
+          )
+          await capture('native-new-conversation-command')
+          await key('Enter', 'Enter', 13)
+          await wait('native current-worktree selection', async () =>
+            normalize(await rows()).includes('› 1. Use current Git worktree'),
+          )
+          await capture('native-current-worktree')
+          await key('Enter', 'Enter', 13)
+          await wait('native editor after current-worktree decision', async () =>
+            normalize(await rows()).includes('Ask Codex to do anything'),
+          )
+          result.nativeNewConversationCommand = '/new'
+        }
+      }
+      assert(await focused(), 'Native editor lost input focus after trust decision')
+      await submit(turns[0].prompt, turns[0].reply, 1)
+      if (native.provider === 'codex') {
+        const admitted = await wait('native-admitted Codex conversation ID', async () => {
+          const live = (await allSessions()).filter((item) => item.id === sessionId && !item.closed)
+          return live.length === 1 && live[0].conversationId ? live[0].conversationId : null
+        })
+        conversationId = admitted
+      }
+      assert(conversationId, 'Completion fixture requires a native conversation ID')
+      const firstHistory = await wait('first completed native history', async () =>
+        native.readCompletedHistory({
+          cwd: alpha.clone,
+          conversationId,
+          markers: [turns[0].prompt, turns[0].reply],
+        }),
+      )
+      assert(
+        firstHistory?.path && firstHistory.sha256,
+        'Native completed history was not persisted',
+      )
+      const completionTitle = `Completed ${randomUUID()}`
+      const noticeStatus = await notify(
+        completionTitle,
+        'Synthetic completed conversation',
+        sessionId,
+      )
+      assert.match(noticeStatus, /^(notified|added to the inbox)$/)
+      const savedNotice = (await cap('inbox')).entries.find(
+        (entry) => entry.title === completionTitle && entry.session === sessionId,
+      )
+      assert(savedNotice)
+      const savedRow = {
+        selector: `li[data-inbox-entry=${JSON.stringify(savedNotice.id)}] > button`,
+        title: completionTitle,
+      }
+      await capture('completed-first-turn')
+      await click('close completed canonical tab', {
+        selector: `${tab} button[aria-label^="Close "]`,
+      })
+      await wait('completed tab closed', async () =>
+        evaluate(`document.querySelectorAll(${JSON.stringify(tab)}).length===0`),
+      )
+      const originalIdentity = nativeIdentity
+      const originalTerminal = terminalId
+      const originalDrainage = await stop()
+      result.cleanup.confirmed = false
+      result.cleanup.terminalId = undefined
+      result.cleanup.nativeIdentity = undefined
+      const originalSessions = await cap('sessions')
+      assert.deepEqual(originalSessions, [])
+      const historyAfterStop = await wait(
+        'archived native session history after stop',
+        async () => {
+          const history = await cap('history')
+          return history.find(
+            (item) =>
+              item.id === sessionId &&
+              item.provider === native.provider &&
+              item.conversationId === conversationId,
+          )
+        },
+      )
+      assert(
+        historyAfterStop,
+        'Stopped native history did not retain the original session identity',
+      )
+      await openInbox()
+      nativeIdentity = undefined
+      terminalId = undefined
+      await click('saved completed conversation notice', savedRow)
+      const resumed = await wait('resumed native session', async () => {
+        const sessions = await allSessions()
+        const terminals = await allTerminals()
+        const live = sessions.filter((item) => !item.closed && item.id === sessionId)
+        const terminal = terminals.find((item) => item.launchedFor === sessionId)
+        return live.length === 1 && terminal && terminal.id !== originalTerminal
+          ? { session: live[0], terminal }
+          : null
+      })
+      result.cleanup.confirmed = false
+      terminalId = resumed.terminal.id
+      result.terminalId = terminalId
+      surface = `${pane} [data-session-terminal=${JSON.stringify(terminalId)}]`
+      nativeIdentity = undefined
+      if (native.provider === 'pi') {
+        nativeIdentity = await native.processBinding.bind({
+          ppid: inspect.pid,
+          cwd: alpha.clone,
+          conversation: conversationId,
+          signal,
+        })
+      } else {
+        nativeIdentity = await wait('resumed Codex native executable', async () => {
+          const matches = await processes()
+          return matches.length === 1 && matches[0].executable === native.executable
+            ? matches[0]
+            : null
+        })
+        assert.equal(nativeIdentity.HOLI_AGENT_SESSION, sessionId)
+        assert.equal(nativeIdentity.HOLI_AGENT_VAULT_ROOT, alpha.clone)
+        assert.equal(nativeIdentity.CODEX_HOME, native.config)
+        assert.equal(nativeIdentity.cwd, await realpath(alpha.clone))
+        assert.equal(nativeIdentity.ppid, inspect.pid)
+        assert.notEqual(nativeIdentity.tty, 0)
+        assert.equal(nativeIdentity.group, nativeIdentity.pid)
+        assert.equal(nativeIdentity.sid, nativeIdentity.pid)
+        assert(nativeIdentity.startTicks)
+      }
+      result.nativeIdentity = nativeIdentity
+      assert.notEqual(nativeIdentity.pid, originalIdentity.pid)
+      await wait('resumed native editor focus', async () => focused())
+      if (native.provider === 'pi') {
+        await wait('resumed Pi folder-trust selector', async () =>
+          normalize(await rows()).includes('Trust project folder?'),
+        )
+        await key('Escape', 'Escape', 27)
+        await wait('resumed Pi editor after trust decision', async () =>
+          normalize(await rows()).includes('Use /trust to save a trust decision'),
+        )
+        assert(await focused(), 'Resumed Pi editor lost input focus')
+      }
+      if (native.provider === 'codex') {
+        const admitted = await wait('resumed Codex recorded conversation identity', async () => {
+          const live = (await allSessions()).filter((item) => item.id === sessionId && !item.closed)
+          return live.length === 1 && live[0].conversationId === conversationId ? live[0] : null
+        })
+        assert.equal(admitted.conversationId, conversationId)
+      }
+      await wait('resumed conversation transcript', async () =>
+        normalize(await rows()).includes(normalize(turns[0].reply)),
+      )
+      await assertCurrent()
+      await submit(turns[1].prompt, turns[1].reply, 2)
+      const completeHistory = await wait('second completed native history', async () =>
+        native.readCompletedHistory({
+          cwd: alpha.clone,
+          conversationId,
+          markers: turns.flatMap((turn) => [turn.prompt, turn.reply]),
+        }),
+      )
+      assert(
+        completeHistory?.path && completeHistory.sha256,
+        'Second native history was not persisted',
+      )
+      assert.notEqual(completeHistory.content, firstHistory.content)
+      for (const history of [firstHistory, completeHistory]) {
+        assert(Buffer.byteLength(history.content) <= 16 * 1024 * 1024)
+        assert.equal(
+          createHash('sha256').update(history.content).digest('hex'),
+          history.sha256,
+          'Native history digest does not match the persisted bytes',
+        )
+      }
+      await writeFile(join(evidence, 'completed-first-history.txt'), firstHistory.content)
+      await writeFile(join(evidence, 'completed-full-history.txt'), completeHistory.content)
+      const historyReceipt = ({ content, ...receipt }) => receipt
+      await capture('completed-resumed-turn')
+      const stableIdentity = nativeIdentity
+      const stableTerminal = terminalId
+      await openInbox()
+      await click('repeat saved completion notice', savedRow)
+      await wait('repeat click retains resumed session', async () => focused())
+      await assertCurrent()
+      await click('close only resumed tab', { selector: `${tab} button[aria-label^="Close "]` })
+      await wait('resumed tab closed', async () =>
+        evaluate(`document.querySelectorAll(${JSON.stringify(tab)}).length===0`),
+      )
+      await openInbox()
+      await click('reopen same saved completion notice', savedRow)
+      await wait(
+        'same resumed identity reopened',
+        async () =>
+          (await focused()) && normalize(await rows()).includes(normalize(turns[1].reply)),
+      )
+      await assertCurrent()
+      const reopenedProcesses = await processes()
+      assert.deepEqual(reopenedProcesses, [stableIdentity])
+      assert.equal(
+        (await allSessions()).filter(
+          (item) => item.id === sessionId && !item.closed && item.conversationId === conversationId,
+        ).length,
+        1,
+      )
+      assert.equal(
+        (await allTerminals()).filter(
+          (item) => item.launchedFor === sessionId && item.id === stableTerminal,
+        ).length,
+        1,
+      )
+      assert.deepEqual(nativeIdentity, stableIdentity)
+      assert.equal(native.completedCount, 2)
+      assert.equal(native.requests.filter((entry) => entry.generation === 'completed').length, 2)
+      assert(native.requests.every((entry) => ['completed', 'refused'].includes(entry.generation)))
+      await capture('completed-reopened')
+      await stop()
+      const renamed = `${completeHistory.path}.acceptance-${randomUUID()}`
+      let moved = false
+      let unusedDefaultHistory
+      let unavailable
+      try {
+        await rename(completeHistory.path, renamed)
+        moved = true
+        if (native.provider === 'pi' && native.sessionDir) {
+          const directory = join(
+            native.config,
+            'sessions',
+            '--' + alpha.clone.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--',
+          )
+          await mkdir(directory, { recursive: true })
+          const candidate = join(directory, 'fallback-' + randomUUID() + '.jsonl')
+          await copyFile(renamed, candidate, constants.COPYFILE_EXCL)
+          unusedDefaultHistory = { path: candidate, sha256: completeHistory.sha256 }
+        }
+        const refusalEvents = await observed()
+        await evaluate(
+          `window.__productionPriorRefusals = new WeakSet(document.querySelectorAll('[data-sonner-toast]'))`,
+        )
+        await openInbox()
+        await click('unavailable archived completion notice', savedRow)
+        const refusal = await wait('visible unavailable completion refusal', async () => {
+          const visible = await evaluate(
+            `[...document.querySelectorAll('[data-sonner-toast]')].filter(e=>!window.__productionPriorRefusals.has(e) && e.checkVisibility() && e.innerText.includes('Could not open agent session')).map(e=>e.innerText)`,
+          )
+          return visible.at(-1) ?? null
+        })
+        unavailable = {
+          refusal,
+          unusedDefaultHistory,
+          sessions: await cap('sessions'),
+          terminals: await cap('terminals'),
+          processes: await processes(false),
+        }
+        assert.equal(unavailable.sessions.length, 0)
+        assert.equal(unavailable.terminals.length, 0)
+        assert.equal(unavailable.processes.length, 0)
+        assert.deepEqual(await observed(), refusalEvents)
+        assert.equal(native.completedCount, 2)
+        await capture('completed-unavailable-refused')
+      } finally {
+        if (unusedDefaultHistory) await rm(unusedDefaultHistory.path)
+        if (moved) await rename(renamed, completeHistory.path)
+      }
+      const retainedNotice = (await cap('inbox')).entries.find(
+        (entry) => entry.id === savedNotice.id,
+      )
+      assert(retainedNotice, 'Unavailable completion notice was removed')
+      const unknownSessionId = sessionId === 'pffffffffffff' ? 'p000000000000' : 'pffffffffffff'
+      const unknownTitle = `Unknown ${randomUUID()}`
+      const unknownStatus = await notify(unknownTitle, 'Synthetic unknown target', unknownSessionId)
+      assert.match(unknownStatus, /^(notified|added to the inbox)$/)
+      const unknownEntry = (await cap('inbox')).entries.find(
+        (entry) => entry.title === unknownTitle && entry.session === unknownSessionId,
+      )
+      assert(unknownEntry)
+      await openInbox()
+      const unknownEvents = await observed()
+      await evaluate(
+        `window.__productionPriorRefusals = new WeakSet(document.querySelectorAll('[data-sonner-toast]'))`,
+      )
+      await click('unknown-target notice', {
+        selector: `li[data-inbox-entry=${JSON.stringify(unknownEntry.id)}] > button`,
+        title: unknownTitle,
+      })
+      const unknownRefusal = await wait('unknown target visible refusal', () =>
+        evaluate(
+          `[...document.querySelectorAll('[data-sonner-toast]')].find(e=>!window.__productionPriorRefusals.has(e) && e.checkVisibility() && e.innerText.includes('Could not open agent session'))?.innerText`,
+        ),
+      )
+      assert.deepEqual(await cap('sessions'), [])
+      assert.deepEqual(await cap('terminals'), [])
+      assert.deepEqual(await processes(false), [])
+      assert.deepEqual(await observed(), unknownEvents)
+      assert.equal(native.completedCount, 2)
+      assert((await cap('inbox')).entries.some((entry) => entry.id === unknownEntry.id))
+      await capture('completed-unknown-refused')
+      const betaSessions = await cap('sessions', undefined, beta.remote)
+      const betaTerminals = await cap('terminals', undefined, beta.remote)
+      const betaInbox = (await cap('inbox', undefined, beta.remote)).entries
+      assert.deepEqual(betaSessions, betaBefore.sessions)
+      assert.deepEqual(betaTerminals, betaBefore.terminals)
+      assert.deepEqual(betaInbox, betaBefore.inbox)
+      assert.deepEqual(
+        (await cap('inbox')).entries.filter((entry) => entry.id === savedNotice.id),
+        [savedNotice],
+      )
+      result.completedResume = {
+        history: historyReceipt(firstHistory),
+        original: {
+          sessionId,
+          conversationId,
+          terminalId: originalTerminal,
+          identity: originalIdentity,
+        },
+        resumed: {
+          sessionId,
+          conversationId,
+          terminalId: stableTerminal,
+          identity: stableIdentity,
+          history: historyReceipt(completeHistory),
+        },
+        drainage: originalDrainage,
+        unavailable,
+        unknown: { sessionId: unknownSessionId, refusal: unknownRefusal },
+        events: await observed(),
+        beta: { sessions: betaSessions, terminals: betaTerminals, inbox: betaInbox },
+      }
+      result.notice = { title: completionTitle, sessionId, status: noticeStatus }
+      return result
     }
     const focusedWindow = desktop ? await desktop.focusApp(inspect.pid, signal) : null
     const publishFirst = () =>
@@ -994,7 +1471,109 @@ export async function runProductionInboxScenario({
     if (native.provider !== 'claude')
       await capture(native.provider === 'pi' ? 'trust-cancelled-editor' : 'quit-highlighted')
 
-    if (native.provider !== 'claude') {
+    if (native.provider === 'codex') {
+      const endedTitle = `Ended Codex ${randomUUID()}`
+      assert.match(
+        await notify(endedTitle, 'Notice for the stopped native Codex session', sessionId),
+        /^(notified|added to the inbox)$/,
+      )
+      const endedNotice = await notice(endedTitle, sessionId)
+      const originalNotice = (await cap('inbox')).entries.find(
+        (entry) => entry.title === endedTitle && entry.session === sessionId,
+      )
+      const liveSession = (await cap('sessions')).find((entry) => entry.id === sessionId)
+      assert(liveSession, 'Codex target must still be a live session')
+      assert.equal(liveSession.conversationId, undefined, 'Codex target must not be resumable')
+      await openInbox()
+      await wait('exact rendered notice for the running Codex session', () =>
+        evaluate(`(() => {
+          const rows = [...document.querySelectorAll('li[data-inbox-entry]')].filter(e => e.checkVisibility() && [...e.querySelectorAll('button span')].some(s => s.children.length === 0 && s.textContent === ${JSON.stringify(endedTitle)}));
+          return rows.length === 1 && [...rows[0].children].some(button => button.matches(${JSON.stringify(endedNotice.selector)}));
+        })()`),
+      )
+      await click('close canonical Codex view before stopping', {
+        selector: `${tab} button[aria-label^="Close "]`,
+      })
+      await wait(
+        'canonical Codex view closed before stopping',
+        async () =>
+          (await countTabs()) === 0 &&
+          !(await evaluate(`document.querySelector(${JSON.stringify(surface)}) !== null`)),
+      )
+      const stopped = await cap('stop', { id: sessionId })
+      assert(stopped?.ok, `Production Codex stop refused: ${stopped?.message ?? 'unknown reason'}`)
+      const drained = await waitUntil(
+        ui,
+        'Codex PTY exit and public and native process drainage before notice click',
+        async () => {
+          const events = await observed()
+          const sessions = await cap('sessions')
+          const terminals = await cap('terminals')
+          const nativeProcesses = await processes(false)
+          const ptyMembers = await listPtySession(nativeIdentity.sid)
+          return events.exits.includes(terminalId) &&
+            sessions.length === 0 &&
+            terminals.length === 0 &&
+            nativeProcesses.length === 0 &&
+            ptyMembers.length === 0
+            ? { ptyExit: terminalId, sessions, terminals, nativeProcesses, ptyMembers }
+            : null
+        },
+      )
+      result.endedCodex = {
+        title: endedTitle,
+        sessionId,
+        terminalId,
+        nativeIdentity,
+        resumable: false,
+        notice: originalNotice,
+        beforeClickDrainage: drained,
+      }
+      await capture('codex-stopped-notice')
+      await click('saved notice for stopped Codex session', endedNotice)
+      const refusal = await wait('visible stopped Codex session refusal', () =>
+        evaluate(
+          `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('Could not open agent session'))?.innerText`,
+        ),
+      )
+      const selectedVault = await evaluate(
+        `[...document.querySelectorAll('button[aria-label="Switch vault"]')].find(e => e.checkVisibility())?.innerText.trim()`,
+      )
+      assert.equal(selectedVault, 'alpha', 'Stopped notice changed the selected vault')
+      assert.equal(await countTabs(), 0, 'Stopped notice created a replacement tab')
+      assert.equal(await cap('sessions').then((rows) => rows.length), 0)
+      assert.equal(await cap('terminals').then((rows) => rows.length), 0)
+      assert.deepEqual(await processes(false), [], 'Stopped notice started native process')
+      assert.deepEqual(await listPtySession(nativeIdentity.sid), [])
+      const entriesAfterRefusal = (await cap('inbox')).entries
+      const retainedNotice = entriesAfterRefusal.filter(
+        (entry) => entry.title === endedTitle && entry.session === sessionId,
+      )
+      assert.equal(retainedNotice.length, 1, 'Stopped notice was lost from the Inbox')
+      assert.equal(retainedNotice[0].id, originalNotice.id)
+      const eventsAfterRefusal = await observed()
+      assert(!eventsAfterRefusal.overflow)
+      assert.deepEqual(eventsAfterRefusal.sessions, [sessionId])
+      assert.deepEqual(eventsAfterRefusal.terminals, [terminalId])
+      assert.deepEqual(eventsAfterRefusal.exits, [terminalId])
+      assert.equal(
+        await evaluate(
+          `document.querySelectorAll('[data-tab-key^="holi:session:agent:session:"]').length`,
+        ),
+        0,
+        'Stopped notice created a different session tab',
+      )
+      result.endedCodex.refusal = refusal
+      result.endedCodex.selectedVault = selectedVault
+      result.endedCodex.afterClick = {
+        tabs: 0,
+        sessions: [],
+        terminals: [],
+        nativeProcesses: [],
+        ptyMembers: [],
+      }
+      await capture('codex-stopped-notice-refused')
+    } else if (native.provider === 'pi') {
       const unavailableTitle = `Unavailable ${title}`
       const unavailableId = sessionId === 'pffffffffffff' ? 'p000000000000' : 'pffffffffffff'
       assert.match(
@@ -1089,15 +1668,17 @@ export async function runProductionInboxScenario({
         await evaluate(`(() => {
         if (window.__productionInboxObservation) window.__productionInboxObservation.unsubscribe();
         delete window.__productionInboxObservation;
+        delete window.__productionPriorRefusals;
       })()`)
     } catch (error) {
       errors.push(error)
     }
-    if (signal.aborted && frames.length > 0) {
+    if (frames.length > 0 && !signal.aborted) {
       try {
         await encodeVideo()
       } catch (error) {
-        result.capture.videoError = error.message.slice(0, 300)
+        result.capture.video = null
+        result.capture.fallback = `Production PNG sequence; WebM unavailable: ${error.message.slice(0, 300)}`
       }
     }
     if (errors.length) {
@@ -1106,14 +1687,6 @@ export async function runProductionInboxScenario({
         causes,
         causes.map(({ message }) => message ?? String(message)).join('; '),
       )
-    }
-  }
-  if (!signal.aborted) {
-    try {
-      await encodeVideo()
-    } catch (error) {
-      result.capture.video = null
-      result.capture.fallback = `Production PNG sequence; WebM unavailable: ${error.message.slice(0, 300)}`
     }
   }
   if (primaryError) throw primaryError

@@ -2,6 +2,8 @@ import { rewriteNoteMoveLinks } from '@holi/shared/markdown-move-links'
 import type { NoteMetadata } from './note-metadata'
 import {
   validWorkingCopyCommitMetadata,
+  throwIfAcquisitionCancelled,
+  type AcquisitionOptions,
   type WorkingCopyCommitMetadata,
   type WorkingCopyCommitResult,
   type WorkingCopyStatus,
@@ -149,9 +151,12 @@ export function createNoteDrafts(options: {
   settings: Settings
   metadataFor?: () => NoteMetadata
   commitWorkingCopy?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyCommitResult>
-  publishWorkingCopy?: (metadata: WorkingCopyCommitMetadata) => Promise<void>
+  publishWorkingCopy?: (
+    metadata: WorkingCopyCommitMetadata,
+    options?: AcquisitionOptions,
+  ) => Promise<void>
   integrateFetched?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyStatus['merge']>
-  fetchWorkingCopy?: () => Promise<void>
+  fetchWorkingCopy?: (options?: AcquisitionOptions) => Promise<void>
   recoverBeforeCheckpoint?: () => Promise<void>
 }) {
   if (!isRemote(options.remote)) throw new Error('Invalid vault identity')
@@ -1043,7 +1048,9 @@ export function createNoteDrafts(options: {
     return enqueue(() => checkpointQueued(captured))
   }
 
-  const publish = async (input: WorkingCopyCommitMetadata) => {
+  const publish = async (input: WorkingCopyCommitMetadata, operation: AcquisitionOptions = {}) => {
+    const { signal } = operation
+    throwIfAcquisitionCancelled(signal)
     const metadata = {
       message: input?.message,
       author: { name: input?.author?.name, email: input?.author?.email },
@@ -1059,8 +1066,10 @@ export function createNoteDrafts(options: {
       author: { name: metadata.author.name, email: metadata.author.email },
     }
     return enqueue(async () => {
+      throwIfAcquisitionCancelled(signal)
       const checkpoint = await checkpointQueued(captured)
-      await options.publishWorkingCopy!(captured)
+      throwIfAcquisitionCancelled(signal)
+      await options.publishWorkingCopy!(captured, { signal })
       return { checkpoint, pending: hasPendingDrafts() }
     })
   }
@@ -1086,7 +1095,12 @@ export function createNoteDrafts(options: {
       return { checkpoint, merge, pending: hasPendingDrafts() }
     })
   }
-  const fetchAndIntegrate = async (input: WorkingCopyCommitMetadata) => {
+  const fetchAndIntegrate = async (
+    input: WorkingCopyCommitMetadata,
+    operation: AcquisitionOptions = {},
+  ) => {
+    const { signal } = operation
+    throwIfAcquisitionCancelled(signal)
     const metadata = {
       message: input?.message,
       author: { name: input?.author?.name, email: input?.author?.email },
@@ -1103,8 +1117,11 @@ export function createNoteDrafts(options: {
       author: { name: metadata.author.name, email: metadata.author.email },
     }
     return enqueue(async () => {
+      throwIfAcquisitionCancelled(signal)
       const checkpoint = await checkpointQueued(captured)
-      await options.fetchWorkingCopy!()
+      throwIfAcquisitionCancelled(signal)
+      await options.fetchWorkingCopy!({ signal })
+      throwIfAcquisitionCancelled(signal)
       const merge = await options.integrateFetched!(captured)
       return { checkpoint, merge, pending: hasPendingDrafts() }
     })

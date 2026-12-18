@@ -125,6 +125,7 @@ export interface AgentProvider {
   configure(vault: VaultRef): Promise<{ dir: string } | null>
   namesConversation?: boolean
   terminal(target: VaultCliTarget, opts?: TerminalOpts): TerminalCommand | null
+  canResume?(command: TerminalCommand, cwd: string, conversationId: string): Promise<boolean>
   firstSpawn?: { take(configDir: string): Promise<boolean>; notice: string }
   seed?: SeedContribution
   release?(state: string, signal?: AbortSignal): Promise<void>

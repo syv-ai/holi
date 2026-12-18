@@ -12,6 +12,7 @@ vi.mock('../app/native-files.ios', async () => {
 import { createManagedWorkingCopyIOS } from '../app/managed-working-copy.ios'
 import { nativeWorkingCopy } from '../app/native-working-copy.ios'
 import { createWorkingCopy } from '../app/working-copy'
+import { createCancellation } from '../app/device-auth'
 import { mobileGitPathPolicy } from '@holi/shared/mobile-path-safety'
 
 class NativeArray {
@@ -33,6 +34,9 @@ class NativeArray {
   }
 }
 class NativeDictionary {
+  static dictionaryWithObjectsForKeys(values: unknown[], keys: string[]) {
+    return new NativeDictionary(Object.fromEntries(keys.map((key, index) => [key, values[index]])))
+  }
   constructor(readonly values: Record<string, unknown>) {}
   get count() {
     return Object.keys(this.values).length
@@ -91,6 +95,10 @@ const plan = (oldPaths = ['note.md'], newPaths = ['note.md']) =>
   })
 
 let base: string
+let finishTransport: (() => void) | undefined
+let holdTransport = false
+let transportCancelled = false
+let transportFailure: NativeError | undefined
 let finishPublication: (() => void) | undefined
 let binding: ReturnType<typeof identity>
 let incoming: NativeDictionary
@@ -146,6 +154,10 @@ function authorized(metadata: NativeDictionary, authorize: Authorize): boolean {
 }
 
 beforeEach(async () => {
+  finishTransport = undefined
+  holdTransport = false
+  transportCancelled = false
+  transportFailure = undefined
   finishPublication = undefined
   base = await mkdtemp('/tmp/holi-managed-ios-')
   await writeFile(join(base, 'note.md'), 'before')
@@ -279,8 +291,24 @@ beforeEach(async () => {
       pending = undefined
       return true
     },
-    runSelectedBranchOperationRootRemoteOwnerRepositoryNameBranchUsernamePasswordError() {
-      return dict({ success: true })
+    fetchManagedIdentityUsernamePasswordCancellationCompletion(
+      _root: string,
+      expected: NativeDictionary,
+      _username: string,
+      _password: string,
+      cancellation: { isCancelled(): boolean },
+      completion: (result: NativeDictionary | null, error: NativeError | null) => void,
+    ) {
+      const finish = () => {
+        transportCancelled = cancellation.isCancelled()
+        const changed = Object.entries(binding).some(
+          ([key, value]) => expected.objectForKey(key) !== value,
+        )
+        const error = transportFailure ?? (changed ? nativeError('Identity changed') : undefined)
+        completion(error ? null : dict({ success: true }), error ?? null)
+      }
+      if (holdTransport) finishTransport = finish
+      else queueMicrotask(finish)
     },
     acquireAtRootBranchUsernamePasswordCancellationCompletion(
       root: string,
@@ -392,25 +420,32 @@ beforeEach(async () => {
     committedEntriesHistoryError() {
       const entries = incoming.objectForKey('newEntries') as NativeDictionary
       return dict({
+        ...binding,
         entries: new NativeArray(
           Object.keys(entries.values).map((path) => dict({ path, kind: 'file' })),
         ),
       })
     },
-    publishManagedPlanUsernamePasswordError(
+    publishManagedPlanUsernamePasswordCancellationCompletion(
       root: string,
       _plan: unknown,
       _username: string,
       _token: string,
-      error: ErrorReference,
+      cancellation: { isCancelled(): boolean },
+      completion: (result: NativeDictionary | null, error: NativeError | null) => void,
     ) {
-      published.push(readFileSync(join(root, 'note.md'), 'utf8'))
-      if (nonFastForwardOnce) {
-        nonFastForwardOnce = false
-        error.value = { ...nativeError('Remote advanced'), code: -11 }
-        return null
+      const finish = () => {
+        transportCancelled = cancellation.isCancelled()
+        published.push(readFileSync(join(root, 'note.md'), 'utf8'))
+        if (nonFastForwardOnce) {
+          nonFastForwardOnce = false
+          completion(null, { ...nativeError('Remote advanced'), code: -11 })
+          return
+        }
+        completion(transportFailure ? null : dict({ success: true }), transportFailure ?? null)
       }
-      return dict({ success: true })
+      if (holdTransport) finishTransport = finish
+      else queueMicrotask(finish)
     },
   }
   vi.stubGlobal('HoliNativeGit', { alloc: () => client })
@@ -820,4 +855,87 @@ it.each([
   ).rejects.toMatchObject({
     refusal: { code: 'rejected' },
   })
+})
+
+it.each(['fetch', 'publish'] as const)(
+  '%s holds same-root access until completion and preserves a confirmed success after abort',
+  async (operation) => {
+    hasRetainedMerge = false
+    holdTransport = true
+    const cancellation = createCancellation()
+    let detached = false
+    const signal = {
+      get aborted() {
+        return cancellation.signal.aborted
+      },
+      addEventListener: cancellation.signal.addEventListener,
+      removeEventListener: (
+        ...args: Parameters<typeof cancellation.signal.removeEventListener>
+      ) => {
+        detached = true
+        cancellation.signal.removeEventListener(...args)
+      },
+    }
+    let settled = false
+    const managed = copy()
+    const request =
+      operation === 'fetch' ? managed.fetch({ signal }) : managed.publish(undefined, { signal })
+    const pending = request.then(() => {
+      settled = true
+    })
+    await vi.waitFor(() => expect(finishTransport).toBeTypeOf('function'))
+    cancellation.abort()
+    let reopened = false
+    const waiting = managed.reopen().then(() => {
+      reopened = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(settled).toBe(false)
+    expect(reopened).toBe(false)
+    expect(detached).toBe(false)
+    const other = join(base, 'independent')
+    mkdirSync(other)
+    await expect(copy(undefined, undefined, other).reopen()).resolves.toMatchObject(identity())
+    finishTransport!()
+    await pending
+    await waiting
+    expect(transportCancelled).toBe(true)
+    expect(detached).toBe(true)
+    expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+  },
+)
+
+it.each(['fetch', 'publish'] as const)(
+  '%s reports the actual native failure, not the aborted signal',
+  async (operation) => {
+    hasRetainedMerge = false
+    holdTransport = true
+    const cancellation = createCancellation()
+    const managed = copy()
+    const request =
+      operation === 'fetch'
+        ? managed.fetch({ signal: cancellation.signal })
+        : managed.publish(undefined, { signal: cancellation.signal })
+    const rejected = expect(request).rejects.toMatchObject({ refusal: { code: 'rejected' } })
+    await vi.waitFor(() => expect(finishTransport).toBeTypeOf('function'))
+    transportFailure = nativeError('Unrelated failure')
+    cancellation.abort()
+    finishTransport!()
+    await rejected
+    transportFailure = undefined
+    holdTransport = false
+    await expect(managed.fetch()).resolves.toBeUndefined()
+  },
+)
+
+it('reports cancellation only when native transport took the cancellation path', async () => {
+  holdTransport = true
+  const cancellation = createCancellation()
+  const pending = copy().fetch({ signal: cancellation.signal })
+  const rejected = expect(pending).rejects.toMatchObject({ cancelled: true })
+  await vi.waitFor(() => expect(finishTransport).toBeTypeOf('function'))
+  transportFailure = { ...nativeError('Cancelled'), userInfo: dict({ HoliGitCancelled: true }) }
+  cancellation.abort()
+  finishTransport!()
+  await rejected
 })

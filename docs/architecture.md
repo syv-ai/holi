@@ -263,6 +263,27 @@ intact. Successful selection persistence is the commit point; later cancellation
 not change its success. DNS resolution remains OS-bounded on the worker. See the
 [cancellation decision](adr/0006-cancellable-mobile-vault-acquisition.md).
 
+Managed `fetch(options?)`, `fetchAndIntegrate(metadata?, options?)` and
+`publish(metadata?, options?)` accept the same cancellation signal. Production fetch
+and authorized plan-based push copy their inputs onto native utility workers and
+complete once on the main thread. Push tree authorization remains in JavaScript;
+workers revalidate remote, branch and native identity, and retain the existing
+head/base plan, remote advertisement and selected-branch restrictions. Transport uses
+the acquisition token and socket cancellation machinery, not a second transport or journal.
+
+Signals are captured at invocation. Pre-aborted and queued-aborted requests start no
+transport. Aborting only cancels the native token: the Promise, listener and canonical-root
+hold remain until native completion, while other roots remain usable. Between phases,
+cancellation prevents further checkpoint, fetch, integration or publication work,
+including the bounded non-fast-forward retry. A started draft checkpoint or journaled
+integration finishes without interruption; cancellation never discards drafts, commits
+or retained conflicts. A confirmed final native success is not relabeled by a late
+abort, and unrelated failures retain their classification. A push accepted remotely
+before its response is interrupted is not rolled back; cancellation is not proof of
+synchronization. Explicit retry revalidates the remote through the existing publication
+flow. The draft coordinator's network operations forward the same options without
+releasing its queue between checkpoint and transport.
+
 ## 2. Build only what Claude Code does not do
 
 The agent is a coding agent's own CLI, unmodified: Claude Code, Codex, Pi or a
@@ -495,11 +516,10 @@ registry, or no vault being open. Its context (`AppCtx`) lists those vaults, sca
 files, can show a path or navigate to its own plugin in a vault, knows the signed-in
 login and raises a notification whatever has focus, and holds no vault open. Background
 navigation is retired with its worker; the renderer checks plugin enablement after
-opening the target vault. While any runs, Holi stays in the tray with its window
-closed. Vault activations can also hold lifetime-owned `PluginCtx.keepAlive(why)` leases;
-these share the tray reasons and survive failed cleanup until the owner confirms termination.
-With neither background work nor a keep-alive lease, closing the last window quits
-(except on macOS). Turning off a plugin
+opening the target vault. Background workers do not keep Holi alive without a window.
+Closing the last window on any platform enters the confirmed quit flow, including the
+authenticated renderer flush and ordinary cleanup; closing one of several windows leaves
+the others open. There is no tray or background-only mode. See [ADR 0038](adr/0038-quit-on-last-window.md). Turning off a plugin
 whose renderer side says stopping it costs something (`leaveGuard`, the agent's busy
 sessions) asks before the write; a hand edit stops it without asking. Dispatch refuses a
 capability whose plugin is off in the calling vault, as "no such method".
@@ -555,10 +575,10 @@ them in xterm as ordinary tabs. Session lifetime is independent of its tab by de
 The machine-local `killAgentSessionWhenClosing` opt-in stops only sessions represented by
 explicitly closed tabs or the closing window’s captured inventory. Core owns tab inventory
 and the awaited buffer-save/window-close handshake; the agent classifies its descriptors
-and routes stops to existing provider owners. An opted-in vault holds Holi alive even
-without its own sessions, so last-window closure does not terminate untabbed work in
-other vaults with different preferences. Explicit Quit
-still stops every vault. See [ADR 0034](adr/0034-opt-in-agent-tab-lifetimes.md).
+and routes stops to existing provider owners. Closing the last application window and
+explicit Quit both use the confirmed all-vault shutdown flow; no vault holds Holi alive
+without a window. See [ADR 0034](adr/0034-opt-in-agent-tab-lifetimes.md) and
+[ADR 0038](adr/0038-quit-on-last-window.md).
 
 Only Claude Code receives a per-vault `CLAUDE_CONFIG_DIR`, so its process inherits the
 vault's committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's global

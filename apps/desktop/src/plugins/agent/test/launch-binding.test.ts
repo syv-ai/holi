@@ -90,13 +90,34 @@ it('binds retained activation terminals and regenerated background settings afte
       binding(launched.env, bins[remote])
       expect(launched.env.KEEP_ME).toBe('yes')
     }
-    for (const provider of ['codex', 'pi']) {
-      expect(
-        await call(remote, 'agent.start', {
-          provider,
-          resume: '123e4567-e89b-42d3-a456-426614174000',
-        }),
-      ).toMatchObject({ ok: true })
+    for (const provider of ['codex', 'pi'] as const) {
+      const id =
+        remote === A
+          ? provider === 'codex'
+            ? '123e4567-e89b-42d3-a456-426614174001'
+            : '123e4567-e89b-42d3-a456-426614174002'
+          : provider === 'codex'
+            ? '123e4567-e89b-42d3-a456-426614174003'
+            : '123e4567-e89b-42d3-a456-426614174004'
+      const cwd = roots[remote]
+      const historyDir =
+        provider === 'codex'
+          ? join(personHome, 'sessions', '2026', '12', '18')
+          : join(
+              personHome,
+              'sessions',
+              '--' + cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--',
+            )
+      await mkdir(historyDir, { recursive: true })
+      await writeFile(
+        join(historyDir, `${id}.jsonl`),
+        provider === 'codex'
+          ? `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`
+          : `${JSON.stringify({ type: 'session', id, cwd, timestamp: '2026-12-18T00:00:00.000Z' })}\n`,
+      )
+      expect(await call(remote, 'agent.start', { provider, resume: id })).toMatchObject({
+        ok: true,
+      })
       binding(adapters.pty.at(-1)!.env, bins[remote])
       expect(
         await call(remote, 'agent.scoped', {

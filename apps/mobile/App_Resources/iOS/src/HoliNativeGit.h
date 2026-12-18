@@ -8,6 +8,8 @@ typedef void (^HoliGitIntegrationCheckpoint)(NSString *phase, NSString *path);
 @class HoliGitCancellation;
 
 @interface HoliNativeGit : NSObject
+- (void)fetchManaged:(NSString *)root identity:(NSDictionary *)identity username:(NSString *)username password:(NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary * _Nullable result, NSError * _Nullable error))completion;
+- (void)publishManaged:(NSString *)root plan:(NSDictionary *)plan username:(NSString *)username password:(NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary * _Nullable result, NSError * _Nullable error))completion;
 - (void)acquireAtRoot:(NSString *)root branch:(NSString *)branch username:(nullable NSString *)username password:(nullable NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary<NSString *, id> * _Nullable result, NSError * _Nullable error))completion;
 - (nullable NSDictionary<NSString *, id> *)integrateManaged:(NSString *)root identity:(NSString *)identity authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(nullable HoliGitIntegrationCheckpoint)checkpoint error:(NSError *_Nullable __autoreleasing *)error;
 - (nullable NSDictionary<NSString *, id> *)integrateManaged:(NSString *)root identity:(NSString *)identity metadata:(nullable NSString *)metadata authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(nullable HoliGitIntegrationCheckpoint)checkpoint error:(NSError *_Nullable __autoreleasing *)error;

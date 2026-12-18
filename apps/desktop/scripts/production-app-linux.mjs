@@ -67,13 +67,13 @@ export async function runLinuxProductionWorker({
         run: (command, args, options) => owned.run(command, args, options),
         signal: bounded,
       })
-    } else if (['pi-inbox', 'pi-banner'].includes(scenario)) {
+    } else if (['pi-inbox', 'pi-banner', 'pi-inbox-resume'].includes(scenario)) {
       piInstall = await stageProductionPi({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
         signal: bounded,
       })
-    } else if (['codex-inbox', 'codex-banner'].includes(scenario)) {
+    } else if (['codex-inbox', 'codex-banner', 'codex-inbox-resume'].includes(scenario)) {
       codexInstall = await stageProductionCodex({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -172,9 +172,15 @@ export async function runLinuxProductionWorker({
             join(scriptsDir, 'run-production-app-acceptance.mjs'),
             '--evidence',
             resolve(evidence),
-            ...(['claude-inbox', 'codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner'].includes(
-              scenario,
-            )
+            ...([
+              'claude-inbox',
+              'codex-inbox',
+              'pi-inbox',
+              'codex-banner',
+              'pi-banner',
+              'codex-inbox-resume',
+              'pi-inbox-resume',
+            ].includes(scenario)
               ? ['--scenario', scenario]
               : []),
             ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),

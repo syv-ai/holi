@@ -41,6 +41,7 @@ type Controls = {
   vim?: boolean
   theme?: 'light' | 'dark'
   restart?: boolean
+  layout?: 'normal' | 'compact'
   native?: { sessions: AgentSession[]; terminals: AgentTerminal[] }
 }
 ;(window as unknown as { codexHintFixtureState: () => unknown }).codexHintFixtureState = () => ({
@@ -61,6 +62,7 @@ function Fixture() {
   const [path, setPath] = useState<'surface' | 'agents'>('surface')
   const [visible, setVisible] = useState(true)
   const [epoch, setEpoch] = useState(0)
+  const [layout, setLayout] = useState<'normal' | 'compact'>('normal')
   useShortcutDispatcher()
   useEffect(
     () =>
@@ -78,6 +80,7 @@ function Fixture() {
       store.set(agentTerminalsAtom, value.native.terminals)
     }
     if (value.restart) setEpoch((epoch) => epoch + 1)
+    if (value.layout !== undefined) setLayout(value.layout)
     if (value.path !== undefined) setPath(value.path)
     if (value.visible !== undefined) setVisible(value.visible)
     if (value.provider !== undefined)
@@ -94,12 +97,15 @@ function Fixture() {
   return (
     <TooltipProvider>
       <div className="flex h-screen flex-col" data-pane="primary" data-pane-focused="true">
+        <style>
+          {layout === 'compact' ? '[data-terminal-layout]{width:72%;height:68%;flex:0 0 68%;}' : ''}
+        </style>
         <div className="flex shrink-0 items-center gap-2 px-4 py-2">
           <Button id="host-focus" variant="quiet">
             Native Codex link acceptance
           </Button>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col" hidden={!visible}>
+        <div className="flex min-h-0 flex-1 flex-col" data-terminal-layout hidden={!visible}>
           {path === 'surface' ? (
             <AgentSurface key={epoch} id={terminalId} visible={visible} />
           ) : (

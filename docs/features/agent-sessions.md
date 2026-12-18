@@ -17,11 +17,11 @@ vaults, rearranging splits and visiting destinations do not count as closes. Exp
 Quit retains its all-vault shutdown contract.
 
 A failed tab-close stop reports that the session may still run; Sessions provides Stop
-for recovery. Failed or timed-out window preparation keeps the window open. On platforms
-that normally quit after the last window closes, enabling this preference keeps Holi
-and its tray available, even if this vault has no live sessions, so work in other vaults
-is not stopped by an indirect quit. Provider termination remains with the existing
-lifecycle owners. See [ADR 0034](../adr/0034-opt-in-agent-tab-lifetimes.md).
+for recovery. Failed or timed-out window preparation keeps the window open. Closing one
+of several windows leaves the others running. Closing the last window follows the same
+confirmed, authenticated buffer-flush and cleanup path as explicit Quit on every platform;
+cancellation or failed cleanup keeps Holi usable. There is no background-only mode.
+Provider termination remains with the existing lifecycle owners. See [ADR 0034](../adr/0034-opt-in-agent-tab-lifetimes.md) for tab lifetimes and [ADR 0038](../adr/0038-quit-on-last-window.md) for window lifecycle.
 
 ## Providers
 
@@ -64,7 +64,14 @@ said its thread; a Pi conversation is the id Holi named it with) and was not fen
 this machine (`<userData>/agent-pty-history.json`, by vault, the latest fifty), and History lists
 it with the stopped background sessions. Opening it (`agent.open`, or the `agent.respawn` a stopped
 background session is brought back with) starts the agent on that conversation again under the
-same id: `codex resume <thread>`, Pi with `--session-id`.
+same id: `codex resume <thread>`, Pi with `--session-id`. Before allocating a terminal,
+Codex and Pi verify that their native history still contains that exact conversation for
+the launch cwd; if not, reopening is refused and the archive entry remains. Pi checks the
+session directory selected by the final command, environment and native settings rather
+than falling back to history in an unused default directory. A reopened
+Codex row keeps its recorded thread id while native admission is pending. That metadata
+does not authorize context or completion hooks: those still require the matching native
+conversation to be admitted for the current PTY generation.
 
 **A session Holi runs reports its native terminal status** through OSC 7501 when supported
 (`host/pty-signals.ts`). A root `blocked` report shows **Needs input** until the agent reports
@@ -79,12 +86,13 @@ These signals drive the status dot and sync pause, not chained work.
 that run and writes nothing into `~/.codex`, whose sign-in and config stay the person's. The hook
 is one inline shell command, like Claude Code's status line: Codex runs it at each turn's end with
 the turn's JSON, and it posts that to the bridge's `/codex/turn-end` with the session's id, which
-the PTY's environment carries (`HOLI_AGENT_SESSION`). Holi takes the session's name from its first
-ask and its thread id for Resume, taken only when it is a UUID, since it goes on Codex's command
-line (`codex resume -- <id>`). Codex reads the vault's `AGENTS.md` itself. Its own hooks
-(`UserPromptSubmit` and the rest) would give a turn's start too, but each must first be trusted in
-`/hooks`, so Holi does not use them. **Resume a Codex conversation**, in the menu on the
-Sessions +, opens `codex resume`, Codex's own picker.
+the PTY's environment carries (`HOLI_AGENT_SESSION`). Holi takes the session's name from
+its first ask. A generation-scoped `SessionStart` hook admits its native thread UUID for
+Resume (`codex resume -- <id>`) and document context. Holi reconciles that hook and the
+scratchpad guidance hook in `<vault>/.codex/hooks.json`; Codex's native hook trust
+prompt is not skipped. Codex reads the vault's `AGENTS.md` itself. Holi does not use
+`UserPromptSubmit` to infer turn starts. **Resume a Codex conversation**, in the menu on
+the Sessions +, opens `codex resume`, Codex's own picker.
 
 **Jobs** (`host/jobs.ts`) are how a provider without a supervisor runs a prompt with nobody
 watching, through `agent.job` (UI door only): a name, a prompt, an optional system text and model,

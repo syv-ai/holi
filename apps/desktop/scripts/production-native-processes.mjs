@@ -1,4 +1,4 @@
-import { open, readFile, readdir, readlink, realpath, mkdir, lstat } from 'node:fs/promises'
+import { open, readFile, readdir, readlink, realpath, mkdir, lstat, unlink } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join, resolve } from 'node:path'
@@ -232,6 +232,65 @@ export async function preparePiProcessBinding({ root, executable, script, config
     signal.throwIfAborted()
     if (!uuidPattern.test(conversation)) throw new Error('Invalid Pi conversation id')
     const expectedCwd = await realpath(cwd)
+    if (
+      original &&
+      original.ppid === ppid &&
+      original.cwd === expectedCwd &&
+      original.conversation === conversation
+    ) {
+      const current = await observeCandidate(`/proc/${original.pid}`, original.pid, {
+        ownedExecutable,
+        ownedConfig,
+        expectedCwd,
+      }).catch((error) => {
+        if (['ENOENT', 'ESRCH'].includes(error.code)) return null
+        throw error
+      })
+      if (current && sameIdentity(current, original)) return { ...original }
+      if (current) throw new Error('Pi previously bound generation identity changed')
+    }
+    if (original && !sameIdentity(requested, original))
+      throw new Error('Pi previous generation identity was not retained')
+    if (original) {
+      const previous = await observeCandidate(`/proc/${original.pid}`, original.pid, {
+        ownedExecutable,
+        ownedConfig,
+      }).catch((error) => {
+        if (['ENOENT', 'ESRCH'].includes(error.code)) return null
+        throw error
+      })
+      if (previous) throw new Error('Pi previous generation pid is still present')
+      if ((await listPtySession(original.sid)).length)
+        throw new Error('Pi previous PTY session has not drained')
+      const info = await lstat(reportPath)
+      if (
+        info.isSymbolicLink() ||
+        !info.isFile() ||
+        info.uid !== process.getuid() ||
+        info.nlink !== 1 ||
+        info.size > REPORT_LIMIT
+      )
+        throw new Error('Unsafe Pi diagnostic report')
+      const report = await open(reportPath, constants.O_RDONLY | constants.O_NOFOLLOW)
+      try {
+        const current = await report.stat()
+        if (
+          !current.isFile() ||
+          current.uid !== process.getuid() ||
+          current.nlink !== 1 ||
+          current.ino !== info.ino ||
+          current.dev !== info.dev ||
+          current.size > REPORT_LIMIT
+        )
+          throw new Error('Unsafe Pi diagnostic report')
+      } finally {
+        await report.close()
+      }
+      await unlink(reportPath)
+      original = undefined
+      requested = undefined
+      sent = false
+    }
     if (!sent) {
       try {
         await lstat(reportPath)

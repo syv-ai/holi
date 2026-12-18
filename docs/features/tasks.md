@@ -87,8 +87,9 @@ the [planning](planning.md) view shows every task in the vault by them.
   `nextDueCatchup`, keeping its time; the reminder shifts by the same whole-day delta, keeping its
   own time; status returns to the vault's first `unstarted` status. Otherwise it takes the
   completed status it was set to (`holi tasks complete` uses the first one).
-- **Reminders and overdue fallback.** While some registered vault runs tasks, closing the window
-  leaves Holi in the tray, and Settings > Updates > Open at login starts it at login. Every 60s,
+- **Reminders and overdue fallback.** Reminders run while Holi is open; closing its last
+  application window uses normal shutdown. Settings > Updates > Open at login opens Holi
+  visibly at login. Every 60s,
   and once at launch as catch-up, main sweeps every registered vault that runs tasks, open or not.
   An explicit `reminder` fires when due and newer than its per-path watermark; a timeless reminder
   fires at 09:00. Separately, a task with no explicit reminder gets one overdue notification attempt
@@ -218,7 +219,6 @@ the [planning](planning.md) view shows every task in the vault by them.
   `main/vault/shipped/`, the commit transform, completing one file, and the seeded `using-tasks`
   skill with its deny rules; `renderer/index.ts`, the task-file claim whose
   `create` is New task in the [file tree](file-tree.md)'s New menu, asking the title first.
-- `apps/desktop/src/main/tray.ts`: the tray, core's.
 - `apps/desktop/src/main/vault/task-mentions.ts`: a pull's task mentions (`pulledTaskMentions`),
   core's like the comments' and handed to the plugins by `main/index.ts`.
 - `apps/desktop/src/renderer/src/state/tasks.ts`: task set, filter, drops, writes.

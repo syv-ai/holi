@@ -1,0 +1,274 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { test } from 'node:test'
+import { runClaudeProductionCallers } from './run-claude-production-callers.mjs'
+import {
+  assertCancelledBash,
+  assertClaudeProductionReceipt,
+  assertNativePromptSafe,
+  runClaudeProductionScenario,
+} from './claude-production-callers-scenarios.mjs'
+
+const consent = 'workspace-and-synthetic-api-key'
+const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+
+test('live admission requires installation and explicit narrow setup consent without creating evidence', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-callers-admission-'))
+  const evidence = join(root, 'evidence')
+  try {
+    for (const options of [
+      {},
+      { installation: root },
+      { installation: root, setupConsent: 'all' },
+      { setupConsent: consent },
+    ]) {
+      const outcome = await runClaudeProductionCallers({ evidence, ...options })
+      assert.equal(outcome.failed, true)
+      assert.equal(outcome.evidence.ok, false)
+      await assert.rejects(stat(evidence), { code: 'ENOENT' })
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('live admission preserves existing evidence and refuses repository evidence through a symlink', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-callers-evidence-'))
+  try {
+    const evidence = join(root, 'evidence')
+    await mkdir(evidence)
+    await writeFile(join(evidence, 'keep'), 'original')
+    const preserved = await runClaudeProductionCallers({
+      evidence,
+      installation: root,
+      setupConsent: consent,
+    })
+    assert.equal(preserved.failed, true)
+    assert.equal(await readFile(join(evidence, 'keep'), 'utf8'), 'original')
+    await symlink(repository, join(root, 'repository'))
+    const refused = await runClaudeProductionCallers({
+      evidence: join(root, 'repository', 'fixture-evidence-must-not-exist'),
+      installation: root,
+      setupConsent: consent,
+    })
+    assert.equal(refused.failed, true)
+    await assert.rejects(stat(join(repository, 'fixture-evidence-must-not-exist')), {
+      code: 'ENOENT',
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('missing explicit installation produces failure receipts and drains unused disposable root without starting Electron', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-callers-startup-'))
+  const evidence = join(root, 'evidence')
+  try {
+    const outcome = await runClaudeProductionCallers({
+      evidence,
+      installation: join(root, 'missing-install'),
+      setupConsent: consent,
+    })
+    assert.equal(outcome.failed, true)
+    const receipt = JSON.parse(await readFile(join(evidence, 'runner-result.json'), 'utf8'))
+    const cleanup = JSON.parse(await readFile(join(evidence, 'cleanup.json'), 'utf8'))
+    assert.equal(receipt.ok, false)
+    assert.match(receipt.error, /ENOENT/)
+    assert.equal(cleanup.electron.spawned, false)
+    assert.equal(cleanup.processesDrained, true)
+    assert.equal(cleanup.rootRemoved, true)
+    await assert.rejects(stat(cleanup.root), { code: 'ENOENT' })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('scenario refuses unexpected native setup or unrelated permission prompts before any input', async () => {
+  for (const text of [
+    'Quick safety check: Yes, I trust this folder',
+    'Use this API key?',
+    'Select login method',
+    'Do you want to proceed? Write secret.txt',
+  ]) {
+    let input = false
+    const driver = {
+      state: async () => ({ text, identityReady: true }),
+      wait: async (_label, predicate) => predicate(),
+      type: async () => {
+        input = true
+      },
+      key: async () => {
+        input = true
+      },
+    }
+    await assert.rejects(
+      runClaudeProductionScenario({ scenario: 'bash-tool-use', driver }),
+      /Unexpected native/,
+    )
+    assert.equal(input, false)
+  }
+  assert.doesNotThrow(() =>
+    assertNativePromptSafe(
+      'Quoted inert text: Permission denied; approval required. fixture-command-name',
+    ),
+  )
+  assert.equal(
+    assertNativePromptSafe('Bash command: printf holi-fixture\nDo you want to proceed?', {
+      bash: true,
+    }),
+    true,
+  )
+})
+
+test('native Bash cancellation needs positive refusal evidence, not absence or a successful tool result', () => {
+  const request = (result) => [
+    {
+      body: {
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: 'fixture_bash_1', ...result }],
+          },
+        ],
+      },
+    },
+  ]
+  assert.throws(() => assertCancelledBash([]), /No native Bash cancellation/)
+  assert.throws(
+    () => assertCancelledBash(request({ content: 'holi-fixture' })),
+    /not positively refused/,
+  )
+  assert.throws(
+    () => assertCancelledBash(request({ is_error: true, content: 'unexpected tool failure' })),
+    /not positively refused/,
+  )
+  assert.doesNotThrow(() =>
+    assertCancelledBash(request({ is_error: true, content: 'User rejected tool use' })),
+  )
+})
+
+test('constructed scenario waits for a new hint activation when its URL was already opened', async () => {
+  const state = {
+    identityReady: true,
+    hints: [],
+    prompts: [],
+    requests: [{ method: 'GET', url: '/probe', status: 404 }],
+    streams: [],
+    opened: ['https://example.invalid/holi-1169-recovery'],
+    inputCount: 0,
+    terminalControls: 0,
+  }
+  let editor = ''
+  let prose = ''
+  let hintsActive = false
+  const driver = {
+    async state() {
+      const lines = [
+        prose,
+        '──────────────────────── fixture session ─',
+        '❯ ' + editor,
+        '─────────────────────────────────────────',
+        'auto mode on (shift+tab to cycle)',
+      ]
+      return structuredClone({ ...state, lines, text: lines.join('\n') })
+    },
+    async wait(label, predicate) {
+      if (!(await predicate())) await nextTurn()
+      assert.equal(await predicate(), true, label)
+    },
+    async capture() {},
+    async settle() {},
+    async hints(scope) {
+      hintsActive = scope === 'terminal'
+      state.hints =
+        scope === 'global'
+          ? [{ target: 'Fixture navigation' }]
+          : [
+              { target: 'http://example.invalid/holi-1169-recovery', key: 'a' },
+              { target: 'https://example.invalid/holi-1169-recovery', key: 'b' },
+            ]
+    },
+    async rememberHint(url) {
+      assert(state.opened.includes(url))
+      this.rememberedPresentation = this.presentation
+    },
+    presentation: 0,
+    async revisit() {
+      this.presentation++
+      hintsActive = false
+      state.hints = []
+    },
+    async activateRememberedHint() {
+      return this.rememberedPresentation === this.presentation
+    },
+    async hintKey(key) {
+      assert(hintsActive)
+      const target = state.hints.find((hint) => hint.key === key)
+      assert(target)
+      setImmediate(() => state.opened.push(target.target))
+      state.hints = []
+      hintsActive = false
+    },
+    async clearHints() {
+      state.hints = []
+    },
+    async type(text) {
+      editor += text
+      state.inputCount += text.length
+    },
+    async key(key) {
+      state.inputCount++
+      if (key === 'Escape') {
+        state.streams.at(-1).closed = true
+        prose = ''
+        return
+      }
+      assert.equal(key, 'Enter')
+      state.prompts.push(editor)
+      state.requests.push({ body: { messages: [{ role: 'user', content: editor }] } })
+      editor = ''
+      if (state.prompts.length === 1) {
+        state.streams.push({ started: true, closed: false, completed: false })
+        prose = 'Synthetic response underway.'
+      } else {
+        state.streams.push({ started: true, closed: true, completed: true })
+        prose =
+          'http://example.invalid/holi-1169-recovery https://example.invalid/holi-1169-recovery approval required. fixture-command-name'
+      }
+    },
+    async pointer(url, modified) {
+      if (modified) state.opened.push(url)
+    },
+  }
+  const outcome = await runClaudeProductionScenario({ scenario: 'native-link-hint', driver })
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(state.opened, [
+    'https://example.invalid/holi-1169-recovery',
+    'https://example.invalid/holi-1169-recovery',
+    'http://example.invalid/holi-1169-recovery',
+    'https://example.invalid/holi-1169-recovery',
+  ])
+  assert.deepEqual(state.prompts, ['f held response fixture', 'f show synthetic links fixture'])
+})
+
+test('native acceptance cannot pass from successful scenario flags without live evidence', () => {
+  assert.throws(() => assertClaudeProductionReceipt({ scenarios: [] }), /matrix is incomplete/)
+  const scenarios = ['AgentSurface', 'AgentsView'].flatMap((caller) =>
+    ['light', 'dark'].flatMap((theme) =>
+      ['native-link-hint', 'bash-tool-use'].map((scenario) => ({
+        caller,
+        theme,
+        scenario,
+        ok: true,
+      })),
+    ),
+  )
+  assert.throws(
+    () => assertClaudeProductionReceipt({ scenarios }),
+    /Required native outcomes are absent/,
+  )
+})

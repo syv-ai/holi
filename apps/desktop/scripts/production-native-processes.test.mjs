@@ -114,6 +114,91 @@ await new Promise((resolve) => process.stdin.once('data', resolve))
 }
 
 test(
+  'Pi binding admits a new generation only after the prior process and PTY drain',
+  { skip, timeout: 20000 },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-pi-generations-'), { mode: 0o700 })
+    const config = join(root, 'config')
+    const script = join(root, 'fixture.mjs')
+    const executable = await realpath(process.execPath)
+    const conversations = [
+      '046ccca7-e0ce-4a2a-a2c2-1442822fac47',
+      '6b2c7894-e2b4-4c65-90fe-c10cc44282eb',
+    ]
+    await mkdir(config, { mode: 0o700 })
+    await writeFile(
+      script,
+      "process.stdout.write('ready\\n'); await new Promise((resolve) => process.stdin.once('data', resolve))\n",
+    )
+    const api = await preparePiProcessBinding({ root, executable, script, config })
+    const launch = async (conversation) => {
+      const args = [executable, ...api.nodeArgs, script, '--session-id', conversation]
+      const command = args.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(' ')
+      const child = spawn('script', ['-q', '-e', '-c', `exec ${command}`, '/dev/null'], {
+        cwd: root,
+        env: { HOME: root, PATH: '/usr/bin:/bin', PI_CODING_AGENT_DIR: config },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      const exited = once(child, 'exit')
+      const generation = { child, exited }
+      try {
+        let output = ''
+        while (!output.replaceAll('\r', '').includes('ready\n')) {
+          const [chunk] = await Promise.race([
+            once(child.stdout, 'data'),
+            exited.then(() => {
+              throw new Error('Pi generation exited before readiness')
+            }),
+          ])
+          output += chunk.toString()
+        }
+        return generation
+      } catch (error) {
+        child.kill('SIGTERM')
+        await exited
+        throw error
+      }
+    }
+    let generation
+    try {
+      generation = await launch(conversations[0])
+      const first = await api.bind({
+        ppid: generation.child.pid,
+        cwd: root,
+        conversation: conversations[0],
+        signal: new AbortController().signal,
+      })
+      assert.deepEqual(
+        await api.bind({
+          ppid: generation.child.pid,
+          cwd: root,
+          conversation: conversations[0],
+          signal: new AbortController().signal,
+        }),
+        first,
+      )
+      generation.child.stdin.end('done\n')
+      await generation.exited
+      generation = await launch(conversations[1])
+      const second = await api.bind({
+        ppid: generation.child.pid,
+        cwd: root,
+        conversation: conversations[1],
+        signal: new AbortController().signal,
+      })
+      assert.notEqual(second.startTicks, first.startTicks)
+      assert.equal(second.conversation, conversations[1])
+      generation.child.stdin.end('done\n')
+      await generation.exited
+    } finally {
+      if (generation?.child.exitCode === null) generation.child.kill('SIGTERM')
+      await generation?.exited.catch(() => {})
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
   'Claude binding observes owned config and refuses wrong cwd or config',
   { skip, timeout: 15000 },
   async () => {
