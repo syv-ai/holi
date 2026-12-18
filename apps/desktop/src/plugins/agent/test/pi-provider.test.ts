@@ -4,6 +4,7 @@ import { withPreset } from '../main/harness/registry'
 import type { Harness } from '../main/harness/record'
 import { buildPiEnv } from '../main/pi/env'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
@@ -27,6 +28,12 @@ describe('the Pi provider', () => {
       const provider = piProvider({ resolveBin: () => '/pi' })
       const command = provider.terminal(TARGET, { resume: id })!
       command.env.PI_CODING_AGENT_DIR = config
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      await mkdir(join(defaultDir, 'archive'))
+      await writeFile(
+        join(defaultDir, 'archive', 'nested.jsonl'),
+        JSON.stringify({ type: 'session', id, cwd }) + '\n',
+      )
       expect(await provider.canResume?.(command, cwd, id)).toBe(true)
       expect(await provider.canResume?.(command, cwd, `${id.slice(0, -1)}1`)).toBe(false)
       expect(await provider.canResume?.(command, `${cwd}-other`, id)).toBe(false)
@@ -70,7 +77,7 @@ describe('the Pi provider', () => {
     try {
       const config = join(root, 'config')
       const cwd = join(root, 'vault')
-      const globalDir = join(root, 'global-sessions')
+      const globalDir = join(root, 'global sessions')
       const projectDir = join(root, 'project-sessions')
       const emptyDir = join(root, 'empty-sessions')
       const id = '123e4567-e89b-42d3-a456-426614174000'
@@ -78,7 +85,10 @@ describe('the Pi provider', () => {
         await mkdir(directory, { recursive: true })
       const header = JSON.stringify({ type: 'session', id, cwd }) + '\n'
       await writeFile(join(globalDir, 'history.jsonl'), header)
-      await writeFile(join(config, 'settings.json'), JSON.stringify({ sessionDir: globalDir }))
+      await writeFile(
+        join(config, 'settings.json'),
+        '\uFEFF' + JSON.stringify({ sessionDir: globalDir }),
+      )
       const provider = piProvider({ resolveBin: () => '/pi' })
       const command = provider.terminal({ ...TARGET, root: cwd }, { resume: id })!
       command.env = { HOME: root, USERPROFILE: root, PI_CODING_AGENT_DIR: config }
@@ -87,7 +97,10 @@ describe('the Pi provider', () => {
       expect(await provider.canResume?.(command, cwd, id)).toBe(false)
       await writeFile(join(projectDir, 'history.jsonl'), header)
       expect(await provider.canResume?.(command, cwd, id)).toBe(true)
-      command.env.PI_CODING_AGENT_SESSION_DIR = '~/global-sessions'
+      command.env.PI_CODING_AGENT_SESSION_DIR = pathToFileURL(globalDir).href
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      command.env.PI_CODING_AGENT_SESSION_DIR =
+        process.platform === 'win32' ? '~\\global sessions' : '~/global sessions'
       expect(await provider.canResume?.(command, cwd, id)).toBe(true)
       command.env.PI_CODING_AGENT_SESSION_DIR = emptyDir
       expect(await provider.canResume?.(command, cwd, id)).toBe(false)

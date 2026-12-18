@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { open, readdir, lstat } from 'node:fs/promises'
+import { open, opendir, readdir, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const MAX_ENTRIES = 10000
@@ -83,12 +83,19 @@ export async function hasCodexHistory(home: string, cwd: string, id: string): Pr
 }
 
 export async function hasPiHistory(directory: string, cwd: string, id: string): Promise<boolean> {
-  const files = await filesUnder(directory, 0)
-  if (files === null) return false
-  let matches = 0
-  for (const path of files) {
-    const header = await readBounded(path)
-    if (header?.type === 'session' && header.id === id && header.cwd === cwd) matches += 1
+  try {
+    const info = await lstat(directory)
+    if (!info.isDirectory() || info.isSymbolicLink()) return false
+    let visited = 0
+    let matches = 0
+    for await (const entry of await opendir(directory)) {
+      if (++visited > MAX_ENTRIES) return false
+      if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue
+      const header = await readBounded(join(directory, entry.name))
+      if (header?.type === 'session' && header.id === id && header.cwd === cwd) matches += 1
+    }
+    return matches === 1
+  } catch {
+    return false
   }
-  return matches === 1
 }

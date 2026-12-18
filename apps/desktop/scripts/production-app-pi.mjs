@@ -7,6 +7,7 @@ import {
 import { listPtySession, preparePiProcessBinding } from './production-native-processes.mjs'
 import { readCompletedHistory } from './production-native-history.mjs'
 import { join, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 const version = '1.5.2'
 
@@ -108,6 +109,8 @@ export async function prepareProductionPi({
   signal?.throwIfAborted()
   const config = join(root, 'pi-config')
   await mkdir(config, { mode: 0o700 })
+  if (completion)
+    await mkdir(join(config, 'sessions', 'completed', 'archive'), { recursive: true, mode: 0o700 })
   await writeFile(
     join(config, 'models.json'),
     `${JSON.stringify({ providers: { fixture: { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'fixture-model', name: 'Synthetic local fixture', contextWindow: 8192, maxTokens: 1024 }] } } }, null, 2)}\n`,
@@ -132,7 +135,7 @@ export async function prepareProductionPi({
     executable: process.execPath,
     script: staged.provenance.executable,
     config,
-    sessionDir: completion ? join(config, 'sessions', 'completed') : undefined,
+    sessionDir: completion ? pathToFileURL(join(config, 'sessions', 'completed')).href : undefined,
     installation: staged.installation,
     endpoint: transport.endpoint,
     port: transport.port,

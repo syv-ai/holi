@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { resolveBin } from '../../../../main/plugin-api'
 import { buildPiEnv } from './env'
 import { hasPiHistory } from '../native-history'
@@ -61,9 +62,26 @@ function selectedSessionDirectory(args: readonly string[]) {
 }
 
 function expandDirectory(value: string, cwd: string, env: Readonly<Record<string, string>>) {
+  let normalized = value
+  if (
+    process.platform === 'win32' &&
+    normalized.startsWith('/') &&
+    !normalized.startsWith('//') &&
+    !normalized.includes('\\')
+  ) {
+    const match = normalized.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i)
+    if (match) normalized = match[1]!.toUpperCase() + ':\\' + (match[2] ?? '').replaceAll('/', '\\')
+  }
   const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || homedir()
   const expanded =
-    value === '~' ? home : value.startsWith('~/') ? join(home, value.slice(2)) : value
+    normalized === '~'
+      ? home
+      : normalized.startsWith('~/') ||
+          (process.platform === 'win32' && normalized.startsWith('~\\'))
+        ? join(home, normalized.slice(2))
+        : /^file:\/\//.test(normalized)
+          ? fileURLToPath(normalized)
+          : normalized
   return isAbsolute(expanded) ? expanded : resolve(cwd, expanded)
 }
 
@@ -111,7 +129,7 @@ async function readPiSettings(agentDir: string, cwd: string) {
         const buffer = Buffer.alloc(MAX_SETTINGS_BYTES + 1)
         const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
         if (bytesRead > MAX_SETTINGS_BYTES) return null
-        parsed = JSON.parse(buffer.toString('utf8', 0, bytesRead))
+        parsed = JSON.parse(buffer.toString('utf8', 0, bytesRead).replace(/^\uFEFF/, ''))
       } finally {
         await file.close()
       }
@@ -164,8 +182,12 @@ export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
     namesConversation: true,
     canResume: async (command, cwd, id) => {
       if (!hasEffectiveSessionSelector(command.args, id)) return false
-      const directory = await configuredSessionDirectory(command.args, cwd, command.env)
-      return directory === null ? false : hasPiHistory(directory, cwd, id)
+      try {
+        const directory = await configuredSessionDirectory(command.args, cwd, command.env)
+        return directory === null ? false : hasPiHistory(directory, cwd, id)
+      } catch {
+        return false
+      }
     },
     configure: async () => ({ dir: process.env.PI_CODING_AGENT_DIR ?? join(homedir(), '.pi') }),
     terminal: (target, opts = {}) => {
