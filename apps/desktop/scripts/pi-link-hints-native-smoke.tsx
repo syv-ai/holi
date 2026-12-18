@@ -22,6 +22,32 @@ const store = createStore()
 const remote = 'native-fixture/pi-links'
 const id = 'native-pi-hint-session'
 const terminalId = 'native-pi-hint-terminal'
+const hintEvents: unknown[] = []
+function recordHintEvent(kind: string, event?: Event) {
+  const pane = document.querySelector<HTMLElement>('[data-pane]')
+  hintEvents.push({
+    kind,
+    at: performance.now(),
+    key: event instanceof KeyboardEvent ? event.key : undefined,
+    trusted: event?.isTrusted,
+    hints: Boolean(document.querySelector('[data-host-hints]')),
+    targets: pane
+      ? discoverHostHintTargets(pane).map(({ label, token }) => ({ label, token }))
+      : [],
+  })
+}
+window.addEventListener('keydown', (event) => recordHintEvent('keydown', event), true)
+window.addEventListener('blur', (event) => recordHintEvent('blur', event), true)
+window.addEventListener('focusin', (event) => recordHintEvent('focusin', event), true)
+document.addEventListener('visibilitychange', (event) => recordHintEvent('visibility', event))
+let hinted = false
+new MutationObserver(() => {
+  const current = Boolean(document.querySelector('[data-host-hints]'))
+  if (current !== hinted) {
+    hinted = current
+    recordHintEvent('hint-presentation')
+  }
+}).observe(document.documentElement, { childList: true, subtree: true })
 const owned = { id, name: 'Native Pi', provider: 'pi' as const, state: 'idle' as const }
 store.set(sessionAtom, { login: 'isolated-native-fixture' })
 store.set(activeRemoteAtom, remote)
@@ -46,9 +72,11 @@ type Controls = {
   terminals: store.get(agentTerminalsAtom),
   vim: store.get(vimCodeEditingAtom),
   focused: document.hasFocus(),
+  hintEvents,
   active: document.activeElement?.outerHTML,
   targets: discoverHostHintTargets(document.querySelector('[data-pane]')!).map((target) => ({
     label: target.label,
+    token: target.token,
     x: target.x,
     y: target.y,
   })),
@@ -72,7 +100,7 @@ function Fixture() {
       store.set(agentSessionsAtom, [{ ...owned, provider: value.provider }])
     if (value.owner !== undefined)
       store.set(agentTerminalsAtom, [
-        { id: terminalId, launchedFor: value.owner ?? undefined, title: 'Native Pi' },
+        { id: terminalId, launchedFor: value.owner, title: 'Native Pi' },
       ])
     if (value.account !== undefined) store.set(sessionAtom, { login: value.account })
     if (value.remote !== undefined) store.set(activeRemoteAtom, value.remote)
