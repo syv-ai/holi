@@ -125,7 +125,7 @@ test('accepts native Codex tool declarations but emits only synthetic text', asy
   }
 })
 
-test('accepts one bounded native function namespace and rejects unsafe namespace declarations', async () => {
+test('accepts bounded function declarations in varied namespaces without invoking them', async () => {
   const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
   try {
     const functions = ['exec_command', 'write_stdin', 'update_plan', 'view_image'].map((name) => ({
@@ -135,13 +135,19 @@ test('accepts one bounded native function namespace and rejects unsafe namespace
     }))
     const namespace = {
       type: 'namespace',
-      name: 'functions',
+      name: 'clock',
       description: 'native',
       tools: functions,
     }
-    assert.equal((await send(transport.port, { value: body({ tools: [namespace] }) })).status, 200)
+    const response = await send(transport.port, { value: body({ tools: [namespace] }) })
+    assert.equal(response.status, 200)
+    assert.match(response.text, /Synthetic local job completed\./)
+    assert.doesNotMatch(response.text, /function_call|custom_call/)
+    assert.equal(JSON.stringify(transport.requests).includes('exec_command'), false)
     for (const tools of [
-      [{ ...namespace, name: 'unknown' }],
+      [{ ...namespace, tools: [{ type: 'namespace', name: 'nested', tools: functions }] }],
+      [{ ...namespace, tools: [{ type: 'function', name: 'bad name' }] }],
+      [{ ...namespace, tools: [{ type: 'function', name: 'x'.repeat(65) }] }],
       [
         {
           ...namespace,
@@ -171,21 +177,25 @@ test('accepts one bounded native function namespace and rejects unsafe namespace
   }
 })
 
-test('tool refusal diagnostics use fixed categories without recording tool names', async () => {
+test('rejects invalid declaration shapes without recording declaration names', async () => {
   const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
   try {
     const arbitrarySecret = 'private-secret-tool-name'
-    for (const [tool, category] of [
-      [{ type: 'function', name: arbitrarySecret }, 'unknown-name'],
-      [{ type: 'function', name: 'request_permissions' }, 'native-permissions'],
-      [{ type: 'custom', name: 'request_user_input' }, 'native-user-input'],
+    assert.equal(
+      (await send(transport.port, {
+        value: body({ tools: [{ type: 'function', name: arbitrarySecret }] }),
+      })).status,
+      200,
+    )
+    for (const tool of [
+      { type: 'function', name: 'not a valid identifier' },
+      { type: 'custom', name: 'request_user_input' },
     ]) {
       assert.equal((await send(transport.port, { value: body({ tools: [tool] }) })).status, 503)
       assert.equal(transport.requests.at(-1).refusal, 'tools')
-      assert.equal(transport.requests.at(-1).toolRefusal, category)
+      assert.equal(transport.requests.at(-1).toolRefusal, 'identifier')
     }
     assert.equal(JSON.stringify(transport.requests).includes(arbitrarySecret), false)
-    assert.equal(JSON.stringify(transport.requests).includes('request_permissions'), false)
     assert.equal(JSON.stringify(transport.requests).includes('request_user_input'), false)
   } finally {
     await transport.close()
@@ -259,7 +269,7 @@ test('rejects malformed, tool, wrong model, path, and over-budget generations', 
         '/v1/responses',
         body({ input: [{ role: 'user', content: [{ type: 'bad', text: 'fixture' }] }] }),
       ],
-      ['/v1/responses', body({ tools: [{ type: 'function', name: 'anything' }] })],
+      ['/v1/responses', body({ tools: [{ type: 'function', name: 'bad name' }] })],
       ['/v1/responses', body({ tools: [{ type: 'mcp', name: 'exec_command' }] })],
       [
         '/v1/responses',

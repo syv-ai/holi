@@ -585,7 +585,10 @@ vault's committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's
 configuration. Codex, Pi and custom harnesses use their ordinary provider configuration.
 Each agent retains its native permission prompts. The agent uses its native tools plus one
 small Holi CLI (`holi`) that talks to main. Holi pauses sync while a turn runs and reviews
-a turn as the commit range it produced.
+a turn as the commit range it produced. The production Codex fixture transport treats
+bounded tool declarations as metadata and returns only fixed synthetic text; it does not
+execute declarations. Its process/profile containment remains the execution security
+boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
 ## 6. The pillars
 

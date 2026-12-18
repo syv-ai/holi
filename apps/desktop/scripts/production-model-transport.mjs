@@ -7,14 +7,6 @@ const MAX_WIRE_BYTES = 1024 * 1024
 const MODEL = 'gpt-5.1-codex-mini'
 const PROMPT = 'Holi synthetic job notification fixture'
 const ANSWER = 'Synthetic local job completed.'
-const NATIVE_TOOLS = new Set([
-  'exec_command',
-  'write_stdin',
-  'update_plan',
-  'apply_patch',
-  'view_image',
-  'request_user_input',
-])
 
 function sanitizedRoute(target) {
   try {
@@ -42,73 +34,51 @@ function validFixture(fixture) {
   )
 }
 
-function validTool(tool) {
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/
+const NAMESPACE_FIELDS = ['type', 'name', 'description', 'tools']
+
+function validDeclaration(declaration) {
   return (
-    tool &&
-    typeof tool === 'object' &&
-    !Array.isArray(tool) &&
-    NATIVE_TOOLS.has(tool.name) &&
-    (tool.type === 'function' || (tool.type === 'custom' && tool.name === 'apply_patch'))
+    declaration &&
+    typeof declaration === 'object' &&
+    !Array.isArray(declaration) &&
+    typeof declaration.name === 'string' &&
+    IDENTIFIER.test(declaration.name) &&
+    (declaration.type === 'function' ||
+      (declaration.type === 'custom' &&
+        declaration.name === 'apply_patch' &&
+        declaration.format?.type === 'grammar' &&
+        declaration.format.syntax === 'lark' &&
+        typeof declaration.format.definition === 'string'))
   )
 }
 
-function validTools(tools) {
-  if (tools === undefined) return true
-  if (!Array.isArray(tools) || tools.length > 32) return false
-  let count = 0
-  for (const tool of tools) {
-    if (validTool(tool)) {
-      count++
-      continue
-    }
-    if (
-      !tool ||
-      typeof tool !== 'object' ||
-      Array.isArray(tool) ||
-      tool.type !== 'namespace' ||
-      tool.name !== 'functions' ||
-      !Array.isArray(tool.tools) ||
-      Object.keys(tool).some((key) => !['type', 'name', 'description', 'tools'].includes(key))
-    )
-      return false
-    count += tool.tools.length
-    if (count > 32 || !tool.tools.every(validTool)) return false
-  }
-  return count <= 32
-}
-
 function toolRefusal(tools) {
+  if (tools === undefined) return undefined
   if (!Array.isArray(tools)) return 'not-array'
   if (tools.length > 32) return 'count'
   let count = 0
   for (const tool of tools) {
     if (!tool || typeof tool !== 'object' || Array.isArray(tool)) return 'not-object'
     if (tool.type === 'namespace') {
-      if (tool.name !== 'functions') return 'namespace-name'
+      if (!IDENTIFIER.test(tool.name)) return 'identifier'
       if (!Array.isArray(tool.tools)) return 'not-array'
+      if (Object.keys(tool).some((key) => !NAMESPACE_FIELDS.includes(key))) return 'unsupported-type'
       count += tool.tools.length
       if (count > 32) return 'count'
       for (const nested of tool.tools) {
         if (!nested || typeof nested !== 'object' || Array.isArray(nested)) return 'not-object'
         if (nested.type === 'namespace') return 'nested-namespace'
         if (nested.type !== 'function' && nested.type !== 'custom') return 'unsupported-type'
-        if (!validTool(nested)) return namedToolRefusal(nested.name)
+        if (!validDeclaration(nested)) return 'identifier'
       }
-      if (Object.keys(tool).some((key) => !['type', 'name', 'description', 'tools'].includes(key)))
-        return 'unsupported-type'
       continue
     }
     if (tool.type !== 'function' && tool.type !== 'custom') return 'unsupported-type'
-    if (!validTool(tool)) return namedToolRefusal(tool.name)
+    if (!validDeclaration(tool)) return 'identifier'
     count++
   }
-  return count > 32 ? 'count' : 'unsupported-type'
-}
-
-function namedToolRefusal(name) {
-  if (name === 'request_permissions') return 'native-permissions'
-  if (name === 'request_user_input') return 'native-user-input'
-  return 'unknown-name'
+  return count > 32 ? 'count' : undefined
 }
 
 function inputRefusal(input) {
@@ -316,7 +286,7 @@ export async function prepareProductionModelTransport({ port, completionFixture 
       } else if (body.stream !== true) {
         refusal = 'input-shape'
         entry.inputRefusal = 'stream'
-      } else if (!validTools(body.tools)) {
+      } else if (toolRefusal(body.tools)) {
         refusal = 'tools'
         entry.toolRefusal = toolRefusal(body.tools)
       } else if (admitted >= fixture.maxRequests) refusal = 'budget'
