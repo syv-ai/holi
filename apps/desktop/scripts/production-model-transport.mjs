@@ -41,20 +41,39 @@ function validFixture(fixture) {
   )
 }
 
-function validTools(tools) {
+function validTool(tool) {
   return (
-    tools === undefined ||
-    (Array.isArray(tools) &&
-      tools.length <= 32 &&
-      tools.every(
-        (tool) =>
-          tool &&
-          typeof tool === 'object' &&
-          !Array.isArray(tool) &&
-          NATIVE_TOOLS.has(tool.name) &&
-          (tool.type === 'function' || (tool.type === 'custom' && tool.name === 'apply_patch')),
-      ))
+    tool &&
+    typeof tool === 'object' &&
+    !Array.isArray(tool) &&
+    NATIVE_TOOLS.has(tool.name) &&
+    (tool.type === 'function' || (tool.type === 'custom' && tool.name === 'apply_patch'))
   )
+}
+
+function validTools(tools) {
+  if (tools === undefined) return true
+  if (!Array.isArray(tools) || tools.length > 32) return false
+  let count = 0
+  for (const tool of tools) {
+    if (validTool(tool)) {
+      count++
+      continue
+    }
+    if (
+      !tool ||
+      typeof tool !== 'object' ||
+      Array.isArray(tool) ||
+      tool.type !== 'namespace' ||
+      tool.name !== 'functions' ||
+      !Array.isArray(tool.tools) ||
+      Object.keys(tool).some((key) => !['type', 'name', 'description', 'tools'].includes(key))
+    )
+      return false
+    count += tool.tools.length
+    if (count > 32 || !tool.tools.every(validTool)) return false
+  }
+  return count <= 32
 }
 
 function validInput(input) {
@@ -187,21 +206,23 @@ export async function prepareProductionModelTransport({ port, completionFixture 
         if (bytes.length > MAX_REQUEST_BYTES) throw new Error('oversized')
         body = JSON.parse(bytes.toString('utf8'))
       } catch {
+        if (fixture && request.method === 'POST' && request.url === '/v1/responses')
+          entry.refusal = 'encoding'
         response.writeHead(503, { 'content-type': 'application/json', connection: 'close' })
         response.end('{"error":{"message":"No model generations are allowed in this scope"}}')
         return
       }
-      const valid =
-        fixture &&
-        request.method === 'POST' &&
-        request.url === '/v1/responses' &&
-        body &&
-        body.model === MODEL &&
-        body.stream === true &&
-        validInput(body.input) &&
-        validTools(body.tools) &&
-        admitted < fixture.maxRequests
-      if (!valid) {
+      let refusal = null
+      if (!fixture) refusal = 'fixture'
+      else if (request.method !== 'POST' || request.url !== '/v1/responses') refusal = 'path'
+      else if (!body || typeof body !== 'object' || Array.isArray(body)) refusal = 'encoding'
+      else if (body.model !== MODEL) refusal = 'model'
+      else if (!validInput(body.input) || body.stream !== true) refusal = 'input-shape'
+      else if (!validTools(body.tools)) refusal = 'tools'
+      else if (admitted >= fixture.maxRequests) refusal = 'budget'
+      if (refusal) {
+        if (fixture && request.method === 'POST' && request.url === '/v1/responses')
+          entry.refusal = refusal
         response.writeHead(503, { 'content-type': 'application/json', connection: 'close' })
         response.end('{"error":{"message":"No model generations are allowed in this scope"}}')
         return
