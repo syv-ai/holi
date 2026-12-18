@@ -1,0 +1,34 @@
+name: Proof 401 Windows notify
+
+on:
+  push:
+    branches: [fix/401-codex-notify-node-b44]
+
+permissions:
+  contents: read
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+jobs:
+  windows-notify:
+    name: Windows Codex notify hook
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build the native Windows CLI
+        run: node apps/desktop/scripts/build-windows-cli.mjs
+
+      - name: Run the Windows agent hook and Codex notify tests
+        run: pnpm --filter @holi/desktop exec vitest run test/windows-agent-hooks.test.ts src/plugins/agent/test/codex-provider.test.ts src/plugins/agent/test/codex-notify-js.test.ts --project node --reporter=verbose
