@@ -178,7 +178,9 @@ try {
       assert.equal(closed.code, 0, 'Electron fixture exited unsuccessfully')
     },
   }
-  connection = await chromium.connectOverCDP(await bounded(endpoint, 'Electron startup'))
+  connection = await chromium.connectOverCDP(await bounded(endpoint, 'Electron startup'), {
+    noDefaults: true,
+  })
   const browserContext = connection.contexts()[0]
   page =
     browserContext.pages()[0] ?? (await browserContext.waitForEvent('page', { timeout: 10000 }))

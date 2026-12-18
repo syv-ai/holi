@@ -285,6 +285,8 @@ ipcMain.handle('window:is-visible', (event) => {
   return true
 })
 app.setName('Holi Codex link acceptance 1192')
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
+app.on('activate', () => nativeEvents.push('activate'))
 for (const name of ['userData', 'appData', 'sessionData'] as const) {
   mkdirSync(join(root, name), { recursive: true })
   app.setPath(name, join(root, name))
@@ -319,7 +321,6 @@ void (async () => {
       (_details, callback) => callback({ cancel: true }),
     )
     ses.on('will-download', (_event, item) => item.cancel())
-    if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
     win = new BrowserWindow({
       width: 980,
       height: 680,
