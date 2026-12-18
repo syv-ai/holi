@@ -1387,18 +1387,6 @@ async function chooseFromCatchUp(user: ReturnType<typeof userEvent.setup>, item:
   await user.click(await screen.findByRole('menuitem', { name: item }))
 }
 
-async function expectCatchUpItem(
-  user: ReturnType<typeof userEvent.setup>,
-  item: string,
-  disabled: boolean,
-) {
-  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-  const found = await screen.findByRole('menuitem', { name: item })
-  if (disabled) expect(found).toHaveAttribute('aria-disabled', 'true')
-  else expect(found).not.toHaveAttribute('aria-disabled')
-  await user.keyboard('{Escape}')
-}
-
 const expectCatchUpLocked = () =>
   expect(screen.getByRole('button', { name: 'Catch me up' })).toHaveAttribute(
     'aria-haspopup',
