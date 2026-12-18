@@ -147,6 +147,11 @@ async function run() {
       failure?: Error
       waitForExit(): Promise<unknown>
       write(data: string): Promise<void>
+      resize(
+        columns: number,
+        rows: number,
+        canResize?: () => boolean,
+      ): Promise<{ columns: number; rows: number } | null>
       close(): Promise<{ drained: boolean }>
     }>
   }

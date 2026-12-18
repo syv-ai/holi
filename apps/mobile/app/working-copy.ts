@@ -187,6 +187,7 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     root: string,
     identity: ManagedWorkingCopyIdentity,
     credential: string,
+    signal?: AcquisitionSignal,
   ): Promise<void | WorkingCopyRefusal>
   integrate(
     root: string,
@@ -215,6 +216,7 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     root: string,
     identity: ManagedWorkingCopyIdentity,
     credential: string,
+    signal?: AcquisitionSignal,
   ): Promise<void | WorkingCopyRefusal>
   commit(
     root: string,
@@ -462,14 +464,19 @@ export function createManagedWorkingCopy(
       return await native.mergeStatus(root)
     })
   }
-  const operate = async (action: 'fetch') => {
+  const operate = async (action: 'fetch', options: AcquisitionOptions = {}) => {
+    const { signal } = options
+    throwIfAcquisitionCancelled(signal)
     const token = requireCredential()
     const root = await rootPath()
     return withVaultLock(root, async () => {
+      throwIfAcquisitionCancelled(signal)
       await recover(root)
+      throwIfAcquisitionCancelled(signal)
       const identity = await native.reopen(root)
       assertIdentity(identity)
-      const result = await native[action](root, identity, token)
+      throwIfAcquisitionCancelled(signal)
+      const result = await native[action](root, identity, token, signal)
       if (result) throw Object.assign(new Error(result.message), { refusal: result })
     })
   }
@@ -498,17 +505,26 @@ export function createManagedWorkingCopy(
         return identity
       })
     },
-    fetch: () => operate('fetch'),
-    fetchAndIntegrate: async (metadata?: WorkingCopyCommitMetadata) => {
+    fetch: (options?: AcquisitionOptions) => operate('fetch', options),
+    fetchAndIntegrate: async (
+      metadata?: WorkingCopyCommitMetadata,
+      options: AcquisitionOptions = {},
+    ) => {
+      const { signal } = options
+      throwIfAcquisitionCancelled(signal)
       const request = captureMetadata(metadata)
       const token = requireCredential()
       const root = await rootPath()
       return withVaultLock(root, async () => {
+        throwIfAcquisitionCancelled(signal)
         await recover(root)
+        throwIfAcquisitionCancelled(signal)
         const identity = await native.reopen(root)
         assertIdentity(identity)
-        const fetched = await native.fetch(root, identity, token)
+        throwIfAcquisitionCancelled(signal)
+        const fetched = await native.fetch(root, identity, token, signal)
         if (fetched) throw Object.assign(new Error(fetched.message), { refusal: fetched })
+        throwIfAcquisitionCancelled(signal)
         const integrated = await native.integrate(root, identity, request)
         if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })
       })
@@ -603,21 +619,27 @@ export function createManagedWorkingCopy(
         }
       })
     },
-    publish: async (metadata?: WorkingCopyCommitMetadata) => {
+    publish: async (metadata?: WorkingCopyCommitMetadata, options: AcquisitionOptions = {}) => {
+      const { signal } = options
+      throwIfAcquisitionCancelled(signal)
       const request = captureMetadata(metadata)
       const token = requireCredential()
       const root = await rootPath()
       return withVaultLock(root, async () => {
+        throwIfAcquisitionCancelled(signal)
         await recover(root)
+        throwIfAcquisitionCancelled(signal)
         const identity = await native.reopen(root)
         assertIdentity(identity)
+        throwIfAcquisitionCancelled(signal)
         const activeMerge = await native.mergeStatus(root)
         if (activeMerge)
           throw Object.assign(new Error('A retained merge is active'), {
             refusal: { code: 'retained-merge', message: 'A retained merge is active' },
           })
         const attemptPublish = async (binding: ManagedWorkingCopyIdentity) => {
-          const result = await native.publish(root, binding, token)
+          throwIfAcquisitionCancelled(signal)
+          const result = await native.publish(root, binding, token, signal)
           if (result) throw Object.assign(new Error(result.message), { refusal: result })
         }
         try {
@@ -628,13 +650,17 @@ export function createManagedWorkingCopy(
               ? (error as { refusal?: WorkingCopyRefusal }).refusal
               : undefined
           if (refusal?.code !== 'non-fast-forward') throw error
-          const fetched = await native.fetch(root, identity, token)
+          throwIfAcquisitionCancelled(signal)
+          const fetched = await native.fetch(root, identity, token, signal)
           if (fetched) throw Object.assign(new Error(fetched.message), { refusal: fetched })
+          throwIfAcquisitionCancelled(signal)
           const current = await native.reopen(root)
           assertIdentity(current)
+          throwIfAcquisitionCancelled(signal)
           const integrated = await native.integrate(root, current, request)
           if (integrated)
             throw Object.assign(new Error(integrated.message), { refusal: integrated })
+          throwIfAcquisitionCancelled(signal)
           const retainedMerge = await native.mergeStatus(root)
           if (retainedMerge)
             throw Object.assign(new Error('Integration retained a merge'), {

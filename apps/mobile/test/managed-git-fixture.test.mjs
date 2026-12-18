@@ -1,6 +1,8 @@
 import { it, vi } from 'vitest'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -345,19 +347,26 @@ it('supports reusable authenticated transport faults and drains stalled requests
     await assert.rejects(getResponse(`${endpoint}/info/refs?service=git-upload-pack`), (error) =>
       ['ECONNRESET', 'ECONNREFUSED'].includes(error.code),
     )
-    fixture.setTransport(remote, 'stall-pack')
-    const pack = getResponse(`${endpoint}/git-upload-pack`, 'POST')
-    await awaitObserved('/fixture-owner/retry.git/git-upload-pack')
-    const packSilent = await Promise.race([
-      pack.then(
-        () => false,
-        () => false,
-      ),
-      new Promise((resolve) => setTimeout(() => resolve(true), 100)),
-    ])
-    assert.equal(packSilent, true, 'pack response must remain silent')
-    for (const request of requests) request.destroy()
-    await assert.rejects(pack)
+    for (const [mode, service] of [
+      ['stall-pack', 'git-upload-pack'],
+      ['stall-push', 'git-receive-pack'],
+    ]) {
+      fixture.setTransport(remote, mode)
+      const pack = getResponse(`${endpoint}/${service}`, 'POST')
+      await awaitObserved(`/fixture-owner/retry.git/${service}`)
+      const packSilent = await Promise.race([
+        pack.then(
+          () => false,
+          () => false,
+        ),
+        new Promise((resolve) => setTimeout(() => resolve(true), 100)),
+      ])
+      assert.equal(packSilent, true, 'pack response must remain silent')
+      for (const request of requests) request.destroy()
+      await assert.rejects(pack)
+      const observed = fixture.requests.findLast((request) => request.path.endsWith(`/${service}`))
+      await vi.waitFor(() => assert.equal(observed.closed, true))
+    }
     await fixture.close()
     fixture = undefined
   } finally {
@@ -585,6 +594,109 @@ it('closes both HTTPS listeners even when backend termination is denied', async 
       await fixture?.close()
     } finally {
       await rm(parent, { recursive: true, force: true })
+    }
+  }
+}, 30000)
+
+it('retains a push accepted by the backend while its result is withheld and the client cancels', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'holi-accepted-push-'))
+  let fixture
+  let child
+  let childClosed
+  const signalClientGroup = (signal) => {
+    if (!child?.pid) return
+    try {
+      process.kill(-child.pid, signal)
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error
+    }
+  }
+  try {
+    fixture = await createManagedGitFixture(parent)
+    const remote = 'fixture-owner/accepted-push'
+    const endpoint = await fixture.addRemote(remote)
+    const root = join(parent, 'publisher')
+    await fixture.git(parent, 'clone', '--branch', 'review/mobile', fixture.bare, root)
+    await writeFile(join(root, 'local.md'), 'retained local commit')
+    await fixture.git(root, 'add', 'local.md')
+    await fixture.git(
+      root,
+      '-c',
+      'user.name=Holi fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      'commit',
+      '-m',
+      'local commit',
+    )
+    const head = await fixture.git(root, 'rev-parse', 'HEAD')
+    fixture.setTransport(remote, 'stall-push-result')
+    const authorization = Buffer.from(`${fixture.username}:${fixture.password}`).toString('base64')
+    child = spawn(
+      'git',
+      [
+        '-C',
+        root,
+        '-c',
+        `http.sslCAInfo=${fixture.cert}`,
+        '-c',
+        `http.extraHeader=Authorization: Basic ${authorization}`,
+        'push',
+        endpoint,
+        'HEAD:refs/heads/review/mobile',
+      ],
+      { detached: true, env: fixture.env, stdio: 'ignore' },
+    )
+    childClosed = once(child, 'close')
+    await vi.waitFor(
+      async () => {
+        assert.equal(await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'), head)
+        assert.ok(
+          fixture.requests.some(
+            (request) =>
+              request.path.endsWith('/git-receive-pack') &&
+              request.authenticated &&
+              request.backendCompleted,
+          ),
+        )
+      },
+      { timeout: 5000 },
+    )
+    assert.equal(child.exitCode, null, 'client must still await the withheld result')
+    signalClientGroup('SIGTERM')
+    await childClosed
+    await vi.waitFor(() =>
+      assert.equal(
+        fixture.requests.findLast((request) => request.path.endsWith('/git-receive-pack')).closed,
+        true,
+      ),
+    )
+    assert.equal(await fixture.git(root, 'rev-parse', 'HEAD'), head)
+    assert.equal(await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'), head)
+    fixture.setTransport(remote, 'normal')
+    await fixture.git(
+      root,
+      '-c',
+      `http.sslCAInfo=${fixture.cert}`,
+      '-c',
+      `http.extraHeader=Authorization: Basic ${authorization}`,
+      'push',
+      endpoint,
+      'HEAD:refs/heads/review/mobile',
+    )
+    assert.equal(fixture.backendFailures, 0)
+  } finally {
+    try {
+      signalClientGroup('SIGKILL')
+      await childClosed?.catch(() => undefined)
+      if (child?.pid)
+        await vi.waitFor(() => assert.throws(() => process.kill(-child.pid, 0), { code: 'ESRCH' }))
+    } finally {
+      try {
+        await fixture?.close()
+      } finally {
+        await rm(parent, { recursive: true, force: true })
+      }
     }
   }
 }, 30000)
