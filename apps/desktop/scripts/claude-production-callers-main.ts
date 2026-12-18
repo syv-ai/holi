@@ -581,42 +581,43 @@ async function run() {
           | {
               before: Awaited<ReturnType<typeof nativeSize>>
               bounds: Electron.Rectangle
-              startBytes: number
               startResizeCount: number
-              redrawEnd: number
             }
           | undefined
         const resizeWindow = async () => {
           assert(!resizeState, 'Native terminal resize is already in progress')
           const before = await nativeSize()
           const bounds = win!.getBounds()
-          const startBytes = output.length
           const startResizeCount = resizes.length
           win!.setSize(Math.max(640, bounds.width - 420), Math.max(480, bounds.height - 300))
           let changed = await nativeSize()
+          let acknowledged: (typeof resizes)[number] | undefined
           await wait('production native terminal resize', async () => {
             changed = await nativeSize()
+            acknowledged = resizes
+              .slice(startResizeCount)
+              .findLast(
+                (resize) =>
+                  resize.id === terminalId &&
+                  resize.cols === changed.cols &&
+                  resize.rows === changed.rows,
+              )
             return (
               (changed.cols !== before.cols || changed.rows !== before.rows) &&
-              resizes
-                .slice(startResizeCount)
-                .some(
-                  (resize) =>
-                    resize.id === terminalId &&
-                    resize.cols === changed.cols &&
-                    resize.rows === changed.rows,
-                ) &&
-              output.length > startBytes
+              Boolean(acknowledged && output.length > acknowledged.outputBytes)
             )
           })
+          assert(acknowledged)
           const redrawEnd = output.length
-          resizeState = { before, bounds, startBytes, startResizeCount, redrawEnd }
-          const redraw = output.subarray(startBytes, redrawEnd)
+          resizeState = { before, bounds, startResizeCount }
+          const redraw = output.subarray(acknowledged.outputBytes, redrawEnd)
           return {
             owner: { pid: identity.nativePid, started: terminalProcess.started, tty: before.tty },
             before: { cols: before.cols, rows: before.rows },
             changed: { cols: changed.cols, rows: changed.rows },
             redraw: {
+              startOffset: acknowledged.outputBytes,
+              endOffset: redrawEnd,
               bytes: redraw.length,
               sha256: createHash('sha256').update(redraw).digest('hex'),
             },
@@ -628,27 +629,32 @@ async function run() {
           const restoreResizeCount = resizes.length
           win!.setSize(pending.bounds.width, pending.bounds.height)
           let restored = await nativeSize()
+          let acknowledged: (typeof resizes)[number] | undefined
           await wait('production native terminal resize restoration', async () => {
             restored = await nativeSize()
+            acknowledged = resizes
+              .slice(restoreResizeCount)
+              .findLast(
+                (resize) =>
+                  resize.id === terminalId &&
+                  resize.cols === pending.before.cols &&
+                  resize.rows === pending.before.rows,
+              )
             return (
               restored.cols === pending.before.cols &&
               restored.rows === pending.before.rows &&
-              resizes
-                .slice(restoreResizeCount)
-                .some(
-                  (resize) =>
-                    resize.id === terminalId &&
-                    resize.cols === pending.before.cols &&
-                    resize.rows === pending.before.rows,
-                ) &&
-              output.length > pending.redrawEnd
+              Boolean(acknowledged && output.length > acknowledged.outputBytes)
             )
           })
+          assert(acknowledged)
           resizeState = undefined
-          const redraw = output.subarray(pending.redrawEnd)
+          const redrawEnd = output.length
+          const redraw = output.subarray(acknowledged.outputBytes, redrawEnd)
           return {
             restored: { cols: restored.cols, rows: restored.rows },
             restoreRedraw: {
+              startOffset: acknowledged.outputBytes,
+              endOffset: redrawEnd,
               bytes: redraw.length,
               sha256: createHash('sha256').update(redraw).digest('hex'),
             },

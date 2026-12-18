@@ -377,7 +377,12 @@ export function assertClaudeProductionReceipt(report) {
           resize.restoreRedraw?.bytes > 0 &&
           /^[a-f0-9]{64}$/.test(resize.restoreRedraw.sha256) &&
           changedIndex >= 0 &&
-          restoredIndex > changedIndex,
+          restoredIndex > changedIndex &&
+          resize.redraw.startOffset === resizedEvents[changedIndex].outputBytes &&
+          resize.redraw.bytes === resize.redraw.endOffset - resize.redraw.startOffset &&
+          resize.restoreRedraw.startOffset === resizedEvents[restoredIndex].outputBytes &&
+          resize.restoreRedraw.bytes ===
+            resize.restoreRedraw.endOffset - resize.restoreRedraw.startOffset,
         'Live native resize evidence is absent or belongs to another terminal',
       )
     }
