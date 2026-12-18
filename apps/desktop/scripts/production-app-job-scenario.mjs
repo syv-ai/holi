@@ -110,6 +110,15 @@ export async function runProductionJobScenario({
     if (!response?.ok) throw new Error(`agent.${verb}: ${response?.message ?? 'no reply'}`)
     return response.data
   }
+  const readyProviders = (remote) =>
+    wait('agent capabilities registered for ' + remote, async () => {
+      try {
+        return await cap('providers', undefined, remote)
+      } catch (error) {
+        if (error.message === 'agent.providers: no such method: agent.providers') return false
+        throw error
+      }
+    })
   const setting = async (method, input) => {
     const response = await evaluate(
       `window.holi.trpc(${JSON.stringify({
@@ -299,6 +308,7 @@ export async function runProductionJobScenario({
     assert.equal(update.warnings.length, 0)
   }
   const launch = async (vault, name) => {
+    await readyProviders(vault.remote)
     const started = await cap(
       'job',
       {
@@ -393,14 +403,7 @@ export async function runProductionJobScenario({
         `document.hasFocus() && [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'alpha')`,
       ),
     )
-    const providerRows = await wait('agent capabilities registered for alpha', async () => {
-      try {
-        return await cap('providers')
-      } catch (error) {
-        if (error.message === 'agent.providers: no such method: agent.providers') return false
-        throw error
-      }
-    })
+    const providerRows = await readyProviders(alpha.remote)
     assert(providerRows.some(({ id, installed }) => id === 'codex' && installed))
     assert.deepEqual(await processes(), [])
     const alphaLauncher = await scopedLauncher(profile.profile, alpha.remote, bridgePort)
