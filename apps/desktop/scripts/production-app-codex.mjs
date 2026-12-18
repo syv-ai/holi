@@ -131,6 +131,12 @@ export async function prepareProductionCodex({
     get requestLogOverflow() {
       return transport.requestLogOverflow
     },
+    get pendingCompletionCount() {
+      return transport.pendingCompletionCount
+    },
+    releaseNextCompletion() {
+      return transport.releaseNextCompletion()
+    },
     async close({ ptySession } = {}) {
       if (process.platform === 'linux') {
         const native = await listNativeProcesses({ executable: provenance.executable })

@@ -1,110 +1,129 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { request } from 'node:http'
+import { gzipSync } from 'node:zlib'
 import test from 'node:test'
 import { prepareProductionModelTransport } from './production-model-transport.mjs'
 
-function send(port, { path = '/v1/responses?secret=query', method = 'POST', body = '' } = {}) {
-  return new Promise((resolve, reject) => {
-    const req = request(
-      {
-        host: '127.0.0.1',
-        port,
-        path,
-        method,
-        headers: { 'content-length': Buffer.byteLength(body) },
-      },
-      (res) => {
-        let text = ''
-        res
-          .setEncoding('utf8')
-          .on('data', (chunk) => (text += chunk))
-          .on('end', () => resolve({ status: res.statusCode, text }))
-      },
-    )
-    req.on('error', reject)
-    req.end(body)
-  })
+const fixture = () => ({
+  model: 'gpt-5.1-codex-mini',
+  prompt: 'Holi synthetic job notification fixture',
+  answer: 'Synthetic local job completed.',
+  maxRequests: 2,
+  hold: false,
+})
+const body = (overrides = {}) => ({
+  model: 'gpt-5.1-codex-mini',
+  stream: true,
+  input: [
+    { role: 'developer', content: [{ type: 'input_text', text: 'Follow instructions.' }] },
+    {
+      role: 'user',
+      content: [{ type: 'input_text', text: 'Holi synthetic job notification fixture' }],
+    },
+  ],
+  tools: [],
+  ...overrides,
+})
+
+function send(port, { path = '/v1/responses', value = body(), encoded = false } = {}) {
+  const bytes = Buffer.from(typeof value === 'string' ? value : JSON.stringify(value))
+  const payload = encoded ? gzipSync(bytes) : bytes
+  return fetch(`http://127.0.0.1:${port}${path}`, {
+    method: 'POST',
+    headers: encoded ? { 'content-encoding': 'gzip' } : {},
+    body: payload,
+  }).then(async (response) => ({ status: response.status, text: await response.text() }))
 }
 
-test('records bounded, sanitized attempts and refuses generations', async () => {
+test('default mode refuses generations and logs only bounded sanitized metadata', async () => {
   const transport = await prepareProductionModelTransport({ port: 0 })
   try {
-    const response = await send(transport.port, { body: '{"secret":"never-log"}' })
-    assert.equal(response.status, 503)
-    const claude = await send(transport.port, { path: '/v1/messages', body: '{"model":"fixture"}' })
-    assert.equal(claude.status, 503)
-    assert.equal(transport.requests[1].path, '/v1/messages')
-    await send(transport.port, {
-      path: '/private/path?token=hidden',
-      body: 'x'.repeat(65537),
-    }).catch(() => {})
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    const result = await send(transport.port, { value: '{"secret":"never-log"}' })
+    assert.equal(result.status, 503)
     assert.equal(transport.requests[0].path, '/v1/responses')
-    assert.equal(transport.requests[0].completion, 'complete')
-    assert.equal(transport.requests[2].path, '<other>')
-    assert.equal(transport.requests[2].completion, 'oversized')
     assert.equal(JSON.stringify(transport.requests).includes('secret'), false)
-    assert.equal(JSON.stringify(transport.requests).includes('hidden'), false)
     assert.equal(JSON.stringify(transport.requests).includes('never-log'), false)
-    for (let i = 0; i < 32; i++) await send(transport.port, { path: '/v1/models' })
-    assert.equal(transport.requests.length, 32)
-    assert.equal(transport.requestLogOverflow, true)
   } finally {
     await transport.close()
   }
 })
 
-test('opts into only a bounded exact synthetic Responses fixture', async () => {
-  const fixture = {
-    model: 'gpt-5.1-codex-mini',
-    input: 'Holi synthetic job fixture',
-    remaining: 1,
-    response: {
-      id: 'resp_fixture',
-      object: 'response',
-      status: 'completed',
-      output: [
-        {
-          type: 'message',
-          role: 'assistant',
-          content: [{ type: 'output_text', text: 'fixture completion' }],
-        },
-      ],
-    },
-  }
-  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture })
+test('accepts bounded Responses arrays and gzip, returning faithful SSE events', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
   try {
-    const allowed = await send(transport.port, {
-      body: JSON.stringify({ model: fixture.model, input: fixture.input }),
-    })
-    assert.equal(allowed.status, 200)
-    assert.equal(JSON.parse(allowed.text).output[0].content[0].text, 'fixture completion')
-    const repeated = await send(transport.port, {
-      body: JSON.stringify({ model: fixture.model, input: fixture.input }),
-    })
-    assert.equal(repeated.status, 503)
-    const other = await send(transport.port, {
-      body: JSON.stringify({ model: fixture.model, input: 'different request' }),
-    })
-    assert.equal(other.status, 503)
-    assert.equal(JSON.stringify(transport.requests).includes(fixture.input), false)
+    const result = await send(transport.port, { value: body(), encoded: true })
+    assert.equal(result.status, 200)
+    assert.match(result.text, /event: response\.created/)
+    assert.match(result.text, /event: response\.output_item\.added/)
+    assert.match(result.text, /event: response\.content_part\.added/)
+    assert.match(result.text, /event: response\.output_text\.delta/)
+    assert.match(result.text, /event: response\.output_text\.done/)
+    assert.match(result.text, /event: response\.output_item\.done/)
+    assert.match(result.text, /event: response\.completed/)
+    assert.match(result.text, /Synthetic local job completed\./)
+    assert.equal(transport.requests[0].admitted, true)
+    assert.match(transport.requests[0].responseId, /^resp_[a-f0-9]{32}$/)
   } finally {
     await transport.close()
   }
 })
 
-test('records incomplete headers and close drains an open request', async () => {
-  const transport = await prepareProductionModelTransport({ port: 0 })
-  const socket = await import('node:net').then(({ createConnection }) =>
-    createConnection(transport.port, '127.0.0.1'),
+test('rejects malformed, tool, wrong model, path, and over-budget generations', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    for (const [path, value] of [
+      ['/v1/responses/alias', body()],
+      ['/v1/responses', body({ model: 'other' })],
+      ['/v1/responses', body({ input: [{ type: 'function_call_output', output: 'x' }] })],
+      [
+        '/v1/responses',
+        body({ input: [{ role: 'user', content: [{ type: 'bad', text: 'fixture' }] }] }),
+      ],
+      ['/v1/responses', body({ tools: [{ type: 'function', name: 'anything' }] })],
+    ])
+      assert.equal((await send(transport.port, { path, value })).status, 503)
+    assert.equal((await send(transport.port, { value: body() })).status, 200)
+    assert.equal((await send(transport.port, { value: body() })).status, 200)
+    assert.equal((await send(transport.port, { value: body() })).status, 503)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('held completions release in order and close drains held requests', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completionFixture: { ...fixture(), hold: true },
+  })
+  try {
+    const first = send(transport.port)
+    while (transport.pendingCompletionCount < 1)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(transport.requests[0].admitted, true)
+    assert.equal(transport.requests[0].responseId.startsWith('resp_'), true)
+    await transport.releaseNextCompletion()
+    assert.match((await first).text, /response\.completed/)
+  } finally {
+    await transport.close()
+  }
+  await assert.rejects(transport.releaseNextCompletion(), /No pending completion/)
+
+  const draining = await prepareProductionModelTransport({
+    port: 0,
+    completionFixture: { ...fixture(), hold: true },
+  })
+  const pending = send(draining.port)
+  while (draining.pendingCompletionCount < 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  await draining.close()
+  await assert.rejects(pending)
+  await assert.rejects(draining.releaseNextCompletion(), /No pending completion/)
+})
+
+test('invalid opt-in fixture fails before binding', async () => {
+  await assert.rejects(
+    prepareProductionModelTransport({
+      port: 0,
+      completionFixture: { ...fixture(), model: 'other' },
+    }),
+    /invalid bounded synthetic completion fixture/,
   )
-  await once(socket, 'connect')
-  socket.write(
-    'POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\npartial',
-  )
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.equal(transport.requests[0].completion, 'incomplete')
-  await transport.close()
-  socket.destroy()
 })

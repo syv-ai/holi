@@ -1,77 +1,186 @@
+import { randomUUID } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
 import { createServer } from 'node:http'
+
+const MAX_REQUEST_BYTES = 1024 * 1024
+const MAX_WIRE_BYTES = 65536
+const MODEL = 'gpt-5.1-codex-mini'
+const PROMPT = 'Holi synthetic job notification fixture'
+const ANSWER = 'Synthetic local job completed.'
 
 function sanitizedRoute(target) {
   try {
-    const pathname = target.startsWith('/') ? target.split(/[?#]/, 1)[0] : new URL(target).pathname
-    const route =
-      pathname.match(
-        /(?:\/v1)?\/(?:responses|chat\/completions|messages|generate(?:content)?)(?=\/|$)/i,
-      ) ?? pathname.match(/(?:\/v1)?\/models(?=\/|$)/i)
-    return route?.[0].toLowerCase() ?? '<other>'
+    return target.startsWith('/') ? target.split(/[?#]/, 1)[0].toLowerCase() : '<other>'
   } catch {
     return '<other>'
   }
 }
 
-export async function prepareProductionModelTransport({ port, completionFixture }) {
-  if (completionFixture) {
-    const responseText = JSON.stringify(completionFixture.response)
-    if (
-      completionFixture.model !== 'gpt-5.1-codex-mini' ||
-      typeof completionFixture.input !== 'string' ||
-      Buffer.byteLength(completionFixture.input) > 2048 ||
-      !Number.isInteger(completionFixture.remaining) ||
-      completionFixture.remaining < 1 ||
-      completionFixture.remaining > 2 ||
-      Buffer.byteLength(responseText) > 8192
-    )
-      throw new TypeError('invalid bounded synthetic completion fixture')
+function validFixture(fixture) {
+  return (
+    fixture &&
+    fixture.model === MODEL &&
+    fixture.prompt === PROMPT &&
+    fixture.answer === ANSWER &&
+    Number.isInteger(fixture.maxRequests) &&
+    fixture.maxRequests >= 1 &&
+    fixture.maxRequests <= 2 &&
+    typeof fixture.hold === 'boolean'
+  )
+}
+
+function validInput(input) {
+  if (!Array.isArray(input) || input.length === 0 || input.length > 128) return false
+  let containsPrompt = false
+  for (const message of input) {
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return false
+    if (!['system', 'developer', 'user', 'assistant'].includes(message.role)) return false
+    if (!Array.isArray(message.content) || message.content.length === 0) return false
+    if (Object.keys(message).some((key) => !['role', 'content'].includes(key))) return false
+    for (const part of message.content) {
+      if (!part || part.type !== 'input_text' || typeof part.text !== 'string') return false
+      if (Object.keys(part).some((key) => !['type', 'text'].includes(key))) return false
+      if (message.role === 'user' && part.text.includes(PROMPT)) containsPrompt = true
+    }
   }
-  const requests = []
+  return containsPrompt
+}
+
+function streamingResponse(response, fixture, responseId) {
+  const itemId = `msg_${randomUUID().replaceAll('-', '')}`
+  const message = {
+    id: itemId,
+    type: 'message',
+    status: 'completed',
+    role: 'assistant',
+    content: [{ type: 'output_text', text: fixture.answer, annotations: [] }],
+  }
+  const result = {
+    id: responseId,
+    object: 'response',
+    created_at: Math.floor(Date.now() / 1000),
+    status: 'completed',
+    model: fixture.model,
+    output: [message],
+    usage: {
+      input_tokens: 9,
+      input_tokens_details: { cached_tokens: 0 },
+      output_tokens: 4,
+      output_tokens_details: { reasoning_tokens: 0 },
+      total_tokens: 13,
+    },
+  }
+  response.writeHead(200, {
+    'content-type': 'text/event-stream',
+    'cache-control': 'no-cache',
+    connection: 'close',
+  })
+  const events = [
+    { type: 'response.created', response: { ...result, status: 'in_progress', output: [] } },
+    {
+      type: 'response.output_item.added',
+      output_index: 0,
+      item: { ...message, status: 'in_progress', content: [] },
+    },
+    {
+      type: 'response.content_part.added',
+      item_id: itemId,
+      output_index: 0,
+      content_index: 0,
+      part: { type: 'output_text', text: '', annotations: [] },
+    },
+    {
+      type: 'response.output_text.delta',
+      item_id: itemId,
+      output_index: 0,
+      content_index: 0,
+      delta: fixture.answer,
+    },
+    {
+      type: 'response.output_text.done',
+      item_id: itemId,
+      output_index: 0,
+      content_index: 0,
+      text: fixture.answer,
+    },
+    { type: 'response.output_item.done', output_index: 0, item: message },
+    { type: 'response.completed', response: result },
+  ]
+  for (const event of events)
+    response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+  response.end()
+  return responseId
+}
+
+export async function prepareProductionModelTransport({ port, completionFixture }) {
+  const fixture = completionFixture && { ...completionFixture }
+  if (completionFixture !== undefined && !validFixture(fixture))
+    throw new TypeError('invalid bounded synthetic completion fixture')
+  let admitted = 0
+  let closed = false
   let requestLogOverflow = false
+  const requests = []
   const sockets = new Set()
+  const held = []
   const server = createServer((request, response) => {
     const entry = {
       method: request.method,
       path: sanitizedRoute(request.url ?? ''),
       bytes: 0,
       completion: 'incomplete',
+      admitted: false,
+      responseId: null,
     }
     if (requests.length < 32) requests.push(entry)
     else requestLogOverflow = true
     const chunks = []
+    let receivedBytes = 0
+    let oversized = false
     request.on('data', (chunk) => {
-      const bytes = entry.bytes + chunk.length
-      entry.bytes = Math.min(bytes, 65536)
-      if (bytes > 65536) {
+      receivedBytes += chunk.length
+      entry.bytes = Math.min(MAX_WIRE_BYTES, receivedBytes)
+      if (receivedBytes > MAX_WIRE_BYTES) {
+        oversized = true
         entry.completion = 'oversized'
         request.destroy()
-      } else if (completionFixture) chunks.push(chunk)
+      } else chunks.push(chunk)
     })
     request.on('end', () => {
-      if (entry.completion !== 'oversized') entry.completion = 'complete'
-      let allowed = false
-      if (
-        completionFixture &&
-        request.method === 'POST' &&
-        sanitizedRoute(request.url ?? '') === '/v1/responses'
-      ) {
-        try {
-          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-          allowed =
-            body.model === completionFixture.model &&
-            body.input === completionFixture.input &&
-            completionFixture.remaining > 0
-        } catch {}
-      }
-      if (allowed) {
-        completionFixture.remaining -= 1
-        response.writeHead(200, { 'content-type': 'application/json', connection: 'close' })
-        response.end(JSON.stringify(completionFixture.response))
+      if (closed || response.destroyed) return
+      if (!oversized) entry.completion = 'complete'
+      let body
+      try {
+        let bytes = Buffer.concat(chunks)
+        const encoding = request.headers['content-encoding']
+        if (encoding === 'gzip') bytes = gunzipSync(bytes, { maxOutputLength: MAX_REQUEST_BYTES })
+        else if (encoding && encoding !== 'identity') throw new Error('unsupported encoding')
+        if (bytes.length > MAX_REQUEST_BYTES) throw new Error('oversized')
+        body = JSON.parse(bytes.toString('utf8'))
+      } catch {
+        response.writeHead(503, { 'content-type': 'application/json', connection: 'close' })
+        response.end('{"error":{"message":"No model generations are allowed in this scope"}}')
         return
       }
-      response.writeHead(503, { 'content-type': 'application/json', connection: 'close' })
-      response.end('{"error":{"message":"No model generations are allowed in this scope"}}')
+      const valid =
+        fixture &&
+        request.method === 'POST' &&
+        request.url === '/v1/responses' &&
+        body &&
+        body.model === MODEL &&
+        body.stream === true &&
+        validInput(body.input) &&
+        (body.tools === undefined || (Array.isArray(body.tools) && body.tools.length === 0)) &&
+        admitted < fixture.maxRequests
+      if (!valid) {
+        response.writeHead(503, { 'content-type': 'application/json', connection: 'close' })
+        response.end('{"error":{"message":"No model generations are allowed in this scope"}}')
+        return
+      }
+      admitted++
+      entry.admitted = true
+      entry.responseId = `resp_${randomUUID().replaceAll('-', '')}`
+      if (!fixture.hold) streamingResponse(response, fixture, entry.responseId)
+      else held.push({ response, entry })
     })
   })
   server.on('connection', (socket) => {
@@ -79,9 +188,13 @@ export async function prepareProductionModelTransport({ port, completionFixture 
     sockets.add(socket)
     socket.once('close', () => sockets.delete(socket))
   })
-  await new Promise((resolve, reject) =>
-    server.listen(port, '127.0.0.1', resolve).once('error', reject),
-  )
+  try {
+    await new Promise((resolve, reject) =>
+      server.listen(port, '127.0.0.1', resolve).once('error', reject),
+    )
+  } catch (error) {
+    throw error
+  }
   server.unref()
   const actualPort = server.address().port
   return {
@@ -91,11 +204,24 @@ export async function prepareProductionModelTransport({ port, completionFixture 
     get requestLogOverflow() {
       return requestLogOverflow
     },
+    get pendingCompletionCount() {
+      return held.length
+    },
+    releaseNextCompletion() {
+      if (closed || held.length === 0) return Promise.reject(new Error('No pending completion'))
+      const { response, entry } = held.shift()
+      streamingResponse(response, fixture, entry.responseId)
+      return Promise.resolve()
+    },
     async close() {
-      await new Promise((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()))
-        for (const socket of sockets) socket.destroy()
-      })
+      if (closed) return
+      closed = true
+      for (const { response } of held.splice(0)) response.destroy()
+      const completion = new Promise((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      )
+      for (const socket of sockets) socket.destroy()
+      await completion
     },
   }
 }
