@@ -19,6 +19,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createOwnedProcesses } from './owned-processes.mjs'
 import { createCdpClient } from './native-smoke-cdp.mjs'
 import { launchContainedProductionApp } from './contained-production-app.mjs'
+import { connectUpgradeInspector } from './upgrade-inspector.mjs'
+import { createProductionNavigationDelay } from './production-navigation-delay.mjs'
 import { prepareProductionAppProfile } from './production-app-profile.mjs'
 import { runProductionAppScenario } from './production-app-scenario.mjs'
 import { runLinuxProductionWorker } from './production-app-linux.mjs'
@@ -323,6 +325,7 @@ export async function runProductionAppAcceptance({
   const owned = createOwnedProcesses({ signal: runSignal })
   let runtime
   let app
+  let navigationDelay
   let client
   let claude
   let codex
@@ -526,6 +529,16 @@ export async function runProductionAppAcceptance({
       signal: runSignal,
       timeoutMs: Math.min(30000, timeoutMs),
       ownedProcesses: owned,
+      connectInspector: async (...args) => {
+        const inspector = await connectUpgradeInspector(...args)
+        navigationDelay = createProductionNavigationDelay(inspector)
+        const resume = inspector.resume.bind(inspector)
+        inspector.resume = async () => {
+          await navigationDelay.install()
+          await resume()
+        }
+        return inspector
+      },
       evidence: async (proof) => {
         await writeFile(
           join(
@@ -539,6 +552,7 @@ export async function runProductionAppAcceptance({
       },
     })
     app = launched
+    app.navigationDelay = navigationDelay
     if (pi) {
       const version = await app.inspector.evaluate(`(() => {
             const result = require('node:child_process').spawnSync(${JSON.stringify(pi.executable)}, ${JSON.stringify([pi.script, '--version'])}, {
@@ -645,6 +659,11 @@ export async function runProductionAppAcceptance({
     if (error.details) receipt.errorDetails = boundedErrorDetails(error.details)
     if (error.applicationOutput) receipt.applicationOutput = error.applicationOutput
   } finally {
+    try {
+      await navigationDelay?.close()
+    } catch (error) {
+      cleanupError ??= error
+    }
     try {
       if (app) {
         if (claude || codex || pi) {
