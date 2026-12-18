@@ -1,0 +1,90 @@
+name: Native Codex job acceptance
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-codex-job.yml'
+      - 'apps/desktop/scripts/**'
+      - 'apps/desktop/src/**'
+      - 'packages/shared/**'
+      - 'pnpm-lock.yaml'
+      - 'package.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  codex-job-banner:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Prepare desktop dependencies without elevation
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/holi-desktop-deps"
+          mkdir -p "$root/packages" "$root/extracted"
+          if ! command -v dunst >/dev/null || ! command -v Xvfb >/dev/null || ! command -v xdotool >/dev/null; then
+            apt-get download --dest="$root/packages" xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libx11-dev gcc iproute2
+            for package in "$root"/packages/*.deb; do dpkg-deb -x "$package" "$root/extracted"; done
+            printf '%s\n' "$root/extracted/usr/bin" "$root/extracted/usr/sbin" >> "$GITHUB_PATH"
+            printf 'LD_LIBRARY_PATH=%s/extracted/usr/lib/x86_64-linux-gnu:%s/extracted/lib/x86_64-linux-gnu\n' "$root" "$root" >> "$GITHUB_ENV"
+            printf 'PKG_CONFIG_PATH=%s/extracted/usr/lib/x86_64-linux-gnu/pkgconfig\n' "$root" >> "$GITHUB_ENV"
+            printf 'XDG_DATA_DIRS=%s/extracted/usr/share:/usr/local/share:/usr/share\n' "$root" >> "$GITHUB_ENV"
+            printf 'HOLI_DEP_ROOT=%s/extracted\n' "$root" >> "$GITHUB_ENV"
+          fi
+      - name: Preflight contained desktop dependencies
+        run: |
+          set -euo pipefail
+          for tool in unshare ip cc Xvfb xauth openbox dunst dbus-daemon dbus-send dbus-monitor xprop xdotool ffmpeg ffprobe; do
+            command -v "$tool"
+          done
+          unshare --user --map-current-user --net --pid --fork true
+          unshare --user --map-current-user --net --pid --fork /bin/bash -c 'ip link set lo up'
+          node -e "if (process.platform !== 'linux' || process.arch !== 'x64') process.exit(1)"
+          mkdir -p "$RUNNER_TEMP/holi-evidence"
+          cc -O2 -Wall -Wextra -Werror ${HOLI_DEP_ROOT:+-I"$HOLI_DEP_ROOT/usr/include"} ${HOLI_DEP_ROOT:+-L"$HOLI_DEP_ROOT/usr/lib/x86_64-linux-gnu"} apps/desktop/scripts/production-app-linux-xres-client-pid.c -lXRes -lX11 -o "$RUNNER_TEMP/holi-xres-owner"
+          chmod 700 "$RUNNER_TEMP/holi-xres-owner"
+          test -r apps/desktop/scripts/production-app-linux-policy.c
+          test -r apps/desktop/scripts/production-app-linux-desktop.mjs
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install and rebuild Electron native modules
+        run: |
+          node apps/desktop/node_modules/electron/install.js
+          pnpm --filter @holi/desktop run rebuild:natives
+      - name: Run contained production acceptance
+        id: acceptance
+        continue-on-error: true
+        env:
+          HOLI_XRES_HELPER: ${{ runner.temp }}/holi-xres-owner
+        run: |
+          set +e
+          pnpm smoke:production-app --scenario codex-job-banner --evidence "$RUNNER_TEMP/holi-evidence/run"
+          result=$?
+          exit "$result"
+      - name: Upload bounded acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-codex-job-acceptance
+          path: |
+            ${{ runner.temp }}/holi-evidence/run/receipt.json
+            ${{ runner.temp }}/holi-evidence/run/*.png
+            ${{ runner.temp }}/holi-evidence/run/*.webm
+            ${{ runner.temp }}/holi-evidence/run/banner-visible.json
+            ${{ runner.temp }}/holi-evidence/run/containment*.json
+            ${{ runner.temp }}/holi-evidence/run/native-notification-bus.log
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Enforce acceptance result
+        if: always()
+        run: test "${{ steps.acceptance.outcome }}" = success
