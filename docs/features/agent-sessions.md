@@ -89,7 +89,7 @@ the turn's JSON, and it posts that to the bridge's `/codex/turn-end` with the se
 the PTY's environment carries (`HOLI_AGENT_SESSION`). Holi takes the session's name from
 its first ask. A generation-scoped `SessionStart` hook admits its native thread UUID for
 Resume (`codex resume -- <id>`) and document context. Holi reconciles that hook and the
-scratchpad guidance hook in the vault's `.codex/hooks.json`; Codex's native hook trust
+scratchpad guidance hook in `<vault>/.codex/hooks.json`; Codex's native hook trust
 prompt is not skipped. Codex reads the vault's `AGENTS.md` itself. Holi does not use
 `UserPromptSubmit` to infer turn starts. **Resume a Codex conversation**, in the menu on
 the Sessions +, opens `codex resume`, Codex's own picker.
