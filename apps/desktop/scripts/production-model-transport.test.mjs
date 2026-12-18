@@ -135,6 +135,30 @@ test('refusal diagnostics use bounded categories without recording request data'
   }
 })
 
+test('fixture diagnostics distinguish input refusals without exposing request data', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const unknownField = body()
+    unknownField.input[1].private_field_name = 'secret-token-value'
+    assert.equal((await send(transport.port, { value: unknownField })).status, 503)
+    assert.equal(transport.requests.at(-1).refusal, 'input-shape')
+    assert.equal(transport.requests.at(-1).inputRefusal, 'message-fields')
+    assert.equal(JSON.stringify(transport.requests).includes('private_field_name'), false)
+    assert.equal(JSON.stringify(transport.requests).includes('secret-token-value'), false)
+
+    const missingMarker = body()
+    missingMarker.input[1].content[0].text = 'ordinary user input'
+    assert.equal((await send(transport.port, { value: missingMarker })).status, 503)
+    assert.equal(transport.requests.at(-1).inputRefusal, 'marker')
+
+    assert.equal((await send(transport.port, { value: body({ stream: false }) })).status, 503)
+    assert.equal(transport.requests.at(-1).refusal, 'input-shape')
+    assert.equal(transport.requests.at(-1).inputRefusal, 'stream')
+  } finally {
+    await transport.close()
+  }
+})
+
 test('accepts bounded Responses arrays and gzip, returning faithful SSE events', async () => {
   const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
   try {
