@@ -551,14 +551,8 @@ try {
         (current) =>
           current.snapshot.native?.at(-1)?.generation !== originalGeneration &&
           current.snapshot.native?.at(-1)?.session === originalSession.id &&
-          current.snapshot.lifecycleAdmitted.some(
-            (entry) =>
-              entry.generation === current.snapshot.native.at(-1).generation &&
-              entry.id === originalSession.id &&
-              entry.conversationId === originalSession.conversationId &&
-              entry.admitted,
-          ),
-        'resumed conversation admitted for its current native generation',
+          current.output.includes('https://example.invalid/fixture'),
+        'resumed native history painted by its replacement terminal',
       )
       assert.notEqual(resumed.nativePids.at(-1), originalPid, 'Resume reused the native process')
       await rejectRememberedTarget()
@@ -609,6 +603,13 @@ try {
           priorPrompt >= 0 &&
           priorResponse > priorPrompt &&
           followupIndex > priorResponse &&
+          current.snapshot.lifecycleAdmitted.some(
+            (entry) =>
+              entry.admitted &&
+              entry.id === originalSession.id &&
+              entry.generation === current.snapshot.native.at(-1).generation &&
+              entry.conversationId === originalSession.conversationId,
+          ) &&
           current.snapshot.consumed.some(
             (event) =>
               event.admitted &&
