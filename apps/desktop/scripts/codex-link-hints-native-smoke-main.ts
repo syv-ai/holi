@@ -36,7 +36,16 @@ let failure: string | undefined
 let geometry: { cols: number; rows: number } | undefined
 let fixtureMode: 'success' | 'approval' | undefined
 const lease = () => !cleanupWork
+const nativeEvents: string[] = []
 const proof = () => ({
+  native:
+    win && !win.isDestroyed()
+      ? {
+          visible: win.isVisible(),
+          focused: win.isFocused(),
+          events: nativeEvents,
+        }
+      : null,
   offset: Buffer.byteLength(mirror),
   output: mirror,
   writes,
@@ -63,8 +72,10 @@ const cleanup = () =>
         errors.push(error)
       }
     }
+    let bridgeClosed = false
     try {
       await bridge.stop()
+      bridgeClosed = true
     } catch (error) {
       errors.push(error)
     }
@@ -75,7 +86,7 @@ const cleanup = () =>
           ...proof(),
           contexts: contexts.map((context) => context.snapshot()),
           cleanup: {
-            bridgeClosed: true,
+            bridgeClosed,
             ownersDrained: owners.every((owner) => owner.removed && owner.nativeDrained),
           },
           errors: errors.map(String),
@@ -220,6 +231,15 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
     return { ok: true, data: null }
   }
   if (operation.path === 'fixture.proof') return { ok: true, data: proof() }
+  if (operation.path === 'fixture.capture') {
+    assert(win && !win.isDestroyed(), 'Native capture window is unavailable')
+    const image = await win.webContents.capturePage(undefined, {
+      stayHidden: true,
+      stayAwake: true,
+    })
+    if (image.isEmpty()) throw new Error('Native capture was empty')
+    return { ok: true, data: image.toPNG().toString('base64') }
+  }
   if (operation.path === 'fixture.quit') {
     await cleanup()
     setTimeout(() => app.quit(), 100)
@@ -299,18 +319,32 @@ void (async () => {
       (_details, callback) => callback({ cancel: true }),
     )
     ses.on('will-download', (_event, item) => item.cancel())
+    if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
     win = new BrowserWindow({
       width: 980,
       height: 680,
-      show: true,
+      show: false,
+      focusable: false,
       webPreferences: {
         preload: join(root, 'preload.cjs'),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
         webSecurity: true,
+        backgroundThrottling: false,
       },
     })
+    const rejectActivation = (event: 'show' | 'focus') => {
+      nativeEvents.push(event)
+      failure = 'Native window activation was observed: ' + event
+      void cleanup().then(
+        () => app.exit(1),
+        () => app.exit(1),
+      )
+    }
+    win.on('show', () => rejectActivation('show'))
+    win.on('focus', () => rejectActivation('focus'))
+    win.on('blur', () => nativeEvents.push('blur'))
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('will-navigate', (event) => event.preventDefault())
     win.webContents.on('will-redirect', (event) => event.preventDefault())
