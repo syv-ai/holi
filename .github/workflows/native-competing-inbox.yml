@@ -68,11 +68,20 @@ jobs:
           node apps/desktop/scripts/run-production-app-acceptance.mjs \
             --scenario codex-inbox-competing \
             --evidence "$RUNNER_TEMP/native-competing-inbox"
+      - name: Run contained cancellation cleanup acceptance
+        if: steps.acceptance.outcome == 'success'
+        run: |
+          node apps/desktop/scripts/run-production-app-acceptance.mjs \
+            --scenario codex-inbox-competing \
+            --cancel-when-native-ready \
+            --evidence "$RUNNER_TEMP/native-competing-inbox-cancelled"
       - name: Upload bounded acceptance evidence
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: native-competing-inbox-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/native-competing-inbox/
+          path: |
+            ${{ runner.temp }}/native-competing-inbox/
+            ${{ runner.temp }}/native-competing-inbox-cancelled/
           if-no-files-found: warn
           retention-days: 7
