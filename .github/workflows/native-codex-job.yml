@@ -31,7 +31,10 @@ jobs:
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/holi-desktop-deps"
-          mkdir -p "$root/packages" "$root/extracted"
+          mkdir -p "$root/packages" "$root/extracted" "$root/lists/partial" "$root/cache/archives/partial"
+          printf 'Dir::State::lists "%s/lists"; Dir::Cache "%s/cache"; Debug::NoLocking "true";' "$root" "$root" > "$root/apt.conf"
+          export APT_CONFIG="$root/apt.conf"
+          apt-get update
           (
             cd "$root/packages"
             apt-get download xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libxres1 libx11-dev libx11-6 libxcb1 gcc iproute2 libstartup-notification0 libobrender32v5 libobt2v5 libimlib2 libxdo3 libpangoxft-1.0-0 xterm libutempter0 libxaw7 libxmu6
