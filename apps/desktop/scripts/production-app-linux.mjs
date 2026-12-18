@@ -75,7 +75,13 @@ export async function runLinuxProductionWorker({
         signal: bounded,
       })
     } else if (
-      ['codex-inbox', 'codex-banner', 'codex-job-banner', 'codex-inbox-resume'].includes(scenario)
+      [
+        'codex-inbox',
+        'codex-inbox-competing',
+        'codex-banner',
+        'codex-job-banner',
+        'codex-inbox-resume',
+      ].includes(scenario)
     ) {
       codexInstall = await stageProductionCodex({
         root: runtime,
@@ -185,6 +191,7 @@ export async function runLinuxProductionWorker({
               'claude-inbox',
               'claude-banner',
               'codex-inbox',
+              'codex-inbox-competing',
               'pi-inbox',
               'codex-banner',
               'codex-job-banner',

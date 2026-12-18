@@ -7,6 +7,9 @@ import {
   abortNativeWorkingCopyMerge,
   acknowledgeNativeWorkingCopyMerge,
   completeNativeWorkingCopyMerge,
+  inspectNativeWorkingCopyMerge,
+  readNativeWorkingCopyMergeSide,
+  captureNativeWorkingCopyMergeResult,
 } from './native-integration.ios'
 import { recoverGit } from './native-recovery.ios'
 import { nativeWorkingCopy } from './native-working-copy.ios'
@@ -363,6 +366,15 @@ export function createManagedWorkingCopyIOS(
         metadata,
         options.onNativeIntegrationCheckpoint,
       )
+    },
+    async inspectMerge(path) {
+      return inspectNativeWorkingCopyMerge(client, path)
+    },
+    async readMergeSide(path, binding, mergeId, pathName, side) {
+      return readNativeWorkingCopyMergeSide(client, path, binding, mergeId, pathName, side)
+    },
+    async captureMergeResult(path, binding, mergeId) {
+      return captureNativeWorkingCopyMergeResult(client, path, binding, mergeId)
     },
     async abortMerge(path, binding, mergeId) {
       abortNativeWorkingCopyMerge(

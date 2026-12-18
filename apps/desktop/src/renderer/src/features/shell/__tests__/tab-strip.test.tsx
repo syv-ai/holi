@@ -20,7 +20,9 @@ import { installedPluginsAtom } from '@/state/plugins'
 import type { ConversationStart } from '@/state/plugin-types'
 import { tabDragAtom } from '../use-tab-drag'
 import { isMac } from '@/lib/platform'
-import { sessionKey } from '@/state/tab-descriptor'
+import { sessionKey, tabKey } from '@/state/tab-descriptor'
+import type { Surface } from '@/state/plugin-types'
+import { AppWindowIcon } from 'lucide-react'
 
 vi.mock('@/lib/trpc', () => {
   const procedure = {
@@ -30,6 +32,33 @@ vi.mock('@/lib/trpc', () => {
   }
   const router = () => new Proxy({}, { get: () => procedure })
   return { trpc: new Proxy({}, { get: () => router() }) }
+})
+
+test('surface tabs use their instance labels and update the accessible tab name', () => {
+  const first = atom([{ id: 'one', label: 'First page' }])
+  const second = atom([{ id: 'one', label: 'Second page' }])
+  const surface = (kind: string, tabs: typeof first): Surface => ({
+    kind,
+    label: 'Surface',
+    icon: AppWindowIcon,
+    render: () => null,
+    tabs,
+  })
+  const keyOne = tabKey({ kind: 'surface', surface: 'one', id: 'one' })
+  const keyTwo = tabKey({ kind: 'surface', surface: 'two', id: 'one' })
+  const { store } = setup(openTab(openTab(emptyWorkspace(), keyOne), keyTwo))
+  act(() =>
+    store.set(installedPluginsAtom, [
+      {
+        info: { id: 'test', label: 'Test', default: true },
+        surfaces: [surface('one', first), surface('two', second)],
+      },
+    ] as never),
+  )
+  expect(screen.getByRole('tab', { name: 'First page' })).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Second page' })).toBeVisible()
+  act(() => store.set(first, [{ id: 'one', label: 'Updated page' }]))
+  expect(screen.getByRole('tab', { name: 'Updated page' })).toBeVisible()
 })
 
 test('a session tab keeps its input indicator when visited and clears it on resolution', () => {
