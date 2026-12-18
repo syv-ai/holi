@@ -86,7 +86,16 @@ function inputRefusal(input) {
     if (message.type !== undefined && message.type !== 'message') return 'message-type'
     if (
       Object.keys(message).some(
-        (key) => !['type', 'role', 'content', 'id', 'status', 'phase'].includes(key),
+        (key) =>
+          ![
+            'type',
+            'role',
+            'content',
+            'id',
+            'status',
+            'phase',
+            'internal_chat_message_metadata_passthrough',
+          ].includes(key),
       )
     )
       return 'message-fields'
@@ -97,8 +106,35 @@ function inputRefusal(input) {
       !['in_progress', 'completed', 'incomplete'].includes(message.status)
     )
       return 'message-status'
-    if (message.phase !== undefined && !['commentary', 'final_answer'].includes(message.phase))
+    if (
+      message.phase !== undefined &&
+      !['commentary', 'partial_answer', 'final_answer'].includes(message.phase)
+    )
       return 'message-phase'
+    const metadata = message.internal_chat_message_metadata_passthrough
+    if (metadata !== undefined) {
+      if (
+        !metadata ||
+        typeof metadata !== 'object' ||
+        Array.isArray(metadata) ||
+        JSON.stringify(metadata).length > 4096 ||
+        Object.keys(metadata).some(
+          (key) =>
+            !['turn_id', 'create_time', 'content_item_kinds', 'content_item_metadata'].includes(
+              key,
+            ),
+        ) ||
+        (metadata.turn_id !== undefined &&
+          (typeof metadata.turn_id !== 'string' || metadata.turn_id.length > 256)) ||
+        (metadata.create_time !== undefined && !Number.isFinite(metadata.create_time)) ||
+        ['content_item_kinds', 'content_item_metadata'].some(
+          (key) =>
+            metadata[key] !== undefined &&
+            (!Array.isArray(metadata[key]) || metadata[key].length > 128),
+        )
+      )
+        return 'message-metadata'
+    }
     for (const part of message.content) {
       if (!part || typeof part !== 'object' || Array.isArray(part)) return 'part-object'
       if (part.type !== 'input_text') return 'part-type'

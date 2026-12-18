@@ -60,11 +60,21 @@ test('accepts bounded native message metadata without logging it', async () => {
       id: 'synthetic-private-message-id',
       status: 'completed',
       phase: 'final_answer',
+      internal_chat_message_metadata_passthrough: {
+        turn_id: 'synthetic-private-correlation',
+        create_time: 123.5,
+        content_item_kinds: ['user_input'],
+        content_item_metadata: [{ provenance: { type: 'user' } }],
+      },
     })
     const result = await send(transport.port, { value })
     assert.equal(result.status, 200)
     assert.match(result.text, /Synthetic local job completed\./)
     assert.equal(JSON.stringify(transport.requests).includes('synthetic-private-message-id'), false)
+    assert.equal(
+      JSON.stringify(transport.requests).includes('synthetic-private-correlation'),
+      false,
+    )
   } finally {
     await transport.close()
   }
