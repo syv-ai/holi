@@ -51,8 +51,8 @@ function validTools(tools) {
           tool &&
           typeof tool === 'object' &&
           !Array.isArray(tool) &&
-          tool.type === 'function' &&
-          NATIVE_TOOLS.has(tool.name),
+          NATIVE_TOOLS.has(tool.name) &&
+          (tool.type === 'function' || (tool.type === 'custom' && tool.name === 'apply_patch')),
       ))
   )
 }
@@ -64,7 +64,8 @@ function validInput(input) {
     if (!message || typeof message !== 'object' || Array.isArray(message)) return false
     if (!['system', 'developer', 'user', 'assistant'].includes(message.role)) return false
     if (!Array.isArray(message.content) || message.content.length === 0) return false
-    if (Object.keys(message).some((key) => !['role', 'content'].includes(key))) return false
+    if (message.type !== undefined && message.type !== 'message') return false
+    if (Object.keys(message).some((key) => !['type', 'role', 'content'].includes(key))) return false
     for (const part of message.content) {
       if (!part || part.type !== 'input_text' || typeof part.text !== 'string') return false
       if (Object.keys(part).some((key) => !['type', 'text'].includes(key))) return false

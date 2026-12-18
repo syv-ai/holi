@@ -16,6 +16,7 @@ const body = (overrides = {}) => ({
   input: [
     { role: 'developer', content: [{ type: 'input_text', text: 'Follow instructions.' }] },
     {
+      type: 'message',
       role: 'user',
       content: [{ type: 'input_text', text: 'Holi synthetic job notification fixture' }],
     },
@@ -58,6 +59,11 @@ test('accepts native Codex tool declarations but emits only synthetic text', asy
         parameters: { type: 'object', properties: {} },
       }),
     )
+    tools[3] = {
+      type: 'custom',
+      name: 'apply_patch',
+      format: { type: 'grammar', syntax: 'lark', definition: 'start: /.+/' },
+    }
     const result = await send(transport.port, { value: body({ tools }) })
     assert.equal(result.status, 200)
     assert.match(result.text, /Synthetic local job completed\./)
