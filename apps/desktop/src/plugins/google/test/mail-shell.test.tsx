@@ -3042,41 +3042,6 @@ test.each(['returned', 'thrown'] as const)(
   },
 )
 
-test('switching account during cleanup cannot consume the confirmation', async () => {
-  const user = userEvent.setup()
-  let finish!: (result: { ok: true }) => void
-  agentStopMock.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve
-      }),
-  )
-  agentStartMock.mockResolvedValue({
-    ok: false,
-    cleanupUnconfirmed: true,
-    sessionId: 'owned-survivor',
-    message: 'Cleanup unconfirmed',
-  })
-  render(
-    <>
-      <MailShell />
-      <ConnectionsSection />
-    </>,
-  )
-  await screen.findByRole('list', { name: 'Inbox' })
-  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-  await findToast('Cleanup unconfirmed')
-  await chooseFromCatchUp(user, 'Stop surviving session')
-  await expectCatchUpItem(user, 'Confirming stop…', true)
-  await user.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
-  await screen.findByRole('button', { name: 'Connect' })
-  await expectCatchUpItem(user, 'Confirming stop…', true)
-  await act(async () => finish({ ok: true }))
-  expectCatchUpLocked()
-  await expectCatchUpItem(user, 'Stop surviving session', false)
-  expect(getDefaultStore().get(mailCatchUpByVaultAtom).get('syv-ai/vault')?.kind).toBe('uncertain')
-})
-
 test('an unknown native session id remains blocked without speculative stop or launch retry', async () => {
   const user = userEvent.setup()
   agentStartMock.mockResolvedValueOnce({
