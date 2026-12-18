@@ -467,27 +467,48 @@ try {
       const remembered = await page.evaluate(() => window.codexHintRemember())
       assert(remembered, 'Could not retain actual native hint target')
       const beforeActivation = await proof()
-      assert.equal(await page.evaluate(() => window.codexHintActivateRemembered()), true)
-      await until(
+      await page.keyboard.type(oldLabel)
+      const activation = await until(
         (current) => current.opened.length === beforeActivation.opened.length + 1,
-        'remembered native link',
+        'trusted native link activation',
       )
-      const activation = await proof()
       assert.deepEqual(activation.writes.slice(beforeActivation.writes.length), [])
       assert.equal(activation.opened.at(-1), 'https://example.invalid/fixture')
       const oldHint = await hints()
       const oldTarget = await page.evaluate(() => window.codexHintRemember())
       assert(oldTarget, 'Could not retain pre-stop native hint')
+      const rejectRememberedTarget = async (label) => {
+        const before = await proof()
+        await page.keyboard.type(label)
+        await pause(100)
+        const settled = await proof()
+        await captureFrame()
+        const after = await proof()
+        assert.deepEqual(after.opened, before.opened, 'Stale hint opened an external URL')
+        assert.deepEqual(after.writes, before.writes, 'Stale hint wrote to the native PTY')
+        assert.deepEqual(settled.opened, before.opened, 'Stale hint opened before frame capture')
+        assert.deepEqual(settled.writes, before.writes, 'Stale hint wrote before frame capture')
+      }
       await snapshot('resume-' + path + '-' + theme + '-before-stop')
       const stopResponse = await request('cap.run', {
         remote: state.remote,
         name: 'agent.stop',
         paramsJson: JSON.stringify({ id: originalSession.id }),
       })
-      assert(stopResponse, 'Native stop failed')
-      const stopped = await proof()
+      assert.equal(stopResponse?.ok, true, 'Native stop failed')
+      const stopped = await until(
+        (current) => current.snapshot.native.at(-1)?.receipt?.drained === true,
+        'original native PTY stop and output settlement',
+      )
       const closeReceipt = stopped.snapshot.native.at(-1)?.receipt
       assert.equal(closeReceipt?.drained, true, 'Original native PTY did not drain')
+      await rejectRememberedTarget(oldHint)
+      const originalNative = stopped.snapshot.native.at(-1)
+      const originalGeneration = originalNative?.generation
+      assert(
+        typeof originalGeneration === 'string' && originalGeneration,
+        'Original native generation missing',
+      )
       const originalPid = closeReceipt?.nativePid
       assert(Number.isInteger(originalPid) && originalPid > 1)
       assert.throws(
@@ -501,62 +522,103 @@ try {
         name: 'agent.history',
         paramsJson: JSON.stringify({}),
       })
-      assert(JSON.stringify(history).includes(originalSession.id), 'History omitted actual session')
+      assert(Array.isArray(history), 'Agent history was not a list')
       assert(
-        JSON.stringify(history).includes(originalSession.conversationId),
-        'History omitted actual conversation',
+        history.some(
+          (entry) =>
+            entry.id === originalSession.id &&
+            entry.conversationId === originalSession.conversationId,
+        ),
+        'History omitted the exact session and conversation',
       )
       const reopened = await request('cap.run', {
         remote: state.remote,
         name: 'agent.open',
         paramsJson: JSON.stringify({ attach: originalSession.id, ...geometry }),
       })
-      assert(reopened, 'Could not reopen actual history session')
+      assert.equal(reopened?.ok, true, 'Could not reopen actual history session')
       const resumedState = await request('fixture.state')
       assert.equal(resumedState.sessions[0].id, originalSession.id)
       assert.equal(resumedState.sessions[0].conversationId, originalSession.conversationId)
       assert.notEqual(resumedState.terminals[0].id, originalTerminal.id)
       const resumed = await until(
         (current) =>
+          current.snapshot.native?.at(-1)?.generation !== originalGeneration &&
+          current.snapshot.native?.at(-1)?.session === originalSession.id &&
           current.snapshot.lifecycleAdmitted.some(
             (entry) =>
-              entry.generation > (completed.snapshot.lifecycleAdmitted.at(-1)?.generation ?? 0) &&
+              entry.generation === current.snapshot.native.at(-1).generation &&
+              entry.id === originalSession.id &&
               entry.conversationId === originalSession.conversationId &&
               entry.admitted,
           ),
-        'resumed conversation admitted',
+        'resumed conversation admitted for its current native generation',
       )
+      assert.notEqual(resumed.nativePids.at(-1), originalPid, 'Resume reused the native process')
+      await rejectRememberedTarget(oldHint)
       const resumedTerminal = resumedState.terminals[0]
       assert(resumedTerminal)
       await controls({ native: resumedState })
       await page.locator('.xterm-helper-textarea').waitFor({ state: 'visible' })
       await snapshot('resume-' + path + '-' + theme + '-resumed')
+      await rejectRememberedTarget(oldHint)
       const writesBefore = (await proof()).writes.length
       const followup = 'Continue the fixture conversation with a brief acknowledgement.'
       await page.locator('.xterm-helper-textarea').focus()
       await page.keyboard.type(followup)
       await page.keyboard.press('Enter')
-      const continued = await until(
-        (current) =>
-          current.modelRequests.some(
-            ({ modelRequest }) =>
-              JSON.stringify(modelRequest).includes(followup) &&
-              JSON.stringify(modelRequest).includes(
-                'Reply with a short fixture acknowledgement.',
-              ) &&
-              JSON.stringify(modelRequest).includes('https://example.invalid/fixture'),
-          ),
-        'real resumed model request contains prior turns and follow-up',
-      )
-      const requestText = JSON.stringify(continued.modelRequests.at(-1).modelRequest)
-      assert(
-        requestText.includes(followup) && requestText.includes('https://example.invalid/fixture'),
-      )
-      const newGeneration = resumed.snapshot.lifecycleAdmitted.at(-1)?.generation
+      const messageText = (message) =>
+        typeof message.content === 'string'
+          ? message.content
+          : Array.isArray(message.content)
+            ? message.content
+                .map((part) => part.text ?? '')
+                .filter((text) => typeof text === 'string')
+                .join('')
+            : ''
+      const currentRequest = (current) =>
+        current.modelRequests.findLast(
+          ({ modelRequest }) =>
+            Array.isArray(modelRequest.input) &&
+            modelRequest.input.some(
+              (item) => item.role === 'user' && messageText(item) === followup,
+            ),
+        )
+      const continued = await until((current) => {
+        const request = currentRequest(current)?.modelRequest
+        if (!request || !Array.isArray(request.input)) return false
+        const messages = request.input
+        const priorPrompt = messages.findIndex(
+          (item) =>
+            item.role === 'user' &&
+            messageText(item) === 'Reply with a short fixture acknowledgement.',
+        )
+        const priorResponse = messages.findIndex(
+          (item) =>
+            item.role === 'assistant' &&
+            messageText(item).includes('https://example.invalid/fixture'),
+        )
+        const followupIndex = messages.findIndex(
+          (item) => item.role === 'user' && messageText(item) === followup,
+        )
+        return priorPrompt >= 0 && priorResponse > priorPrompt && followupIndex > priorResponse
+      }, 'real resumed request has ordered user, assistant, and follow-up turns')
+      const resumedRequest = currentRequest(continued)?.modelRequest
+      const newGeneration = resumed.snapshot.native.at(-1).generation
       assert(
         continued.snapshot.lifecycleAdmitted.some(
-          (entry) => entry.generation === newGeneration && entry.admitted,
+          (entry) =>
+            entry.generation === newGeneration &&
+            entry.conversationId === originalSession.conversationId &&
+            entry.admitted,
         ),
+        'Follow-up was not admitted by the resumed conversation generation',
+      )
+      assert(
+        continued.snapshot.consumed.some(
+          (event) => event.admitted && event.kind === 'turn' && event.id === originalSession.id,
+        ),
+        'Resumed turn did not complete',
       )
       assert.deepEqual(
         continued.writes
@@ -565,11 +627,12 @@ try {
           .join(''),
         followup + '\r',
       )
-      assert.equal(await page.evaluate(() => window.codexHintActivateRemembered()), false)
       await page.locator('#host-focus').focus()
+      await rejectRememberedTarget(oldHint)
+      await hints()
+      await rejectRememberedTarget(oldHint)
       const freshLabel = await hints()
       const beforeFresh = await proof()
-      assert.equal(await page.evaluate(() => window.codexHintActivateRemembered()), false)
       await page.keyboard.type(freshLabel)
       const freshActivation = await until(
         (current) => current.opened.length === beforeFresh.opened.length + 1,
@@ -577,6 +640,9 @@ try {
       )
       assert.equal(freshActivation.opened.at(-1), 'https://example.invalid/fixture')
       assert.deepEqual(freshActivation.writes.slice(beforeFresh.writes.length), [])
+      const activationBaseline = await proof()
+      assert.equal(activationBaseline.opened.length, beforeFresh.opened.length + 1)
+      assert.deepEqual(activationBaseline.writes, beforeFresh.writes)
       const targetKeys = await page.evaluate(() => window.codexHintFixtureState?.().keyEvents ?? [])
       assert(
         targetKeys.every((event) => event.trusted),
@@ -592,6 +658,8 @@ try {
       const finalProof = await proof()
       const finalReceipt = finalProof.snapshot.native.at(-1)?.receipt
       assert.equal(finalReceipt?.drained, true, 'Resumed native PTY did not drain')
+      assert.notEqual(finalReceipt.nativePid, originalPid)
+      assert.notEqual(resumedTerminal.id, originalTerminal.id)
       assert.throws(
         () => process.kill(finalReceipt.nativePid, 0),
         (error) => error.code === 'ESRCH',
@@ -605,13 +673,13 @@ try {
         conversationId: originalSession.conversationId,
         oldTerminalId: originalTerminal.id,
         resumedTerminalId: resumedTerminal.id,
-        oldGeneration: closeReceipt.generation,
+        oldGeneration: originalGeneration,
         oldPid: originalPid,
         resumedGeneration: newGeneration,
         resumedPid: finalReceipt.nativePid,
         oldHint,
         freshLabel,
-        continuationRequest: continued.modelRequests.at(-1).modelRequest,
+        continuationRequest: resumedRequest,
         admissions: continued.snapshot.lifecycleAdmitted,
         closeReceipt,
         finalReceipt,
