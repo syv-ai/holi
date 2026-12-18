@@ -98,14 +98,19 @@ test('refuses deeply nested metadata without crashing the fixture', async () => 
 test('accepts native Codex tool declarations but emits only synthetic text', async () => {
   const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
   try {
-    const tools = ['exec_command', 'write_stdin', 'update_plan', 'apply_patch', 'view_image'].map(
-      (name) => ({
-        type: 'function',
-        name,
-        description: `Native ${name} declaration`,
-        parameters: { type: 'object', properties: {} },
-      }),
-    )
+    const tools = [
+      'exec_command',
+      'write_stdin',
+      'update_plan',
+      'apply_patch',
+      'view_image',
+      'request_user_input',
+    ].map((name) => ({
+      type: 'function',
+      name,
+      description: `Native ${name} declaration`,
+      parameters: { type: 'object', properties: {} },
+    }))
     tools[3] = {
       type: 'custom',
       name: 'apply_patch',
@@ -173,7 +178,7 @@ test('tool refusal diagnostics use fixed categories without recording tool names
     for (const [tool, category] of [
       [{ type: 'function', name: arbitrarySecret }, 'unknown-name'],
       [{ type: 'function', name: 'request_permissions' }, 'native-permissions'],
-      [{ type: 'function', name: 'request_user_input' }, 'native-user-input'],
+      [{ type: 'custom', name: 'request_user_input' }, 'native-user-input'],
     ]) {
       assert.equal((await send(transport.port, { value: body({ tools: [tool] }) })).status, 503)
       assert.equal(transport.requests.at(-1).refusal, 'tools')

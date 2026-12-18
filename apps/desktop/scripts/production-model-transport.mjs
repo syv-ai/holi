@@ -13,6 +13,7 @@ const NATIVE_TOOLS = new Set([
   'update_plan',
   'apply_patch',
   'view_image',
+  'request_user_input',
 ])
 
 function sanitizedRoute(target) {
