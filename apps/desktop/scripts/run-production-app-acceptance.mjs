@@ -475,7 +475,12 @@ export async function runProductionAppAcceptance({
                 ? { PI_CODING_AGENT_DIR: pi.config }
                 : claude
                   ? {}
-                  : { CODEX_HOME: codex.config },
+                  : {
+                      CODEX_HOME: codex.config,
+                      ...(scenario === 'codex-job-banner'
+                        ? { CODEX_API_KEY: 'synthetic-local-fixture-not-a-real-key' }
+                        : {}),
+                    },
             }
           : harness,
       )
@@ -582,7 +587,9 @@ export async function runProductionAppAcceptance({
       const native = claude ?? codex ?? pi
       receipt.interaction = {}
       try {
-        await runProductionInboxScenario({
+        await (
+          scenario === 'codex-job-banner' ? runProductionJobScenario : runProductionInboxScenario
+        )({
           page: client.page,
           inspector: launched.inspector,
           profile,
@@ -594,6 +601,7 @@ export async function runProductionAppAcceptance({
           root: runtime,
           run: processRun(owned),
           result: receipt.interaction,
+          applicationOutput: () => app.output(),
           desktop,
           onBannerVisible(visible) {
             if (!cancelWhenNativeReady) return

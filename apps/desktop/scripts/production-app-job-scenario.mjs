@@ -14,7 +14,8 @@ function pointerTarget(query, point) {
   const matches = [...document.querySelectorAll(query.selector)].filter((element) => {
     if (!element.checkVisibility({ visibilityProperty: true }) || element.matches(':disabled'))
       return false
-    if (query.text && !element.innerText.split('\n').some((line) => line.trim() === query.text)) return false
+    if (query.text && !element.innerText.split('\n').some((line) => line.trim() === query.text))
+      return false
     return true
   })
   if (matches.length !== 1) return null
@@ -179,7 +180,7 @@ export async function runProductionJobScenario({
     const scratch = join(profile.profile, 'agent-scratch', scope, 'jobs')
     const jobCwd = join(scratch, sessionId)
     const state = `${jobCwd}.agent`
-    const codeHome = join(state, 'home')
+    const codeHome = join(state, 'codex-home')
     const ownership = join(profile.profile, 'agent-ownership', scope, 'jobs')
     const readReceipt = async (path, expected) => {
       const info = await lstat(path)
@@ -195,31 +196,38 @@ export async function runProductionJobScenario({
       if (turns !== `HOLI-JOB-1 ${sessionId}\nACTIVE\n`) return null
       const pidText = await readReceipt(join(scratch, `${sessionId}.pid`)).catch(() => '')
       const [pidLine, cwdLine, extra] = pidText.trimEnd().split('\n')
-      if (extra !== undefined || !/^\\d+$/.test(pidLine ?? '') || cwdLine !== jobCwd) return null
+      if (extra !== undefined || !/^\d+$/.test(pidLine ?? '') || cwdLine !== jobCwd) return null
       const links = await readdir(ownership).catch(() => [])
       let owner
       for (const nonce of links) {
         const path = join(ownership, nonce, 'link')
         const text = await readReceipt(path).catch(() => '')
-        if (text.includes(`generation native ${sessionId}`)) {
+        if (
+          text.startsWith(`HOLI-AGENT-1 ${nonce}\n`) &&
+          new RegExp(`^[0-9a-f-]{36} native ${sessionId}\n$`, 'm').test(text)
+        ) {
           if (owner) throw new Error(`Ambiguous owned Codex job ${sessionId}`)
           owner = { nonce, path }
         }
       }
       if (!owner) return null
       const rows = await processes()
-      const candidates = rows.filter((row) =>
-        row.executable === native.executable &&
-        row.cwd === jobCwd &&
-        row.CODEX_HOME === codeHome &&
-        row.args?.[0] === 'exec' &&
-        row.pid === Number(pidLine),
+      const candidates = rows.filter(
+        (row) =>
+          row.executable === native.executable &&
+          row.cwd === jobCwd &&
+          row.CODEX_HOME === codeHome &&
+          row.args?.[0] === 'exec' &&
+          row.pid === Number(pidLine),
       )
       if (candidates.length !== 1) return null
       const request = native.requests[requestIndex]
       if (!request?.admitted || request.path !== '/v1/responses') return null
-      const output = typeof applicationOutput === 'function' ? applicationOutput() : ''
-      const thread = String(output).match(new RegExp(`\\[agent-jobs\\] ${sessionId}: thread ([0-9a-f-]{36})`, 'i'))?.[1]
+      const captured = typeof applicationOutput === 'function' ? applicationOutput() : ''
+      const output = typeof captured === 'string' ? captured : (captured.stdout ?? '')
+      const thread = String(output).match(
+        new RegExp(`\\[agent-jobs\\] ${sessionId}: thread ([0-9a-f-]{36})`, 'i'),
+      )?.[1]
       if (!thread) return null
       return { process: candidates[0], owner, thread, turns, pidText }
     })
@@ -364,13 +372,22 @@ export async function runProductionJobScenario({
     )
     assert.deepEqual(await terminals(vault.remote), [])
     const after = await processes(false)
-    assert.deepEqual(processKeys(after), processKeys(baselineProcesses), 'Notice click changed native Codex process identity')
+    assert.deepEqual(
+      processKeys(after),
+      processKeys(baselineProcesses),
+      'Notice click changed native Codex process identity',
+    )
     return refusal
   }
   const checkNoTerminal = async (vault, baselineProcesses) => {
     assert.deepEqual(await terminals(vault.remote), [])
     const rows = await sessions(vault.remote)
-    assert.deepEqual(new Set(rows.map((row) => row.id)), new Set(owned.filter(({ vault: owner }) => owner.remote === vault.remote).map(({ id }) => id)))
+    assert.deepEqual(
+      new Set(rows.map((row) => row.id)),
+      new Set(
+        owned.filter(({ vault: owner }) => owner.remote === vault.remote).map(({ id }) => id),
+      ),
+    )
     assert(rows.every((row) => row.provider === 'codex' && /^j[0-9a-f]{12}$/.test(row.id)))
     const now = await processes(false)
     assert.deepEqual(processKeys(now), processKeys(baselineProcesses))
@@ -404,8 +421,9 @@ export async function runProductionJobScenario({
     result.jobs = [{ remote: alpha.remote, id: alphaId }]
     const alphaNative = await observeNative(alpha, alphaId, 0)
     result.jobs[0].nativeIdentity = alphaNative
-    await wait('admitted alpha Responses request', () =>
-      native.requests[0]?.admitted && native.pendingCompletionCount === 1,
+    await wait(
+      'admitted alpha Responses request',
+      () => native.requests[0]?.admitted && native.pendingCompletionCount === 1,
     )
     assert.equal(native.requests.length, 1)
     assert.equal(native.requests[0].method, 'POST')
@@ -515,8 +533,9 @@ export async function runProductionJobScenario({
     result.jobs.push({ remote: beta.remote, id: betaId })
     const betaNative = await observeNative(beta, betaId, 1)
     result.jobs[1].nativeIdentity = betaNative
-    await wait('admitted beta Responses request', () =>
-      native.requests[1]?.admitted && native.pendingCompletionCount === 1,
+    await wait(
+      'admitted beta Responses request',
+      () => native.requests[1]?.admitted && native.pendingCompletionCount === 1,
     )
     assert.equal(native.requests.length, 2)
     assert(
