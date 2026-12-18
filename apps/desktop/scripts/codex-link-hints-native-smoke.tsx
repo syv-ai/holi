@@ -113,7 +113,7 @@ function Fixture() {
     }
     if (value.restart) setEpoch((epoch) => epoch + 1)
     if (value.stop) {
-      setAttached(false)
+      setAttached(true)
       store.set(agentTerminalsAtom, [])
     }
     if (value.layout !== undefined) setLayout(value.layout)
@@ -134,7 +134,7 @@ function Fixture() {
   useEffect(() => {
     if (terminalId) setAttached(true)
   }, [terminalId])
-  const surfaceId = terminalId ?? (!attached ? 'codex-bootstrap-placeholder' : undefined)
+  const surfaceId = terminalId ?? (!attached ? 'codex-1' : undefined)
   return (
     <TooltipProvider>
       <div className="flex h-screen flex-col" data-pane="primary" data-pane-focused="true">

@@ -365,6 +365,19 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
     operations.push('fixture.native-editor-redraw')
     return { ok: true, data: null }
   }
+  if (operation.path === 'fixture.state') {
+    assert(target && !cleanupWork, 'Native context unavailable')
+    return {
+      ok: true,
+      data: {
+        sessionId,
+        terminalId,
+        remote,
+        sessions: target.sessions.sessions(),
+        terminals: target.terminals.list(),
+      },
+    }
+  }
   if (operation.path === 'fixture.proof') return { ok: true, data: await proof() }
   if (operation.path === 'fixture.capture') {
     assert(win && !win.isDestroyed(), 'Native capture window is unavailable')
