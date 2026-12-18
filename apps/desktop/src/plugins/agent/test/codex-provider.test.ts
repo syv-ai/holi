@@ -12,12 +12,52 @@ import {
   VAULT_ROOT_ENV,
 } from '../main/codex'
 import type { BridgeRoute } from '../../../main/plugin-api'
-import { delimiter } from 'node:path'
+import { delimiter, join } from 'node:path'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 
 const TARGET = { root: '/Users/ada/Holi/syv/vault', configDir: '/home/.codex', binDir: '/holi/bin' }
 const SIGNAL = new AbortController().signal
 
 describe('the Codex provider', () => {
+  it('admits only history in the command-selected Codex home with the exact native id and cwd', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-codex-history-'))
+    try {
+      const home = join(root, 'effective-home')
+      const cwd = join(root, 'vault')
+      const id = '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51'
+      const dir = join(home, 'archived_sessions', '2026')
+      await mkdir(dir, { recursive: true })
+      await writeFile(
+        join(dir, 'saved.jsonl'),
+        `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`,
+      )
+      const provider = codexProvider({ resolveBin: () => '/codex' })
+      const command = provider.terminal(TARGET, { resume: id })!
+      command.env.CODEX_HOME = home
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      expect(await provider.canResume?.(command, cwd, `${id.slice(0, -1)}2`)).toBe(false)
+      expect(await provider.canResume?.(command, `${cwd}-other`, id)).toBe(false)
+      await writeFile(
+        join(dir, 'saved.jsonl'),
+        `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n${JSON.stringify({ type: 'response_item', content: 'synthetic'.repeat(200000) })}\n`,
+      )
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      await writeFile(
+        join(dir, 'duplicate.jsonl'),
+        `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`,
+      )
+      expect(await provider.canResume?.(command, cwd, id)).toBe(false)
+      await rm(join(dir, 'duplicate.jsonl'))
+      await writeFile(
+        join(dir, 'saved.jsonl'),
+        `${JSON.stringify({ type: 'unrelated' })}\n${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`,
+      )
+      expect(await provider.canResume?.(command, cwd, id)).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
   const codex = codexProvider({ resolveBin: () => '/usr/local/bin/codex' })
 
   it('runs Codex with its hook, notifications, and host-owned session identity', () => {

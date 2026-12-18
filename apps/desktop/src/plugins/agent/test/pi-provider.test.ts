@@ -4,11 +4,151 @@ import { withPreset } from '../main/harness/registry'
 import type { Harness } from '../main/harness/record'
 import { buildPiEnv } from '../main/pi/env'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 
 const TARGET = { root: '/vault', configDir: '/home/ada/.pi', binDir: '/holi/bin' }
 
 describe('the Pi provider', () => {
+  it('admits only a native session header under the command-selected Pi directory', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-pi-history-'))
+    try {
+      const config = join(root, 'effective-config')
+      const cwd = join(root, 'vault')
+      const id = '123e4567-e89b-42d3-a456-426614174000'
+      const encodedCwd = '--' + cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--'
+      const defaultDir = join(config, 'sessions', encodedCwd)
+      await mkdir(defaultDir, { recursive: true })
+      await writeFile(
+        join(defaultDir, `${id}.jsonl`),
+        `${JSON.stringify({ type: 'session', id, cwd })}\n`,
+      )
+      const provider = piProvider({ resolveBin: () => '/pi' })
+      const command = provider.terminal(TARGET, { resume: id })!
+      command.env.PI_CODING_AGENT_DIR = config
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      await mkdir(join(defaultDir, 'archive'))
+      await writeFile(
+        join(defaultDir, 'archive', 'nested.jsonl'),
+        JSON.stringify({ type: 'session', id, cwd }) + '\n',
+      )
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      expect(await provider.canResume?.(command, cwd, `${id.slice(0, -1)}1`)).toBe(false)
+      expect(await provider.canResume?.(command, `${cwd}-other`, id)).toBe(false)
+      await writeFile(
+        join(defaultDir, `${id}.jsonl`),
+        `${JSON.stringify({ type: 'session', id, cwd })}\n${JSON.stringify({ type: 'message', content: 'synthetic'.repeat(200000) })}\n`,
+      )
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      const customDir = join(root, 'custom-sessions')
+      await mkdir(customDir, { recursive: true })
+      await writeFile(
+        join(customDir, `${id}.jsonl`),
+        `${JSON.stringify({ type: 'session', id, cwd })}\n`,
+      )
+      command.args.unshift('--session-dir', customDir)
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      expect(await provider.canResume?.(command, `${cwd}-other`, id)).toBe(false)
+      const missingId = '123e4567-e89b-42d3-a456-426614174001'
+      const missingCommand = provider.terminal(TARGET, { resume: missingId })!
+      missingCommand.env = command.env
+      missingCommand.args.unshift('--session-dir', customDir)
+      expect(await provider.canResume?.(missingCommand, cwd, missingId)).toBe(false)
+      await rm(join(customDir, `${id}.jsonl`))
+      command.env.PI_CODING_AGENT_DIR = config
+      expect(await provider.canResume?.(command, cwd, id)).toBe(false)
+      command.args = ['--', '--session-id', id]
+      expect(await provider.canResume?.(command, cwd, id)).toBe(false)
+      const nativeDefault = join(root, '.pi', 'agent', 'sessions', encodedCwd)
+      await mkdir(nativeDefault, { recursive: true })
+      await writeFile(
+        join(nativeDefault, `${id}.jsonl`),
+        `${JSON.stringify({ type: 'session', id, cwd })}\n`,
+      )
+      command.args = provider.terminal(TARGET, { resume: id })!.args
+      command.env.PI_CODING_AGENT_DIR = join(root, '.pi', 'agent')
+      command.env.HOME = root
+      command.env.USERPROFILE = root
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      command.args.unshift('-n', '--session-dir')
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it('uses the native session directory precedence without falling back to unused history', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-pi-storage-'))
+    try {
+      const config = join(root, 'config')
+      const cwd = join(root, 'vault')
+      const globalDir = join(root, 'global sessions')
+      const projectDir = join(root, 'project-sessions')
+      const emptyDir = join(root, 'empty-sessions')
+      const id = '123e4567-e89b-42d3-a456-426614174000'
+      for (const directory of [config, join(cwd, '.pi'), globalDir, projectDir, emptyDir])
+        await mkdir(directory, { recursive: true })
+      const header = JSON.stringify({ type: 'session', id, cwd }) + '\n'
+      await writeFile(join(globalDir, 'history.jsonl'), header)
+      await writeFile(
+        join(config, 'settings.json'),
+        '\uFEFF' + JSON.stringify({ sessionDir: globalDir }),
+      )
+      const provider = piProvider({ resolveBin: () => '/pi' })
+      const command = provider.terminal({ ...TARGET, root: cwd }, { resume: id })!
+      command.env = { HOME: root, USERPROFILE: root, PI_CODING_AGENT_DIR: config }
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      await writeFile(join(cwd, '.pi', 'settings.json'), JSON.stringify({ sessionDir: projectDir }))
+      expect(await provider.canResume?.(command, cwd, id)).toBe(false)
+      await writeFile(join(projectDir, 'history.jsonl'), header)
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      command.env.PI_CODING_AGENT_SESSION_DIR = pathToFileURL(globalDir).href
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      command.env.PI_CODING_AGENT_SESSION_DIR =
+        process.platform === 'win32' ? '~\\global sessions' : '~/global sessions'
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      command.env.PI_CODING_AGENT_SESSION_DIR = emptyDir
+      expect(await provider.canResume?.(command, cwd, id)).toBe(false)
+      command.args.unshift('--session-dir', globalDir)
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      command.args = provider.terminal(TARGET, { resume: id })!.args
+      delete command.env.PI_CODING_AGENT_SESSION_DIR
+      await writeFile(
+        join(config, 'settings.json'),
+        JSON.stringify({ sessionDir: globalDir }) + ' '.repeat(70000),
+      )
+      expect(await provider.canResume?.(command, cwd, id)).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it.each(['-r', '-c'])('refuses a competing native session selector %s', async (selector) => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-pi-selector-'))
+    try {
+      const config = join(root, 'config')
+      const cwd = join(root, 'vault')
+      const id = '123e4567-e89b-42d3-a456-426614174000'
+      const directory = join(
+        config,
+        'sessions',
+        '--' + cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--',
+      )
+      await mkdir(directory, { recursive: true })
+      await writeFile(
+        join(directory, 'history.jsonl'),
+        JSON.stringify({ type: 'session', id, cwd }) + '\n',
+      )
+      const provider = piProvider({ resolveBin: () => '/pi' })
+      const command = provider.terminal({ ...TARGET, root: cwd }, { resume: id })!
+      command.env = { HOME: root, USERPROFILE: root, PI_CODING_AGENT_DIR: config }
+      expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      command.args.unshift(selector)
+      expect(await provider.canResume?.(command, cwd, id)).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
   it('preserves preset-native system prompt values and adds guidance before the prompt', () => {
     const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi' })
     const preset = {
