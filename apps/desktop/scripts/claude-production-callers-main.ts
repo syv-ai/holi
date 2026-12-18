@@ -767,6 +767,7 @@ async function run() {
                 if (scope !== 'global')
                   await evaluate('document.querySelector("[data-pane=fixture]").focus()')
                 else await evaluate('document.querySelector("[data-fixture-global]").focus()')
+                await pause(350)
                 for (const type of ['keyDown', 'keyUp'])
                   await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
                     type,
