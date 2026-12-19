@@ -303,6 +303,7 @@ export async function fetchThreadPage(
     metadata.filter((row) => row.kind === 'readable'),
     names,
     knownAddresses,
+    describeThreadList(options).mailboxLabel,
   )
   return {
     page: { threads, nextPageToken, syncedAt: new Date().toISOString() },
@@ -397,32 +398,34 @@ export async function summarizeThreadMetadata(
   api: GoogleApi,
   rows: ThreadMetadata[],
   knownAddresses?: string[],
-  options: { strictLabels?: boolean; basic?: boolean } = {},
+  options: { strictLabels?: boolean; basic?: boolean; mailboxLabel?: string | null } = {},
 ): Promise<MailThreadSummary[]> {
   const readable = rows.filter((row) => row.kind === 'readable')
   if (readable.length === 0) return []
+  const mailboxLabel = options.mailboxLabel ?? null
   if (options.basic)
     return readable.map((thread) => ({
-      ...summarize(thread, new Map(), undefined),
+      ...summarize(thread, new Map(), undefined, mailboxLabel),
       automationUnknown: true,
       detailsPending: true,
       hasInvite: false,
     }))
   const names = options.strictLabels ? await fetchLabelNamesStrict(api) : await fetchLabelNames(api)
-  return projectThreadRows(api, readable, names, knownAddresses)
+  return projectThreadRows(api, readable, names, knownAddresses, mailboxLabel)
 }
 
 async function projectThreadRows(
   api: GoogleApi,
   threads: ReadableThreadMetadata[],
   names: Map<string, string>,
-  knownAddresses?: string[],
+  knownAddresses: string[] | undefined,
+  mailboxLabel: string | null,
 ): Promise<MailThreadSummary[]> {
-  const summaries = threads.map((thread) => summarize(thread, names, knownAddresses))
+  const summaries = threads.map((thread) => summarize(thread, names, knownAddresses, mailboxLabel))
 
   const [{ invitationIds, unknownIds }, invites] = await Promise.all([
     fetchLatestIncomingInvitations(api, threads),
-    fetchInviteIds(api, summaries),
+    fetchInviteIds(api, threads),
   ])
   return summaries.map((summary) => ({
     ...summary,
@@ -514,11 +517,13 @@ function inspectInvitationMime(payload: RawPart) {
 
 async function fetchInviteIds(
   api: GoogleApi,
-  summaries: Omit<MailThreadSummary, 'hasInvite'>[],
+  threads: ReadableThreadMetadata[],
 ): Promise<Set<string>> {
-  if (summaries.length === 0) return new Set()
+  if (threads.length === 0) return new Set()
 
-  const stamps = summaries.map((s) => Date.parse(s.date)).filter((ms) => !Number.isNaN(ms))
+  const stamps = threads
+    .map(({ messages }) => Date.parse(isoDate(messages.at(-1)!)))
+    .filter((ms) => !Number.isNaN(ms))
   if (stamps.length === 0) return new Set()
   const DAY = 86400
   const after = Math.floor(Math.min(...stamps) / 1000) - DAY
@@ -530,7 +535,7 @@ async function fetchInviteIds(
   })
 
   const ids = new Set((page.threads ?? []).map((t) => t.id))
-  return new Set(summaries.map((s) => s.id).filter((id) => ids.has(id)))
+  return new Set(threads.map((t) => t.id).filter((id) => ids.has(id)))
 }
 
 export function describeThreadList(options: ListThreadsOptions) {
@@ -653,11 +658,16 @@ function latestIncomingOf(messages: RawMessage[]): RawMessage | undefined {
 function summarize(
   thread: { id: string; messages: RawMessage[] },
   labelNames: Map<string, string>,
-  knownAddresses?: string[],
+  knownAddresses: string[] | undefined,
+  mailboxLabel: string | null,
 ): Omit<MailThreadSummary, 'hasInvite'> {
   const { messages } = thread
   const first = messages[0]!
   const last = messages.at(-1)!
+  const shown =
+    (mailboxLabel === 'SENT'
+      ? [...messages].reverse().find((message) => message.labelIds?.includes('SENT') === true)
+      : undefined) ?? last
 
   const allLabels = messages.flatMap((m) => m.labelIds ?? [])
   const category = last.labelIds?.map((id) => CATEGORY_BY_LABEL[id]).find((c) => c !== undefined)
@@ -686,9 +696,9 @@ function summarize(
   return {
     id: thread.id,
     subject: headerOf(first.payload, 'Subject')?.trim() || '(no subject)',
-    from: parseAddress(headerOf(last.payload, 'From')),
-    date: isoDate(last),
-    snippet: last.snippet ?? '',
+    from: parseAddress(headerOf(shown.payload, 'From')),
+    date: isoDate(shown),
+    snippet: shown.snippet ?? '',
     unread: messages.some((m) => m.labelIds?.includes('UNREAD') === true),
     answered:
       [...messages]

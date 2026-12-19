@@ -1308,6 +1308,44 @@ describe('listThreads', () => {
     expect(new URL(seen[0]!).searchParams.getAll('labelIds')).toEqual(['SENT'])
   })
 
+  it('shows a Sent row as the latest message the user sent, not a reply to it', async () => {
+    const exchange = {
+      id: 't1',
+      messages: [
+        {
+          id: 'm1',
+          internalDate: '1000',
+          labelIds: ['SENT'],
+          snippet: 'Here is the agenda',
+          payload: { headers: [header('From', 'Ada Holm <ada@syv.ai>')] },
+        },
+        {
+          id: 'm2',
+          internalDate: '2000',
+          labelIds: ['INBOX', 'UNREAD'],
+          snippet: 'Works for us',
+          payload: { headers: [header('From', 'Oskar Lind <oskar@example.com>')] },
+        },
+      ],
+    }
+    const { api } = gmail([{ id: 't1' }], { t1: exchange })
+
+    const [sent] = (await listThreads(api, { mailbox: 'sent' })).threads
+    const [searched] = (await listThreads(api, { query: 'agenda', mailbox: 'sent' })).threads
+
+    expect(sent).toMatchObject({
+      from: { email: 'ada@syv.ai' },
+      snippet: 'Here is the agenda',
+      date: new Date(1000).toISOString(),
+      messageCount: 2,
+      unread: true,
+    })
+    expect(searched).toMatchObject({
+      from: { email: 'oskar@example.com' },
+      snippet: 'Works for us',
+    })
+  })
+
   it('defaults to the inbox when no mailbox is named', async () => {
     const { api, seen } = gmail([{ id: 't1' }], { t1: thread })
 

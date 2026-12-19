@@ -26,7 +26,7 @@ export interface GoogleCache {
   close(): void
 }
 
-const SHAPE_VERSION = '8'
+const SHAPE_VERSION = '9'
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS meta (
