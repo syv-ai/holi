@@ -1054,6 +1054,35 @@ async function runShellSimulator() {
             },
           },
           {
+            name: 'phase-16-native-note-explanation',
+            tests: [
+              'testNativeNoteExplanationUsesExplicitSelectionOnly',
+              'testNativeNoteExplanationLargestTypeLandscapeKeepsActionReachable',
+              'testNativeNoteExplanationSimulatorUnavailableRefusal',
+            ],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+              summaryBefore = await vaultByteSnapshot()
+            },
+            after: async () => {
+              const actual = await vaultByteSnapshot()
+              const mutationPaths = validateNoteMutations(summaryBefore, actual, {})
+              await offlineAssertion()
+              assert.deepEqual(await ownedNoteHashes(), offlineSnapshot.shell.notes)
+              await receipt('native-note-explanation.json', {
+                sourceHead: provenance.sourceHead,
+                binaryHash: provenance.binaryHash,
+                bundleHash: provenance.bundleHash,
+                deterministicFixture: 'Simulated explanation output exposes the complete prompt',
+                noteHashesUnchanged: true,
+                mutationPaths,
+                networkRequests: 0,
+              })
+            },
+          },
+          {
             name: 'phase-14-native-note-relocation',
             tests: [
               'testNativeNoteRelocationCreationRenameNestedAndRoot',
@@ -1195,7 +1224,8 @@ async function runShellSimulator() {
               name.startsWith('phase-12') ||
               name.startsWith('phase-13') ||
               name.startsWith('phase-14') ||
-              name.startsWith('phase-15'),
+              name.startsWith('phase-15') ||
+              name.startsWith('phase-16'),
           )
         )
           assert.ok(
@@ -1243,7 +1273,10 @@ async function runShellSimulator() {
           } catch (error) {
             phaseError = error
           }
-          if (phase.name === 'phase-15-native-note-summary')
+          if (
+            phase.name === 'phase-15-native-note-summary' ||
+            phase.name === 'phase-16-native-note-explanation'
+          )
             for (const mode of [
               'notes-summary-deterministic',
               'notes-summary-deterministic-large',

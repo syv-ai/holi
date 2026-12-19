@@ -24,7 +24,7 @@ import {
 import { vaultRelPath, type VaultRelPath } from '@holi/shared/mobile-path-safety'
 import { createCancellation } from './device-auth'
 import type { NoteDraftHandle, NoteDraftState, NoteMoveResult } from './note-drafts'
-import type { createNoteSummary } from './note-summary'
+import type { createNoteAssistance } from './note-assistance'
 import type { NotesBrowser } from './notes-browser'
 import { createNotesSearch, type NotesSearchState } from './notes-search'
 import { useNoteFormViewport } from './note-form-viewport'
@@ -37,7 +37,7 @@ type Navigation = {
   showSettings: () => void
   failed: () => boolean
   retry: () => void
-  summary?: ReturnType<typeof createNoteSummary>
+  summary?: ReturnType<typeof createNoteAssistance>
 }
 
 const dynamicType = { iosAccessibilityAdjustsFontSize: true }
@@ -445,6 +445,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       const draftState = ref<NoteDraftState | null>(null)
       const draftOpenError = ref<string | null>(null)
       let draft: NoteDraftHandle | undefined
+      let editor: UITextView | undefined
       let unsubscribeDraft: (() => void) | undefined
       const summaryState = ref(
         navigation.summary?.getState() ?? { phase: 'idle' as const, text: '' },
@@ -524,6 +525,7 @@ export function createNotesBrowserView(navigation: Navigation) {
         leave()
         navigation.summary?.invalidate(summaryOwner)
         unsubscribeSummary?.()
+        editor = undefined
         unsubscribeDraft?.()
         unsubscribeDraft = undefined
       })
@@ -585,7 +587,20 @@ export function createNotesBrowserView(navigation: Navigation) {
         })
       }
 
-      const summaryReason = (reason: string | undefined) => {
+      const summaryReason = (reason: string | undefined, kind?: 'summary' | 'explanation') => {
+        if (kind === 'explanation' && reason === 'simulator-inference-unavailable')
+          return 'On-device explanation is unavailable in the iOS simulator.'
+        if (kind === 'explanation' && reason === 'device-not-eligible')
+          return 'This device does not support on-device explanation.'
+        if (kind === 'explanation' && reason === 'apple-intelligence-not-enabled')
+          return 'Turn on Apple Intelligence in Settings to explain selections.'
+        if (kind === 'explanation' && reason === 'model-not-ready')
+          return 'The on-device model is still preparing. Try again shortly.'
+        if (kind === 'explanation' && reason === 'unknown')
+          return 'On-device explanation is currently unavailable.'
+        if (kind === 'explanation' && reason === 'Cancelled') return 'Explanation was cancelled.'
+        if (kind === 'explanation' && reason === 'Select text in an editable note to explain.')
+          return reason
         if (reason === 'device-not-eligible')
           return 'This device does not support on-device summarisation.'
         if (reason === 'simulator-inference-unavailable')
@@ -609,6 +624,21 @@ export function createNotesBrowserView(navigation: Navigation) {
           draft: currentDraft,
           isCurrent: () => active && path.value === currentPath && draft === currentDraft,
         })
+      }
+      const explainSelection = () => {
+        const currentDraft = draft
+        const currentPath = path.value
+        const view = editor
+        if (!active || !currentDraft || !view || !navigation.summary) return
+        const body = view.text ?? ''
+        const range = view.selectedRange
+        navigation.summary.explainSelection({
+          owner: summaryOwner,
+          draft: currentDraft,
+          isCurrent: () => active && path.value === currentPath && draft === currentDraft,
+          selection: { body, location: range.location, length: range.length },
+        })
+        view.endEditing(true)
       }
       const dismissSummary = () => navigation.summary?.cancel(summaryOwner)
       const setFavourite = (desired: boolean) => {
@@ -783,13 +813,22 @@ export function createNotesBrowserView(navigation: Navigation) {
                       : h('GridLayout', { rows: 'auto,*' }, [
                           h('StackLayout', { row: 0 }, [
                             navigation.summary && summaryState.value.phase === 'idle'
-                              ? button(
-                                  'Summarise note',
-                                  'note-summary-start',
-                                  startSummary,
-                                  eligible.value && Boolean(draft) && !movePending.value,
-                                  'sparkles',
-                                )
+                              ? h('StackLayout', { orientation: 'horizontal' }, [
+                                  button(
+                                    'Summarise note',
+                                    'note-summary-start',
+                                    startSummary,
+                                    eligible.value && Boolean(draft) && !movePending.value,
+                                    'sparkles',
+                                  ),
+                                  button(
+                                    'Explain selection',
+                                    'note-explain-selection',
+                                    explainSelection,
+                                    eligible.value && Boolean(draft) && !movePending.value,
+                                    'text.quote',
+                                  ),
+                                ])
                               : null,
                             summaryState.value.phase !== 'idle'
                               ? h(
@@ -807,6 +846,15 @@ export function createNotesBrowserView(navigation: Navigation) {
                                     ),
                                   },
                                   [
+                                    h('Label', {
+                                      row: 0,
+                                      text:
+                                        summaryState.value.kind === 'explanation'
+                                          ? 'Selection explanation'
+                                          : 'Note summary',
+                                      automationText: 'note-assistance-title',
+                                      style: dynamicType,
+                                    }),
                                     summaryState.value.phase === 'running'
                                       ? h('StackLayout', { row: 0, orientation: 'horizontal' }, [
                                           h('ActivityIndicator', {
@@ -840,7 +888,10 @@ export function createNotesBrowserView(navigation: Navigation) {
                                             summaryState.value.phase === 'unavailable' ||
                                             summaryState.value.phase === 'error'
                                               ? label(
-                                                  summaryReason(summaryState.value.reason),
+                                                  summaryReason(
+                                                    summaryState.value.reason,
+                                                    summaryState.value.kind,
+                                                  ),
                                                   'note-summary-status',
                                                 )
                                               : h('Label', {
@@ -925,6 +976,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                             onLoaded: (event: { object: { ios?: UITextView } }) => {
                               const view = event.object.ios
                               if (view) {
+                                editor = view
                                 view.smartQuotesType = 1
                                 view.smartDashesType = 1
                                 view.smartInsertDeleteType = 1
