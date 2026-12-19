@@ -843,7 +843,7 @@ describe('browser page activation', () => {
     pages.dispose()
   })
 
-  it('cancels a navigation stopped during cookie preflight and permits a later navigation', async () => {
+  it('starts loading a new tab without waiting for cookie banner registration', async () => {
     const { createPages } = await import('../main/pages')
     const pages = createPages({
       window: () => null,
@@ -852,16 +852,11 @@ describe('browser page activation', () => {
       key: () => {},
       reveal: () => {},
     })
-    let release!: () => void
-    native.commandGate = new Promise<void>((resolve) => (release = resolve))
+    native.commandGate = new Promise<void>(() => {})
     try {
-      const opening = pages.open({ id: 'stopped', url: 'https://example.com/stop', reveal: false })
-      pages.stop('stopped')
-      release()
-      await opening
-      expect(native.views[0].webContents.loadURL).not.toHaveBeenCalled()
-      await pages.navigate('stopped', 'https://example.com/later')
-      expect(native.views[0].webContents.loadURL).toHaveBeenCalledWith('https://example.com/later')
+      void pages.open({ id: 'fresh', url: 'https://example.com/fresh', reveal: false })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(native.views[0].webContents.loadURL).toHaveBeenCalledWith('https://example.com/fresh')
     } finally {
       native.commandGate = null
       pages.dispose()
@@ -886,7 +881,6 @@ describe('browser page activation', () => {
       const id = pages.list()[1]!.id
       const read = pages.read(id)
       await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(native.views[1].webContents.loadURL).not.toHaveBeenCalled()
       release()
       await expect(read).resolves.toMatchObject({
         url: 'https://example.com/new',
