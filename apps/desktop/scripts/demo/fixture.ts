@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -18,6 +18,8 @@ export { expect }
 const SIZE = { width: 1280, height: 800 }
 const CROP_MARGIN = 16
 const CAPTION_BAND = 72
+const MIN_CROP = 32
+const ACTIONS = { position: 'bottom-right', cursor: 'pointer', duration: 1200 } as const
 
 interface Region {
   x: number
@@ -43,7 +45,7 @@ export const test = base.extend<{ page: Page }>({
         recordVideo: {
           dir: join(root, 'video'),
           size: SIZE,
-          showActions: { position: 'bottom-right', cursor: 'pointer', duration: 1200 },
+          showActions: ACTIONS,
         },
       })
       const pid = app.process().pid
@@ -70,7 +72,7 @@ export const test = base.extend<{ page: Page }>({
           new Promise<false>((done) => setTimeout(() => done(false), 15_000)),
         ])
         if (!closed && pid !== undefined) process.kill(pid, 'SIGKILL')
-        const raw = join(root, 'raw.webm')
+        const raw = testInfo.outputPath('raw.webm')
         await page.video()?.saveAs(raw)
         await finishVideo(raw, testInfo.outputPath('video.webm'), start, cropped)
       }
@@ -115,8 +117,9 @@ test.step = Object.assign(
 function captionHtml(title: string): string {
   const text = title.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
   const frame = region ?? { x: 0, y: 0, ...SIZE }
+  const lift = region ? 16 : CAPTION_BAND
   return `<div style="position: absolute; left: ${frame.x + frame.width / 2}px;
-    top: ${frame.y + frame.height - 16}px; transform: translate(-50%, -100%);
+    top: ${frame.y + frame.height - lift}px; transform: translate(-50%, -100%);
     width: max-content; max-width: ${Math.min(frame.width - 32, SIZE.width * 0.8)}px;
     padding: 8px 16px; border-radius: 8px; background: rgba(0, 0, 0, 0.78); color: white;
     font: 500 20px/1.3 system-ui, sans-serif; text-align: center;">${text}</div>`
@@ -130,11 +133,34 @@ export async function crop(target: Locator): Promise<void> {
   const y = even(Math.max(0, box.y - CROP_MARGIN))
   const right = Math.min(SIZE.width, box.x + box.width + CROP_MARGIN)
   const bottom = Math.min(SIZE.height, box.y + box.height + CROP_MARGIN + CAPTION_BAND)
+  if (right - x < MIN_CROP || bottom - y < MIN_CROP) {
+    throw new Error(
+      `crop: ${target} is outside the ${SIZE.width}x${SIZE.height} window ` +
+        `(at ${Math.round(box.x)},${Math.round(box.y)}). Bring it into view before calling crop.`,
+    )
+  }
   region = { x, y, width: even(right - x), height: even(bottom - y) }
+  await target.page().screencast.showActions({ ...ACTIONS, style: { title: 'display: none' } })
 }
 
-async function finishVideo(from: string, to: string, start: number, box: Region | null) {
+async function finishVideo(raw: string, to: string, start: number, box: Region | null) {
   const filter = box ? ['-vf', `crop=${box.width}:${box.height}:${box.x}:${box.y}`] : []
+  const part = `${to}.part.webm`
+  try {
+    await encode(raw, part, start, filter)
+  } catch (error) {
+    await rm(part, { force: true })
+    await rename(raw, to)
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(
+      `ffmpeg could not trim or crop the video; kept the full recording at ${to}\n${reason}`,
+    )
+  }
+  await rename(part, to)
+  await rm(raw)
+}
+
+async function encode(from: string, to: string, start: number, filter: string[]) {
   await promisify(execFile)('ffmpeg', [
     '-v',
     'error',
@@ -150,6 +176,12 @@ async function finishVideo(from: string, to: string, start: number, box: Region 
     '24',
     '-b:v',
     '0',
+    '-deadline',
+    'good',
+    '-cpu-used',
+    '4',
+    '-row-mt',
+    '1',
     '-an',
     to,
   ])
