@@ -66,4 +66,37 @@ describe('enterDemoMode', () => {
     await expect(session.api.collaborators('syv-demo/garden')).rejects.toThrow()
     expect(session.viewer?.login).toBe('ada-holm')
   })
+
+  it('answers Google from the stand-in and leaves other hosts alone', async () => {
+    const seen: string[] = []
+    const global = {
+      fetch: (async (input: RequestInfo | URL) => {
+        seen.push(input instanceof Request ? input.url : String(input))
+        return new Response('{}')
+      }) as typeof globalThis.fetch,
+    }
+    enterDemoMode(
+      fakeApp(false),
+      { HOLI_DEMO_PROFILE: '/tmp/demo', HOLI_DEMO_GOOGLE: 'http://127.0.0.1:4100' },
+      global,
+    )
+    await global.fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile?x=1')
+    await global.fetch('https://example.com/page')
+    expect(seen).toEqual([
+      'http://127.0.0.1:4100/gmail.googleapis.com/gmail/v1/users/me/profile?x=1',
+      'https://example.com/page',
+    ])
+
+    const unset = { fetch: global.fetch }
+    enterDemoMode(fakeApp(false), { HOLI_DEMO_PROFILE: '/tmp/demo' }, unset)
+    await expect(unset.fetch('https://www.googleapis.com/calendar/v3/colors')).rejects.toThrow(
+      /offline/,
+    )
+    expect(() =>
+      enterDemoMode(fakeApp(false), {
+        HOLI_DEMO_PROFILE: '/tmp/demo',
+        HOLI_DEMO_GOOGLE: 'https://google.example',
+      }),
+    ).toThrow(/127\.0\.0\.1/)
+  })
 })

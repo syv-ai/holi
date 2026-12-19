@@ -114,8 +114,10 @@ import { publishCliEndpoint, type CliEndpoint } from './bridge/cli-endpoint'
 import { createCliTargetResolver } from './bridge/cli-target'
 import { createVaultCliInstallations } from './bridge/vault-cli'
 import { enterDemoMode } from './demo-mode'
+import { keepCredentialsIn } from './credential-storage'
 
 const demo = enterDemoMode(app)
+if (demo) keepCredentialsIn(demo.credentials)
 configureSnapshotProfile(app.isPackaged, demo !== null)
 
 install(MAIN_PLUGINS)
@@ -396,6 +398,7 @@ async function main(): Promise<void> {
     app.dock.setIcon(nativeImage.createFromPath(join(app.getAppPath(), 'build/icon.png')))
   }
 
+  demo?.keepRendererOffGoogle(electronSession.defaultSession.webRequest)
   const session = await (demo?.session() ?? createSession())
   const commitAuthors = createCommitAuthors((remote) => session.api.commitAccounts(remote))
   const mdxTrust = createMdxTrustStore(join(app.getPath('userData'), 'mdx-trust.json'))

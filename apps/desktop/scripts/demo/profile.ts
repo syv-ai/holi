@@ -4,10 +4,14 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { SETTINGS_LOCAL_FILE } from '@holi/shared'
 import { serializeDemoSession, serializeDemoVaults } from './profile-state.mjs'
+import { writeGoogleProfile } from './google'
+import { ADA_GOOGLE, type DemoAccount } from './google-fixtures'
 
 const exec = promisify(execFile)
 
 const DEMO_REMOTE = 'syv-demo/garden'
+
+export const GOOGLE_BY_VAULT: Record<string, DemoAccount> = { [DEMO_REMOTE]: ADA_GOOGLE }
 
 type Author = readonly [name: string, email: string]
 const ADA: Author = ['Ada Holm', 'ada@syv.ai']
@@ -98,5 +102,6 @@ export async function buildProfile(
   }
   await writeFile(join(profile, 'vaults.json'), serializeDemoVaults([entry]))
   await writeFile(join(profile, 'github-auth.json'), serializeDemoSession())
+  await writeGoogleProfile(profile, GOOGLE_BY_VAULT)
   return { profile, vaults }
 }

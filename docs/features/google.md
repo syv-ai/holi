@@ -15,7 +15,7 @@ The mail-state and send-consent decisions are recorded in
   decryption or parse failure stops initialization before migrating a legacy grant,
   leaving its credentials and vault association unchanged. Once storage recovers,
   reopening restores the original connection and refreshes it without new consent.
-- **Main is the sole token authority.** Refresh tokens rotate on use, so only main refreshes, single-flighted per account. Tokens are `safeStorage`-encrypted in `userData/google-auth.enc`, keyed by the account's `sub`.
+- **Main is the sole token authority.** Refresh tokens rotate on use, so only main refreshes, single-flighted per account. Tokens are encrypted with the app's credential storage (`safeStorage`) in `userData/google-auth.enc`, keyed by the account's `sub`. Demo recordings run against a local Google stand-in instead ([decision 0040](../adr/0040-offline-google-in-demo-mode.md)).
 - **Each vault names its account** in `userData/google-vault-accounts.json`
   (`owner/repo` → `sub`), outside the clone. One account may serve several vaults;
   linking a stored account needs no consent. _Disconnect this vault_ drops the

@@ -1,17 +1,11 @@
-import {
-  app,
-  dialog,
-  safeStorage,
-  shell,
-  type BrowserWindow,
-  type OpenDialogOptions,
-} from 'electron'
+import { app, dialog, shell, type BrowserWindow, type OpenDialogOptions } from 'electron'
 import { join } from 'node:path'
 import { createGoogleAccounts, type GoogleAccountsManager } from './accounts'
 import { GoogleTokenStore } from './token-store'
 import { createVaultAccounts } from './vault-accounts'
 import { listenLoopback } from './loopback-server'
 import { createClientStore } from './credentials'
+import { credentialStorage } from '../../../main/plugin-api'
 
 export async function chooseLocalMailFiles(window: BrowserWindow | null): Promise<string[] | null> {
   const options: OpenDialogOptions = {
@@ -39,9 +33,9 @@ export function createGoogleAccountsManager(
   userDataDir = app.getPath('userData'),
 ): Promise<GoogleAccountsManager> {
   return createGoogleAccounts({
-    store: new GoogleTokenStore(join(userDataDir, 'google-auth.enc'), safeStorage),
+    store: new GoogleTokenStore(join(userDataDir, 'google-auth.enc'), credentialStorage()),
     vaults: createVaultAccounts(join(userDataDir, 'google-vault-accounts.json')),
-    clients: createClientStore(join(userDataDir, 'google-client.enc'), safeStorage),
+    clients: createClientStore(join(userDataDir, 'google-client.enc'), credentialStorage()),
     listen: listenLoopback,
     openBrowser: (url) => shell.openExternal(url),
   })
