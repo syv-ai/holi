@@ -19,7 +19,7 @@ import type { VaultSelection } from './vault-selection-registry'
 import type { NotesBrowser } from './notes-browser'
 import type { createMobileShell, ShellState } from './shell-model'
 import { createNotesBrowserView, restorePageFocus } from './notes-browser-view'
-import type { createNoteSummary } from './note-summary'
+import type { createNoteAssistance } from './note-assistance'
 
 type Secondary = 'chooser' | 'settings'
 type NotesRoot = { browser: NotesBrowser; remote: string; branch: string }
@@ -42,7 +42,7 @@ const label = (text: string, id: string) =>
 
 export function createShellView(
   factory: (publish: (state: ShellState) => void) => ReturnType<typeof createMobileShell>,
-  summary?: ReturnType<typeof createNoteSummary>,
+  summary?: ReturnType<typeof createNoteAssistance>,
 ) {
   return defineComponent({
     name: 'HoliMobileShell',

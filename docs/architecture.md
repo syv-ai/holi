@@ -110,7 +110,11 @@ are native pages above the current browser page, so Back returns to the same pag
 replacing vault identity resets browser navigation. A cancelled iOS edge swipe leaves
 the current page and its pending note read intact. Committed departure cancels the read,
 and a vault switch disposes the old browser. Collections refresh their metadata on return
-without replacing their lists.
+without replacing their lists. The note page offers explicit on-device summaries of the
+unsaved body and explanations of a selected passage. Explanation captures the current
+native selection and unsaved editor body at invocation, validates their match, and sends
+only the selected text as data. Both use the shared bounded one-shot request lifetime and
+never persist or mutate notes.
 Existing-note body drafts are owned by an app-lifetime registry keyed by canonical remote,
 branch and path, not by a browser page. A versioned machine-local settings record retains
 the original Markdown projection basis, expected source and revision, projected saved

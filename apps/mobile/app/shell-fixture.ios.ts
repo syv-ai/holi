@@ -13,7 +13,7 @@ import { createNotesBrowser } from './notes-browser'
 import { createNoteDrafts } from './note-drafts'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createShellView } from './shell'
-import { createNoteSummary } from './note-summary'
+import { createNoteAssistance } from './note-assistance'
 import {
   foundationModelsAvailability,
   startFoundationModelsText,
@@ -732,7 +732,7 @@ export function createFixtureMobileShell() {
   }
   const summary =
     summaryFixture || summaryNative
-      ? createNoteSummary(
+      ? createNoteAssistance(
           summaryFixture
             ? {
                 availability: () => 'available',
@@ -741,7 +741,10 @@ export function createFixtureMobileShell() {
                   const requestTimers = new Set<ReturnType<typeof setTimeout>>()
                   let terminal = false
                   let cancelling = false
-                  const body = prompt.split('\n\n').at(-1) ?? ''
+                  const explanation = prompt.startsWith('Explain the selected passage')
+                  const output = explanation
+                    ? `Simulated explanation output: ${prompt}`
+                    : `Simulated summary: ${(prompt.split('\n\n').at(-1) ?? '').slice(0, 24)}`
                   const schedule = (
                     delay: number,
                     event: { kind: 'snapshot' | 'complete'; text: string } | { kind: 'cancelled' },
@@ -759,16 +762,18 @@ export function createFixtureMobileShell() {
                   summaryRecord('start')
                   schedule(120, {
                     kind: 'snapshot',
-                    text: `Simulated summary: ${body.slice(0, 24)}`,
+                    text: output,
                   })
                   schedule(320, {
                     kind: 'snapshot',
-                    text: 'Simulated summary: revised fixture text.',
+                    text: explanation ? output : 'Simulated summary: revised fixture text.',
                   })
                   if (summaryRequestSequence === 1)
                     schedule(520, {
                       kind: 'complete',
-                      text: 'Simulated summary: revised fixture text.\n'.repeat(30),
+                      text: explanation
+                        ? output
+                        : 'Simulated summary: revised fixture text.\n'.repeat(30),
                     })
                   return {
                     cancel() {

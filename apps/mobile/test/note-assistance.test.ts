@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { FoundationModelsEvent } from '../app/foundation-models.ios'
-import { createNoteSummary } from '../app/note-summary'
+import { createNoteAssistance } from '../app/note-assistance'
 import type { NoteDraftHandle, NoteDraftState } from '../app/note-drafts'
 
 function draft(body = 'unsaved text') {
@@ -38,7 +38,7 @@ function fixture(availability: () => 'available' | 'unknown' = () => 'available'
     event(event: FoundationModelsEvent): void
     cancel: ReturnType<typeof vi.fn>
   }> = []
-  const summary = createNoteSummary({
+  const summary = createNoteAssistance({
     availability,
     start(prompt, event) {
       const request = { prompt, event, cancel: vi.fn() }
@@ -51,7 +51,75 @@ function fixture(availability: () => 'available' | 'unknown' = () => 'available'
 
 const owner = {}
 
-describe('createNoteSummary', () => {
+describe('createNoteAssistance', () => {
+  it('explains only a validated selection from the matching unsaved UTF-16 draft', () => {
+    const note = draft('saved sentinel\n🙂 drafted passage\nbody sentinel')
+    const f = fixture()
+    const body = note.handle.getState().currentLFBody
+    const location = body.indexOf('drafted passage')
+    f.summary.explainSelection({
+      owner,
+      draft: note.handle,
+      isCurrent: () => true,
+      selection: { body, location, length: 'drafted passage'.length },
+    })
+    expect(f.starts).toHaveLength(1)
+    expect(f.starts[0]?.prompt).toContain('drafted passage')
+    expect(f.starts[0]?.prompt).not.toContain('saved sentinel')
+    expect(f.starts[0]?.prompt).not.toContain('body sentinel')
+    expect(f.starts[0]?.prompt).not.toContain('saved source')
+    expect(note.handle.change).not.toHaveBeenCalled()
+    expect(note.handle.flush).not.toHaveBeenCalled()
+    expect(note.handle.retry).not.toHaveBeenCalled()
+  })
+
+  it('keeps explanation output fenced by draft changes, cancellation and completion', () => {
+    const note = draft('before chosen after')
+    const f = fixture()
+    const explain = () =>
+      f.summary.explainSelection({
+        owner,
+        draft: note.handle,
+        isCurrent: () => true,
+        selection: { body: 'before chosen after', location: 7, length: 6 },
+      })
+    explain()
+    f.starts[0]!.event({ requestId: 'explanation', kind: 'snapshot', text: 'partial' })
+    expect(f.summary.getState()).toMatchObject({
+      phase: 'running',
+      text: 'partial',
+      kind: 'explanation',
+    })
+    f.summary.cancel(owner)
+    f.starts[0]!.event({ requestId: 'explanation', kind: 'complete', text: 'late' })
+    expect(f.summary.getState()).toEqual({ phase: 'idle', text: '' })
+
+    explain()
+    f.starts[1]!.event({ requestId: 'new', kind: 'complete', text: 'meaning' })
+    expect(f.summary.getState()).toMatchObject({
+      phase: 'complete',
+      text: 'meaning',
+      kind: 'explanation',
+    })
+    note.update({ savedSource: 'new saved source' })
+    expect(f.summary.getState()).toEqual({ phase: 'idle', text: '' })
+  })
+
+  it('refuses mismatched, empty and out-of-range selections before availability', () => {
+    const availability = vi.fn(() => 'available' as const)
+    const f = fixture(availability)
+    const note = draft('A🙂B')
+    for (const selection of [
+      { body: 'different', location: 0, length: 1 },
+      { body: 'A🙂B', location: 0, length: 0 },
+      { body: 'A🙂B', location: 99, length: 1 },
+    ]) {
+      f.summary.explainSelection({ owner, draft: note.handle, isCurrent: () => true, selection })
+    }
+    expect(availability).not.toHaveBeenCalled()
+    expect(f.starts).toHaveLength(0)
+  })
+
   it('lets the owning note dismiss unavailable and failed summaries', () => {
     const note = draft()
     const f = fixture(() => 'unknown')
@@ -69,7 +137,7 @@ describe('createNoteSummary', () => {
   it('cancels a request retired by a subscriber during a synchronous snapshot', () => {
     const request = { cancel: vi.fn() }
     let deliver: ((event: FoundationModelsEvent) => void) | undefined
-    const summary = createNoteSummary({
+    const summary = createNoteAssistance({
       availability: () => 'available',
       start(_prompt, event) {
         deliver = event
