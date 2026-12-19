@@ -253,7 +253,7 @@ function MailItem({
                 thread.unread ? 'text-foreground font-medium' : 'text-muted-foreground',
               )}
             >
-              {listStamp(thread.date)}
+              {listStamp(thread.previewDate ?? thread.date)}
             </span>
           </div>
         </div>

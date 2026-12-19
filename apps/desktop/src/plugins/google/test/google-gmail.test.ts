@@ -1308,7 +1308,7 @@ describe('listThreads', () => {
     expect(new URL(seen[0]!).searchParams.getAll('labelIds')).toEqual(['SENT'])
   })
 
-  it('shows a Sent row as the latest message the user sent, not a reply to it', async () => {
+  it('shows a Sent row as the latest message the user sent, kept in place by the reply', async () => {
     const exchange = {
       id: 't1',
       messages: [
@@ -1336,14 +1336,17 @@ describe('listThreads', () => {
     expect(sent).toMatchObject({
       from: { email: 'ada@syv.ai' },
       snippet: 'Here is the agenda',
-      date: new Date(1000).toISOString(),
+      previewDate: new Date(1000).toISOString(),
+      date: new Date(2000).toISOString(),
       messageCount: 2,
       unread: true,
     })
     expect(searched).toMatchObject({
       from: { email: 'oskar@example.com' },
       snippet: 'Works for us',
+      date: new Date(2000).toISOString(),
     })
+    expect(searched).not.toHaveProperty('previewDate')
   })
 
   it('defaults to the inbox when no mailbox is named', async () => {

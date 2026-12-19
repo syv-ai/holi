@@ -41,6 +41,7 @@ export interface MailThreadSummary {
   subject: string
   from: MailAddress
   date: string
+  previewDate?: string
   snippet: string
   unread: boolean
   answered: boolean
@@ -425,7 +426,7 @@ async function projectThreadRows(
 
   const [{ invitationIds, unknownIds }, invites] = await Promise.all([
     fetchLatestIncomingInvitations(api, threads),
-    fetchInviteIds(api, threads),
+    fetchInviteIds(api, summaries),
   ])
   return summaries.map((summary) => ({
     ...summary,
@@ -517,13 +518,11 @@ function inspectInvitationMime(payload: RawPart) {
 
 async function fetchInviteIds(
   api: GoogleApi,
-  threads: ReadableThreadMetadata[],
+  summaries: Omit<MailThreadSummary, 'hasInvite'>[],
 ): Promise<Set<string>> {
-  if (threads.length === 0) return new Set()
+  if (summaries.length === 0) return new Set()
 
-  const stamps = threads
-    .map(({ messages }) => Date.parse(isoDate(messages.at(-1)!)))
-    .filter((ms) => !Number.isNaN(ms))
+  const stamps = summaries.map((s) => Date.parse(s.date)).filter((ms) => !Number.isNaN(ms))
   if (stamps.length === 0) return new Set()
   const DAY = 86400
   const after = Math.floor(Math.min(...stamps) / 1000) - DAY
@@ -535,7 +534,7 @@ async function fetchInviteIds(
   })
 
   const ids = new Set((page.threads ?? []).map((t) => t.id))
-  return new Set(threads.map((t) => t.id).filter((id) => ids.has(id)))
+  return new Set(summaries.map((s) => s.id).filter((id) => ids.has(id)))
 }
 
 export function describeThreadList(options: ListThreadsOptions) {
@@ -697,7 +696,8 @@ function summarize(
     id: thread.id,
     subject: headerOf(first.payload, 'Subject')?.trim() || '(no subject)',
     from: parseAddress(headerOf(shown.payload, 'From')),
-    date: isoDate(shown),
+    date: isoDate(last),
+    ...(shown === last ? {} : { previewDate: isoDate(shown) }),
     snippet: shown.snippet ?? '',
     unread: messages.some((m) => m.labelIds?.includes('UNREAD') === true),
     answered:

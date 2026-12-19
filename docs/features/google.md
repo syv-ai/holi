@@ -62,10 +62,13 @@ The mail-state and send-consent decisions are recorded in
   and Starred as peer views beside the open thread by default. When the full row does
   not fit its available width, it becomes a dropdown. Search and personal-label
   filtering remain in the list toolbar. A row is a whole conversation, shown by its
-  latest message; in Sent (not a search from it) it is shown by the latest message
-  the person sent, whose time also orders the list, so a reply they received never
-  reads as sent mail. The unread mark is the conversation's in every view, and
-  opening it shows the whole exchange.
+  latest message (sender, preview and time). In Sent (not a search from it) the
+  row shows the latest message the person sent instead, with its time
+  (`previewDate`), so a reply they received never reads as sent mail. Every view,
+  Sent included, orders its rows by the conversation's newest message (`date`),
+  the order Gmail's pages are merged against, so a sent conversation with a new
+  reply moves up while still showing what was sent. The unread mark is the
+  conversation's in every view, and opening it shows the whole exchange.
   The list toolbar can switch to a machine-local single-column layout
   (`holi.mail.single-column`): the full list opens first, and selecting a thread
   replaces it with the full reader. Back returns to the list; previous and next
