@@ -115,6 +115,37 @@ describe('pi-rpc Windows integration', () => {
     }
   })
 
+  it('passes the skills folder to a Windows run with tools', async () => {
+    const rpc = fake()
+    const child = Object.assign(rpc.child, {
+      pid: 43210,
+      ownedCompletion: Promise.resolve('empty' as const),
+    })
+    let argv: readonly string[] = []
+    const run = createRun({
+      bin: 'pi',
+      cwd: '/vault',
+      platform: 'win32',
+      skills: '.claude/skills',
+      spawn: (_bin, args) => {
+        argv = args
+        return child
+      },
+    })
+    try {
+      expect(argv).toEqual([
+        '--mode',
+        'rpc',
+        '--skill',
+        '.claude/skills',
+        '--append-system-prompt',
+        SCRATCHPAD_GUIDANCE,
+      ])
+    } finally {
+      await run.close()
+    }
+  })
+
   it('joins Windows EMPTY and actual output settlement, not child close alone', async () => {
     const rpc = fake(false)
     let resolveProof!: (result: OwnedCompletion) => void

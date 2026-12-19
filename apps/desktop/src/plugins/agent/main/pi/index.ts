@@ -214,7 +214,7 @@ export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
       const supplements = [SCRATCHPAD_GUIDANCE, opts.appendSystemPrompt]
         .filter((text): text is string => text !== undefined && text.trim() !== '')
         .join('\n\n')
-      const skills = vaultSkills(target.root)
+      const skills = opts.fence === undefined ? vaultSkills(target.root) : undefined
       if (skills !== undefined) args.push('--skill', skills)
       args.push('--append-system-prompt', supplements)
       if (opts.prompt !== undefined && opts.prompt.trim() !== '') args.push('--', opts.prompt)

@@ -1,10 +1,13 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 
+const SKILLS = '.claude/skills'
+
 export function vaultSkills(root: string): string | undefined {
-  const dir = join(root, '.claude', 'skills')
   try {
-    return statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true ? dir : undefined
+    return statSync(join(root, SKILLS), { throwIfNoEntry: false })?.isDirectory() === true
+      ? SKILLS
+      : undefined
   } catch {
     return undefined
   }

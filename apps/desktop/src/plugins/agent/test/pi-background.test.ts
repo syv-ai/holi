@@ -834,7 +834,7 @@ describe('Pi background runs', () => {
         '--mode',
         'rpc',
         '--skill',
-        skills,
+        '.claude/skills',
         '--append-system-prompt',
         SCRATCHPAD_GUIDANCE,
       ])
