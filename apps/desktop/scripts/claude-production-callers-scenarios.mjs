@@ -225,6 +225,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     activated = activatedAccount
     await driver.capture('native-account-fresh-activated')
     checks.push('synthetic-account-change-rejects-stale-target-without-native-owner-change')
+    await driver.rememberHint(selected.target)
     await driver.revisit()
     assert.equal(
       await driver.activateRememberedHint(),
