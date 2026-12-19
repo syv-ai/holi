@@ -151,8 +151,6 @@ export async function createPiTuiContext({
       'openai/fixture-model',
       '--models',
       'openai/fixture-model,openai/fixture-model-two',
-      '--session-dir',
-      join(directory, 'sessions'),
       '--no-tools',
       '--no-extensions',
       '--no-skills',
@@ -249,7 +247,7 @@ export async function createPiTuiContext({
     id: 'pi',
     label: 'Fixture Pi',
     integration: 'pi',
-    command: { bin, args: [], env },
+    command: { bin, args: ['--session-dir', join(directory, 'sessions')], env },
   }))
   const sessions = createPtySessions({
     vault: { root: vault, remote },
