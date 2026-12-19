@@ -508,7 +508,25 @@ async function run() {
               identity.sessionId === listing.sessionId,
           ),
         )
-        const identity = await ctx.terminalIdentity(sessionId)
+        let readyIdentity: Awaited<ReturnType<typeof ctx.terminalIdentity>> | undefined
+        let pendingOwnershipChecks = 0
+        await wait('complete native terminal ownership journal', async () => {
+          try {
+            readyIdentity = await ctx.terminalIdentity(sessionId)
+            return true
+          } catch (error) {
+            if (
+              !(error instanceof Error) ||
+              error.message !== 'Production terminal journal is incomplete'
+            )
+              throw error
+            pendingOwnershipChecks++
+            return false
+          }
+        })
+        assert(readyIdentity, 'Native terminal ownership readiness was not established')
+        const identity = readyIdentity
+        entry.pendingOwnershipChecks = pendingOwnershipChecks
         const terminalProcess = identity.process
         assert(terminalProcess, 'Native terminal process identity unavailable')
         entry.identity = {
@@ -526,36 +544,68 @@ async function run() {
           evaluate(
             '[...document.querySelectorAll("[data-session-terminal] .xterm-rows > div")].map(row=>row.textContent ?? "").join("\\n")',
           ) as Promise<string>
-        const state = async () => ({
-          text: await text(),
-          lines: await evaluate(
-            '[...document.querySelectorAll("[data-session-terminal] .xterm-rows > div")].map(row=>row.textContent ?? "")',
-          ),
-          identityReady: ctx.identities.some(
-            (identity) => identity.event === 'SessionStart' && identity.job === sessionId,
-          ),
-          prompts: ctx.identities
-            .filter(
-              (identity) =>
-                identity.event === 'UserPromptSubmit' &&
-                identity.job === sessionId &&
-                identity.pid === listing.pid &&
-                identity.sessionId === listing.sessionId,
-            )
-            .map((identity) => identity.prompt),
-          requests: ctx.model.requests,
-          streams: ctx.snapshot().streams,
-          inputCount: inputs.filter(
-            (input) => input.action !== 'solicited-native-terminal-protocol',
-          ).length,
-          opened: [...opened],
-          hints: await evaluate(
-            '[...document.querySelectorAll("[data-host-hints] [data-hint-target]")].map(e=>({target:e.dataset.hintTarget,key:e.dataset.hintKey}))',
-          ),
-          terminalControls: await evaluate(
-            'document.querySelector("[data-session-terminal]")?.querySelectorAll("button,a,[role=button],[data-hint-target]").length ?? 0',
-          ),
-        })
+        const state = async () => {
+          const currentOwner = await ctx.terminalIdentity(sessionId)
+          assert(
+            currentOwner.process?.pid && currentOwner.process.started,
+            'Live native owner unavailable',
+          )
+          assert.equal(currentOwner.process.pid, terminalProcess.pid, 'Native terminal PID changed')
+          assert.equal(
+            currentOwner.process.started,
+            terminalProcess.started,
+            'Native terminal start changed',
+          )
+          assert(
+            ctx.sessions.sessions().some((row) => row.id === sessionId && !row.closed),
+            'Native session is no longer live',
+          )
+          assert(
+            ctx.terminals
+              .list()
+              .some((row) => row.id === terminalId && row.launchedFor === sessionId),
+            'Native terminal binding changed',
+          )
+          return {
+            text: await text(),
+            lines: await evaluate(
+              '[...document.querySelectorAll("[data-session-terminal] .xterm-rows > div")].map(row=>row.textContent ?? "")',
+            ),
+            identityReady: ctx.identities.some(
+              (identity) => identity.event === 'SessionStart' && identity.job === sessionId,
+            ),
+            prompts: ctx.identities
+              .filter(
+                (identity) =>
+                  identity.event === 'UserPromptSubmit' &&
+                  identity.job === sessionId &&
+                  identity.pid === listing.pid &&
+                  identity.sessionId === listing.sessionId,
+              )
+              .map((identity) => identity.prompt),
+            requests: ctx.model.requests,
+            streams: ctx.snapshot().streams,
+            inputCount: inputs.filter(
+              (input) => input.action !== 'solicited-native-terminal-protocol',
+            ).length,
+            opened: [...opened],
+            hints: await evaluate(
+              '[...document.querySelectorAll("[data-host-hints] [data-hint-target]")].map(e=>({target:e.dataset.hintTarget,key:e.dataset.hintKey}))',
+            ),
+            displayedLogin: await evaluate(
+              'document.querySelector("[data-displayed-login]")?.textContent ?? ""',
+            ),
+            identity: {
+              sessionId,
+              terminalId,
+              pid: currentOwner.process.pid,
+              started: currentOwner.process.started,
+            },
+            terminalControls: await evaluate(
+              'document.querySelector("[data-session-terminal]")?.querySelectorAll("button,a,[role=button],[data-hint-target]").length ?? 0',
+            ),
+          }
+        }
         const nativeSize = async () => {
           const owner = terminalProcess
           const currentOwner = await ctx.terminalIdentity(sessionId)
@@ -737,6 +787,10 @@ async function run() {
               resizeWindow,
               restoreWindow,
               settle: () => pause(350),
+              switchAccount: (login: string) =>
+                evaluate(
+                  'window.claudeProductionCallers.switchAccount(' + JSON.stringify(login) + ')',
+                ),
               rememberHint: (url: string) =>
                 evaluate(
                   'window.claudeProductionCallers.rememberHint(' + JSON.stringify(url) + ')',

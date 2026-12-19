@@ -53,6 +53,7 @@ function nativeEditor(state, expected) {
 export async function runClaudeProductionScenario({ scenario, driver }) {
   assert(['native-link-hint', 'bash-tool-use'].includes(scenario), 'Unsupported live scenario')
   const checks = []
+  let accountEvidence
   let resizeEvidence
   await driver.wait('native ready editor', async () => {
     const state = await driver.state()
@@ -139,11 +140,93 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       'hint activation opened exact original URL',
       async () => (await driver.state()).opened.length > before.opened.length,
     )
-    const activated = await driver.state()
+    let activated = await driver.state()
     assert.deepEqual(activated.opened, [...before.opened, selected.target])
     assert.equal(activated.inputCount, before.inputCount, 'Hint keys leaked to the PTY')
     assert.equal(activated.terminalControls, 0, 'Native prose acquired terminal controls')
     checks.push('terminal-scoped-http-hint-activates-without-pty-leakage')
+    await driver.rememberHint(selected.target)
+    assert.equal(typeof driver.switchAccount, 'function', 'Account switching driver is required')
+    const initial = await driver.state()
+    const initialOwner = initial.identity
+    assert(
+      initialOwner?.sessionId &&
+        initialOwner.terminalId &&
+        Number.isInteger(initialOwner.pid) &&
+        initialOwner.pid > 0 &&
+        initialOwner.started,
+      'Live native account owner is absent',
+    )
+    assert.equal(initial.displayedLogin, 'synthetic-fixture-A')
+    accountEvidence = {
+      original: selected.target,
+      initialOpened: [...initial.opened],
+      initialInputCount: initial.inputCount,
+      initialIdentity: { ...initialOwner },
+      transitions: [],
+    }
+    await driver.capture('native-account-initial')
+    for (const login of ['synthetic-fixture-B', 'synthetic-fixture-A']) {
+      assert.equal(await driver.switchAccount(login), login)
+      const changed = await driver.state()
+      assert.equal(changed.displayedLogin, login)
+      assert.deepEqual(changed.identity, initialOwner, 'Account switch changed native owner')
+      assert.deepEqual(changed.opened, initial.opened, 'Account switch opened a URL')
+      assert.equal(changed.inputCount, initial.inputCount, 'Account switch leaked to PTY')
+      assert.equal(await driver.activateRememberedHint(), false, 'Stale account hint activated')
+      const rejected = await driver.state()
+      assert.equal(rejected.displayedLogin, login)
+      assert.deepEqual(rejected.identity, initialOwner, 'Stale account hint changed native owner')
+      assert.deepEqual(rejected.opened, initial.opened, 'Stale account hint opened a URL')
+      assert.equal(rejected.inputCount, initial.inputCount, 'Account hint leaked to PTY')
+      accountEvidence.transitions.push({
+        login,
+        displayedLogin: rejected.displayedLogin,
+        identity: rejected.identity,
+        opened: rejected.opened,
+        inputCount: rejected.inputCount,
+        rejected: true,
+      })
+      await driver.capture(
+        login === 'synthetic-fixture-B'
+          ? 'native-account-B-rejected'
+          : 'native-account-A-restored-rejected',
+      )
+    }
+    await driver.settle()
+    await driver.hints('terminal')
+    await driver.wait('fresh account link target', async () =>
+      (await driver.state()).hints.some((hint) => hint.target === selected.target && hint.key),
+    )
+    const freshStateAccount = await driver.state()
+    assert.deepEqual(freshStateAccount.identity, initialOwner)
+    assert.deepEqual(freshStateAccount.opened, initial.opened)
+    assert.equal(freshStateAccount.inputCount, initial.inputCount)
+    const fresh = freshStateAccount.hints.find(
+      (hint) => hint.target === selected.target && hint.key,
+    )
+    assert(fresh, 'Restored account did not discover a fresh current link target')
+    await driver.capture('native-account-fresh-hints')
+    for (const character of fresh.key) await driver.hintKey(character)
+    await driver.wait(
+      'fresh account link activates',
+      async () => (await driver.state()).opened.length === initial.opened.length + 1,
+    )
+    const activatedAccount = await driver.state()
+    assert.deepEqual(activatedAccount.opened, [...initial.opened, selected.target])
+    assert.equal(activatedAccount.inputCount, initial.inputCount)
+    assert.deepEqual(activatedAccount.identity, initialOwner)
+    assert.equal(activatedAccount.displayedLogin, 'synthetic-fixture-A')
+    accountEvidence.activation = {
+      target: selected.target,
+      opened: activatedAccount.opened,
+      inputCount: activatedAccount.inputCount,
+      identity: activatedAccount.identity,
+      displayedLogin: activatedAccount.displayedLogin,
+    }
+    activated = activatedAccount
+    await driver.capture('native-account-fresh-activated')
+    checks.push('synthetic-account-change-rejects-stale-target-without-native-owner-change')
     await driver.rememberHint(selected.target)
     await driver.revisit()
     assert.equal(
@@ -295,7 +378,12 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     checks.push('native-bash-cancelled-without-execution', 'claude-hints-cannot-approve')
     await driver.capture('native-bash-refusal-result')
   }
-  return { ok: true, checks, ...(resizeEvidence ? { resizeEvidence } : {}) }
+  return {
+    ok: true,
+    checks,
+    ...(resizeEvidence ? { resizeEvidence } : {}),
+    ...(accountEvidence ? { accountEvidence } : {}),
+  }
 }
 
 export function assertClaudeProductionReceipt(report) {
@@ -323,6 +411,7 @@ export function assertClaudeProductionReceipt(report) {
             'terminal-scoped-http-hint-activates-without-pty-leakage',
             'presentation-revisit-rejects-stale-target',
             'native-pty-resize-redraw-preserves-stale-target-rejection',
+            'synthetic-account-change-rejects-stale-target-without-native-owner-change',
             'http-native-pointer-modifier-only',
             'https-native-pointer-modifier-only',
           ]
@@ -345,6 +434,46 @@ export function assertClaudeProductionReceipt(report) {
       'Native output provenance is absent',
     )
     if (scenario.scenario === 'native-link-hint') {
+      const account = scenario.accountEvidence
+      const owner = scenario.identity
+      const matchesOwner = (identity) =>
+        typeof identity?.sessionId === 'string' &&
+        identity.sessionId.length > 0 &&
+        typeof identity.terminalId === 'string' &&
+        identity.terminalId.length > 0 &&
+        Number.isInteger(identity.pid) &&
+        identity.pid > 0 &&
+        typeof identity.started === 'string' &&
+        identity.started.length > 0 &&
+        identity.sessionId === owner.sessionId &&
+        identity.terminalId === owner.terminalId &&
+        identity.pid === owner.terminalOwner.process.pid &&
+        identity.started === owner.terminalOwner.process.started
+      assert(
+        account?.original === 'https://example.invalid/holi-1169-recovery' &&
+          Array.isArray(account.initialOpened) &&
+          Number.isInteger(account.initialInputCount) &&
+          account.initialInputCount >= 0 &&
+          matchesOwner(account.initialIdentity) &&
+          account.transitions?.length === 2 &&
+          account.transitions[0].login === 'synthetic-fixture-B' &&
+          account.transitions[1].login === 'synthetic-fixture-A' &&
+          account.transitions.every(
+            (transition) =>
+              transition.displayedLogin === transition.login &&
+              transition.rejected === true &&
+              JSON.stringify(transition.opened) === JSON.stringify(account.initialOpened) &&
+              transition.inputCount === account.initialInputCount &&
+              matchesOwner(transition.identity),
+          ) &&
+          account.activation?.target === account.original &&
+          account.activation.displayedLogin === 'synthetic-fixture-A' &&
+          account.activation.inputCount === account.initialInputCount &&
+          matchesOwner(account.activation.identity) &&
+          JSON.stringify(account.activation.opened) ===
+            JSON.stringify([...account.initialOpened, account.original]),
+        'Synthetic account transition evidence is absent or changed native ownership',
+      )
       const resize = scenario.resizeEvidence
       const resizedEvents = resize?.orderedResizes ?? []
       const changedIndex = resizedEvents.findIndex(
@@ -400,6 +529,17 @@ export function assertClaudeProductionReceipt(report) {
     assert.equal(scenario.closedModel?.connections, 0, 'Model clients were not drained')
     const captures =
       report.captures?.filter((capture) => capture.label === key.replaceAll(':', '-')) ?? []
+    if (scenario.scenario === 'native-link-hint')
+      assert(
+        [
+          'native-account-initial',
+          'native-account-B-rejected',
+          'native-account-A-restored-rejected',
+          'native-account-fresh-hints',
+          'native-account-fresh-activated',
+        ].every((stage) => captures.some((capture) => capture.stage === stage)),
+        'Actual account transition captures are absent',
+      )
     assert(
       captures.some((capture) => capture.stage === 'native-ready') &&
         captures.some(

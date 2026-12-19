@@ -34,7 +34,7 @@ type Presentation = {
 const store = createStore()
 const presentationAtom = atom<Presentation | null>(null)
 const visibleAtom = atom(true)
-store.set(sessionAtom, { login: 'synthetic-fixture' })
+store.set(sessionAtom, { login: 'synthetic-fixture-A' })
 store.set(vimCodeEditingAtom, true)
 window.holi.plugin.on('agent', (raw) => {
   const event = raw as { remote: string; name: string; payload: unknown }
@@ -77,6 +77,15 @@ const api = {
     store.set(viewTerminalsAtom, { [value.sessionId]: value.terminalId })
     store.set(presentationAtom, value)
   },
+  async switchAccount(login: string) {
+    if (!['synthetic-fixture-A', 'synthetic-fixture-B'].includes(login))
+      throw new Error('Invalid synthetic account')
+    store.set(sessionAtom, { login })
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    )
+    return store.get(sessionAtom)?.login
+  },
   rememberHint(url: string) {
     const pane = document.querySelector<HTMLElement>('[data-pane="fixture"]')!
     rememberedHint = discoverHostHintTargets(pane).find((target) => target.label === url)
@@ -105,6 +114,7 @@ function Fixture() {
   useShortcutDispatcher()
   const value = useAtomValue(presentationAtom)
   const visible = useAtomValue(visibleAtom)
+  const login = useAtomValue(sessionAtom)?.login
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
       <header
@@ -121,6 +131,7 @@ function Fixture() {
             : 'Preparing contained native Claude'}
         </span>
       </header>
+      <output data-displayed-login>{login}</output>
       <main
         data-pane="fixture"
         tabIndex={-1}

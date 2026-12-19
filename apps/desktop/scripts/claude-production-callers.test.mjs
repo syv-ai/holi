@@ -151,9 +151,16 @@ test('native Bash cancellation needs positive refusal evidence, not absence or a
   )
 })
 
-test('constructed scenario waits for a new hint activation when its URL was already opened', async () => {
+function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {}) {
   const state = {
     identityReady: true,
+    displayedLogin: 'synthetic-fixture-A',
+    identity: {
+      sessionId: 'session',
+      terminalId: 'terminal',
+      pid: 12345,
+      started: 'fixture-owner',
+    },
     hints: [],
     prompts: [],
     requests: [{ method: 'GET', url: '/probe', status: 404 }],
@@ -167,6 +174,7 @@ test('constructed scenario waits for a new hint activation when its URL was alre
   let hintsActive = false
   let terminalSize = { cols: 120, rows: 40 }
   const staleActivationSizes = []
+  const captures = []
   const driver = {
     async state() {
       const lines = [
@@ -182,17 +190,28 @@ test('constructed scenario waits for a new hint activation when its URL was alre
       if (!(await predicate())) await nextTurn()
       assert.equal(await predicate(), true, label)
     },
-    async capture() {},
+    async capture(stage) {
+      captures.push(stage)
+    },
+    async switchAccount(login) {
+      state.displayedLogin = login
+      this.presentation++
+      state.hints = []
+      hintsActive = false
+      return login
+    },
     async settle() {},
     async hints(scope) {
       hintsActive = scope === 'terminal'
       state.hints =
-        scope === 'global'
-          ? [{ target: 'Fixture navigation' }]
-          : [
-              { target: 'http://example.invalid/holi-1169-recovery', key: 'a' },
-              { target: 'https://example.invalid/holi-1169-recovery', key: 'b' },
-            ]
+        scope === 'terminal' && bash
+          ? []
+          : scope === 'global'
+            ? [{ target: 'Fixture navigation' }]
+            : [
+                { target: 'http://example.invalid/holi-1169-recovery', key: 'a' },
+                { target: 'https://example.invalid/holi-1169-recovery', key: 'b' },
+              ]
     },
     async resizeWindow() {
       this.presentation++
@@ -221,6 +240,8 @@ test('constructed scenario waits for a new hint activation when its URL was alre
     async rememberHint(url) {
       assert(state.opened.includes(url))
       this.rememberedPresentation = this.presentation
+      this.rememberedLogin = state.displayedLogin
+      this.rememberedUrl = url
     },
     presentation: 0,
     async revisit() {
@@ -229,8 +250,11 @@ test('constructed scenario waits for a new hint activation when its URL was alre
       state.hints = []
     },
     async activateRememberedHint() {
-      const current = this.rememberedPresentation === this.presentation
-      if (!current) staleActivationSizes.push({ ...terminalSize })
+      const current =
+        this.rememberedPresentation === this.presentation ||
+        (reviveRestoredAccount && this.rememberedLogin === state.displayedLogin)
+      if (!current && this.presentation >= 3) staleActivationSizes.push({ ...terminalSize })
+      if (current) state.opened.push(this.rememberedUrl)
       return current
     },
     async hintKey(key) {
@@ -261,8 +285,28 @@ test('constructed scenario waits for a new hint activation when its URL was alre
       editor = ''
       if (state.prompts.length === 1) {
         state.streams.push({ started: true, closed: false, completed: false })
-        prose = 'Synthetic response underway.'
+        prose = bash
+          ? 'Bash command: printf holi-fixture\nDo you want to proceed?'
+          : 'Synthetic response underway.'
       } else {
+        if (bash)
+          state.requests.push({
+            body: {
+              messages: [
+                {
+                  role: 'user',
+                  content: [
+                    {
+                      type: 'tool_result',
+                      tool_use_id: 'fixture_bash_1',
+                      is_error: true,
+                      content: 'User rejected tool use',
+                    },
+                  ],
+                },
+              ],
+            },
+          })
         state.streams.push({ started: true, closed: true, completed: true })
         prose =
           'http://example.invalid/holi-1169-recovery https://example.invalid/holi-1169-recovery approval required. fixture-command-name'
@@ -272,6 +316,11 @@ test('constructed scenario waits for a new hint activation when its URL was alre
       if (modified) state.opened.push(url)
     },
   }
+  return { driver, state, staleActivationSizes, captures }
+}
+
+test('constructed scenario rejects old account targets and opens a freshly discovered URL once despite history', async () => {
+  const { driver, state, staleActivationSizes, captures } = syntheticLinkDriver()
   const outcome = await runClaudeProductionScenario({ scenario: 'native-link-hint', driver })
   assert.equal(outcome.ok, true)
   assert(outcome.checks.includes('native-pty-resize-redraw-preserves-stale-target-rejection'))
@@ -285,18 +334,57 @@ test('constructed scenario waits for a new hint activation when its URL was alre
     'https://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
+    'https://example.invalid/holi-1169-recovery',
     'http://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
   ])
   assert.deepEqual(state.prompts, ['f held response fixture', 'f show synthetic links fixture'])
+  assert.deepEqual(outcome.accountEvidence.activation.opened, [
+    ...outcome.accountEvidence.initialOpened,
+    outcome.accountEvidence.original,
+  ])
+  assert(captures.includes('native-account-initial'))
+  assert(captures.includes('native-account-B-rejected'))
+  assert(captures.includes('native-account-A-restored-rejected'))
+  assert(captures.includes('native-account-fresh-hints'))
+  assert(captures.includes('native-account-fresh-activated'))
 })
 
-test('native acceptance requires resize proof tied to the same live terminal owner', () => {
+test('Bash cancellation completes without an account driver or account evidence', async () => {
+  const { driver, state, captures } = syntheticLinkDriver({ bash: true })
+  delete driver.switchAccount
+  const outcome = await runClaudeProductionScenario({ scenario: 'bash-tool-use', driver })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.accountEvidence, undefined)
+  assert(outcome.checks.includes('native-bash-cancelled-without-execution'))
+  assert(captures.includes('native-bash-refusal-result'))
+  assert.deepEqual(state.opened, ['https://example.invalid/holi-1169-recovery'])
+})
+
+test('scenario rejects a driver that revives the original A target after A to B to A', async () => {
+  const { driver } = syntheticLinkDriver({ reviveRestoredAccount: true })
+  await assert.rejects(
+    runClaudeProductionScenario({ scenario: 'native-link-hint', driver }),
+    /Stale account hint activated/,
+  )
+})
+
+test('link scenarios cannot silently omit account switching', async () => {
+  const { driver } = syntheticLinkDriver()
+  delete driver.switchAccount
+  await assert.rejects(
+    runClaudeProductionScenario({ scenario: 'native-link-hint', driver }),
+    /Account switching driver is required/,
+  )
+})
+
+function productionReceipt() {
   const checks = [
     'global-hints-available',
     'native-typing-owned',
     'native-held-response-interrupted',
     'terminal-scoped-http-hint-activates-without-pty-leakage',
+    'synthetic-account-change-rejects-stale-target-without-native-owner-change',
     'presentation-revisit-rejects-stale-target',
     'native-pty-resize-redraw-preserves-stale-target-rejection',
     'http-native-pointer-modifier-only',
@@ -313,6 +401,7 @@ test('native acceptance requires resize proof tied to the same live terminal own
         ok: true,
         checks,
         identity: {
+          sessionId: 'owned-session',
           terminalId: 'owned-terminal',
           listing: { pid: 12345 },
           terminalOwner: { process: { pid: 12345, started: 'owned-start' } },
@@ -327,28 +416,130 @@ test('native acceptance requires resize proof tied to the same live terminal own
       })),
     ),
   )
+  const identity = {
+    sessionId: 'owned-session',
+    terminalId: 'owned-terminal',
+    pid: 12345,
+    started: 'owned-start',
+  }
+  const url = 'https://example.invalid/holi-1169-recovery'
+  for (const scenario of scenarios.filter((entry) => entry.scenario === 'native-link-hint')) {
+    scenario.accountEvidence = {
+      original: url,
+      initialOpened: [url],
+      initialInputCount: 20,
+      initialIdentity: identity,
+      transitions: ['synthetic-fixture-B', 'synthetic-fixture-A'].map((login) => ({
+        login,
+        displayedLogin: login,
+        rejected: true,
+        opened: [url],
+        inputCount: 20,
+        identity,
+      })),
+      activation: {
+        target: url,
+        opened: [url, url],
+        inputCount: 20,
+        identity,
+        displayedLogin: 'synthetic-fixture-A',
+      },
+    }
+    scenario.resizeEvidence = {
+      owner: { pid: 12345, started: 'owned-start', tty: 'owned-tty' },
+      before: { cols: 120, rows: 40 },
+      changed: { cols: 90, rows: 28 },
+      restored: { cols: 120, rows: 40 },
+      redraw: { startOffset: 10, endOffset: 20, bytes: 10, sha256: 'a'.repeat(64) },
+      restoreRedraw: { startOffset: 20, endOffset: 30, bytes: 10, sha256: 'b'.repeat(64) },
+      orderedResizes: [
+        { id: 'owned-terminal', cols: 90, rows: 28, outputBytes: 10 },
+        { id: 'owned-terminal', cols: 120, rows: 40, outputBytes: 20 },
+      ],
+    }
+  }
+  return {
+    scenarios,
+    captures: scenarios.flatMap((scenario) =>
+      (scenario.scenario === 'native-link-hint'
+        ? [
+            'native-ready',
+            'native-links-activated',
+            'native-account-initial',
+            'native-account-B-rejected',
+            'native-account-A-restored-rejected',
+            'native-account-fresh-hints',
+            'native-account-fresh-activated',
+          ]
+        : ['native-ready', 'native-bash-refusal-result']
+      ).map((stage) => ({
+        label: `${scenario.caller}-${scenario.theme}-${scenario.scenario}`,
+        stage,
+      })),
+    ),
+    nonactivating: { visible: false, focused: false },
+    rejected: [],
+    frames: 1,
+  }
+}
+
+test('native acceptance requires resize proof tied to the same live terminal owner', () => {
+  const report = productionReceipt()
+  assert.doesNotThrow(() => assertClaudeProductionReceipt(report))
+  delete report.scenarios[0].resizeEvidence
   assert.throws(
-    () =>
-      assertClaudeProductionReceipt({
-        scenarios,
-        captures: scenarios.flatMap((scenario) => [
-          {
-            label: `${scenario.caller}-${scenario.theme}-${scenario.scenario}`,
-            stage: 'native-ready',
-          },
-          {
-            label: `${scenario.caller}-${scenario.theme}-${scenario.scenario}`,
-            stage:
-              scenario.scenario === 'native-link-hint'
-                ? 'native-links-activated'
-                : 'native-bash-refusal-result',
-          },
-        ]),
-        nonactivating: { visible: false, focused: false },
-        rejected: [],
-        frames: 1,
-      }),
+    () => assertClaudeProductionReceipt(report),
     /Live native resize evidence is absent/,
+  )
+})
+
+test('native acceptance requires account evidence even when all outcome flags claim success', () => {
+  const report = productionReceipt()
+  delete report.scenarios[0].accountEvidence
+  assert.throws(
+    () => assertClaudeProductionReceipt(report),
+    /Synthetic account transition evidence is absent/,
+  )
+})
+
+test('native acceptance rejects changed account input, URL history, or missing owner identity', () => {
+  for (const mutate of [
+    (account) => {
+      account.transitions[0].inputCount++
+    },
+    (account) => {
+      account.activation.inputCount++
+    },
+    (account) => {
+      account.activation.opened = [account.original]
+    },
+    (account) => {
+      account.activation.opened.push(account.original)
+    },
+    (account) => {
+      account.transitions[1].identity.started = ''
+    },
+    (account) => {
+      account.initialIdentity.sessionId = ''
+    },
+  ]) {
+    const report = productionReceipt()
+    mutate(report.scenarios[0].accountEvidence)
+    assert.throws(
+      () => assertClaudeProductionReceipt(report),
+      /Synthetic account transition evidence is absent/,
+    )
+  }
+})
+
+test('native acceptance requires captured account stages', () => {
+  const report = productionReceipt()
+  report.captures = report.captures.filter(
+    (capture) => capture.stage !== 'native-account-B-rejected',
+  )
+  assert.throws(
+    () => assertClaudeProductionReceipt(report),
+    /Actual account transition captures are absent/,
   )
 })
 
