@@ -397,8 +397,18 @@ try {
           )
           const originalUrl = 'https://example.invalid/fixture'
           const startingProof = await proof()
+          const samples = []
+          const probe = async (stage) => {
+            samples.push({ stage, ...(await proof()) })
+            await writeFile(
+              join(evidence, 'account-input-probes.json'),
+              JSON.stringify(samples, null, 2),
+            )
+          }
+          await probe('before-hints')
           const before = startingProof.opened.length
           const retained = await hints()
+          await probe('after-hints')
           const observe = async (stage, account) => {
             const state = await evaluate('window.piHintFixtureState()')
             const committedAccount = await evaluate(
@@ -442,14 +452,18 @@ try {
             }
           }
           await snapshot(`account-${path}-${theme}-remembered-a`)
+          await probe('after-a-capture')
           const observations = [await observe('initial-a', 'isolated-native-fixture')]
           await evaluate(`window.piHintFixture({account:'other'})`)
           await waitFor(
             `document.querySelector('[data-fixture-account]')?.getAttribute('data-fixture-account')==='other'`,
             'account B presentation observed',
           )
+          await probe('after-b-commit')
           await snapshot(`account-${path}-${theme}-observed-b`)
+          await probe('after-b-capture')
           for (const character of retained) await key(character)
+          await probe('after-retained-input')
           assert.equal((await proof()).opened.length, before, 'stale A hint opened under B')
           assert.deepEqual((await proof()).writes, startingProof.writes, 'hint key leaked to PTY')
           await snapshot(`account-${path}-${theme}-b-rejected`)
