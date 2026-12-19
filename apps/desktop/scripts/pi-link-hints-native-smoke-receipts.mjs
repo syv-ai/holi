@@ -197,10 +197,20 @@ export function validateAccountTransitionReceipts(receipts) {
 }
 
 export function validatePointerActivationReceipts(receipts) {
-  return validateTerminalPointerActivationReceipts(receipts, {
-    account: 'isolated-native-fixture',
-    remote: 'native-fixture/pi-links',
-    provider: 'pi',
-    sessionId: 'native-pi-hint-session',
-  })
+  return validateTerminalPointerActivationReceipts(
+    receipts.map((receipt) => ({
+      ...receipt,
+      activations: receipt.activations.map((activation) => ({
+        ...activation,
+        writesBefore: activation.writesBefore.map((data) => ({ id: receipt.terminalId, data })),
+        writes: activation.writes.map((data) => ({ id: receipt.terminalId, data })),
+      })),
+    })),
+    {
+      account: 'isolated-native-fixture',
+      remote: 'native-fixture/pi-links',
+      provider: 'pi',
+      sessionId: 'native-pi-hint-session',
+    },
+  )
 }

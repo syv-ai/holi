@@ -88,7 +88,16 @@ const pointerMatrix = () =>
 
 test('accepts trusted passive and Cmd-click receipts for both Pi terminal surfaces', () => {
   const receipts = pointerMatrix()
-  assert.equal(validatePointerActivationReceipts(receipts), receipts)
+  for (const receipt of receipts)
+    for (const activation of receipt.activations) {
+      activation.writesBefore = ['earlier native input']
+      activation.writes = ['earlier native input']
+    }
+  const validated = validatePointerActivationReceipts(receipts)
+  assert.equal(validated.length, receipts.length)
+  assert.deepEqual(validated[0].activations[0].writes, [
+    { id: 'native-pi-hint-terminal', data: 'earlier native input' },
+  ])
 })
 
 test('rejects Pi pointer receipts that lose trust, routing, or ownership evidence', () => {
