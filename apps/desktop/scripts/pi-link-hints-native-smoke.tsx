@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Provider, createStore } from 'jotai'
+import { Provider, createStore, useAtomValue } from 'jotai'
 import { HostHintLayer } from '../src/renderer/src/features/shell/host-hint-layer'
 import { useShortcutDispatcher } from '../src/renderer/src/hooks/use-shortcuts'
 import { Button } from '../src/renderer/src/components/ui/button'
@@ -107,9 +107,15 @@ function Fixture() {
     if (value.vim !== undefined) store.set(vimCodeEditingAtom, value.vim)
     if (value.theme !== undefined) document.documentElement.dataset.theme = value.theme
   }
+  const renderedAccount = useAtomValue(sessionAtom)
   return (
     <TooltipProvider>
-      <div className="flex h-screen flex-col" data-pane="primary" data-pane-focused="true">
+      <div
+        className="flex h-screen flex-col"
+        data-pane="primary"
+        data-pane-focused="true"
+        data-fixture-account={renderedAccount?.login ?? ''}
+      >
         <div className="flex shrink-0 items-center gap-2 px-4 py-2">
           <Button id="host-focus" variant="quiet">
             Native Pi link acceptance

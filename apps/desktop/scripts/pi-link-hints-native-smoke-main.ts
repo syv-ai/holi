@@ -87,7 +87,7 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
   if (operation.path === 'fixture.capture') {
     const image = await window.webContents.capturePage(undefined, {
       stayHidden: true,
-      stayAwake: true,
+      stayAwake: false,
     })
     if (image.isEmpty()) throw new Error('native capture was empty')
     return { ok: true, data: image.toPNG().toString('base64') }
