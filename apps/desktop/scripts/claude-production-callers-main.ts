@@ -614,7 +614,14 @@ async function run() {
               )
             return (
               (changed.cols !== before.cols || changed.rows !== before.rows) &&
-              Boolean(acknowledged && output.length > acknowledged.outputBytes)
+              Boolean(
+                acknowledged &&
+                ['http:', 'https:'].every((scheme) =>
+                  output
+                    .subarray(acknowledged!.outputBytes)
+                    .includes(Buffer.from(scheme + '//example.invalid/holi-1169-recovery')),
+                ),
+              )
             )
           })
           assert(acknowledged)
@@ -654,7 +661,14 @@ async function run() {
             return (
               restored.cols === pending.before.cols &&
               restored.rows === pending.before.rows &&
-              Boolean(acknowledged && output.length > acknowledged.outputBytes)
+              Boolean(
+                acknowledged &&
+                ['http:', 'https:'].every((scheme) =>
+                  output
+                    .subarray(acknowledged!.outputBytes)
+                    .includes(Buffer.from(scheme + '//example.invalid/holi-1169-recovery')),
+                ),
+              )
             )
           })
           assert(acknowledged)
