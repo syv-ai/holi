@@ -146,6 +146,7 @@ export async function prepareProductionClaude({
   baselineSha256,
   port,
   profile,
+  completion,
 }) {
   signal?.throwIfAborted()
   if (!installation) throw new Error('Claude must be staged before preparing the fixture')
@@ -167,7 +168,7 @@ export async function prepareProductionClaude({
     profile: profile.profile,
     config,
   })
-  const transport = await prepareProductionModelTransport({ port })
+  const transport = await prepareProductionModelTransport({ port, completion })
   const fixtureEnv = {
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
@@ -182,6 +183,13 @@ export async function prepareProductionClaude({
     endpoint: transport.endpoint,
     port: transport.port,
     requests: transport.requests,
+    get completedCount() {
+      return transport.completedCount
+    },
+    get pendingCompletionCount() {
+      return transport.pendingCompletionCount
+    },
+    releaseNextCompletion: () => transport.releaseNextCompletion(),
     processBinding,
     fixtureEnv,
     get requestLogOverflow() {

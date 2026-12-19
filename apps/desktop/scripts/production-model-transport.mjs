@@ -265,6 +265,7 @@ export async function prepareProductionModelTransport({ port, completion, comple
   const maxWireBytes = fixture ? MAX_WIRE_BYTES : RESUME_BODY_BYTES
   const resumeEnabled = completion !== undefined
   let completedCount = 0
+  let reservedCount = 0
   let validationOutcome = 'pending'
   let admitted = 0
   let closed = false
@@ -347,15 +348,15 @@ export async function prepareProductionModelTransport({ port, completion, comple
             ? messages
             : messages.filter((item) => !nativeContext(item))
           : null
-        const expected = completion.turns[completedCount]
+        const expected = completion.turns[reservedCount]
         const roles = claude
           ? ['user']
-          : completedCount === 0
+          : reservedCount === 0
             ? ['user']
             : ['user', 'assistant', 'user']
         const expectedText = claude
           ? [expected?.prompt]
-          : completedCount === 0
+          : reservedCount === 0
             ? [expected?.prompt]
             : [completion.turns[0].prompt, completion.turns[0].reply, expected?.prompt]
         const valid =
@@ -379,7 +380,7 @@ export async function prepareProductionModelTransport({ port, completion, comple
                   body.system.every(
                     (block) => block && block.type === 'text' && typeof block.text === 'string',
                   ))))) &&
-          completedCount < completion.turns.length &&
+          reservedCount < completion.turns.length &&
           Array.isArray(conversation) &&
           conversation.length === roles.length &&
           conversation.every(
@@ -396,15 +397,14 @@ export async function prepareProductionModelTransport({ port, completion, comple
           )
         if (!valid) {
           entry.generation = 'refused'
-          validationOutcome = completedCount === completion.turns.length ? 'complete' : 'refused'
+          validationOutcome = reservedCount === completion.turns.length ? 'complete' : 'refused'
           response.writeHead(400, { 'content-type': 'application/json', connection: 'close' })
           response.end('{"error":{"message":"Synthetic local fixture refused request"}}')
           return
         }
-        completedCount++
-        entry.generation = 'completed'
-        validationOutcome = completedCount === completion.turns.length ? 'complete' : 'incomplete'
-        const reply = completion.turns[completedCount - 1].reply
+        reservedCount++
+        const generationIndex = reservedCount - 1
+        const reply = completion.turns[generationIndex].reply
         const id = `local-${completedCount}`
         const itemId = `${id}-message`
         const events =
@@ -521,11 +521,20 @@ export async function prepareProductionModelTransport({ port, completion, comple
                   `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
                   'data: [DONE]\n\n',
                 ]
-        response.writeHead(200, {
-          'content-type': 'text/event-stream; charset=utf-8',
-          connection: 'close',
-        })
-        response.end(events.join(''))
+        const deliver = () => {
+          completedCount++
+          entry.generation = 'completed'
+          validationOutcome = completedCount === completion.turns.length ? 'complete' : 'incomplete'
+          response.writeHead(200, {
+            'content-type': 'text/event-stream; charset=utf-8',
+            connection: 'close',
+          })
+          response.end(events.join(''))
+        }
+        if (completion.hold === true) {
+          entry.generation = 'pending'
+          held.push({ response, entry, deliver })
+        } else deliver()
         return
       } else if (request.method !== 'POST' || request.url !== '/v1/responses') refusal = 'path'
       else if (!body || typeof body !== 'object' || Array.isArray(body)) refusal = 'encoding'
@@ -586,14 +595,18 @@ export async function prepareProductionModelTransport({ port, completion, comple
     },
     releaseNextCompletion() {
       if (closed || held.length === 0) return Promise.reject(new Error('No pending completion'))
-      const { response, entry } = held.shift()
-      streamingResponse(response, fixture, entry.responseId)
+      const pending = held.shift()
+      if (pending.deliver) pending.deliver()
+      else streamingResponse(pending.response, fixture, pending.entry.responseId)
       return Promise.resolve()
     },
     async close() {
       if (closed) return
       closed = true
-      for (const { response } of held.splice(0)) response.destroy()
+      for (const { response, entry } of held.splice(0)) {
+        entry.generation = 'cancelled'
+        response.destroy()
+      }
       const completion = new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       )

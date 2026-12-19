@@ -587,6 +587,46 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
   }
 })
 
+test('Claude completion is withheld until explicitly released and cannot be replayed', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      hold: true,
+      turns: [{ prompt: 'held prompt', reply: 'held answer' }],
+    },
+  })
+  const body = {
+    model: 'claude-fixture',
+    max_tokens: 32,
+    stream: true,
+    messages: [{ role: 'user', content: 'held prompt' }],
+  }
+  try {
+    const pending = sendResume(transport.port, { path: '/v1/messages', body })
+    while (transport.pendingCompletionCount !== 1)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(transport.completedCount, 0)
+    assert.equal(transport.validationOutcome, 'pending')
+    assert.equal(
+      (await sendResume(transport.port, { path: '/v1/messages', body })).status,
+      400,
+    )
+    await transport.releaseNextCompletion()
+    const reply = await pending
+    assert.equal(reply.status, 200)
+    assert.match(reply.text, /held answer/)
+    assert.equal(transport.completedCount, 1)
+    assert.equal(transport.validationOutcome, 'complete')
+    assert.equal(
+      (await sendResume(transport.port, { path: '/v1/messages', body })).status,
+      400,
+    )
+  } finally {
+    await transport.close()
+  }
+})
+
 test('Claude accepts native text blocks and top-level system context without extra turns', async () => {
   const transport = await prepareProductionModelTransport({
     port: 0,
