@@ -8,6 +8,8 @@ const accounts = [
   'isolated-native-fixture',
 ]
 
+import { validatePointerActivationReceipts as validateTerminalPointerActivationReceipts } from './terminal-pointer-receipts.mjs'
+
 const interruptionStages = ['held', 'interrupted', 'recovery']
 const isNonemptyString = (value) => typeof value === 'string' && value.trim().length > 0
 const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
@@ -192,4 +194,23 @@ export function validateAccountTransitionReceipts(receipts) {
   }
   if (seen.size !== expected.size) throw new Error('Missing account transition receipt')
   return receipts
+}
+
+export function validatePointerActivationReceipts(receipts) {
+  return validateTerminalPointerActivationReceipts(
+    receipts.map((receipt) => ({
+      ...receipt,
+      activations: receipt.activations.map((activation) => ({
+        ...activation,
+        writesBefore: activation.writesBefore.map((data) => ({ id: receipt.terminalId, data })),
+        writes: activation.writes.map((data) => ({ id: receipt.terminalId, data })),
+      })),
+    })),
+    {
+      account: 'isolated-native-fixture',
+      remote: 'native-fixture/pi-links',
+      provider: 'pi',
+      sessionId: 'native-pi-hint-session',
+    },
+  )
 }

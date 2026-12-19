@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   validateAccountTransitionReceipts,
   validateActiveResponseInterruptionReceipts,
+  validatePointerActivationReceipts,
 } from './pi-link-hints-native-smoke-receipts.mjs'
 
 const receipt = (path, theme) => ({
@@ -32,6 +33,88 @@ const receipt = (path, theme) => ({
       writes: [],
     }),
   ),
+})
+
+const pointerMatrix = () =>
+  ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => {
+      const native = { pid: 123, ppid: 1, pgid: 123, start: 'start', command: 'pi', alive: true }
+      const displayed = {
+        path,
+        theme,
+        terminalId: 'native-pi-hint-terminal',
+        account: 'isolated-native-fixture',
+        remote: 'native-fixture/pi-links',
+        provider: 'pi',
+        sessionId: 'native-pi-hint-session',
+        launchedFor: 'native-pi-hint-session',
+      }
+      return {
+        ...displayed,
+        action: 'terminal-pointer-activation',
+        status: 'pass',
+        native,
+        activations: ['none', 'meta'].map((modifier) => {
+          const pointer = {
+            trusted: true,
+            button: 0,
+            metaKey: modifier === 'meta',
+            ctrlKey: false,
+            shiftKey: false,
+            altKey: false,
+            x: 120,
+            y: 80,
+            terminalId: displayed.terminalId,
+          }
+          return {
+            ...pointer,
+            modifier,
+            bounds: { left: 20, top: 40, right: 500, bottom: 300 },
+            target: { x: 120, y: 80, token: 'native-url' },
+            nativeBefore: structuredClone(native),
+            nativeAfter: structuredClone(native),
+            displayedBefore: structuredClone(displayed),
+            displayedAfter: structuredClone(displayed),
+            observations: [{ ...pointer }],
+            opened: modifier === 'meta' ? ['https://example.invalid/fixture'] : [],
+            callbackCount: modifier === 'meta' ? 1 : 0,
+            writesBefore: [{ id: displayed.terminalId, data: 'earlier native input' }],
+            writes: [{ id: displayed.terminalId, data: 'earlier native input' }],
+          }
+        }),
+      }
+    }),
+  )
+
+test('accepts trusted passive and Cmd-click receipts for both Pi terminal surfaces', () => {
+  const receipts = pointerMatrix()
+  for (const receipt of receipts)
+    for (const activation of receipt.activations) {
+      activation.writesBefore = ['earlier native input']
+      activation.writes = ['earlier native input']
+    }
+  const validated = validatePointerActivationReceipts(receipts)
+  assert.equal(validated.length, receipts.length)
+  assert.deepEqual(validated[0].activations[0].writes, [
+    { id: 'native-pi-hint-terminal', data: 'earlier native input' },
+  ])
+})
+
+test('rejects Pi pointer receipts that lose trust, routing, or ownership evidence', () => {
+  const invalid = [
+    (r) => (r[0].activations[0].trusted = false),
+    (r) => (r[0].activations[0].button = 2),
+    (r) => (r[0].activations[1].metaKey = false),
+    (r) => (r[0].activations[1].displayedAfter.sessionId = 'another-session'),
+    (r) => (r[0].activations[1].terminalId = 'another-terminal'),
+    (r) => (r[0].activations[1].writes = [{ id: 'native-pi-hint-terminal', data: 'leak' }]),
+    (r) => (r[0].activations[0].opened = ['https://example.invalid/fixture']),
+  ]
+  for (const mutate of invalid) {
+    const receipts = pointerMatrix()
+    mutate(receipts)
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  }
 })
 
 const interruptionReceipt = (path, theme) => {

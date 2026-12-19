@@ -129,6 +129,10 @@ export function createPiVaultSmokeLifecycle({ root, shutdownMs = 8000 }) {
   }
   return {
     check,
+    abortSignal: controller.signal,
+    cancel(error) {
+      controller.abort(error)
+    },
     run,
     start,
     wait,

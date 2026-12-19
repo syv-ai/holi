@@ -127,9 +127,10 @@ export function createLocalModelServer({ holdFirstResponse = true } = {}) {
   return { server, requests, streams }
 }
 
-async function waitFor(handle, predicate, label, timeout = 10000) {
+async function pollFor(handle, predicate, label, timeout = 10000, signal) {
   const deadline = Date.now() + timeout
   while (!predicate()) {
+    signal?.throwIfAborted()
     if (handle?.failure) throw handle.failure
     if (handle?.nativeExit) throw new FixtureError(`Pi exited while waiting for ${label}`)
     if (Date.now() >= deadline) throw new FixtureError(`Timed out waiting for ${label}`)
@@ -188,12 +189,15 @@ export async function runPiNativeTuiFixture({
   terminalSize,
   observeTerminal,
   mode = 'baseline',
+  signal,
+  onRuntime,
 }) {
   if (!bin || !expectedVersion || !artifactDirectory || !Number.isFinite(timeout) || timeout <= 0)
     throw new Error(
       'Pi binary, exact expected version, outside-repository artifacts and positive timeout required',
     )
   const artifacts = prepareArtifactDirectory(artifactDirectory)
+  const launches = []
   const processes = [],
     processReceipts = [],
     actions = [],
@@ -208,6 +212,13 @@ export async function runPiNativeTuiFixture({
     error,
     cleanupError,
     scenarioPassed = false
+  const waitFor = (handle, predicate, label, timeout) =>
+    pollFor(handle, predicate, label, timeout, signal)
+  const check = () => signal?.throwIfAborted()
+  const cancel = () => {
+    for (const handle of processes) void handle.close().catch(() => {})
+  }
+  signal?.addEventListener('abort', cancel, { once: true })
   const source = {
     fixtureSha256: sha256(readFileSync(fileURLToPath(import.meta.url))),
     commit: execFileSync('git', ['rev-parse', 'HEAD'], {
@@ -222,6 +233,7 @@ export async function runPiNativeTuiFixture({
     ),
   }
   try {
+    check()
     if (process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec'))
       throw new FixtureError('Native TUI proof requires verified macOS Seatbelt containment')
     if (expectedVersion !== supportedVersion)
@@ -232,6 +244,7 @@ export async function runPiNativeTuiFixture({
         'Upstream Pi bundle does not match the reviewed official npm release',
         'mismatch',
       )
+    check()
     const approvalSource = sourceEvidence(provenance.packageDirectory)
     root = mkdtempSync(join(tmpdir(), 'holi-660-runtime-'))
     const home = join(root, 'home'),
@@ -244,6 +257,8 @@ export async function runPiNativeTuiFixture({
       fixture.server.listen(0, '127.0.0.1', resolveListen)
     })
     const port = fixture.server.address().port
+    await onRuntime?.({ root, listenerPorts: [port], launches: [] })
+    check()
     const sandbox = join(root, 'loopback.sb')
     writeFileSync(
       sandbox,
@@ -251,6 +266,7 @@ export async function runPiNativeTuiFixture({
     )
     const env = isolatedEnvironment({ home, root, profile })
     const launch = async (args, label, budget = timeout) => {
+      check()
       budget = Math.min(budget, deadline - Date.now())
       if (budget <= 0) throw new FixtureError('Overall native fixture deadline exceeded')
       const handle = await startOwnedPty({
@@ -263,6 +279,34 @@ export async function runPiNativeTuiFixture({
         terminalSize,
       })
       processes.push(handle)
+      check()
+      if (onRuntime) {
+        await handle.waitForNativePid()
+        check()
+        const ownership = JSON.parse(readFileSync(join(root, label, 'owned-pty.json'), 'utf8'))
+        let identity
+        try {
+          identity = execFileSync(
+            '/bin/ps',
+            ['-o', 'ppid=,pgid=,lstart=,command=', '-p', String(handle.nativePid)],
+            {
+              encoding: 'utf8',
+              env: { ...process.env, LC_ALL: 'C' },
+              stdio: ['ignore', 'pipe', 'ignore'],
+            },
+          ).trim()
+        } catch {}
+        const match = identity?.match(
+          /^(\d+)\s+(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/,
+        )
+        launches.push({
+          ...ownership,
+          ...(match
+            ? { ppid: Number(match[1]), pgid: Number(match[2]), start: match[3], command: match[4] }
+            : {}),
+        })
+        await onRuntime({ root, listenerPorts: [port], launches: [...launches] })
+      }
       return handle
     }
     const command = async (args, label) => {
@@ -416,6 +460,7 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       'tui',
     )
     const send = async (label, bytes) => {
+      check()
       const input = { label, bytes: [...Buffer.from(bytes)], beforeBytes: tui.output.length }
       inputs.push(input)
       await tui.write(bytes)
@@ -515,7 +560,9 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       status: 'pass',
       submitted: fixture.requests.map(lastUser),
     })
+    check()
     const consumer = observeTerminal ? await observeTerminal(tui) : undefined
+    check()
     const cycleStart = tui.output.length
     await send('ctrl-p-cycle', '\u0010')
     await waitFor(
@@ -684,6 +731,7 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
   } catch (caught) {
     error = caught
   } finally {
+    signal?.removeEventListener('abort', cancel)
     for (const process of processes.reverse()) {
       try {
         processReceipts.push(await process.close())
@@ -717,7 +765,13 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
   }
   const result = {
     schemaVersion: 2,
-    outcome: scenarioPassed && !cleanupError ? 'pass' : (error?.outcome ?? 'unverified'),
+    outcome: cleanupError
+      ? 'unverified'
+      : signal?.aborted
+        ? 'cancelled'
+        : scenarioPassed
+          ? 'pass'
+          : (error?.outcome ?? 'unverified'),
     ...(error || cleanupError ? { detail: (error ?? cleanupError).message } : {}),
     source,
     evidence,
