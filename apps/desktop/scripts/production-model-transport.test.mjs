@@ -505,6 +505,44 @@ test('deny remains default and completion is scoped to two validated Codex turns
   }
 })
 
+test('held Claude duplicate and disconnected clients cannot complete or retain a turn', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      turns: [{ prompt: 'prompt', reply: 'answer' }],
+      hold: true,
+    },
+  })
+  const requestBody = {
+    model: 'claude-fixture',
+    max_tokens: 32,
+    stream: true,
+    messages: [{ role: 'user', content: 'prompt' }],
+  }
+  try {
+    const held = sendResume(transport.port, { path: '/v1/messages', body: requestBody })
+    const deadline = Date.now() + 5000
+    while (transport.pendingCompletionCount !== 1 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(transport.pendingCompletionCount, 1)
+    assert.equal(transport.completedCount, 0)
+    assert.equal(transport.validationOutcome, 'pending')
+    assert.equal(
+      (await sendResume(transport.port, { path: '/v1/messages', body: requestBody })).status,
+      400,
+    )
+    assert.equal(transport.completedCount, 0)
+    assert.notEqual(transport.validationOutcome, 'complete')
+    await transport.close()
+    await assert.rejects(held)
+    assert.equal(transport.pendingCompletionCount, 0)
+    await assert.rejects(transport.releaseNextCompletion(), /No pending completion/)
+  } finally {
+    await transport.close()
+  }
+})
+
 test('Claude completion is one strictly scoped local Messages turn', async () => {
   const transport = await prepareProductionModelTransport({
     port: 0,

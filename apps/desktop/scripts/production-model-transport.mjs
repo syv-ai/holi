@@ -397,7 +397,7 @@ export async function prepareProductionModelTransport({ port, completion, comple
           )
         if (!valid) {
           entry.generation = 'refused'
-          validationOutcome = reservedCount === completion.turns.length ? 'complete' : 'refused'
+          validationOutcome = completedCount === completion.turns.length ? 'complete' : 'refused'
           response.writeHead(400, { 'content-type': 'application/json', connection: 'close' })
           response.end('{"error":{"message":"Synthetic local fixture refused request"}}')
           return
@@ -533,7 +533,16 @@ export async function prepareProductionModelTransport({ port, completion, comple
         }
         if (completion.hold === true) {
           entry.generation = 'pending'
-          held.push({ response, entry, deliver })
+          const pending = { response, entry, deliver, active: true }
+          held.push(pending)
+          response.once('close', () => {
+            if (!pending.active) return
+            pending.active = false
+            entry.generation = 'cancelled'
+            validationOutcome = 'incomplete'
+            const index = held.indexOf(pending)
+            if (index >= 0) held.splice(index, 1)
+          })
         } else deliver()
         return
       } else if (request.method !== 'POST' || request.url !== '/v1/responses') refusal = 'path'
@@ -560,7 +569,17 @@ export async function prepareProductionModelTransport({ port, completion, comple
       entry.admitted = true
       entry.responseId = `resp_${randomUUID().replaceAll('-', '')}`
       if (!fixture.hold) streamingResponse(response, fixture, entry.responseId)
-      else held.push({ response, entry })
+      else {
+        const pending = { response, entry, active: true }
+        held.push(pending)
+        response.once('close', () => {
+          if (!pending.active) return
+          pending.active = false
+          entry.completion = 'cancelled'
+          const index = held.indexOf(pending)
+          if (index >= 0) held.splice(index, 1)
+        })
+      }
     })
   })
   server.on('connection', (socket) => {
@@ -596,6 +615,9 @@ export async function prepareProductionModelTransport({ port, completion, comple
     releaseNextCompletion() {
       if (closed || held.length === 0) return Promise.reject(new Error('No pending completion'))
       const pending = held.shift()
+      if (pending.active === false || pending.response.destroyed)
+        return Promise.reject(new Error('No pending completion'))
+      pending.active = false
       if (pending.deliver) pending.deliver()
       else streamingResponse(pending.response, fixture, pending.entry.responseId)
       return Promise.resolve()
@@ -603,9 +625,10 @@ export async function prepareProductionModelTransport({ port, completion, comple
     async close() {
       if (closed) return
       closed = true
-      for (const { response, entry } of held.splice(0)) {
-        entry.generation = 'cancelled'
-        response.destroy()
+      for (const pending of held.splice(0)) {
+        pending.active = false
+        pending.entry.generation = 'cancelled'
+        pending.response.destroy()
       }
       const completion = new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
