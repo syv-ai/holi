@@ -202,6 +202,7 @@ const win = () => {
     },
     webContents: Object.assign(new EventEmitter(), {
       focus: vi.fn(),
+      setZoomFactor: vi.fn(),
       getZoomFactor: () => native.shellZoom,
     }),
   } as any
@@ -955,8 +956,9 @@ afterEach(async () => {
   for (const dispose of disposers.splice(0)) await dispose()
 })
 
-async function hostRig() {
+async function hostRig(before?: (root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'holi-browser-host-'))
+  await before?.(root)
   const roots = { A: join(root, 'a'), B: join(root, 'b') }
   for (const dir of Object.values(roots)) {
     await mkdir(join(dir, '.holi/settings'), { recursive: true })
@@ -1219,11 +1221,16 @@ describe('production browser activation and host event queues', () => {
     await h.tick()
     const [page, otherVault] = native.views
 
-    const zoomIn = page.webContents.emit('before-input-event', { ...command, key: '=' })
+    const zoomIn = page.webContents.emit('before-input-event', {
+      ...command,
+      key: '=',
+      code: 'Equal',
+    })
     await h.tick()
     expect(zoomIn.defaultPrevented).toBe(true)
     expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
     expect(h.window.webContents.focus).not.toHaveBeenCalled()
+    expect(h.window.webContents.setZoomFactor).not.toHaveBeenCalled()
     expect(page.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
     expect(otherVault.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
 
@@ -1237,6 +1244,46 @@ describe('production browser activation and host event queues', () => {
         factor: 1.1,
       }),
     )
+  })
+
+  it('reads zoom keys by their place on the keyboard, as Chromium does', async () => {
+    const h = await hostRig()
+    await h.call('A', 'open', { reopen: 'same', shown: true })
+    await h.tick()
+    h.place('A', box)
+    await h.tick()
+    const page = native.views[0].webContents
+    let factor = 1
+    page.getZoomFactor = () => factor
+    page.setZoomFactor = vi.fn((next: number) => {
+      factor = next
+    })
+    const press = (key: string, code: string) =>
+      page.emit('before-input-event', { ...command, key, code }).defaultPrevented
+    expect(press('+', 'Minus')).toBe(true)
+    expect(page.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+    expect(press(')', 'Minus')).toBe(true)
+    expect(page.setZoomFactor).toHaveBeenLastCalledWith(1)
+    expect(press('-', 'Digit6')).toBe(true)
+    expect(page.setZoomFactor).toHaveBeenLastCalledWith(0.9)
+    expect(press('à', 'Digit0')).toBe(true)
+    expect(page.setZoomFactor).toHaveBeenLastCalledWith(1)
+    expect(press('+', 'NumpadAdd')).toBe(true)
+    expect(page.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+    await vi.waitFor(async () =>
+      expect(JSON.parse(await readFile(join(h.root, 'browser-zoom.json'), 'utf8'))).toEqual({
+        factor: 1.1,
+      }),
+    )
+  })
+
+  it('opens the first page at the zoom saved on this machine', async () => {
+    const h = await hostRig((root) =>
+      writeFile(join(root, 'browser-zoom.json'), JSON.stringify({ factor: 1.5 })),
+    )
+    await h.call('A', 'open', { reopen: 'same' })
+    native.views[0].webContents.emit('did-navigate')
+    expect(native.views[0].webContents.setZoomFactor).toHaveBeenCalledWith(1.5)
   })
 
   it('leaves plain command-W to the native menu and routes modified command-W', async () => {

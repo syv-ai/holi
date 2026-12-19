@@ -61,7 +61,7 @@ A right-click has a small menu of its own: open a link in a new tab or the syste
 paste, back, forward, reload.
 
 **The tab.** Back, Forward, Reload (Stop while loading), the address bar, Open in your browser and a
-More menu with the zoom. A
+Zoom menu. A
 typed address is read by `addressFor`: a web address as it is, a bare host over https (http for
 `localhost`), anything else a DuckDuckGo search. A new tab is the empty state, its address bar
 focused; a page that failed is an alert with Retry; a tab whose page is on its way is a skeleton. New
@@ -69,12 +69,15 @@ Browser Tab is in the command menu. A tab is named by its page's title, then its
 
 **One zoom for every page.** Web pages have a zoom of their own, apart from Holi's: one level for
 every site and every tab, stepped through Chromium's levels from 25% to 500% (`shared/zoom.ts`) by
-⌘+, ⌘- and ⌘0 in a page or the tab's More menu, which shows the level. Main keeps it
+⌘+, ⌘- and ⌘0 in a page (by the key's place, as Chromium reads them, so ⌘0 resets on AZERTY too)
+or the tab's Zoom menu, which shows the level. Main keeps it
 (`main/zoom.ts`) in `browser-zoom.json` in this machine's app data, so it is this person's on this
 machine, in every vault, as the browser session is, and never in a vault. A change applies to every
 open page and each page sets it again when it navigates, so a new tab or another site starts at the
-same level. Holi's own zoom (the View menu's keys while Holi has the keyboard) is unchanged. See
-[decision 0042](../adr/0042-one-browser-zoom-per-machine.md).
+same level. Holi's own zoom (the View menu's keys while Holi has the keyboard) is unchanged. The View
+menu's Zoom In, Zoom Out and Actual Size, clicked while a page has the focus, are still Electron's
+and zoom that page alone by their own step, unsaved and unshown, until it next navigates. See
+[decision 0043](../adr/0043-one-browser-zoom-per-machine.md).
 
 **Tabs outlive a restart; pages do not.** Pages close with their vault. The shell keeps its tabs, and
 the address each page last showed is remembered on this machine (`localStorage`), so a tab from

@@ -3,12 +3,12 @@ import { registerAsyncHostHintAdapter } from '@/plugin-api'
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  EllipsisVerticalIcon,
   ExternalLinkIcon,
   GlobeIcon,
   RotateCwIcon,
   TriangleAlertIcon,
   XIcon,
+  ZoomInIcon,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -175,8 +175,8 @@ function ZoomMenu({ remote }: { remote: string }) {
       }}
     >
       <DropdownMenuTrigger asChild>
-        <IconButton type="button" label="More">
-          <EllipsisVerticalIcon />
+        <IconButton type="button" label="Zoom">
+          <ZoomInIcon />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">

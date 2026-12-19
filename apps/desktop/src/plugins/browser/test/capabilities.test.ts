@@ -131,6 +131,18 @@ describe('opening', () => {
   })
 })
 
+describe('zoom', () => {
+  it('steps the zoom, and refuses any other step', async () => {
+    const { pages, ui } = fakePages()
+    await ui('browser.zoom', { step: 'in' })
+    expect(pages.zoom).toHaveBeenCalledWith('in')
+    expect(await refusal(ui('browser.zoom', { step: 'bigger' }))).toMatchObject({
+      code: 'BAD_REQUEST',
+    })
+    expect(pages.zoom).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('what the agent is told', () => {
   it('reads the page fenced as untrusted, and says when it was cut', async () => {
     const { cli } = fakePages(['a'])

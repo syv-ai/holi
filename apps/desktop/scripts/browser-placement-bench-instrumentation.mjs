@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-const sourceHash = '9ef7022f1a9d939cfe4d69eba7bf09fc1c7f034d20bd9bb6fd72681666ddfed6'
+const sourceHash = '3c0e002d9df0a758603d18d63d2fcfe922f2a22c6e98bd601582e4d8970abdab'
 export function instrumentPlacement(source, countsOnly = false) {
   const hash = createHash('sha256').update(source).digest('hex')
   if (hash !== sourceHash)

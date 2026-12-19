@@ -245,13 +245,19 @@ const gone = (ref: number): CapabilityError =>
 
 const PAGE_KEYS = new Set(['a', 'c', 'v', 'x', 'z', 'y'])
 
-const ZOOM_KEYS: Readonly<Record<string, ZoomStep>> = {
-  '=': 'in',
-  '+': 'in',
-  '-': 'out',
-  _: 'out',
-  '0': 'reset',
+const ZOOM_CHARACTERS: Readonly<Record<string, ZoomStep>> = { '+': 'in', '-': 'out' }
+
+const ZOOM_CODES: Readonly<Record<string, ZoomStep>> = {
+  Equal: 'in',
+  NumpadAdd: 'in',
+  Minus: 'out',
+  NumpadSubtract: 'out',
+  Digit0: 'reset',
+  Numpad0: 'reset',
 }
+
+const zoomStepFor = (input: { key: string; code: string }): ZoomStep | undefined =>
+  ZOOM_CHARACTERS[input.key] ?? ZOOM_CODES[input.code]
 
 export function createPages(deps: PagesDeps): Pages & {
   setSplitFocus(context: SplitFocusContext | null): void
@@ -1488,7 +1494,7 @@ export function createPages(deps: PagesDeps): Pages & {
       if (!command) return
       const key = input.key.toLowerCase()
       if (['meta', 'control', 'shift', 'alt'].includes(key)) return
-      const step = input.alt ? undefined : ZOOM_KEYS[key]
+      const step = input.alt ? undefined : zoomStepFor(input)
       if (step !== undefined) {
         event.preventDefault()
         zoom(step)
