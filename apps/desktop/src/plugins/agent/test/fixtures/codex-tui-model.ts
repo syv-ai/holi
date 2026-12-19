@@ -15,12 +15,13 @@ export function startCodexTuiModel({
   mode,
   assistantText = 'native fixture answer',
 }: {
-  mode: 'success' | 'approval'
+  mode: 'success' | 'approval' | 'held'
   assistantText?: string
 }) {
   const requests: Array<{ modelRequest: unknown }> = []
   let closed = false
   let approvalSent = false
+  let heldResponse: { response: ServerResponse; timer: NodeJS.Timeout } | undefined
   const sockets = new Set<import('node:net').Socket>()
   const server = createServer(async (request, response) => {
     if (closed) return send(response, 503)
@@ -50,7 +51,25 @@ export function startCodexTuiModel({
       requests.push({ modelRequest: sanitize(modelRequest) })
       const trigger = mode === 'approval' && !approvalSent && hasPrompt(modelRequest)
       if (trigger) approvalSent = true
+      const hold = mode === 'held' && requests.length === 1
       response.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' })
+      if (hold) {
+        response.flushHeaders()
+        heldResponse = {
+          response,
+          timer: setTimeout(() => {
+            heldResponse = undefined
+            send(response, 504)
+          }, 30000),
+        }
+        response.once('close', () => {
+          if (heldResponse?.response === response) {
+            clearTimeout(heldResponse.timer)
+            heldResponse = undefined
+          }
+        })
+        return
+      }
       const items = trigger
         ? [
             {
