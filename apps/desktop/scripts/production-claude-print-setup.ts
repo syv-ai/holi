@@ -106,6 +106,11 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
       const configDir = await configModule.ensureAgentConfigDir(userData, vault.remote, {
         theme: 'dark',
       })
+      await writeFile(
+        join(configDir, '.claude.json'),
+        JSON.stringify({ hasCompletedOnboarding: true, theme: 'dark', autoUpdates: false }),
+        { mode: 0o600 },
+      )
       const env = {
         ...process.env,
         HOME: profile,

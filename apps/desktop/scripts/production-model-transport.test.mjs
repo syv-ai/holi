@@ -646,7 +646,9 @@ test('Claude completion is withheld until explicitly released and cannot be repl
       await new Promise((resolve) => setTimeout(resolve, 5))
     assert.equal(transport.completedCount, 0)
     assert.equal(transport.validationOutcome, 'pending')
+    assert.equal(transport.requests[0].admitted, true)
     assert.equal((await sendResume(transport.port, { path: '/v1/messages', body })).status, 400)
+    assert.equal(transport.requests[1].admitted, false)
     await transport.releaseNextCompletion()
     const reply = await pending
     assert.equal(reply.status, 200)

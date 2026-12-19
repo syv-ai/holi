@@ -403,6 +403,7 @@ export async function prepareProductionModelTransport({ port, completion, comple
           return
         }
         reservedCount++
+        entry.admitted = true
         const generationIndex = reservedCount - 1
         const reply = completion.turns[generationIndex].reply
         const id = `local-${completedCount}`
