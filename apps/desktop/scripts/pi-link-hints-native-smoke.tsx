@@ -110,7 +110,12 @@ function Fixture() {
   const renderedAccount = useAtomValue(sessionAtom)
   return (
     <TooltipProvider>
-      <div className="flex h-screen flex-col" data-pane="primary" data-pane-focused="true" data-fixture-account={renderedAccount?.login ?? ''}>
+      <div
+        className="flex h-screen flex-col"
+        data-pane="primary"
+        data-pane-focused="true"
+        data-fixture-account={renderedAccount?.login ?? ''}
+      >
         <div className="flex shrink-0 items-center gap-2 px-4 py-2">
           <Button id="host-focus" variant="quiet">
             Native Pi link acceptance
