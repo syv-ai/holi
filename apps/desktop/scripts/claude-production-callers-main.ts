@@ -508,7 +508,25 @@ async function run() {
               identity.sessionId === listing.sessionId,
           ),
         )
-        const identity = await ctx.terminalIdentity(sessionId)
+        let readyIdentity: Awaited<ReturnType<typeof ctx.terminalIdentity>> | undefined
+        let pendingOwnershipChecks = 0
+        await wait('complete native terminal ownership journal', async () => {
+          try {
+            readyIdentity = await ctx.terminalIdentity(sessionId)
+            return true
+          } catch (error) {
+            if (
+              !(error instanceof Error) ||
+              error.message !== 'Production terminal journal is incomplete'
+            )
+              throw error
+            pendingOwnershipChecks++
+            return false
+          }
+        })
+        assert(readyIdentity, 'Native terminal ownership readiness was not established')
+        const identity = readyIdentity
+        entry.pendingOwnershipChecks = pendingOwnershipChecks
         const terminalProcess = identity.process
         assert(terminalProcess, 'Native terminal process identity unavailable')
         entry.identity = {
