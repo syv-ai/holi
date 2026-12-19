@@ -33,6 +33,7 @@ type MailInvitation = Details & {
   sentResponseStatus: InviteAnswer | null
   canRespond: boolean
   responsePending: boolean
+  changedSinceMail: boolean
 }
 
 type ResponsePresentation = {
@@ -116,5 +117,6 @@ export function projectMailInvitation({
     sentResponseStatus: response.sentStatus,
     canRespond: response.canRespond,
     responsePending: response.pending,
+    changedSinceMail: calendar?.supersedesMail === true && !response.cancelled,
   }
 }

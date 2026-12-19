@@ -276,6 +276,12 @@ function InvitationCard({
           <InvitationLink invitation={invitation} blocked={linkBlocked || stale} open={open} />
         )}
       </div>
+      {isInvitation && invitation.changedSinceMail && (
+        <p role="status" className="type-label">
+          This meeting changed after this email was sent. The details above are the current ones
+          from Calendar.
+        </p>
+      )}
       {action === 'opening' && (
         <p role="status" className="type-label">
           Checking invitation link…

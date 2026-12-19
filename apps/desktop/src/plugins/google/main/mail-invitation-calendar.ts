@@ -1688,15 +1688,13 @@ function calendarRevisionMismatch(
         event.status !== undefined &&
         event.status.toUpperCase() !==
           (materialMaster?.status?.toUpperCase() ?? material.status)) ||
-        (requiresRoster &&
-          (observedRoster === undefined ||
-            materialDigest(observedRoster) !== invitation.evidence.attendees)) ||
+        (requiresRoster && !rosterMatches(observedRoster, invitation)) ||
         !(
           matchesCurrentMaster ??
           provesChangedMaterial(invitation, event, calendarConference, htmlLink, expanded)
         )))
   )
-    return 'The Calendar details do not match this revision of the invitation'
+    return 'Calendar has different details for this meeting than this email'
   if (joinOnly && (!start || !end || !explicitFields.start))
     return 'Calendar could not verify the time of this meeting'
   if (!cancelled && invitation.unknownPredecessor)
@@ -2083,6 +2081,17 @@ function calendarRoster(event: RawEvent): string | undefined {
   return JSON.stringify(
     [...new Set(event.attendees.map(({ email }) => email!.toLowerCase()))].sort(),
   )
+}
+
+function rosterMatches(
+  observed: string | undefined,
+  { evidence, material, details }: InvitationRevision,
+): boolean {
+  if (observed === undefined) return false
+  if (materialDigest(observed) === evidence.attendees) return true
+  const guests = (emails: string[]) =>
+    JSON.stringify(emails.filter((email) => email !== details.organizer?.email))
+  return guests(JSON.parse(observed) as string[]) === guests(material.attendees)
 }
 
 function matchesCalendarProof(event: RawEvent, stored: string) {

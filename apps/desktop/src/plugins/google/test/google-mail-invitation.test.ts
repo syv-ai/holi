@@ -958,6 +958,7 @@ it('answers the current Calendar copy when the organizer revised it after this m
     end: later,
     canRespond: true,
     unavailableReason: null,
+    changedSinceMail: true,
   })
   expect(await respond('accepted')).toMatchObject({ channel: 'calendar', outcome: 'sent' })
   expect(state.calendarUpdateRequests).toEqual([
@@ -1883,6 +1884,28 @@ it.each(['', 'X-UNKNOWN'])(
     expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
   },
 )
+
+it('answers a same-sequence guest update when only Calendar lists the organizer as a guest', async () => {
+  const { state, read, respond } = await rig()
+  const prior = invite()
+  const latest = invite('REQUEST', '', 3, '20240702T090000Z').replace(
+    `ATTENDEE:mailto:${person}`,
+    `ATTENDEE:mailto:${person}\r\nATTENDEE:mailto:${guest}`,
+  )
+  state.messages = [gmailMessage('prior', 200, prior), gmailMessage('latest', 300, latest)]
+  const host = { email: organizer, self: false, responseStatus: 'accepted', comment: '' }
+  const [self, other] = event().attendees
+  state.events.set('primary', [{ ...event(), attendees: [host, self!] }])
+  expect(await read()).toMatchObject({ identity: { messageId: 'latest' }, canRespond: false })
+  await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
+
+  state.events.set('primary', [{ ...event(), attendees: [host, self!, other!] }])
+  expect(await read()).toMatchObject({ identity: { messageId: 'latest' }, canRespond: true })
+  expect(await respond('accepted')).toMatchObject({ channel: 'calendar', outcome: 'sent' })
+  expect(state.calendarUpdateRequests).toHaveLength(1)
+  expect(state.sendAttempts).toBe(0)
+})
 
 it('requires Calendar to distinguish a same-sequence change to the event status', async () => {
   const { state, read, respond } = await rig()

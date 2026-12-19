@@ -151,7 +151,12 @@ The mail-state and send-consent decisions are recorded in
   Main binds the response to the vault's linked account and exact invitation revision.
   When the organizer revised a live meeting (or series) after the mail, Calendar's
   higher sequence makes its copy the meeting: the card shows Calendar's details and
-  the RSVP patches that copy behind its ETag. An occurrence stays bound to its revision.
+  the RSVP patches that copy behind its ETag, and says the meeting changed after the
+  email. An occurrence stays bound to its revision. Two mails at the same sequence
+  (as Outlook can send an update that only adds guests) need Calendar to show the
+  newer mail's details before RSVP; its guest list is compared without the organizer,
+  whom Google lists as a guest and Outlook does not
+  ([ADR 0042](../adr/0042-organizer-free-invitation-guest-lists.md)).
   Opening a card link checks the binding revision in main without contacting Google,
   then rechecks that the reader still owns the card. A pending or refused response is
   not shown as confirmed. After a write without readback, the card keeps the meeting

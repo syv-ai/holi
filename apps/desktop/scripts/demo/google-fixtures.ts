@@ -129,6 +129,27 @@ const DELIVERY_PLAN: DemoEvent = {
   guests: [BO, CARLA],
 }
 
+const SUPPLIER_CHECK_IN: DemoEvent = {
+  id: '040000008200e00074c5b7101a82e00800000000d1b0e9f8077cdb0100000000',
+  iCalUID:
+    '040000008200E00074C5B7101A82E00800000000D1B0E9F8077CDB01000000000000000010000000B2C3D4E5F60718293A4B5C6D7E8F9001',
+  summary: 'Supplier check-in',
+  start: on(1, 'thu', '15:00'),
+  end: on(1, 'thu', '15:30'),
+  location: 'Microsoft Teams Meeting',
+  description: [
+    'Monthly check-in on deliveries and open orders.',
+    '',
+    '________________________________________________________________________________',
+    `Join the meeting now<${TEAMS_LINK}>`,
+    '________________________________________________________________________________',
+    '',
+  ].join('\n'),
+  organizer: CARLA,
+  guests: [BO],
+  sequence: 1,
+}
+
 const standups: DemoEvent[] = [0, 1].flatMap((week) =>
   (['mon', 'tue', 'wed', 'thu', 'fri'] as const).map((day) => ({
     id: `standup${week}${day}`,
@@ -200,6 +221,29 @@ export const ADA_GOOGLE: DemoAccount = {
           unread: true,
           text: "Hi all, let's walk through the Q1 delivery plan.\n\nMicrosoft Teams meeting\nJoin the meeting now",
           invitation: teamsInvite(DELIVERY_PLAN, ago(0, '08:41'), [ADA, BO, CARLA], TEAMS_LINK),
+        },
+      ],
+    },
+    {
+      subject: 'Supplier check-in',
+      labels: ['CATEGORY_PERSONAL'],
+      messages: [
+        {
+          from: CARLA,
+          to: [ADA, BO],
+          at: ago(1, '16:20'),
+          text: 'Monthly check-in on deliveries and open orders.\n\nMicrosoft Teams meeting\nJoin the meeting now',
+          invitation: teamsInvite(
+            {
+              ...SUPPLIER_CHECK_IN,
+              start: on(1, 'thu', '13:00'),
+              end: on(1, 'thu', '13:30'),
+              sequence: 0,
+            },
+            ago(1, '16:20'),
+            [ADA, BO],
+            TEAMS_LINK,
+          ),
         },
       ],
     },
@@ -367,6 +411,7 @@ export const ADA_GOOGLE: DemoAccount = {
     },
     ROADMAP_REVIEW,
     DELIVERY_PLAN,
+    SUPPLIER_CHECK_IN,
     {
       id: 'nordlysvisit',
       summary: 'Nordlys site visit',
