@@ -11,6 +11,7 @@ import { coreSeed } from '../../../main/vault/seed/core'
 import { writeVaultSettings } from '../../../main/vault/settings'
 import { MAIN_PLUGINS } from '../../main'
 import { agentCapabilities, AGENT_NAMESPACES } from '../main/host/capabilities'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 const dirs: string[] = []
 afterEach(async () => {
@@ -48,6 +49,7 @@ it('runs whatever a stale plugins.yaml pins for it', async () => {
     plugins: MAIN_PLUGINS,
     registry,
     userData: '/nowhere',
+    credentials: testCredentials,
     coreSeeds: [coreSeed(MAIN_PLUGINS.map((p) => p.info))],
     active: () => null,
     rootFor: async () => root,

@@ -10,6 +10,7 @@ import { openGoogleCache } from './cache'
 import { accountApi } from './account-api'
 import type { GoogleSession } from './session'
 import type { GoogleAccountsManager } from './accounts'
+import type { SafeStorageLike } from './token-store'
 
 export type GoogleOwner = {
   accounts: GoogleAccountsManager
@@ -20,12 +21,15 @@ export type GoogleOwner = {
 }
 const owners = new Map<string, Promise<GoogleOwner>>()
 
-export async function getGoogleOwner(userData: string): Promise<GoogleOwner> {
+export async function getGoogleOwner(
+  userData: string,
+  credentials: SafeStorageLike,
+): Promise<GoogleOwner> {
   let ownerPromise = owners.get(userData)
   if (ownerPromise === undefined) {
     ownerPromise = (async () => {
       const { createGoogleAccountsManager } = await import('./electron')
-      const accounts = await createGoogleAccountsManager(userData)
+      const accounts = await createGoogleAccountsManager(userData, credentials)
       const mailLabels = createMailLabels(userData)
       const classifierState = createMailLabelClassifierState(userData)
       const bySub = new Map<string, { data: GoogleData; session: GoogleSession }>()

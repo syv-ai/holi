@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AppCtx } from '../../../main/plugin-api'
 import { createDeliveredLog } from '../main/reminders/delivered-log'
 import { startReminders } from '../main/reminders/start'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 vi.mock('../../../main/plugin-api', async () => {
   const { readVaultStatuses } = await import('../../../main/vault/statuses')
@@ -97,6 +98,7 @@ it.each(['default', 'custom', 'unreadable'] as const)(
     const open = vi.fn<AppCtx['open']>()
     const ctx: AppCtx = {
       userData: root,
+      credentials: testCredentials,
       vaults: async () => [
         { remote: 'fixture/first', root: first },
         { remote: 'fixture/second', root: second },
@@ -138,6 +140,7 @@ it('does not scan or notify for a vault excluded by the plugin host', async () =
   const notify = vi.fn<AppCtx['notify']>()
   stop = startReminders({
     userData: root,
+    credentials: testCredentials,
     vaults: async () => [],
     scan,
     notify,

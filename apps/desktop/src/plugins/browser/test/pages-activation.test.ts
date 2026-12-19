@@ -11,6 +11,7 @@ import { browserMain } from '../main/index'
 import { presentation } from './hint-presentation'
 import type { FrameAddress } from '../main/frame-addressing'
 import type { PageHintEvent } from '../shared/page'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 const childWorldFixture = vi.hoisted(() => {
   let live = true
@@ -975,6 +976,7 @@ async function hostRig() {
     plugins: [browserMain],
     registry,
     userData: root,
+    credentials: testCredentials,
     coreSeeds: [],
     active: () => null,
     rootFor: async (remote) => {

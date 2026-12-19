@@ -79,9 +79,10 @@ function answerGoogleFrom(
 ): typeof globalThis.fetch {
   return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input)
-    if (!isGoogle(url.hostname)) return fetch(input, init)
+    const host = url.hostname.replace(/\.+$/, '')
+    if (!isGoogle(host)) return fetch(input, init)
     if (standIn === null) return offline(input, init)
-    const local = new URL(`/${url.hostname}${url.pathname}${url.search}`, standIn)
+    const local = new URL(`/${host}${url.pathname}${url.search}`, standIn)
     return fetch(new Request(local, new Request(input, init)))
   }
 }

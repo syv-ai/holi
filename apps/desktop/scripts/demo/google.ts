@@ -415,6 +415,15 @@ function overlaps(event: Event, url: URL): boolean {
   return (min === null || end > Date.parse(min)) && (max === null || start < Date.parse(max))
 }
 
+const REASONS: Record<number, string> = {
+  400: 'badRequest',
+  401: 'authError',
+  404: 'notFound',
+  412: 'conditionNotMet',
+}
+
+const refreshTokenOf = (account: DemoAccount) => `${account.accessToken}-refresh`
+
 class Status extends Error {
   constructor(
     readonly status: number,
@@ -464,10 +473,12 @@ function gmailRoutes(box: Mailbox, method: string, path: string[], url: URL, bod
   const send = (raw: string, threadId?: string, labels = ['SENT']) => {
     const root = parseRaw(Buffer.from(raw, 'base64url').toString('utf8'))
     root.headers = [
-      ...root.headers.filter((h) => !['from', 'date', 'message-id'].includes(h.name.toLowerCase())),
+      ...root.headers.filter((h) => !['from', 'date'].includes(h.name.toLowerCase())),
       { name: 'From', value: address(box.account) },
       { name: 'Date', value: rfc2822(new Date()) },
-      { name: 'Message-ID', value: `<${randomBytes(8).toString('hex')}@mail.gmail.com>` },
+      ...(headerValue(root.headers, 'Message-ID') === undefined
+        ? [{ name: 'Message-ID', value: `<${randomBytes(8).toString('hex')}@mail.gmail.com>` }]
+        : []),
     ]
     const thread = threadId && box.thread(threadId).length ? threadId : box.id()
     return box.store(thread, labels, root)
@@ -801,7 +812,6 @@ function peopleRoutes(box: Mailbox, path: string[]): unknown {
 
 export interface GoogleStandIn {
   origin: string
-  requests: string[]
   close(): Promise<void>
 }
 
@@ -809,7 +819,6 @@ export async function startGoogleStandIn(accounts: DemoAccount[]): Promise<Googl
   const boxes = new Map(
     accounts.map((account) => [account.accessToken, new Mailbox(account)] as const),
   )
-  const requests: string[] = []
   const server = createServer((req, res) => {
     void answer(req, res).catch((error: unknown) => {
       const status = error instanceof Status ? error.status : 500
@@ -818,7 +827,7 @@ export async function startGoogleStandIn(accounts: DemoAccount[]): Promise<Googl
         error: {
           code: status,
           message: String((error as Error).message),
-          errors: [{ reason: 'notFound' }],
+          errors: [{ reason: REASONS[status] ?? 'backendError' }],
         },
       })
     })
@@ -827,18 +836,19 @@ export async function startGoogleStandIn(accounts: DemoAccount[]): Promise<Googl
     const method = req.method ?? 'GET'
     const url = new URL(req.url ?? '/', 'http://stand-in')
     const [host, ...path] = url.pathname.split('/').filter(Boolean)
-    requests.push(`${method} https://${host}/${path.join('/')}`)
     const text = await new Promise<string>((done) => {
       const chunks: Buffer[] = []
       req.on('data', (chunk: Buffer) => chunks.push(chunk))
       req.on('end', () => done(Buffer.concat(chunks).toString('utf8')))
     })
-    if (host === 'oauth2.googleapis.com')
-      return reply(
-        res,
-        200,
-        path[0] === 'token' ? { access_token: 'holi-demo-refreshed', expires_in: 3600 } : {},
-      )
+    if (host === 'oauth2.googleapis.com' && path[0] === 'token') {
+      const refresh = new URLSearchParams(text).get('refresh_token')
+      const account = accounts.find((a) => refreshTokenOf(a) === refresh)
+      return account
+        ? reply(res, 200, { access_token: account.accessToken, expires_in: 3600 })
+        : reply(res, 400, { error: 'invalid_grant' })
+    }
+    if (host === 'oauth2.googleapis.com') return reply(res, 200, {})
     const token = (req.headers.authorization ?? '').replace(/^Bearer /, '')
     const box = boxes.get(token)
     if (!box) return reply(res, 401, { error: { code: 401, message: 'Invalid Credentials' } })
@@ -864,7 +874,6 @@ export async function startGoogleStandIn(accounts: DemoAccount[]): Promise<Googl
   const { port } = server.address() as AddressInfo
   return {
     origin: `http://127.0.0.1:${port}`,
-    requests,
     close: () => new Promise((done) => server.close(() => done())),
   }
 }
@@ -884,12 +893,12 @@ export async function writeGoogleProfile(
   const client = { id: GOOGLE_CLIENT_ID, source: 'shipped' as const }
   const grants = Object.fromEntries(
     Object.values(byVault).map((account) => [
-      account.sub,
+      googleConnectionId('$grant', client.id, account.sub),
       {
         sub: account.sub,
         email: account.email,
         accessToken: account.accessToken,
-        refreshToken: 'holi-demo-not-a-refresh-token',
+        refreshToken: refreshTokenOf(account),
         expiresAt: Date.now() + 365 * 86_400_000,
         scopes: [...GOOGLE_SCOPES],
         client,

@@ -18,6 +18,7 @@ import { harnessCapabilities } from '../main/harness/capabilities'
 import type { HarnessRegistry } from '../main/harness/registry'
 import { AgentProbeCleanupError, createAgentProbeOwner } from '../main/probe-owner'
 import { versionCapabilities } from '../main/version'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 vi.mock('../../../main/plugin-api', async (actual) => ({
   ...(await actual<typeof import('../../../main/plugin-api')>()),
@@ -257,6 +258,7 @@ test.each(['leave', 'reconcile', 'shutdown'] as const)(
       active: () => null,
       rootFor: async () => vault.root,
       userData: '/data',
+      credentials: testCredentials,
       coreSeeds: [],
       readSettings: async () =>
         resolveVaultSettings({ app: null, appLocal: null, plugins: null, pluginsLocal: null }, [

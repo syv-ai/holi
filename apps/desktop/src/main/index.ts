@@ -23,6 +23,7 @@ import {
   nativeImage,
   net,
   protocol,
+  safeStorage,
   webContents,
   webFrameMain,
   session as electronSession,
@@ -114,10 +115,8 @@ import { publishCliEndpoint, type CliEndpoint } from './bridge/cli-endpoint'
 import { createCliTargetResolver } from './bridge/cli-target'
 import { createVaultCliInstallations } from './bridge/vault-cli'
 import { enterDemoMode } from './demo-mode'
-import { keepCredentialsIn } from './credential-storage'
 
 const demo = enterDemoMode(app)
-if (demo) keepCredentialsIn(demo.credentials)
 configureSnapshotProfile(app.isPackaged, demo !== null)
 
 install(MAIN_PLUGINS)
@@ -490,6 +489,7 @@ async function main(): Promise<void> {
     plugins: MAIN_PLUGINS,
     registry: capabilities,
     userData: userDataDir,
+    credentials: demo?.credentials ?? safeStorage,
     coreSeeds: CORE_SEEDS,
     release: app.getVersion(),
     active: () => host.active(),

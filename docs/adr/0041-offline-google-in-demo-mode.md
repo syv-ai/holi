@@ -1,4 +1,4 @@
-# 0040: Offline Google in demo mode
+# 0041: Offline Google in demo mode
 
 - Status: Accepted
 - Date: 2026-12-19
@@ -31,9 +31,12 @@ sends every request for a Google host to the loopback origin in `HOLI_DEMO_GOOGL
 fails it as offline when that is unset), passing every other host through unchanged.
 The renderer's default session cancels requests to Google hosts (sender favicons) with
 `onBeforeSendHeaders`, the one `webRequest` event core leaves free on that session.
-Credentials are read through `credentialStorage()` (`main/credential-storage.ts`, in
-the plugin API), which is Electron `safeStorage` normally and a plaintext store in demo
-mode, so the demo never touches the keychain.
+Plugins get their credential storage from their context (`ctx.credentials`, beside
+`ctx.userData`): main passes Electron `safeStorage` normally and the demo's plaintext store
+in demo mode, so the Google tokens and client and the transcription key never reach the
+keychain in a demo. GitHub needs no such switch: in demo mode main never builds the real
+GitHub session, it loads the demo session from a plaintext file. So the demo never
+touches the keychain.
 
 The stand-in and its data belong to the demo tooling, not to the app:
 `apps/desktop/scripts/demo/google.ts` serves the slice of Gmail v1, Calendar v3 and

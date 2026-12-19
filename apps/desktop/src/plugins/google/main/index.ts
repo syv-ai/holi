@@ -23,7 +23,7 @@ export const googleMain: MainPlugin = {
   seed: googleSeed,
   background: {
     async start(ctx) {
-      const owner = await getGoogleOwner(ctx.userData)
+      const owner = await getGoogleOwner(ctx.userData, ctx.credentials)
       const reminders = startCalendarReminders({
         ctx: {
           vaults: ctx.vaults,
@@ -48,7 +48,7 @@ export const googleMain: MainPlugin = {
     },
   },
   async activate(ctx) {
-    const ownerPromise = getGoogleOwner(ctx.userData)
+    const ownerPromise = getGoogleOwner(ctx.userData, ctx.credentials)
     const { accounts, dataForSession, mailInvitations, mailAttention, mailLabels } =
       await ownerPromise
     for (const connection of accounts.list(ctx.remote)) {

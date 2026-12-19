@@ -165,7 +165,8 @@ in `<specs dir>/output/<test>/video.webm`, which every run clears. The app runs 
 (`docs/architecture.md`, State outside the repo): offline to GitHub, on a throwaway profile, never
 yours. Google is connected for the demo vault against a local stand-in with seeded mail and
 a calendar (`scripts/demo/google-fixtures.ts`, where a message or an event is added); open
-them with `openView(page, 'Mail')` and `openView(page, 'Calendar')`. It needs the system `ffmpeg`.
+them with `openView(page, 'Mail')` and `openView(page, 'Calendar')`, and pick a mail folder with
+`openMailbox(page, 'Sent')`. It needs the system `ffmpeg`.
 
 ## Desktop renderer
 

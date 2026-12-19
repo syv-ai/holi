@@ -30,7 +30,7 @@ export const transcribeMain: MainPlugin = {
     const fetchImpl = (url: string, init: RequestInit) => fetch(url, init)
     const services = jsonFileStore(join(ctx.userData, 'speech-service.json'), parseServiceFile)
     const speechKey = createSpeechKey({
-      store: speechKeyStore(ctx.userData),
+      store: speechKeyStore(ctx.userData, ctx.credentials),
       vaultEnv: () => readVaultEnv(ctx.root),
       service: () => services.read(),
       fetch: fetchImpl,
