@@ -10,6 +10,7 @@ import {
   logicalLineSeparator,
   STRUCTURAL_CONTAINERS,
 } from './rich-text-vim-range'
+import { applyMutation, planLineRange } from './rich-text-vim-lines'
 
 function cappedCount(count: number) {
   return Math.min(999, Math.max(1, count))
@@ -68,29 +69,13 @@ export function replaceVimRegisterSelection(
   register: VimRegister,
   count: number,
   closeHistoryBoundary: () => void,
-  cut = false,
 ) {
   const head = (lineAt(view.state, from) ?? lineAt(view.state, from + 1))?.block
-  let content = repeatVimRegister(
+  const content = repeatVimRegister(
     register,
     count,
     head ? logicalLineSeparator(view.state, head) : null,
   )
-  if (cut && content.openStart === 0 && content.content.firstChild?.isBlock) {
-    const tail = lineAt(view.state, to)?.block
-    const first = content.content.firstChild
-    const last = content.content.lastChild
-    if (
-      !head ||
-      !tail ||
-      !first.isTextblock ||
-      !last?.isTextblock ||
-      !first.hasMarkup(head.node.type, head.node.attrs) ||
-      !last.hasMarkup(tail.node.type, tail.node.attrs)
-    )
-      return false
-    content = new Slice(content.content, 1, 1)
-  }
   const tr = closeHistory(view.state.tr.replaceRange(from, to, content))
   try {
     tr.doc.check()
@@ -102,6 +87,30 @@ export function replaceVimRegisterSelection(
   } catch {
     return false
   }
+}
+
+export function putVimLines(
+  view: EditorView,
+  anchor: number,
+  cursor: number,
+  register: VimRegister,
+  count: number,
+  closeHistoryBoundary: () => void,
+): true | string {
+  const head = lineAt(view.state, Math.min(anchor, cursor))?.block
+  const content = repeatVimRegister(
+    register,
+    count,
+    head ? logicalLineSeparator(view.state, head) : null,
+  )
+  const plan = planLineRange(view.state, anchor, cursor, { kind: 'p', content })
+  if (plan.kind === 'rejected') return plan.feedback
+  if (!plan.mutation) return 'Vim register does not fit at this position; no text was changed'
+  const tr = closeHistory(applyMutation(view.state.tr, plan.mutation))
+  tr.setSelection(TextSelection.near(tr.doc.resolve(plan.caret), 1)).scrollIntoView()
+  view.dispatch(tr)
+  closeHistoryBoundary()
+  return true
 }
 
 export function pasteVimRegister(
@@ -194,17 +203,27 @@ export function pasteVimRegister(
     ) {
       if (separator) {
         const repeated = content.content
-        const fragment =
-          key === 'p'
+        const heading = line.block.node.type.name === 'heading'
+        const fragment = heading
+          ? Fragment.from(view.state.schema.nodes.paragraph!.create(null, repeated))
+          : key === 'p'
             ? Fragment.from(separator).append(repeated)
             : repeated.append(Fragment.from(separator))
-        const atLine = key === 'p' ? line.to : line.from
+        const atLine = heading
+          ? key === 'p'
+            ? line.block.to + 1
+            : line.block.from - 1
+          : key === 'p'
+            ? line.to
+            : line.from
         const tr = closeHistory(view.state.tr.insert(atLine, fragment))
         try {
           tr.doc.check()
           view.dispatch(
             tr
-              .setSelection(TextSelection.near(tr.doc.resolve(atLine + (key === 'p' ? 1 : 0)), 1))
+              .setSelection(
+                TextSelection.near(tr.doc.resolve(atLine + (heading || key === 'p' ? 1 : 0)), 1),
+              )
               .scrollIntoView(),
           )
           closeHistoryBoundary()

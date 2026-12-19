@@ -1,6 +1,7 @@
 import { TextSelection, type EditorState } from '@tiptap/pm/state'
 
-export const STRUCTURAL_CONTAINERS = ['tableCell', 'tableHeader', 'listItem', 'taskItem']
+export const TABLE_CELLS = ['tableCell', 'tableHeader']
+export const STRUCTURAL_CONTAINERS = [...TABLE_CELLS, 'listItem', 'taskItem']
 
 export function textBlocks(state: EditorState) {
   const result: { from: number; to: number; node: typeof state.doc }[] = []
@@ -72,7 +73,13 @@ export function logicalLineSeparator(
   state: EditorState,
   block: ReturnType<typeof textBlocks>[number],
 ) {
-  return block.node.type.name === 'codeBlock' || block.node.textContent.includes('\n')
+  let hardBreak = cellAt(state, block.from) !== null
+  if (!block.node.textContent.includes('\n'))
+    block.node.descendants((node) => {
+      if (node.type.name === 'hardBreak') hardBreak = true
+      return !hardBreak
+    })
+  return block.node.type.name === 'codeBlock' || !hardBreak
     ? state.schema.text('\n')
     : (state.schema.nodes.hardBreak?.create() ?? null)
 }
@@ -82,37 +89,6 @@ export function logicalLineAt(state: EditorState, pos: number) {
   return block
     ? (logicalLines(block).find((line) => pos >= line.from && pos <= line.to) ?? null)
     : null
-}
-
-export function logicalLineDeletion(
-  lines: ReturnType<typeof logicalLines>,
-  firstIndex: number,
-  lastIndex: number,
-  consumeFollowingSeparator = false,
-) {
-  const first = lines[firstIndex]
-  const last = lines[lastIndex]
-  if (!first || !last) return null
-  const previous = lines[firstIndex - 1]
-  const next = lines[lastIndex + 1]
-  return {
-    from: previous ? previous.to : first.from,
-    to: next && !previous && consumeFollowingSeparator ? next.from : last.to,
-    contentFrom: first.from,
-    contentTo: last.to,
-    caret: next?.from ?? previous?.from ?? first.from,
-  }
-}
-
-export function logicalLineChange(
-  lines: ReturnType<typeof logicalLines>,
-  firstIndex: number,
-  lastIndex: number,
-) {
-  const first = lines[firstIndex]
-  const last = lines[lastIndex]
-  if (!first || !last) return null
-  return { from: first.from, to: last.to }
 }
 
 export function normalCaret(state: EditorState, position: number) {
@@ -142,4 +118,15 @@ export function safeRange(state: EditorState, from: number, to: number) {
     const nested = containerAt(state, block.from)
     return origin?.pos === nested?.pos && origin?.type === nested?.type
   })
+}
+
+function cellAt(state: EditorState, pos: number) {
+  const $pos = state.doc.resolve(pos)
+  for (let depth = $pos.depth; depth > 0; depth--)
+    if (TABLE_CELLS.includes($pos.node(depth).type.name)) return $pos.before(depth)
+  return null
+}
+
+export function sameCell(state: EditorState, from: number, to: number) {
+  return cellAt(state, from) === cellAt(state, to)
 }

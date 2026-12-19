@@ -5,8 +5,13 @@ import type { EditorView } from '@tiptap/pm/view'
 import { closeHistory, undo, redo } from '@tiptap/pm/history'
 import { requestHostHints } from '@/lib/host-hints'
 import { clearExtraSelections } from './multi-cursor'
-import { pasteVimRegister, replaceVimRegisterSelection } from './rich-text-vim-register'
+import {
+  pasteVimRegister,
+  putVimLines,
+  replaceVimRegisterSelection,
+} from './rich-text-vim-register'
 import type { VimRegister } from './rich-text-vim-register'
+import { applyMutation, CROSSES_CELL } from './rich-text-vim-lines'
 import { planVimOperator, resolveVimMotion, resolveVimVisualRange } from './rich-text-vim-operator'
 import type { VimOperatorRequest } from './rich-text-vim-operator'
 import {
@@ -154,9 +159,9 @@ function moveVisualSelection(
     destination,
     current.visualLinewise,
   )
-  if (!range || !safeRange(view.state, range.from, range.to)) {
+  if (!range) {
     clearTransient(view)
-    settings.onFeedback?.('Vim selection crosses a list or table; no text was changed')
+    settings.onFeedback?.(crossing(current.visualLinewise))
     return false
   }
   view.dispatch(
@@ -168,6 +173,10 @@ function moveVisualSelection(
       .scrollIntoView(),
   )
   return true
+}
+
+function crossing(linewise: boolean) {
+  return linewise ? CROSSES_CELL : 'Vim selection crosses a list or table; no text was changed'
 }
 
 function setVisualSelection(view: EditorView, anchor: number, head: number, linewise: boolean) {
@@ -357,12 +366,7 @@ function executeVimOperator(
     )
     return
   }
-  let tr = view.state.tr
-  const edits = plan.mutation.kind === 'sequence' ? plan.mutation.edits : [plan.mutation]
-  for (const edit of edits) {
-    if (edit.kind === 'delete') tr.delete(edit.range.from, edit.range.to)
-    else tr.replaceWith(edit.range.from, edit.range.to, edit.replacement.content)
-  }
+  let tr = applyMutation(view.state.tr, plan.mutation)
   try {
     tr.doc.check()
     tr.setSelection(TextSelection.near(tr.doc.resolve(plan.caret.position), plan.caret.bias))
@@ -478,6 +482,7 @@ function handleNormal(
     const count = cappedCount(current.count)
     if (
       (key === 'j' || key === 'k') &&
+      !current.visualLinewise &&
       crossesContainerMotion(view.state, visualOrigin, key === 'j' ? 1 : -1, count)
     ) {
       clearTransient(view)
@@ -527,18 +532,16 @@ function handleNormal(
       const index = all.findIndex((candidate) => candidate.from === line?.from)
       const target = all[Math.min(all.length - 1, index + current.count - 1)]
       if (target) visualHead = target.from
-      const range = resolveVimVisualRange(view.state, anchor, visualHead, true)
-      if (!range || !safeRange(view.state, range.from, range.to)) {
+      if (!resolveVimVisualRange(view.state, anchor, visualHead, true)) {
         update({ ...resetTransient(current) })
-        settings.onFeedback?.('Vim selection crosses a list or table; no text was changed')
+        settings.onFeedback?.(crossing(true))
         event.preventDefault()
         return true
       }
     }
-    const range = resolveVimVisualRange(view.state, anchor, visualHead, key === 'V')
-    if (!range || !safeRange(view.state, range.from, range.to)) {
+    if (!resolveVimVisualRange(view.state, anchor, visualHead, key === 'V')) {
       clearTransient(view)
-      settings.onFeedback?.('Vim selection crosses a list or table; no text was changed')
+      settings.onFeedback?.(crossing(key === 'V'))
       event.preventDefault()
       return true
     }
@@ -578,57 +581,50 @@ function handleNormal(
     return true
   }
   if (current.visualAnchor !== null && (key === 'p' || key === 'P') && current.register) {
-    const plan = planVimOperator(view.state, {
+    const anchor = current.visualAnchor
+    const cursor = current.visualCursor ?? anchor
+    const yank = planVimOperator(view.state, {
       operator: 'y',
-      target: {
-        kind: 'visual',
-        anchor: current.visualAnchor,
-        cursor: current.visualCursor ?? current.visualAnchor,
-        linewise: current.visualLinewise,
-      },
+      target: { kind: 'visual', anchor, cursor, linewise: current.visualLinewise },
     })
-    const range = resolveVimVisualRange(
-      view.state,
-      current.visualAnchor,
-      current.visualCursor ?? current.visualAnchor,
-      current.visualLinewise,
-    )
-    if (plan.kind === 'ready' && range && safeRange(view.state, range.from, range.to)) {
-      const replaced = replaceVimRegisterSelection(
-        view,
-        range.from,
-        range.to,
-        current.register,
-        current.count,
-        () => closeHistoryBoundary(view),
-        range.cut,
+    const range = resolveVimVisualRange(view.state, anchor, cursor, current.visualLinewise)
+    const outcome =
+      yank.kind !== 'ready' || !range
+        ? crossing(current.visualLinewise)
+        : current.visualLinewise
+          ? putVimLines(view, anchor, cursor, current.register, current.count, () =>
+              closeHistoryBoundary(view),
+            )
+          : replaceVimRegisterSelection(
+              view,
+              range.from,
+              range.to,
+              current.register,
+              current.count,
+              () => closeHistoryBoundary(view),
+            ) || 'Vim register does not fit at this position; no text was changed'
+    if (outcome === true && yank.kind === 'ready') {
+      const latest = KEY.getState(view.state) ?? current
+      view.dispatch(
+        view.state.tr
+          .setMeta(KEY, {
+            ...resetTransient(latest),
+            mode: 'normal',
+            register: yank.register,
+            count: 0,
+          })
+          .setMeta('addToHistory', false),
       )
-      if (replaced) {
-        const latest = KEY.getState(view.state) ?? current
-        view.dispatch(
-          view.state.tr
-            .setMeta(KEY, {
-              ...resetTransient(latest),
-              mode: 'normal',
-              register: plan.register,
-              count: 0,
-            })
-            .setMeta('addToHistory', false),
-        )
-      } else {
-        clearTransient(view)
-        settings.onFeedback?.('Vim register does not fit at this position; no text was changed')
-      }
     } else {
       clearTransient(view)
-      settings.onFeedback?.('Vim selection crosses a list or table; no text was changed')
+      if (outcome !== true) settings.onFeedback?.(outcome)
     }
     event.preventDefault()
     return true
   }
-  if (current.visualAnchor !== null && (key === 'd' || key === 'c' || key === 'y')) {
+  if (current.visualAnchor !== null && (key === 'd' || key === 'c' || key === 'y' || key === 'x')) {
     executeVimOperator(view, settings, current, {
-      operator: key,
+      operator: key === 'x' ? 'd' : key,
       target: {
         kind: 'visual',
         anchor: current.visualAnchor,
