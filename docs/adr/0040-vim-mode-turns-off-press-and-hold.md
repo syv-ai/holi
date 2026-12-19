@@ -28,14 +28,16 @@ renderer's local storage, the same on every vault.
 While Vim mode is on, Holi sets `ApplePressAndHoldEnabled` to false in its own defaults
 domain; when it is off, Holi removes that key so the system-wide choice applies again,
 rather than writing true. The renderer reports the preference to main on start and on
-every change (`holi:vimKeyRepeat`), and main writes it with `systemPreferences`. Other
-platforms do nothing.
+every change (`holi:vimKeyRepeat`), and main writes it with `systemPreferences`. Only a
+packaged Holi acts on it; an unpackaged build and other platforms do nothing.
 
 ## Consequences
 
-With Vim mode on, held keys repeat in every Holi text field, and the accent popup is gone
-there too, insert mode included; accents remain available through dead keys and the
+With Vim mode on, held keys repeat everywhere in Holi, because the default belongs to the
+whole process: every editor and text field (insert mode included), terminals and agent
+sessions, and pages in the built-in browser. The accent popup is gone in all of them; accents remain available through dead keys and the
 character viewer. A change to this default is only known to apply when an app starts, so
 turning Vim mode on or off is promised to take effect at Holi's next launch. The value persists in Holi's defaults domain, so
-it is already right at startup. An unpackaged build (`pnpm dev`, demo recordings) writes
-Electron's own domain, `com.github.Electron`, never the packaged app's `ai.syv.holi`.
+it is already right at startup. An unpackaged build (`pnpm dev`, demo recordings) shares
+Electron's own domain, `com.github.Electron`, with every other unpackaged Electron app, so
+it writes nothing: the behaviour exists only in a packaged Holi (`ai.syv.holi`).

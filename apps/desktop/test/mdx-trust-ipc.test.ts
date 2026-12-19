@@ -23,6 +23,7 @@ vi.mock('electron', () => ({
     },
   },
   shell: { openExternal: ipc.effects, showItemInFolder: ipc.effects },
+  systemPreferences: { setUserDefault: ipc.effects, removeUserDefault: ipc.effects },
 }))
 
 import { registerIpc, listenForPluginMessages, createRendererFlushChannel } from '../src/main/ipc'
@@ -70,6 +71,13 @@ describe('application IPC authorization', () => {
     }
     for (const channel of ['holi:appearance', 'holi:dockIcon', 'holi:startDrag']) {
       ipc.listeners.get(channel)!(event, 'dark')
+    }
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    try {
+      ipc.listeners.get('holi:vimKeyRepeat')!(event, true as never)
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
     }
     expect(ipc.effects).not.toHaveBeenCalled()
   })
