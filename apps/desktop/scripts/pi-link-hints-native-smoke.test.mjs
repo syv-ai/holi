@@ -12,14 +12,17 @@ const receipt = (path, theme) => ({
     terminalId: 'native-pi-hint-terminal',
     nativePid: 123,
   },
-  observations: [
-    'hint-retained-at-a',
-    'b-rendered-before-rejection',
-    'a-rendered-before-rejection',
-    'fresh-hint-activated',
-  ],
-  opened: ['https://example.invalid/fixture'],
-  ptyWritesUnchanged: true,
+  stages: ['initial-a', 'rejected-b', 'rejected-restored-a', 'fresh-activation'].map(
+    (stage, index) => ({
+      stage,
+      account: ['isolated-native-fixture', 'other', 'isolated-native-fixture', 'isolated-native-fixture'][index],
+      sessionId: 'native-pi-hint-session',
+      terminalId: 'native-pi-hint-terminal',
+      native: { pid: 123, ppid: 1, pgid: 123, start: '1', command: 'pi', alive: true },
+      opened: index === 3 ? ['https://example.invalid/fixture'] : [],
+      writes: [],
+    }),
+  ),
 })
 
 test('accepts one complete live ownership receipt for each caller and theme', () => {
@@ -37,7 +40,16 @@ test('rejects missing, duplicate, or false-pass transition evidence', () => {
   assert.throws(() => validateAccountTransitionReceipts([...complete, complete[0]]))
   assert.throws(() =>
     validateAccountTransitionReceipts(
-      complete.map((item, index) => (index === 0 ? { ...item, ptyWritesUnchanged: false } : item)),
+      complete.map((item, index) =>
+        index === 0
+          ? {
+              ...item,
+              stages: item.stages.map((stage, stageIndex) =>
+                stageIndex === 1 ? { ...stage, opened: ['https://unexpected.invalid'] } : stage,
+              ),
+            }
+          : item,
+      ),
     ),
   )
 })
