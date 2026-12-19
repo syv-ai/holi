@@ -834,6 +834,10 @@ async function run() {
               terminalControls: await evaluate(
                 'document.querySelector("[data-session-terminal]")?.querySelectorAll("button,a,[role=button],[data-hint-target]").length ?? 0',
               ),
+              outputBytes:
+                selected === primary
+                  ? output.length
+                  : Buffer.byteLength(protocol.get(selected.terminalId)?.output ?? ''),
             }
           }
           const nativeSize = async () => {
@@ -1059,6 +1063,8 @@ async function run() {
                 },
                 wait,
                 capture,
+                readinessRetired: (retirement: Record<string, unknown>) =>
+                  trace({ phase: 'resize-hint-readiness-retired', ...retirement }),
                 resizeWindow,
                 restoreWindow,
                 settle: () => pause(350),

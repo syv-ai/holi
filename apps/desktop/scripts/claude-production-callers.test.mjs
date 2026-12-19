@@ -231,6 +231,7 @@ test('native Bash cancellation needs positive refusal evidence, not absence or a
 function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {}) {
   const state = {
     identityReady: true,
+    outputBytes: 100,
     displayedRemote: 'fixture/owner-A',
     displayedLogin: 'synthetic-fixture-A',
     identity: {
@@ -282,8 +283,13 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
       })
     },
     async wait(label, predicate) {
-      if (!(await predicate())) await nextTurn()
-      assert.equal(await predicate(), true, label)
+      for (let remaining = 8; remaining > 0; remaining--) {
+        if (await predicate()) return
+        await nextTurn()
+      }
+      const error = new Error(label)
+      error.code = 'FIXTURE_WAIT_DEADLINE'
+      throw error
     },
     async capture(stage) {
       captures.push(stage)
@@ -365,9 +371,9 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
       return current
     },
     async hintKey(key) {
-      assert(hintsActive)
+      if (!hintsActive) return
       const target = state.hints.find((hint) => hint.key === key)
-      assert(target)
+      if (!target) return
       setImmediate(() => state.opened.push(target.target))
       state.hints = []
       hintsActive = false
@@ -469,6 +475,99 @@ test('constructed scenario rejects old account targets and opens a freshly disco
   assert(captures.includes('native-account-fresh-hints'))
   assert(captures.includes('native-account-fresh-activated'))
 })
+
+function resizeReadinessDriver(fault) {
+  const fixture = syntheticLinkDriver()
+  const { driver, state } = fixture
+  const capture = driver.capture.bind(driver)
+  const hints = driver.hints.bind(driver)
+  const key = driver.hintKey.bind(driver)
+  let resized = false
+  let redraws = 0
+  let activations = 0
+  let staleDispatches = 0
+  let baseline
+  const restore = driver.restoreWindow.bind(driver)
+  driver.restoreWindow = async () => {
+    const result = await restore()
+    resized = true
+    baseline = structuredClone(state)
+    return result
+  }
+  driver.hints = async (scope) => {
+    await hints(scope)
+    if (resized && redraws > 0)
+      state.hints = state.hints.map((hint, index) => ({
+        ...hint,
+        key: index === 0 ? 'c' : 'd',
+      }))
+  }
+  driver.capture = async (stage) => {
+    await capture(stage)
+    if (stage !== 'native-restored-fresh-hints') return
+    if (redraws === 0 || fault === 'continuous-redraw') {
+      redraws++
+      if (fault !== 'missing-without-output' && fault !== 'failed-activation') {
+        state.outputBytes += 32
+        driver.presentation++
+      }
+      if (fault !== 'failed-activation') await driver.clearHints()
+    }
+  }
+  driver.hintKey = async (value) => {
+    if (resized) {
+      activations++
+      if (!state.hints.some((hint) => hint.key === value)) staleDispatches++
+      if (fault === 'failed-activation') {
+        state.outputBytes += 32
+        driver.presentation++
+        await driver.clearHints()
+        return
+      }
+    }
+    await key(value)
+  }
+  return {
+    ...fixture,
+    observations: () => ({ redraws, activations, staleDispatches, baseline }),
+  }
+}
+
+test('resize readiness rejects a capture-retired key and opens only a genuinely fresh original target', async () => {
+  const { driver, state, observations } = resizeReadinessDriver('capture-redraw')
+  const outcome = await runClaudeProductionScenario({ scenario: 'native-link-hint', driver })
+  assert.equal(outcome.ok, true)
+  const { activations, staleDispatches, baseline } = observations()
+  assert.equal(staleDispatches, 0, 'A retired key reached trusted dispatch')
+  assert.equal(activations, 1, 'Fresh recovery must activate once')
+  assert.deepEqual(state.opened, [
+    ...baseline.opened,
+    'https://example.invalid/holi-1169-recovery',
+    'http://example.invalid/holi-1169-recovery',
+    'https://example.invalid/holi-1169-recovery',
+  ])
+  assert.equal(state.inputCount, baseline.inputCount)
+  assert.deepEqual(state.identity, baseline.identity)
+  assert.deepEqual(state.owners, baseline.owners)
+  assert(outcome.resizeEvidence.readinessRetirements.length > 0)
+})
+
+for (const fault of ['missing-without-output', 'failed-activation', 'continuous-redraw']) {
+  test(`resize readiness fails without dispatch retries: ${fault}`, async () => {
+    const { driver, state, observations } = resizeReadinessDriver(fault)
+    await assert.rejects(
+      runClaudeProductionScenario({ scenario: 'native-link-hint', driver }),
+      fault === 'missing-without-output' ? undefined : { code: 'FIXTURE_WAIT_DEADLINE' },
+    )
+    const { activations, staleDispatches, baseline } = observations()
+    assert.equal(activations, fault === 'failed-activation' ? 1 : 0)
+    assert.equal(staleDispatches, 0)
+    assert.deepEqual(state.opened, baseline.opened)
+    assert.equal(state.inputCount, baseline.inputCount)
+    assert.deepEqual(state.identity, baseline.identity)
+    assert.deepEqual(state.owners, baseline.owners)
+  })
+}
 
 test('Bash cancellation completes without an account driver or account evidence', async () => {
   const { driver, state, captures } = syntheticLinkDriver({ bash: true })
