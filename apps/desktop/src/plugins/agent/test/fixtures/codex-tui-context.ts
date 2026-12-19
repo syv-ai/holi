@@ -35,7 +35,7 @@ export async function createCodexTuiContext({
   bin: string
   bridge: BridgeServer
   remote: string
-  mode: 'success' | 'approval'
+  mode: 'success' | 'approval' | 'held'
   assistantText?: string
   onOwned(record: { directory: string | null; removed: boolean; nativeDrained: boolean }): void
   startOwnedPty?: (options: Record<string, unknown>) => Promise<NativeHandle>
