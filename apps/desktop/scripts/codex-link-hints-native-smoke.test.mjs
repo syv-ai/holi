@@ -4,6 +4,7 @@ import {
   validateAccountTransitionReceipts,
   validateActiveResponseInterruptionReceipts,
   validatePointerActivationReceipts,
+  validateVaultNavigationReceipts,
 } from './codex-link-hints-native-smoke-receipts.mjs'
 
 const makeReceipt = (path, theme) => ({
@@ -400,4 +401,206 @@ test('recognizes painted reply text spanning native OCR lines', () => {
   const receipts = interruptionMatrix()
   receipts[0].recovery.recognized = ['Allow this tool? Yes No.', 'command example']
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+const navigationEvidence = () => {
+  const owners = ['fixture/codex-links', 'fixture/codex-links-other'].map((remote, index) => ({
+    remote,
+    sessionId: index === 0 ? 'pabcdef012345' : 'p123456abcdef',
+    terminalId: `12345678-1234-4234-8234-123456789ab${index}`,
+    registered: true,
+    physicalIds: [
+      {
+        remote,
+        sessionId: index === 0 ? 'pabcdef012345' : 'p123456abcdef',
+        terminalId: `12345678-1234-4234-8234-123456789ab${index}`,
+        generation: `generation-${index}`,
+        nativePid: 123 + index,
+        receipt: null,
+      },
+    ],
+    native: {
+      pid: 123 + index,
+      ppid: 1,
+      pgid: 123 + index,
+      start: `start-${index}`,
+      command: 'codex',
+      alive: true,
+    },
+    writes: [],
+    ready: true,
+  }))
+  const receipts = ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => ({
+      path,
+      theme,
+      action: 'vault-a-b-a-fresh-activation',
+      status: 'pass',
+      stages: [
+        'initial-a',
+        'rejected-b',
+        'rejected-restored-a',
+        'rejected-after-fresh-discovery',
+        'fresh-activation',
+      ].map((stage, index) => {
+        const owner = owners[index === 1 ? 1 : 0]
+        return {
+          stage,
+          owners: structuredClone(owners),
+          presentation: {
+            epoch: 10 + Math.min(index, 2),
+            remote: owner.remote,
+            sessionId: owner.sessionId,
+            terminalId: owner.terminalId,
+            account: 'isolated-native-fixture',
+            path,
+            theme,
+            visible: true,
+          },
+          mainPresentation: {
+            epoch: 20 + Math.min(index, 2),
+            remote: owner.remote,
+            sessionId: owner.sessionId,
+            terminalId: owner.terminalId,
+            live: true,
+          },
+          displayedTerminalId: owner.terminalId,
+          selectedSessionId: owner.sessionId,
+          staleAccepted: index === 0 ? null : false,
+          freshDiscovered: index >= 3,
+          freshUrl: index >= 3 ? 'https://example.invalid/fixture' : null,
+          opened: index === 4 ? ['https://example.invalid/fixture'] : [],
+          writesBefore: [],
+          writes: [],
+        }
+      }),
+    })),
+  )
+  return {
+    receipts,
+    cleanup: {
+      electronClosed: true,
+      bridgeClosed: true,
+      listenersAbsent: true,
+      rootRemoved: true,
+      owners: owners.map(({ remote, sessionId, terminalId, physicalIds }) => ({
+        remote,
+        sessionId,
+        terminalId,
+        physicalIds,
+        drained: true,
+        processesAbsent: true,
+        groupAbsent: true,
+        profileRemoved: true,
+      })),
+    },
+  }
+}
+
+test('admits retained native vault navigation only with committed intermediate owners and complete cleanup', () => {
+  const evidence = navigationEvidence()
+  assert.equal(validateVaultNavigationReceipts(evidence), evidence)
+})
+
+test('rejects navigation that skips B or restores a different physical owner or stale authority', () => {
+  const mutations = [
+    (e) => e.receipts.pop(),
+    (e) => e.receipts.push(structuredClone(e.receipts[0])),
+    (e) => e.receipts[0].stages.splice(1, 1),
+    (e) =>
+      (e.receipts[0].stages[1].presentation.epoch = e.receipts[0].stages[0].presentation.epoch),
+    (e) =>
+      (e.receipts[0].stages[2].presentation.epoch = e.receipts[0].stages[0].presentation.epoch),
+    (e) => (e.receipts[0].stages[1].mainPresentation.remote = 'fixture/codex-links'),
+    (e) =>
+      (e.receipts[0].stages[1].displayedTerminalId = e.receipts[0].stages[0].displayedTerminalId),
+    (e) => (e.receipts[0].stages[1].selectedSessionId = e.receipts[0].stages[0].selectedSessionId),
+    (e) => e.receipts[0].stages[1].owners.reverse(),
+    (e) => {
+      const owners = e.receipts[0].stages[1].owners
+      ;[owners[0].physicalIds, owners[1].physicalIds] = [
+        owners[1].physicalIds,
+        owners[0].physicalIds,
+      ]
+    },
+    (e) => e.receipts[0].stages[2].owners[0].physicalIds[0].nativePid++,
+    (e) => (e.receipts[0].stages[1].owners[0].registered = false),
+    (e) => (e.receipts[0].stages[1].owners[1].ready = false),
+    (e) => (e.receipts[0].stages[3].staleAccepted = true),
+    (e) => (e.receipts[0].stages[4].staleAccepted = true),
+    (e) => (e.receipts[0].stages[3].freshDiscovered = false),
+    (e) => e.receipts[0].stages[4].opened.push('https://example.invalid/fixture'),
+    (e) => e.receipts[0].stages[1].opened.push('https://example.invalid/fixture'),
+    (e) => (e.receipts[0].stages[4].freshUrl = 'https://wrong.invalid'),
+    (e) => e.receipts[0].stages[2].writes.push({ id: 'terminal', data: 'leak' }),
+    (e) => e.receipts[0].stages[2].owners[1].writes.push({ id: 'terminal', data: 'leak' }),
+    (e) => (e.receipts[1].stages[0].owners[0].native.start = 'reused-pid'),
+    (e) => delete e.cleanup,
+    (e) => e.cleanup.owners.pop(),
+    (e) => (e.cleanup.owners[0].drained = false),
+    (e) => (e.cleanup.owners[1].processesAbsent = false),
+    (e) => (e.cleanup.owners[0].groupAbsent = false),
+    (e) => (e.cleanup.owners[1].profileRemoved = false),
+    (e) => (e.cleanup.owners[1].physicalIds[0].generation = 'replacement'),
+    (e) => (e.cleanup.listenersAbsent = false),
+    (e) => (e.cleanup.rootRemoved = false),
+    (e) => (e.cleanup.electronClosed = false),
+    (e) => (e.cleanup.bridgeClosed = false),
+  ]
+  for (const mutate of mutations) {
+    const evidence = navigationEvidence()
+    mutate(evidence)
+    assert.throws(() => validateVaultNavigationReceipts(evidence))
+  }
+})
+
+test('existing receipts accept actual random session identities rather than a legacy fixture constant', () => {
+  const accounts = matrix()
+  for (const receipt of accounts)
+    for (const stage of receipt.stages) stage.sessionId = 'pabcdef012345'
+  assert.doesNotThrow(() => validateAccountTransitionReceipts(accounts))
+  const pointers = pointerMatrix()
+  for (const receipt of pointers) {
+    receipt.sessionId = 'pabcdef012345'
+    for (const activation of receipt.activations)
+      for (const displayed of [activation.displayedBefore, activation.displayedAfter]) {
+        displayed.sessionId = receipt.sessionId
+        displayed.launchedFor = receipt.sessionId
+      }
+  }
+  assert.doesNotThrow(() => validatePointerActivationReceipts(pointers))
+})
+
+const navigationCancellation = () => {
+  const evidence = navigationEvidence()
+  evidence.cancelled = true
+  evidence.owners = structuredClone(evidence.receipts[0].stages[0].owners)
+  evidence.readiness = evidence.receipts[0].stages.slice(0, 2).map((stage) => ({
+    ready: true,
+    presentation: stage.presentation,
+    mainPresentation: stage.mainPresentation,
+    displayedTerminalId: stage.displayedTerminalId,
+    selectedSessionId: stage.selectedSessionId,
+  }))
+  evidence.receipts = []
+  return evidence
+}
+
+test('admits native-ready cancellation only after both exact owners were committed and fully drained', () => {
+  const evidence = navigationCancellation()
+  assert.equal(validateVaultNavigationReceipts(evidence), evidence)
+  for (const mutate of [
+    (e) => e.readiness.pop(),
+    (e) => (e.readiness[1].ready = false),
+    (e) => (e.readiness[1].presentation.remote = 'fixture/codex-links'),
+    (e) => (e.readiness[1].presentation.epoch = e.readiness[0].presentation.epoch),
+    (e) => (e.readiness[1].mainPresentation.live = false),
+    (e) => (e.owners[0].ready = false),
+    (e) => (e.cleanup.owners[1].drained = false),
+    (e) => (e.cleanup.rootRemoved = false),
+  ]) {
+    const incomplete = navigationCancellation()
+    mutate(incomplete)
+    assert.throws(() => validateVaultNavigationReceipts(incomplete))
+  }
 })

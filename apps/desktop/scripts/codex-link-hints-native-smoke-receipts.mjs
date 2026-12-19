@@ -202,7 +202,7 @@ export function validatePointerActivationReceipts(receipts) {
       receipt.account !== 'isolated-native-fixture' ||
       receipt.remote !== 'fixture/codex-links' ||
       receipt.provider !== 'codex' ||
-      receipt.sessionId !== 'p0123456789ab' ||
+      !/^p[0-9a-f]{12}$/.test(receipt.sessionId) ||
       !Array.isArray(activation) ||
       activation.length !== 2 ||
       activation.some((item, index) => {
@@ -311,7 +311,8 @@ export function validateAccountTransitionReceipts(receipts) {
           stage.stage !== stages[index] ||
           stage.account !== accounts[index] ||
           stage.renderedAccount !== accounts[index] ||
-          stage.sessionId !== 'p0123456789ab' ||
+          !/^p[0-9a-f]{12}$/.test(stage.sessionId) ||
+          stage.sessionId !== first?.sessionId ||
           !stage.terminalId ||
           stage.terminalId !== first?.terminalId ||
           !Number.isSafeInteger(native?.pid) ||
@@ -347,4 +348,176 @@ export function validateAccountTransitionReceipts(receipts) {
   }
   if (seen.size !== expected.size) throw new Error('Missing account transition receipt')
   return receipts
+}
+
+export function validateVaultNavigationReceipts(evidence) {
+  const receipts = evidence?.receipts
+  if (!Array.isArray(receipts)) throw new TypeError('Navigation receipts must be an array')
+  const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
+  const seen = new Set()
+  const remotes = ['fixture/codex-links', 'fixture/codex-links-other']
+  const names = [
+    'initial-a',
+    'rejected-b',
+    'rejected-restored-a',
+    'rejected-after-fresh-discovery',
+    'fresh-activation',
+  ]
+  const firstOwners =
+    evidence.cancelled === true ? evidence.owners : receipts[0]?.stages?.[0]?.owners
+  const validOwner = (owner, index) => {
+    const physical = owner?.physicalIds?.[0]
+    const native = owner?.native
+    return (
+      owner?.remote === remotes[index] &&
+      /^p[0-9a-f]{12}$/.test(owner.sessionId) &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(owner.terminalId) &&
+      owner.registered === true &&
+      owner.ready === true &&
+      owner.physicalIds.length === 1 &&
+      physical.remote === owner.remote &&
+      physical.sessionId === owner.sessionId &&
+      physical.terminalId === owner.terminalId &&
+      isNonemptyString(physical.generation) &&
+      physical.receipt === null &&
+      Number.isSafeInteger(native?.pid) &&
+      native.pid > 1 &&
+      native.pid === physical.nativePid &&
+      Number.isSafeInteger(native.ppid) &&
+      native.ppid > 0 &&
+      Number.isSafeInteger(native.pgid) &&
+      native.pgid > 0 &&
+      isNonemptyString(native.start) &&
+      isNonemptyString(native.command) &&
+      native.alive === true &&
+      Array.isArray(owner.writes)
+    )
+  }
+  if (
+    !Array.isArray(firstOwners) ||
+    firstOwners.length !== 2 ||
+    !firstOwners.every(validOwner) ||
+    ['sessionId', 'terminalId'].some((field) => firstOwners[0][field] === firstOwners[1][field]) ||
+    firstOwners[0].native.pid === firstOwners[1].native.pid
+  )
+    throw new Error('Missing distinct retained native owners')
+  const identity = (owner) => ({
+    remote: owner.remote,
+    sessionId: owner.sessionId,
+    terminalId: owner.terminalId,
+    physicalIds: owner.physicalIds,
+    native: owner.native,
+  })
+  for (const receipt of receipts) {
+    const key = `${receipt?.path}:${receipt?.theme}`
+    const first = receipt?.stages?.[0]
+    if (
+      !expected.has(key) ||
+      seen.has(key) ||
+      receipt.action !== 'vault-a-b-a-fresh-activation' ||
+      receipt.status !== 'pass' ||
+      receipt.stages?.length !== names.length
+    )
+      throw new Error('Incomplete vault navigation matrix')
+    let previousEpoch = 0
+    let previousMainEpoch = 0
+    for (const [index, stage] of receipt.stages.entries()) {
+      const owner = firstOwners[index === 1 ? 1 : 0]
+      const presentation = stage?.presentation
+      const main = stage?.mainPresentation
+      const epochAdvanced = index < 3
+      if (
+        stage?.stage !== names[index] ||
+        !Array.isArray(stage.owners) ||
+        stage.owners.length !== 2 ||
+        !stage.owners.every(
+          (current, ownerIndex) =>
+            validOwner(current, ownerIndex) &&
+            sameJson(identity(current), identity(firstOwners[ownerIndex])) &&
+            sameJson(current.writes, first.owners[ownerIndex].writes),
+        ) ||
+        !presentation ||
+        !main ||
+        ['remote', 'sessionId', 'terminalId'].some(
+          (field) => presentation[field] !== owner[field] || main[field] !== owner[field],
+        ) ||
+        presentation.path !== receipt.path ||
+        presentation.theme !== receipt.theme ||
+        presentation.account !== 'isolated-native-fixture' ||
+        presentation.visible !== true ||
+        main.live !== true ||
+        !Number.isSafeInteger(presentation.epoch) ||
+        !Number.isSafeInteger(main.epoch) ||
+        (epochAdvanced
+          ? presentation.epoch <= previousEpoch || main.epoch <= previousMainEpoch
+          : presentation.epoch < previousEpoch || main.epoch < previousMainEpoch) ||
+        stage.displayedTerminalId !== owner.terminalId ||
+        stage.selectedSessionId !== owner.sessionId ||
+        stage.staleAccepted !== (index === 0 ? null : false) ||
+        stage.freshDiscovered !== index >= 3 ||
+        stage.freshUrl !== (index >= 3 ? url : null) ||
+        !sameJson(stage.opened, index === 4 ? [url] : []) ||
+        !Array.isArray(stage.writesBefore) ||
+        !sameJson(stage.writes, stage.writesBefore) ||
+        !sameJson(stage.writesBefore, first.writesBefore)
+      )
+        throw new Error(`Incomplete committed vault navigation evidence for ${key}:${names[index]}`)
+      previousEpoch = presentation.epoch
+      previousMainEpoch = main.epoch
+    }
+    seen.add(key)
+  }
+  if (evidence.cancelled === true) {
+    if (
+      receipts.length !== 0 ||
+      !Array.isArray(evidence.readiness) ||
+      evidence.readiness.length !== 2 ||
+      evidence.readiness.some((stage, index) => {
+        const owner = firstOwners[index]
+        const presentation = stage?.presentation
+        const main = stage?.mainPresentation
+        const prior = evidence.readiness[index - 1]
+        return (
+          stage?.ready !== true ||
+          !presentation ||
+          !main ||
+          main.live !== true ||
+          ['remote', 'sessionId', 'terminalId'].some(
+            (key) => presentation[key] !== owner[key] || main[key] !== owner[key],
+          ) ||
+          presentation.path !== 'surface' ||
+          presentation.theme !== 'light' ||
+          presentation.account !== 'isolated-native-fixture' ||
+          presentation.visible !== true ||
+          !Number.isSafeInteger(presentation.epoch) ||
+          presentation.epoch <= (prior?.presentation.epoch ?? 0) ||
+          !Number.isSafeInteger(main.epoch) ||
+          main.epoch <= (prior?.mainPresentation.epoch ?? 0) ||
+          stage.displayedTerminalId !== owner.terminalId ||
+          stage.selectedSessionId !== owner.sessionId
+        )
+      })
+    )
+      throw new Error('Cancellation did not observe both committed native owners')
+  } else if (seen.size !== expected.size) throw new Error('Missing vault navigation receipt')
+  const cleanup = evidence.cleanup
+  if (
+    !cleanup ||
+    ['electronClosed', 'bridgeClosed', 'listenersAbsent', 'rootRemoved'].some(
+      (key) => cleanup[key] !== true,
+    ) ||
+    !Array.isArray(cleanup.owners) ||
+    cleanup.owners.length !== 2 ||
+    cleanup.owners.some(
+      (owner, index) =>
+        ['remote', 'sessionId', 'terminalId', 'physicalIds'].some(
+          (key) => !sameJson(owner?.[key], firstOwners[index][key]),
+        ) ||
+        ['drained', 'processesAbsent', 'groupAbsent', 'profileRemoved'].some(
+          (key) => owner[key] !== true,
+        ),
+    )
+  )
+    throw new Error('Incomplete retained native owner cleanup')
+  return evidence
 }
