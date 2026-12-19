@@ -213,13 +213,15 @@ describe('Claude context admission and cleanup', () => {
                 }
                 const probe = args.includes('-e')
                 const version = args.includes('--version')
-                if (probe || (!version && scenario === 'unexpected-request'))
+                if (probe || (!version && scenario === 'unexpected-request')) {
                   await fetch('http://127.0.0.1:' + model!.port + '/probe')
+                  await fetch('http://127.0.0.1:' + model!.port + '/probe')
+                }
                 const handle = {
                   closed: false,
                   output: Buffer.from(
                     probe
-                      ? '{"loopback":404,"denied":"EPERM"}'
+                      ? '{"direct":{"loopback":404,"denied":"EPERM"},"descendant":{"loopback":404,"denied":"EPERM"},"childExit":0}'
                       : version
                         ? '2.1.319 (Claude Code)\r\n'
                         : workspace(false) + '\x1b[?u\x1b[c\x1b[>0q',

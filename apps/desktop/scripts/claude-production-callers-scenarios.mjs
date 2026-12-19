@@ -436,6 +436,23 @@ export function assertClaudeProductionReceipt(report) {
     if (scenario.scenario === 'native-link-hint') {
       const account = scenario.accountEvidence
       const owner = scenario.identity
+      assert(
+        Array.isArray(scenario.vaultTransitions) &&
+          scenario.vaultTransitions.length === 2 &&
+          scenario.vaultTransitions[0]?.remote !== scenario.vaultTransitions[1]?.remote &&
+          scenario.vaultTransitions.every(
+            (transition) =>
+              transition.committed === true &&
+              transition.displayedRemote === transition.remote &&
+              transition.sessionAlive === true &&
+              transition.terminalAlive === true &&
+              transition.identity?.sessionId &&
+              transition.identity?.terminalId &&
+              transition.identity?.pid > 0 &&
+              transition.identity?.started,
+          ),
+        'Committed vault transition evidence is absent or changed native ownership',
+      )
       const matchesOwner = (identity) =>
         typeof identity?.sessionId === 'string' &&
         identity.sessionId.length > 0 &&

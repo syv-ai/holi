@@ -424,6 +424,14 @@ function productionReceipt() {
   }
   const url = 'https://example.invalid/holi-1169-recovery'
   for (const scenario of scenarios.filter((entry) => entry.scenario === 'native-link-hint')) {
+    scenario.vaultTransitions = ['fixture/owner-B', 'fixture/owner-A'].map((remote) => ({
+      remote,
+      displayedRemote: remote,
+      committed: true,
+      sessionAlive: true,
+      terminalAlive: true,
+      identity,
+    }))
     scenario.accountEvidence = {
       original: url,
       initialOpened: [url],
@@ -490,6 +498,15 @@ test('native acceptance requires resize proof tied to the same live terminal own
   assert.throws(
     () => assertClaudeProductionReceipt(report),
     /Live native resize evidence is absent/,
+  )
+})
+
+test('native acceptance requires committed vault transition evidence', () => {
+  const report = productionReceipt()
+  delete report.scenarios[0].vaultTransitions
+  assert.throws(
+    () => assertClaudeProductionReceipt(report),
+    /Committed vault transition evidence is absent/,
   )
 })
 
