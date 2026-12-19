@@ -193,6 +193,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
           : 'native-account-A-restored-rejected',
       )
     }
+    await driver.settle()
     await driver.hints('terminal')
     await driver.wait('fresh account link target', async () =>
       (await driver.state()).hints.some((hint) => hint.target === selected.target && hint.key),
@@ -204,6 +205,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     const fresh = freshStateAccount.hints.find(
       (hint) => hint.target === selected.target && hint.key,
     )
+    assert(fresh, 'Restored account did not discover a fresh current link target')
     await driver.capture('native-account-fresh-hints')
     for (const character of fresh.key) await driver.hintKey(character)
     await driver.wait(
