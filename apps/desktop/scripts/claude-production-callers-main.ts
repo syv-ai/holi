@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, session } from 'electron'
@@ -22,6 +23,8 @@ const rejected: string[] = []
 const opened: string[] = []
 const inputs: Array<{ action: string; id: string; data: string }> = []
 const captures: Record<string, unknown>[] = []
+const resizes: Array<{ id: string; cols: number; rows: number; at: number; outputBytes: number }> =
+  []
 let context: Awaited<ReturnType<typeof createClaudeTuiContext>> | undefined
 let win: BrowserWindow | undefined
 let terminalId = ''
@@ -251,7 +254,14 @@ async function run() {
             { params(raw: unknown): unknown; run(ctx: unknown, params: unknown): unknown }
           >
         )[name]!
+        const observed = protocol.get(terminalId)
+        const replayOffset = observed?.output.length
         data = await capability.run({ remote, root: context!.vault }, capability.params(params))
+        if (name === 'agent.attach') {
+          assert(observed && replayOffset !== undefined && typeof data === 'string')
+          observed.output =
+            observed.output.slice(0, replayOffset) + data + observed.output.slice(replayOffset)
+        }
       }
       return { ok: true, data }
     } catch (error) {
@@ -344,6 +354,7 @@ async function run() {
             rows! <= 200,
         )
         context!.terminals.resize(id, cols!, rows!, lease)
+        resizes.push({ id, cols: cols!, rows: rows!, at: Date.now(), outputBytes: output.length })
       } else if (message.name === 'pty-appearance')
         context!.terminals.setAppearance(id, message.payload, lease)
       else throw new Error('Unsupported terminal event')
@@ -498,6 +509,8 @@ async function run() {
           ),
         )
         const identity = await ctx.terminalIdentity(sessionId)
+        const terminalProcess = identity.process
+        assert(terminalProcess, 'Native terminal process identity unavailable')
         entry.identity = {
           remote,
           sessionId,
@@ -532,7 +545,9 @@ async function run() {
             .map((identity) => identity.prompt),
           requests: ctx.model.requests,
           streams: ctx.snapshot().streams,
-          inputCount: inputs.length,
+          inputCount: inputs.filter(
+            (input) => input.action !== 'solicited-native-terminal-protocol',
+          ).length,
           opened: [...opened],
           hints: await evaluate(
             '[...document.querySelectorAll("[data-host-hints] [data-hint-target]")].map(e=>({target:e.dataset.hintTarget,key:e.dataset.hintKey}))',
@@ -541,6 +556,138 @@ async function run() {
             'document.querySelector("[data-session-terminal]")?.querySelectorAll("button,a,[role=button],[data-hint-target]").length ?? 0',
           ),
         })
+        const nativeSize = async () => {
+          const owner = terminalProcess
+          const currentOwner = await ctx.terminalIdentity(sessionId)
+          assert(owner)
+          assert(
+            owner.pid === identity.nativePid &&
+              currentOwner.process?.pid === owner.pid &&
+              currentOwner.process.started === owner.started,
+            'Native terminal owner changed during resize',
+          )
+          const tty = execFileSync('/bin/ps', ['-p', String(owner.pid), '-o', 'tty='], {
+            encoding: 'utf8',
+            timeout: 1000,
+          }).trim()
+          assert(/^[A-Za-z0-9]+$/.test(tty) && tty !== '??', 'Owned terminal has no tty')
+          const current = execFileSync('/bin/stty', ['-f', '/dev/' + tty, 'size'], {
+            encoding: 'utf8',
+            timeout: 1000,
+          }).trim()
+          const [rows, cols] = current.split(/\s+/).map(Number)
+          assert(
+            cols !== undefined &&
+              rows !== undefined &&
+              Number.isInteger(cols) &&
+              Number.isInteger(rows) &&
+              cols > 0 &&
+              rows > 0,
+          )
+          return { cols, rows, tty }
+        }
+        let resizeState:
+          | {
+              before: Awaited<ReturnType<typeof nativeSize>>
+              bounds: Electron.Rectangle
+              startResizeCount: number
+            }
+          | undefined
+        const resizeWindow = async () => {
+          assert(!resizeState, 'Native terminal resize is already in progress')
+          const before = await nativeSize()
+          const bounds = win!.getBounds()
+          const startResizeCount = resizes.length
+          win!.setSize(Math.max(640, bounds.width - 420), Math.max(480, bounds.height - 300))
+          let changed = await nativeSize()
+          let acknowledged: (typeof resizes)[number] | undefined
+          await wait('production native terminal resize', async () => {
+            changed = await nativeSize()
+            acknowledged = resizes
+              .slice(startResizeCount)
+              .reverse()
+              .find(
+                (resize) =>
+                  resize.id === terminalId &&
+                  resize.cols === changed.cols &&
+                  resize.rows === changed.rows,
+              )
+            return (
+              (changed.cols !== before.cols || changed.rows !== before.rows) &&
+              Boolean(
+                acknowledged &&
+                ['http:', 'https:'].every((scheme) =>
+                  output
+                    .subarray(acknowledged!.outputBytes)
+                    .includes(Buffer.from(scheme + '//example.invalid/holi-1169-recovery')),
+                ),
+              )
+            )
+          })
+          assert(acknowledged)
+          const redrawEnd = output.length
+          resizeState = { before, bounds, startResizeCount }
+          const redraw = output.subarray(acknowledged.outputBytes, redrawEnd)
+          return {
+            owner: { pid: identity.nativePid, started: terminalProcess.started, tty: before.tty },
+            before: { cols: before.cols, rows: before.rows },
+            changed: { cols: changed.cols, rows: changed.rows },
+            redraw: {
+              startOffset: acknowledged.outputBytes,
+              endOffset: redrawEnd,
+              bytes: redraw.length,
+              sha256: createHash('sha256').update(redraw).digest('hex'),
+            },
+          }
+        }
+        const restoreWindow = async () => {
+          assert(resizeState, 'Native terminal has not been resized')
+          const pending = resizeState
+          const restoreResizeCount = resizes.length
+          win!.setSize(pending.bounds.width, pending.bounds.height)
+          let restored = await nativeSize()
+          let acknowledged: (typeof resizes)[number] | undefined
+          await wait('production native terminal resize restoration', async () => {
+            restored = await nativeSize()
+            acknowledged = resizes
+              .slice(restoreResizeCount)
+              .reverse()
+              .find(
+                (resize) =>
+                  resize.id === terminalId &&
+                  resize.cols === pending.before.cols &&
+                  resize.rows === pending.before.rows,
+              )
+            return (
+              restored.cols === pending.before.cols &&
+              restored.rows === pending.before.rows &&
+              Boolean(
+                acknowledged &&
+                ['http:', 'https:'].every((scheme) =>
+                  output
+                    .subarray(acknowledged!.outputBytes)
+                    .includes(Buffer.from(scheme + '//example.invalid/holi-1169-recovery')),
+                ),
+              )
+            )
+          })
+          assert(acknowledged)
+          resizeState = undefined
+          const redrawEnd = output.length
+          const redraw = output.subarray(acknowledged.outputBytes, redrawEnd)
+          return {
+            restored: { cols: restored.cols, rows: restored.rows },
+            restoreRedraw: {
+              startOffset: acknowledged.outputBytes,
+              endOffset: redrawEnd,
+              bytes: redraw.length,
+              sha256: createHash('sha256').update(redraw).digest('hex'),
+            },
+            orderedResizes: resizes
+              .slice(pending.startResizeCount)
+              .map((resize) => ({ ...resize })),
+          }
+        }
         const focusEditor = () =>
           evaluate(
             'document.querySelector("[data-session-terminal] .xterm-helper-textarea")?.focus()',
@@ -587,6 +734,8 @@ async function run() {
               state,
               wait,
               capture,
+              resizeWindow,
+              restoreWindow,
               settle: () => pause(350),
               rememberHint: (url: string) =>
                 evaluate(
@@ -641,6 +790,7 @@ async function run() {
                 if (scope !== 'global')
                   await evaluate('document.querySelector("[data-pane=fixture]").focus()')
                 else await evaluate('document.querySelector("[data-fixture-global]").focus()')
+                await pause(350)
                 for (const type of ['keyDown', 'keyUp'])
                   await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
                     type,

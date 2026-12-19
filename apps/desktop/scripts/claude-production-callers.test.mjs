@@ -165,6 +165,8 @@ test('constructed scenario waits for a new hint activation when its URL was alre
   let editor = ''
   let prose = ''
   let hintsActive = false
+  let terminalSize = { cols: 120, rows: 40 }
+  const staleActivationSizes = []
   const driver = {
     async state() {
       const lines = [
@@ -192,6 +194,30 @@ test('constructed scenario waits for a new hint activation when its URL was alre
               { target: 'https://example.invalid/holi-1169-recovery', key: 'b' },
             ]
     },
+    async resizeWindow() {
+      this.presentation++
+      const before = { ...terminalSize }
+      terminalSize = { cols: 90, rows: 28 }
+      const redraw = Buffer.from('native terminal reflow at resized dimensions')
+      return {
+        owner: { pid: 12345, started: 'fixture-owner', tty: 'fixture-tty' },
+        before,
+        changed: { ...terminalSize },
+        redraw: { bytes: redraw.length, sha256: 'a'.repeat(64) },
+      }
+    },
+    async restoreWindow() {
+      terminalSize = { cols: 120, rows: 40 }
+      const redraw = Buffer.from('native terminal reflow at restored dimensions')
+      return {
+        restored: { ...terminalSize },
+        restoreRedraw: { bytes: redraw.length, sha256: 'b'.repeat(64) },
+        orderedResizes: [
+          { id: 'terminal', cols: 90, rows: 28 },
+          { id: 'terminal', cols: 120, rows: 40 },
+        ],
+      }
+    },
     async rememberHint(url) {
       assert(state.opened.includes(url))
       this.rememberedPresentation = this.presentation
@@ -203,7 +229,9 @@ test('constructed scenario waits for a new hint activation when its URL was alre
       state.hints = []
     },
     async activateRememberedHint() {
-      return this.rememberedPresentation === this.presentation
+      const current = this.rememberedPresentation === this.presentation
+      if (!current) staleActivationSizes.push({ ...terminalSize })
+      return current
     },
     async hintKey(key) {
       assert(hintsActive)
@@ -246,13 +274,82 @@ test('constructed scenario waits for a new hint activation when its URL was alre
   }
   const outcome = await runClaudeProductionScenario({ scenario: 'native-link-hint', driver })
   assert.equal(outcome.ok, true)
+  assert(outcome.checks.includes('native-pty-resize-redraw-preserves-stale-target-rejection'))
+  assert.deepEqual(outcome.resizeEvidence.restored, outcome.resizeEvidence.before)
+  assert.deepEqual(staleActivationSizes, [
+    { cols: 120, rows: 40 },
+    { cols: 90, rows: 28 },
+    { cols: 120, rows: 40 },
+  ])
   assert.deepEqual(state.opened, [
+    'https://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
     'http://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
   ])
   assert.deepEqual(state.prompts, ['f held response fixture', 'f show synthetic links fixture'])
+})
+
+test('native acceptance requires resize proof tied to the same live terminal owner', () => {
+  const checks = [
+    'global-hints-available',
+    'native-typing-owned',
+    'native-held-response-interrupted',
+    'terminal-scoped-http-hint-activates-without-pty-leakage',
+    'presentation-revisit-rejects-stale-target',
+    'native-pty-resize-redraw-preserves-stale-target-rejection',
+    'http-native-pointer-modifier-only',
+    'https-native-pointer-modifier-only',
+    'native-bash-cancelled-without-execution',
+    'claude-hints-cannot-approve',
+  ]
+  const scenarios = ['AgentSurface', 'AgentsView'].flatMap((caller) =>
+    ['light', 'dark'].flatMap((theme) =>
+      ['native-link-hint', 'bash-tool-use'].map((scenario) => ({
+        caller,
+        theme,
+        scenario,
+        ok: true,
+        checks,
+        identity: {
+          terminalId: 'owned-terminal',
+          listing: { pid: 12345 },
+          terminalOwner: { process: { pid: 12345, started: 'owned-start' } },
+        },
+        rawOutput: { bytes: 1, sha256: 'a'.repeat(64) },
+        context: {
+          executableVersion: '2.1.319 (Claude Code)',
+          setupConsent: { confirmed: true },
+        },
+        closedContext: { native: [{ receipt: { drained: true } }] },
+        closedModel: { listening: false, connections: 0 },
+      })),
+    ),
+  )
+  assert.throws(
+    () =>
+      assertClaudeProductionReceipt({
+        scenarios,
+        captures: scenarios.flatMap((scenario) => [
+          {
+            label: `${scenario.caller}-${scenario.theme}-${scenario.scenario}`,
+            stage: 'native-ready',
+          },
+          {
+            label: `${scenario.caller}-${scenario.theme}-${scenario.scenario}`,
+            stage:
+              scenario.scenario === 'native-link-hint'
+                ? 'native-links-activated'
+                : 'native-bash-refusal-result',
+          },
+        ]),
+        nonactivating: { visible: false, focused: false },
+        rejected: [],
+        frames: 1,
+      }),
+    /Live native resize evidence is absent/,
+  )
 })
 
 test('native acceptance cannot pass from successful scenario flags without live evidence', () => {

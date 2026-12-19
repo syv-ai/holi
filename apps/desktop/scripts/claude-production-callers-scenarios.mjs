@@ -53,6 +53,7 @@ function nativeEditor(state, expected) {
 export async function runClaudeProductionScenario({ scenario, driver }) {
   assert(['native-link-hint', 'bash-tool-use'].includes(scenario), 'Unsupported live scenario')
   const checks = []
+  let resizeEvidence
   await driver.wait('native ready editor', async () => {
     const state = await driver.state()
     assertNativePromptSafe(state.text)
@@ -153,9 +154,84 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     assert.deepEqual((await driver.state()).opened, activated.opened, 'Stale target opened a URL')
     await driver.hints('terminal')
     await driver.wait(
+      'current link targets after retained visit',
+      async () => (await driver.state()).hints.length === 2,
+    )
+    await driver.rememberHint(selected.target)
+    await driver.capture('native-before-resize')
+    const resize = await driver.resizeWindow()
+    assert(
+      resize.owner?.pid && resize.before?.cols > 0 && resize.before?.rows > 0,
+      'Resize did not retain the live native terminal owner and starting dimensions',
+    )
+    assert(
+      resize.changed?.cols > 0 &&
+        resize.changed?.rows > 0 &&
+        (resize.changed.cols !== resize.before.cols || resize.changed.rows !== resize.before.rows),
+      'Native PTY dimensions did not change',
+    )
+    assert(
+      resize.redraw?.bytes > 0 && resize.redraw.sha256,
+      'Native resize redraw was not observed',
+    )
+    await driver.capture('native-resized')
+    assert.equal(await driver.activateRememberedHint(), false, 'Resize revived a stale target')
+    assert.deepEqual(
+      (await driver.state()).opened,
+      activated.opened,
+      'Resized stale target opened a URL',
+    )
+    assert.equal((await driver.state()).inputCount, activated.inputCount, 'Resize leaked PTY input')
+    const restored = await driver.restoreWindow()
+    assert.deepEqual(
+      restored.restored,
+      resize.before,
+      'Restoring the window did not restore PTY dimensions',
+    )
+    assert(
+      restored.restoreRedraw?.bytes > 0 && restored.restoreRedraw.sha256,
+      'Native restoration redraw was not observed',
+    )
+    await driver.capture('native-restored')
+    assert.equal(
+      await driver.activateRememberedHint(),
+      false,
+      'Restoring the window revived a stale target',
+    )
+    assert.deepEqual(
+      (await driver.state()).opened,
+      activated.opened,
+      'Restored stale target opened a URL',
+    )
+    assert.equal(
+      (await driver.state()).inputCount,
+      activated.inputCount,
+      'Restore leaked PTY input',
+    )
+    resizeEvidence = { ...resize, ...restored }
+    await driver.hints('terminal')
+    await driver.wait(
       'retained visit restores current link hints',
       async () => (await driver.state()).hints.length === 2,
     )
+    const freshState = await driver.state()
+    const freshTarget = freshState.hints.find((hint) => hint.target === selected.target && hint.key)
+    assert(freshTarget, 'Resize did not discover a fresh current link target')
+    await driver.capture('native-restored-fresh-hints')
+    const beforeFreshActivation = freshState.opened
+    for (const character of freshTarget.key) await driver.hintKey(character)
+    await driver.wait(
+      'fresh resized target activates exact original URL once',
+      async () => (await driver.state()).opened.length === beforeFreshActivation.length + 1,
+    )
+    const freshActivated = await driver.state()
+    assert.deepEqual(freshActivated.opened, [...beforeFreshActivation, selected.target])
+    assert.equal(
+      freshActivated.inputCount,
+      activated.inputCount,
+      'Fresh hint keys leaked to the PTY',
+    )
+    checks.push('native-pty-resize-redraw-preserves-stale-target-rejection')
     await driver.clearHints()
     checks.push('presentation-revisit-rejects-stale-target')
     for (const protocol of ['http', 'https']) {
@@ -219,7 +295,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     checks.push('native-bash-cancelled-without-execution', 'claude-hints-cannot-approve')
     await driver.capture('native-bash-refusal-result')
   }
-  return { ok: true, checks }
+  return { ok: true, checks, ...(resizeEvidence ? { resizeEvidence } : {}) }
 }
 
 export function assertClaudeProductionReceipt(report) {
@@ -246,6 +322,7 @@ export function assertClaudeProductionReceipt(report) {
             'native-held-response-interrupted',
             'terminal-scoped-http-hint-activates-without-pty-leakage',
             'presentation-revisit-rejects-stale-target',
+            'native-pty-resize-redraw-preserves-stale-target-rejection',
             'http-native-pointer-modifier-only',
             'https-native-pointer-modifier-only',
           ]
@@ -267,6 +344,48 @@ export function assertClaudeProductionReceipt(report) {
       scenario.rawOutput?.bytes > 0 && /^[a-f0-9]{64}$/.test(scenario.rawOutput?.sha256),
       'Native output provenance is absent',
     )
+    if (scenario.scenario === 'native-link-hint') {
+      const resize = scenario.resizeEvidence
+      const resizedEvents = resize?.orderedResizes ?? []
+      const changedIndex = resizedEvents.findIndex(
+        (event) =>
+          event.id === scenario.identity?.terminalId &&
+          event.cols === resize?.changed?.cols &&
+          event.rows === resize?.changed?.rows,
+      )
+      const restoredIndex = resizedEvents.findIndex(
+        (event) =>
+          event.id === scenario.identity?.terminalId &&
+          event.cols === resize?.before?.cols &&
+          event.rows === resize?.before?.rows,
+      )
+      assert(
+        resize?.owner?.pid === scenario.identity?.terminalOwner?.process?.pid &&
+          resize.owner.started === scenario.identity?.terminalOwner?.process?.started &&
+          typeof resize.owner.tty === 'string' &&
+          resize.owner.tty.length > 0 &&
+          resize?.before?.cols > 0 &&
+          resize.before.rows > 0 &&
+          resize?.changed?.cols > 0 &&
+          resize?.changed?.rows > 0 &&
+          (resize.changed.cols !== resize.before.cols ||
+            resize.changed.rows !== resize.before.rows) &&
+          resize.restored?.cols === resize.before.cols &&
+          resize.restored?.rows === resize.before.rows &&
+          resize.redraw?.bytes > 0 &&
+          /^[a-f0-9]{64}$/.test(resize.redraw.sha256) &&
+          resize.restoreRedraw?.bytes > 0 &&
+          /^[a-f0-9]{64}$/.test(resize.restoreRedraw.sha256) &&
+          changedIndex >= 0 &&
+          restoredIndex > changedIndex &&
+          resize.redraw.startOffset === resizedEvents[changedIndex].outputBytes &&
+          resize.redraw.bytes === resize.redraw.endOffset - resize.redraw.startOffset &&
+          resize.restoreRedraw.startOffset === resizedEvents[restoredIndex].outputBytes &&
+          resize.restoreRedraw.bytes ===
+            resize.restoreRedraw.endOffset - resize.restoreRedraw.startOffset,
+        'Live native resize evidence is absent or belongs to another terminal',
+      )
+    }
     assert.equal(scenario.context?.executableVersion, '2.1.319 (Claude Code)')
     assert.equal(
       scenario.context?.setupConsent?.confirmed,
