@@ -1,23 +1,22 @@
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createConnection } from 'node:net'
-import { build } from 'vite'
-import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/vite'
-import { externalizeDepsPlugin } from 'electron-vite'
+import {
+  createPiVaultSmokeLifecycle,
+  verifyPiVaultSmokeDrainage,
+} from './pi-vault-hints-native-smoke-lifecycle.mjs'
 import {
   verifyPiProvenance,
   reviewedPiRelease,
   sourceEvidence,
 } from '../../../scripts/pi-native-tui-provenance.mjs'
 import { createCdpClient } from './native-smoke-cdp.mjs'
-import { finalizeScreencast } from './native-smoke-recording.mjs'
 import {
   runPiVaultNavigation,
   validatePiVaultNavigationReceipts,
@@ -49,9 +48,16 @@ assert.deepEqual(
   [],
   'evidence directory must be empty',
 )
-const root = await realpath(await mkdtemp(join(tmpdir(), 'holi-1366-native-')))
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'holi-1366-native-')))
+const lifecycle = createPiVaultSmokeLifecycle({ root })
+const workerEnvironment = {
+  PATH: process.env.PATH,
+  HOME: join(root, 'home'),
+  TMPDIR: root,
+  LANG: 'en_US.UTF-8',
+}
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-let child, exited, socket, client, page, exit, failure
+let child, socket, client, page, exit, failure
 let outcome = 'unverified'
 let log = ''
 const cases = [],
@@ -79,90 +85,46 @@ const recordInventory = async () => {
     await writeFile(manifest, JSON.stringify(ownership, null, 2) + '\n')
   }
 }
-await recordInventory()
 const startedAt = process.hrtime.bigint()
 let api
 try {
-  const rendererBuild = await build({
-    configFile: false,
-    root: desktop,
-    base: './',
-    resolve: { alias: { '@': join(desktop, 'src/renderer/src') } },
-    plugins: [react(), tailwindcss()],
-    build: {
-      target: 'chrome140',
-      outDir: join(root, 'renderer'),
-      rollupOptions: { input: join(desktop, 'scripts/pi-vault-hints-native-smoke.tsx') },
-    },
-  })
-  const output = [rendererBuild].flat().flatMap((result) => result.output)
-  const entry = output.find((item) => item.type === 'chunk' && item.isEntry)
-  assert(entry)
-  const styles = output
-    .filter((item) => item.fileName.endsWith('.css'))
-    .map((item) => '<link rel="stylesheet" href="./' + item.fileName + '">')
-    .join('')
-  await writeFile(
-    join(root, 'renderer/index.html'),
-    "<!doctype html><html><head><meta charset=\"UTF-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'\"><title>Pi vault navigation acceptance</title>" +
-      styles +
-      '</head><body><div id="root"></div><script type="module" src="./' +
-      entry.fileName +
-      '"></script></body></html>',
-  )
-  for (const [input, name] of [
-    [join(desktop, 'scripts/pi-vault-hints-native-smoke-main.ts'), 'main.cjs'],
-    [join(desktop, 'src/preload/index.ts'), 'preload.cjs'],
-  ]) {
-    await build({
-      configFile: false,
-      root: desktop,
-      plugins: [externalizeDepsPlugin({ exclude: ['@holi/shared'] })],
-      build: {
-        ssr: true,
-        target: 'node24',
-        outDir: root,
-        emptyOutDir: false,
-        rollupOptions: {
-          input,
-          external: ['electron'],
-          output: {
-            format: 'cjs',
-            entryFileNames: name,
-            banner:
-              name === 'main.cjs'
-                ? 'module.paths.unshift(' + JSON.stringify(join(desktop, 'node_modules')) + ');'
-                : '',
-          },
-        },
-      },
-    })
-  }
-  await writeFile(
-    join(root, 'package.json'),
-    JSON.stringify({ name: 'holi-pi-vault-1366', main: 'main.cjs' }),
-  )
-  child = spawn(createRequire(import.meta.url)('electron'), [root, '--remote-debugging-port=0'], {
-    env: {
-      PATH: process.env.PATH,
-      HOME: join(root, 'home'),
-      TMPDIR: root,
-      LANG: 'en_US.UTF-8',
-      HOLI_1366_ROOT: root,
-      HOLI_1366_EVIDENCE: evidence,
-      HOLI_1366_BIN: provenance.executable,
-      HOLI_1366_NODE: process.execPath,
-      HOLI_1366_HELPERS: join(repository, 'scripts/pi-native-tui-fixture.mjs'),
-      HOLI_1366_PTY_HELPER: join(repository, 'scripts/pi-native-tui-process.mjs'),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  inventory.electronPid = child.pid
   await recordInventory()
-  exited = new Promise((resolve, reject) => {
-    child.once('error', reject)
-    child.once('close', (code, signal) => resolve({ code, signal }))
-  })
+  lifecycle.check()
+  const builder = lifecycle.start(
+    process.execPath,
+    [
+      fileURLToPath(new URL('./pi-vault-hints-native-smoke-build.mjs', import.meta.url)),
+      desktop,
+      root,
+    ],
+    { stdio: 'inherit', detached: true, env: workerEnvironment },
+  )
+  inventory.buildPid = builder.pid
+  inventory.buildGroup = builder.pid
+  await recordInventory()
+  const built = await lifecycle.run(() => lifecycle.wait(builder, 120000))
+  assert.equal(built?.code, 0, 'native fixture build failed or timed out')
+  lifecycle.check()
+  child = lifecycle.start(
+    createRequire(import.meta.url)('electron'),
+    [root, '--remote-debugging-port=0'],
+    {
+      env: {
+        PATH: process.env.PATH,
+        HOME: join(root, 'home'),
+        TMPDIR: root,
+        LANG: 'en_US.UTF-8',
+        HOLI_1366_ROOT: root,
+        HOLI_1366_EVIDENCE: evidence,
+        HOLI_1366_BIN: provenance.executable,
+        HOLI_1366_NODE: process.execPath,
+        HOLI_1366_HELPERS: join(repository, 'scripts/pi-native-tui-fixture.mjs'),
+        HOLI_1366_PTY_HELPER: join(repository, 'scripts/pi-native-tui-process.mjs'),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  )
+  inventory.electronPid = child.pid
   for (const stream of [child.stdout, child.stderr])
     stream.on('data', (bytes) => {
       log += bytes
@@ -170,30 +132,38 @@ try {
       for (const match of log.matchAll(/listening on 127\.0\.0\.1:(\d+)/g))
         listenerPorts.add(Number(match[1]))
     })
+  await recordInventory()
   let endpoint
   for (let n = 0; n < 150 && !endpoint; n++) {
     endpoint = log.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/[^\s]+)/)?.[1]
-    if (!endpoint) await delay(100)
+    if (!endpoint) await lifecycle.run(() => delay(100))
   }
   assert(endpoint, 'isolated Electron debugging endpoint missing')
   listenerPorts.add(Number(new URL(endpoint).port))
+  inventory.cdpEndpoint = endpoint
   await recordInventory()
+  lifecycle.check()
   socket = new WebSocket(endpoint)
-  await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true })
-    socket.addEventListener('error', reject, { once: true })
-  })
+  await lifecycle.run(
+    () =>
+      new Promise((resolve, reject) => {
+        socket.addEventListener('open', resolve, { once: true })
+        socket.addEventListener('error', reject, { once: true })
+      }),
+  )
   client = createCdpClient(socket, { timeoutMs: 15000 })
-  const { targetInfos } = await client.call('Target.getTargets')
+  const { targetInfos } = await lifecycle.run(() => client.call('Target.getTargets'))
   const target = targetInfos.find((item) => item.type === 'page')
   assert(target, 'native renderer missing')
-  page = await client.attach(target.targetId)
-  const evaluate = (expression) => page.evaluate(expression)
+  page = await lifecycle.run(() => client.attach(target.targetId))
+  const evaluate = (expression) => lifecycle.run(() => page.evaluate(expression))
   api = (path, input) =>
-    evaluate(
-      'window.holi.trpc(' +
-        JSON.stringify({ path, input }) +
-        ').then(r=>{if(!r.ok)throw Error(r.message);return r.data})',
+    lifecycle.run(() =>
+      page.evaluate(
+        'window.holi.trpc(' +
+          JSON.stringify({ path, input }) +
+          ').then(r=>{if(!r.ok)throw Error(r.message);return r.data})',
+      ),
     )
   const proof = async () => {
     const current = await api('fixture.proof')
@@ -211,7 +181,7 @@ try {
     while (Date.now() < deadline) {
       const result = await test()
       if (result) return result
-      await delay(100)
+      await lifecycle.run(() => delay(100))
     }
     await writeFile(
       join(evidence, 'failure-state.json'),
@@ -234,12 +204,14 @@ try {
       windowsVirtualKeyCode:
         key === 'Escape' ? 27 : key === 'Enter' ? 13 : key.toUpperCase().charCodeAt(0),
     }
-    await page.call('Input.dispatchKeyEvent', {
-      type: 'keyDown',
-      ...fields,
-      ...(key.length === 1 && !modifiers ? { text: key } : {}),
-    })
-    await page.call('Input.dispatchKeyEvent', { type: 'keyUp', ...fields })
+    await lifecycle.run(() =>
+      page.call('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        ...fields,
+        ...(key.length === 1 && !modifiers ? { text: key } : {}),
+      }),
+    )
+    await lifecycle.run(() => page.call('Input.dispatchKeyEvent', { type: 'keyUp', ...fields }))
   }
   const snapshot = async (name) => {
     const image = Buffer.from(await api('fixture.capture'), 'base64')
@@ -247,8 +219,8 @@ try {
     frames.push({ image, timestamp: Number(process.hrtime.bigint() - startedAt) / 1e9 })
     await writeFile(join(evidence, name + '.png'), image)
   }
-  await page.call('Page.enable')
-  await page.call('Runtime.enable')
+  await lifecycle.run(() => page.call('Page.enable'))
+  await lifecycle.run(() => page.call('Runtime.enable'))
   await wait(
     async () => evaluate('typeof window.piHintFixture === "function"'),
     'navigation renderer',
@@ -341,127 +313,92 @@ try {
   outcome = 'unverified'
   console.error(error)
 } finally {
-  if (api)
-    await api('fixture.quit').catch((error) => {
+  if (client && page && !exit)
+    await Promise.race([
+      page.evaluate(
+        "window.holi.trpc({path:'fixture.quit'}).then(r=>{if(!r.ok)throw Error(r.message)})",
+      ),
+      delay(1500).then(() => {
+        throw Error('Native quit acknowledgement timed out')
+      }),
+    ]).catch((error) => {
       failure ??= error
       outcome = 'unverified'
     })
   if (child) {
-    exit = await Promise.race([exited, delay(8000).then(() => null)])
-    if (!exit) {
-      child.kill('SIGTERM')
-      exit = await Promise.race([exited, delay(8000).then(() => null)])
-    }
-    if (!exit) {
-      child.kill('SIGKILL')
-      exit = await exited
-      failure ??= Error('Electron required forced shutdown')
+    try {
+      exit = await lifecycle.stop(child)
+      if (exit.forced) throw Error('Electron required forced shutdown')
+    } catch (error) {
+      failure ??= error
       outcome = 'unverified'
     }
   }
   client?.close()
   socket?.close()
   let native, video, cleanup
-  const absent = (pid) => {
-    if (!Number.isSafeInteger(pid) || Math.abs(pid) <= 1) return false
-    try {
-      process.kill(pid, 0)
-      return false
-    } catch (error) {
-      return error.code === 'ESRCH'
-    }
-  }
-  const pathAbsent = async (path) => {
-    if (typeof path !== 'string' || !path.startsWith(root + '/')) return false
-    return realpath(path).then(
-      () => false,
-      (error) => error.code === 'ENOENT',
-    )
-  }
-  const listenerAbsent = (port) =>
-    new Promise((resolve) => {
-      const connection = createConnection({ host: '127.0.0.1', port })
-      const finish = (absent) => {
-        connection.destroy()
-        resolve(absent)
-      }
-      connection.setTimeout(1000, () => finish(false))
-      connection.once('connect', () => finish(false))
-      connection.once('error', (error) => finish(error.code === 'ECONNREFUSED'))
-    })
   try {
-    native = JSON.parse(await readFile(join(evidence, 'native-proof.json'), 'utf8'))
-    const profiles = await Promise.all(
-      native.contexts.map((context) => pathAbsent(context.directory)),
-    )
-    const processesAbsent = (context) =>
-      context.snapshot.native.length > 0 &&
-      context.snapshot.native.every(
-        ({ receipt }) =>
-          receipt?.drained === true &&
-          !receipt.failure &&
-          ['supervisorPid', 'nativePid', 'anchorPid'].every((key) => absent(receipt[key])),
-      )
-    const groupsAbsent = (context) =>
-      context.snapshot.native.length > 0 &&
-      context.snapshot.native.every(({ receipt }) => absent(-receipt?.anchorPid))
-    const listenersAbsent =
-      listenerPorts.size >= native.contexts.length + 2 &&
-      (await Promise.all([...listenerPorts].map(listenerAbsent))).every(Boolean)
-    const drained =
-      native.cleanup.ownersDrained &&
-      native.cleanup.bridgeClosed &&
-      native.errors.length === 0 &&
-      native.contexts.length > 0 &&
-      native.owners.every((owner) => owner.removed && owner.nativeDrained) &&
-      native.contexts.every(
-        (context, index) =>
-          context.removed && profiles[index] && processesAbsent(context) && groupsAbsent(context),
-      )
-    assert(drained, 'retained Pi processes, groups or profiles not drained')
-    assert(listenersAbsent, 'owned listeners not drained')
-    assert.equal(exit?.code, 0)
-    assert(!native.error, native.error)
-    assert.equal(native.native.visible, false)
-    assert.equal(native.native.focused, false)
-    assert.deepEqual(native.native.events, [])
-    assert(frames.length, 'required native capture missing')
-    if (!mode) {
-      await finalizeScreencast(frames, { root, evidence, filename: 'interaction.webm' })
-      video = {
-        file: 'interaction.webm',
-        sha256: createHash('sha256')
-          .update(await readFile(join(evidence, 'interaction.webm')))
-          .digest('hex'),
-      }
-    }
-    await rm(root, { recursive: true, force: true })
-    const rootRemoved = await realpath(root).then(
-      () => false,
-      (error) => error.code === 'ENOENT',
-    )
-    cleanup = {
-      electronClosed: exit.code === 0,
-      bridgeClosed: native.cleanup.bridgeClosed,
-      listenersAbsent,
-      listenerPorts: [...listenerPorts],
-      rootRemoved,
-      owners: (navigation?.owners ?? []).map((owner) => {
-        const context = native.contexts.find((context) => context.sessionId === owner.sessionId)
-        return {
-          remote: context?.remote,
-          sessionId: context?.sessionId,
-          terminalId: context?.terminalId,
-          physicalIds: context?.physicalIds.map((physical) => ({ ...physical, receipt: null })),
-          drained: Boolean(
-            context?.snapshot.native.every(({ receipt }) => receipt?.drained === true),
-          ),
-          processesAbsent: Boolean(context && processesAbsent(context)),
-          groupAbsent: Boolean(context && groupsAbsent(context)),
-          profileRemoved: Boolean(context?.removed && profiles[native.contexts.indexOf(context)]),
+    await lifecycle.finish({
+      verify: async () => {
+        if (child)
+          cleanup = await verifyPiVaultSmokeDrainage({
+            root,
+            evidence,
+            electronPid: child.pid,
+            exit,
+            listenerPorts,
+            navigation,
+          })
+        else cleanup = { rootRemoved: false }
+      },
+      admit: async () => {
+        if (!child) throw failure ?? Error('Electron was not launched')
+        native = JSON.parse(await readFile(join(evidence, 'native-proof.json'), 'utf8'))
+        assert(native.contexts.length > 0, 'retained Pi context evidence missing')
+        assert(
+          native.contexts.every((context) => context.snapshot.native.length > 0),
+          'retained Pi process evidence missing',
+        )
+        assert.equal(native.errors.length, 0)
+        assert(
+          listenerPorts.size >= native.contexts.length + 2,
+          'owned listener inventory incomplete',
+        )
+        assert.equal(exit?.code, 0)
+        assert(!native.error, native.error)
+        assert.equal(native.native.visible, false)
+        assert.equal(native.native.focused, false)
+        assert.deepEqual(native.native.events, [])
+        assert(frames.length, 'required native capture missing')
+        if (!mode) {
+          await writeFile(join(root, 'recording.json'), JSON.stringify(frames))
+          const encoder = lifecycle.start(
+            process.execPath,
+            [
+              fileURLToPath(new URL('./pi-vault-hints-native-smoke-build.mjs', import.meta.url)),
+              desktop,
+              root,
+              '--record',
+              evidence,
+            ],
+            { stdio: 'inherit', detached: true, env: workerEnvironment },
+          )
+          inventory.encoderPid = encoder.pid
+          inventory.encoderGroup = encoder.pid
+          await recordInventory()
+          const encoded = await lifecycle.run(() => lifecycle.wait(encoder, 45000))
+          assert.equal(encoded?.code, 0, 'native recording failed or timed out')
+          lifecycle.check()
+          video = {
+            file: 'interaction.webm',
+            sha256: createHash('sha256')
+              .update(await readFile(join(evidence, 'interaction.webm')))
+              .digest('hex'),
+          }
         }
-      }),
-    }
+      },
+    })
+    cleanup.rootRemoved = true
     if (navigation) {
       const receipts = { ...navigation, cleanup }
       await writeFile(
@@ -474,13 +411,24 @@ try {
     failure ??= error
     outcome = 'unverified'
   }
+  if (cleanup)
+    cleanup.rootRemoved = await realpath(root).then(
+      () => false,
+      (error) => error.code === 'ENOENT',
+    )
   await writeFile(join(evidence, 'electron.log'), log)
   await recordInventory()
-  await writeFile(
+  if (lifecycle.signal) {
+    failure ??= Error('Native acceptance interrupted by ' + lifecycle.signal)
+    outcome = 'cancelled'
+    process.exitCode = lifecycle.signal === 'SIGINT' ? 130 : 143
+  }
+  writeFileSync(
     join(evidence, 'result.json'),
     JSON.stringify(
       {
         outcome,
+        signal: lifecycle.signal,
         detail: failure?.message,
         source,
         provenance,
@@ -495,5 +443,7 @@ try {
     ),
   )
 }
+if (lifecycle.signal) process.exitCode = lifecycle.signal === 'SIGINT' ? 130 : 143
+lifecycle.dispose()
 console.log(JSON.stringify({ outcome, evidence, cases: cases.length }))
 if (!['pass', 'cancelled'].includes(outcome)) process.exitCode = 1
