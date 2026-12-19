@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { app, BrowserWindow, ipcMain, session } from 'electron'
+import { Terminal as HeadlessTerminal } from '@xterm/headless'
 import { createBridgeServer } from '../src/main/bridge/server'
 import { createCodexTuiContext } from '../src/plugins/agent/test/fixtures/codex-tui-context'
 import {
@@ -56,7 +57,68 @@ const writes: Array<{
   sessionId: string
   presentationEpoch: number
   applied: boolean
+  protocol: { replay: number; kind: string; queryIndex: number | null } | null
 }> = []
+let navigationWitness = false
+let eventOrder = 0
+const stamp = () => ({ order: ++eventOrder, at: Date.now() })
+const binding = (presentation: Presentation) => ({
+  remote: presentation.owner.remote,
+  sessionId: presentation.owner.sessionId,
+  terminalId: presentation.terminalId,
+  epoch: presentation.epoch,
+  leaseId: `presentation-${presentation.epoch}`,
+  attachmentEpoch: presentation.attachmentEpoch,
+  live: presentation.lease(),
+})
+const protocolReplays: Array<
+  ReturnType<typeof binding> & {
+    outputBytes: number
+    focusMode: string | null
+    queries: Array<{ query: string; reply: string }>
+  }
+> = []
+const deliveries: Array<
+  ReturnType<typeof binding> & {
+    order: number
+    at: number
+    bytes: number
+    nativeBytes: number
+  }
+> = []
+const redraws: Array<
+  ReturnType<typeof binding> & {
+    order: number
+    at: number
+    input: string
+    applied: boolean
+    outputBefore: number
+    deliveryBefore: number
+    provenance: string
+  }
+> = []
+type HeldAttachment = {
+  receipt: ReturnType<typeof binding> & {
+    id: string
+    physicalIds: ReturnType<typeof contextProof>['physicalIds']
+    captured?: ReturnType<typeof stamp>
+    released?: ReturnType<typeof stamp>
+    disposed?: ReturnType<typeof stamp>
+    releaseReason?: string
+    leaseLiveAtCapture?: boolean
+    leaseLiveAtRelease?: boolean
+    staleRefused?: boolean
+    detached?: boolean
+    currentBefore?: ReturnType<typeof binding>
+    currentAfter?: ReturnType<typeof binding>
+  }
+  wait: Promise<void>
+  release(reason: string): void
+  captured: Promise<void>
+  capture(): void
+  work?: Promise<string>
+}
+const heldAttachments: HeldAttachment[] = []
 const opened: string[] = []
 const operations: string[] = []
 const operationOwners: Array<{
@@ -122,7 +184,7 @@ const contextProof = (owner: OwnedContext) => ({
     terminalId: owner.terminalIds[index] ?? null,
     generation: native.generation,
     nativePid: owner.nativePids[index] ?? null,
-    receipt: native.receipt,
+    receipt: native.receipt ?? null,
   })),
   writes: writes.filter((write) => write.sessionId === owner.sessionId),
   modelRequests: owner.context.model.requests,
@@ -153,14 +215,14 @@ const proof = async () => {
     containment,
     geometry,
     resizeReceipts,
+    protocolReplays,
+    deliveries,
+    redraws,
+    delayedAttachments: heldAttachments.map((held) => held.receipt),
     nativePids,
     presentationEpoch,
     presentation: selected && {
-      remote: selected.owner.remote,
-      sessionId: selected.owner.sessionId,
-      terminalId: selected.terminalId,
-      epoch: selected.epoch,
-      live: selected.lease(),
+      ...binding(selected),
       mirror: selected.mirror,
     },
     remotes: Object.fromEntries(
@@ -178,6 +240,7 @@ const closeContext = (owner: OwnedContext) => {
 }
 const cleanup = () => {
   abort.abort(new Error('Native fixture closing'))
+  for (const held of heldAttachments) held.release('shutdown')
   selected?.detach()
   presentationEpoch++
   return (cleanupWork ??= (async () => {
@@ -217,7 +280,35 @@ const cleanup = () => {
     if (errors.length) throw new AggregateError(errors, 'Native cleanup failed')
   })())
 }
-const attachPresentation = async (presentation: Presentation) => {
+const observeProtocol = async (recipient: ReturnType<typeof binding>, output: string) => {
+  const terminal = new HeadlessTerminal({
+    cols: geometry?.cols ?? 80,
+    rows: geometry?.rows ?? 24,
+    allowProposedApi: true,
+  })
+  const queries: Array<{ query: string; reply: string }> = []
+  let cursorQuery = false
+  terminal.parser.registerCsiHandler({ final: 'n' }, (params) => {
+    cursorQuery = params.length === 1 && params[0] === 6
+    return false
+  })
+  terminal.onData((reply) => {
+    if (cursorQuery && /^\x1b\[\d+;\d+R$/.test(reply)) {
+      queries.push({ query: '\x1b[6n', reply })
+      cursorQuery = false
+    }
+  })
+  await new Promise<void>((resolve) => terminal.write(output, resolve))
+  const observation = {
+    ...recipient,
+    outputBytes: Buffer.byteLength(output),
+    focusMode: terminal.modes.sendFocusMode ? '\x1b[?1004h' : null,
+    queries,
+  }
+  terminal.dispose()
+  return observation
+}
+const attachPresentation = async (presentation: Presentation, held?: HeldAttachment) => {
   const { owner, terminalId, lease: currentLease } = presentation
   if (!terminalId || !currentLease()) return ''
   const attachmentEpoch = ++presentation.attachmentEpoch
@@ -226,19 +317,40 @@ const attachPresentation = async (presentation: Presentation) => {
   const attachment = await owner.context.terminals.attach(terminalId, currentLease, (data) => {
     if (!attachedLease()) return
     presentation.mirror += data
+    const delivery = {
+      ...binding(presentation),
+      ...stamp(),
+      bytes: Buffer.byteLength(data),
+      nativeBytes: Buffer.byteLength(presentation.mirror),
+    }
+    deliveries.push(delivery)
     if (!win.isDestroyed())
       win.webContents.send('plugin:agent', {
         remote: owner.remote,
         name: 'pty-data',
+        fixtureDelivery: navigationWitness ? delivery.order : undefined,
         payload: { id: terminalId, data },
       })
   })
+  if (held) {
+    assert(attachment, 'Held native attachment was not created')
+    held.receipt.leaseLiveAtCapture = currentLease()
+    held.receipt.captured = stamp()
+    held.capture()
+    await held.wait
+  }
   if (!attachment) {
     assert(!currentLease(), 'Native attachment refused')
     return ''
   }
   if (!attachedLease()) {
     attachment.detach()
+    if (held) {
+      held.receipt.staleRefused = true
+      held.receipt.detached = true
+      held.receipt.disposed = stamp()
+      held.receipt.currentAfter = selected && binding(selected)
+    }
     return ''
   }
   presentation.detach()
@@ -284,6 +396,7 @@ const start = async (input: {
   assert(Number.isInteger(input.cols) && input.cols >= 20 && input.cols <= 300)
   assert(Number.isInteger(input.rows) && input.rows >= 8 && input.rows <= 120)
   assert(input.mode === 'success' || input.mode === 'approval' || input.mode === 'held')
+  if (input.remote !== undefined) navigationWitness = true
   const remote = input.remote ?? primaryRemote
   assert(allowedRemotes.has(remote), 'Unowned fixture remote')
   starting = (async () => {
@@ -502,11 +615,41 @@ ipcMain.on('plugin:agent', (event, value) => {
       sessionId: owner.sessionId,
       presentationEpoch: epoch,
       applied: false,
+      protocol: null as { replay: number; kind: string; queryIndex: number | null } | null,
     }
+    const recipient = binding(presentation)
     writes.push(receipt)
     resizeTail = resizeTail
       .then(async () => {
         if (!currentLease()) return
+        if (navigationWitness) {
+          const replayIndex = protocolReplays.length
+          const replay = await observeProtocol(
+            recipient,
+            context.terminals.snapshot(terminalId).output,
+          )
+          if (!currentLease()) return
+          protocolReplays.push(replay)
+          const prior = writes.filter(
+            (write) =>
+              write.protocol &&
+              protocolReplays[write.protocol.replay]?.epoch === recipient.epoch &&
+              protocolReplays[write.protocol.replay]?.attachmentEpoch === recipient.attachmentEpoch,
+          )
+          const queryIndex = replay.queries.findIndex(
+            (query, index) =>
+              query.reply === receipt.data &&
+              !prior.some((write) => write.protocol?.queryIndex === index),
+          )
+          if (queryIndex >= 0)
+            receipt.protocol = { replay: replayIndex, kind: 'cursor-position', queryIndex }
+          else if (
+            receipt.data === '\x1b[O' &&
+            replay.focusMode === '\x1b[?1004h' &&
+            !prior.some((write) => write.protocol?.kind === 'focus-out')
+          )
+            receipt.protocol = { replay: replayIndex, kind: 'focus-out', queryIndex: null }
+        }
         const before = context.terminals.snapshot(terminalId).inputs.length
         await context.terminals.write(terminalId, receipt.data, currentLease)
         receipt.applied = context.terminals
@@ -524,6 +667,79 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
   if (operation.path === 'fixture.start') return { ok: true, data: await start(operation.input) }
   if (operation.path === 'fixture.present')
     return { ok: true, data: await track(present(operation.input)) }
+  if (operation.path === 'fixture.hintBoundary') {
+    assert(navigationWitness && selected && selected.lease())
+    return { ok: true, data: { ...binding(selected), ...stamp(), writes } }
+  }
+  if (operation.path === 'fixture.navigationCommit') {
+    assert(selected && selected.lease() && Number.isSafeInteger(operation.input?.rendererEpoch))
+    return {
+      ok: true,
+      data: { ...binding(selected), ...stamp(), rendererEpoch: operation.input.rendererEpoch },
+    }
+  }
+  if (operation.path === 'fixture.holdAttachment') {
+    const presentation = selected
+    assert(
+      presentation &&
+        presentation.lease() &&
+        presentation.terminalId &&
+        !heldAttachments.some((held) => !held.receipt.released),
+    )
+    let releaseWait!: () => void
+    let capture!: () => void
+    const held: HeldAttachment = {
+      receipt: {
+        ...binding(presentation),
+        attachmentEpoch: presentation.attachmentEpoch + 1,
+        id: `held-${presentation.epoch}`,
+        physicalIds: contextProof(presentation.owner).physicalIds,
+      },
+      wait: new Promise<void>((resolve) => {
+        releaseWait = resolve
+      }),
+      captured: new Promise<void>((resolve) => {
+        capture = resolve
+      }),
+      capture: () => capture(),
+      release: (reason) => {
+        if (held.receipt.released) return
+        clearTimeout(timer)
+        held.receipt.released = stamp()
+        held.receipt.releaseReason = reason
+        held.receipt.leaseLiveAtRelease = presentation.lease()
+        held.receipt.currentBefore = selected && binding(selected)
+        releaseWait()
+      },
+    }
+    const timer = setTimeout(() => {
+      failure = 'Held native attachment deadline'
+      held.release('deadline')
+      held.capture()
+    }, 10000)
+    heldAttachments.push(held)
+    held.work = track(attachPresentation(presentation, held))
+    void held.work.catch((error) => {
+      failure = String(error)
+      held.release('failure')
+      held.capture()
+    })
+    await held.captured
+    assert(held.receipt.captured && !held.receipt.released, 'Native attachment capture failed')
+    return { ok: true, data: held.receipt }
+  }
+  if (operation.path === 'fixture.releaseAttachment') {
+    const held = heldAttachments.find((held) => held.receipt.id === operation.input?.id)
+    assert(
+      held &&
+        selected?.lease() &&
+        selected.epoch > held.receipt.epoch &&
+        selected.owner.remote === held.receipt.remote,
+    )
+    held.release('restored')
+    await held.work
+    return { ok: true, data: held.receipt }
+  }
   if (operation.path === 'fixture.redraw') {
     const presentation = selected
     assert(
@@ -537,7 +753,19 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
       owner.context.consumed.some((event) => event.admitted),
       'Native turn is not complete',
     )
+    const redraw = {
+      ...binding(presentation),
+      ...stamp(),
+      input: 'f',
+      applied: false,
+      outputBefore: Buffer.byteLength(owner.context.terminals.snapshot(terminalId).output),
+      deliveryBefore: deliveries.at(-1)?.order ?? 0,
+      provenance: 'owned-native-editor-redraw',
+    }
+    redraws.push(redraw)
+    const before = owner.context.terminals.snapshot(terminalId).inputs.length
     await track(owner.context.terminals.write(terminalId, 'f', currentLease))
+    redraw.applied = owner.context.terminals.snapshot(terminalId).inputs.slice(before).includes('f')
     if (currentLease()) operations.push('fixture.native-editor-redraw')
     return { ok: true, data: null }
   }

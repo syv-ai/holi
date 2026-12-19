@@ -371,7 +371,9 @@ export function validateVaultNavigationReceipts(evidence) {
     return (
       owner?.remote === remotes[index] &&
       /^p[0-9a-f]{12}$/.test(owner.sessionId) &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(owner.terminalId) &&
+      /^codex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        owner.terminalId,
+      ) &&
       owner.registered === true &&
       owner.ready === true &&
       owner.physicalIds.length === 1 &&
@@ -408,6 +410,24 @@ export function validateVaultNavigationReceipts(evidence) {
     physicalIds: owner.physicalIds,
     native: owner.native,
   })
+  const admissionWrites = evidence.writesAtAdmission
+  if (
+    !Array.isArray(admissionWrites) ||
+    admissionWrites.some(
+      (write) =>
+        !isNonemptyString(write?.id) ||
+        typeof write.data !== 'string' ||
+        firstOwners.some(
+          (owner) => owner.sessionId === write.sessionId || owner.terminalId === write.id,
+        ),
+    )
+  )
+    throw new Error('Missing immutable pre-navigation input history')
+  let allWrites = admissionWrites
+  let lastRendererEpoch = 0
+  let lastMainEpoch = 0
+  let lastActionOrder = 0
+  const heldIds = new Set()
   for (const receipt of receipts) {
     const key = `${receipt?.path}:${receipt?.theme}`
     const first = receipt?.stages?.[0]
@@ -419,8 +439,8 @@ export function validateVaultNavigationReceipts(evidence) {
       receipt.stages?.length !== names.length
     )
       throw new Error('Incomplete vault navigation matrix')
-    let previousEpoch = 0
-    let previousMainEpoch = 0
+    let previousEpoch = lastRendererEpoch
+    let previousMainEpoch = lastMainEpoch
     for (const [index, stage] of receipt.stages.entries()) {
       const owner = firstOwners[index === 1 ? 1 : 0]
       const presentation = stage?.presentation
@@ -434,7 +454,11 @@ export function validateVaultNavigationReceipts(evidence) {
           (current, ownerIndex) =>
             validOwner(current, ownerIndex) &&
             sameJson(identity(current), identity(firstOwners[ownerIndex])) &&
-            sameJson(current.writes, first.owners[ownerIndex].writes),
+            sameJson(current, stage.ownersBefore?.[ownerIndex]) &&
+            sameJson(
+              current.writes,
+              stage.writes.filter((write) => write.sessionId === current.sessionId),
+            ),
         ) ||
         !presentation ||
         !main ||
@@ -459,12 +483,246 @@ export function validateVaultNavigationReceipts(evidence) {
         !sameJson(stage.opened, index === 4 ? [url] : []) ||
         !Array.isArray(stage.writesBefore) ||
         !sameJson(stage.writes, stage.writesBefore) ||
-        !sameJson(stage.writesBefore, first.writesBefore)
+        !sameJson(stage.writesBefore.slice(0, allWrites.length), allWrites) ||
+        !sameJson(stage.navigationWrites, stage.writesBefore.slice(allWrites.length)) ||
+        !Array.isArray(stage.protocolReplays) ||
+        !sameJson(stage.writes.slice(0, admissionWrites.length), admissionWrites) ||
+        !stage.writes.slice(admissionWrites.length).every((write) => {
+          const replay = stage.protocolReplays[write.protocol?.replay]
+          const query = replay?.queries?.[write.protocol?.queryIndex]
+          const writeOwner = firstOwners.find((owner) => owner.sessionId === write.sessionId)
+          return (
+            replay &&
+            writeOwner &&
+            write.applied === true &&
+            Number.isSafeInteger(write.presentationEpoch) &&
+            write.presentationEpoch > 0 &&
+            Number.isSafeInteger(write.protocol.replay) &&
+            write.protocol.replay >= 0 &&
+            write.id === writeOwner.terminalId &&
+            write.remote === writeOwner.remote &&
+            replay.remote === write.remote &&
+            replay.sessionId === write.sessionId &&
+            replay.terminalId === write.id &&
+            replay.epoch === write.presentationEpoch &&
+            replay.live === true &&
+            replay.leaseId === `presentation-${write.presentationEpoch}` &&
+            Number.isSafeInteger(replay.attachmentEpoch) &&
+            replay.attachmentEpoch > 0 &&
+            Number.isSafeInteger(replay.outputBytes) &&
+            replay.outputBytes > 0 &&
+            (write.protocol.kind === 'focus-out'
+              ? write.data === '\x1b[O' &&
+                replay.focusMode === '\x1b[?1004h' &&
+                write.protocol.queryIndex === null
+              : write.protocol.kind === 'cursor-position' &&
+                Number.isSafeInteger(write.protocol.queryIndex) &&
+                write.protocol.queryIndex >= 0 &&
+                query?.query === '\x1b[6n' &&
+                /^\x1b\[[1-9]\d*;[1-9]\d*R$/.test(query.reply) &&
+                query.reply === write.data)
+          )
+        }) ||
+        new Set(
+          stage.writes
+            .slice(admissionWrites.length)
+            .map(
+              (write) =>
+                `${stage.protocolReplays[write.protocol?.replay]?.epoch}:${stage.protocolReplays[write.protocol?.replay]?.attachmentEpoch}:${write.protocol?.kind}:${write.protocol?.queryIndex}`,
+            ),
+        ).size !==
+          stage.writes.length - admissionWrites.length ||
+        !stage.navigationWrites.every((write) =>
+          seen.size === 0 && index === 0
+            ? write.presentationEpoch <= main.epoch
+            : write.presentationEpoch === main.epoch &&
+              write.id === owner.terminalId &&
+              stage.protocolReplays[write.protocol.replay].attachmentEpoch === main.attachmentEpoch,
+        ) ||
+        !stage.actionBefore ||
+        !stage.actionAfter ||
+        !sameJson(stage.actionBefore.writes, stage.writesBefore) ||
+        !sameJson(stage.actionAfter.writes, stage.writes) ||
+        [stage.actionBefore, stage.actionAfter].some(
+          (boundary) =>
+            !Number.isSafeInteger(boundary.order) ||
+            !Number.isSafeInteger(boundary.at) ||
+            boundary.at <= 0 ||
+            [
+              'remote',
+              'sessionId',
+              'terminalId',
+              'epoch',
+              'leaseId',
+              'attachmentEpoch',
+              'live',
+            ].some((field) => boundary[field] !== main[field]),
+        ) ||
+        stage.actionBefore.order <= stage.commit?.order ||
+        stage.actionAfter.order <= stage.actionBefore.order ||
+        stage.actionAfter.at < stage.actionBefore.at ||
+        stage.actionBefore.at < stage.commit?.at ||
+        !stage.commit ||
+        !Number.isSafeInteger(stage.commit.order) ||
+        stage.commit.order <= 0 ||
+        !Number.isSafeInteger(stage.commit.at) ||
+        stage.commit.at <= 0 ||
+        stage.commit.rendererEpoch !== presentation.epoch ||
+        ['remote', 'sessionId', 'terminalId', 'epoch', 'leaseId', 'attachmentEpoch', 'live'].some(
+          (field) => stage.commit[field] !== main[field],
+        )
       )
         throw new Error(`Incomplete committed vault navigation evidence for ${key}:${names[index]}`)
+      allWrites = stage.writes
       previousEpoch = presentation.epoch
       previousMainEpoch = main.epoch
     }
+    const delayed = receipt.delayedAttachment
+    const recovery = receipt.recovery
+    const initial = first.mainPresentation
+    const restored = receipt.stages[2].mainPresentation
+    const fields = [
+      'remote',
+      'sessionId',
+      'terminalId',
+      'epoch',
+      'leaseId',
+      'attachmentEpoch',
+      'live',
+    ]
+    const sameBinding = (left, right) =>
+      left && right && fields.every((field) => left[field] === right[field])
+    const validOutput = (output) =>
+      output &&
+      sameBinding(output.binding, restored) &&
+      typeof output.token === 'string' &&
+      output.token.endsWith(':' + url) &&
+      Number.isSafeInteger(output.revision) &&
+      output.revision >= 0 &&
+      Number(output.token.split(':')[0]) === output.revision &&
+      Number.isSafeInteger(output.nativeBytes) &&
+      output.nativeBytes > 0 &&
+      Number.isSafeInteger(output.deliveryOrder) &&
+      output.deliveryOrder >= 0
+    const events = [
+      first.commit,
+      first.actionBefore,
+      first.actionAfter,
+      delayed?.captured,
+      receipt.stages[1].commit,
+      receipt.stages[1].actionBefore,
+      receipt.stages[1].actionAfter,
+      receipt.stages[2].commit,
+      receipt.stages[2].actionBefore,
+      receipt.stages[2].actionAfter,
+      delayed?.released,
+      delayed?.disposed,
+      recovery?.probe,
+    ]
+    if (
+      !delayed ||
+      !isNonemptyString(delayed.id) ||
+      heldIds.has(delayed.id) ||
+      first.commit.order <= lastActionOrder ||
+      ['remote', 'sessionId', 'terminalId', 'epoch', 'leaseId'].some(
+        (field) => delayed[field] !== initial[field],
+      ) ||
+      delayed.leaseId !== `presentation-${initial.epoch}` ||
+      delayed.attachmentEpoch !== initial.attachmentEpoch + 1 ||
+      !sameJson(delayed.physicalIds, firstOwners[0].physicalIds) ||
+      delayed.leaseLiveAtCapture !== true ||
+      delayed.releaseReason !== 'restored' ||
+      delayed.leaseLiveAtRelease !== false ||
+      delayed.staleRefused !== true ||
+      delayed.detached !== true ||
+      !sameBinding(delayed.currentBefore, restored) ||
+      !sameBinding(delayed.currentAfter, restored) ||
+      receipt.stages
+        .slice(3)
+        .some(
+          (stage) =>
+            !sameBinding(stage.mainPresentation, restored) ||
+            stage.presentation.epoch !== receipt.stages[2].presentation.epoch ||
+            !sameJson(stage.commit, receipt.stages[2].commit),
+        ) ||
+      events.some(
+        (event, index) =>
+          !event ||
+          !Number.isSafeInteger(event.order) ||
+          event.order <= 0 ||
+          !Number.isSafeInteger(event.at) ||
+          event.at <= 0 ||
+          (index > 0 &&
+            (event.order <= events[index - 1].order || event.at < events[index - 1].at)),
+      ) ||
+      delayed.released.at - delayed.captured.at >= 10000 ||
+      !validOutput(recovery?.before) ||
+      !validOutput(recovery?.after) ||
+      recovery.after.revision <= recovery.before.revision ||
+      recovery.after.token === recovery.before.token ||
+      recovery.after.nativeBytes <= recovery.before.nativeBytes ||
+      !sameBinding(recovery.probe, restored) ||
+      recovery.probe.input !== 'f' ||
+      recovery.probe.applied !== true ||
+      recovery.probe.provenance !== 'owned-native-editor-redraw' ||
+      recovery.probe.outputBefore !== recovery.before.nativeBytes ||
+      recovery.probe.deliveryBefore !== recovery.before.deliveryOrder ||
+      !Array.isArray(recovery.deliveries) ||
+      recovery.deliveries.length === 0 ||
+      recovery.deliveries.some(
+        (delivery, index) =>
+          !sameBinding(delivery, restored) ||
+          !Number.isSafeInteger(delivery.order) ||
+          delivery.order <= recovery.probe.order ||
+          (index > 0 && delivery.order <= recovery.deliveries[index - 1].order) ||
+          !Number.isSafeInteger(delivery.bytes) ||
+          delivery.bytes <= 0 ||
+          !Number.isSafeInteger(delivery.nativeBytes) ||
+          delivery.nativeBytes <= recovery.before.nativeBytes,
+      ) ||
+      !Array.isArray(recovery.rendererDeliveries) ||
+      recovery.rendererDeliveries.length === 0 ||
+      recovery.rendererDeliveries.some(
+        (observation) =>
+          !recovery.deliveries.some(
+            (delivery) =>
+              delivery.order === observation.order && delivery.bytes === observation.bytes,
+          ) ||
+          observation.remote !== restored.remote ||
+          observation.terminalId !== restored.terminalId ||
+          observation.displayedTerminalId !== restored.terminalId ||
+          observation.selectedSessionId !== restored.sessionId ||
+          observation.rendererEpoch !== receipt.stages[2].presentation.epoch,
+      ) ||
+      !recovery.rendererDeliveries.some((observation) => {
+        const before =
+          typeof observation.beforeToken === 'string'
+            ? Number(observation.beforeToken.split(':')[0])
+            : NaN
+        const after =
+          typeof observation.afterToken === 'string'
+            ? Number(observation.afterToken.split(':')[0])
+            : NaN
+        return (
+          observation.invalidatedDuringDispatch === true &&
+          Number.isSafeInteger(before) &&
+          Number.isSafeInteger(after) &&
+          before >= recovery.before.revision &&
+          after > before &&
+          after <= recovery.after.revision &&
+          observation.beforeToken.endsWith(':' + url) &&
+          observation.afterToken.endsWith(':' + url)
+        )
+      }) ||
+      recovery.after.deliveryOrder !== recovery.deliveries.at(-1)?.order ||
+      receipt.stages[3].actionBefore.order <= recovery.after.deliveryOrder ||
+      receipt.stages[4].actionBefore.order <= receipt.stages[3].actionAfter.order
+    )
+      throw new Error(`Missing delayed native attachment or renderer recovery evidence for ${key}`)
+    heldIds.add(delayed.id)
+    lastRendererEpoch = previousEpoch
+    lastMainEpoch = previousMainEpoch
+    lastActionOrder = receipt.stages.at(-1).actionAfter.order
     seen.add(key)
   }
   if (evidence.cancelled === true) {
