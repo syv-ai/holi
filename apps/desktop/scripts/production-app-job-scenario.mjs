@@ -553,6 +553,7 @@ export async function runProductionJobScenario({
     const betaSnapshot = {
       sessions: await sessions(beta.remote),
       terminals: await terminals(beta.remote),
+      inbox: (await cap('inbox', undefined, beta.remote)).entries,
     }
     assert.deepEqual(betaSnapshot.sessions, [])
     assert.deepEqual(betaSnapshot.terminals, [])
@@ -572,6 +573,7 @@ export async function runProductionJobScenario({
           assert.match(sent, /^(notified|added to the inbox)$/)
           assert.deepEqual(await sessions(beta.remote), betaSnapshot.sessions)
           assert.deepEqual(await terminals(beta.remote), betaSnapshot.terminals)
+          assert.deepEqual((await cap('inbox', undefined, beta.remote)).entries, betaSnapshot.inbox)
           return sent
         },
         verifyOpened: async () => {
@@ -622,6 +624,7 @@ export async function runProductionJobScenario({
           assert.deepEqual(await sessions(beta.remote), betaSnapshot.sessions)
           assert.deepEqual(await cap('providers'), providerRows)
           assert.deepEqual(await terminals(beta.remote), betaSnapshot.terminals)
+          assert.deepEqual((await cap('inbox', undefined, beta.remote)).entries, betaSnapshot.inbox)
         },
         onVisible: async () => {
           assert.equal(
