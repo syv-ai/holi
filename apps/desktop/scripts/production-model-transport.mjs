@@ -359,6 +359,83 @@ export async function prepareProductionModelTransport({ port, completion, comple
           : reservedCount === 0
             ? [expected?.prompt]
             : [completion.turns[0].prompt, completion.turns[0].reply, expected?.prompt]
+        if (claude) {
+          const boundedType = (value) =>
+            typeof value === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(value) ? value : 'other'
+          const blocks = (value) =>
+            Array.isArray(value)
+              ? value.slice(0, 64).map((block) => ({
+                  type: boundedType(block?.type),
+                  textLength: typeof block?.text === 'string' ? block.text.length : null,
+                }))
+              : null
+          const userItems = Array.isArray(messages)
+            ? messages.filter((item) => item?.role === 'user').slice(0, 16)
+            : []
+          const userTexts = userItems.map((item) => textOf(item.content))
+          const expectedPrompt = expected?.prompt
+          const matchingUserText = userTexts.findIndex(
+            (text) => typeof text === 'string' && text === expectedPrompt,
+          )
+          entry.claudeRequestShape = {
+            stream: typeof body?.stream === 'boolean' ? body.stream : typeof body?.stream,
+            modelType: body?.model === null ? 'null' : typeof body?.model,
+            maxTokensType: body?.max_tokens === null ? 'null' : typeof body?.max_tokens,
+            roles: Array.isArray(messages)
+              ? messages.slice(0, 32).map((item) => boundedType(item?.role))
+              : null,
+            messageCount: Array.isArray(messages) ? messages.length : null,
+            userContent: userItems.map((item) => ({
+              contentType: Array.isArray(item.content) ? 'array' : typeof item.content,
+              textLength:
+                typeof textOf(item.content) === 'string' ? textOf(item.content).length : null,
+              blockCount: Array.isArray(item.content) ? item.content.length : null,
+              blocks: blocks(item.content),
+              exactExpectedPrompt: textOf(item.content) === expectedPrompt,
+              containsExpectedPrompt:
+                typeof textOf(item.content) === 'string' &&
+                textOf(item.content).includes(expectedPrompt),
+            })),
+            systemType: body?.system === null ? 'null' : typeof body?.system,
+            systemLength: typeof body?.system === 'string' ? body.system.length : null,
+            systemBlockCount: Array.isArray(body?.system) ? body.system.length : null,
+            systemBlocks: blocks(body?.system),
+            expectedPromptUserIndex: matchingUserText < 0 ? null : matchingUserText,
+            predicates: {
+              method: request.method === 'POST',
+              path: request.url === '/v1/messages',
+              bodyObject: !!body && typeof body === 'object' && !Array.isArray(body),
+              stream: body?.stream === true,
+              model: typeof body?.model === 'string' && body.model.length > 0,
+              maxTokens: Number.isSafeInteger(body?.max_tokens) && body.max_tokens > 0,
+              messagesArray: Array.isArray(messages),
+              messageCount: Array.isArray(conversation) && conversation.length === roles.length,
+              roles:
+                Array.isArray(conversation) &&
+                conversation.every((item, index) => item?.role === roles[index]),
+              contentShape:
+                Array.isArray(conversation) &&
+                conversation.every(
+                  (item) =>
+                    typeof item?.content === 'string' ||
+                    (Array.isArray(item?.content) &&
+                      item.content.every(
+                        (block) => block && block.type === 'text' && typeof block.text === 'string',
+                      )),
+                ),
+              exactPrompt:
+                Array.isArray(conversation) &&
+                conversation.every((item, index) => textOf(item.content) === expectedText[index]),
+              systemShape:
+                body?.system === undefined ||
+                typeof body.system === 'string' ||
+                (Array.isArray(body.system) &&
+                  body.system.every(
+                    (block) => block && block.type === 'text' && typeof block.text === 'string',
+                  )),
+            },
+          }
+        }
         const valid =
           request.method === 'POST' &&
           request.url ===
