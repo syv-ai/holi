@@ -1331,16 +1331,28 @@ void runWork
       contexts: contextSnapshots(),
       owners,
     }
-    if (win && !win.isDestroyed()) {
+    if (!stopped && !cleanupWork && win && !win.isDestroyed()) {
+      let onAbort: (() => void) | undefined
+      const cancelled = new Promise<undefined>((resolve) => {
+        onAbort = () => resolve(undefined)
+        abort.signal.addEventListener('abort', onAbort, { once: true })
+      })
       try {
-        const image = await win.webContents.capturePage(undefined, {
-          stayHidden: true,
-          stayAwake: true,
-        })
-        if (!image.isEmpty()) await writeFile(join(evidence, 'failure.png'), image.toPNG())
-        result.failureScreen = await win.webContents.executeJavaScript('document.body.innerText')
+        const image = await Promise.race([
+          win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }),
+          cancelled,
+        ])
+        if (image && !abort.signal.aborted && !image.isEmpty())
+          await writeFile(join(evidence, 'failure.png'), image.toPNG())
+        if (!abort.signal.aborted)
+          result.failureScreen = await Promise.race([
+            win.webContents.executeJavaScript('document.body.innerText'),
+            cancelled,
+          ])
       } catch (captureError) {
         result.captureError = String(captureError)
+      } finally {
+        if (onAbort) abort.signal.removeEventListener('abort', onAbort)
       }
     }
   })
