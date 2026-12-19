@@ -1,14 +1,33 @@
+import { execFile } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { _electron, test as base, expect, type Page, type TestStepInfo } from '@playwright/test'
+import { promisify } from 'node:util'
+import {
+  _electron,
+  test as base,
+  expect,
+  type Locator,
+  type Page,
+  type TestStepInfo,
+} from '@playwright/test'
 import { buildProfile } from './profile'
 
 export { expect }
 
 const SIZE = { width: 1280, height: 800 }
+const CROP_MARGIN = 16
+const CAPTION_BAND = 72
+
+interface Region {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
 let recording: Page | null = null
+let region: Region | null = null
 
 export const test = base.extend<{ page: Page }>({
   page: async ({}, use, testInfo) => {
@@ -39,12 +58,21 @@ export const test = base.extend<{ page: Page }>({
         await use(page)
       } finally {
         recording = null
+        const cropped = region
+        region = null
         const closed = await Promise.race([
           app.close().then(() => true),
           new Promise<false>((done) => setTimeout(() => done(false), 15_000)),
         ])
         if (!closed && pid !== undefined) process.kill(pid, 'SIGKILL')
-        await page.video()?.saveAs(testInfo.outputPath('video.webm'))
+        const video = testInfo.outputPath('video.webm')
+        if (cropped) {
+          const raw = join(root, 'uncropped.webm')
+          await page.video()?.saveAs(raw)
+          await cropVideo(raw, video, cropped)
+        } else {
+          await page.video()?.saveAs(video)
+        }
       }
     } finally {
       await rm(root, { recursive: true, force: true })
@@ -85,9 +113,43 @@ test.step = Object.assign(
 
 function captionHtml(title: string): string {
   const text = title.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
-  return `<div style="position: absolute; bottom: 72px; left: 50%; transform: translateX(-50%);
-    max-width: 80%; padding: 8px 16px; border-radius: 8px; background: rgba(0, 0, 0, 0.78);
-    color: white; font: 500 20px/1.3 system-ui, sans-serif;">${text}</div>`
+  const frame = region ?? { x: 0, y: 0, ...SIZE }
+  return `<div style="position: absolute; left: ${frame.x + frame.width / 2}px;
+    top: ${frame.y + frame.height - 16}px; transform: translate(-50%, -100%);
+    width: max-content; max-width: ${Math.min(frame.width - 32, SIZE.width * 0.8)}px;
+    padding: 8px 16px; border-radius: 8px; background: rgba(0, 0, 0, 0.78); color: white;
+    font: 500 20px/1.3 system-ui, sans-serif; text-align: center;">${text}</div>`
+}
+
+export async function crop(target: Locator): Promise<void> {
+  const box = await target.boundingBox()
+  if (!box) throw new Error(`crop: ${target} is not visible`)
+  const even = (n: number) => Math.floor(n / 2) * 2
+  const x = even(Math.max(0, box.x - CROP_MARGIN))
+  const y = even(Math.max(0, box.y - CROP_MARGIN))
+  const right = Math.min(SIZE.width, box.x + box.width + CROP_MARGIN)
+  const bottom = Math.min(SIZE.height, box.y + box.height + CROP_MARGIN + CAPTION_BAND)
+  region = { x, y, width: even(right - x), height: even(bottom - y) }
+}
+
+async function cropVideo(from: string, to: string, { x, y, width, height }: Region) {
+  await promisify(execFile)('ffmpeg', [
+    '-v',
+    'error',
+    '-y',
+    '-i',
+    from,
+    '-vf',
+    `crop=${width}:${height}:${x}:${y}`,
+    '-c:v',
+    'libvpx-vp9',
+    '-crf',
+    '24',
+    '-b:v',
+    '0',
+    '-an',
+    to,
+  ])
 }
 
 function view(page: Page, name: string) {
