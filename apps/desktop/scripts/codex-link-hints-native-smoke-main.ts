@@ -387,7 +387,7 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
     assert(win && !win.isDestroyed(), 'Native capture window is unavailable')
     const image = await win.webContents.capturePage(undefined, {
       stayHidden: true,
-      stayAwake: true,
+      stayAwake: false,
     })
     if (image.isEmpty()) throw new Error('Native capture was empty')
     return { ok: true, data: image.toPNG().toString('base64') }

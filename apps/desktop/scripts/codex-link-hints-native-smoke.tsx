@@ -96,6 +96,7 @@ function Fixture() {
   const [epoch, setEpoch] = useState(0)
   const [layout, setLayout] = useState<'normal' | 'compact'>('normal')
   const terminals = useAtomValue(agentTerminalsAtom)
+  const account = useAtomValue(sessionAtom)
   const [attached, setAttached] = useState(false)
   useShortcutDispatcher()
   useEffect(
@@ -137,7 +138,12 @@ function Fixture() {
   const surfaceId = terminalId ?? (!attached ? 'codex-1' : undefined)
   return (
     <TooltipProvider>
-      <div className="flex h-screen flex-col" data-pane="primary" data-pane-focused="true">
+      <div
+        className="flex h-screen flex-col"
+        data-pane="primary"
+        data-pane-focused="true"
+        data-fixture-account={account?.login}
+      >
         <style>
           {layout === 'compact' ? '[data-terminal-layout]{width:72%;height:68%;flex:0 0 68%;}' : ''}
         </style>
