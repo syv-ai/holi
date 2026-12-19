@@ -216,3 +216,32 @@ test('containment probe cannot consume held model stream; cancellation observes 
     })
   }
 })
+
+test('non-held local model completes its first HTTP response without cancellation', async () => {
+  const fixture = createLocalModelServer({ holdFirstResponse: false })
+  await new Promise((resolve) => fixture.server.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${fixture.server.address().port}/v1/chat/completions`
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'fixture-model',
+        messages: [{ role: 'user', content: 'synthetic' }],
+      }),
+      signal: AbortSignal.timeout(2000),
+    })
+    assert.equal(response.status, 200)
+    const body = await response.text()
+    assert.match(body, /Native fixture says hello/)
+    assert.match(body, /"finish_reason":"stop"/)
+    assert.match(body, /data: \[DONE\]/)
+    assert.equal(fixture.requests.length, 1)
+    assert.equal(fixture.streams[0].completed, true)
+    await waitFor(() => fixture.streams[0].closed)
+  } finally {
+    await new Promise((resolve) => {
+      fixture.server.close(resolve)
+      fixture.server.closeAllConnections()
+    })
+  }
+})
