@@ -1241,6 +1241,7 @@ try {
       )
       const prompt = 'Recovery ' + name
       await page.keyboard.insertText(prompt)
+      await painted(name + '-recovery-input', prompt)
       await page.keyboard.press('Enter')
       await until(
         (current) => turnResponses(current)[1]?.state === 'completed',
