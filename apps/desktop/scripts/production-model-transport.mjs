@@ -265,6 +265,7 @@ export async function prepareProductionModelTransport({ port, completion, comple
   const maxWireBytes = fixture ? MAX_WIRE_BYTES : RESUME_BODY_BYTES
   const resumeEnabled = completion !== undefined
   let completedCount = 0
+  let reservedCount = 0
   let validationOutcome = 'pending'
   let admitted = 0
   let closed = false
@@ -342,30 +343,117 @@ export async function prepareProductionModelTransport({ port, completion, comple
                     text.includes('<cwd>' + completion.cwd + '</cwd>')))))
           )
         }
+        const claudeBetaRoute = request.url === '/v1/messages?beta=true'
+        const claudeTrailingContext = (item) =>
+          item?.role === 'system' &&
+          (typeof item.content === 'string' ||
+            (Array.isArray(item.content) &&
+              item.content.every(
+                (block) => block?.type === 'text' && typeof block.text === 'string',
+              ))) &&
+          textOf(item.content).length > 0
         const conversation = Array.isArray(messages)
           ? claude
-            ? messages
+            ? messages.at(-1)?.role === 'system' && claudeTrailingContext(messages.at(-1))
+              ? messages.slice(0, -1)
+              : messages
             : messages.filter((item) => !nativeContext(item))
           : null
-        const expected = completion.turns[completedCount]
+        const expected = completion.turns[reservedCount]
         const roles = claude
           ? ['user']
-          : completedCount === 0
+          : reservedCount === 0
             ? ['user']
             : ['user', 'assistant', 'user']
         const expectedText = claude
           ? [expected?.prompt]
-          : completedCount === 0
+          : reservedCount === 0
             ? [expected?.prompt]
             : [completion.turns[0].prompt, completion.turns[0].reply, expected?.prompt]
+        if (claude) {
+          const boundedType = (value) =>
+            typeof value === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(value) ? value : 'other'
+          const blocks = (value) =>
+            Array.isArray(value)
+              ? value.slice(0, 64).map((block) => ({
+                  type: boundedType(block?.type),
+                  textLength: typeof block?.text === 'string' ? block.text.length : null,
+                }))
+              : null
+          const userItems = Array.isArray(messages)
+            ? messages.filter((item) => item?.role === 'user').slice(0, 16)
+            : []
+          const userTexts = userItems.map((item) => textOf(item.content))
+          const expectedPrompt = expected?.prompt
+          const matchingUserText = userTexts.findIndex(
+            (text) => typeof text === 'string' && text === expectedPrompt,
+          )
+          entry.claudeRequestShape = {
+            stream: typeof body?.stream === 'boolean' ? body.stream : typeof body?.stream,
+            modelType: body?.model === null ? 'null' : typeof body?.model,
+            maxTokensType: body?.max_tokens === null ? 'null' : typeof body?.max_tokens,
+            roles: Array.isArray(conversation)
+              ? conversation.slice(0, 32).map((item) => boundedType(item?.role))
+              : null,
+            messageCount: Array.isArray(conversation) ? conversation.length : null,
+            userContent: userItems.map((item) => ({
+              contentType: Array.isArray(item.content) ? 'array' : typeof item.content,
+              textLength:
+                typeof textOf(item.content) === 'string' ? textOf(item.content).length : null,
+              blockCount: Array.isArray(item.content) ? item.content.length : null,
+              blocks: blocks(item.content),
+              exactExpectedPrompt: textOf(item.content) === expectedPrompt,
+              containsExpectedPrompt:
+                typeof textOf(item.content) === 'string' &&
+                textOf(item.content).includes(expectedPrompt),
+            })),
+            systemType: body?.system === null ? 'null' : typeof body?.system,
+            systemLength: typeof body?.system === 'string' ? body.system.length : null,
+            systemBlockCount: Array.isArray(body?.system) ? body.system.length : null,
+            systemBlocks: blocks(body?.system),
+            expectedPromptUserIndex: matchingUserText < 0 ? null : matchingUserText,
+            predicates: {
+              method: request.method === 'POST',
+              path: request.url === '/v1/messages' || claudeBetaRoute,
+              betaRouteAlias: claudeBetaRoute,
+              bodyObject: !!body && typeof body === 'object' && !Array.isArray(body),
+              stream: body?.stream === true,
+              model: typeof body?.model === 'string' && body.model.length > 0,
+              maxTokens: Number.isSafeInteger(body?.max_tokens) && body.max_tokens > 0,
+              messagesArray: Array.isArray(messages),
+              messageCount: Array.isArray(conversation) && conversation.length === roles.length,
+              roles:
+                Array.isArray(conversation) &&
+                conversation.every((item, index) => item?.role === roles[index]),
+              contentShape:
+                Array.isArray(conversation) &&
+                conversation.every(
+                  (item) =>
+                    typeof item?.content === 'string' ||
+                    (Array.isArray(item?.content) &&
+                      item.content.every(
+                        (block) => block && block.type === 'text' && typeof block.text === 'string',
+                      )),
+                ),
+              exactPrompt:
+                Array.isArray(conversation) &&
+                conversation.every((item, index) => textOf(item.content) === expectedText[index]),
+              systemShape:
+                body?.system === undefined ||
+                typeof body.system === 'string' ||
+                (Array.isArray(body.system) &&
+                  body.system.every(
+                    (block) => block && block.type === 'text' && typeof block.text === 'string',
+                  )),
+            },
+          }
+        }
         const valid =
           request.method === 'POST' &&
-          request.url ===
-            (completion.provider === 'claude'
-              ? '/v1/messages'
-              : completion.provider === 'codex'
-                ? '/v1/responses'
-                : '/v1/chat/completions') &&
+          (completion.provider === 'claude'
+            ? request.url === '/v1/messages' || claudeBetaRoute
+            : request.url ===
+              (completion.provider === 'codex' ? '/v1/responses' : '/v1/chat/completions')) &&
           body &&
           body.stream === true &&
           (!claude ||
@@ -379,7 +467,7 @@ export async function prepareProductionModelTransport({ port, completion, comple
                   body.system.every(
                     (block) => block && block.type === 'text' && typeof block.text === 'string',
                   ))))) &&
-          completedCount < completion.turns.length &&
+          reservedCount < completion.turns.length &&
           Array.isArray(conversation) &&
           conversation.length === roles.length &&
           conversation.every(
@@ -401,10 +489,10 @@ export async function prepareProductionModelTransport({ port, completion, comple
           response.end('{"error":{"message":"Synthetic local fixture refused request"}}')
           return
         }
-        completedCount++
-        entry.generation = 'completed'
-        validationOutcome = completedCount === completion.turns.length ? 'complete' : 'incomplete'
-        const reply = completion.turns[completedCount - 1].reply
+        reservedCount++
+        entry.admitted = true
+        const generationIndex = reservedCount - 1
+        const reply = completion.turns[generationIndex].reply
         const id = `local-${completedCount}`
         const itemId = `${id}-message`
         const events =
@@ -521,11 +609,29 @@ export async function prepareProductionModelTransport({ port, completion, comple
                   `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
                   'data: [DONE]\n\n',
                 ]
-        response.writeHead(200, {
-          'content-type': 'text/event-stream; charset=utf-8',
-          connection: 'close',
-        })
-        response.end(events.join(''))
+        const deliver = () => {
+          completedCount++
+          entry.generation = 'completed'
+          validationOutcome = completedCount === completion.turns.length ? 'complete' : 'incomplete'
+          response.writeHead(200, {
+            'content-type': 'text/event-stream; charset=utf-8',
+            connection: 'close',
+          })
+          response.end(events.join(''))
+        }
+        if (completion.hold === true) {
+          entry.generation = 'pending'
+          const pending = { response, entry, deliver, active: true }
+          held.push(pending)
+          response.once('close', () => {
+            if (!pending.active) return
+            pending.active = false
+            entry.generation = 'cancelled'
+            validationOutcome = 'incomplete'
+            const index = held.indexOf(pending)
+            if (index >= 0) held.splice(index, 1)
+          })
+        } else deliver()
         return
       } else if (request.method !== 'POST' || request.url !== '/v1/responses') refusal = 'path'
       else if (!body || typeof body !== 'object' || Array.isArray(body)) refusal = 'encoding'
@@ -551,7 +657,17 @@ export async function prepareProductionModelTransport({ port, completion, comple
       entry.admitted = true
       entry.responseId = `resp_${randomUUID().replaceAll('-', '')}`
       if (!fixture.hold) streamingResponse(response, fixture, entry.responseId)
-      else held.push({ response, entry })
+      else {
+        const pending = { response, entry, active: true }
+        held.push(pending)
+        response.once('close', () => {
+          if (!pending.active) return
+          pending.active = false
+          entry.completion = 'cancelled'
+          const index = held.indexOf(pending)
+          if (index >= 0) held.splice(index, 1)
+        })
+      }
     })
   })
   server.on('connection', (socket) => {
@@ -586,14 +702,22 @@ export async function prepareProductionModelTransport({ port, completion, comple
     },
     releaseNextCompletion() {
       if (closed || held.length === 0) return Promise.reject(new Error('No pending completion'))
-      const { response, entry } = held.shift()
-      streamingResponse(response, fixture, entry.responseId)
+      const pending = held.shift()
+      if (pending.active === false || pending.response.destroyed)
+        return Promise.reject(new Error('No pending completion'))
+      pending.active = false
+      if (pending.deliver) pending.deliver()
+      else streamingResponse(pending.response, fixture, pending.entry.responseId)
       return Promise.resolve()
     },
     async close() {
       if (closed) return
       closed = true
-      for (const { response } of held.splice(0)) response.destroy()
+      for (const pending of held.splice(0)) {
+        pending.active = false
+        pending.entry.generation = 'cancelled'
+        pending.response.destroy()
+      }
       const completion = new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       )

@@ -14,6 +14,30 @@ import {
 
 const skip = process.platform !== 'linux' && 'requires Linux procfs and util-linux script'
 
+test('native process observation preserves empty command arguments', { skip }, async () => {
+  const executable = await realpath(process.execPath)
+  const child = spawn(executable, ['-e', 'setInterval(() => {}, 1000)', '', 'middle', '', ''], {
+    env: { PATH: '/usr/bin:/bin' },
+    stdio: 'ignore',
+  })
+  const exited = once(child, 'exit')
+  try {
+    const deadline = Date.now() + 5000
+    let observed
+    while (!observed && Date.now() < deadline) {
+      observed = (await listNativeProcesses({ executable }, { binding: true })).find(
+        ({ pid }) => pid === child.pid,
+      )
+      if (!observed) await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert(observed)
+    assert.deepEqual(observed.args, ['-e', 'setInterval(() => {}, 1000)', '', 'middle', '', ''])
+  } finally {
+    child.kill('SIGTERM')
+    await exited
+  }
+})
+
 for (const mode of ['bound', 'wrong-script', 'wrong-session']) {
   test(`native process binding after title change: ${mode}`, { skip, timeout: 15000 }, async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-pi-binding-'), { mode: 0o700 })

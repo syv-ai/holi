@@ -5,7 +5,8 @@
     "scripts/agent-inbox-claude-native-main.ts",
     "scripts/agent-inbox-542-smoke-renderer.tsx",
     "scripts/claude-production-callers-main.ts",
-    "scripts/claude-production-callers-renderer.tsx"
+    "scripts/claude-production-callers-renderer.tsx",
+    "scripts/production-claude-print-setup.ts"
   ],
   "compilerOptions": {
     "allowJs": true,

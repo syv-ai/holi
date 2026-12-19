@@ -146,6 +146,8 @@ export async function prepareProductionClaude({
   baselineSha256,
   port,
   profile,
+  completion,
+  completionFixture,
 }) {
   signal?.throwIfAborted()
   if (!installation) throw new Error('Claude must be staged before preparing the fixture')
@@ -167,11 +169,14 @@ export async function prepareProductionClaude({
     profile: profile.profile,
     config,
   })
-  const transport = await prepareProductionModelTransport({ port })
+  const transport = await prepareProductionModelTransport({ port, completion, completionFixture })
   const fixtureEnv = {
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
     ANTHROPIC_BASE_URL: transport.endpoint,
+    ...(completion?.provider === 'claude'
+      ? { ANTHROPIC_API_KEY: 'synthetic-local-fixture-not-a-credential' }
+      : {}),
   }
   return {
     provider: 'claude',
@@ -182,6 +187,16 @@ export async function prepareProductionClaude({
     endpoint: transport.endpoint,
     port: transport.port,
     requests: transport.requests,
+    get completedCount() {
+      return transport.completedCount
+    },
+    get validationOutcome() {
+      return transport.validationOutcome
+    },
+    get pendingCompletionCount() {
+      return transport.pendingCompletionCount
+    },
+    releaseNextCompletion: () => transport.releaseNextCompletion(),
     processBinding,
     fixtureEnv,
     get requestLogOverflow() {

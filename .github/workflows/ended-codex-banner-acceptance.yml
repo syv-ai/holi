@@ -53,7 +53,10 @@ jobs:
           root="$RUNNER_TEMP/holi-ended-codex-tools"
           packages="$root/packages"
           prefix="$root/prefix"
-          mkdir -p "$packages/partial" "$prefix"
+          mkdir -p "$packages/partial" "$prefix" "$root/lists/partial" "$root/cache/archives/partial"
+          printf 'Dir::State::lists "%s/lists"; Dir::Cache "%s/cache"; Debug::NoLocking "true";' "$root" "$root" > "$root/apt.conf"
+          export APT_CONFIG="$root/apt.conf"
+          apt-get update
           apt-get -o Debug::NoLocking=true \
             -o Dir::Cache::archives="$packages" \
             -o Dir::State::extended_states="$root/extended-states" \

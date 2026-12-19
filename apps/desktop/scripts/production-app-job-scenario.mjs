@@ -72,13 +72,21 @@ export async function runProductionJobScenario({
   result,
   desktop,
   applicationOutput,
+  completion,
+  onNativeReady,
 }) {
   const ui = createMdxSmokeUi(signal)
   const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
   const beta = profile.vaults.find(({ remote }) => remote.endsWith('/beta'))
   assert(alpha && beta, 'Native job scenario requires alpha and beta vaults')
-  assert.equal(native.provider, 'codex')
-  assert(desktop, 'Codex job scenario requires an owned isolated desktop interaction')
+  const isClaude = native.provider === 'claude'
+  assert(isClaude || native.provider === 'codex')
+  assert(desktop, 'Job scenario requires an owned isolated desktop interaction')
+  if (isClaude) {
+    assert.equal(completion?.provider, 'claude')
+    assert.equal(completion?.hold, true)
+    assert.equal(completion?.turns?.length, 1)
+  }
   const evaluate = (expression) => page.evaluate(expression)
   const wait = (label, observe) => waitUntil(ui, label, observe)
   const click = async (label, query) => {
@@ -169,17 +177,53 @@ export async function runProductionJobScenario({
     assert(image.length > 24 && image.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
     assert(image.length <= maxImageBytes && frameBytes + image.length <= 24 * 1024 * 1024)
     frameBytes += image.length
-    const filename = `codex-job-${stage}.png`
+    const filename = `${native.provider}-job-${stage}.png`
     await writeFile(join(evidence, filename), image, { flag: 'wx' })
     const timestamp = (performance.now() - startedAt) / 1000
     captureFrames.push({ image, timestamp })
     result.capture.frames.push({ stage, filename, timestamp })
   }
-  const processes = () => listNativeProcesses({ executable: native.executable }, { binding: true })
-  const processKeys = (rows) =>
-    rows
-      .map(({ pid, startTicks, executable, cwd }) => ({ pid, startTicks, executable, cwd }))
-      .sort((a, b) => a.pid - b.pid)
+  const processes = () =>
+    listNativeProcesses(
+      {
+        executable: native.executable,
+        configVariable: isClaude ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME',
+      },
+      { binding: true },
+    )
+  const listingObservations = new Map()
+  const processKeys = (rows) => {
+    const agents = []
+    for (const row of rows) {
+      const readOnlyListing =
+        isClaude &&
+        (JSON.stringify(row.args) === JSON.stringify(['agents', '--json', '--all']) ||
+          JSON.stringify(row.args) === JSON.stringify(['agents', '--json']))
+      if (readOnlyListing) {
+        const proof = {
+          pid: row.pid,
+          startTicks: row.startTicks,
+          cwd: row.cwd,
+          executable: row.executable,
+          args: row.args,
+        }
+        const key = JSON.stringify(proof)
+        if (!listingObservations.has(key)) {
+          assert(listingObservations.size < 32, 'Too many Claude listing observations')
+          listingObservations.set(key, proof)
+          result.readOnlyListingObservations = [...listingObservations.values()]
+        }
+      } else {
+        agents.push({
+          pid: row.pid,
+          startTicks: row.startTicks,
+          executable: row.executable,
+          cwd: row.cwd,
+        })
+      }
+    }
+    return agents.sort((a, b) => a.pid - b.pid)
+  }
   const observeNative = async (vault, sessionId, requestIndex) => {
     const vaultRoot = await realpath(vault.clone)
     const scope = createHash('sha256')
@@ -189,6 +233,7 @@ export async function runProductionJobScenario({
     const jobCwd = join(scratch, sessionId)
     const state = `${jobCwd}.agent`
     const codeHome = join(state, 'codex-home')
+    const claudeConfig = native.config
     const ownership = join(profile.profile, 'agent-ownership', scope, 'jobs')
     const readReceipt = async (path, expected) => {
       const info = await lstat(path)
@@ -199,7 +244,7 @@ export async function runProductionJobScenario({
       if (expected !== undefined) assert.equal(text, expected)
       return text
     }
-    const observed = await wait(`Codex job admission for ${sessionId}`, async () => {
+    const observed = await wait(`${native.provider} job admission for ${sessionId}`, async () => {
       const turns = await readReceipt(join(scratch, `${sessionId}.turn`)).catch(() => '')
       if (turns !== `HOLI-JOB-1 ${sessionId}\nACTIVE\n`) return null
       const pidText = await readReceipt(join(scratch, `${sessionId}.pid`)).catch(() => '')
@@ -224,19 +269,42 @@ export async function runProductionJobScenario({
         (row) =>
           row.executable === native.executable &&
           row.cwd === jobCwd &&
-          row.CODEX_HOME === codeHome &&
-          row.args?.[0] === 'exec' &&
+          (isClaude
+            ? row.CLAUDE_CONFIG_DIR === claudeConfig &&
+              JSON.stringify(row.args) ===
+                JSON.stringify([
+                  '--print',
+                  '--output-format',
+                  'json',
+                  '--tools',
+                  '',
+                  '--strict-mcp-config',
+                  '--mcp-config',
+                  '{"mcpServers":{}}',
+                  '--disable-slash-commands',
+                  '--setting-sources',
+                  '',
+                  '--settings',
+                  '{"disableAllHooks":true}',
+                  '--no-session-persistence',
+                  '--',
+                  completion.turns[0].prompt,
+                ])
+            : row.CODEX_HOME === codeHome && row.args?.[0] === 'exec') &&
           row.pid === Number(pidLine),
       )
       if (candidates.length !== 1) return null
       const request = native.requests[requestIndex]
-      if (!request?.admitted || request.path !== '/v1/responses') return null
+      if (!request?.admitted || request.path !== (isClaude ? '/v1/messages' : '/v1/responses'))
+        return null
       const captured = typeof applicationOutput === 'function' ? applicationOutput() : ''
       const output = typeof captured === 'string' ? captured : (captured.stdout?.tail ?? '')
-      const thread = String(output).match(
-        new RegExp(`\\[agent-jobs\\] ${sessionId}: thread ([0-9a-f-]{36})`, 'i'),
-      )?.[1]
-      if (!thread) return null
+      const thread = isClaude
+        ? null
+        : String(output).match(
+            new RegExp(`\\[agent-jobs\\] ${sessionId}: thread ([0-9a-f-]{36})`, 'i'),
+          )?.[1]
+      if (!isClaude && !thread) return null
       return { process: candidates[0], owner, thread, turns, pidText }
     })
     return {
@@ -244,14 +312,16 @@ export async function runProductionJobScenario({
       command: observed.process.args,
       jobId: sessionId,
       remote: vault.remote,
-      thread: observed.thread,
+      ...(observed.thread ? { thread: observed.thread } : {}),
       proof: {
         pidReceipt: observed.pidText,
         turnReceipt: observed.turns,
         ownershipLink: observed.owner.path,
         processStartTicks: observed.process.startTicks,
         processCwd: observed.process.cwd,
-        codeHome: observed.process.CODEX_HOME,
+        ...(isClaude
+          ? { configDir: observed.process.CLAUDE_CONFIG_DIR, args: observed.process.args }
+          : { codeHome: observed.process.CODEX_HOME }),
         requestIndex,
       },
     }
@@ -261,7 +331,7 @@ export async function runProductionJobScenario({
   let primaryError
   let appPid
   const encodeVideo = async () => {
-    const filename = 'codex-job-native.webm'
+    const filename = `${native.provider}-job-native.webm`
     await encodeScreencast(captureFrames, {
       root,
       evidence: root,
@@ -278,7 +348,7 @@ export async function runProductionJobScenario({
           },
           timeoutMs: waitMs,
           ...(signal.aborted ? {} : { signal }),
-          label: 'encode Codex job frames',
+          label: `encode ${native.provider} job frames`,
         }),
     })
     const path = join(root, filename)
@@ -288,7 +358,7 @@ export async function runProductionJobScenario({
     result.capture.video = filename
   }
   Object.assign(result, {
-    provider: 'codex',
+    provider: native.provider,
     source: native.provenance,
     remote: alpha.remote,
     capture: { frames: [], video: null },
@@ -312,14 +382,15 @@ export async function runProductionJobScenario({
     const started = await cap(
       'job',
       {
-        provider: 'codex',
+        provider: native.provider,
+        ...(isClaude ? { tools: 'none' } : {}),
         name,
         scope: { read: [], write: [] },
-        prompt: 'Holi synthetic job notification fixture',
+        prompt: isClaude ? completion.turns[0].prompt : 'Holi synthetic job notification fixture',
       },
       vault.remote,
     )
-    assert(started?.ok, `Codex job refused: ${started?.message ?? 'unknown reason'}`)
+    assert(started?.ok, `${native.provider} job refused: ${started?.message ?? 'unknown reason'}`)
     assert.match(started.sessionId, /^j[0-9a-f]{12}$/)
     owned.push({ vault, id: started.sessionId })
     return started.sessionId
@@ -338,13 +409,13 @@ export async function runProductionJobScenario({
         env: profile.env,
         signal,
         timeoutMs: 10_000,
-        label: 'owned vault CLI Codex notice',
+        label: `owned vault CLI ${native.provider} notice`,
       },
     )
     return output.stdout.trim()
   }
   const notice = async (vault, jobId, title) =>
-    wait('Codex job notice in production Inbox', async () => {
+    wait(`${native.provider} job notice in production Inbox`, async () => {
       const { entries } = await cap('inbox', undefined, vault.remote)
       return entries.find((entry) => entry.title === title && entry.session === jobId)
     })
@@ -368,12 +439,17 @@ export async function runProductionJobScenario({
       ),
       0,
     )
+    assert.equal(
+      await evaluate(`document.querySelector(${JSON.stringify(selector)})?.checkVisibility()`),
+      true,
+      'Job notice disappeared after a refused attachment',
+    )
     assert.deepEqual(await terminals(vault.remote), [])
     const after = await processes()
     assert.deepEqual(
       processKeys(after),
       processKeys(baselineProcesses),
-      'Notice click changed native Codex process identity',
+      'Notice click changed native job process identity',
     )
     return refusal
   }
@@ -386,7 +462,7 @@ export async function runProductionJobScenario({
         owned.filter(({ vault: owner }) => owner.remote === vault.remote).map(({ id }) => id),
       ),
     )
-    assert(rows.every((row) => row.provider === 'codex' && /^j[0-9a-f]{12}$/.test(row.id)))
+    assert(rows.every((row) => row.provider === native.provider && /^j[0-9a-f]{12}$/.test(row.id)))
     const now = await processes()
     assert.deepEqual(processKeys(now), processKeys(baselineProcesses))
   }
@@ -404,7 +480,7 @@ export async function runProductionJobScenario({
       ),
     )
     const providerRows = await readyProviders(alpha.remote)
-    assert(providerRows.some(({ id, installed }) => id === 'codex' && installed))
+    assert(providerRows.some(({ id, installed }) => id === native.provider && installed))
     assert.deepEqual(await processes(), [])
     const alphaLauncher = await scopedLauncher(profile.profile, alpha.remote, bridgePort)
     launchers.set(alpha.remote, alphaLauncher)
@@ -425,13 +501,25 @@ export async function runProductionJobScenario({
     )
     assert.equal(native.requests.length, 1)
     assert.equal(native.requests[0].method, 'POST')
-    assert.equal(native.requests[0].path, '/v1/responses')
+    assert.equal(native.requests[0].path, isClaude ? '/v1/messages' : '/v1/responses')
     assert(native.requests[0].bytes > 0)
     assert.equal(native.requests[0].completion, 'complete')
+    if (isClaude) assert.equal(native.requests[0].generation, 'pending')
     assert.equal(native.requests[0].admitted, true)
-    assert.match(native.requests[0].responseId, /^resp_[0-9a-f]{32}$/)
+    if (!isClaude) assert.match(native.requests[0].responseId, /^resp_[0-9a-f]{32}$/)
+    else {
+      assert.equal(native.validationOutcome, 'pending')
+      assert.equal(native.completedCount, 0)
+    }
     assert.equal(native.pendingCompletionCount, 1)
     result.jobs[0].transport = { ...native.requests[0] }
+    if (isClaude) await capture('alpha-held-job-running')
+    onNativeReady?.({
+      provider: native.provider,
+      jobId: alphaId,
+      request: { ...native.requests[0] },
+    })
+    signal.throwIfAborted()
     const alphaTitle = `Alpha active job ${randomUUID()}`
     assert.match(await notify(alpha, alphaId, alphaTitle), /^(notified|added to the inbox)$/)
     const alphaEntry = await notice(alpha, alphaId, alphaTitle)
@@ -452,9 +540,19 @@ export async function runProductionJobScenario({
       const row = await inspectJob(alpha, alphaId)
       return row?.outcome === 'completed' ? row : null
     })
-    assert.equal(alphaCompleted.provider, 'codex')
+    assert.equal(alphaCompleted.provider, native.provider)
+    if (isClaude) {
+      const reply = await cap('reply', { session: alphaId })
+      assert.equal(typeof reply?.output, 'string')
+      assert.equal(reply.output, completion.turns[0].reply)
+      assert.equal(native.completedCount, 1)
+      assert.equal(native.validationOutcome, 'complete')
+    }
     result.jobs[0].completed = alphaCompleted
-    await wait('alpha Codex process drainage', async () => (await processes()).length === 0)
+    await wait(
+      `alpha ${native.provider} process drainage`,
+      async () => (await processes()).length === 0,
+    )
     assert.equal(native.pendingCompletionCount, 0)
     const completedTitle = `Alpha completed job ${randomUUID()}`
     assert.match(await notify(alpha, alphaId, completedTitle), /^(notified|added to the inbox)$/)
@@ -485,6 +583,7 @@ export async function runProductionJobScenario({
     const betaSnapshot = {
       sessions: await sessions(beta.remote),
       terminals: await terminals(beta.remote),
+      inbox: (await cap('inbox', undefined, beta.remote)).entries,
     }
     assert.deepEqual(betaSnapshot.sessions, [])
     assert.deepEqual(betaSnapshot.terminals, [])
@@ -504,6 +603,7 @@ export async function runProductionJobScenario({
           assert.match(sent, /^(notified|added to the inbox)$/)
           assert.deepEqual(await sessions(beta.remote), betaSnapshot.sessions)
           assert.deepEqual(await terminals(beta.remote), betaSnapshot.terminals)
+          assert.deepEqual((await cap('inbox', undefined, beta.remote)).entries, betaSnapshot.inbox)
           return sent
         },
         verifyOpened: async () => {
@@ -554,6 +654,7 @@ export async function runProductionJobScenario({
           assert.deepEqual(await sessions(beta.remote), betaSnapshot.sessions)
           assert.deepEqual(await cap('providers'), providerRows)
           assert.deepEqual(await terminals(beta.remote), betaSnapshot.terminals)
+          assert.deepEqual((await cap('inbox', undefined, beta.remote)).entries, betaSnapshot.inbox)
         },
         onVisible: async () => {
           assert.equal(
@@ -563,7 +664,7 @@ export async function runProductionJobScenario({
             true,
           )
           await capture('alpha-banner-visible-beta-selected')
-          await desktop.capture('codex-job-alpha-banner-visible.png')
+          await desktop.capture(`${native.provider}-job-alpha-banner-visible.png`)
         },
         signal,
       })
@@ -574,39 +675,41 @@ export async function runProductionJobScenario({
       )
       assert.deepEqual(await terminals(alpha.remote), [])
       await capture('alpha-cross-vault-refusal')
-      await desktop.capture('codex-job-alpha-banner.png')
+      await desktop.capture(`${native.provider}-job-alpha-banner.png`)
     }
 
-    await switchVault('alpha', 'beta')
-    const betaId = await launch(beta, `Synthetic beta ${randomUUID()}`)
-    result.jobs.push({ remote: beta.remote, id: betaId })
-    const betaNative = await observeNative(beta, betaId, 1)
-    result.jobs[1].nativeIdentity = betaNative
-    await wait(
-      'admitted beta Responses request',
-      () => native.requests[1]?.admitted && native.pendingCompletionCount === 1,
-    )
-    assert.equal(native.requests.length, 2)
-    assert(
-      native.requests.every((request) => request.admitted && request.completion === 'complete'),
-    )
-    result.jobs[1].transport = { ...native.requests[1] }
-    await native.releaseNextCompletion()
-    const betaCompleted = await wait('completed retained beta job', async () => {
-      const row = await inspectJob(beta, betaId)
-      return row?.outcome === 'completed' ? row : null
-    })
-    result.jobs[1].completed = betaCompleted
-    await wait('beta Codex process drainage', async () => (await processes()).length === 0)
-    const betaTitle = `Beta job ${randomUUID()}`
-    assert.match(await notify(beta, betaId, betaTitle), /^(notified|added to the inbox)$/)
-    const betaEntry = await notice(beta, betaId, betaTitle)
-    await capture('beta-job-notice')
-    const betaBaseline = await processes()
-    await openInbox()
-    result.jobs[1].refusal = await clickNotice(beta, betaEntry, betaTitle, betaBaseline)
-    await capture('beta-retained-job-refusal')
-    await checkNoTerminal(beta, betaBaseline)
+    if (!isClaude) {
+      await switchVault('alpha', 'beta')
+      const betaId = await launch(beta, `Synthetic beta ${randomUUID()}`)
+      result.jobs.push({ remote: beta.remote, id: betaId })
+      const betaNative = await observeNative(beta, betaId, 1)
+      result.jobs[1].nativeIdentity = betaNative
+      await wait(
+        'admitted beta Responses request',
+        () => native.requests[1]?.admitted && native.pendingCompletionCount === 1,
+      )
+      assert.equal(native.requests.length, 2)
+      assert(
+        native.requests.every((request) => request.admitted && request.completion === 'complete'),
+      )
+      result.jobs[1].transport = { ...native.requests[1] }
+      await native.releaseNextCompletion()
+      const betaCompleted = await wait('completed retained beta job', async () => {
+        const row = await inspectJob(beta, betaId)
+        return row?.outcome === 'completed' ? row : null
+      })
+      result.jobs[1].completed = betaCompleted
+      await wait('beta Codex process drainage', async () => (await processes()).length === 0)
+      const betaTitle = `Beta job ${randomUUID()}`
+      assert.match(await notify(beta, betaId, betaTitle), /^(notified|added to the inbox)$/)
+      const betaEntry = await notice(beta, betaId, betaTitle)
+      await capture('beta-job-notice')
+      const betaBaseline = await processes()
+      await openInbox()
+      result.jobs[1].refusal = await clickNotice(beta, betaEntry, betaTitle, betaBaseline)
+      await capture('beta-retained-job-refusal')
+      await checkNoTerminal(beta, betaBaseline)
+    }
   } catch (error) {
     primaryError = error
     result.failure = String(error.message ?? error).slice(0, 1200)
@@ -649,13 +752,24 @@ export async function runProductionJobScenario({
             )
               return null
           }
-          if ((await cleanupCall('read native Codex processes', () => processes())).length)
+          if (
+            (await cleanupCall(`read native ${native.provider} processes`, () => processes()))
+              .length
+          )
             return null
+          if (isClaude && native.pendingCompletionCount !== 0) return null
           return true
         },
         cleanupDeadline,
       )
       result.cleanup.nativeDrained = true
+      if (
+        isClaude &&
+        primaryError &&
+        native.pendingCompletionCount > 0 &&
+        (native.completedCount !== 0 || native.validationOutcome === 'complete')
+      )
+        throw new Error('Cancelled held Claude generation was counted as completed')
     } catch (error) {
       cleanupErrors.push(error)
     }

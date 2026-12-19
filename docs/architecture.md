@@ -751,12 +751,14 @@ contains path-gated portable mobile checks; mobile has no dedicated native runti
 The installed app updates itself from published feeds ([updates](features/updates.md)).
 There is no Docker, database or compose file.
 
-The repository has five workflow files: CI, Release, Pages deployment, pull-request
-author assignment and native Codex job acceptance. The latter runs
-`pnpm smoke:production-app --scenario codex-job-banner --evidence <new-absolute-directory>`
-on a hosted Linux worker with an owned desktop and verified descendant containment.
-Two synthetic vaults use held loopback-only Responses completions to verify actual
-Codex job identity, retained Inbox targets and banner non-attachment; receipts and
+Workflows cover CI, Release, Pages deployment, pull-request author assignment and
+native agent acceptance. The native job workflows run `pnpm smoke:production-app` with
+`--scenario codex-job-banner` or `--scenario claude-print-job` on hosted Linux workers
+with owned desktops and verified descendant containment. Two synthetic vaults use
+bounded loopback-only Responses or Messages completions to verify actual job
+identity, retained Inbox targets and banner non-attachment. Claude setup obtains
+native workspace and synthetic-key consent before production configuration; a
+held-generation cancellation run verifies drainage without completion. Receipts and
 actual application captures are uploaded as workflow artifacts. Ordinary native PTY
 scenarios continue to refuse all model generations.
 

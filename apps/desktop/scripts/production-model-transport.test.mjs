@@ -505,6 +505,44 @@ test('deny remains default and completion is scoped to two validated Codex turns
   }
 })
 
+test('held Claude duplicate and disconnected clients cannot complete or retain a turn', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      turns: [{ prompt: 'prompt', reply: 'answer' }],
+      hold: true,
+    },
+  })
+  const requestBody = {
+    model: 'claude-fixture',
+    max_tokens: 32,
+    stream: true,
+    messages: [{ role: 'user', content: 'prompt' }],
+  }
+  try {
+    const held = sendResume(transport.port, { path: '/v1/messages', body: requestBody })
+    const deadline = Date.now() + 5000
+    while (transport.pendingCompletionCount !== 1 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(transport.pendingCompletionCount, 1)
+    assert.equal(transport.completedCount, 0)
+    assert.equal(transport.validationOutcome, 'pending')
+    assert.equal(
+      (await sendResume(transport.port, { path: '/v1/messages', body: requestBody })).status,
+      400,
+    )
+    assert.equal(transport.completedCount, 0)
+    assert.notEqual(transport.validationOutcome, 'complete')
+    await transport.close()
+    await assert.rejects(held)
+    assert.equal(transport.pendingCompletionCount, 0)
+    await assert.rejects(transport.releaseNextCompletion(), /No pending completion/)
+  } finally {
+    await transport.close()
+  }
+})
+
 test('Claude completion is one strictly scoped local Messages turn', async () => {
   const transport = await prepareProductionModelTransport({
     port: 0,
@@ -536,6 +574,12 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
     })
     assert.equal(withExtraMessage.status, 400)
     assert.equal(transport.completedCount, 0)
+    const diagnostic = transport.requests.at(-1).claudeRequestShape
+    assert.equal(diagnostic.predicates.messageCount, false)
+    assert.equal(diagnostic.predicates.exactPrompt, false)
+    assert.equal(diagnostic.stream, true)
+    assert.equal(diagnostic.userContent[0].containsExpectedPrompt, false)
+    assert.equal(JSON.stringify(diagnostic).includes('local background prompt'), false)
     assert.equal(
       (
         await sendResume(transport.port, {
@@ -581,6 +625,131 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
     assert.equal(
       (await sendResume(transport.port, { path: '/v1/messages', body: requestBody })).status,
       400,
+    )
+  } finally {
+    await transport.close()
+  }
+})
+
+test('Claude completion is withheld until explicitly released and cannot be replayed', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      hold: true,
+      turns: [{ prompt: 'held prompt', reply: 'held answer' }],
+    },
+  })
+  const body = {
+    model: 'claude-fixture',
+    max_tokens: 32,
+    stream: true,
+    messages: [{ role: 'user', content: 'held prompt' }],
+  }
+  try {
+    const pending = sendResume(transport.port, { path: '/v1/messages', body })
+    while (transport.pendingCompletionCount !== 1)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(transport.completedCount, 0)
+    assert.equal(transport.validationOutcome, 'pending')
+    assert.equal(transport.requests[0].admitted, true)
+    assert.equal((await sendResume(transport.port, { path: '/v1/messages', body })).status, 400)
+    assert.equal(transport.requests[1].admitted, false)
+    await transport.releaseNextCompletion()
+    const reply = await pending
+    assert.equal(reply.status, 200)
+    assert.match(reply.text, /held answer/)
+    assert.equal(transport.completedCount, 1)
+    assert.equal(transport.validationOutcome, 'complete')
+    assert.equal((await sendResume(transport.port, { path: '/v1/messages', body })).status, 400)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('Claude accepts one trailing native text context and the exact beta route alias', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      turns: [{ prompt: 'native prompt', reply: 'native answer' }],
+    },
+  })
+  try {
+    const reply = await sendResume(transport.port, {
+      path: '/v1/messages?beta=true',
+      body: {
+        model: 'claude-fixture',
+        max_tokens: 32,
+        stream: true,
+        system: [
+          { type: 'text', text: 'Native system context', cache_control: { type: 'ephemeral' } },
+        ],
+        messages: [
+          { role: 'user', content: 'native prompt' },
+          { role: 'system', content: 'native trailing context' },
+        ],
+      },
+    })
+    assert.equal(reply.status, 200)
+    const events = resumeFrames(reply.text).map((frame) => JSON.parse(frame.data))
+    assert.equal(
+      events.find((event) => event.type === 'content_block_delta').delta.text,
+      'native answer',
+    )
+    assert.equal(transport.requests[0].claudeRequestShape.predicates.betaRouteAlias, true)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('Claude refuses malformed extra messages and noncanonical route queries without consuming its turn', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      turns: [{ prompt: 'native prompt', reply: 'native answer' }],
+    },
+  })
+  const base = {
+    model: 'claude-fixture',
+    max_tokens: 32,
+    stream: true,
+    messages: [{ role: 'user', content: 'native prompt' }],
+  }
+  try {
+    for (const messages of [
+      [...base.messages, { role: 'system', content: '' }],
+      [
+        ...base.messages,
+        { role: 'system', content: 'context' },
+        { role: 'system', content: 'again' },
+      ],
+      [{ role: 'system', content: 'misplaced' }, ...base.messages],
+      [...base.messages, { role: 'system', content: [{ type: 'image', source: {} }] }],
+      [...base.messages, { role: 'system', content: [{ type: 'input_text', text: 'context' }] }],
+      [...base.messages, { role: 'system', content: [{ type: 'output_text', text: 'context' }] }],
+      [...base.messages, { role: 'user', content: 'extra' }],
+      [...base.messages, { role: 'developer', content: 'extra' }],
+      [...base.messages, { role: 'assistant', content: 'extra' }],
+      [...base.messages, { role: 'tool', content: 'extra' }],
+    ])
+      assert.equal(
+        (await sendResume(transport.port, { path: '/v1/messages', body: { ...base, messages } }))
+          .status,
+        400,
+      )
+    for (const path of [
+      '/v1/messages?beta=false',
+      '/v1/messages?beta=true&beta=true',
+      '/v1/messages?beta=true&other=x',
+      '/v1/messages?other=x',
+    ])
+      assert.equal((await sendResume(transport.port, { path, body: base })).status, 400)
+    assert.equal(transport.completedCount, 0)
+    assert.equal(
+      (await sendResume(transport.port, { path: '/v1/messages', body: base })).status,
+      200,
     )
   } finally {
     await transport.close()
