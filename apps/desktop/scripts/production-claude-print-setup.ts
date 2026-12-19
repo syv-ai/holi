@@ -184,6 +184,11 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
           .close()
           .catch((closeError: unknown) => ({ cleanupError: String(closeError) }))
         await writeFile(
+          join(evidence, `${label}-transcript.base64`),
+          Buffer.from(tui.output).toString('base64'),
+          { mode: 0o600 },
+        )
+        await writeFile(
           join(evidence, `${label}-failed.json`),
           JSON.stringify(
             { label, decisions, inputs, ownership: receipt, error: String(error) },

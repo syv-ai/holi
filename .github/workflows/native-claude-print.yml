@@ -128,6 +128,9 @@ jobs:
             ${{ runner.temp }}/holi-evidence/run/*.webm
             ${{ runner.temp }}/holi-evidence/run/banner-visible.json
             ${{ runner.temp }}/holi-evidence/run/containment*.json
+            ${{ runner.temp }}/holi-evidence/run/*-consent.json
+            ${{ runner.temp }}/holi-evidence/run/*-failed.json
+            ${{ runner.temp }}/holi-evidence/run/*-transcript.base64
             ${{ runner.temp }}/holi-evidence/run/native-notification-bus.log
           if-no-files-found: warn
           retention-days: 7
