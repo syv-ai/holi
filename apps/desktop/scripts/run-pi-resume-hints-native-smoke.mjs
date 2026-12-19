@@ -212,6 +212,18 @@ try {
     frames.push({ image, timestamp: Number(process.hrtime.bigint() - startedAt) / 1e9 })
     await writeFile(join(evidence, name + '.png'), image)
   }
+  const paintedSnapshot = async (name, marker) =>
+    wait(async () => {
+      const current = await proof()
+      if (
+        !normalizedText(stripVTControlCharacters(current.output)).includes(normalizedText(marker))
+      )
+        return false
+      await settle()
+      await snapshot(name)
+      const recognized = recognizeScreenshot(name)
+      return normalizedText(recognized.join(' ')).includes(normalizedText(marker)) && recognized
+    }, 'native painted ' + marker)
   const input = async (data) => {
     const state = await api('fixture.state')
     await api('fixture.input', { id: state.terminalId, data })
@@ -341,7 +353,7 @@ try {
         const p = await proof()
         return p.streams[0]?.started && p.snapshot.trustObservations.launches[0]?.denied
       }, 'native held response and trust denial')
-      await snapshot(name + '-native-ready')
+      await paintedSnapshot(name + '-native-ready', 'Held-open synthetic response.')
       if (mode) {
         child.kill('SIGTERM')
         outcome = 'cancelled'
@@ -413,7 +425,26 @@ try {
         return document.activeElement === input
       })()`)
       assert.equal(textarea, true, 'current terminal textarea did not own focus')
+      await page.call('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key: 'Shift',
+        code: 'ShiftLeft',
+        windowsVirtualKeyCode: 16,
+        modifiers: 8,
+      })
+      await page.call('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'Shift',
+        code: 'ShiftLeft',
+        windowsVirtualKeyCode: 16,
+        modifiers: 0,
+      })
       await settle()
+      await wait(async () => {
+        const prepared = await proof()
+        const last = prepared.writes.at(-1)
+        return last?.id === state.terminalId && last.data === '\u001b[I'
+      }, 'native terminal focus report settled')
       const held = await proof()
       const heldStage = await observeInterruptionStage(held, 0, name + '-native-ready')
       const ownerState = await evaluate('window.piHintFixtureState()')
@@ -467,7 +498,7 @@ try {
         [{ id: state.terminalId, data: '\u001b' }],
         'PTY did not receive exact Escape',
       )
-      assert.deepEqual(interrupted.opened, [], 'cancellation opened a URL')
+      assert.deepEqual(interrupted.opened, held.opened, 'cancellation opened a URL')
       assert.equal(interrupted.state.remote, state.remote)
       assert.equal(interrupted.state.sessionId, state.sessionId)
       assert.equal(interrupted.state.terminalId, state.terminalId)
@@ -484,6 +515,7 @@ try {
         const p = await proof()
         return p.streams[1]?.completed && p.streams[1]?.closed
       }, 'synthetic recovery exchange')
+      const recoveryOCR = await paintedSnapshot(name + '-recovered', 'Native fixture says hello.')
       const recovered = await proof()
       const actualPrompt = recovered.snapshot.requests[1].messages
         .filter((message) => message.role === 'user')
@@ -500,8 +532,7 @@ try {
       assert.equal(receivedPrompt, completedPrompt, 'exact recovery prompt was not received')
       assert.equal(recovered.streams[1]?.completed, true)
       assert.equal(recovered.streams[1]?.closed, true)
-      await snapshot(name + '-recovered')
-      const recoveryOCR = recognizeScreenshot(name + '-recovered')
+
       assert(
         normalizedText(recoveryOCR.join(' ')).includes(
           normalizedText('Native fixture says hello.'),

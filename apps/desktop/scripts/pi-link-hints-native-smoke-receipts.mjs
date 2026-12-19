@@ -47,7 +47,8 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       stage.stream.completed === completed &&
       stage.requestCount === requestCount &&
       Array.isArray(stage.opened) &&
-      stage.opened.length === 0 &&
+      stage.opened.every(isNonemptyString) &&
+      sameJson(stage.opened, stagesForReceipt[0]?.opened) &&
       validWrites(stage.writes) &&
       Array.isArray(stage.recognized) &&
       stage.recognized.length > 0 &&
@@ -85,7 +86,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const modifiers = escape?.modifiers
     const recognizedText = (strings, expectedText) => {
       const normalize = (text) => text.toLowerCase().replace(/[\s\p{P}]/gu, '')
-      return strings.some((text) => normalize(text).includes(normalize(expectedText)))
+      return normalize(strings.join(' ')).includes(normalize(expectedText))
     }
     if (
       !expected.has(key) ||

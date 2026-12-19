@@ -178,6 +178,23 @@ test('rejects interruption evidence that could mistake completion or stale recov
   assert.throws(() => validateActiveResponseInterruptionReceipts([...complete, complete[0]]))
 })
 
+test('preserves earlier link openings while refusing new interruption openings', () => {
+  const receipts = interruptionMatrix()
+  for (const receipt of receipts) {
+    for (const name of ['held', 'interrupted', 'recovery'])
+      receipt[name].opened = ['https://example.invalid/fixture']
+  }
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+  receipts[0].recovery.opened.push('https://example.invalid/fixture')
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+test('recognizes painted reply text spanning native OCR lines', () => {
+  const receipts = interruptionMatrix()
+  receipts[0].recovery.recognized = ['Native fixture', 'says hello.']
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
 test('accepts one complete live ownership receipt for each caller and theme', () => {
   const receipts = ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => receipt(path, theme)),
