@@ -150,6 +150,26 @@ const SUPPLIER_CHECK_IN: DemoEvent = {
   sequence: 1,
 }
 
+const BUDGET_REVIEW: DemoEvent = {
+  id: '040000008200e00074c5b7101a82e00800000000e2c1f0a9188ddb0100000000',
+  iCalUID:
+    '040000008200E00074C5B7101A82E00800000000E2C1F0A9188DDB01000000000000000010000000C3D4E5F60718293A4B5C6D7E8F900112',
+  summary: 'Budget review',
+  start: on(1, 'fri', '11:00'),
+  end: on(1, 'fri', '11:45'),
+  location: 'Microsoft Teams Meeting',
+  description: [
+    'Walk through the Q1 budget before it goes to the board.',
+    '',
+    '________________________________________________________________________________',
+    `Join the meeting now<${TEAMS_LINK}>`,
+    '________________________________________________________________________________',
+    '',
+  ].join('\n'),
+  organizer: BO,
+  guests: [CARLA],
+}
+
 const standups: DemoEvent[] = [0, 1].flatMap((week) =>
   (['mon', 'tue', 'wed', 'thu', 'fri'] as const).map((day) => ({
     id: `standup${week}${day}`,
@@ -242,6 +262,24 @@ export const ADA_GOOGLE: DemoAccount = {
             },
             ago(1, '16:20'),
             [ADA, BO],
+            TEAMS_LINK,
+          ),
+        },
+      ],
+    },
+    {
+      subject: 'Budget review',
+      labels: ['CATEGORY_PERSONAL'],
+      messages: [
+        {
+          from: BO,
+          to: [ADA, CARLA],
+          at: ago(1, '17:05'),
+          text: 'Walk through the Q1 budget before it goes to the board.\n\nMicrosoft Teams meeting\nJoin the meeting now',
+          invitation: teamsInvite(
+            { ...BUDGET_REVIEW, start: on(1, 'fri', '10:00'), end: on(1, 'fri', '10:45') },
+            ago(1, '17:05'),
+            [ADA, CARLA],
             TEAMS_LINK,
           ),
         },
@@ -412,6 +450,7 @@ export const ADA_GOOGLE: DemoAccount = {
     ROADMAP_REVIEW,
     DELIVERY_PLAN,
     SUPPLIER_CHECK_IN,
+    BUDGET_REVIEW,
     {
       id: 'nordlysvisit',
       summary: 'Nordlys site visit',

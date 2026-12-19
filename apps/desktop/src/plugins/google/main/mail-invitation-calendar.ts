@@ -79,6 +79,13 @@ export type InvitationNavigation =
   | { kind: 'calendar'; links: InvitationLinks }
   | { kind: 'series'; links?: InvitationLinks }
 
+export type InvitationCalendarEvent = {
+  calendarId: string
+  eventId: string
+  start: string
+  allDay: boolean
+}
+
 type CalendarLookup =
   | InvitationCalendarCopy
   | { kind: 'absent' }
@@ -87,6 +94,7 @@ type CalendarLookup =
       reason: string
       cancelled?: true
       navigationUnverified?: true
+      calendarEvent?: InvitationCalendarEvent
     }
 
 type Parsed = NonNullable<ReturnType<typeof parseMailInvitation>>
@@ -978,6 +986,7 @@ async function lookupInvitationCalendarCopy(
           )
         : invitationCopy(api, base, active[0], invitation, mailbox, access, observe, discovery, {
             calendarId,
+            listedCalendarId: calendar?.id,
             canRead,
             verifiedParent,
             verifiedResponseParentId,
@@ -1346,11 +1355,13 @@ function invitationCopy(
   discovery: CalendarDiscovery,
   {
     calendarId,
+    listedCalendarId,
     canRead,
     verifiedParent,
     verifiedResponseParentId,
   }: {
     calendarId?: string
+    listedCalendarId?: string
     canRead: () => boolean
     verifiedParent?: RawEvent
     verifiedResponseParentId?: string
@@ -1385,7 +1396,7 @@ function invitationCopy(
   const mismatch = calendarSupersedesMail(event, invitation)
     ? currentCalendarMismatch(event, details)
     : calendarRevisionMismatch(event, invitation, links, { requiresRoster })
-  if (mismatch) return blocked(mismatch)
+  if (mismatch) return { ...blocked(mismatch), ...openableEvent(event, listedCalendarId) }
   const etag = strongEventEtag(event.etag)
   const responseStatus = joinOnly ? null : asRsvp(attendee?.responseStatus)
   const reason = joinOnly
@@ -1535,6 +1546,30 @@ function invitationCopy(
       return !joinOnly && this.canEdit && reason === null && etag && attendee
         ? { url, etag, attendee }
         : null
+    },
+  }
+}
+
+function openableEvent(
+  event: RawEvent,
+  calendarId: string | undefined,
+): { calendarEvent?: InvitationCalendarEvent } {
+  const start = event.start?.date ?? event.start?.dateTime
+  if (
+    !calendarId ||
+    !event.id ||
+    !start ||
+    event.status === 'cancelled' ||
+    event.recurrence?.length ||
+    !coherentEventTimes(event)
+  )
+    return {}
+  return {
+    calendarEvent: {
+      calendarId,
+      eventId: event.id,
+      start,
+      allDay: event.start?.date !== undefined,
     },
   }
 }

@@ -149,6 +149,7 @@ const allAccountsMock = vi.fn()
 const chooseAccountMock = vi.fn()
 const agendaMock = vi.fn()
 const agendaCachedMock = vi.fn()
+const calendarsMock = vi.fn()
 const scheduleMock = vi.fn()
 const rescheduleMock = vi.fn()
 const unscheduleMock = vi.fn()
@@ -175,10 +176,7 @@ const google: Record<string, (params: Record<string, unknown>, remote: string) =
   'google.allAccounts': (_p, remote) => allAccountsMock(remote),
   'google.agenda': (p, remote) => agendaMock(p, remote),
   'google.agendaCached': (p, remote) => agendaCachedMock(p, remote),
-  'google.calendars': () => [
-    { id: ME, name: 'Me', mine: true, color: '#039be5', enabled: true },
-    { id: 'team', name: 'Team', mine: false, color: '#7986cb', enabled: false },
-  ],
+  'google.calendars': () => calendarsMock(),
   'google.setCalendar': (p) => setCalendarMock(p),
   'google.schedule': (p) => scheduleMock(p),
   'google.meetingState': () => meetingStateMock(),
@@ -261,6 +259,10 @@ beforeEach(async () => {
     .mockResolvedValue({ accounts: [{ sub: '1', email: ME }], current: '1' })
   agendaMock.mockReset().mockResolvedValue([FOCUS, SYNC])
   agendaCachedMock.mockReset().mockResolvedValue(null)
+  calendarsMock.mockReset().mockResolvedValue([
+    { id: ME, name: 'Me', mine: true, color: '#039be5', enabled: true },
+    { id: 'team', name: 'Team', mine: false, color: '#7986cb', enabled: false },
+  ])
   scheduleMock
     .mockReset()
     .mockImplementation(async (input: MeetingInput): Promise<MeetingOperation> => ({
@@ -497,6 +499,57 @@ describe('the calendar view', () => {
       )
     })
     expect(await screen.findByRole('dialog', { name: FOCUS.title })).toBeVisible()
+  })
+
+  test('a hidden invitation calendar offers recovery through the calendar picker without enabling it automatically', async () => {
+    let enabled = false
+    const currentEvent = { ...SYNC, title: 'Current invitation details' }
+    calendarsMock.mockImplementation(async () => [
+      { id: ME, name: 'Me', mine: true, color: '#039be5', enabled },
+    ])
+    agendaCachedMock.mockResolvedValue([SYNC])
+    agendaMock.mockImplementation(async () => (enabled ? [currentEvent] : []))
+    setCalendarMock.mockImplementation(async (params: { id: string; enabled: boolean }) => {
+      if (params.id === ME) enabled = params.enabled
+      return { ok: true }
+    })
+    const user = userEvent.setup()
+    render(
+      <>
+        <CalendarView />
+        <Toaster />
+      </>,
+    )
+    act(() => {
+      googleRenderer.events![OPEN_CALENDAR_EVENT]!(
+        {
+          remote: NOTES,
+          payload: {
+            expectedAccountSub: '1',
+            expectedBindingRevision: 'opaque-revision',
+            calendarId: SYNC.calendarId,
+            eventId: SYNC.id,
+            start: SYNC.start,
+            allDay: SYNC.allDay,
+          },
+        },
+        store,
+      )
+    })
+    expect(await screen.findByText(/Me.*hidden.*Calendars/)).toBeVisible()
+    expect(screen.queryByText(/no longer available/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(setCalendarMock).not.toHaveBeenCalled()
+    await user.click(screen.getAllByRole('button', { name: 'Calendars' }).at(-1)!)
+    const choice = await screen.findByRole('menuitemcheckbox', { name: 'Me' })
+    expect(choice).toHaveAttribute('aria-checked', 'false')
+    await user.click(choice)
+    expect(setCalendarMock).toHaveBeenCalledWith({ id: ME, enabled: true })
+    await user.keyboard('{Escape}')
+    await user.click((await screen.findAllByText(currentEvent.title))[0]!)
+    const card = within(await screen.findByRole('dialog', { name: currentEvent.title }))
+    expect(card.getByRole('button', { name: 'Accept' })).toBeEnabled()
+    expect(card.queryByText(SYNC.title)).not.toBeInTheDocument()
   })
 
   test('returns to ordinary calendar loading after a notification binding is retired', async () => {

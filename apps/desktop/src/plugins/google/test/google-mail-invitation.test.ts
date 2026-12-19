@@ -1783,7 +1783,11 @@ it('clears mail location and conference details removed by a newer Calendar revi
 it('keeps mail details when a newer DTSTAMP changes material at the same Calendar sequence', async () => {
   const { state, read, respond } = await rig()
   state.events.set('primary', [{ ...event(), location: 'Upstairs' }])
-  expect(await read()).toMatchObject({ canRespond: true, htmlLinkSource: 'calendar' })
+  expect(await read()).toMatchObject({
+    canRespond: true,
+    htmlLinkSource: 'calendar',
+    calendarEvent: null,
+  })
   state.messages.push(
     gmailMessage(
       'moved',
@@ -1797,6 +1801,7 @@ it('keeps mail details when a newer DTSTAMP changes material at the same Calenda
     htmlLink: null,
     responseStatus: null,
     canRespond: false,
+    calendarEvent: { calendarId: person, eventId: 'event', start, allDay: false },
   })
   await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
@@ -1896,6 +1901,13 @@ it('answers a same-sequence guest update when only Calendar lists the organizer 
   const host = { email: organizer, self: false, responseStatus: 'accepted', comment: '' }
   const [self, other] = event().attendees
   state.events.set('primary', [{ ...event(), attendees: [host, self!] }])
+  expect(await read()).toMatchObject({ identity: { messageId: 'latest' }, canRespond: false })
+  await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
+
+  state.events.set('primary', [
+    { ...event(), attendees: [host, self!, other!, { ...other!, email: 'extra@example.org' }] },
+  ])
   expect(await read()).toMatchObject({ identity: { messageId: 'latest' }, canRespond: false })
   await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)

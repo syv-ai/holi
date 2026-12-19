@@ -1111,6 +1111,7 @@ const invitation: Invitation = {
   unavailableReason: null,
   responsePending: false,
   changedSinceMail: false,
+  calendarEvent: null,
 }
 
 function invitations(

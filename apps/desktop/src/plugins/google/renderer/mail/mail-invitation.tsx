@@ -1,11 +1,12 @@
 import { useId } from 'react'
-import { useAtomValue } from 'jotai'
+import { useAtomValue, useSetAtom } from 'jotai'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/plugin-api'
 import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
+import { openCalendarEventAtom } from '../calendar-navigation'
 import type { TimeFormat } from '../calendar/calendar-format'
 import { useTimeFormat } from '../calendar/calendar-settings'
 import { httpsLink, providerConferenceUrl } from '../../shared/meeting-links'
@@ -122,6 +123,7 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
   const { readError, recoveryReason, busy, openLink, read, respond } = invitations
   const shared = useMailEvents(scope)
   const clock = useTimeFormat()
+  const openCalendarEvent = useSetAtom(openCalendarEventAtom)
   useErrorToast('mail-invitation-read', readError ?? recoveryReason)
   useErrorToast('mail-events-read', shared.readError, {
     action: { label: 'Retry', onClick: () => void shared.read() },
@@ -168,6 +170,16 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
           linkBlocked={busy !== null || readError !== null}
           open={(url) => void openLink(card, url)}
           respond={(answer) => void respond(card, answer)}
+          openInCalendar={() => {
+            const event = card.invitation.calendarEvent
+            if (event)
+              openCalendarEvent({
+                ...event,
+                remote: scope.remote,
+                expectedAccountSub: scope.expectedAccountSub,
+                expectedBindingRevision: card.invitation.bindingRevision,
+              })
+          }}
         />
       ))}
       {shared.events.map((event) => (
@@ -206,6 +218,7 @@ function InvitationCard({
   linkBlocked,
   open,
   respond,
+  openInCalendar,
 }: {
   card: InvitationCardState
   clock: TimeFormat
@@ -214,6 +227,7 @@ function InvitationCard({
   linkBlocked: boolean
   open: (url: string) => void
   respond: (answer: InvitationAnswer) => void
+  openInCalendar: () => void
 }) {
   const { invitation, error, refreshPending, responseFresh } = card
   const stale = error !== null || !responseFresh
@@ -272,6 +286,17 @@ function InvitationCard({
               {label}
             </Button>
           ))}
+        {isInvitation && invitation.calendarEvent && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={linkBlocked || stale}
+            onClick={openInCalendar}
+          >
+            Respond in Calendar
+          </Button>
+        )}
         {!invitation.cancelled && (
           <InvitationLink invitation={invitation} blocked={linkBlocked || stale} open={open} />
         )}

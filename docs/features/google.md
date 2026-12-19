@@ -153,10 +153,15 @@ The mail-state and send-consent decisions are recorded in
   higher sequence makes its copy the meeting: the card shows Calendar's details and
   the RSVP patches that copy behind its ETag, and says the meeting changed after the
   email. An occurrence stays bound to its revision. Two mails at the same sequence
-  (as Outlook can send an update that only adds guests) need Calendar to show the
-  newer mail's details before RSVP; its guest list is compared without the organizer,
-  whom Google lists as a guest and Outlook does not
-  ([ADR 0042](../adr/0042-organizer-free-invitation-guest-lists.md)).
+  need Calendar to show the newer mail's details before RSVP. Its guest list is
+  compared without the organizer: Google can list the organizer as a guest, and
+  Outlook appears not to (inferred, not checked against a real Teams mail). When Holi
+  found the person's event but its details do not match the mail, the card offers
+  **Respond in Calendar**, which opens that event's card in Holi's Calendar, as a
+  reminder notification does; a series is not offered
+  ([ADR 0042](../adr/0042-organizer-free-invitation-guest-lists.md)). If its calendar
+  is hidden, Calendar directs the person to enable it in **Calendars**, then open
+  the event again. Navigation never enables a hidden calendar automatically.
   Opening a card link checks the binding revision in main without contacting Google,
   then rechecks that the reader still owns the card. A pending or refused response is
   not shown as confirmed. After a write without readback, the card keeps the meeting
