@@ -10,11 +10,88 @@ import {
   assertCancelledBash,
   assertClaudeProductionReceipt,
   assertNativePromptSafe,
+  createFixturePresentationOwnership,
+  physicalIdentity,
   runClaudeProductionScenario,
 } from './claude-production-callers-scenarios.mjs'
 
 const consent = 'workspace-and-synthetic-api-key'
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+
+test('public physical identity excludes routing metadata while owners retain their remote', () => {
+  const owner = {
+    remote: 'fixture/A',
+    sessionId: 'session-A',
+    terminalId: 'terminal-A',
+    pid: 123,
+    started: 'launch-A',
+  }
+  assert.deepEqual(physicalIdentity(owner), {
+    sessionId: 'session-A',
+    terminalId: 'terminal-A',
+    pid: 123,
+    started: 'launch-A',
+  })
+  assert.equal(owner.remote, 'fixture/A')
+})
+
+test('presentation selection retires captured cleanup authority before the view changes', async () => {
+  const presentation = createFixturePresentationOwnership()
+  presentation.select('fixture/A')
+  const previous = presentation.lease('fixture/A')
+  assert.equal(previous(), true)
+  const closed = []
+  const cleanup = async () => {
+    await nextTurn()
+    if (previous()) closed.push('fixture/A')
+  }
+  presentation.select('fixture/B')
+  assert.equal(previous(), false)
+  await cleanup()
+  assert.deepEqual(closed, [])
+  assert.equal(presentation.lease('fixture/B')(), true)
+  const current = presentation.lease('fixture/B')
+  presentation.select(null)
+  assert.equal(current(), false)
+  assert.equal(presentation.lease('fixture/B')(), false)
+})
+
+test('retired async attachment cannot publish after ABA but a current attachment still can', async () => {
+  const presentation = createFixturePresentationOwnership()
+  const unavailable = presentation.lease('fixture/A')
+  assert.equal(unavailable(), false)
+  presentation.select('fixture/A')
+  assert.equal(unavailable(), false)
+  const original = presentation.lease('fixture/A')
+  let finishSnapshot
+  const snapshot = new Promise((resolve) => {
+    finishSnapshot = resolve
+  })
+  const attach = async (lease) => {
+    if (!lease()) return ''
+    const replay = await snapshot
+    return lease() ? replay : ''
+  }
+  const retiredAttachment = attach(original)
+  presentation.select('fixture/B')
+  const other = presentation.lease('fixture/B')
+  const hidden = presentation.lease('fixture/A')
+  assert.equal(hidden(), false)
+  presentation.select('fixture/A')
+  assert.equal(hidden(), false)
+  const current = presentation.lease('fixture/A')
+  const currentAttachment = attach(current)
+  finishSnapshot('retained native replay')
+  assert.equal(await retiredAttachment, '')
+  assert.equal(await currentAttachment, 'retained native replay')
+  assert.equal(original(), false)
+  assert.equal(other(), false)
+  assert.equal(current(), true)
+  presentation.select('fixture/A')
+  assert.equal(current(), false)
+  assert.equal(original(), false)
+  assert.equal(presentation.lease('fixture/A')(), true)
+})
 
 test('live admission requires installation and explicit narrow setup consent without creating evidence', async () => {
   const root = await mkdtemp(join(tmpdir(), 'claude-callers-admission-'))
@@ -154,6 +231,7 @@ test('native Bash cancellation needs positive refusal evidence, not absence or a
 function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {}) {
   const state = {
     identityReady: true,
+    displayedRemote: 'fixture/owner-A',
     displayedLogin: 'synthetic-fixture-A',
     identity: {
       sessionId: 'session',
@@ -169,22 +247,39 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
     inputCount: 0,
     terminalControls: 0,
   }
+  state.owners = [
+    { remote: 'fixture/owner-A', ...state.identity },
+    {
+      remote: 'fixture/owner-B',
+      sessionId: 'session-B',
+      terminalId: 'terminal-B',
+      pid: 12346,
+      started: 'fixture-owner-B',
+    },
+  ]
   let editor = ''
   let prose = ''
   let hintsActive = false
   let terminalSize = { cols: 120, rows: 40 }
-  const staleActivationSizes = []
   const captures = []
   const driver = {
     async state() {
+      const currentA = state.displayedRemote === 'fixture/owner-A'
       const lines = [
-        prose,
+        currentA ? prose : '',
         '──────────────────────── fixture session ─',
-        '❯ ' + editor,
+        '❯ ' + (currentA ? editor : ''),
         '─────────────────────────────────────────',
         'auto mode on (shift+tab to cycle)',
       ]
-      return structuredClone({ ...state, lines, text: lines.join('\n') })
+      return structuredClone({
+        ...state,
+        prompts: currentA ? state.prompts : [],
+        requests: currentA ? state.requests : [],
+        streams: currentA ? state.streams : [],
+        lines,
+        text: lines.join('\n'),
+      })
     },
     async wait(label, predicate) {
       if (!(await predicate())) await nextTurn()
@@ -192,6 +287,17 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
     },
     async capture(stage) {
       captures.push(stage)
+    },
+    async selectVault(remote) {
+      const owner = state.owners.find((owner) => owner.remote === remote)
+      assert(owner, 'Unregistered vault')
+      const { remote: displayedRemote, ...identity } = owner
+      state.displayedRemote = displayedRemote
+      state.identity = { ...identity }
+      this.presentation++
+      state.hints = []
+      hintsActive = false
+      return displayedRemote
     },
     async switchAccount(login) {
       state.displayedLogin = login
@@ -204,7 +310,8 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
     async hints(scope) {
       hintsActive = scope === 'terminal'
       state.hints =
-        scope === 'terminal' && bash
+        scope === 'terminal' &&
+        (bash || state.displayedRemote !== 'fixture/owner-A' || !prose.includes('https://'))
           ? []
           : scope === 'global'
             ? [{ target: 'Fixture navigation' }]
@@ -238,7 +345,8 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
       }
     },
     async rememberHint(url) {
-      assert(state.opened.includes(url))
+      assert.equal(state.displayedRemote, 'fixture/owner-A')
+      assert(prose.includes(url))
       this.rememberedPresentation = this.presentation
       this.rememberedLogin = state.displayedLogin
       this.rememberedUrl = url
@@ -253,7 +361,6 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
       const current =
         this.rememberedPresentation === this.presentation ||
         (reviveRestoredAccount && this.rememberedLogin === state.displayedLogin)
-      if (!current && this.presentation >= 3) staleActivationSizes.push({ ...terminalSize })
       if (current) state.opened.push(this.rememberedUrl)
       return current
     },
@@ -316,21 +423,17 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
       if (modified) state.opened.push(url)
     },
   }
-  return { driver, state, staleActivationSizes, captures }
+  return { driver, state, captures }
 }
 
 test('constructed scenario rejects old account targets and opens a freshly discovered URL once despite history', async () => {
-  const { driver, state, staleActivationSizes, captures } = syntheticLinkDriver()
+  const { driver, state, captures } = syntheticLinkDriver()
   const outcome = await runClaudeProductionScenario({ scenario: 'native-link-hint', driver })
   assert.equal(outcome.ok, true)
   assert(outcome.checks.includes('native-pty-resize-redraw-preserves-stale-target-rejection'))
   assert.deepEqual(outcome.resizeEvidence.restored, outcome.resizeEvidence.before)
-  assert.deepEqual(staleActivationSizes, [
-    { cols: 120, rows: 40 },
-    { cols: 90, rows: 28 },
-    { cols: 120, rows: 40 },
-  ])
   assert.deepEqual(state.opened, [
+    'https://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
@@ -343,6 +446,23 @@ test('constructed scenario rejects old account targets and opens a freshly disco
     ...outcome.accountEvidence.initialOpened,
     outcome.accountEvidence.original,
   ])
+  assert.deepEqual(
+    outcome.vaultEvidence.transitions.map((entry) => entry.displayedRemote),
+    ['fixture/owner-B', 'fixture/owner-A'],
+  )
+  assert.deepEqual(outcome.vaultEvidence.activation.opened, [
+    ...outcome.vaultEvidence.initialOpened,
+    outcome.vaultEvidence.original,
+  ])
+  assert.deepEqual(outcome.vaultEvidence.activation.owners, outcome.vaultEvidence.initialOwners)
+  for (const stage of [
+    'native-vault-initial',
+    'native-vault-B-rejected',
+    'native-vault-A-restored-rejected',
+    'native-vault-fresh-hints',
+    'native-vault-fresh-activated',
+  ])
+    assert(captures.includes(stage))
   assert(captures.includes('native-account-initial'))
   assert(captures.includes('native-account-B-rejected'))
   assert(captures.includes('native-account-A-restored-rejected'))
@@ -385,6 +505,7 @@ function productionReceipt() {
     'native-held-response-interrupted',
     'terminal-scoped-http-hint-activates-without-pty-leakage',
     'synthetic-account-change-rejects-stale-target-without-native-owner-change',
+    'vault-selection-rejects-stale-target-with-both-native-owners-retained',
     'presentation-revisit-rejects-stale-target',
     'native-pty-resize-redraw-preserves-stale-target-rejection',
     'http-native-pointer-modifier-only',
@@ -411,6 +532,16 @@ function productionReceipt() {
           executableVersion: '2.1.319 (Claude Code)',
           setupConsent: { confirmed: true },
         },
+        closedContexts: [
+          {
+            remote: 'fixture/owner-A',
+            closedContext: {
+              remote: 'fixture/owner-A',
+              native: [{ kind: 'containment', receipt: { drained: true } }],
+            },
+            closedModel: { listening: false, connections: 0 },
+          },
+        ],
         closedContext: { native: [{ receipt: { drained: true } }] },
         closedModel: { listening: false, connections: 0 },
       })),
@@ -424,15 +555,76 @@ function productionReceipt() {
   }
   const url = 'https://example.invalid/holi-1169-recovery'
   for (const scenario of scenarios.filter((entry) => entry.scenario === 'native-link-hint')) {
-    scenario.vaultTransitions = ['fixture/owner-B', 'fixture/owner-A'].map((remote) => ({
-      remote,
-      displayedRemote: remote,
-      committed: true,
-      sessionAlive: true,
-      terminalAlive: true,
-      identity,
+    const owners = [
+      { remote: 'fixture/owner-A', ...identity },
+      {
+        remote: 'fixture/owner-B',
+        sessionId: 'owned-session-B',
+        terminalId: 'owned-terminal-B',
+        pid: 12346,
+        started: 'owned-start-B',
+      },
+    ]
+    scenario.contexts = owners.map((owner) => ({
+      remote: owner.remote,
+      sessionId: owner.sessionId,
+      terminalId: owner.terminalId,
+      terminalOwner: {
+        sessionId: owner.sessionId,
+        path: '/isolated/ownership/' + owner.sessionId,
+        journal: 'HOLI-POSIX-1 ' + owner.sessionId + '\nROOT ' + owner.pid + '\nCOMPLETE\n',
+        nativePid: owner.pid,
+        retired: false,
+        process: { pid: owner.pid, started: owner.started },
+      },
     }))
-    scenario.accountEvidence = {
+    scenario.closedContexts = scenario.contexts.map((context) => ({
+      remote: context.remote,
+      closedContext: {
+        remote: context.remote,
+        terminalOwners: [
+          {
+            sessionId: context.sessionId,
+            nativePid: context.terminalOwner.nativePid,
+            path: context.terminalOwner.path,
+            journal: context.terminalOwner.journal,
+            retired: true,
+          },
+        ],
+        native: [{ kind: 'containment', receipt: { drained: true, nativePid: 23456 } }],
+      },
+      closedModel: { listening: false, connections: 0 },
+    }))
+    scenario.closedContext = scenario.closedContexts[0].closedContext
+    scenario.closedModel = scenario.closedContexts[0].closedModel
+    scenario.vaultEvidence = structuredClone({
+      original: url,
+      initialOpened: [url, url],
+      initialInputCount: 20,
+      initialIdentity: identity,
+      initialRemote: owners[0].remote,
+      initialOwners: owners,
+      transitions: [owners[1], owners[0]].map(({ remote, ...identity }) => ({
+        remote,
+        displayedRemote: remote,
+        displayedLogin: 'synthetic-fixture-A',
+        identity,
+        owners,
+        opened: [url, url],
+        inputCount: 20,
+        rejected: true,
+      })),
+      activation: {
+        target: url,
+        displayedRemote: owners[0].remote,
+        identity,
+        owners,
+        opened: [url, url, url],
+        inputCount: 20,
+        staleRejected: true,
+      },
+    })
+    scenario.accountEvidence = structuredClone({
       original: url,
       initialOpened: [url],
       initialInputCount: 20,
@@ -452,7 +644,9 @@ function productionReceipt() {
         identity,
         displayedLogin: 'synthetic-fixture-A',
       },
-    }
+    })
+    scenario.vaultEvidence = JSON.parse(JSON.stringify(scenario.vaultEvidence))
+    scenario.accountEvidence = JSON.parse(JSON.stringify(scenario.accountEvidence))
     scenario.resizeEvidence = {
       owner: { pid: 12345, started: 'owned-start', tty: 'owned-tty' },
       before: { cols: 120, rows: 40 },
@@ -473,6 +667,11 @@ function productionReceipt() {
         ? [
             'native-ready',
             'native-links-activated',
+            'native-vault-initial',
+            'native-vault-B-rejected',
+            'native-vault-A-restored-rejected',
+            'native-vault-fresh-hints',
+            'native-vault-fresh-activated',
             'native-account-initial',
             'native-account-B-rejected',
             'native-account-A-restored-rejected',
@@ -503,11 +702,8 @@ test('native acceptance requires resize proof tied to the same live terminal own
 
 test('native acceptance requires committed vault transition evidence', () => {
   const report = productionReceipt()
-  delete report.scenarios[0].vaultTransitions
-  assert.throws(
-    () => assertClaudeProductionReceipt(report),
-    /Committed vault transition evidence is absent/,
-  )
+  delete report.scenarios[0].vaultEvidence
+  assert.throws(() => assertClaudeProductionReceipt(report), /Complete vault evidence is required/)
 })
 
 test('native acceptance requires account evidence even when all outcome flags claim success', () => {
@@ -556,7 +752,7 @@ test('native acceptance requires captured account stages', () => {
   )
   assert.throws(
     () => assertClaudeProductionReceipt(report),
-    /Actual account transition captures are absent/,
+    /Actual account or vault transition captures are absent/,
   )
 })
 
@@ -576,4 +772,210 @@ test('native acceptance cannot pass from successful scenario flags without live 
     () => assertClaudeProductionReceipt({ scenarios }),
     /Required native outcomes are absent/,
   )
+})
+
+test('link scenarios require committed vault selection and reject stale revival, owner drift and side effects', async () => {
+  for (const fault of [
+    'missing-driver',
+    'missing-B',
+    'wrong-commit',
+    'wrong-display',
+    'wrong-identity',
+    'missing-owner',
+    'replacement',
+    'input-leak',
+    'unrelated-open',
+    'stale-revival',
+    'restored-revival',
+    'discovery-revival',
+    'fresh-failure',
+  ]) {
+    const { driver, state } = syntheticLinkDriver()
+    const select = driver.selectVault.bind(driver)
+    let visited = false
+    if (fault === 'missing-driver') delete driver.selectVault
+    else
+      driver.selectVault = async (remote) => {
+        if (fault === 'missing-B') throw new Error('Unregistered vault')
+        const committed = await select(remote)
+        visited = true
+        if (fault === 'wrong-display') state.displayedRemote = 'fixture/wrong'
+        if (fault === 'wrong-identity')
+          state.identity = { ...state.owners.find((owner) => owner.remote !== remote) }
+        if (fault === 'missing-owner') state.owners.pop()
+        if (fault === 'replacement') state.owners[0].started = 'replacement'
+        if (fault === 'input-leak') state.inputCount++
+        if (fault === 'unrelated-open') state.opened.push('https://example.invalid/unrelated')
+        return fault === 'wrong-commit' ? 'fixture/wrong' : committed
+      }
+    const activate = driver.activateRememberedHint.bind(driver)
+    let discovered = false
+    driver.activateRememberedHint = async () =>
+      visited &&
+      (fault === 'stale-revival' ||
+        (fault === 'restored-revival' && state.displayedRemote === 'fixture/owner-A') ||
+        (fault === 'discovery-revival' && discovered))
+        ? true
+        : activate()
+    const hints = driver.hints.bind(driver)
+    driver.hints = async (scope) => {
+      await hints(scope)
+      if (visited) discovered = true
+    }
+    const key = driver.hintKey.bind(driver)
+    driver.hintKey = async (value) => {
+      if (visited && fault === 'fresh-failure') return
+      await key(value)
+    }
+    await assert.rejects(
+      runClaudeProductionScenario({ scenario: 'native-link-hint', driver }),
+      undefined,
+      fault,
+    )
+  }
+})
+
+test('native acceptance requires both unchanged physical owners, actual B then A, stale refusal and exact fresh recovery', () => {
+  for (const mutate of [
+    (vault) => {
+      vault.transitions.shift()
+    },
+    (vault) => {
+      vault.transitions[0].remote = vault.initialRemote
+    },
+    (vault) => {
+      vault.transitions[0].displayedRemote = vault.initialRemote
+    },
+    (vault) => {
+      vault.transitions[0].displayedLogin = 'synthetic-fixture-B'
+    },
+    (vault) => {
+      vault.transitions[0].identity = vault.initialIdentity
+    },
+    (vault) => {
+      vault.initialOwners.pop()
+    },
+    (vault) => {
+      vault.initialOwners[1].pid = vault.initialOwners[0].pid
+    },
+    (vault) => {
+      vault.transitions[1].owners = []
+    },
+    (vault) => {
+      vault.transitions[1].owners[1] = { ...vault.initialOwners[1], started: 'replacement' }
+    },
+    (vault) => {
+      vault.transitions[0].rejected = false
+    },
+    (vault) => {
+      vault.transitions[1].inputCount++
+    },
+    (vault) => {
+      vault.transitions[0].opened = [...vault.initialOpened, vault.original]
+    },
+    (vault) => {
+      vault.activation.staleRejected = false
+    },
+    (vault) => {
+      vault.activation.target = 'https://example.invalid/unrelated'
+    },
+    (vault) => {
+      vault.activation.displayedRemote = 'fixture/owner-B'
+    },
+    (vault) => {
+      vault.activation.owners = []
+    },
+    (vault) => {
+      vault.activation.inputCount++
+    },
+    (vault) => {
+      vault.activation.opened = [...vault.initialOpened]
+    },
+    (vault) => {
+      vault.activation.opened.push(vault.original)
+    },
+    (vault) => {
+      vault.original = 'https://example.invalid/other'
+    },
+  ]) {
+    const report = productionReceipt()
+    mutate(report.scenarios[0].vaultEvidence)
+    assert.throws(() => assertClaudeProductionReceipt(report))
+  }
+})
+
+test('native acceptance requires exact remote retirement of both original production owners', () => {
+  for (const index of [0, 1])
+    for (const mutate of [
+      (scenario) => {
+        scenario.closedContexts.splice(index, 1)
+      },
+      (scenario) => {
+        scenario.closedContexts[index].remote = 'fixture/wrong'
+      },
+      (scenario) => {
+        scenario.closedContexts[index].closedContext.remote = 'fixture/wrong'
+      },
+      (scenario) => {
+        scenario.closedContexts[index].closedContext.terminalOwners = []
+      },
+      (scenario) => {
+        scenario.closedContexts[index].closedContext.terminalOwners[0].retired = false
+      },
+      (scenario) => {
+        scenario.closedContexts[index].closedContext.terminalOwners[0].sessionId = 'replacement'
+      },
+      (scenario) => {
+        scenario.closedContexts[index].closedContext.terminalOwners[0].nativePid++
+      },
+      (scenario) => {
+        scenario.closedContexts[index].closedContext.terminalOwners[0].journal += 'replacement'
+      },
+      (scenario) => {
+        scenario.closedContexts[index].closedContext.terminalOwners[0].path += '-replacement'
+      },
+      (scenario) => {
+        scenario.contexts[index].terminalOwner.process.started = 'replacement'
+      },
+      (scenario) => {
+        delete scenario.contexts[index].terminalOwner.journal
+      },
+    ]) {
+      const report = productionReceipt()
+      mutate(report.scenarios[0])
+      assert.throws(() => assertClaudeProductionReceipt(report), /retirement evidence/)
+    }
+})
+
+test('native acceptance rejects undrained helpers or model listeners in either closed vault', () => {
+  for (const index of [0, 1])
+    for (const mutate of [
+      (closed) => {
+        delete closed.closedContext.native
+      },
+      (closed) => {
+        closed.closedContext.native[0].receipt.drained = false
+      },
+      (closed) => {
+        closed.closedModel.listening = true
+      },
+      (closed) => {
+        closed.closedModel.connections = 1
+      },
+      (closed) => {
+        delete closed.closedModel
+      },
+    ]) {
+      for (const scenarioIndex of index === 0 ? [0, 1] : [0]) {
+        const report = productionReceipt()
+        mutate(report.scenarios[scenarioIndex].closedContexts[index])
+        assert.throws(() => assertClaudeProductionReceipt(report), /drained|listener|clients/)
+      }
+    }
+})
+
+test('native acceptance requires actual vault transition captures', () => {
+  const report = productionReceipt()
+  report.captures = report.captures.filter((capture) => capture.stage !== 'native-vault-B-rejected')
+  assert.throws(() => assertClaudeProductionReceipt(report), /transition captures are absent/)
 })

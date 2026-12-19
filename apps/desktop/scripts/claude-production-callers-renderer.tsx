@@ -34,6 +34,7 @@ type Presentation = {
 const store = createStore()
 const presentationAtom = atom<Presentation | null>(null)
 const visibleAtom = atom(true)
+const presentations = new Map<string, Presentation>()
 store.set(sessionAtom, { login: 'synthetic-fixture-A' })
 store.set(vimCodeEditingAtom, true)
 window.holi.plugin.on('agent', (raw) => {
@@ -52,17 +53,19 @@ const api = {
       !value.remote.startsWith('fixture/')
     )
       throw new Error('Invalid presentation')
+    presentations.set(value.remote, value)
     document.documentElement.classList.toggle('dark', value.theme === 'dark')
     document.documentElement.dataset.theme = value.theme
     store.set(activeRemoteAtom, value.remote)
-    store.set(vaultsAtom, [
-      {
-        remote: value.remote,
-        name: value.remote,
-        path: value.vault,
+    store.set(
+      vaultsAtom,
+      [...presentations.values()].map((entry) => ({
+        remote: entry.remote,
+        name: entry.remote,
+        path: entry.vault,
         lastOpenedAt: new Date().toISOString(),
-      },
-    ])
+      })),
+    )
     const [sessions, terminals] = await Promise.all([
       agentCap.sessions(value.remote),
       agentCap.terminals(value.remote),
@@ -76,6 +79,20 @@ const api = {
     store.set(agentTerminalsAtom, terminals)
     store.set(viewTerminalsAtom, { [value.sessionId]: value.terminalId })
     store.set(presentationAtom, value)
+  },
+  async selectVault(remote: string): Promise<string> {
+    const current = store.get(presentationAtom)
+    const value = presentations.get(remote)
+    if (!current || !value || value.caller !== current.caller || value.theme !== current.theme)
+      throw new Error('No registered matching vault presentation')
+    await api.present(value)
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    )
+    const displayed = document.querySelector<HTMLOutputElement>('[data-displayed-remote]')
+    if (displayed?.textContent !== remote || store.get(activeRemoteAtom) !== remote)
+      throw new Error('Vault presentation did not commit')
+    return displayed.textContent
   },
   async switchAccount(login: string) {
     if (!['synthetic-fixture-A', 'synthetic-fixture-B'].includes(login))
@@ -132,6 +149,9 @@ function Fixture() {
         </span>
       </header>
       <output data-displayed-login>{login}</output>
+      <output data-displayed-remote className="px-4 text-sm text-muted-foreground">
+        {value?.remote ?? ''}
+      </output>
       <main
         data-pane="fixture"
         tabIndex={-1}
