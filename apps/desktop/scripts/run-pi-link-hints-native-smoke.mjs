@@ -408,7 +408,7 @@ try {
           )
           await evaluate(`window.piHintFixture({account:'other'})`)
           await waitFor(
-            `window.piHintFixtureState().account.login==='other'&&window.piHintFixtureState().targets.length===0`,
+            `document.querySelector('[data-fixture-account]')?.getAttribute('data-fixture-account')==='other'`,
             'account B presentation observed',
           )
           await snapshot(`account-${path}-${theme}-observed-b`)
@@ -418,7 +418,7 @@ try {
           await snapshot(`account-${path}-${theme}-b-rejected`)
           await evaluate(`window.piHintFixture({account:'isolated-native-fixture'})`)
           await waitFor(
-            `window.piHintFixtureState().account.login==='isolated-native-fixture'&&window.piHintFixtureState().targets.length>0`,
+            `document.querySelector('[data-fixture-account]')?.getAttribute('data-fixture-account')==='isolated-native-fixture'&&window.piHintFixtureState().targets.length>0`,
             'account A presentation observed again',
           )
           for (const character of retained) await key(character)

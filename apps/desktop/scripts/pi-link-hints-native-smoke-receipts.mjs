@@ -1,10 +1,11 @@
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
-const expectedObservations = [
-  'hint-retained-at-a',
-  'b-rendered-before-rejection',
-  'a-rendered-before-rejection',
-  'fresh-hint-activated',
+const stages = ['initial-a', 'rejected-b', 'rejected-restored-a', 'fresh-activation']
+const accounts = [
+  'isolated-native-fixture',
+  'other',
+  'isolated-native-fixture',
+  'isolated-native-fixture',
 ]
 
 export function validateAccountTransitionReceipts(receipts) {
@@ -15,16 +16,35 @@ export function validateAccountTransitionReceipts(receipts) {
     const key = `${receipt?.path}:${receipt?.theme}`
     if (!expected.has(key) || seen.has(key))
       throw new Error('Unexpected or duplicate transition receipt')
+    const first = receipt.stages?.[0]
     if (
       receipt.action !== 'account-a-b-a-fresh-activation' ||
       receipt.status !== 'pass' ||
-      receipt.ownership?.sessionId !== 'native-pi-hint-session' ||
-      receipt.ownership?.terminalId !== 'native-pi-hint-terminal' ||
-      !Number.isSafeInteger(receipt.ownership?.nativePid) ||
-      receipt.ownership.nativePid <= 1 ||
-      JSON.stringify(receipt.observations) !== JSON.stringify(expectedObservations) ||
-      JSON.stringify(receipt.opened) !== JSON.stringify(['https://example.invalid/fixture']) ||
-      receipt.ptyWritesUnchanged !== true
+      !Array.isArray(receipt.stages) ||
+      receipt.stages.length !== stages.length ||
+      receipt.stages.some((stage, index) => {
+        const native = stage.native
+        return (
+          stage.stage !== stages[index] ||
+          stage.account !== accounts[index] ||
+          stage.sessionId !== 'native-pi-hint-session' ||
+          stage.terminalId !== 'native-pi-hint-terminal' ||
+          native?.pid !== first.native?.pid ||
+          native?.ppid !== first.native?.ppid ||
+          native?.pgid !== first.native?.pgid ||
+          native?.start !== first.native?.start ||
+          native?.command !== first.native?.command ||
+          native?.alive !== true ||
+          !Array.isArray(stage.opened) ||
+          !Array.isArray(stage.writes) ||
+          (index < 3 && stage.opened.length !== 0) ||
+          (index === 3 &&
+            (stage.opened.length !== 1 ||
+              stage.opened[0] !== 'https://example.invalid/fixture')) ||
+          stage.writes.length !== first.writes?.length ||
+          stage.writes.some((write, writeIndex) => write !== first.writes[writeIndex])
+        )
+      })
     )
       throw new Error(`Incomplete account transition evidence for ${key}`)
     seen.add(key)
