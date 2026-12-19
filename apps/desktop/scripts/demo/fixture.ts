@@ -28,6 +28,8 @@ interface Region {
 
 let recording: Page | null = null
 let region: Region | null = null
+let recordingStartedAt = 0
+let firstStepAt: number | null = null
 
 export const test = base.extend<{ page: Page }>({
   page: async ({}, use, testInfo) => {
@@ -46,6 +48,7 @@ export const test = base.extend<{ page: Page }>({
       })
       const pid = app.process().pid
       const page = await app.firstWindow()
+      recordingStartedAt = performance.now()
       try {
         await app.evaluate(({ BrowserWindow }, { width, height }) => {
           BrowserWindow.getAllWindows()[0]?.setContentSize(width, height)
@@ -59,20 +62,17 @@ export const test = base.extend<{ page: Page }>({
       } finally {
         recording = null
         const cropped = region
+        const start = firstStepAt === null ? 0 : (firstStepAt - recordingStartedAt) / 1000
         region = null
+        firstStepAt = null
         const closed = await Promise.race([
           app.close().then(() => true),
           new Promise<false>((done) => setTimeout(() => done(false), 15_000)),
         ])
         if (!closed && pid !== undefined) process.kill(pid, 'SIGKILL')
-        const video = testInfo.outputPath('video.webm')
-        if (cropped) {
-          const raw = join(root, 'uncropped.webm')
-          await page.video()?.saveAs(raw)
-          await cropVideo(raw, video, cropped)
-        } else {
-          await page.video()?.saveAs(video)
-        }
+        const raw = join(root, 'raw.webm')
+        await page.video()?.saveAs(raw)
+        await finishVideo(raw, testInfo.outputPath('video.webm'), start, cropped)
       }
     } finally {
       await rm(root, { recursive: true, force: true })
@@ -100,6 +100,7 @@ test.step = Object.assign(
       title,
       async (info) => {
         const caption = await recording?.screencast.showOverlay(captionHtml(title))
+        if (recording) firstStepAt ??= performance.now()
         try {
           return await body(info)
         } finally {
@@ -132,15 +133,17 @@ export async function crop(target: Locator): Promise<void> {
   region = { x, y, width: even(right - x), height: even(bottom - y) }
 }
 
-async function cropVideo(from: string, to: string, { x, y, width, height }: Region) {
+async function finishVideo(from: string, to: string, start: number, box: Region | null) {
+  const filter = box ? ['-vf', `crop=${box.width}:${box.height}:${box.x}:${box.y}`] : []
   await promisify(execFile)('ffmpeg', [
     '-v',
     'error',
     '-y',
     '-i',
     from,
-    '-vf',
-    `crop=${width}:${height}:${x}:${y}`,
+    '-ss',
+    start.toFixed(3),
+    ...filter,
     '-c:v',
     'libvpx-vp9',
     '-crf',

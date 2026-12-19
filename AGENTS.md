@@ -160,7 +160,7 @@ with a second member's commits), and each `test.step` title is the on-screen cap
 always in the dark theme. Crop each video to the area your change affects: call
 `await crop(locator)` (also from `holi-demo`) before the first step, and the video shows that
 element with a margin and a band under it for the captions. Without `crop` it shows the whole
-1280x800 window. Videos land
+1280x800 window. A video starts at the first step, so put setup before it. Videos land
 in `<specs dir>/output/<test>/video.webm`, which every run clears. The app runs in demo mode
 (`docs/architecture.md`, State outside the repo): offline to GitHub, on a throwaway profile, never
 yours. Google mail and calendar are not seeded yet. It needs the system `ffmpeg`.
