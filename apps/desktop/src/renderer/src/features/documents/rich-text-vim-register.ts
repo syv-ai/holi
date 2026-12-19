@@ -1,5 +1,5 @@
 import { Fragment, Slice } from '@tiptap/pm/model'
-import type { Schema } from '@tiptap/pm/model'
+import type { Node as ProseMirrorNode, Schema } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
@@ -19,11 +19,15 @@ export type VimRegister = {
   content: Slice
   schema: Schema
   linewise: boolean
-  linewiseTextblock?: 'codeBlock' | 'hardBreak'
+  linewiseTextblock?: 'codeBlock' | 'textLines'
   linewiseContainer?: 'listItem' | 'taskItem'
 }
 
-function repeatVimRegister(register: VimRegister, count: number) {
+function repeatVimRegister(
+  register: VimRegister,
+  count: number,
+  separator: ProseMirrorNode | null,
+) {
   const repetitions = cappedCount(count)
   if (repetitions === 1) return register.content
 
@@ -39,8 +43,7 @@ function repeatVimRegister(register: VimRegister, count: number) {
     }
   }
 
-  if (register.linewiseTextblock === 'hardBreak') {
-    const separator = register.schema.nodes.hardBreak?.create() ?? null
+  if (register.linewiseTextblock === 'textLines') {
     if (separator) {
       const content = Array.from({ length: repetitions }, () => register.content.content).reduce(
         (combined, fragment, index) =>
@@ -66,7 +69,12 @@ export function replaceVimRegisterSelection(
   count: number,
   closeHistoryBoundary: () => void,
 ) {
-  const content = repeatVimRegister(register, count)
+  const block = lineAt(view.state, from)?.block
+  const content = repeatVimRegister(
+    register,
+    count,
+    block ? logicalLineSeparator(view.state, block) : null,
+  )
   const tr = closeHistory(view.state.tr.replaceRange(from, to, content))
   try {
     tr.doc.check()
@@ -91,11 +99,12 @@ export function pasteVimRegister(
   closeHistoryBoundary: () => void,
 ) {
   const repetitions = cappedCount(count)
-  const content = repeatVimRegister(register, repetitions)
+  const line = lineAt(view.state, view.state.selection.head)
+  const separator = line ? logicalLineSeparator(view.state, line.block) : null
+  const content = repeatVimRegister(register, repetitions, separator)
   const pasteRegister = { ...register, content }
   if (count) updateCount()
   if (editable()) {
-    const line = lineAt(view.state, view.state.selection.head)
     const nested = line && containerAt(view.state, line.block.from, STRUCTURAL_CONTAINERS)
     const at =
       pasteRegister.linewise && line
@@ -164,10 +173,9 @@ export function pasteVimRegister(
       }
     } else if (
       line &&
-      pasteRegister.linewiseTextblock === 'hardBreak' &&
+      pasteRegister.linewiseTextblock === 'textLines' &&
       line.block.node.type.name !== 'codeBlock'
     ) {
-      const separator = logicalLineSeparator(view.state, line.block)
       if (separator) {
         const repeated = content.content
         const fragment =

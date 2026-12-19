@@ -133,15 +133,14 @@ describe('rich-text Vim extension', () => {
     expect(ed.getHTML()).toBe('<p>X<br>second</p>')
     key(ed, 'Escape')
 
-    ed.commands.setContent('<p>keep<br>delete</p><p>next</p>')
     const feedback = vi.fn()
-    const unsupported = open('<p>keep<br>delete</p><p>next</p>', true, feedback)
-    unsupported.commands.setTextSelection(6)
-    key(unsupported, '2')
-    key(unsupported, 'V')
-    key(unsupported, 'd')
-    expect(unsupported.getHTML()).toBe('<p>keep<br>delete</p><p>next</p>')
-    expect(feedback).toHaveBeenCalled()
+    const partial = open('<p>keep<br>delete</p><p>next</p>', true, feedback)
+    partial.commands.setTextSelection(6)
+    key(partial, '2')
+    key(partial, 'V')
+    key(partial, 'd')
+    expect(partial.getHTML()).toBe('<p>keep</p>')
+    expect(feedback).not.toHaveBeenCalled()
   })
   it('completes counted word operators through terminal words and logical line breaks', () => {
     const ed = open('<p>one two three</p>')
@@ -754,6 +753,79 @@ describe('rich-text Vim extension', () => {
     expect(ed.state.selection.$from.parent.textContent).toBe('next')
     key(ed, 'k')
     expect(ed.state.selection.head).toBe(10)
+  })
+
+  it('runs linewise commands across source-wrapped paragraphs on file lines', () => {
+    const openWrapped = () => {
+      const ed = open('<p>x</p>')
+      ed.commands.setContent({
+        type: 'doc',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: 'a\nb' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: 'c\nd' }] },
+        ],
+      })
+      return ed
+    }
+    const paragraphs = (ed: Editor) => ed.state.doc.content.content.map((node) => node.textContent)
+    const onB = 3
+    const onC = 6
+
+    for (const keys of [
+      ['V', 'j', 'd'],
+      ['d', 'j'],
+      ['2', 'd', 'd'],
+    ]) {
+      const ed = openWrapped()
+      ed.commands.setTextSelection(onB)
+      for (const value of keys) key(ed, value)
+      expect(paragraphs(ed)).toEqual(['a\nd'])
+      expect(ed.state.selection.$head.parent.textContent).toBe('a\nd')
+      expect(ed.state.selection.head).toBe(3)
+    }
+
+    const up = openWrapped()
+    up.commands.setTextSelection(onC)
+    key(up, 'd')
+    key(up, 'k')
+    expect(paragraphs(up)).toEqual(['a\nd'])
+
+    const three = openWrapped()
+    three.commands.setTextSelection(1)
+    key(three, '3')
+    key(three, 'd')
+    key(three, 'd')
+    expect(paragraphs(three)).toEqual(['d'])
+
+    const visual = openWrapped()
+    visual.commands.setTextSelection(onB)
+    key(visual, 'V')
+    key(visual, 'j')
+    expect(visual.view.dom.dataset.vimMode).toBe('visual-line')
+    key(visual, 'y')
+    expect(paragraphs(visual)).toEqual(['a\nb', 'c\nd'])
+    visual.commands.setTextSelection(onC + 2)
+    key(visual, 'p')
+    expect(paragraphs(visual)).toEqual(['a\nb', 'c\nd', 'b', 'c'])
+  })
+
+  it('repeats a counted linewise paste with source newlines in a wrapped paragraph', () => {
+    const ed = open('<p>x</p>')
+    ed.commands.setContent({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'one\ntwo\nthree' }] }],
+    })
+    ed.commands.setTextSelection(5)
+    key(ed, 'y')
+    key(ed, 'y')
+    key(ed, '2')
+    key(ed, 'p')
+    expect(ed.state.doc.toJSON()).toEqual({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'one\ntwo\ntwo\ntwo\nthree' }] },
+      ],
+    })
   })
 
   it('opens a blank logical line above with O', () => {
@@ -2306,12 +2378,22 @@ describe('rich-text Vim extension', () => {
     }
   })
 
-  it('rejects a visual line deletion that spans partial paragraph blocks', () => {
-    for (const [content, position, motion] of [
-      ['<p>keep<br>delete</p><p>next</p>', 'delete', 'j'],
-      ['<p>next</p><p>keep<br>delete</p>', 'keep', 'k'],
-      ['<pre><code>keep\ndelete</code></pre><p>next</p>', 'delete', 'j'],
-      ['<p>next</p><pre><code>keep\ndelete</code></pre>', 'keep', 'k'],
+  it('cuts a visual line deletion at the selected lines of partial blocks', () => {
+    for (const [content, position, motion, expected] of [
+      ['<p>keep<br>delete</p><p>next</p>', 'delete', 'j', '<p>keep</p>'],
+      ['<p>next</p><p>keep<br>delete</p>', 'keep', 'k', '<p>delete</p>'],
+      [
+        '<pre><code>keep\ndelete</code></pre><p>next</p>',
+        'delete',
+        'j',
+        '<pre><code>keep</code></pre><p></p>',
+      ],
+      [
+        '<p>next</p><pre><code>keep\ndelete</code></pre>',
+        'keep',
+        'k',
+        '<pre><code>delete</code></pre><p></p>',
+      ],
     ] as const) {
       const feedback = vi.fn()
       const ed = open(content, true, feedback)
@@ -2322,12 +2404,11 @@ describe('rich-text Vim extension', () => {
       })
       expect(at).toBeGreaterThan(0)
       ed.commands.setTextSelection(at)
-      const before = ed.state.doc
       key(ed, 'V')
       key(ed, motion)
       key(ed, 'd')
-      expect.soft(ed.state.doc.eq(before), content).toBe(true)
-      expect.soft(feedback).toHaveBeenCalled()
+      expect.soft(ed.getHTML(), content).toBe(expected)
+      expect.soft(feedback).not.toHaveBeenCalled()
       expect(ed.view.dom.dataset.vimMode).toBe('normal')
     }
   })

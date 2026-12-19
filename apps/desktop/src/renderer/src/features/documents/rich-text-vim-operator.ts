@@ -28,7 +28,7 @@ type VimOperatorTarget =
 export type VimOperatorRequest = { operator: VimOperator; target: VimOperatorTarget }
 type SchemaIntent =
   | { kind: 'inline' }
-  | { kind: 'logical-lines'; textblock: 'codeBlock' | 'hardBreak' }
+  | { kind: 'logical-lines'; textblock: 'codeBlock' | 'textLines' }
   | { kind: 'textblocks'; container: { pos: number; type: string } | null }
   | { kind: 'list-items'; container: { pos: number; type: 'listItem' | 'taskItem' } }
 type PrimitiveMutation =
@@ -182,7 +182,7 @@ export function resolveVimVisualRange(
       to: end ?? high,
       anchor: cursor >= anchor ? anchor : (end ?? high),
       head: cursor >= anchor ? (end ?? high) : low,
-      linewiseTextblock: undefined as undefined | 'codeBlock' | 'hardBreak',
+      linewiseTextblock: undefined as undefined | 'codeBlock' | 'textLines',
     }
   }
   const first = logicalLineAt(state, Math.min(anchor, cursor))
@@ -197,16 +197,11 @@ export function resolveVimVisualRange(
       linewiseTextblock:
         first.block.node.type.name === 'codeBlock'
           ? ('codeBlock' as const)
-          : ('hardBreak' as const),
+          : ('textLines' as const),
     }
-  if (
-    (logicalLines(first.block).length > 1 && first.from !== first.block.from) ||
-    (logicalLines(last.block).length > 1 && last.to !== last.block.to)
-  )
-    return null
   return {
-    from: first.block.from - 1,
-    to: last.block.to + 1,
+    from: first.from === first.block.from ? first.block.from - 1 : first.from,
+    to: last.to === last.block.to ? last.block.to + 1 : last.to,
     anchor: cursor >= anchor ? first.from : last.to,
     head: cursor >= anchor ? last.to : first.from,
     linewiseTextblock: undefined,
@@ -217,7 +212,7 @@ function registerFor(
   from: number,
   to: number,
   linewise: boolean,
-  textblock?: 'codeBlock' | 'hardBreak',
+  textblock?: 'codeBlock' | 'textLines',
   container?: 'listItem' | 'taskItem',
 ): VimRegister {
   return {
@@ -334,6 +329,67 @@ function result(
   }
 }
 
+type LogicalLine = NonNullable<ReturnType<typeof logicalLineAt>>
+
+function splitsBlocks(first: LogicalLine, last: LogicalLine) {
+  return (
+    first.block.from !== last.block.from &&
+    (first.from !== first.block.from || last.to !== last.block.to)
+  )
+}
+
+function crossBlockLines(
+  state: EditorState,
+  operator: VimOperator,
+  first: LogicalLine,
+  last: LogicalLine,
+  yankCaret: number,
+): VimOperatorPlan {
+  const headWhole = first.from === first.block.from
+  const tailWhole = last.to === last.block.to
+  const joins = operator === 'c' || (!headWhole && !tailWhole)
+  if (joins && first.block.node.type !== last.block.node.type)
+    return {
+      kind: 'rejected',
+      feedback: 'Vim line range would join different kinds of block; no text was changed',
+    }
+  const register: VimRegister = {
+    content: new Slice(state.doc.slice(first.from, last.to).content, 0, 0),
+    schema: state.schema,
+    linewise: true,
+  }
+  const lines = { from: first.from, to: last.to }
+  const intent: SchemaIntent = {
+    kind: 'textblocks',
+    container: containerAt(state, first.block.from, STRUCTURAL_CONTAINERS),
+  }
+  if (operator === 'y') return result(state, operator, lines, register, null, yankCaret, intent)
+  if (operator === 'c') {
+    const from = headWhole ? first.block.from : first.from
+    const to = tailWhole ? last.block.to : last.to
+    return result(
+      state,
+      operator,
+      lines,
+      register,
+      { kind: 'delete', range: { from, to } },
+      from,
+      intent,
+    )
+  }
+  const from = (headWhole ? first.block.from : first.from) - 1
+  const to = (tailWhole ? last.block.to : last.to) + (headWhole ? 1 : 0)
+  return result(
+    state,
+    operator,
+    lines,
+    register,
+    { kind: 'delete', range: { from, to } },
+    tailWhole ? last.block.to + 1 : last.to + 1,
+    intent,
+  )
+}
+
 export function planVimOperator(state: EditorState, request: VimOperatorRequest): VimOperatorPlan {
   const { operator, target } = request
   const removal = operator !== 'y'
@@ -390,20 +446,22 @@ export function planVimOperator(state: EditorState, request: VimOperatorRequest)
     }
     const logical = logicalLines(block)
     const idx = logical.findIndex((candidate) => candidate.from === line.from)
-    if (logical.length > 1 && idx >= 0) {
-      const following = textBlocks(state).find((candidate) => candidate.from > block.to)
-      const trailingParagraph =
-        following?.node.type.name === 'paragraph' &&
-        following.node.content.size === 0 &&
-        following.to + 1 === state.doc.content.size &&
-        state.doc.resolve(following.from).depth === 1
-      if (idx + countOf(target.count) > logical.length && following && !trailingParagraph)
-        return rejected()
+    const following = textBlocks(state).find((candidate) => candidate.from > block.to)
+    const trailingParagraph =
+      following?.node.type.name === 'paragraph' &&
+      following.node.content.size === 0 &&
+      following.to + 1 === state.doc.content.size &&
+      state.doc.resolve(following.from).depth === 1
+    if (
+      logical.length > 1 &&
+      idx >= 0 &&
+      (idx + countOf(target.count) <= logical.length || !following || trailingParagraph)
+    ) {
       const last = Math.min(logical.length - 1, idx + countOf(target.count) - 1)
       const deletion = logicalLineDeletion(logical, idx, last, operator === 'd')!
       const change = logicalLineChange(logical, idx, last)!
       const range = operator === 'c' ? change : deletion
-      const type = block.node.type.name === 'codeBlock' ? 'codeBlock' : 'hardBreak'
+      const type = block.node.type.name === 'codeBlock' ? 'codeBlock' : 'textLines'
       const register = registerFor(state, deletion.contentFrom, deletion.contentTo, true, type)
       let mutation: Mutation | null = null
       if (removal)
@@ -434,10 +492,9 @@ export function planVimOperator(state: EditorState, request: VimOperatorRequest)
     if (index < 0) return rejected()
     const lastLine =
       globalLines[Math.min(globalLines.length - 1, index + countOf(target.count) - 1)]!
+    if (splitsBlocks(line, lastLine))
+      return crossBlockLines(state, operator, line, lastLine, target.origin)
     const lastBlock = lastLine.block
-    const lastBlockLines = logicalLines(lastBlock)
-    const lastLineIndex = lastBlockLines.findIndex((candidate) => candidate.from === lastLine.from)
-    if (lastBlockLines.length > 1 && lastLineIndex !== lastBlockLines.length - 1) return rejected()
     const from = block.from - 1
     const to = lastBlock.to + 1
     const container = containerAt(state, block.from, STRUCTURAL_CONTAINERS)
@@ -512,7 +569,7 @@ export function planVimOperator(state: EditorState, request: VimOperatorRequest)
     let from = Math.min(origin, destination)
     let to = Math.max(origin, destination)
     let linewise = false
-    let textblock: 'codeBlock' | 'hardBreak' | undefined
+    let textblock: 'codeBlock' | 'textLines' | undefined
     let mutation: Mutation | null = null
     if (target.motion === 'l') {
       const bounds = graphemeBoundaries(state, line.from, line.to)
@@ -565,18 +622,9 @@ export function planVimOperator(state: EditorState, request: VimOperatorRequest)
       destinationLine &&
       destinationLine.block.from !== line.block.from
     ) {
-      const sourceLines = logicalLines(line.block)
-      const targetLines = logicalLines(destinationLine.block)
       const movingDown = destinationLine.block.from > line.block.from
-      const sourceIndex = sourceLines.findIndex((candidate) => candidate.from === line.from)
-      const destinationIndex = targetLines.findIndex(
-        (candidate) => candidate.from === destinationLine.from,
-      )
-      if (
-        (sourceLines.length > 1 && sourceIndex !== (movingDown ? 0 : sourceLines.length - 1)) ||
-        (targetLines.length > 1 && destinationIndex !== (movingDown ? targetLines.length - 1 : 0))
-      )
-        return rejected()
+      const [upper, lower] = movingDown ? [line, destinationLine] : [destinationLine, line]
+      if (splitsBlocks(upper, lower)) return crossBlockLines(state, operator, upper, lower, origin)
       linewise = true
       const low = line.block.from < destinationLine.block.from ? line.block : destinationLine.block
       const high = line.block.from < destinationLine.block.from ? destinationLine.block : line.block
@@ -640,7 +688,7 @@ export function planVimOperator(state: EditorState, request: VimOperatorRequest)
       from = chosen.from
       to = chosen.to
       linewise = true
-      textblock = line.block.node.type.name === 'codeBlock' ? 'codeBlock' : 'hardBreak'
+      textblock = line.block.node.type.name === 'codeBlock' ? 'codeBlock' : 'textLines'
       const content = registerFor(state, deletion.contentFrom, deletion.contentTo, true, textblock)
       if (!safeRange(state, from, to)) return rejected()
       if (removal) {
@@ -703,6 +751,8 @@ export function planVimOperator(state: EditorState, request: VimOperatorRequest)
         itemInfo = { pos: firstItem.pos, type: firstItem.type as 'listItem' | 'taskItem' }
       }
     }
+    if (!itemInfo && firstLine && lastLine && splitsBlocks(firstLine, lastLine))
+      return crossBlockLines(state, operator, firstLine, lastLine, firstLine.from)
   }
   const register = registerFor(
     state,
