@@ -5,7 +5,7 @@ import { listGitHubBranches, listGitHubRepositories } from './github-repositorie
 import { createNativeCredentialStore } from './native-credentials.ios'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
 import { createShellView } from './shell'
-import { createNoteSummary } from './note-summary'
+import { createNoteAssistance } from './note-assistance'
 import { foundationModelsAvailability, startFoundationModelsText } from './foundation-models.ios'
 import { createMobileShell } from './shell-model'
 import { createNoteMetadata } from './note-metadata'
@@ -99,7 +99,7 @@ export function createProductionMobileShell() {
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
     notesFor: (selection) => createNotesBrowser(storageFor(selection.remote)),
   }
-  const summary = createNoteSummary({
+  const summary = createNoteAssistance({
     availability: foundationModelsAvailability,
     start: startFoundationModelsText,
   })
