@@ -4,6 +4,7 @@ import { emptyVaultSnapshot } from '@holi/shared'
 import { act, createEvent, fireEvent, render, screen, waitFor } from '@/test/render'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom, DRAWER_WIDTH, sessionAtom, snapshotAtom } from '@/plugin-api'
+import { ShellShortcutHost } from '@/test/shell-shortcut-host'
 import { PDF_FONTS, PDF_SIGNATURE_NOTE, shortcutOf } from '../renderer/pdf-viewer-config'
 
 vi.mock('../renderer/pdf-viewer-adapter', async () => ({
@@ -155,7 +156,9 @@ vi.mock('@embedpdf/react-pdf-viewer', () => {
     },
     commands: {
       getCommandByShortcut: (s: string) =>
-        s === 'h' || s === 'f+meta' || s === 'meta+p' || s === 'meta+z' ? { id: s } : null,
+        s === 'h' || s === '1+meta' || s === 'f+meta' || s === 'meta+p' || s === 'meta+z'
+          ? { id: s }
+          : null,
       resolve: (id: string, owner?: string) => ({
         disabled: id === 'meta+p' || seam.disabledCommands[owner ?? '']?.includes(id) === true,
         visible: true,
@@ -728,6 +731,38 @@ test('a recognized keyboard shortcut is executed by the displayed PDF exactly on
 
   fireEvent.keyDown(document.body, { key: 'j', metaKey: true })
   expect(seam.seen).toContain('j+meta')
+})
+
+test('an app shortcut the viewer also binds goes to the app, from inside the PDF or beside it', async () => {
+  const previousPlatform = document.documentElement.dataset.platform
+  document.documentElement.dataset.platform = 'mac'
+  try {
+    const selectTab = vi.fn()
+    render(
+      <Provider store={store}>
+        <ShellShortcutHost
+          tabIds={['first', 'pdf']}
+          activeTabId="pdf"
+          app="files"
+          selectTab={selectTab}
+        >
+          <PdfDocument path={PATH} visible focused quietMs={0} />
+        </ShellShortcutHost>
+      </Provider>,
+    )
+    const viewer = await screen.findByTestId('pdf')
+
+    fireEvent.keyDown(viewer, { key: '1', code: 'Digit1', metaKey: true })
+    expect(selectTab).toHaveBeenCalledTimes(1)
+    expect(selectTab).toHaveBeenCalledWith('first')
+
+    fireEvent.keyDown(document.body, { key: '1', code: 'Digit1', metaKey: true })
+    expect(selectTab).toHaveBeenCalledTimes(2)
+    expect(seam.execute).not.toHaveBeenCalled()
+  } finally {
+    if (previousPlatform === undefined) delete document.documentElement.dataset.platform
+    else document.documentElement.dataset.platform = previousPlatform
+  }
 })
 
 test('opening a PDF focuses it, so ⌘F reaches its search, like a note focuses its editor', async () => {

@@ -170,4 +170,4 @@ export {
 export { DiffView } from '@/composites/diff-view'
 export { plainMarkdownExtensions } from '@/editor/extensions'
 
-export { dispatchNativeSplitFocusAtom } from '@/state/shortcuts'
+export { dispatchNativeSplitFocusAtom, dispatchShortcutKeyAtom } from '@/state/shortcuts'

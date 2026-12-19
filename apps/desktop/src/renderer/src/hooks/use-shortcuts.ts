@@ -3,15 +3,12 @@ import { activeRemoteAtom } from '@/state/vaults'
 import { useSetAtom, useStore } from 'jotai'
 import { useEffect, useRef } from 'react'
 
-import { isMac } from '@/lib/platform'
-import { keyTargetOf, resolveShortcut } from '@/lib/shortcuts'
-import { dialogOpen } from '@/lib/dialog-open'
 import {
   dispatchNativeSplitFocusAtom,
+  dispatchShortcutKeyAtom,
   handlersAtom,
   hostHintKeyAtom,
-  liveShortcutIdsAtom,
-  shortcutTableAtom,
+  runShortcutAtom,
   type ShortcutHandler,
   type Slot,
 } from '@/state/shortcuts'
@@ -57,10 +54,6 @@ export function useShortcutDispatcher(): void {
   const store = useStore()
 
   useEffect(() => {
-    const run = (id: string, index: number, key?: KeyboardEvent): void => {
-      const slots = store.get(handlersAtom).get(id)
-      slots?.[slots.length - 1]?.current(index, key)
-    }
     const listener =
       (capture: boolean) =>
       (e: KeyboardEvent): void => {
@@ -69,21 +62,7 @@ export function useShortcutDispatcher(): void {
           e.stopPropagation()
           return
         }
-        const match = resolveShortcut(
-          e,
-          {
-            mac: isMac(),
-            target: keyTargetOf(e.composedPath()[0] ?? e.target),
-            dialogOpen: dialogOpen(),
-            live: store.get(liveShortcutIdsAtom),
-            capture,
-          },
-          store.get(shortcutTableAtom),
-        )
-        if (match === null) return
-        e.preventDefault()
-        if (capture) e.stopPropagation()
-        run(match.shortcut.id, match.index, e)
+        if (store.set(dispatchShortcutKeyAtom, e, capture) && capture) e.stopPropagation()
       }
     const onKey = listener(false)
     const onCapturedKey = listener(true)
@@ -93,7 +72,7 @@ export function useShortcutDispatcher(): void {
       if (event.remote === store.get(activeRemoteAtom) && event.name === 'key')
         store.set(dispatchNativeSplitFocusAtom, event.payload as NativeSplitFocus)
     })
-    const offMenu = window.holi?.menu?.onCommand((id) => run(id, 0))
+    const offMenu = window.holi?.menu?.onCommand((id) => store.set(runShortcutAtom, id))
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('keydown', onCapturedKey, true)

@@ -1,4 +1,4 @@
-import { atom, useAtomValue } from 'jotai'
+import { atom, useAtomValue, useStore } from 'jotai'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -67,6 +67,7 @@ import {
   activeRemoteAtom,
   askPrompt,
   cn,
+  dispatchShortcutKeyAtom,
   sessionAtom,
   snapshotAtom,
   useAgentService,
@@ -250,6 +251,7 @@ export function PdfDocument({
   const agentRef = useRef(agent)
   agentRef.current = agent
   const askTargets = useAtomValue(agent?.targets ?? NO_TARGETS)
+  const store = useStore()
 
   const hostRef = useRef<HTMLDivElement>(null)
   const activityRef = useRef({ visible, focused })
@@ -592,6 +594,7 @@ export function PdfDocument({
       if (state.disabled || !state.visible) return
 
       event.stopImmediatePropagation()
+      if (store.set(dispatchShortcutKeyAtom, event)) return
       if (owner === host) {
         event.preventDefault()
         commands.execute(command.id, undefined, 'keyboard')
@@ -603,7 +606,7 @@ export function PdfDocument({
       document.removeEventListener('keydown', guard, true)
       document.removeEventListener('keydown', guard)
     }
-  }, [])
+  }, [store])
 
   useEffect(() => {
     viewerRef.current?.container?.setTheme(pdfViewerTheme(mode))

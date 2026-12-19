@@ -1,6 +1,6 @@
 import { SPLIT_FOCUS_BINDINGS, type SplitFocusContext, type NativeSplitFocus } from '@holi/shared'
 import { dialogOpen } from '@/lib/dialog-open'
-import { resolveShortcut } from '@/lib/shortcuts'
+import { keyTargetOf, resolveShortcut } from '@/lib/shortcuts'
 import { isMac } from '@/lib/platform'
 import { shellWorkspaceAtom } from './shell-tabs'
 import { focusMember, isSplit, presentedEntry } from './shell-workspace'
@@ -41,6 +41,28 @@ export const runShortcutAtom = atom(null, (get, _set, id: string): boolean => {
   slot.current(0)
   return true
 })
+
+export const dispatchShortcutKeyAtom = atom<null, [KeyboardEvent, boolean?], boolean>(
+  null,
+  (get, _set, event: KeyboardEvent, capture = false): boolean => {
+    const match = resolveShortcut(
+      event,
+      {
+        mac: isMac(),
+        target: keyTargetOf(event.composedPath()[0] ?? event.target),
+        dialogOpen: dialogOpen(),
+        live: get(liveShortcutIdsAtom),
+        capture,
+      },
+      get(shortcutTableAtom),
+    )
+    if (match === null) return false
+    event.preventDefault()
+    const slots = get(handlersAtom).get(match.shortcut.id)
+    slots?.[slots.length - 1]?.current(match.index, event)
+    return true
+  },
+)
 
 export const hostHintKeyAtom = atom<((event: KeyboardEvent) => boolean) | null>(null)
 
