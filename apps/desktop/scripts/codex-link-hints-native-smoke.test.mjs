@@ -407,13 +407,13 @@ const navigationEvidence = () => {
   const owners = ['fixture/codex-links', 'fixture/codex-links-other'].map((remote, index) => ({
     remote,
     sessionId: index === 0 ? 'pabcdef012345' : 'p123456abcdef',
-    terminalId: `12345678-1234-4234-8234-123456789ab${index}`,
+    terminalId: `codex-12345678-1234-4234-8234-123456789ab${index}`,
     registered: true,
     physicalIds: [
       {
         remote,
         sessionId: index === 0 ? 'pabcdef012345' : 'p123456abcdef',
-        terminalId: `12345678-1234-4234-8234-123456789ab${index}`,
+        terminalId: `codex-12345678-1234-4234-8234-123456789ab${index}`,
         generation: `generation-${index}`,
         nativePid: 123 + index,
         receipt: null,
@@ -476,8 +476,130 @@ const navigationEvidence = () => {
       }),
     })),
   )
+  for (const receipt of receipts) {
+    const a = owners[0]
+    const binding = (epoch, attachmentEpoch) => ({
+      remote: a.remote,
+      sessionId: a.sessionId,
+      terminalId: a.terminalId,
+      epoch,
+      leaseId: `presentation-${epoch}`,
+      attachmentEpoch,
+      live: true,
+    })
+    const capturedOwner = {
+      remote: a.remote,
+      sessionId: a.sessionId,
+      terminalId: a.terminalId,
+      physicalIds: structuredClone(a.physicalIds),
+      epoch: 20,
+      leaseId: 'presentation-20',
+      attachmentEpoch: 3,
+    }
+    receipt.delayedAttachment = {
+      id: 'held-20',
+      ...capturedOwner,
+      captured: { order: 4, at: 104 },
+      released: { order: 11, at: 111 },
+      disposed: { order: 12, at: 112 },
+      leaseLiveAtCapture: true,
+      releaseReason: 'restored',
+      leaseLiveAtRelease: false,
+      staleRefused: true,
+      detached: true,
+      currentBefore: binding(22, 2),
+      currentAfter: binding(22, 2),
+    }
+    receipt.recovery = {
+      before: {
+        binding: binding(22, 2),
+        token: '8:1:1:1:2:https://example.invalid/fixture',
+        revision: 8,
+        nativeBytes: 100,
+        deliveryOrder: 8,
+      },
+      probe: {
+        ...binding(22, 2),
+        order: 13,
+        at: 113,
+        input: 'f',
+        applied: true,
+        outputBefore: 100,
+        deliveryBefore: 8,
+        provenance: 'owned-native-editor-redraw',
+      },
+      after: {
+        binding: binding(22, 2),
+        token: '10:1:1:1:2:https://example.invalid/fixture',
+        revision: 10,
+        nativeBytes: 120,
+        deliveryOrder: 14,
+      },
+      deliveries: [{ ...binding(22, 2), order: 14, bytes: 20, nativeBytes: 120 }],
+      rendererDeliveries: [
+        {
+          order: 14,
+          remote: a.remote,
+          terminalId: a.terminalId,
+          displayedTerminalId: a.terminalId,
+          selectedSessionId: a.sessionId,
+          rendererEpoch: 12,
+          bytes: 20,
+          beforeToken: '8:1:1:1:2:https://example.invalid/fixture',
+          invalidatedDuringDispatch: true,
+          afterToken: '10:1:1:1:2:https://example.invalid/fixture',
+        },
+      ],
+    }
+    for (const [index, stage] of receipt.stages.entries()) {
+      stage.mainPresentation.leaseId = `presentation-${stage.mainPresentation.epoch}`
+      stage.mainPresentation.attachmentEpoch = 2
+      stage.commit = {
+        order: index === 0 ? 1 : index === 1 ? 5 : 8,
+        at: index === 0 ? 101 : index === 1 ? 105 : 108,
+        rendererEpoch: stage.presentation.epoch,
+        ...stage.mainPresentation,
+      }
+      const actionOrder = [2, 6, 9, 15, 17][index]
+      stage.actionBefore = {
+        ...stage.mainPresentation,
+        order: actionOrder,
+        at: 100 + actionOrder,
+        writes: [],
+      }
+      stage.actionAfter = {
+        ...stage.mainPresentation,
+        order: actionOrder + 1,
+        at: 101 + actionOrder,
+        writes: [],
+      }
+      stage.ownersBefore = structuredClone(stage.owners)
+      stage.navigationWrites = []
+      stage.protocolReplays = []
+    }
+  }
+  for (const [receiptIndex, receipt] of receipts.entries()) {
+    const advance = (value) => {
+      if (!value || typeof value !== 'object') return
+      for (const [key, field] of Object.entries(value)) {
+        if (
+          ['order', 'at', 'deliveryOrder', 'deliveryBefore'].includes(key) &&
+          typeof field === 'number'
+        )
+          value[key] += receiptIndex * 20
+        else if (['epoch', 'rendererEpoch'].includes(key) && typeof field === 'number')
+          value[key] += receiptIndex * 3
+        else if (key === 'leaseId')
+          value[key] = `presentation-${Number(field.split('-')[1]) + receiptIndex * 3}`
+        else advance(field)
+      }
+    }
+    advance(receipt)
+    receipt.delayedAttachment.id = `held-${receipt.delayedAttachment.epoch}`
+  }
   return {
     receipts,
+    writesAtAdmission: [],
     cleanup: {
       electronClosed: true,
       bridgeClosed: true,
@@ -602,5 +724,166 @@ test('admits native-ready cancellation only after both exact owners were committ
     const incomplete = navigationCancellation()
     mutate(incomplete)
     assert.throws(() => validateVaultNavigationReceipts(incomplete))
+  }
+})
+
+test('requires held old-a native completion after committed b and restored a with renderer output recovery', () => {
+  for (const mutate of [
+    (r) => delete r.delayedAttachment,
+    (r) => (r.delayedAttachment.terminalId = r.stages[1].displayedTerminalId),
+    (r) => (r.delayedAttachment.physicalIds[0].generation = 'substituted'),
+    (r) => (r.delayedAttachment.leaseId = 'presentation-22'),
+    (r) => (r.delayedAttachment.epoch = 22),
+    (r) => (r.delayedAttachment.captured.order = r.stages[1].commit.order),
+    (r) => (r.delayedAttachment.released.order = r.stages[2].commit.order),
+    (r) => (r.delayedAttachment.released.at = 99),
+    (r) => (r.delayedAttachment.disposed.order = r.delayedAttachment.released.order),
+    (r) => (r.delayedAttachment.leaseLiveAtCapture = false),
+    (r) => (r.delayedAttachment.leaseLiveAtRelease = true),
+    (r) => (r.delayedAttachment.staleRefused = false),
+    (r) => (r.delayedAttachment.detached = false),
+    (r) => r.delayedAttachment.currentAfter.attachmentEpoch++,
+    (r) => delete r.recovery,
+    (r) => (r.recovery.probe.provenance = 'synthetic'),
+    (r) => (r.recovery.probe.terminalId = r.stages[1].displayedTerminalId),
+    (r) => (r.recovery.probe.applied = false),
+    (r) => (r.recovery.probe.order = r.delayedAttachment.released.order),
+    (r) => (r.recovery.after.revision = r.recovery.before.revision),
+    (r) => (r.recovery.after.token = r.recovery.before.token),
+    (r) => (r.recovery.after.nativeBytes = r.recovery.before.nativeBytes),
+    (r) => r.recovery.after.binding.attachmentEpoch++,
+    (r) => (r.recovery.deliveries = []),
+    (r) => delete r.recovery.rendererDeliveries,
+    (r) => (r.recovery.rendererDeliveries = []),
+    (r) => r.recovery.rendererDeliveries[0].order--,
+    (r) => r.recovery.rendererDeliveries[0].rendererEpoch--,
+    (r) => r.recovery.rendererDeliveries[0].bytes++,
+    (r) => (r.recovery.rendererDeliveries[0].displayedTerminalId = r.stages[1].displayedTerminalId),
+    (r) => (r.recovery.rendererDeliveries[0].invalidatedDuringDispatch = false),
+    (r) =>
+      (r.recovery.rendererDeliveries[0].afterToken = r.recovery.rendererDeliveries[0].beforeToken),
+    (r) => (r.recovery.rendererDeliveries[0].beforeToken = null),
+    (r) => (r.recovery.deliveries[0].epoch = 20),
+    (r) => (r.recovery.deliveries[0].order = r.recovery.probe.order),
+    (r) => delete r.stages[1].ownersBefore,
+    (r) => delete r.stages[1].actionBefore,
+    (r) => (r.stages[1].actionBefore.order = r.stages[1].commit.order),
+    (r) => (r.stages[1].actionAfter.order = r.stages[1].actionBefore.order),
+    (r) => (r.stages[1].actionBefore.terminalId = r.stages[0].displayedTerminalId),
+    (r) => r.stages[1].actionAfter.writes.push({ id: 'hidden-b', data: 'leak' }),
+    (r) => r.stages[2].ownersBefore[1].writes.push({ id: 'hidden-b', data: 'leak' }),
+  ]) {
+    const evidence = navigationEvidence()
+    mutate(evidence.receipts[0])
+    assert.throws(() => validateVaultNavigationReceipts(evidence))
+  }
+})
+
+test('accepts evidenced native remount replies but rejects arbitrary text and wrong-owner protocol writes', () => {
+  const evidence = navigationEvidence()
+  const receipt = evidence.receipts[0]
+  const stage = receipt.stages[1]
+  const owner = stage.owners[1]
+  const replay = {
+    remote: owner.remote,
+    sessionId: owner.sessionId,
+    terminalId: owner.terminalId,
+    epoch: stage.mainPresentation.epoch,
+    attachmentEpoch: 2,
+    leaseId: `presentation-${stage.mainPresentation.epoch}`,
+    live: true,
+    outputBytes: 100,
+    focusMode: '\x1b[?1004h',
+    queries: [{ query: '\x1b[6n', reply: '\x1b[1;1R' }],
+  }
+  stage.protocolReplays = [replay]
+  const writes = ['\x1b[O', '\x1b[1;1R'].map((data, index) => ({
+    id: owner.terminalId,
+    remote: owner.remote,
+    sessionId: owner.sessionId,
+    presentationEpoch: replay.epoch,
+    applied: true,
+    data,
+    protocol: {
+      replay: 0,
+      kind: index === 0 ? 'focus-out' : 'cursor-position',
+      queryIndex: index === 0 ? null : 0,
+    },
+  }))
+  stage.navigationWrites = structuredClone(writes)
+  for (const following of receipt.stages.slice(1)) {
+    following.writesBefore = structuredClone(writes)
+    following.writes = structuredClone(writes)
+    following.actionBefore.writes = structuredClone(writes)
+    following.actionAfter.writes = structuredClone(writes)
+    following.ownersBefore[1].writes = structuredClone(writes)
+    following.owners[1].writes = structuredClone(writes)
+    following.protocolReplays = [replay]
+  }
+  for (const later of evidence.receipts.slice(1)) {
+    for (const following of later.stages) {
+      following.writesBefore = structuredClone(writes)
+      following.writes = structuredClone(writes)
+      following.actionBefore.writes = structuredClone(writes)
+      following.actionAfter.writes = structuredClone(writes)
+      following.ownersBefore[1].writes = structuredClone(writes)
+      following.owners[1].writes = structuredClone(writes)
+      following.protocolReplays = [replay]
+    }
+  }
+  assert.doesNotThrow(() => validateVaultNavigationReceipts(evidence))
+  for (const mutate of [
+    (e) => (e.receipts[0].stages[1].protocolReplays = []),
+    (e) => (e.receipts[0].stages[1].protocolReplays[0].focusMode = '\x1b[?1004l'),
+    (e) => (e.receipts[0].stages[1].protocolReplays[0].queries = []),
+    (e) => (e.receipts[0].stages[1].protocolReplays[0].live = false),
+    (e) => (e.receipts[0].stages[1].protocolReplays[0].leaseId = 'presentation-20'),
+    (e) =>
+      (e.receipts[0].stages[1].protocolReplays[0].terminalId =
+        e.receipts[0].stages[0].displayedTerminalId),
+    (e) => (e.receipts[0].stages[1].navigationWrites[0].data = 'arbitrary text'),
+    (e) => (e.receipts[0].stages[1].navigationWrites[1].data = '\x1b[9;9R'),
+    (e) => e.receipts[0].stages[1].navigationWrites[0].presentationEpoch--,
+    (e) =>
+      (e.receipts[0].stages[1].navigationWrites[0].id =
+        e.receipts[0].stages[0].displayedTerminalId),
+  ]) {
+    const invalid = structuredClone(evidence)
+    mutate(invalid)
+    assert.throws(() => validateVaultNavigationReceipts(invalid))
+  }
+})
+
+test('preserves earlier acceptance inputs as an immutable prefix without classifying them as navigation', () => {
+  const evidence = navigationEvidence()
+  const history = [
+    {
+      id: 'previous-terminal',
+      data: 'native acceptance input',
+      sessionId: 'previous-session',
+      remote: 'fixture/codex-links',
+      presentationEpoch: 1,
+      applied: true,
+      protocol: null,
+    },
+  ]
+  evidence.writesAtAdmission = structuredClone(history)
+  for (const receipt of evidence.receipts) {
+    for (const stage of receipt.stages) {
+      stage.writesBefore = structuredClone(history)
+      stage.writes = structuredClone(history)
+      stage.actionBefore.writes = structuredClone(history)
+      stage.actionAfter.writes = structuredClone(history)
+    }
+  }
+  assert.doesNotThrow(() => validateVaultNavigationReceipts(evidence))
+  for (const mutate of [
+    (e) => delete e.writesAtAdmission,
+    (e) => (e.receipts[0].stages[1].writesBefore[0].data = 'changed history'),
+    (e) => (e.writesAtAdmission[0].sessionId = e.receipts[0].stages[0].owners[0].sessionId),
+  ]) {
+    const invalid = structuredClone(evidence)
+    mutate(invalid)
+    assert.throws(() => validateVaultNavigationReceipts(invalid))
   }
 })

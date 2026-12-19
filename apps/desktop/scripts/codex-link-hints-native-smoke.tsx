@@ -116,8 +116,24 @@ const fixture = window as unknown as {
     terminalId: string | null
   }>
 }
+const rendererDeliveries: Array<{
+  order: number
+  remote: string
+  terminalId: string
+  displayedTerminalId: string | null
+  selectedSessionId: string | null
+  rendererEpoch: number | null
+  bytes: number
+  beforeToken: unknown
+  invalidatedDuringDispatch: boolean
+  afterToken: unknown
+}> = []
+const nativeHintToken = () =>
+  targets().find((target) => target.adapter && target.label === 'https://example.invalid/fixture')
+    ?.token ?? null
 fixture.codexHintFixtureState = () => ({
   presentation,
+  rendererDeliveries,
   path: document.querySelector('[data-agents-main="session"]') ? 'agents' : 'surface',
   theme: document.documentElement.dataset.theme,
   account: store.get(sessionAtom),
@@ -197,8 +213,50 @@ function Fixture() {
   useEffect(
     () =>
       window.holi.plugin.on('agent', (raw) => {
-        const event = raw as { name: string; remote: string; payload: unknown }
+        const event = raw as {
+          name: string
+          remote: string
+          fixtureDelivery?: number
+          payload: { id?: string; data?: string }
+        }
+        const beforeToken = typeof event.fixtureDelivery === 'number' ? nativeHintToken() : null
+        const observation =
+          beforeToken !== null &&
+          event.name === 'pty-data' &&
+          typeof event.fixtureDelivery === 'number' &&
+          typeof event.payload.id === 'string' &&
+          typeof event.payload.data === 'string'
+            ? {
+                order: event.fixtureDelivery,
+                remote: event.remote,
+                terminalId: event.payload.id,
+                displayedTerminalId:
+                  document
+                    .querySelector('[data-session-terminal]')
+                    ?.getAttribute('data-session-terminal') ?? null,
+                selectedSessionId:
+                  store.get(agentTerminalsAtom).find((terminal) => terminal.id === event.payload.id)
+                    ?.launchedFor ?? null,
+                rendererEpoch: presentation?.epoch ?? null,
+                bytes: new TextEncoder().encode(event.payload.data).length,
+                beforeToken,
+                invalidatedDuringDispatch: false,
+                afterToken: null as unknown,
+              }
+            : null
         agentEvents[event.name]?.(event, store)
+        if (observation) {
+          observation.invalidatedDuringDispatch =
+            observation.beforeToken !== null && nativeHintToken() === null
+          rendererDeliveries.push(observation)
+          const deadline = Date.now() + 10000
+          const observe = () => {
+            observation.afterToken = nativeHintToken()
+            if (observation.afterToken === null && Date.now() < deadline)
+              requestAnimationFrame(observe)
+          }
+          requestAnimationFrame(observe)
+        }
       }),
     [],
   )
