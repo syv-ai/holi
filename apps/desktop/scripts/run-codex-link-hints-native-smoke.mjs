@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { createConnection } from 'node:net'
 import { stripVTControlCharacters } from 'node:util'
 import { createRequire } from 'node:module'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
@@ -16,22 +17,30 @@ import {
   validateAccountTransitionReceipts,
   validateActiveResponseInterruptionReceipts,
   validatePointerActivationReceipts,
+  validateVaultNavigationReceipts,
 } from './codex-link-hints-native-smoke-receipts.mjs'
+import { runVaultNavigation } from './codex-link-hints-native-smoke-navigation.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
 const [installation, expectedVersion, destination, ...modes] = process.argv.slice(2)
 assert(
   modes.every((mode) =>
-    ['--active-response-interruption', '--cancel-when-native-ready'].includes(mode),
+    [
+      '--active-response-interruption',
+      '--vault-navigation-only',
+      '--cancel-when-native-ready',
+    ].includes(mode),
   ),
   'Unsupported native acceptance mode',
 )
 const interruptionOnly = modes.includes('--active-response-interruption')
+const vaultNavigationOnly = modes.includes('--vault-navigation-only')
+assert(!interruptionOnly || !vaultNavigationOnly, 'Select one localized native acceptance mode')
 const cancelWhenNativeReady = modes.includes('--cancel-when-native-ready')
 assert(
-  !cancelWhenNativeReady || interruptionOnly,
-  'Native-ready cancellation requires interruption mode',
+  !cancelWhenNativeReady || interruptionOnly || vaultNavigationOnly,
+  'Native-ready cancellation requires a localized native acceptance mode',
 )
 assert(
   installation && expectedVersion && destination,
@@ -65,6 +74,10 @@ let application,
   outcome = 'unverified',
   failure,
   shutdown
+const captureAbort = new AbortController()
+const listenerPorts = new Set()
+const observedPolicies = new Set()
+let navigation
 const cases = [],
   logs = [],
   frames = []
@@ -73,6 +86,7 @@ const ensureActive = () => {
 }
 const onSignal = (signal) => {
   cancelled ??= signal
+  captureAbort.abort(new Error('Native capture cancelled: ' + signal))
   child?.kill('SIGTERM')
 }
 process.on('SIGINT', onSignal)
@@ -211,7 +225,10 @@ try {
     child.once('exit', () => reject(new Error('Electron exited before debugging endpoint')))
   })
   childClosed = new Promise((resolve) =>
-    child.once('close', (code, signal) => resolve({ code, signal })),
+    child.once('close', (code, signal) => {
+      captureAbort.abort(new Error('Native Electron closed'))
+      resolve({ code, signal })
+    }),
   )
   application = {
     close: async () => {
@@ -229,7 +246,19 @@ try {
   page.on('console', (message) => logs.push(message.text()))
   page.on('pageerror', (error) => logs.push(String(error)))
   const captureFrame = async () => {
-    const encoded = await request('fixture.capture')
+    ensureActive()
+    captureAbort.signal.throwIfAborted()
+    let onAbort
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(captureAbort.signal.reason)
+      captureAbort.signal.addEventListener('abort', onAbort, { once: true })
+    })
+    let encoded
+    try {
+      encoded = await bounded(Promise.race([request('fixture.capture'), aborted]), 'Native capture')
+    } finally {
+      captureAbort.signal.removeEventListener('abort', onAbort)
+    }
     const bytes = Buffer.from(encoded, 'base64')
     assert(bytes.length > 100, 'Native capture was empty')
     const native = await proof()
@@ -249,7 +278,16 @@ try {
       },
       { path, input },
     )
-  const proof = () => request('fixture.proof')
+  const proof = async () => {
+    const current = await request('fixture.proof')
+    for (const { policy } of current.containment) {
+      if (observedPolicies.has(policy)) continue
+      const text = await readFile(policy, 'utf8')
+      for (const match of text.matchAll(/localhost:(\d+)/g)) listenerPorts.add(Number(match[1]))
+      observedPolicies.add(policy)
+    }
+    return current
+  }
   const until = async (predicate, label, timeout = 10000) => {
     const deadline = Date.now() + timeout
     while (Date.now() < deadline) {
@@ -277,8 +315,10 @@ try {
   const controls = (value) => page.evaluate((value) => window.codexHintFixture(value), value)
   const geometry = (await until((proof) => proof.geometry?.cols > 0, 'measured xterm geometry'))
     .geometry
+  let activeSessionId
   const start = async (mode) => {
     const native = await request('fixture.start', { ...geometry, mode })
+    activeSessionId = native.sessionId
     await controls({ restart: true, path: 'surface', visible: true, native })
     await until(
       (proof) => proof.snapshot.native[0]?.fixtureConsents.length === 2,
@@ -316,6 +356,11 @@ try {
       before.offset !== after.offset ||
       before.resizeReceipts.length !== after.resizeReceipts.length
     ) {
+      assert.notEqual(
+        before.offset,
+        after.offset,
+        'Hint discovery changed without observed native output invalidation',
+      )
       if (await page.locator('[data-host-hints]').count()) await cancel()
       return hints(deadline)
     }
@@ -328,7 +373,7 @@ try {
     )
     return key
   }
-  if (!interruptionOnly) {
+  if (!interruptionOnly && !vaultNavigationOnly) {
     await start('success')
     await until(
       (proof) => proof.snapshot.consumed.some((event) => event.admitted),
@@ -452,8 +497,7 @@ try {
     await controls({ path: 'surface' })
     for (const [name, away, back] of [
       ['provider', { provider: 'claude' }, { provider: 'codex' }],
-      ['owner', { owner: null }, { owner: 'p0123456789ab' }],
-      ['vault', { remote: 'other/vault' }, { remote: 'fixture/codex-links' }],
+      ['owner', { owner: null }, { owner: activeSessionId }],
       ['hidden', { visible: false }, { visible: true }],
       ['disposed-view', { path: 'agents' }, { path: 'surface' }],
     ]) {
@@ -494,7 +538,7 @@ try {
           const baselineWrites = writesBefore.map(({ id, data }) => ({ id, data }))
           const state = await page.evaluate(() => window.codexHintFixtureState())
           assert.equal(state.account.login, account)
-          assert.equal(state.sessions[0].id, 'p0123456789ab')
+          assert.equal(state.sessions[0].id, activeSessionId)
           assert.equal(state.terminals[0]?.launchedFor, state.sessions[0].id)
           assert.equal(state.terminals[0].id, current.terminalId)
           assert.equal(state.sessions[0].id, current.sessionId)
@@ -613,7 +657,7 @@ try {
           account: 'isolated-native-fixture',
           remote: 'fixture/codex-links',
           provider: 'codex',
-          owner: 'p0123456789ab',
+          owner: activeSessionId,
           visible: true,
         })
         if (path === 'agents')
@@ -1192,7 +1236,7 @@ try {
     }
   }
   const interruptionReceipts = []
-  interruptionScenarios: for (const path of ['surface', 'agents']) {
+  interruptionScenarios: for (const path of vaultNavigationOnly ? [] : ['surface', 'agents']) {
     for (const theme of ['light', 'dark']) {
       await start('held')
       await controls({ path, theme, account: 'isolated-native-fixture' })
@@ -1281,7 +1325,7 @@ try {
       console.log('PI_PROGRESS: native Codex interruption recovered ' + name)
     }
   }
-  if (!cancelWhenNativeReady) {
+  if (!cancelWhenNativeReady && !vaultNavigationOnly) {
     validateActiveResponseInterruptionReceipts(interruptionReceipts)
     await writeFile(
       join(evidence, 'active-response-interruption-receipts.json'),
@@ -1296,6 +1340,28 @@ try {
       })),
     )
   }
+  if (!interruptionOnly) {
+    navigation = await runVaultNavigation({
+      page,
+      request,
+      proof,
+      controls,
+      until,
+      hints,
+      cancel,
+      snapshot,
+      geometry,
+      cancelWhenNativeReady,
+    })
+    if (navigation.cancelled) {
+      await application.close()
+      application = undefined
+      shutdown = true
+      outcome = 'cancelled'
+    } else {
+      cases.push(...navigation.receipts)
+    }
+  }
   if (application) {
     await request('fixture.quit')
     await application.close()
@@ -1304,11 +1370,12 @@ try {
   }
   if (outcome !== 'cancelled') outcome = 'pass'
 } catch (error) {
+  captureAbort.abort(error)
   failure = String(error)
   console.error(error)
-  if (page && !page.isClosed())
-    await page.screenshot({ path: join(evidence, 'failure.png') }).catch(() => {})
+  if (frames.length) await writeFile(join(evidence, 'failure.png'), frames.at(-1).bytes)
 } finally {
+  captureAbort.abort(new Error('Native acceptance closing'))
   if (application) {
     try {
       if (page && !page.isClosed())
@@ -1401,23 +1468,66 @@ try {
   try {
     native = JSON.parse(await readFile(join(evidence, 'native-proof.json'), 'utf8'))
   } catch {}
+  const absent = (pid) => {
+    if (!Number.isSafeInteger(pid) || Math.abs(pid) <= 1) return false
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch (error) {
+      return error.code === 'ESRCH'
+    }
+  }
+  const pathAbsent = async (path) => {
+    if (typeof path !== 'string' || !path.startsWith(root + '/')) return false
+    try {
+      await realpath(path)
+      return false
+    } catch (error) {
+      return error.code === 'ENOENT'
+    }
+  }
+  const listenerAbsent = (port) =>
+    new Promise((resolve) => {
+      const socket = createConnection({ host: '127.0.0.1', port })
+      const finish = (absent) => {
+        socket.destroy()
+        resolve(absent)
+      }
+      socket.setTimeout(1000, () => finish(false))
+      socket.once('connect', () => finish(false))
+      socket.once('error', (error) => finish(error.code === 'ECONNREFUSED'))
+    })
+  const processesAbsent = (context) =>
+    context.native.length > 0 &&
+    context.native.every(
+      ({ receipt }) =>
+        receipt?.drained === true &&
+        !receipt.failure &&
+        ['supervisorPid', 'nativePid', 'anchorPid'].every((key) => absent(receipt[key])),
+    )
+  const groupsAbsent = (context) =>
+    context.native.length > 0 && context.native.every(({ receipt }) => absent(-receipt?.anchorPid))
+  const profilesRemoved = native
+    ? await Promise.all(native.contexts.map((context) => pathAbsent(context.directory)))
+    : []
+  const listenersAbsent =
+    !child ||
+    (listenerPorts.size > 0 &&
+      (await Promise.all([...listenerPorts].map(listenerAbsent))).every(Boolean))
   const drained =
     !child ||
-    (native?.cleanup.ownersDrained &&
+    Boolean(
+      native?.cleanup.ownersDrained &&
       native?.cleanup.bridgeClosed &&
       native?.errors.length === 0 &&
-      native.contexts.every((context) =>
-        context.native.every(({ receipt }) =>
-          ['supervisorPid', 'nativePid'].every((key) => {
-            try {
-              process.kill(receipt[key], 0)
-              return false
-            } catch (error) {
-              return error.code === 'ESRCH'
-            }
-          }),
-        ),
-      ))
+      native.contexts.length > 0 &&
+      native.owners.every((owner) => owner.removed && owner.nativeDrained) &&
+      native.contexts.every(
+        (context) => context.removed && processesAbsent(context) && groupsAbsent(context),
+      ) &&
+      profilesRemoved.every(Boolean) &&
+      listenersAbsent,
+    )
   shutdown ??= !child
   if (!shutdown || !drained) {
     outcome = 'unverified'
@@ -1428,7 +1538,58 @@ try {
     failure ??= 'Cancelled: ' + cancelled
   }
   await writeFile(join(evidence, 'electron.log'), logs.join('\n'))
-  if (drained && shutdown) await rm(root, { recursive: true, force: true })
+  let rootRemoved = false
+  if (drained && shutdown) {
+    await rm(root, { recursive: true, force: true })
+    rootRemoved = await realpath(root).then(
+      () => false,
+      (error) => error.code === 'ENOENT',
+    )
+    if (!rootRemoved) {
+      outcome = 'unverified'
+      failure ??= 'Owned scratch root still exists'
+    }
+  }
+  let navigationCleanup
+  if (navigation) {
+    navigationCleanup = {
+      electronClosed: shutdown,
+      bridgeClosed: native?.cleanup.bridgeClosed === true,
+      listenersAbsent,
+      listenerPorts: [...listenerPorts],
+      rootRemoved,
+      owners: navigation.owners.map((owner) => {
+        const context = native?.contexts.find((context) => context.sessionId === owner.sessionId)
+        const observedPhysical = context?.physicalIds.map((physical) => ({
+          ...physical,
+          receipt: null,
+        }))
+        return {
+          remote: context?.remote,
+          sessionId: context?.sessionId,
+          terminalId: context?.terminalId,
+          physicalIds: observedPhysical,
+          drained: Boolean(context?.native.every(({ receipt }) => receipt?.drained === true)),
+          processesAbsent: Boolean(context && processesAbsent(context)),
+          groupAbsent: Boolean(context && groupsAbsent(context)),
+          profileRemoved: Boolean(
+            context?.removed && profilesRemoved[native.contexts.indexOf(context)],
+          ),
+        }
+      }),
+    }
+    const navigationEvidence = { ...navigation, cleanup: navigationCleanup }
+    try {
+      validateVaultNavigationReceipts(navigationEvidence)
+    } catch (error) {
+      outcome = 'unverified'
+      failure = [failure, String(error)].filter(Boolean).join('; ')
+    }
+    await writeFile(
+      join(evidence, 'vault-navigation-receipts.json'),
+      JSON.stringify(navigationEvidence, null, 2),
+    )
+  }
   await writeFile(
     join(evidence, 'result.json'),
     JSON.stringify(
@@ -1437,7 +1598,11 @@ try {
         failure,
         provenance,
         source,
-        suite: interruptionOnly ? 'active-response-interruption' : 'complete-native-hints',
+        suite: vaultNavigationOnly
+          ? 'vault-navigation'
+          : interruptionOnly
+            ? 'active-response-interruption'
+            : 'complete-native-hints',
         cases,
         evidence:
           'Focused Electron fixture using real Codex plus production AgentSurface, AgentsView, SessionTerminal, preload and agentEvents; not full production application',
@@ -1445,8 +1610,11 @@ try {
         cleanup: {
           electronClosed: shutdown,
           nativeDrained: drained,
-          scratchRemoved: Boolean(drained && shutdown),
-          ...(drained && shutdown ? {} : { retainedRoot: root }),
+          scratchRemoved: rootRemoved,
+          listenersAbsent,
+          listenerPorts: [...listenerPorts],
+          ...(navigationCleanup ? { retainedOwners: navigationCleanup.owners } : {}),
+          ...(rootRemoved ? {} : { retainedRoot: root }),
         },
       },
       null,
