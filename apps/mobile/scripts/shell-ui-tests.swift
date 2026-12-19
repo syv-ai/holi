@@ -586,6 +586,9 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertGreaterThan(source.frame.height, 44)
         let start = source.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 25, dy: 18))
         start.doubleTap()
+        app.navigationBars["Note 04.md"].staticTexts["Note 04.md"].tap()
+        XCTAssertEqual(source.value as? String, "Public note 04.\n")
+        XCTAssertTrue(explain.isHittable, app.debugDescription)
         explain.tap()
         let simulated = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "Simulated explanation output:")
@@ -602,6 +605,9 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
         XCTAssertTrue(explain.isHittable, app.debugDescription)
         start.doubleTap()
+        app.navigationBars["Note 04.md"].staticTexts["Note 04.md"].tap()
+        XCTAssertEqual(source.value as? String, "Public note 04.\n")
+        XCTAssertTrue(explain.isHittable, app.debugDescription)
         explain.tap()
         let cancel = app.buttons["note-summary-cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
