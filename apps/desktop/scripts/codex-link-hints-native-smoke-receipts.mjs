@@ -350,12 +350,12 @@ export function validateAccountTransitionReceipts(receipts) {
   return receipts
 }
 
-export function validateVaultNavigationReceipts(evidence) {
+export function validateVaultNavigationReceipts(evidence, adapter) {
   const receipts = evidence?.receipts
   if (!Array.isArray(receipts)) throw new TypeError('Navigation receipts must be an array')
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
-  const remotes = ['fixture/codex-links', 'fixture/codex-links-other']
+  const remotes = adapter?.remotes ?? ['fixture/codex-links', 'fixture/codex-links-other']
   const names = [
     'initial-a',
     'rejected-b',
@@ -371,16 +371,18 @@ export function validateVaultNavigationReceipts(evidence) {
     return (
       owner?.remote === remotes[index] &&
       /^p[0-9a-f]{12}$/.test(owner.sessionId) &&
-      /^codex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-        owner.terminalId,
-      ) &&
+      (adapter
+        ? adapter.validTerminal(owner.terminalId)
+        : /^codex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            owner.terminalId,
+          )) &&
       owner.registered === true &&
       owner.ready === true &&
       owner.physicalIds.length === 1 &&
       physical.remote === owner.remote &&
       physical.sessionId === owner.sessionId &&
       physical.terminalId === owner.terminalId &&
-      isNonemptyString(physical.generation) &&
+      (adapter ? adapter.validPhysical(owner) : isNonemptyString(physical.generation)) &&
       physical.receipt === null &&
       Number.isSafeInteger(native?.pid) &&
       native.pid > 1 &&
@@ -409,6 +411,7 @@ export function validateVaultNavigationReceipts(evidence) {
     terminalId: owner.terminalId,
     physicalIds: owner.physicalIds,
     native: owner.native,
+    ...(adapter?.identity?.(owner) ?? {}),
   })
   const admissionWrites = evidence.writesAtAdmission
   if (
@@ -465,6 +468,8 @@ export function validateVaultNavigationReceipts(evidence) {
         ['remote', 'sessionId', 'terminalId'].some(
           (field) => presentation[field] !== owner[field] || main[field] !== owner[field],
         ) ||
+        (adapter?.validPresentation &&
+          !adapter.validPresentation(presentation, main, receipt.path)) ||
         presentation.path !== receipt.path ||
         presentation.theme !== receipt.theme ||
         presentation.account !== 'isolated-native-fixture' ||
@@ -506,6 +511,7 @@ export function validateVaultNavigationReceipts(evidence) {
             replay.terminalId === write.id &&
             replay.epoch === write.presentationEpoch &&
             replay.live === true &&
+            (!adapter?.validWrite || adapter.validWrite(write, replay)) &&
             replay.leaseId === `presentation-${write.presentationEpoch}` &&
             Number.isSafeInteger(replay.attachmentEpoch) &&
             replay.attachmentEpoch > 0 &&
@@ -743,6 +749,8 @@ export function validateVaultNavigationReceipts(evidence) {
           ['remote', 'sessionId', 'terminalId'].some(
             (key) => presentation[key] !== owner[key] || main[key] !== owner[key],
           ) ||
+          (adapter?.validPresentation &&
+            !adapter.validPresentation(presentation, main, 'surface')) ||
           presentation.path !== 'surface' ||
           presentation.theme !== 'light' ||
           presentation.account !== 'isolated-native-fixture' ||

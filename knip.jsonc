@@ -44,6 +44,8 @@
         "scripts/pi-link-hints-native-smoke-main.ts",
         "scripts/pi-resume-hints-native-smoke-main.ts",
         "scripts/pi-resume-hints-native-smoke.tsx",
+        "scripts/pi-vault-hints-native-smoke-main.ts",
+        "scripts/pi-vault-hints-native-smoke.tsx",
         "scripts/pi-link-hints-native-smoke.tsx",
         "scripts/codex-link-hints-native-smoke-main.ts",
         "scripts/codex-link-hints-native-smoke.tsx",
