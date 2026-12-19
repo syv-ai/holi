@@ -45,10 +45,33 @@ type Controls = {
   native?: { sessions: AgentSession[]; terminals: AgentTerminal[] }
   stop?: boolean
 }
-const keyEvents: Array<{ key: string; trusted: boolean }> = []
+const keyEvents: Array<{
+  key: string
+  code: string
+  modifiers: { alt: boolean; ctrl: boolean; meta: boolean; shift: boolean }
+  trusted: boolean
+  target: string
+  terminalId: string | null
+}> = []
 window.addEventListener(
   'keydown',
-  (event) => keyEvents.push({ key: event.key, trusted: event.isTrusted }),
+  (event) => {
+    const target = event.target instanceof HTMLTextAreaElement ? event.target : null
+    keyEvents.push({
+      key: event.key,
+      code: event.code,
+      modifiers: {
+        alt: event.altKey,
+        ctrl: event.ctrlKey,
+        meta: event.metaKey,
+        shift: event.shiftKey,
+      },
+      trusted: event.isTrusted,
+      target: target ? 'terminal' : 'other',
+      terminalId:
+        target?.closest('[data-session-terminal]')?.getAttribute('data-session-terminal') ?? null,
+    })
+  },
   true,
 )
 let remembered: HostHintTarget | undefined
@@ -74,6 +97,8 @@ const fixture = window as unknown as {
   }>
 }
 fixture.codexHintFixtureState = () => ({
+  path: document.querySelector('[data-agents-main="session"]') ? 'agents' : 'surface',
+  theme: document.documentElement.dataset.theme,
   account: store.get(sessionAtom),
   remote: store.get(activeRemoteAtom),
   sessions: store.get(agentSessionsAtom),

@@ -47,7 +47,7 @@ const resizeReceipts: Array<{
   terminalId: string
 }> = []
 let resizeTail: Promise<void> = Promise.resolve()
-let fixtureMode: 'success' | 'approval' | undefined
+let fixtureMode: 'success' | 'approval' | 'held' | undefined
 const lease = () => !cleanupWork
 const nativeEvents: string[] = []
 const nativePids: number[] = []
@@ -73,6 +73,7 @@ const proof = async () => {
     terminalId,
     sessionId,
     modelRequests: target?.model.requests ?? [],
+    modelResponses: target?.model.responses ?? [],
     remote,
     owners,
     containment,
@@ -121,11 +122,15 @@ const cleanup = () =>
     )
     if (errors.length) throw new AggregateError(errors, 'Native cleanup failed')
   })())
-const start = async (input: { cols: number; rows: number; mode: 'success' | 'approval' }) => {
+const start = async (input: {
+  cols: number
+  rows: number
+  mode: 'success' | 'approval' | 'held'
+}) => {
   assert(!cleanupWork && !starting, 'Native start already pending or fixture closing')
   assert(Number.isInteger(input.cols) && input.cols >= 20 && input.cols <= 300)
   assert(Number.isInteger(input.rows) && input.rows >= 8 && input.rows <= 120)
-  assert(input.mode === 'success' || input.mode === 'approval')
+  assert(input.mode === 'success' || input.mode === 'approval' || input.mode === 'held')
   starting = (async () => {
     detach()
     if (target) await target.close()

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   validateAccountTransitionReceipts,
+  validateActiveResponseInterruptionReceipts,
   validatePointerActivationReceipts,
 } from './codex-link-hints-native-smoke-receipts.mjs'
 
@@ -178,4 +179,225 @@ test('rejects missing stages, changed ownership, writes, account, or URL evidenc
     assert.throws(() => validateAccountTransitionReceipts(receipts))
   }
   assert.throws(() => validateAccountTransitionReceipts(matrix().slice(1)))
+})
+
+const interruptionReceipt = (path, theme) => {
+  const owner = {
+    account: 'isolated-native-fixture',
+    remote: 'fixture/codex-links',
+    provider: 'codex',
+    sessionId: 'session',
+    terminalId: 'terminal',
+  }
+  const native = { pid: 123, ppid: 1, pgid: 123, start: 'start-123', command: 'codex', alive: true }
+  const launch = { pid: 123, contextIndex: 0, argv: ['codex', '--fixture'] }
+  const baseline = [{ id: 'terminal', data: 'prompt' }]
+  const interruptedWrites = [...baseline, { id: 'terminal', data: '\u001b' }]
+  const stage = (stream, requestCount, writes, recognized) => ({
+    owner: structuredClone(owner),
+    native: structuredClone(native),
+    launch: structuredClone(launch),
+    launchCount: 1,
+    stream: { ...stream, requestIndex: stream.ordinal === 1 ? 1 : 3, threadId: 'native-thread' },
+    turnRequestCount: requestCount,
+    requestCount: requestCount + 1,
+    requests: [
+      { index: 1, source: 'user', threadId: 'native-thread' },
+      { index: 2, source: 'thread_title', threadId: 'title-thread' },
+      ...(requestCount === 2 ? [{ index: 3, source: 'user', threadId: 'native-thread' }] : []),
+    ],
+    opened: [],
+    writes,
+    recognized,
+  })
+  return {
+    path,
+    theme,
+    held: stage({ ordinal: 1, started: true, closed: false, completed: false }, 1, baseline, [
+      'Held-open synthetic response.',
+    ]),
+    interrupted: stage(
+      { ordinal: 1, started: true, closed: true, completed: false },
+      1,
+      interruptedWrites,
+      ['interrupted'],
+    ),
+    recovery: {
+      ...stage(
+        { ordinal: 2, started: true, closed: true, completed: true },
+        2,
+        [...interruptedWrites, { id: 'terminal', data: `Recovery ${path}-${theme}\r` }],
+        ['https://example.invalid/fixture', 'Allow this tool? Yes No. command example'],
+      ),
+      prompt: `Recovery ${path}-${theme}`,
+      receivedPrompt: `Recovery ${path}-${theme}`,
+    },
+    escape: {
+      key: 'Escape',
+      code: 'Escape',
+      trusted: true,
+      modifiers: { alt: false, ctrl: false, meta: false, shift: false },
+      target: 'terminal',
+      terminalId: 'terminal',
+    },
+  }
+}
+
+const interruptionMatrix = () =>
+  ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => interruptionReceipt(path, theme)),
+  )
+
+test('accepts complete active-response interruption and recovery matrix', () => {
+  const receipts = interruptionMatrix()
+  assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+})
+
+test('rejects interruption evidence that could mistake completion or stale recovery for success', () => {
+  const cases = [
+    (r) => {
+      r.interrupted.stream.threadId = 'different-thread'
+    },
+    (r) => {
+      r.recovery.stream.requestIndex = 2
+    },
+    (r) => {
+      r.held.requests[1].source = 'user'
+    },
+    (r) => {
+      r.interrupted.requests[0].threadId = 'replacement-thread'
+    },
+    (r) => {
+      r.held.requestCount = 1
+    },
+    (r) => {
+      r.recovery.requests = []
+    },
+    (r) => {
+      r.interrupted.stream.closed = false
+    },
+    (r) => {
+      r.interrupted.turnRequestCount = 2
+    },
+    (r) => {
+      r.recovery.stream.ordinal = 1
+    },
+    (r) => {
+      r.held.recognized = ['stale ready screen']
+    },
+    (r) => {
+      r.recovery.writes = structuredClone(r.interrupted.writes)
+    },
+    (r) => {
+      r.recovery.writes.at(-1).data = 'wrong prompt\r'
+    },
+    (r) => {
+      r.escape.code = 'KeyF'
+    },
+    (r) => {
+      delete r.held.native.start
+    },
+    (r) => {
+      r.held.stream.closed = true
+      r.held.stream.completed = true
+    },
+    (r) => {
+      r.interrupted.stream.completed = true
+    },
+    (r) => {
+      r.escape = undefined
+    },
+    (r) => {
+      r.escape.trusted = false
+    },
+    (r) => {
+      r.escape.terminalId = 'other'
+    },
+    (r) => {
+      r.escape.modifiers.ctrl = true
+    },
+    (r) => {
+      r.interrupted.writes[1].data = 'ESC'
+    },
+    (r) => {
+      r.recovery.receivedPrompt = `${r.recovery.prompt} stale`
+    },
+    (r) => {
+      r.recovery.receivedPrompt = `prefix ${r.recovery.prompt}`
+    },
+    (r) => {
+      r.recovery.stream.completed = false
+    },
+    (r) => {
+      r.recovery.recognized = ['']
+    },
+    (r) => {
+      r.held.owner.account = 'other'
+    },
+    (r) => {
+      r.interrupted.owner.remote = 'other/repo'
+    },
+    (r) => {
+      r.recovery.owner.provider = 'claude'
+    },
+    (r) => {
+      r.recovery.owner.sessionId = 'other-session'
+    },
+    (r) => {
+      r.recovery.owner.terminalId = 'other-terminal'
+    },
+    (r) => {
+      r.recovery.native.pid = 124
+      r.recovery.launch.pid = 124
+    },
+    (r) => {
+      r.recovery.native.start = 'reused-pid'
+    },
+    (r) => {
+      r.recovery.launch.argv = ['other']
+    },
+    (r) => {
+      r.recovery.launchCount = 2
+    },
+    (r) => {
+      r.interrupted.opened = ['https://example.invalid']
+    },
+    (r) => {
+      r.recovery.writes.push({ id: 'other', data: '\u001b' })
+    },
+  ]
+  for (const change of cases) {
+    const receipts = interruptionMatrix()
+    change(receipts[0])
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  }
+  const complete = interruptionMatrix()
+  assert.throws(() => validateActiveResponseInterruptionReceipts(complete.slice(1)))
+  assert.throws(() => validateActiveResponseInterruptionReceipts([...complete, complete[0]]))
+})
+
+test('preserves earlier link openings while refusing new interruption openings', () => {
+  const receipts = interruptionMatrix()
+  for (const receipt of receipts) {
+    for (const name of ['held', 'interrupted', 'recovery'])
+      receipt[name].opened = ['https://example.invalid/fixture']
+  }
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+  receipts[0].recovery.opened.push('https://example.invalid/fixture')
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+test('recognizes painted reply text despite native URL punctuation misrecognition', () => {
+  const receipts = interruptionMatrix()
+  receipts[0].recovery.recognized = [
+    'https:L/example.invalid/fixture',
+    'Allow this tool? Yes No. command example',
+  ]
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+test('recognizes painted reply text spanning native OCR lines', () => {
+  const receipts = interruptionMatrix()
+  receipts[0].recovery.recognized = ['Allow this tool? Yes No.', 'command example']
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
 })
