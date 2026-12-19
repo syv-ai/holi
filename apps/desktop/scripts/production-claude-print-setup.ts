@@ -1,10 +1,8 @@
 import { createServer } from 'vite'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const repository = fileURLToPath(new URL('../../..', import.meta.url))
-const desktop = join(repository, 'apps/desktop')
 const fixtureKey = 'synthetic-local-fixture-not-a-credential'
 const timeoutMs = 30_000
 
@@ -14,6 +12,8 @@ type SetupRequest = {
   profile: string
   evidence: string
   runtime: string
+  repository: string
+  port: number
   alpha: { remote: string; clone: string }
   beta: { remote: string; clone: string }
 }
@@ -22,7 +22,7 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
 }
 
-async function run(request: SetupRequest) {
+export async function runProductionClaudePrintSetup(request: SetupRequest) {
   assert(request && typeof request === 'object', 'Invalid setup request')
   for (const path of [
     request.executable,
@@ -30,8 +30,12 @@ async function run(request: SetupRequest) {
     request.profile,
     request.evidence,
     request.runtime,
+    request.repository,
   ])
     assert(typeof path === 'string' && path.length > 0, 'Setup paths are required')
+  assert(isAbsolute(request.repository), 'Repository path must be absolute')
+  const repository = await realpath(request.repository)
+  const desktop = join(repository, 'apps/desktop')
   const evidence = resolve(request.evidence)
   const runtime = resolve(request.runtime)
   const userData = resolve(request.userData)
@@ -40,9 +44,10 @@ async function run(request: SetupRequest) {
   await mkdir(runtime, { recursive: true, mode: 0o700 })
   await mkdir(userData, { recursive: true, mode: 0o700 })
   await mkdir(profile, { recursive: true, mode: 0o700 })
-  const transport = await (
-    await import('./production-model-transport.mjs')
-  ).prepareProductionModelTransport({ port: 0 })
+  const transportModule = await import(
+    pathToFileURL(join(repository, 'apps/desktop/scripts/production-model-transport.mjs')).href
+  )
+  const transport = await transportModule.prepareProductionModelTransport({ port: request.port })
   let loader: Awaited<ReturnType<typeof createServer>> | undefined
   const receipts: unknown[] = []
   let failure: unknown
@@ -55,9 +60,39 @@ async function run(request: SetupRequest) {
       optimizeDeps: { noDiscovery: true },
     })
     const configModule = await loader.ssrLoadModule('/src/plugins/agent/main/claude/config-dir.ts')
-    const { startOwnedPty } = await import('../../../scripts/pi-native-tui-process.mjs')
-    const { consentToSyntheticWorkspace } =
-      await import('../../../scripts/claude-native-tui-fixture.mjs')
+    type ConsentPty = {
+      output: Buffer
+      failure?: Error
+      nativeExit?: unknown
+      close: () => Promise<{ drained: boolean; [key: string]: unknown }>
+      write: (text: string) => Promise<void>
+    }
+    const { startOwnedPty } = (await import(
+      pathToFileURL(join(repository, 'scripts/pi-native-tui-process.mjs')).href
+    )) as {
+      startOwnedPty: (options: {
+        command: string
+        args: string[]
+        cwd: string
+        env: NodeJS.ProcessEnv
+        stateDirectory: string
+        timeoutMs: number
+        terminalSize: { columns: number; rows: number }
+        maxOutputBytes: number
+      }) => Promise<ConsentPty>
+    }
+    const { consentToSyntheticWorkspace } = (await import(
+      pathToFileURL(join(repository, 'scripts/claude-native-tui-fixture.mjs')).href
+    )) as {
+      consentToSyntheticWorkspace: (options: {
+        tui: ConsentPty
+        deadline: number
+        requestCount: () => number
+        fakeApiKey: string
+        onDecision: (decision: unknown) => void
+        sendInput: (action: string, bytes: number[], text: string) => Promise<void>
+      }) => Promise<{ confirmed: boolean; apiKeyApproved: boolean }>
+    }
     for (const [label, vault] of [
       ['alpha', request.alpha],
       ['beta', request.beta],
@@ -88,7 +123,7 @@ async function run(request: SetupRequest) {
         env,
         stateDirectory: join(runtime, `${label}-pty`),
         timeoutMs,
-        terminalSize: { columns: 100, rows: 30 },
+        terminalSize: { columns: 120, rows: 40 },
         maxOutputBytes: 262144,
       })
       const inputs: unknown[] = []
@@ -134,6 +169,7 @@ async function run(request: SetupRequest) {
           remote: vault.remote,
           clone,
           configDir,
+          consent,
           decisions,
           inputs,
           ownership: receipt,
@@ -157,11 +193,11 @@ async function run(request: SetupRequest) {
   } catch (error) {
     failure = error
   } finally {
-    await loader?.close().catch((error) => {
+    await loader?.close().catch((error: unknown) => {
       failure ??= error
     })
     const consentRequestCount = transport.requests.length
-    await transport.close().catch((error) => {
+    await transport.close().catch((error: unknown) => {
       failure ??= error
     })
     if (consentRequestCount !== 0) failure ??= new Error('Unexpected model requests during setup')
@@ -184,8 +220,13 @@ if (process.argv[1]) {
   if (invoked && invoked === entry) {
     try {
       const chunks: Buffer[] = []
-      for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk))
-      await run(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      let bytes = 0
+      for await (const chunk of process.stdin) {
+        bytes += chunk.length
+        if (bytes > 32768) throw new Error('Setup request exceeds its byte limit')
+        chunks.push(Buffer.from(chunk))
+      }
+      await runProductionClaudePrintSetup(JSON.parse(Buffer.concat(chunks).toString('utf8')))
     } catch (error) {
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
       process.exitCode = 1

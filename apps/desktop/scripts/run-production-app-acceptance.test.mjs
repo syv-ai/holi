@@ -76,6 +76,28 @@ for (const cancelWhenNativeReady of [false, true]) {
   )
 }
 
+for (const cancelWhenNativeReady of [false, true]) {
+  test(`recognizes Claude print jobs${cancelWhenNativeReady ? ' held cancellation' : ''} before worker launch`, async () => {
+    const root = await temporaryRoot()
+    const evidence = join(root, 'evidence')
+    const controller = new AbortController()
+    const reason = new Error('cancel before worker start')
+    controller.abort(reason)
+    await assert.rejects(
+      runProductionAppAcceptance({
+        evidence,
+        scenario: 'claude-print-job',
+        cancelWhenNativeReady,
+        signal: controller.signal,
+      }),
+      process.platform === 'linux'
+        ? (error) => error === reason
+        : /requires Linux PID namespace and process identity proof/,
+    )
+    await assert.rejects(access(evidence), { code: 'ENOENT' })
+  })
+}
+
 test(
   'recognizes Codex job banners as Linux-contained native scenarios',
   { skip: process.platform === 'linux' },
