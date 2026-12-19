@@ -133,13 +133,20 @@ export async function runVaultNavigation({
       () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     )
     let last
+    let stableSince = Date.now()
     await until(async (current) => {
       const state = await fixtureState()
       const target = state.targets.find((target) => target.adapter && target.label === url)
       const signature = JSON.stringify([current.writes, current.offset, target?.token])
       const stable = signature === last
+      if (!stable) stableSince = Date.now()
       last = signature
-      return stable && target && current.writes.every((write) => write.applied)
+      return (
+        stable &&
+        Date.now() - stableSince >= (adapter?.settleQuietMs ?? 0) &&
+        target &&
+        current.writes.every((write) => write.applied)
+      )
     }, 'committed native replay and protocol settlement')
   }
   const rendererOutput = async (current, optional = false) => {

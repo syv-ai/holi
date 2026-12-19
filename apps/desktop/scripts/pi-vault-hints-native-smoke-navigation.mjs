@@ -42,6 +42,7 @@ const ownerEvidence = (context) => ({
 const adapter = {
   remotes,
   provider: 'pi',
+  settleQuietMs: 600,
   ready,
   ownerEvidence,
   state: 'piHintFixtureState',
