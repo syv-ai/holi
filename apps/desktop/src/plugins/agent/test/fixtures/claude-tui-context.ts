@@ -458,18 +458,35 @@ export async function createClaudeTuiContext({
       'containment',
       [
         '-e',
-        'const net=require("node:net");(async()=>{const r=await fetch("http://127.0.0.1:' +
+        'const net=require("node:net");const loopback="http://127.0.0.1:' +
           model.port +
-          '/probe");const denied=await new Promise(resolve=>{const s=net.connect(9,"1.1.1.1");s.once("error",e=>resolve(e.code));s.setTimeout(3000,()=>{s.destroy();resolve("TIMEOUT")})});console.log(JSON.stringify({loopback:r.status,denied}));process.exit(r.status===404&&["EPERM","EACCES"].includes(denied)?0:2)})()',
+          '/probe";const denied=()=>new Promise(resolve=>{const s=net.connect(9,"1.1.1.1");s.once("error",e=>resolve(e.code));s.setTimeout(3000,()=>{s.destroy();resolve("TIMEOUT")})});const request=async()=>{const r=await fetch(loopback);return r.status};const child="const net=require(\\\"node:net\\\");(async()=>{const r=await fetch("+JSON.stringify(loopback)+");const s=net.connect(9,\\\"1.1.1.1\\\");const d=await new Promise(resolve=>{s.once(\\\"error\\\",e=>resolve(e.code));s.setTimeout(3000,()=>{s.destroy();resolve(\\\"TIMEOUT\\\")})});process.stdout.write(JSON.stringify({loopback:r.status,denied:d}))})()";(async()=>{const direct={loopback:await request(),denied:await denied()};const {spawn}=require("node:child_process");const childProcess=spawn(process.execPath,["-e",child],{stdio:["ignore","pipe","inherit"]});let output="";childProcess.stdout.setEncoding("utf8");childProcess.stdout.on("data",chunk=>output+=chunk);const exit=await new Promise((resolve,reject)=>{childProcess.once("error",reject);childProcess.once("exit",resolve)});let descendant;try{descendant=JSON.parse(output)}catch{};console.log(JSON.stringify({direct,descendant,childExit:exit}));process.exit(direct.loopback===404&&["EPERM","EACCES"].includes(direct.denied)&&descendant?.loopback===404&&["EPERM","EACCES"].includes(descendant.denied)&&exit===0?0:2)})()',
       ],
       nodeBin,
     )
     const probeExit = await probe.handle.waitForExit()
     probe.receipt = await probe.handle.close()
+    let containment: {
+      direct?: { loopback?: number; denied?: string }
+      descendant?: { loopback?: number; denied?: string }
+      childExit?: number
+    }
+    try {
+      containment = JSON.parse(stripVTControlCharacters(probe.handle.output.toString()))
+    } catch {
+      throw new Error('Loopback-only containment proof was malformed')
+    }
+    const allowedErrors = ['EPERM', 'EACCES']
+    const validObservation = (value: { loopback?: number; denied?: string } | undefined) =>
+      value?.loopback === 404 && allowedErrors.includes(value.denied ?? '')
     if (
       probeExit.code !== 0 ||
       !probe.receipt.drained ||
-      !model.requests.some((request) => request.url === '/probe' && request.status === 404)
+      !validObservation(containment.direct) ||
+      !validObservation(containment.descendant) ||
+      containment.childExit !== 0 ||
+      model.requests.filter((request) => request.url === '/probe' && request.status === 404)
+        .length !== 2
     )
       throw new Error('Loopback-only containment was not physically established')
     const containmentRequests = model.requests.length
@@ -733,7 +750,11 @@ export async function createClaudeTuiContext({
           ),
         })),
         configObservation,
-        containment: stripVTControlCharacters(probe.handle.output.toString()),
+        containment: JSON.stringify({
+          loopback: containment.direct!.loopback,
+          denied: containment.direct!.denied,
+          descendant: containment.descendant,
+        }),
         native: native.map((entry) => ({
           kind: entry.kind,
           receipt: entry.receipt,

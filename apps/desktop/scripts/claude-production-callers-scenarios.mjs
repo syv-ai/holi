@@ -1,5 +1,20 @@
 import assert from 'node:assert/strict'
 
+export function createFixturePresentationOwnership() {
+  let selected = null
+  let epoch = 0
+  return {
+    select(remote) {
+      selected = remote
+      epoch++
+    },
+    lease(remote) {
+      const captured = epoch
+      return () => selected !== null && selected === remote && captured === epoch
+    },
+  }
+}
+
 export function assertNativePromptSafe(text, { bash = false } = {}) {
   assert.equal(typeof text, 'string')
   if (
@@ -50,10 +65,115 @@ function nativeEditor(state, expected) {
   )
 }
 
+export function physicalIdentity(owner) {
+  return {
+    sessionId: owner?.sessionId,
+    terminalId: owner?.terminalId,
+    pid: owner?.pid,
+    started: owner?.started,
+  }
+}
+
+function assertVaultOwners(owners) {
+  assert(Array.isArray(owners) && owners.length === 2, 'Both live vault owners are required')
+  for (const owner of owners) {
+    assert(
+      typeof owner.remote === 'string' && owner.remote.startsWith('fixture/'),
+      'Invalid vault owner remote',
+    )
+    assert(
+      typeof owner.sessionId === 'string' &&
+        owner.sessionId &&
+        typeof owner.terminalId === 'string' &&
+        owner.terminalId &&
+        Number.isInteger(owner.pid) &&
+        owner.pid > 0 &&
+        typeof owner.started === 'string' &&
+        owner.started,
+      'Live physical vault owner is absent',
+    )
+  }
+  for (const field of ['remote', 'sessionId', 'terminalId', 'pid'])
+    assert.notEqual(owners[0][field], owners[1][field], 'Vaults must have distinct physical owners')
+}
+
+function assertVaultState(state, remote, initial) {
+  assert.equal(state.displayedRemote, remote, 'Vault display did not commit')
+  assert.equal(state.displayedLogin, 'synthetic-fixture-A', 'Vault selection changed account')
+  assertVaultOwners(state.owners)
+  const sorted = (owners) => [...owners].sort((a, b) => a.remote.localeCompare(b.remote))
+  assert.deepEqual(
+    sorted(state.owners),
+    sorted(initial.owners),
+    'Vault selection changed physical owners',
+  )
+  assert.deepEqual(
+    state.identity,
+    physicalIdentity(initial.owners.find((owner) => owner.remote === remote)),
+    'Displayed vault has wrong native identity',
+  )
+  assert.deepEqual(state.opened, initial.opened, 'Vault selection opened an unrelated URL')
+  assert.equal(state.inputCount, initial.inputCount, 'Vault hint leaked to PTY')
+}
+
+function assertVaultEvidence(vault, account, matchesOwner) {
+  assert(vault, 'Complete vault evidence is required')
+  assertVaultOwners(vault.initialOwners)
+  assert.equal(vault.original, 'https://example.invalid/holi-1169-recovery')
+  assert(
+    Array.isArray(vault.initialOpened) &&
+      Number.isInteger(vault.initialInputCount) &&
+      vault.initialInputCount >= 0,
+  )
+  assert(matchesOwner(vault.initialIdentity), 'Initial vault owner differs from native owner')
+  assert.deepEqual(
+    vault.initialOpened,
+    account.activation.opened,
+    'Vault segment did not follow account recovery',
+  )
+  assert.equal(vault.initialInputCount, account.activation.inputCount)
+  const initial = {
+    owners: vault.initialOwners,
+    opened: vault.initialOpened,
+    inputCount: vault.initialInputCount,
+  }
+  const originalOwner = vault.initialOwners.find((owner) => owner.remote === vault.initialRemote)
+  assert(originalOwner, 'Initial displayed vault is absent')
+  assert.deepEqual(vault.initialIdentity, physicalIdentity(originalOwner))
+  const other = vault.initialOwners.find((owner) => owner.remote !== vault.initialRemote)
+  assert(
+    Array.isArray(vault.transitions) && vault.transitions.length === 2,
+    'Vault B and restored A evidence is required',
+  )
+  for (const [index, remote] of [other.remote, vault.initialRemote].entries()) {
+    const transition = vault.transitions[index]
+    assert.equal(transition.remote, remote, 'Vault B was not observed before restoring A')
+    assert.equal(transition.rejected, true, 'Stale vault target revived')
+    assertVaultState(transition, remote, initial)
+  }
+  assert.equal(
+    vault.activation?.target,
+    vault.original,
+    'Fresh vault hint did not recover original URL',
+  )
+  assert.equal(vault.activation.staleRejected, true, 'Discovery revived a stale vault hint')
+  assertVaultState(
+    { ...vault.activation, displayedLogin: 'synthetic-fixture-A', opened: vault.initialOpened },
+    vault.initialRemote,
+    initial,
+  )
+  assert.deepEqual(
+    vault.activation.opened,
+    [...vault.initialOpened, vault.original],
+    'Fresh vault hint did not open exactly once',
+  )
+}
+
 export async function runClaudeProductionScenario({ scenario, driver }) {
   assert(['native-link-hint', 'bash-tool-use'].includes(scenario), 'Unsupported live scenario')
   const checks = []
   let accountEvidence
+  let vaultEvidence
   let resizeEvidence
   await driver.wait('native ready editor', async () => {
     const state = await driver.state()
@@ -227,6 +347,90 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     activated = activatedAccount
     await driver.capture('native-account-fresh-activated')
     checks.push('synthetic-account-change-rejects-stale-target-without-native-owner-change')
+    assert.equal(typeof driver.selectVault, 'function', 'Vault selection driver is required')
+    await driver.rememberHint(selected.target)
+    const vaultInitial = await driver.state()
+    assertVaultOwners(vaultInitial.owners)
+    assertVaultState(vaultInitial, vaultInitial.displayedRemote, vaultInitial)
+    const otherOwner = vaultInitial.owners.find(
+      (owner) => owner.remote !== vaultInitial.displayedRemote,
+    )
+    vaultEvidence = {
+      original: selected.target,
+      initialOpened: [...vaultInitial.opened],
+      initialInputCount: vaultInitial.inputCount,
+      initialIdentity: { ...vaultInitial.identity },
+      initialRemote: vaultInitial.displayedRemote,
+      initialOwners: structuredClone(vaultInitial.owners),
+      transitions: [],
+    }
+    await driver.capture('native-vault-initial')
+    for (const remote of [otherOwner.remote, vaultInitial.displayedRemote]) {
+      assert.equal(
+        await driver.selectVault(remote),
+        remote,
+        'Vault selection returned wrong committed remote',
+      )
+      assertVaultState(await driver.state(), remote, vaultInitial)
+      assert.equal(await driver.activateRememberedHint(), false, 'Stale vault hint activated')
+      const rejected = await driver.state()
+      assertVaultState(rejected, remote, vaultInitial)
+      vaultEvidence.transitions.push({
+        remote,
+        displayedRemote: rejected.displayedRemote,
+        displayedLogin: rejected.displayedLogin,
+        identity: rejected.identity,
+        owners: rejected.owners,
+        opened: rejected.opened,
+        inputCount: rejected.inputCount,
+        rejected: true,
+      })
+      await driver.capture(
+        remote === otherOwner.remote
+          ? 'native-vault-B-rejected'
+          : 'native-vault-A-restored-rejected',
+      )
+    }
+    await driver.settle()
+    await driver.hints('terminal')
+    await driver.wait('fresh restored vault link target', async () =>
+      (await driver.state()).hints.some((hint) => hint.target === selected.target && hint.key),
+    )
+    assertVaultState(await driver.state(), vaultInitial.displayedRemote, vaultInitial)
+    assert.equal(
+      await driver.activateRememberedHint(),
+      false,
+      'Fresh discovery revived stale vault hint',
+    )
+    const vaultFresh = await driver.state()
+    assertVaultState(vaultFresh, vaultInitial.displayedRemote, vaultInitial)
+    const vaultTarget = vaultFresh.hints.find((hint) => hint.target === selected.target && hint.key)
+    assert(vaultTarget, 'Restored vault has no fresh original target')
+    await driver.capture('native-vault-fresh-hints')
+    for (const character of vaultTarget.key) await driver.hintKey(character)
+    await driver.wait(
+      'fresh vault hint opens original URL once',
+      async () => (await driver.state()).opened.length === vaultInitial.opened.length + 1,
+    )
+    const vaultActivated = await driver.state()
+    assert.deepEqual(vaultActivated.opened, [...vaultInitial.opened, selected.target])
+    assertVaultState(
+      { ...vaultActivated, opened: vaultInitial.opened },
+      vaultInitial.displayedRemote,
+      vaultInitial,
+    )
+    vaultEvidence.activation = {
+      target: selected.target,
+      displayedRemote: vaultActivated.displayedRemote,
+      identity: vaultActivated.identity,
+      owners: vaultActivated.owners,
+      opened: vaultActivated.opened,
+      inputCount: vaultActivated.inputCount,
+      staleRejected: true,
+    }
+    activated = vaultActivated
+    await driver.capture('native-vault-fresh-activated')
+    checks.push('vault-selection-rejects-stale-target-with-both-native-owners-retained')
     await driver.rememberHint(selected.target)
     await driver.revisit()
     assert.equal(
@@ -291,16 +495,60 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       activated.inputCount,
       'Restore leaked PTY input',
     )
-    resizeEvidence = { ...resize, ...restored }
-    await driver.hints('terminal')
-    await driver.wait(
-      'retained visit restores current link hints',
-      async () => (await driver.state()).hints.length === 2,
-    )
-    const freshState = await driver.state()
-    const freshTarget = freshState.hints.find((hint) => hint.target === selected.target && hint.key)
-    assert(freshTarget, 'Resize did not discover a fresh current link target')
-    await driver.capture('native-restored-fresh-hints')
+    resizeEvidence = { ...resize, ...restored, readinessRetirements: [] }
+    const readinessInitial = {
+      ...vaultInitial,
+      opened: activated.opened,
+      inputCount: activated.inputCount,
+    }
+    let preparation
+    let freshState
+    let freshTarget
+    await driver.wait('retained visit restores current link hints', async () => {
+      if (!preparation) {
+        preparation = await driver.state()
+        assertVaultState(preparation, vaultInitial.displayedRemote, readinessInitial)
+        assert(Number.isSafeInteger(preparation.outputBytes), 'Native output offset is absent')
+        await driver.hints('terminal')
+      }
+      let current = await driver.state()
+      if (current.outputBytes === preparation.outputBytes) {
+        if (current.hints.length !== 2) return false
+        const presented = current.hints
+        const target = presented.find((hint) => hint.target === selected.target && hint.key)
+        assert(target, 'Resize did not discover a fresh current link target')
+        await driver.capture('native-restored-fresh-hints')
+        current = await driver.state()
+        if (current.outputBytes === preparation.outputBytes) {
+          assertVaultState(current, vaultInitial.displayedRemote, readinessInitial)
+          assert.deepEqual(current.hints, presented, 'Fresh resized hints changed without output')
+          freshState = current
+          freshTarget = target
+          return true
+        }
+      }
+      assert(
+        current.outputBytes > preparation.outputBytes,
+        'Native output generation did not advance',
+      )
+      assert.equal(
+        await driver.activateRememberedHint(),
+        false,
+        'Readiness redraw revived the retained stale target',
+      )
+      const rejected = await driver.state()
+      assertVaultState(rejected, vaultInitial.displayedRemote, readinessInitial)
+      const retirement = {
+        beforeOutputBytes: preparation.outputBytes,
+        afterOutputBytes: rejected.outputBytes,
+        staleRejected: true,
+      }
+      resizeEvidence.readinessRetirements.push(retirement)
+      await driver.readinessRetired?.(retirement)
+      await driver.clearHints()
+      preparation = undefined
+      return false
+    })
     const beforeFreshActivation = freshState.opened
     for (const character of freshTarget.key) await driver.hintKey(character)
     await driver.wait(
@@ -383,6 +631,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     checks,
     ...(resizeEvidence ? { resizeEvidence } : {}),
     ...(accountEvidence ? { accountEvidence } : {}),
+    ...(vaultEvidence ? { vaultEvidence } : {}),
   }
 }
 
@@ -412,6 +661,7 @@ export function assertClaudeProductionReceipt(report) {
             'presentation-revisit-rejects-stale-target',
             'native-pty-resize-redraw-preserves-stale-target-rejection',
             'synthetic-account-change-rejects-stale-target-without-native-owner-change',
+            'vault-selection-rejects-stale-target-with-both-native-owners-retained',
             'http-native-pointer-modifier-only',
             'https-native-pointer-modifier-only',
           ]
@@ -474,6 +724,45 @@ export function assertClaudeProductionReceipt(report) {
             JSON.stringify([...account.initialOpened, account.original]),
         'Synthetic account transition evidence is absent or changed native ownership',
       )
+      assertVaultEvidence(scenario.vaultEvidence, account, matchesOwner)
+      for (const owner of scenario.vaultEvidence.initialOwners) {
+        const originals = scenario.contexts?.filter((context) => context.remote === owner.remote)
+        const closures = scenario.closedContexts?.filter(
+          (context) => context.remote === owner.remote,
+        )
+        const original = originals?.[0]
+        const physical = original?.terminalOwner
+        const closed = closures?.[0]
+        const retired = closed?.closedContext?.terminalOwners?.filter(
+          (record) => record.sessionId === owner.sessionId && record.nativePid === owner.pid,
+        )
+        assert(
+          scenario.closedContexts?.length === 2 &&
+            originals?.length === 1 &&
+            closures?.length === 1 &&
+            !closed.error &&
+            closed.closedContext?.remote === owner.remote &&
+            original.sessionId === owner.sessionId &&
+            original.terminalId === owner.terminalId &&
+            physical?.sessionId === owner.sessionId &&
+            physical.nativePid === owner.pid &&
+            physical.process?.pid === owner.pid &&
+            physical.process.started === owner.started &&
+            physical.retired === false &&
+            typeof physical.path === 'string' &&
+            physical.path.length > 0 &&
+            typeof physical.journal === 'string' &&
+            physical.journal.startsWith(
+              'HOLI-POSIX-1 ' + physical.path.split('/').at(-1) + '\nROOT ' + owner.pid + '\n',
+            ) &&
+            physical.journal.trimEnd().split('\n').includes('COMPLETE') &&
+            retired?.length === 1 &&
+            retired[0].retired === true &&
+            retired[0].path === physical.path &&
+            retired[0].journal === physical.journal,
+          'Both physical vault terminals require matching original retirement evidence',
+        )
+      }
       const resize = scenario.resizeEvidence
       const resizedEvents = resize?.orderedResizes ?? []
       const changedIndex = resizedEvents.findIndex(
@@ -522,23 +811,37 @@ export function assertClaudeProductionReceipt(report) {
       'Authorized native workspace consent was not observed',
     )
     assert(
-      scenario.closedContext?.native?.every((native) => native.receipt?.drained === true),
-      'Owned native handles were not drained',
+      Array.isArray(scenario.closedContexts) && scenario.closedContexts.length > 0,
+      'Owned context drainage evidence is absent',
     )
-    assert.equal(scenario.closedModel?.listening, false, 'Model listener remained open')
-    assert.equal(scenario.closedModel?.connections, 0, 'Model clients were not drained')
+    for (const closed of scenario.closedContexts) {
+      assert(
+        !closed.error &&
+          Array.isArray(closed.closedContext?.native) &&
+          closed.closedContext.native.length > 0 &&
+          closed.closedContext.native.every((native) => native.receipt?.drained === true),
+        'Owned native handles were not drained',
+      )
+      assert.equal(closed.closedModel?.listening, false, 'Model listener remained open')
+      assert.equal(closed.closedModel?.connections, 0, 'Model clients were not drained')
+    }
     const captures =
       report.captures?.filter((capture) => capture.label === key.replaceAll(':', '-')) ?? []
     if (scenario.scenario === 'native-link-hint')
       assert(
         [
+          'native-vault-initial',
+          'native-vault-B-rejected',
+          'native-vault-A-restored-rejected',
+          'native-vault-fresh-hints',
+          'native-vault-fresh-activated',
           'native-account-initial',
           'native-account-B-rejected',
           'native-account-A-restored-rejected',
           'native-account-fresh-hints',
           'native-account-fresh-activated',
         ].every((stage) => captures.some((capture) => capture.stage === stage)),
-        'Actual account transition captures are absent',
+        'Actual account or vault transition captures are absent',
       )
     assert(
       captures.some((capture) => capture.stage === 'native-ready') &&
