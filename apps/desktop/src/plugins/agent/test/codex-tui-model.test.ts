@@ -69,8 +69,15 @@ describe('loopback Codex Responses model', () => {
       controller.signal,
     )
     expect(held.status).toBe(200)
+    const reader = held.body!.getReader()
+    const first = new TextDecoder().decode((await reader.read()).value)
+    expect(first).toContain('Held-open synthetic response.')
+    expect(first).not.toContain('response.completed')
+    const continued = reader.read()
     controller.abort()
-    await expect(held.text()).rejects.toThrow()
+    await expect(continued).rejects.toThrow()
+    await expect.poll(() => model.responses[0]?.state).toBe('cancelled')
+    expect(model.responses[0]?.completionSent).toBe(false)
     const prompt = 'exact recovery prompt'
     const recovered = await post(
       model.port,

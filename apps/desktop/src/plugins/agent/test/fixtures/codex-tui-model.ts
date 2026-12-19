@@ -11,6 +11,13 @@ const promptArguments = {
   max_output_tokens: 128,
 }
 
+type ResponseObservation = {
+  requestIndex: number
+  state: 'held' | 'cancelled' | 'completed' | 'timed-out'
+  text: string
+  completionSent: boolean
+}
+
 export function startCodexTuiModel({
   mode,
   assistantText = 'native fixture answer',
@@ -19,9 +26,12 @@ export function startCodexTuiModel({
   assistantText?: string
 }) {
   const requests: Array<{ modelRequest: unknown }> = []
+  const responses: ResponseObservation[] = []
   let closed = false
   let approvalSent = false
-  let heldResponse: { response: ServerResponse; timer: NodeJS.Timeout } | undefined
+  let heldResponse:
+    | { response: ServerResponse; timer: NodeJS.Timeout; observation: ResponseObservation }
+    | undefined
   const sockets = new Set<import('node:net').Socket>()
   const server = createServer(async (request, response) => {
     if (closed) return send(response, 503)
@@ -49,27 +59,19 @@ export function startCodexTuiModel({
         return send(response, 400)
       if (requests.length >= maxEvents) return send(response, 429)
       requests.push({ modelRequest: sanitize(modelRequest) })
+      const requestIndex = requests.length
       const trigger = mode === 'approval' && !approvalSent && hasPrompt(modelRequest)
       if (trigger) approvalSent = true
-      const hold = mode === 'held' && requests.length === 1
-      response.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' })
-      if (hold) {
-        response.flushHeaders()
-        heldResponse = {
-          response,
-          timer: setTimeout(() => {
-            heldResponse = undefined
-            send(response, 504)
-          }, 30000),
-        }
-        response.once('close', () => {
-          if (heldResponse?.response === response) {
-            clearTimeout(heldResponse.timer)
-            heldResponse = undefined
-          }
-        })
-        return
+      const hold = mode === 'held' && requestIndex === 1
+      const heldText = 'Held-open synthetic response.'
+      const observation: ResponseObservation = {
+        requestIndex,
+        state: hold ? 'held' : 'completed',
+        text: hold ? heldText : trigger ? '' : assistantText,
+        completionSent: !hold,
       }
+      responses.push(observation)
+      const responseId = `resp_${requestIndex}`
       const items = trigger
         ? [
             {
@@ -125,38 +127,61 @@ export function startCodexTuiModel({
               item_id: 'msg_fixture',
               output_index: 0,
               content_index: 0,
-              delta: assistantText,
+              delta: hold ? heldText : assistantText,
             },
-            {
-              type: 'response.output_text.done',
-              item_id: 'msg_fixture',
-              output_index: 0,
-              content_index: 0,
-              text: assistantText,
-            },
-            {
-              type: 'response.content_part.done',
-              item_id: 'msg_fixture',
-              output_index: 0,
-              content_index: 0,
-              part: { type: 'output_text', text: assistantText },
-            },
-            {
-              type: 'response.output_item.done',
-              output_index: 0,
-              item: {
-                id: 'msg_fixture',
-                type: 'message',
-                role: 'assistant',
-                content: [{ type: 'output_text', text: assistantText, annotations: [] }],
-              },
-            },
+            ...(!hold
+              ? [
+                  {
+                    type: 'response.output_text.done',
+                    item_id: 'msg_fixture',
+                    output_index: 0,
+                    content_index: 0,
+                    text: assistantText,
+                  },
+                  {
+                    type: 'response.content_part.done',
+                    item_id: 'msg_fixture',
+                    output_index: 0,
+                    content_index: 0,
+                    part: { type: 'output_text', text: assistantText },
+                  },
+                  {
+                    type: 'response.output_item.done',
+                    output_index: 0,
+                    item: {
+                      id: 'msg_fixture',
+                      type: 'message',
+                      role: 'assistant',
+                      content: [{ type: 'output_text', text: assistantText, annotations: [] }],
+                    },
+                  },
+                ]
+              : []),
           ]
-      const responseId = `resp_${requests.length}`
+      response.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' })
       for (const item of items)
         response.write(
           `event: ${item.type}\ndata: ${JSON.stringify({ ...item, response_id: responseId })}\n\n`,
         )
+      if (hold) {
+        response.flushHeaders()
+        const timer = setTimeout(() => {
+          if (heldResponse?.response !== response) return
+          heldResponse = undefined
+          observation.state = 'timed-out'
+          response.end()
+        }, 30000)
+        heldResponse = { response, timer, observation }
+        response.once('close', () => {
+          if (heldResponse?.response === response) {
+            clearTimeout(heldResponse.timer)
+            heldResponse = undefined
+          }
+          if (!observation.completionSent && observation.state === 'held')
+            observation.state = 'cancelled'
+        })
+        return
+      }
       response.write(
         `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { id: responseId, status: 'completed', output: trigger ? [{ type: 'function_call', call_id: 'call_fixture', name: 'exec_command', arguments: JSON.stringify(promptArguments) }] : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: assistantText, annotations: [] }] }] } })}\n\n`,
       )
@@ -181,10 +206,16 @@ export function startCodexTuiModel({
       return address && typeof address !== 'string' ? address.port : 0
     },
     requests,
+    responses,
     ready: listening,
     async close() {
       if (closed) return
       closed = true
+      if (heldResponse) {
+        clearTimeout(heldResponse.timer)
+        if (heldResponse.observation.state === 'held') heldResponse.observation.state = 'cancelled'
+        heldResponse = undefined
+      }
       await listening
       for (const socket of sockets) socket.destroy()
       await new Promise<void>((resolve) => server.close(() => resolve()))
