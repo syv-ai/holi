@@ -1,6 +1,6 @@
 import { SPLIT_FOCUS_BINDINGS, type SplitFocusContext, type NativeSplitFocus } from '@holi/shared'
 import { dialogOpen } from '@/lib/dialog-open'
-import { keyTargetOf, resolveShortcut } from '@/lib/shortcuts'
+import { keyTargetOf, ownsShortcutKey, resolveShortcut } from '@/lib/shortcuts'
 import { isMac } from '@/lib/platform'
 import { shellWorkspaceAtom } from './shell-tabs'
 import { focusMember, isSplit, presentedEntry } from './shell-workspace'
@@ -42,9 +42,11 @@ export const runShortcutAtom = atom(null, (get, _set, id: string): boolean => {
   return true
 })
 
-export const dispatchShortcutKeyAtom = atom<null, [KeyboardEvent, boolean?], boolean>(
+type KeyPhase = 'capture' | 'bubble'
+
+export const dispatchShortcutKeyAtom = atom(
   null,
-  (get, _set, event: KeyboardEvent, capture = false): boolean => {
+  (get, _set, event: KeyboardEvent, phase: KeyPhase): boolean => {
     const match = resolveShortcut(
       event,
       {
@@ -52,7 +54,7 @@ export const dispatchShortcutKeyAtom = atom<null, [KeyboardEvent, boolean?], boo
         target: keyTargetOf(event.composedPath()[0] ?? event.target),
         dialogOpen: dialogOpen(),
         live: get(liveShortcutIdsAtom),
-        capture,
+        capture: phase === 'capture',
       },
       get(shortcutTableAtom),
     )
@@ -63,6 +65,16 @@ export const dispatchShortcutKeyAtom = atom<null, [KeyboardEvent, boolean?], boo
     return true
   },
 )
+
+export const claimShortcutKeyAtom = atom(null, (get, set, event: KeyboardEvent): boolean => {
+  const owned = ownsShortcutKey(
+    event,
+    { mac: isMac(), live: get(liveShortcutIdsAtom) },
+    get(shortcutTableAtom),
+  )
+  if (owned) set(dispatchShortcutKeyAtom, event, 'bubble')
+  return owned
+})
 
 export const hostHintKeyAtom = atom<((event: KeyboardEvent) => boolean) | null>(null)
 

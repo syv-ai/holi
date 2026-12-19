@@ -62,7 +62,8 @@ export function useShortcutDispatcher(): void {
           e.stopPropagation()
           return
         }
-        if (store.set(dispatchShortcutKeyAtom, e, capture) && capture) e.stopPropagation()
+        if (store.set(dispatchShortcutKeyAtom, e, capture ? 'capture' : 'bubble') && capture)
+          e.stopPropagation()
       }
     const onKey = listener(false)
     const onCapturedKey = listener(true)

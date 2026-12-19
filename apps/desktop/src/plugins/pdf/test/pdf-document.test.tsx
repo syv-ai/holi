@@ -765,6 +765,37 @@ test('an app shortcut the viewer also binds goes to the app, from inside the PDF
   }
 })
 
+test('a held app shortcut stays the app’s, even when the app declines the repeat', async () => {
+  const previousPlatform = document.documentElement.dataset.platform
+  document.documentElement.dataset.platform = 'mac'
+  try {
+    const selectTab = vi.fn()
+    render(
+      <Provider store={store}>
+        <ShellShortcutHost
+          tabIds={['pdf', 'last']}
+          activeTabId="pdf"
+          app="files"
+          selectTab={selectTab}
+        >
+          <PdfDocument path={PATH} visible focused quietMs={0} />
+        </ShellShortcutHost>
+      </Provider>,
+    )
+    const viewer = await screen.findByTestId('pdf')
+
+    fireEvent.keyDown(viewer, { key: '1', code: 'Digit1', metaKey: true, repeat: true })
+    fireEvent.keyDown(viewer, { key: '1', code: 'Digit1', metaKey: true, isComposing: true })
+
+    expect(selectTab).not.toHaveBeenCalled()
+    expect(seam.execute).not.toHaveBeenCalled()
+    expect(seam.keyboardExecutions).toEqual([])
+  } finally {
+    if (previousPlatform === undefined) delete document.documentElement.dataset.platform
+    else document.documentElement.dataset.platform = previousPlatform
+  }
+})
+
 test('opening a PDF focuses it, so ⌘F reaches its search, like a note focuses its editor', async () => {
   mount()
   const host = (await screen.findByTestId('pdf')).parentElement!

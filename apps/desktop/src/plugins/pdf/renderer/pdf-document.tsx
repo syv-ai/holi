@@ -67,7 +67,7 @@ import {
   activeRemoteAtom,
   askPrompt,
   cn,
-  dispatchShortcutKeyAtom,
+  claimShortcutKeyAtom,
   sessionAtom,
   snapshotAtom,
   useAgentService,
@@ -594,7 +594,7 @@ export function PdfDocument({
       if (state.disabled || !state.visible) return
 
       event.stopImmediatePropagation()
-      if (store.set(dispatchShortcutKeyAtom, event)) return
+      if (store.set(claimShortcutKeyAtom, event)) return
       if (owner === host) {
         event.preventDefault()
         commands.execute(command.id, undefined, 'keyboard')

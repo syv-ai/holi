@@ -34,7 +34,11 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
   focus chords are captured so editors and terminals cannot consume them first. Split-only rows
   remain guarded by their live handlers. A handler is told the key event that ran it,
   so it knows a key from the dialog. The application menu's `menu:command` channel runs ids the
-  same way.
+  same way. A plugin whose widget would otherwise keep a key from the bubbling listener hands it to
+  Holi first through `claimShortcutKeyAtom` (`@/plugin-api`): a key that matches a live bubbling
+  row is Holi's and never reaches the widget, even when the row declines it (a held key, an IME
+  composition, an open dialog). Inside a PDF this puts Holi before the viewer, so ⌘1 goes to tab 1
+  rather than the viewer's fit-width.
 - **Embedded split focus.** Browser WebContents and sandboxed HTML frames use native
   input interception because their keys do not bubble into the shell. The authenticated
   UI report supplies revision-bound admission from the same live shortcut table. Only
