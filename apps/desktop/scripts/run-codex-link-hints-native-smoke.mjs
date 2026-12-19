@@ -1247,7 +1247,7 @@ try {
         (current) => turnResponses(current)[1]?.state === 'completed',
         'native recovery response',
       )
-      await painted(name + '-recovered', 'https://example.invalid/fixture')
+      await painted(name + '-recovered', 'Allow this tool? Yes No. command example')
       const recovered = await proof()
       const content = recovered.modelRequests[
         turnResponses(recovered)[1].requestIndex - 1

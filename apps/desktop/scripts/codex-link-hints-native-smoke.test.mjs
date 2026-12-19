@@ -227,7 +227,7 @@ const interruptionReceipt = (path, theme) => {
         { ordinal: 2, started: true, closed: true, completed: true },
         2,
         [...interruptedWrites, { id: 'terminal', data: `Recovery ${path}-${theme}\r` }],
-        ['https://example.invalid/fixture'],
+        ['https://example.invalid/fixture', 'Allow this tool? Yes No. command example'],
       ),
       prompt: `Recovery ${path}-${theme}`,
       receivedPrompt: `Recovery ${path}-${theme}`,
@@ -387,8 +387,17 @@ test('preserves earlier link openings while refusing new interruption openings',
   assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
+test('recognizes painted reply text despite native URL punctuation misrecognition', () => {
+  const receipts = interruptionMatrix()
+  receipts[0].recovery.recognized = [
+    'https:L/example.invalid/fixture',
+    'Allow this tool? Yes No. command example',
+  ]
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
 test('recognizes painted reply text spanning native OCR lines', () => {
   const receipts = interruptionMatrix()
-  receipts[0].recovery.recognized = ['https://example.invalid/', 'fixture']
+  receipts[0].recovery.recognized = ['Allow this tool? Yes No.', 'command example']
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
 })
