@@ -58,6 +58,7 @@ let pendingPointer: {
 } | null = null
 let inputAction = ''
 let output = Buffer.alloc(0)
+let trace = (_event: Record<string, unknown>) => {}
 const protocol = new Map<
   string,
   { output: string; cursorReplies: number; secondaryReplies: number; statusReplies: number }
@@ -249,6 +250,7 @@ async function run() {
         ].includes(url),
     )
     opened.push(url)
+    trace({ phase: 'external-open', openedCount: opened.length })
   })
   ipcMain.handle('holi:trpc', async (event, raw: unknown) => {
     try {
@@ -301,10 +303,25 @@ async function run() {
         )[name]!
         const observed = protocol.get(owner.terminalId)
         const replayOffset = observed?.output.length
+        trace({
+          phase: 'capability-start',
+          name,
+          remote: owner.remote,
+          terminalId: owner.terminalId,
+        })
         data = await capability.run(
           { remote: owner.remote, root: ctx.vault },
           capability.params(params),
         )
+        trace({
+          phase: 'capability-end',
+          name,
+          remote: owner.remote,
+          terminalId: owner.terminalId,
+          ...(name === 'agent.attach' && typeof data === 'string'
+            ? { replayBytes: Buffer.byteLength(data) }
+            : {}),
+        })
         if (name === 'agent.attach') {
           assert(observed && replayOffset !== undefined && typeof data === 'string')
           observed.output =
@@ -471,6 +488,33 @@ async function run() {
         const label = `${caller}-${theme}-${scenario}`
         const entry: Record<string, unknown> = { caller, theme, scenario, ok: false }
         scenarios.push(entry)
+        const diagnostics = {
+          timeOrigin: performance.timeOrigin,
+          dropped: 0,
+          events: [] as Record<string, unknown>[],
+          hintKeys: [] as Record<string, unknown>[],
+          hintKeysDropped: 0,
+          renderer: undefined as unknown,
+        }
+        entry.diagnostics = diagnostics
+        let traceSequence = 0
+        trace = (event) => {
+          diagnostics.events.push({
+            sequence: ++traceSequence,
+            at: Date.now(),
+            monotonic: performance.now(),
+            outputBytes: output.length,
+            inputCount: inputs.filter(
+              (input) => input.action !== 'solicited-native-terminal-protocol',
+            ).length,
+            openedCount: opened.length,
+            ...event,
+          })
+          if (diagnostics.events.length > 512) {
+            diagnostics.events.shift()
+            diagnostics.dropped++
+          }
+        }
         remote = 'fixture/1208-' + scenarios.length
         output = Buffer.alloc(0)
         protocol.clear()
@@ -511,7 +555,17 @@ async function run() {
                   }
                   protocol.set(data.id, observed)
                   if (origin === remote && data.id === terminalId) {
-                    output = Buffer.concat([output, Buffer.from(data.data)])
+                    const chunk = Buffer.from(data.data)
+                    const startOffset = output.length
+                    output = Buffer.concat([output, chunk])
+                    trace({
+                      phase: 'native-pty-chunk',
+                      remote: origin,
+                      terminalId: data.id,
+                      startOffset,
+                      endOffset: output.length,
+                      bytes: chunk.length,
+                    })
                     if (output.length > 1_048_576) {
                       rejected.push('terminal output budget')
                       stop()
@@ -585,7 +639,14 @@ async function run() {
               terminalId = owner.terminalId
             }
             const replay = Buffer.from(await ctx.terminals.attach(owner.terminalId, ownerLease))
-            if (primary) output = replay
+            if (primary) {
+              output = replay
+              trace({
+                phase: 'initial-attach-replay',
+                terminalId: owner.terminalId,
+                bytes: replay.length,
+              })
+            }
             protocol.set(owner.terminalId, {
               output: replay.toString('utf8'),
               cursorReplies: 0,
@@ -670,6 +731,7 @@ async function run() {
           }
           if (scenario === 'native-link-hint') await present(await acquire(remote + '-B', false))
           await present(primary)
+          await evaluate('window.claudeProductionCallers.startDiagnostics()')
           const text = () =>
             evaluate(
               '[...document.querySelectorAll("[data-session-terminal] .xterm-rows > div")].map(row=>row.textContent ?? "").join("\\n")',
@@ -926,6 +988,7 @@ async function run() {
           }
           const capture = async (stage: string) => {
             ensureRunning()
+            trace({ phase: 'capture-start', stage })
             const image = await win!.webContents.capturePage(undefined, {
               stayHidden: true,
               stayAwake: true,
@@ -951,6 +1014,7 @@ async function run() {
               outputSha256: createHash('sha256').update(capturedOutput).digest('hex'),
               snapshot,
             })
+            trace({ phase: 'capture-end', stage })
             await persist('partial-result.json', {
               ...result,
               owners,
@@ -1011,14 +1075,52 @@ async function run() {
                   evaluate('window.claudeProductionCallers.activateRememberedHint()'),
                 hintKey: async (key: string) => {
                   assert(/^[a-z]$/.test(key), 'Invalid displayed hint key')
-                  for (const type of ['keyDown', 'keyUp'])
-                    await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
-                      type,
-                      key,
-                      code: 'Key' + key.toUpperCase(),
-                      windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0),
-                      ...(type === 'keyDown' ? { text: key, unmodifiedText: key } : {}),
+                  const samples: Record<string, unknown>[] = []
+                  const attempt: { key: string; samples: typeof samples; error?: string } = {
+                    key,
+                    samples,
+                  }
+                  diagnostics.hintKeys.push(attempt)
+                  if (diagnostics.hintKeys.length > 64) {
+                    diagnostics.hintKeys.shift()
+                    diagnostics.hintKeysDropped++
+                  }
+                  const sample = async (phase: string) => {
+                    const startedAt = Date.now()
+                    const dom = await evaluate(
+                      'window.claudeProductionCallers.diagnosticSnapshot()',
+                    )
+                    samples.push({
+                      phase,
+                      startedAt,
+                      at: Date.now(),
+                      outputBytes: output.length,
+                      inputCount: inputs.filter(
+                        (input) => input.action !== 'solicited-native-terminal-protocol',
+                      ).length,
+                      openedCount: opened.length,
+                      dom,
                     })
+                  }
+                  await sample('before-dispatch')
+                  for (const type of ['keyDown', 'keyUp']) {
+                    trace({ phase: 'hint-dispatch-start', type, key })
+                    try {
+                      await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                        type,
+                        key,
+                        code: 'Key' + key.toUpperCase(),
+                        windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0),
+                        ...(type === 'keyDown' ? { text: key, unmodifiedText: key } : {}),
+                      })
+                    } catch (error) {
+                      attempt.error = String(error)
+                      throw error
+                    } finally {
+                      trace({ phase: 'hint-dispatch-end', type, key })
+                      await sample('after-' + type)
+                    }
+                  }
                 },
                 type: (value: string) =>
                   input('type', value, async () => {
@@ -1113,6 +1215,9 @@ async function run() {
             })
             throw error
           } finally {
+            diagnostics.renderer = await evaluate(
+              'window.claudeProductionCallers.diagnostics()',
+            ).catch((error) => ({ error: String(error) }))
             entry.context = ctx.snapshot()
             entry.rawOutput = {
               source: 'production-attach-replay-and-live-pty-data',

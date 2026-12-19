@@ -40,10 +40,116 @@ store.set(vimCodeEditingAtom, true)
 window.holi.plugin.on('agent', (raw) => {
   const event = raw as { remote: string; name: string; payload: unknown }
   if (event.remote !== store.get(activeRemoteAtom)) return
+  const payload = event.payload as { id?: string; data?: string | Uint8Array } | undefined
+  const details = {
+    name: event.name,
+    remote: event.remote,
+    terminalId: payload?.id,
+    ...(event.name === 'pty-data' && payload?.data !== undefined
+      ? {
+          bytes:
+            typeof payload.data === 'string'
+              ? new TextEncoder().encode(payload.data).length
+              : payload.data.byteLength,
+        }
+      : {}),
+  }
+  recordDiagnostic({ phase: 'plugin-receive', ...details })
   agentEvents[event.name]?.(event, store)
+  recordDiagnostic({ phase: 'plugin-delivered', ...details })
 })
 let rememberedHint: HostHintTarget | undefined
+let diagnosticsEnabled = false
+let diagnosticSequence = 0
+let diagnosticDropped = 0
+const diagnosticEvents: Record<string, unknown>[] = []
+const diagnosticSnapshot = () => ({
+  at: Date.now(),
+  monotonic: performance.now(),
+  hints: [...document.querySelectorAll<HTMLElement>('[data-host-hints] [data-hint-target]')].map(
+    (element) => ({ target: element.dataset.hintTarget, key: element.dataset.hintKey }),
+  ),
+  activeElement: document.activeElement
+    ? {
+        tag: document.activeElement.tagName,
+        className: document.activeElement.className,
+        pane: document.activeElement.closest<HTMLElement>('[data-pane]')?.dataset.pane,
+      }
+    : null,
+  displayedRemote: document.querySelector('[data-displayed-remote]')?.textContent ?? '',
+})
+const recordDiagnostic = (event: Record<string, unknown>) => {
+  if (!diagnosticsEnabled) return
+  diagnosticEvents.push({ sequence: ++diagnosticSequence, ...diagnosticSnapshot(), ...event })
+  if (diagnosticEvents.length > 512) {
+    diagnosticEvents.shift()
+    diagnosticDropped++
+  }
+}
+for (const type of ['keydown', 'keyup'] as const)
+  window.addEventListener(
+    type,
+    (event) => {
+      if (!diagnosticsEnabled) return
+      const details = () => ({
+        type,
+        key: event.key,
+        trusted: event.isTrusted,
+        eventTime: event.timeStamp,
+        defaultPrevented: event.defaultPrevented,
+        repeat: event.repeat,
+        modifiers: {
+          alt: event.altKey,
+          ctrl: event.ctrlKey,
+          meta: event.metaKey,
+          shift: event.shiftKey,
+        },
+      })
+      recordDiagnostic({ phase: 'key-capture', ...details() })
+      setTimeout(() => recordDiagnostic({ phase: 'key-after-task', ...details() }), 0)
+    },
+    true,
+  )
+for (const type of ['focusin', 'blur', 'resize', 'scroll', 'visibilitychange'])
+  window.addEventListener(type, () => recordDiagnostic({ phase: 'surface-event', type }), true)
+const diagnosticObserver = new MutationObserver((mutations) => {
+  if (!diagnosticsEnabled) return
+  const relevant = mutations.filter((mutation) => {
+    const element =
+      mutation.target instanceof Element ? mutation.target : mutation.target.parentElement
+    return (
+      element?.closest('[data-host-hints], [data-session-terminal] .xterm-rows') ||
+      [...mutation.addedNodes, ...mutation.removedNodes].some(
+        (node) => node instanceof Element && node.matches('[data-host-hints]'),
+      )
+    )
+  })
+  if (relevant.length) recordDiagnostic({ phase: 'dom-mutation', mutations: relevant.length })
+})
+diagnosticObserver.observe(document.documentElement, {
+  subtree: true,
+  childList: true,
+  characterData: true,
+  attributes: true,
+  attributeFilter: ['data-hint-key', 'data-hint-target'],
+})
 const api = {
+  startDiagnostics() {
+    diagnosticEvents.length = 0
+    diagnosticSequence = 0
+    diagnosticDropped = 0
+    diagnosticsEnabled = true
+    recordDiagnostic({ phase: 'start' })
+  },
+  diagnosticSnapshot,
+  diagnostics() {
+    return {
+      timeOrigin: performance.timeOrigin,
+      dropped: diagnosticDropped,
+      events: [...diagnosticEvents],
+      snapshot: diagnosticSnapshot(),
+    }
+  },
   async present(value: Presentation | null) {
     store.set(presentationAtom, null)
     if (!value) return
