@@ -601,6 +601,7 @@ function handleNormal(
         current.register,
         current.count,
         () => closeHistoryBoundary(view),
+        range.cut,
       )
       if (replaced) {
         const latest = KEY.getState(view.state) ?? current

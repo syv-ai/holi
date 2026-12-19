@@ -14,9 +14,14 @@ A `.md` file opens in ReUI's rich-text editor (`rich-text-editor-2`, Tiptap) rat
   line commands (`j`, `k`, `dd`, `yy`, `o`, `V` and counts) work on the file's lines. Each
   source line of a paragraph is its own line, and so is each line after a hard break or in a
   code block. A range that starts or ends partway through a paragraph is cut at the line
-  break there, so `dj` or `Vjd` across two paragraphs takes only the lines it covers. `o` and
-  a linewise `p` add a line of the same kind as the paragraph's own breaks. A change (`c`)
-  that would join two different kinds of block, such as a heading and a paragraph, is
+  break there, so `dj` or `Vjd` across two paragraphs takes only the lines it covers, and a
+  visual `p` puts the register's lines in their place. `o` and a linewise `p` add a line of
+  the same kind as the paragraph's own breaks. When what is left of the last block would
+  join the first, the two must be the same kind of block in the same place: two headings of
+  different levels, code blocks in different languages, or a paragraph followed by a quote
+  are refused, while a quote's paragraph takes the lines of a plain paragraph after it, as
+  Markdown's lazy continuation does. A yank never joins anything and always works. A visual
+  `p` whose first or last line is not the same kind of block as the lines it replaces is
   refused. ⌘B
   is always the editor's, bold where bold applies, so it never reaches the shell's
   sidebar toggle. ⌘K opens the link field in the format bubble. ⇧⌥↓ duplicates the

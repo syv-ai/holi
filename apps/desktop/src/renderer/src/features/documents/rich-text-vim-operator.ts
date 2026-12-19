@@ -183,6 +183,7 @@ export function resolveVimVisualRange(
       anchor: cursor >= anchor ? anchor : (end ?? high),
       head: cursor >= anchor ? (end ?? high) : low,
       linewiseTextblock: undefined as undefined | 'codeBlock' | 'textLines',
+      cut: false,
     }
   }
   const first = logicalLineAt(state, Math.min(anchor, cursor))
@@ -198,13 +199,16 @@ export function resolveVimVisualRange(
         first.block.node.type.name === 'codeBlock'
           ? ('codeBlock' as const)
           : ('textLines' as const),
+      cut: false,
     }
+  const cut = splitsBlocks(first, last)
   return {
-    from: first.from === first.block.from ? first.block.from - 1 : first.from,
-    to: last.to === last.block.to ? last.block.to + 1 : last.to,
+    from: cut ? first.from : first.block.from - 1,
+    to: cut ? last.to : last.block.to + 1,
     anchor: cursor >= anchor ? first.from : last.to,
     head: cursor >= anchor ? last.to : first.from,
     linewiseTextblock: undefined,
+    cut,
   }
 }
 function registerFor(
@@ -338,6 +342,16 @@ function splitsBlocks(first: LogicalLine, last: LogicalLine) {
   )
 }
 
+function joinable(state: EditorState, head: LogicalLine['block'], tail: LogicalLine['block']) {
+  if (!head.node.hasMarkup(tail.node.type, tail.node.attrs)) return false
+  const $head = state.doc.resolve(head.from)
+  const $tail = state.doc.resolve(tail.from)
+  if ($tail.depth > $head.depth) return false
+  const shared = $tail.depth - 1
+  if ($head.start(shared) !== $tail.start(shared)) return false
+  return $tail.depth === $head.depth || head.node.type.name === 'paragraph'
+}
+
 function crossBlockLines(
   state: EditorState,
   operator: VimOperator,
@@ -347,8 +361,8 @@ function crossBlockLines(
 ): VimOperatorPlan {
   const headWhole = first.from === first.block.from
   const tailWhole = last.to === last.block.to
-  const joins = operator === 'c' || (!headWhole && !tailWhole)
-  if (joins && first.block.node.type !== last.block.node.type)
+  const joins = operator !== 'y' && !tailWhole && (operator === 'c' || !headWhole)
+  if (joins && !joinable(state, first.block, last.block))
     return {
       kind: 'rejected',
       feedback: 'Vim line range would join different kinds of block; no text was changed',

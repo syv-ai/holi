@@ -117,8 +117,49 @@ describe('planVimOperator', () => {
           expect(after.getHTML()).toBe(deleted)
           after.destroy()
           const change = planVimOperator(editor.state, { operator: 'c', target })
-          expect(change.kind).toBe(content.startsWith('<pre>') ? 'rejected' : 'ready')
+          expect(change.kind).toBe('ready')
         }
+      })
+    }
+  })
+
+  it('joins cut blocks only where the file keeps one block of the same kind', () => {
+    for (const [content, operator, outcome] of [
+      ['<h1>a<br>b</h1><h2>c<br>d</h2>', 'd', 'rejected'],
+      ['<p>a<br>b</p><blockquote><p>c<br>d</p></blockquote>', 'd', 'rejected'],
+      [
+        '<blockquote><p>a<br>b</p></blockquote><p>c<br>d</p>',
+        'd',
+        '<blockquote><p>a<br>d</p></blockquote>',
+      ],
+      ['<pre><code>x\ny</code></pre><p>p<br>q</p>', 'c', 'rejected'],
+      ['<pre><code>x\ny</code></pre><p>p<br>q</p>', 'y', 'ready'],
+    ] as const) {
+      withEditor(content, (editor) => {
+        let origin = -1
+        editor.state.doc.descendants((node, pos) => {
+          if (origin >= 0 || !node.isText) return
+          const offset = ['b', 'y'].map((value) => node.text!.indexOf(value)).find((at) => at >= 0)
+          if (offset !== undefined) origin = pos + offset
+        })
+        const plan = planVimOperator(editor.state, {
+          operator,
+          target: { kind: 'motion', origin, motion: 'j', count: 1 },
+        })
+        if (outcome === 'rejected' || outcome === 'ready') {
+          expect(plan.kind, content).toBe(outcome)
+          if (plan.kind === 'rejected')
+            expect(plan.feedback).toBe(
+              'Vim line range would join different kinds of block; no text was changed',
+            )
+          return
+        }
+        expect(plan.kind).toBe('ready')
+        if (plan.kind !== 'ready' || plan.mutation?.kind !== 'delete') return
+        const tr = editor.state.tr.delete(plan.mutation.range.from, plan.mutation.range.to)
+        const after = new Editor({ extensions: [StarterKit], content: tr.doc.toJSON() })
+        expect(after.getHTML()).toBe(outcome)
+        after.destroy()
       })
     }
   })

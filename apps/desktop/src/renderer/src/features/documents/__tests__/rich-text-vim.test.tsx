@@ -809,6 +809,51 @@ describe('rich-text Vim extension', () => {
     expect(paragraphs(visual)).toEqual(['a\nb', 'c\nd', 'b', 'c'])
   })
 
+  it('puts a block register over visual lines cut from two wrapped paragraphs', () => {
+    const ed = open('<p>x</p>')
+    ed.commands.setContent({
+      type: 'doc',
+      content: ['z', 'a\nb', 'c\nd'].map((value) => ({
+        type: 'paragraph',
+        content: [{ type: 'text', text: value }],
+      })),
+    })
+    ed.commands.setTextSelection(1)
+    for (const value of ['y', 'y', 'j', 'j', 'V', 'j', 'p']) key(ed, value)
+    expect(ed.state.doc.content.content.map((node) => node.textContent)).toEqual(['z', 'a\nz\nd'])
+  })
+
+  it('repeats a counted put over a whole visual block with that block’s separator', () => {
+    const ed = open('<p>one<br>two</p><p>z</p>')
+    ed.commands.setTextSelection(5)
+    for (const value of ['y', 'y', 'j', 'V', '2', 'p']) key(ed, value)
+    expect(ed.getHTML()).toBe('<p>one<br>two</p><p>two<br>two</p>')
+  })
+
+  it('yanks lines across a code block and a paragraph without joining them', () => {
+    const feedback = vi.fn()
+    const ed = open('<p>x</p>', true, feedback)
+    ed.commands.setContent({
+      type: 'doc',
+      content: [
+        { type: 'codeBlock', content: [{ type: 'text', text: 'x\ny' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'p\nq' }] },
+      ],
+    })
+    ed.commands.setTextSelection(3)
+    key(ed, 'y')
+    key(ed, 'j')
+    expect(feedback).not.toHaveBeenCalled()
+    key(ed, 'G')
+    key(ed, 'p')
+    expect(ed.state.doc.content.content.map((node) => [node.type.name, node.textContent])).toEqual([
+      ['codeBlock', 'x\ny'],
+      ['paragraph', 'p\nq'],
+      ['codeBlock', 'y'],
+      ['paragraph', 'p'],
+    ])
+  })
+
   it('repeats a counted linewise paste with source newlines in a wrapped paragraph', () => {
     const ed = open('<p>x</p>')
     ed.commands.setContent({

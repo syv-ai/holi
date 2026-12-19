@@ -68,13 +68,29 @@ export function replaceVimRegisterSelection(
   register: VimRegister,
   count: number,
   closeHistoryBoundary: () => void,
+  cut = false,
 ) {
-  const block = lineAt(view.state, from)?.block
-  const content = repeatVimRegister(
+  const head = (lineAt(view.state, from) ?? lineAt(view.state, from + 1))?.block
+  let content = repeatVimRegister(
     register,
     count,
-    block ? logicalLineSeparator(view.state, block) : null,
+    head ? logicalLineSeparator(view.state, head) : null,
   )
+  if (cut && content.openStart === 0 && content.content.firstChild?.isBlock) {
+    const tail = lineAt(view.state, to)?.block
+    const first = content.content.firstChild
+    const last = content.content.lastChild
+    if (
+      !head ||
+      !tail ||
+      !first.isTextblock ||
+      !last?.isTextblock ||
+      !first.hasMarkup(head.node.type, head.node.attrs) ||
+      !last.hasMarkup(tail.node.type, tail.node.attrs)
+    )
+      return false
+    content = new Slice(content.content, 1, 1)
+  }
   const tr = closeHistory(view.state.tr.replaceRange(from, to, content))
   try {
     tr.doc.check()
