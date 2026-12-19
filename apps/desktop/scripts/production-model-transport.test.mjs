@@ -667,6 +667,93 @@ test('Claude completion is withheld until explicitly released and cannot be repl
   }
 })
 
+test('Claude accepts one trailing native text context and the exact beta route alias', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      turns: [{ prompt: 'native prompt', reply: 'native answer' }],
+    },
+  })
+  try {
+    const reply = await sendResume(transport.port, {
+      path: '/v1/messages?beta=true',
+      body: {
+        model: 'claude-fixture',
+        max_tokens: 32,
+        stream: true,
+        system: [
+          { type: 'text', text: 'Native system context', cache_control: { type: 'ephemeral' } },
+        ],
+        messages: [
+          { role: 'user', content: 'native prompt' },
+          { role: 'system', content: 'native trailing context' },
+        ],
+      },
+    })
+    assert.equal(reply.status, 200)
+    const events = resumeFrames(reply.text).map((frame) => JSON.parse(frame.data))
+    assert.equal(
+      events.find((event) => event.type === 'content_block_delta').delta.text,
+      'native answer',
+    )
+    assert.equal(transport.requests[0].claudeRequestShape.predicates.betaRouteAlias, true)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('Claude refuses malformed extra messages and noncanonical route queries without consuming its turn', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      turns: [{ prompt: 'native prompt', reply: 'native answer' }],
+    },
+  })
+  const base = {
+    model: 'claude-fixture',
+    max_tokens: 32,
+    stream: true,
+    messages: [{ role: 'user', content: 'native prompt' }],
+  }
+  try {
+    for (const messages of [
+      [...base.messages, { role: 'system', content: '' }],
+      [
+        ...base.messages,
+        { role: 'system', content: 'context' },
+        { role: 'system', content: 'again' },
+      ],
+      [{ role: 'system', content: 'misplaced' }, ...base.messages],
+      [...base.messages, { role: 'system', content: [{ type: 'image', source: {} }] }],
+      [...base.messages, { role: 'user', content: 'extra' }],
+      [...base.messages, { role: 'developer', content: 'extra' }],
+      [...base.messages, { role: 'assistant', content: 'extra' }],
+      [...base.messages, { role: 'tool', content: 'extra' }],
+    ])
+      assert.equal(
+        (await sendResume(transport.port, { path: '/v1/messages', body: { ...base, messages } }))
+          .status,
+        400,
+      )
+    for (const path of [
+      '/v1/messages?beta=false',
+      '/v1/messages?beta=true&beta=true',
+      '/v1/messages?beta=true&other=x',
+      '/v1/messages?other=x',
+    ])
+      assert.equal((await sendResume(transport.port, { path, body: base })).status, 400)
+    assert.equal(transport.completedCount, 0)
+    assert.equal(
+      (await sendResume(transport.port, { path: '/v1/messages', body: base })).status,
+      200,
+    )
+  } finally {
+    await transport.close()
+  }
+})
+
 test('Claude accepts native text blocks and top-level system context without extra turns', async () => {
   const transport = await prepareProductionModelTransport({
     port: 0,
