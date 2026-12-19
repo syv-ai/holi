@@ -245,3 +245,27 @@ test('non-held local model completes its first HTTP response without cancellatio
     })
   }
 })
+
+test('cancelled startup publishes a drained receipt without inspecting or launching the producer', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'holi-660-cancel-test-'))
+  const controller = new AbortController()
+  controller.abort(new Error('owned acceptance cancelled'))
+  try {
+    const result = await runPiNativeTuiFixture({
+      bin: '/must/not/execute',
+      expectedVersion: '1.5.2',
+      artifactDirectory: root,
+      signal: controller.signal,
+    })
+    assert.equal(result.outcome, 'cancelled')
+    assert.equal(result.cleanup.runtimeRemoved, true)
+    assert.equal(result.cleanup.serverClosed, true)
+    assert.deepEqual(result.cleanup.processes, [])
+    assert.equal(
+      JSON.parse(await readFile(join(root, 'receipt.json'), 'utf8')).outcome,
+      'cancelled',
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
