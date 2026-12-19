@@ -574,6 +574,12 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
     })
     assert.equal(withExtraMessage.status, 400)
     assert.equal(transport.completedCount, 0)
+    const diagnostic = transport.requests.at(-1).claudeRequestShape
+    assert.equal(diagnostic.predicates.messageCount, false)
+    assert.equal(diagnostic.predicates.exactPrompt, false)
+    assert.equal(diagnostic.stream, true)
+    assert.equal(diagnostic.userContent[0].containsExpectedPrompt, false)
+    assert.equal(JSON.stringify(diagnostic).includes('local background prompt'), false)
     assert.equal(
       (
         await sendResume(transport.port, {
