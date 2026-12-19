@@ -1,0 +1,134 @@
+name: Native Claude print job acceptance
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-claude-print.yml'
+      - 'apps/desktop/scripts/**'
+      - 'apps/desktop/src/**'
+      - 'packages/shared/**'
+      - 'pnpm-lock.yaml'
+      - 'package.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  claude-print-job:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: claude-print-job
+            cancellation: ''
+            name: normal
+          - scenario: claude-print-job
+            cancellation: '--cancel-when-native-ready'
+            name: held-cancellation
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Prepare desktop dependencies without elevation
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/holi-desktop-deps"
+          mkdir -p "$root/packages" "$root/extracted" "$root/lists/partial" "$root/cache/archives/partial"
+          printf 'Dir::State::lists "%s/lists"; Dir::Cache "%s/cache"; Debug::NoLocking "true";' "$root" "$root" > "$root/apt.conf"
+          export APT_CONFIG="$root/apt.conf"
+          apt-get update
+          (
+            cd "$root/packages"
+            apt-get download xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libxres1 libx11-dev libx11-6 libxcb1 gcc iproute2 libstartup-notification0 libobrender32v5 libobt2v5 libimlib2 libxdo3 libpangoxft-1.0-0 xterm libutempter0 libxaw7 libxmu6
+            dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' | awk '$1 == "ii" {sub(/:.*/, "", $2); print $2}' | sort -u > "$root/installed-packages"
+            apt-cache depends --recurse --no-recommends --no-suggests --no-breaks --no-conflicts --no-replaces --no-enhances xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libxres1 libx11-dev libx11-6 libxcb1 gcc iproute2 libstartup-notification0 libobrender32v5 libobt2v5 libimlib2 libxdo3 libpangoxft-1.0-0 xterm libutempter0 libxaw7 libxmu6 | awk '/^[[:alnum:]][[:alnum:]+.-]*$/ {print}' | sort -u > "$root/dependency-names"
+            : > "$root/missing-packages"
+            while IFS= read -r package; do
+              grep -Fxq "$package" "$root/installed-packages" || printf '%s\n' "$package" >> "$root/missing-packages"
+            done < "$root/dependency-names"
+            while IFS= read -r package; do
+              apt-cache show "$package" >/dev/null 2>&1 || { printf 'Unresolved dependency package: %s\n' "$package" >&2; exit 1; }
+            done < "$root/missing-packages"
+            if [ -s "$root/missing-packages" ]; then xargs -r apt-get download < "$root/missing-packages"; fi
+          )
+          for package in "$root"/packages/*.deb; do dpkg-deb -x "$package" "$root/extracted"; done
+          printf '%s\n' "$root/extracted/usr/bin" "$root/extracted/usr/sbin" >> "$GITHUB_PATH"
+          printf 'LD_LIBRARY_PATH=%s/extracted/usr/lib/x86_64-linux-gnu:%s/extracted/lib/x86_64-linux-gnu:%s/extracted/usr/lib/x86_64-linux-gnu/pulseaudio\n' "$root" "$root" "$root" >> "$GITHUB_ENV"
+          printf 'PKG_CONFIG_PATH=%s/extracted/usr/lib/x86_64-linux-gnu/pkgconfig\n' "$root" >> "$GITHUB_ENV"
+          printf 'XDG_DATA_DIRS=%s/extracted/usr/share:/usr/local/share:/usr/share\n' "$root" >> "$GITHUB_ENV"
+          printf 'HOLI_DEP_ROOT=%s/extracted\n' "$root" >> "$GITHUB_ENV"
+      - name: Preflight contained desktop dependencies
+        run: |
+          set -euo pipefail
+          for tool in unshare ip cc Xvfb xauth openbox dunst xterm dbus-daemon dbus-send dbus-monitor xprop xdotool ffmpeg ffprobe; do
+            command -v "$tool"
+          done
+          unshare --user --map-current-user --net --pid --fork --keep-caps true
+          unshare --user --map-current-user --net --pid --fork --keep-caps /bin/bash -c 'ip link set lo up'
+          node -e "if (process.platform !== 'linux' || process.arch !== 'x64') process.exit(1)"
+          mkdir -p "$RUNNER_TEMP/holi-evidence"
+          cc -O2 -Wall -Wextra -Werror ${HOLI_DEP_ROOT:+-I"$HOLI_DEP_ROOT/usr/include"} ${HOLI_DEP_ROOT:+-L"$HOLI_DEP_ROOT/usr/lib/x86_64-linux-gnu"} apps/desktop/scripts/production-app-linux-xres-client-pid.c -lXRes -lX11 -o "$RUNNER_TEMP/holi-xres-owner"
+          chmod 700 "$RUNNER_TEMP/holi-xres-owner"
+          for tool in cc ip Xvfb xauth openbox dunst xterm dbus-daemon dbus-send dbus-monitor xprop xdotool ffmpeg ffprobe; do
+            binary=$(command -v "$tool")
+            libraries=$(ldd "$binary")
+            if grep -Fq 'not found' <<< "$libraries"; then
+              printf 'Unresolved runtime library for %s\n' "$tool" >&2
+              ldd "$binary" >&2
+              exit 1
+            fi
+          done
+          for binary in "$RUNNER_TEMP/holi-xres-owner" "$(command -v node)"; do
+            libraries=$(ldd "$binary")
+            if grep -Fq 'not found' <<< "$libraries"; then
+              printf 'Unresolved runtime library for %s\n' "$binary" >&2
+              ldd "$binary" >&2
+              exit 1
+            fi
+          done
+          test -r apps/desktop/scripts/production-app-linux-policy.c
+          test -r apps/desktop/scripts/production-app-linux-desktop.mjs
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install and rebuild Electron native modules
+        run: |
+          node apps/desktop/node_modules/electron/install.js
+          pnpm --filter @holi/desktop run rebuild:natives
+          test -x apps/desktop/node_modules/electron/dist/electron
+          libraries=$(ldd apps/desktop/node_modules/electron/dist/electron)
+          if grep -Fq "not found" <<< "$libraries"; then printf "%s\n" "$libraries" >&2; exit 1; fi
+      - name: Run contained production acceptance
+        id: acceptance
+        continue-on-error: true
+        env:
+          HOLI_XRES_HELPER: ${{ runner.temp }}/holi-xres-owner
+        run: |
+          set +e
+          pnpm smoke:production-app --scenario ${{ matrix.scenario }} --evidence "$RUNNER_TEMP/holi-evidence/run" ${{ matrix.cancellation }}
+          result=$?
+          exit "$result"
+      - name: Upload bounded acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-claude-print-${{ matrix.name }}-acceptance
+          path: |
+            ${{ runner.temp }}/holi-evidence/run/receipt.json
+            ${{ runner.temp }}/holi-evidence/run/*.png
+            ${{ runner.temp }}/holi-evidence/run/*.webm
+            ${{ runner.temp }}/holi-evidence/run/banner-visible.json
+            ${{ runner.temp }}/holi-evidence/run/containment*.json
+            ${{ runner.temp }}/holi-evidence/run/native-notification-bus.log
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Enforce acceptance result
+        if: always()
+        run: test "${{ steps.acceptance.outcome }}" = success

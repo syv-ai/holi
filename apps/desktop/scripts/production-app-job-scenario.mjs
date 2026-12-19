@@ -73,6 +73,7 @@ export async function runProductionJobScenario({
   desktop,
   applicationOutput,
   completion,
+  onNativeReady,
 }) {
   const ui = createMdxSmokeUi(signal)
   const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
@@ -183,9 +184,13 @@ export async function runProductionJobScenario({
     result.capture.frames.push({ stage, filename, timestamp })
   }
   const processes = () =>
-    native.processBinding
-      ? native.processBinding.list({ binding: true })
-      : listNativeProcesses({ executable: native.executable }, { binding: true })
+    listNativeProcesses(
+      {
+        executable: native.executable,
+        configVariable: isClaude ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME',
+      },
+      { binding: true },
+    )
   const processKeys = (rows) =>
     rows
       .map(({ pid, startTicks, executable, cwd }) => ({ pid, startTicks, executable, cwd }))
@@ -479,6 +484,12 @@ export async function runProductionJobScenario({
     }
     assert.equal(native.pendingCompletionCount, 1)
     result.jobs[0].transport = { ...native.requests[0] }
+    if (isClaude) await capture('alpha-held-job-running')
+    onNativeReady?.({
+      provider: native.provider,
+      jobId: alphaId,
+      request: { ...native.requests[0] },
+    })
     const alphaTitle = `Alpha active job ${randomUUID()}`
     assert.match(await notify(alpha, alphaId, alphaTitle), /^(notified|added to the inbox)$/)
     const alphaEntry = await notice(alpha, alphaId, alphaTitle)
@@ -502,7 +513,8 @@ export async function runProductionJobScenario({
     assert.equal(alphaCompleted.provider, native.provider)
     if (isClaude) {
       const reply = await cap('reply', { session: alphaId })
-      assert.deepEqual(reply, { output: completion.turns[0].reply })
+      assert.equal(typeof reply?.output, 'string')
+      assert.equal(reply.output, completion.turns[0].reply)
       assert.equal(native.completedCount, 1)
       assert.equal(native.validationOutcome, 'complete')
     }
@@ -721,6 +733,7 @@ export async function runProductionJobScenario({
       if (
         isClaude &&
         primaryError &&
+        native.pendingCompletionCount > 0 &&
         (native.completedCount !== 0 || native.validationOutcome === 'complete')
       )
         throw new Error('Cancelled held Claude generation was counted as completed')

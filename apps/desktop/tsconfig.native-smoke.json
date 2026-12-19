@@ -19,6 +19,7 @@
     "scripts/folder-subscriptions-native-smoke-main.ts",
     "scripts/mail-invitation-smoke-main.ts",
     "scripts/mail-invitation-smoke-renderer.tsx",
-    "scripts/mail-invitation-smoke-fixture.ts"
+    "scripts/mail-invitation-smoke-fixture.ts",
+    "scripts/production-claude-print-setup.ts"
   ]
 }

@@ -62,7 +62,7 @@ export async function runLinuxProductionWorker({
     await mkdir(dirname(resolve(evidence)), { recursive: true })
     await mkdir(resolve(evidence), { recursive: false })
     evidenceOwned = true
-    if (['claude-inbox', 'claude-banner'].includes(scenario)) {
+    if (['claude-inbox', 'claude-banner', 'claude-print-job'].includes(scenario)) {
       claudeInstall = await stageProductionClaude({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -109,6 +109,7 @@ export async function runLinuxProductionWorker({
     await chmod(policy, 0o700)
     const display = [
       'claude-banner',
+      'claude-print-job',
       'codex-banner',
       'codex-job-banner',
       'pi-banner',
@@ -190,6 +191,7 @@ export async function runLinuxProductionWorker({
             ...([
               'claude-inbox',
               'claude-banner',
+              'claude-print-job',
               'codex-inbox',
               'codex-inbox-competing',
               'pi-inbox',
