@@ -61,6 +61,17 @@ const fixture = window as unknown as {
   codexHintFixtureState(): unknown
   codexHintRemember(): boolean
   codexHintActivateRemembered(): boolean | Promise<boolean>
+  codexHintObservePointer(): Array<{
+    trusted: boolean
+    button: number
+    metaKey: boolean
+    ctrlKey: boolean
+    shiftKey: boolean
+    altKey: boolean
+    x: number
+    y: number
+    terminalId: string | null
+  }>
 }
 fixture.codexHintFixtureState = () => ({
   account: store.get(sessionAtom),
@@ -83,6 +94,39 @@ fixture.codexHintFixtureState = () => ({
     token: target.token,
   })),
 })
+const pointerObservations: Array<{
+  trusted: boolean
+  button: number
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  x: number
+  y: number
+  terminalId: string | null
+}> = []
+document.addEventListener(
+  'pointerdown',
+  (event) => {
+    const target = event.target
+    const pointerRoot =
+      target instanceof Element ? target.closest<HTMLElement>('[data-session-terminal]') : null
+    if (!pointerRoot) return
+    pointerObservations.push({
+      trusted: event.isTrusted,
+      button: event.button,
+      metaKey: event.metaKey,
+      ctrlKey: event.ctrlKey,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+      x: event.clientX,
+      y: event.clientY,
+      terminalId: pointerRoot.getAttribute('data-session-terminal'),
+    })
+  },
+  true,
+)
+fixture.codexHintObservePointer = () => pointerObservations.splice(0)
 fixture.codexHintRemember = () => {
   remembered = targets().find(
     (target) => target.adapter && target.label === 'https://example.invalid/fixture',

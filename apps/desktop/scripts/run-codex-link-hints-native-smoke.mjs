@@ -12,7 +12,10 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { externalizeDepsPlugin } from 'electron-vite'
 import { verifyCodexTuiProvenance } from '../../../scripts/codex-tui-provenance.mjs'
-import { validateAccountTransitionReceipts } from './codex-link-hints-native-smoke-receipts.mjs'
+import {
+  validateAccountTransitionReceipts,
+  validatePointerActivationReceipts,
+} from './codex-link-hints-native-smoke-receipts.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
@@ -558,6 +561,175 @@ try {
     }
   }
   validateAccountTransitionReceipts(accountReceipts)
+  const pointerCases = []
+  for (const path of ['surface', 'agents']) {
+    for (const theme of ['light', 'dark']) {
+      await controls({
+        path,
+        theme,
+        account: 'isolated-native-fixture',
+        remote: 'fixture/codex-links',
+        provider: 'codex',
+        owner: 'p0123456789ab',
+        visible: true,
+      })
+      if (path === 'agents')
+        await page.locator('[data-agents-main="session"] [data-session-terminal]').waitFor()
+      await hints()
+      await cancel()
+      await page.locator('.xterm-helper-textarea').focus()
+      await pause(250)
+      const pointerTarget = () =>
+        page.evaluate(() => {
+          const state = window.codexHintFixtureState()
+          const target = state.targets.find(
+            (item) => item.adapter && item.label === 'https://example.invalid/fixture',
+          )
+          if (!target) return null
+          const hit = document.elementFromPoint(target.x, target.y)
+          const terminal = hit?.closest('[data-session-terminal]')
+          if (!terminal || !hit.closest('.xterm-screen')) return null
+          const rect = terminal.getBoundingClientRect()
+          return {
+            x: target.x,
+            y: target.y,
+            token: target.token,
+            bounds: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+            displayed: {
+              path: document.querySelector('[data-agents-main="session"]') ? 'agents' : 'surface',
+              theme: document.documentElement.dataset.theme,
+              account: document
+                .querySelector('[data-fixture-account]')
+                ?.getAttribute('data-fixture-account'),
+              remote: state.remote,
+              provider: state.sessions[0]?.provider,
+              sessionId: state.sessions[0]?.id,
+              terminalId: terminal.getAttribute('data-session-terminal'),
+              launchedFor: state.terminals[0]?.launchedFor,
+            },
+          }
+        })
+      const target = await pointerTarget()
+      assert(target, 'Fresh terminal URL geometry missing')
+      await page.mouse.move(target.x, target.y)
+      await pause(250)
+      const identity = async () => {
+        const pid = (await proof()).nativePids.at(-1)
+        assert(Number.isInteger(pid) && pid > 1)
+        const result = spawnSync(
+          '/bin/ps',
+          ['-o', 'ppid=,pgid=,lstart=,command=', '-p', String(pid)],
+          { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } },
+        )
+        assert.equal(result.status, 0)
+        const match = result.stdout
+          .trim()
+          .match(
+            /^(\d+)\s+(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/,
+          )
+        assert(match)
+        return {
+          pid,
+          ppid: Number(match[1]),
+          pgid: Number(match[2]),
+          start: match[3],
+          command: match[4],
+          alive: true,
+        }
+      }
+      const nativeBefore = await identity()
+      const displayed = target.displayed
+      assert.equal(displayed.path, path)
+      assert.equal(displayed.theme, theme)
+      assert.equal(displayed.launchedFor, displayed.sessionId)
+      await snapshot('pointer-' + path + '-' + theme + '-before')
+      const activations = []
+      for (const modifier of ['none', 'meta']) {
+        const fresh = await pointerTarget()
+        assert.deepEqual(fresh, target, 'Target geometry or displayed owner became stale')
+        const { x, y, bounds } = fresh
+        assert(
+          x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom,
+          'Target is outside terminal bounds',
+        )
+        const before = await proof()
+        const beforeNative = await identity()
+        const observationsBefore = await page.evaluate(() => window.codexHintObservePointer())
+        if (modifier === 'meta') await page.keyboard.down('Meta')
+        try {
+          await page.mouse.click(x, y, { button: 'left' })
+        } finally {
+          if (modifier === 'meta') await page.keyboard.up('Meta')
+        }
+        await pause(250)
+        const after = await proof()
+        const observations = await page.evaluate(() => window.codexHintObservePointer())
+        const afterNative = await identity()
+        assert.deepEqual(
+          afterNative,
+          beforeNative,
+          'Native process identity drifted during pointer interaction',
+        )
+        assert.equal(observations.length, 1, 'Expected one new terminal pointer observation')
+        const interaction = observations[0]
+        const afterTarget = await pointerTarget()
+        assert.deepEqual(
+          afterTarget,
+          fresh,
+          'Pointer interaction changed target or displayed owner',
+        )
+        activations.push({
+          modifier,
+          trusted: interaction?.trusted,
+          button: interaction?.button,
+          metaKey: interaction?.metaKey,
+          ctrlKey: interaction?.ctrlKey,
+          shiftKey: interaction?.shiftKey,
+          altKey: interaction?.altKey,
+          x: interaction?.x,
+          y: interaction?.y,
+          bounds,
+          target: { x, y, token: fresh.token },
+          terminalId: interaction?.terminalId,
+          displayedBefore: fresh.displayed,
+          displayedAfter: afterTarget.displayed,
+          opened: after.opened.slice(before.opened.length),
+          callbackCount: after.opened.length - before.opened.length,
+          writesBefore: before.writes,
+          writes: after.writes,
+          nativeBefore: beforeNative,
+          nativeAfter: afterNative,
+          observationsBefore,
+          observations,
+        })
+        assert.equal(interaction?.trusted, true)
+        assert.equal(interaction?.button, 0)
+        assert.equal(interaction?.metaKey, modifier === 'meta')
+        assert.deepEqual(after.writes, before.writes)
+        assert.deepEqual(
+          activations.at(-1).opened,
+          modifier === 'meta' ? ['https://example.invalid/fixture'] : [],
+        )
+        await snapshot('pointer-' + path + '-' + theme + '-' + modifier)
+      }
+      pointerCases.push({
+        path,
+        theme,
+        action: 'terminal-pointer-activation',
+        status: 'pass',
+        terminalId: displayed.terminalId,
+        account: displayed.account,
+        remote: displayed.remote,
+        provider: displayed.provider,
+        sessionId: displayed.sessionId,
+        native: nativeBefore,
+        activations,
+      })
+    }
+  }
+  validatePointerActivationReceipts(pointerCases)
+  cases.push(...pointerCases)
+  await writeFile(join(evidence, 'pointer-cases.json'), JSON.stringify(pointerCases, null, 2))
   let label = await hints(),
     before = await proof()
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
