@@ -213,13 +213,15 @@ describe('Claude context admission and cleanup', () => {
                 }
                 const probe = args.includes('-e')
                 const version = args.includes('--version')
-                if (probe || (!version && scenario === 'unexpected-request'))
+                if (probe || (!version && scenario === 'unexpected-request')) {
                   await fetch('http://127.0.0.1:' + model!.port + '/probe')
+                  await fetch('http://127.0.0.1:' + model!.port + '/probe')
+                }
                 const handle = {
                   closed: false,
                   output: Buffer.from(
                     probe
-                      ? '{"loopback":404,"denied":"EPERM"}'
+                      ? '{"direct":{"loopback":404,"denied":"EPERM"},"descendant":{"loopback":404,"denied":"EPERM"},"childExit":0}'
                       : version
                         ? '2.1.319 (Claude Code)\r\n'
                         : workspace(false) + '\x1b[?u\x1b[c\x1b[>0q',
@@ -294,6 +296,131 @@ describe('Claude context admission and cleanup', () => {
         await rm(root, { recursive: true, force: true })
       }
     })
+  }
+
+  for (const fault of [
+    'missing-direct',
+    'incomplete-direct',
+    'bad-direct-loopback',
+    'bad-direct-denial',
+    'missing-descendant',
+    'bad-descendant-loopback',
+    'bad-descendant-denial',
+    'child-exit-failure',
+    'probe-exit-failure',
+    'missing-model-observations',
+    'one-model-observation',
+    'undrained-probe',
+  ] as const) {
+    nativeOnly(
+      `refuses ${fault} containment before Claude admission and cleans owned resources`,
+      async () => {
+        const root = await mkdtemp(join(tmpdir(), 'claude-context-containment-'))
+        const bridge = createBridgeServer()
+        await bridge.start()
+        const controller = new AbortController()
+        let owner:
+          { directory: string | null; removed: boolean; nativeDrained: boolean } | undefined
+        let model: Awaited<ReturnType<typeof startModelServer>> | undefined
+        let claudeAdmissions = 0
+        let closed = false
+        const proof: {
+          direct?: { loopback: number; denied?: string }
+          descendant?: { loopback: number; denied: string }
+          childExit: number
+        } = {
+          direct: { loopback: 404, denied: 'EPERM' },
+          descendant: { loopback: 404, denied: 'EPERM' },
+          childExit: 0,
+        }
+        if (fault === 'missing-direct') delete proof.direct
+        if (fault === 'incomplete-direct') delete proof.direct!.denied
+        if (fault === 'bad-direct-loopback') proof.direct!.loopback = 200
+        if (fault === 'bad-direct-denial') proof.direct!.denied = 'TIMEOUT'
+        if (fault === 'missing-descendant') delete proof.descendant
+        if (fault === 'bad-descendant-loopback') proof.descendant!.loopback = 200
+        if (fault === 'bad-descendant-denial') proof.descendant!.denied = 'ECONNREFUSED'
+        if (fault === 'child-exit-failure') proof.childExit = 2
+        try {
+          const admission = createClaudeTuiContext({
+            root,
+            bin: '/not-launched',
+            bridge,
+            remote: 'fixture/test',
+            signal: controller.signal,
+            onOwned(value) {
+              owner = value
+            },
+            helpers: {
+              async startModelServer(options) {
+                model = await startModelServer(options)
+                return model
+              },
+              async startOwnedPty(options) {
+                if (!(options.args as string[]).includes('-e')) {
+                  claudeAdmissions++
+                  throw new Error('Claude must not be admitted')
+                }
+                const observations =
+                  fault === 'missing-model-observations'
+                    ? 0
+                    : fault === 'one-model-observation'
+                      ? 1
+                      : 2
+                for (let index = 0; index < observations; index++) {
+                  const response = await fetch('http://127.0.0.1:' + model!.port + '/probe')
+                  expect(response.status).toBe(404)
+                  await response.text()
+                }
+                return {
+                  output: Buffer.from(JSON.stringify(proof)),
+                  async write() {
+                    throw new Error('Containment probe accepts no input')
+                  },
+                  async waitForExit() {
+                    return { code: fault === 'probe-exit-failure' ? 2 : 0, signal: null }
+                  },
+                  async close() {
+                    closed = true
+                    return { drained: fault !== 'undrained-probe' }
+                  },
+                }
+              },
+            },
+          })
+          if (fault === 'undrained-probe') {
+            const error = await admission.catch((error: unknown) => error)
+            expect(error).toBeInstanceOf(AggregateError)
+            expect((error as AggregateError).errors[0]).toMatchObject({
+              message: 'Loopback-only containment was not physically established',
+            })
+            expect(owner!.nativeDrained).toBe(false)
+            expect(owner!.removed).toBe(false)
+          } else {
+            await expect(admission).rejects.toThrow(
+              'Loopback-only containment was not physically established',
+            )
+            expect(owner!.nativeDrained).toBe(true)
+            expect(owner!.removed).toBe(true)
+            expect(await readdir(root)).toEqual([])
+          }
+          expect(claudeAdmissions).toBe(0)
+          expect(closed).toBe(true)
+          expect(model!.server.listening).toBe(false)
+          expect(
+            await new Promise<number>((resolve, reject) => {
+              model!.server.getConnections((error, count) =>
+                error ? reject(error) : resolve(count),
+              )
+            }),
+          ).toBe(0)
+          expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
+        } finally {
+          await bridge.stop()
+          await rm(root, { recursive: true, force: true })
+        }
+      },
+    )
   }
 
   it('rejects unsupported response scenarios before acquiring resources', async () => {
