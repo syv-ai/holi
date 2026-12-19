@@ -751,9 +751,8 @@ contains path-gated portable mobile checks; mobile has no dedicated native runti
 The installed app updates itself from published feeds ([updates](features/updates.md)).
 There is no Docker, database or compose file.
 
-The repository has six workflow files: CI, Release, Pages deployment, pull-request
-author assignment, native Codex job acceptance and native Claude print job
-acceptance. The native job workflows run `pnpm smoke:production-app` with
+Workflows cover CI, Release, Pages deployment, pull-request author assignment and
+native agent acceptance. The native job workflows run `pnpm smoke:production-app` with
 `--scenario codex-job-banner` or `--scenario claude-print-job` on hosted Linux workers
 with owned desktops and verified descendant containment. Two synthetic vaults use
 bounded loopback-only Responses or Messages completions to verify actual job

@@ -105,6 +105,8 @@ jobs:
           test -x apps/desktop/node_modules/electron/dist/electron
           libraries=$(ldd apps/desktop/node_modules/electron/dist/electron)
           if grep -Fq "not found" <<< "$libraries"; then printf "%s\n" "$libraries" >&2; exit 1; fi
+      - name: Verify native fixture contracts
+        run: node --test --test-concurrency=1 apps/desktop/scripts/production-model-transport.test.mjs apps/desktop/scripts/production-native-processes.test.mjs apps/desktop/scripts/production-app-claude.test.mjs apps/desktop/scripts/run-production-app-acceptance.test.mjs
       - name: Run contained production acceptance
         id: acceptance
         continue-on-error: true
