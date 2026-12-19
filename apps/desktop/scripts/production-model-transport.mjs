@@ -343,9 +343,16 @@ export async function prepareProductionModelTransport({ port, completion, comple
                     text.includes('<cwd>' + completion.cwd + '</cwd>')))))
           )
         }
+        const claudeBetaRoute = request.url === '/v1/messages?beta=true'
+        const claudeTrailingContext = (item) =>
+          item?.role === 'system' &&
+          typeof textOf(item.content) === 'string' &&
+          textOf(item.content).length > 0
         const conversation = Array.isArray(messages)
           ? claude
-            ? messages
+            ? messages.at(-1)?.role === 'system' && claudeTrailingContext(messages.at(-1))
+              ? messages.slice(0, -1)
+              : messages
             : messages.filter((item) => !nativeContext(item))
           : null
         const expected = completion.turns[reservedCount]
@@ -381,10 +388,10 @@ export async function prepareProductionModelTransport({ port, completion, comple
             stream: typeof body?.stream === 'boolean' ? body.stream : typeof body?.stream,
             modelType: body?.model === null ? 'null' : typeof body?.model,
             maxTokensType: body?.max_tokens === null ? 'null' : typeof body?.max_tokens,
-            roles: Array.isArray(messages)
-              ? messages.slice(0, 32).map((item) => boundedType(item?.role))
+            roles: Array.isArray(conversation)
+              ? conversation.slice(0, 32).map((item) => boundedType(item?.role))
               : null,
-            messageCount: Array.isArray(messages) ? messages.length : null,
+            messageCount: Array.isArray(conversation) ? conversation.length : null,
             userContent: userItems.map((item) => ({
               contentType: Array.isArray(item.content) ? 'array' : typeof item.content,
               textLength:
@@ -403,7 +410,8 @@ export async function prepareProductionModelTransport({ port, completion, comple
             expectedPromptUserIndex: matchingUserText < 0 ? null : matchingUserText,
             predicates: {
               method: request.method === 'POST',
-              path: request.url === '/v1/messages',
+              path: request.url === '/v1/messages' || claudeBetaRoute,
+              betaRouteAlias: claudeBetaRoute,
               bodyObject: !!body && typeof body === 'object' && !Array.isArray(body),
               stream: body?.stream === true,
               model: typeof body?.model === 'string' && body.model.length > 0,
@@ -428,22 +436,25 @@ export async function prepareProductionModelTransport({ port, completion, comple
                 conversation.every((item, index) => textOf(item.content) === expectedText[index]),
               systemShape:
                 body?.system === undefined ||
-                typeof body.system === 'string' ||
+                (typeof body.system === 'string' && body.system.length > 0) ||
                 (Array.isArray(body.system) &&
+                  body.system.length > 0 &&
                   body.system.every(
-                    (block) => block && block.type === 'text' && typeof block.text === 'string',
+                    (block) =>
+                      block &&
+                      block.type === 'text' &&
+                      typeof block.text === 'string' &&
+                      block.text.length > 0,
                   )),
             },
           }
         }
         const valid =
           request.method === 'POST' &&
-          request.url ===
-            (completion.provider === 'claude'
-              ? '/v1/messages'
-              : completion.provider === 'codex'
-                ? '/v1/responses'
-                : '/v1/chat/completions') &&
+          (completion.provider === 'claude'
+            ? request.url === '/v1/messages' || claudeBetaRoute
+            : request.url ===
+              (completion.provider === 'codex' ? '/v1/responses' : '/v1/chat/completions')) &&
           body &&
           body.stream === true &&
           (!claude ||
@@ -452,10 +463,15 @@ export async function prepareProductionModelTransport({ port, completion, comple
               Number.isSafeInteger(body.max_tokens) &&
               body.max_tokens > 0 &&
               (body.system === undefined ||
-                typeof body.system === 'string' ||
+                (typeof body.system === 'string' && body.system.length > 0) ||
                 (Array.isArray(body.system) &&
+                  body.system.length > 0 &&
                   body.system.every(
-                    (block) => block && block.type === 'text' && typeof block.text === 'string',
+                    (block) =>
+                      block &&
+                      block.type === 'text' &&
+                      typeof block.text === 'string' &&
+                      block.text.length > 0,
                   ))))) &&
           reservedCount < completion.turns.length &&
           Array.isArray(conversation) &&
