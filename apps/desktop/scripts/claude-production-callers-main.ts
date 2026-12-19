@@ -254,7 +254,14 @@ async function run() {
             { params(raw: unknown): unknown; run(ctx: unknown, params: unknown): unknown }
           >
         )[name]!
+        const observed = protocol.get(terminalId)
+        const replayOffset = observed?.output.length
         data = await capability.run({ remote, root: context!.vault }, capability.params(params))
+        if (name === 'agent.attach') {
+          assert(observed && replayOffset !== undefined && typeof data === 'string')
+          observed.output =
+            observed.output.slice(0, replayOffset) + data + observed.output.slice(replayOffset)
+        }
       }
       return { ok: true, data }
     } catch (error) {
