@@ -51,6 +51,7 @@ function fakePages(ids: string[] = []) {
     scroll: vi.fn(async (id) => ({ ...open.get(id)!, atEnd: true })),
     screenshot: vi.fn(async () => new Uint8Array([137, 80, 78, 71])),
     still: vi.fn(async () => 'data:image/jpeg;base64,AAAA'),
+    zoom: vi.fn(() => 1),
   }
   const registry = createCapabilityRegistry()
   registry.register(BROWSER_NAMESPACES, browserCapabilities(pages))

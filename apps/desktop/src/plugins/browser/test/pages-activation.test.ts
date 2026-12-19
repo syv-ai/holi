@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -106,6 +106,7 @@ vi.mock('electron', () => {
       reload: vi.fn(),
       stop: vi.fn(),
       loadURL: vi.fn(async () => {}),
+      setZoomFactor: vi.fn(),
       executeJavaScriptInIsolatedWorld: vi.fn(
         async (_world: number, scripts: { code: string }[]) => {
           const code = scripts.at(-1)?.code ?? ''
@@ -1063,7 +1064,7 @@ async function hostRig() {
     }
   }
   const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
-  return { host, window, sent, call, place, block, tick, listeners }
+  return { host, window, sent, call, place, block, tick, listeners, root }
 }
 
 const box = { x: 0, y: 0, width: 100, height: 100 }
@@ -1207,6 +1208,35 @@ describe('production browser activation and host event queues', () => {
         .defaultPrevented,
     ).toBe(false)
     expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+  })
+
+  it('zooms every browser page from a page, remembered for later tabs, and not Holi', async () => {
+    const h = await hostRig()
+    await h.call('A', 'open', { reopen: 'same', shown: true })
+    await h.call('B', 'open', { reopen: 'other' })
+    await h.tick()
+    h.place('A', box)
+    await h.tick()
+    const [page, otherVault] = native.views
+
+    const zoomIn = page.webContents.emit('before-input-event', { ...command, key: '=' })
+    await h.tick()
+    expect(zoomIn.defaultPrevented).toBe(true)
+    expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+    expect(h.window.webContents.focus).not.toHaveBeenCalled()
+    expect(page.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+    expect(otherVault.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+
+    await h.call('A', 'open', { reopen: 'later' })
+    const later = native.views[2]
+    later.webContents.emit('did-navigate')
+    expect(later.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+
+    await vi.waitFor(async () =>
+      expect(JSON.parse(await readFile(join(h.root, 'browser-zoom.json'), 'utf8'))).toEqual({
+        factor: 1.1,
+      }),
+    )
   })
 
   it('leaves plain command-W to the native menu and routes modified command-W', async () => {

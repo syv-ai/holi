@@ -18,6 +18,7 @@ import {
   type PageRead,
   type ScrollTo,
 } from '../shared/page'
+import type { ZoomStep } from '../shared/zoom'
 
 export const BROWSER_NAMESPACES = ['browser'] as const
 
@@ -46,6 +47,7 @@ export interface Pages {
   scroll(id: string, to: ScrollTo): Promise<PageInfo & { atEnd: boolean }>
   screenshot(id: string): Promise<Uint8Array>
   still(id: string): Promise<string | null>
+  zoom(step?: ZoomStep): number
 }
 
 export interface BrowserHintPages extends Pages {
@@ -322,6 +324,18 @@ export function browserCapabilities(pages: Pages) {
       doors: ['ui'],
       params: tabParams,
       run: async (_ctx, p) => pages.stop(at(p.tab)),
+    }),
+
+    'browser.zoom': cap({
+      doors: ['ui'],
+      params: (raw): { step?: ZoomStep } => {
+        const step = optionalStringParam(paramsObject(raw), 'step')
+        if (step === undefined) return {}
+        if (step !== 'in' && step !== 'out' && step !== 'reset')
+          throw new CapabilityError('BAD_REQUEST', `not a zoom step: ${step}`)
+        return { step }
+      },
+      run: async (_ctx, { step }) => ({ factor: pages.zoom(step) }),
     }),
 
     'browser.close': cap({

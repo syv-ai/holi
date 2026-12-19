@@ -48,8 +48,8 @@ native frame ownership with the browser’s child-frame controls rather than tak
 another consumer’s debugger. The pinned rule source, action boundary and tradeoffs
 are in [ADR 0023](../adr/0023-maintained-isolated-browser-consent.md).
 
-**Its keys.** While a page has the keyboard, ⌘L goes to the address bar, ⌘R reloads and ⌘[ and ⌘] go
-back and forward; the editing keys (⌘A, ⌘C, ⌘V, ⌘X, ⌘Z, ⌘Y) are the page's; any other ⌘ key is
+**Its keys.** While a page has the keyboard, ⌘L goes to the address bar, ⌘R reloads, ⌘[ and ⌘] go
+back and forward, and ⌘+, ⌘- and ⌘0 zoom the pages (below), not Holi; the editing keys (⌘A, ⌘C, ⌘V, ⌘X, ⌘Z, ⌘Y) are the page's; any other ⌘ key is
 pressed again in Holi's window, so ⌘K and the rest work from a page. Plain ⌘W stays with the
 native menu's Close Tab accelerator; Alt-⌘W is replayed to Holi. Ctrl stands for ⌘ off macOS.
 The current split focus chords (Alt arrows, or Alt H/L in Vim mode) also work from
@@ -60,11 +60,21 @@ presentation leases and shell revisions guard queued delivery
 A right-click has a small menu of its own: open a link in a new tab or the system browser, copy,
 paste, back, forward, reload.
 
-**The tab.** Back, Forward, Reload (Stop while loading), the address bar and Open in your browser. A
+**The tab.** Back, Forward, Reload (Stop while loading), the address bar, Open in your browser and a
+More menu with the zoom. A
 typed address is read by `addressFor`: a web address as it is, a bare host over https (http for
 `localhost`), anything else a DuckDuckGo search. A new tab is the empty state, its address bar
 focused; a page that failed is an alert with Retry; a tab whose page is on its way is a skeleton. New
 Browser Tab is in the command menu. A tab is named by its page's title, then its host.
+
+**One zoom for every page.** Web pages have a zoom of their own, apart from Holi's: one level for
+every site and every tab, stepped through Chromium's levels from 25% to 500% (`shared/zoom.ts`) by
+⌘+, ⌘- and ⌘0 in a page or the tab's More menu, which shows the level. Main keeps it
+(`main/zoom.ts`) in `browser-zoom.json` in this machine's app data, so it is this person's on this
+machine, in every vault, as the browser session is, and never in a vault. A change applies to every
+open page and each page sets it again when it navigates, so a new tab or another site starts at the
+same level. Holi's own zoom (the View menu's keys while Holi has the keyboard) is unchanged. See
+[decision 0042](../adr/0042-one-browser-zoom-per-machine.md).
 
 **Tabs outlive a restart; pages do not.** Pages close with their vault. The shell keeps its tabs, and
 the address each page last showed is remembered on this machine (`localStorage`), so a tab from

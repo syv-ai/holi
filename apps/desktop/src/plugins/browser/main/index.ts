@@ -8,6 +8,7 @@ import {
   type Rect,
 } from './capabilities'
 import { browserSeed } from './seed'
+import { browserZoom } from './zoom'
 
 const combineLeases =
   (presentation: () => boolean, attachment?: () => boolean): (() => boolean) =>
@@ -24,7 +25,9 @@ export const browserMain: MainPlugin = {
   seed: browserSeed,
   async activate(ctx) {
     const { createPages } = await import('./pages')
+    const zoom = await browserZoom(ctx.userData)
     const pages = createPages({
+      zoom,
       window: () => ctx.window(),
       presentationLease: () => ctx.presentationLease(),
       onDisplayChange: (cb) => ctx.onDisplayChange(cb),
