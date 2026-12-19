@@ -1201,7 +1201,6 @@ try {
       const name = path + '-' + theme
       await painted(name + '-held', 'Held-open synthetic response.')
       if (cancelWhenNativeReady) {
-        child.kill('SIGTERM')
         await application.close()
         application = undefined
         shutdown = true
@@ -1350,6 +1349,7 @@ try {
             Math.max(0.04, ((frames[n + 1]?.at ?? frames[n].at + 500) - frames[n].at) / 1000),
         )
       }
+      lines.push("file '" + join(root, 'frames', frames.length - 1 + '.png') + "'")
       await writeFile(join(root, 'frames.ffconcat'), lines.join('\n'))
       const encoded = spawnSync(
         'ffmpeg',
@@ -1377,8 +1377,12 @@ try {
           .then((bytes) => bytes.length > 1000)
           .catch(() => false))
       ) {
-        failure =
-          'Interaction encoding failed: ' + (encoded.stderr || encoded.error || 'empty video')
+        failure = [
+          failure,
+          'Interaction encoding failed: ' + (encoded.stderr || encoded.error || 'empty video'),
+        ]
+          .filter(Boolean)
+          .join('; ')
         outcome = 'unverified'
       }
     } else {
@@ -1390,7 +1394,7 @@ try {
       outcome = 'unverified'
     }
   } catch (error) {
-    failure = 'Interaction recording failed: ' + error
+    failure = [failure, 'Interaction recording failed: ' + error].filter(Boolean).join('; ')
     outcome = 'unverified'
   }
   let native
