@@ -87,13 +87,19 @@ const replace = (from: number, to: number, slice: Slice): PrimitiveMutation => (
 const end = (item: Covered) => item.pos + item.node.nodeSize
 
 function coverage(state: EditorState, { first, last }: Span, kept: Block | null) {
+  const wholeItem = (node: ProseMirrorNode, pos: number) =>
+    LIST_ITEMS.includes(node.type.name) &&
+    !!node.firstChild?.isTextblock &&
+    node.content.content.slice(1).every((child) => child.type.isInGroup('list')) &&
+    inside(node.firstChild, pos + 1)
   const inside = (node: ProseMirrorNode, pos: number): boolean => {
     if (node.isTextblock)
       return pos + 1 !== kept?.from && pos + 1 >= first.from && pos + node.nodeSize - 1 <= last.to
+    if (wholeItem(node, pos)) return true
     let textblocks = 0
     let all = true
     node.descendants((child, offset) => {
-      if (!all || !child.isTextblock) return all
+      if (!all || !(child.isTextblock || LIST_ITEMS.includes(child.type.name))) return all
       textblocks++
       all = inside(child, pos + 1 + offset)
       return false
@@ -190,7 +196,7 @@ function cut(state: EditorState, span: Span, operator: 'd' | 'c'): Planned | Ref
     return finish(state, span, own, headPartial ? null : head, () => from)
   }
   const own = joins
-    ? [remove(first.from - 1, last.to)]
+    ? [remove(first.from, last.to + 1)]
     : [
         ...(headPartial ? [remove(first.from - 1, head.to)] : []),
         ...(tailPartial ? [remove(tail.from, last.to + 1)] : []),

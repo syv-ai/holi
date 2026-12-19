@@ -1837,13 +1837,12 @@ describe('rich-text Vim extension', () => {
   })
 
   it('deletes, changes and restores complete checked task items', () => {
-    const feedback = vi.fn()
     const ed = new Editor({
       extensions: [
         StarterKit,
         TaskList,
         RichTextTaskItem.configure({ nested: true }),
-        RichTextVim.configure({ enabled: false, editable: () => true, onFeedback: feedback }),
+        RichTextVim.configure({ enabled: false, editable: () => true }),
       ],
       content:
         '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>done</p><ul><li><p>nested</p></li></ul></li><li data-type="taskItem" data-checked="false"><p>next</p></li></ul>',
@@ -1855,14 +1854,6 @@ describe('rich-text Vim extension', () => {
       if (node.isText && node.text === 'done') done = pos
     })
     ed.commands.setTextSelection(done)
-    const whole = ed.state.doc
-    key(ed, 'd')
-    key(ed, 'd')
-    expect(ed.state.doc.eq(whole)).toBe(true)
-    expect(feedback).toHaveBeenCalledWith(
-      'Vim line range does not fit in this list; no text was changed',
-    )
-    key(ed, '2')
     key(ed, 'd')
     key(ed, 'd')
     expect(ed.state.doc.firstChild?.childCount).toBe(1)
@@ -1893,7 +1884,6 @@ describe('rich-text Vim extension', () => {
     })
     ed.commands.setTextSelection(restoredText)
     key(ed, 'V')
-    key(ed, 'j')
     key(ed, 'd')
     expect(ed.state.doc.firstChild?.childCount).toBe(1)
     expect(ed.state.doc.firstChild?.child(0).textContent).toBe('next')
@@ -2883,6 +2873,55 @@ describe('Vim line ranges over a note’s source lines', () => {
     caretOn(tasks.ed, 'detail')
     press(tasks.ed, '2 d d')
     expect(saved(tasks.ed)).toBe('- [ ] one')
+  })
+
+  it('cuts a list item with its nested items and puts a yanked one as a sibling', () => {
+    for (const [markdown, expected] of [
+      ['- a\n  - a1\n  - a2\n- b', '- b'],
+      ['- [ ] a\n  - [ ] a1\n- [ ] b', '- [ ] b'],
+      ['1. a\n   1. a1\n2. b', '1. b'],
+      ['- z\n- a\n  - a1', '- z'],
+    ] as const) {
+      for (const keys of ['d d', 'V d', 'V x']) {
+        const { ed, feedback } = note(markdown)
+        caretOn(ed, 'a')
+        press(ed, keys)
+        expect(feedback, `${keys} on ${markdown}`).not.toHaveBeenCalled()
+        expect(saved(ed), `${keys} on ${markdown}`).toBe(expected)
+      }
+    }
+
+    const twoParagraphs = note('- a\n\n  second\n- b')
+    caretOn(twoParagraphs.ed, 'a')
+    press(twoParagraphs.ed, 'd d')
+    expect(saved(twoParagraphs.ed)).toBe('- second\n- b')
+
+    const { ed } = note('- a\n  - n\n- b')
+    caretOn(ed, 'a')
+    press(ed, 'y y')
+    caretOn(ed, 'b')
+    press(ed, 'P')
+    expect(saved(ed)).toBe('- a\n  - n\n- a\n  - n\n- b')
+  })
+
+  it('keeps the separator after the line before a cut that joins two blocks', () => {
+    for (const markdown of ['a  \nb\n\nc\nd', 'a\nb\n\nc  \nd']) {
+      const { ed } = note(markdown)
+      caretOn(ed, 'b')
+      press(ed, 'd j')
+      expect(saved(ed)).toBe(`${markdown.split('b')[0]}d`)
+    }
+  })
+
+  it('puts a yanked list after a paragraph into the list that follows it', () => {
+    const { ed, feedback } = note('z\n\n- a')
+    caretOn(ed, 'a')
+    press(ed, 'y y')
+    caretOn(ed, 'z')
+    press(ed, 'p')
+    expect(feedback).not.toHaveBeenCalled()
+    expect(saved(ed)).toBe('z\n\n- a\n- a')
+    expect(note(saved(ed)).ed.getJSON()).toEqual(ed.getJSON())
   })
 
   it('refuses a visual put that would pull a quote line out of its quote', () => {

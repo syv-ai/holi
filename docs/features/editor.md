@@ -19,17 +19,20 @@ A `.md` file opens in ReUI's rich-text editor (`rich-text-editor-2`, Tiptap) rat
   (`rich-text-vim-lines.ts`); `x` in visual mode is `d`. A range that starts or ends partway
   through a block is cut at the line break there, so `dj` or `Vjd` across two paragraphs
   takes only the lines it covers, and blocks it covers whole go with it. In a list a range
-  takes only the lines it covers: an item goes whole only when all its lines are covered,
-  and a range that would leave an item with no paragraph to start it (`dd` on a parent item
-  whose nested items stay) is refused. A range may cross list items but not table cells. When
-  what is left of the last block would join the first, the two must be the same kind of
-  block (type, heading level and code language) in the same place: two headings of
+  takes only the lines it covers: an item goes whole when all its lines are covered, or when
+  its first paragraph is and everything else in it is nested lists, so `dd` on a parent item
+  takes its nested items too and `yy` on it puts back a sibling item. A range may cross list
+  items but not table cells. When what is left of the last block would join the first, the
+  two must be the same kind of block (type, heading level and code language) in the same
+  place: two headings of
   different levels, code blocks in different languages, or a paragraph followed by a quote
   are refused, while a quote's paragraph takes the lines of a plain paragraph after it, as
   Markdown's lazy continuation does, and the cut items of one list join into the first.
   `c` leaves one empty line, so a first block it covers whole stays as an empty block of
-  its kind. A yank never joins anything and always works. A visual `p` puts the register's
-  lines where the covered lines were: after the kept lines of the first block, else before
+  its kind. A yank never joins anything and is refused only where its range crosses a table
+  cell. A list put next to a list of the same kind joins it, as Markdown reads the two. A
+  visual `p` puts the register's lines where the covered lines were: after the kept lines of
+  the first block, else before
   those of the last block, else in the first block; a register block that would join a
   block of another kind is refused. `o` in a wrapped paragraph and a `p` of yanked lines add a
   source line, or a hard break in a paragraph that already uses them or in a table cell, and

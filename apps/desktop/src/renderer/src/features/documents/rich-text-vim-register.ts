@@ -1,6 +1,7 @@
 import { Fragment, Slice } from '@tiptap/pm/model'
 import type { Node as ProseMirrorNode, Schema } from '@tiptap/pm/model'
-import { TextSelection } from '@tiptap/pm/state'
+import { TextSelection, type Transaction } from '@tiptap/pm/state'
+import { canJoin } from '@tiptap/pm/transform'
 import type { EditorView } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
 import {
@@ -60,6 +61,22 @@ function repeatVimRegister(
     Fragment.empty,
   )
   return new Slice(content, register.content.openStart, register.content.openEnd)
+}
+
+function insertLines(tr: Transaction, pos: number, content: Slice) {
+  tr.replaceRange(pos, pos, content)
+  if (!tr.docChanged) return pos
+  const inserted = tr.steps.length
+  for (const at of [tr.mapping.map(pos, 1), tr.mapping.map(pos, -1)]) {
+    const $at = tr.doc.resolve(at)
+    if (
+      $at.nodeBefore?.type.isInGroup('list') &&
+      $at.nodeBefore.type === $at.nodeAfter?.type &&
+      canJoin(tr.doc, at)
+    )
+      tr.join(at)
+  }
+  return tr.mapping.slice(inserted).map(pos)
 }
 
 export function replaceVimRegisterSelection(
@@ -233,14 +250,17 @@ export function pasteVimRegister(
         }
       }
     } else if (line && pasteRegister.linewise && nested) {
-      const tr = closeHistory(view.state.tr.replaceRange(pos, pos, pasteRegister.content))
+      const tr = closeHistory(view.state.tr)
+      const caret = insertLines(tr, pos, pasteRegister.content)
       try {
         tr.doc.check()
         if (!tr.docChanged) throw new Error('empty replacement')
         closeHistoryBoundary()
         view.dispatch(
           tr
-            .setSelection(TextSelection.near(tr.doc.resolve(Math.min(pos, tr.doc.content.size)), 1))
+            .setSelection(
+              TextSelection.near(tr.doc.resolve(Math.min(caret, tr.doc.content.size)), 1),
+            )
             .scrollIntoView(),
         )
         updateCount()
@@ -249,12 +269,14 @@ export function pasteVimRegister(
       }
     } else {
       closeHistoryBoundary()
-      const insertion = view.state.tr.replaceRange(pos, pos, pasteRegister.content)
-      const tr = closeHistory(insertion)
+      const tr = closeHistory(view.state.tr)
+      const caret = insertLines(tr, pos, pasteRegister.content)
       try {
         tr.doc.check()
         if (!tr.docChanged) throw new Error('empty replacement')
-        view.dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(pos), 1)).scrollIntoView())
+        view.dispatch(
+          tr.setSelection(TextSelection.near(tr.doc.resolve(caret), 1)).scrollIntoView(),
+        )
         closeHistoryBoundary()
         updateCount()
       } catch {
