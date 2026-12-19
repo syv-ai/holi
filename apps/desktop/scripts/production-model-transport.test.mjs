@@ -727,6 +727,8 @@ test('Claude refuses malformed extra messages and noncanonical route queries wit
       ],
       [{ role: 'system', content: 'misplaced' }, ...base.messages],
       [...base.messages, { role: 'system', content: [{ type: 'image', source: {} }] }],
+      [...base.messages, { role: 'system', content: [{ type: 'input_text', text: 'context' }] }],
+      [...base.messages, { role: 'system', content: [{ type: 'output_text', text: 'context' }] }],
       [...base.messages, { role: 'user', content: 'extra' }],
       [...base.messages, { role: 'developer', content: 'extra' }],
       [...base.messages, { role: 'assistant', content: 'extra' }],

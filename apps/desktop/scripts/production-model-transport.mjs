@@ -346,7 +346,11 @@ export async function prepareProductionModelTransport({ port, completion, comple
         const claudeBetaRoute = request.url === '/v1/messages?beta=true'
         const claudeTrailingContext = (item) =>
           item?.role === 'system' &&
-          typeof textOf(item.content) === 'string' &&
+          (typeof item.content === 'string' ||
+            (Array.isArray(item.content) &&
+              item.content.every(
+                (block) => block?.type === 'text' && typeof block.text === 'string',
+              ))) &&
           textOf(item.content).length > 0
         const conversation = Array.isArray(messages)
           ? claude
@@ -436,15 +440,10 @@ export async function prepareProductionModelTransport({ port, completion, comple
                 conversation.every((item, index) => textOf(item.content) === expectedText[index]),
               systemShape:
                 body?.system === undefined ||
-                (typeof body.system === 'string' && body.system.length > 0) ||
+                typeof body.system === 'string' ||
                 (Array.isArray(body.system) &&
-                  body.system.length > 0 &&
                   body.system.every(
-                    (block) =>
-                      block &&
-                      block.type === 'text' &&
-                      typeof block.text === 'string' &&
-                      block.text.length > 0,
+                    (block) => block && block.type === 'text' && typeof block.text === 'string',
                   )),
             },
           }
@@ -463,15 +462,10 @@ export async function prepareProductionModelTransport({ port, completion, comple
               Number.isSafeInteger(body.max_tokens) &&
               body.max_tokens > 0 &&
               (body.system === undefined ||
-                (typeof body.system === 'string' && body.system.length > 0) ||
+                typeof body.system === 'string' ||
                 (Array.isArray(body.system) &&
-                  body.system.length > 0 &&
                   body.system.every(
-                    (block) =>
-                      block &&
-                      block.type === 'text' &&
-                      typeof block.text === 'string' &&
-                      block.text.length > 0,
+                    (block) => block && block.type === 'text' && typeof block.text === 'string',
                   ))))) &&
           reservedCount < completion.turns.length &&
           Array.isArray(conversation) &&
