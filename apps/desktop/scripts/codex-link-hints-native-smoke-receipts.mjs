@@ -46,7 +46,23 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       stage.stream.started === true &&
       stage.stream.closed === closed &&
       stage.stream.completed === completed &&
-      stage.requestCount === requestCount &&
+      stage.turnRequestCount === requestCount &&
+      Array.isArray(stage.requests) &&
+      stage.requests.length <= 128 &&
+      stage.requestCount === stage.requests.length &&
+      stage.requests.filter((request) => request?.source === 'user').length === requestCount &&
+      stage.requests.every(
+        (request, index) =>
+          request?.index === index + 1 &&
+          ['user', 'thread_title'].includes(request.source) &&
+          isNonemptyString(request.threadId),
+      ) &&
+      Number.isSafeInteger(stage.stream.requestIndex) &&
+      stage.stream.requestIndex > 0 &&
+      isNonemptyString(stage.stream.threadId) &&
+      stage.stream.threadId === stagesForReceipt[0]?.stream?.threadId &&
+      stage.requests[stage.stream.requestIndex - 1]?.source === 'user' &&
+      stage.requests[stage.stream.requestIndex - 1]?.threadId === stage.stream.threadId &&
       Array.isArray(stage.opened) &&
       stage.opened.every(isNonemptyString) &&
       sameJson(stage.opened, stagesForReceipt[0]?.opened) &&
@@ -108,6 +124,14 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !validStage(stagesForReceipt[1], 1, 1, true, false) ||
       !validStage(stagesForReceipt[2], 2, 2, true, true) ||
       !stagesForReceipt.every(sameIdentity) ||
+      stagesForReceipt[1].stream.requestIndex !== stagesForReceipt[0].stream.requestIndex ||
+      stagesForReceipt[2].stream.requestIndex <= stagesForReceipt[1].stream.requestIndex ||
+      !stagesForReceipt[0].requests.every((request, index) =>
+        sameJson(request, stagesForReceipt[1].requests[index]),
+      ) ||
+      !stagesForReceipt[1].requests.every((request, index) =>
+        sameJson(request, stagesForReceipt[2].requests[index]),
+      ) ||
       !prefix ||
       escapeDelta?.length !== 1 ||
       escapeDelta[0].id !== owner.terminalId ||

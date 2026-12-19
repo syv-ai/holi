@@ -198,8 +198,14 @@ const interruptionReceipt = (path, theme) => {
     native: structuredClone(native),
     launch: structuredClone(launch),
     launchCount: 1,
-    stream,
-    requestCount,
+    stream: { ...stream, requestIndex: stream.ordinal === 1 ? 1 : 3, threadId: 'native-thread' },
+    turnRequestCount: requestCount,
+    requestCount: requestCount + 1,
+    requests: [
+      { index: 1, source: 'user', threadId: 'native-thread' },
+      { index: 2, source: 'thread_title', threadId: 'title-thread' },
+      ...(requestCount === 2 ? [{ index: 3, source: 'user', threadId: 'native-thread' }] : []),
+    ],
     opened: [],
     writes,
     recognized,
@@ -250,10 +256,28 @@ test('accepts complete active-response interruption and recovery matrix', () => 
 test('rejects interruption evidence that could mistake completion or stale recovery for success', () => {
   const cases = [
     (r) => {
+      r.interrupted.stream.threadId = 'different-thread'
+    },
+    (r) => {
+      r.recovery.stream.requestIndex = 2
+    },
+    (r) => {
+      r.held.requests[1].source = 'user'
+    },
+    (r) => {
+      r.interrupted.requests[0].threadId = 'replacement-thread'
+    },
+    (r) => {
+      r.held.requestCount = 1
+    },
+    (r) => {
+      r.recovery.requests = []
+    },
+    (r) => {
       r.interrupted.stream.closed = false
     },
     (r) => {
-      r.interrupted.requestCount = 2
+      r.interrupted.turnRequestCount = 2
     },
     (r) => {
       r.recovery.stream.ordinal = 1

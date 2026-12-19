@@ -1100,13 +1100,31 @@ try {
   }
   const painted = async (name, marker) =>
     until(async (current) => {
-      if (!normalizedText(current.output).includes(normalizedText(marker))) return false
+      if (
+        !normalizedText(stripVTControlCharacters(current.output)).includes(normalizedText(marker))
+      )
+        return false
       await page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
       )
       await snapshot(name)
       return normalizedText(recognize(name).join(' ')).includes(normalizedText(marker))
     }, 'painted ' + marker)
+  const requestLineage = (current) =>
+    current.modelRequests.map(({ modelRequest }, index) => {
+      const metadata = JSON.parse(modelRequest.client_metadata['x-codex-turn-metadata'])
+      assert(
+        ['user', 'thread_title'].includes(metadata.thread_source),
+        'Unexpected native request source',
+      )
+      return { index: index + 1, source: metadata.thread_source, threadId: metadata.thread_id }
+    })
+  const turnResponses = (current) => {
+    const requests = requestLineage(current)
+    return current.modelResponses.filter(
+      (response) => requests[response.requestIndex - 1].source === 'user',
+    )
+  }
   const observeInterruption = async (current, streamIndex, image, caller, theme) => {
     const renderer = await page.evaluate(() => window.codexHintFixtureState())
     assert.equal(renderer.path, caller)
@@ -1136,7 +1154,8 @@ try {
         /^(\d+)\s+(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/,
       )
     assert(stat, 'Native process identity unavailable')
-    const response = current.modelResponses[streamIndex]
+    const response = turnResponses(current)[streamIndex]
+    const requests = requestLineage(current)
     assert(response, 'Native response observation unavailable')
     return {
       owner: {
@@ -1157,12 +1176,16 @@ try {
       launch: { pid, contextIndex: current.owners.length - 1, argv: producer.argv },
       launchCount: current.nativePids.length,
       stream: {
-        ordinal: response.requestIndex,
+        ordinal: streamIndex + 1,
+        requestIndex: response.requestIndex,
+        threadId: requests[response.requestIndex - 1].threadId,
         started: true,
         closed: response.state !== 'held',
         completed: response.completionSent,
       },
       requestCount: current.modelRequests.length,
+      turnRequestCount: turnResponses(current).length,
+      requests,
       opened: current.opened,
       writes: current.writes,
       recognized: recognize(image),
@@ -1196,7 +1219,7 @@ try {
         'terminal focus report settled',
       )
       const held = await proof()
-      assert.equal(held.modelResponses[0].state, 'held')
+      assert.equal(turnResponses(held)[0].state, 'held')
       const heldStage = await observeInterruption(held, 0, name + '-held', path, theme)
       const eventCount = await page.evaluate(() => window.codexHintFixtureState().keyEvents.length)
       await page.keyboard.press('Escape')
@@ -1205,7 +1228,7 @@ try {
         eventCount,
       )
       const interrupted = await until(
-        (current) => current.modelResponses[0]?.state === 'cancelled',
+        (current) => turnResponses(current)[0]?.state === 'cancelled',
         'native in-flight cancellation',
       )
       await snapshot(name + '-interrupted')
@@ -1220,12 +1243,14 @@ try {
       await page.keyboard.insertText(prompt)
       await page.keyboard.press('Enter')
       await until(
-        (current) => current.modelResponses[1]?.state === 'completed',
+        (current) => turnResponses(current)[1]?.state === 'completed',
         'native recovery response',
       )
       await painted(name + '-recovered', 'https://example.invalid/fixture')
       const recovered = await proof()
-      const content = recovered.modelRequests[1]?.modelRequest.input
+      const content = recovered.modelRequests[
+        turnResponses(recovered)[1].requestIndex - 1
+      ]?.modelRequest.input
         ?.filter((item) => item.role === 'user')
         .at(-1)?.content
       const receivedPrompt =
@@ -1356,7 +1381,7 @@ try {
         outcome = 'unverified'
       }
     } else {
-      failure = 'Required interaction video has no captured frames'
+      failure ??= 'Required interaction video has no captured frames'
       outcome = 'unverified'
     }
     if (outcome === 'pass' && !frames.length) {
