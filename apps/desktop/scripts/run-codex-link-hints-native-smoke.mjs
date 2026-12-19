@@ -12,6 +12,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { externalizeDepsPlugin } from 'electron-vite'
 import { verifyCodexTuiProvenance } from '../../../scripts/codex-tui-provenance.mjs'
+import { validateAccountTransitionReceipts } from './codex-link-hints-native-smoke-receipts.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
@@ -408,21 +409,155 @@ try {
   for (const [name, away, back] of [
     ['provider', { provider: 'claude' }, { provider: 'codex' }],
     ['owner', { owner: null }, { owner: 'p0123456789ab' }],
-    ['account', { account: 'other' }, { account: 'isolated-native-fixture' }],
     ['vault', { remote: 'other/vault' }, { remote: 'fixture/codex-links' }],
     ['hidden', { visible: false }, { visible: true }],
     ['disposed-view', { path: 'agents' }, { path: 'surface' }],
   ]) {
-    const label = await hints(),
-      before = (await proof()).opened.length
+    const stale = await hints()
+    const before = (await proof()).opened.length
     await controls(away)
     await controls(back)
-    await page.keyboard.type(label)
+    await page.keyboard.type(stale)
     await captureFrame()
     assert.equal((await proof()).opened.length, before, name + ' revived stale target')
     await cancel()
     cases.push({ action: name + '-a-b-a-rejected', status: 'pass' })
   }
+  const accountReceipts = []
+  for (const path of ['surface', 'agents']) {
+    for (const theme of ['light', 'dark']) {
+      await controls({ path, theme, account: 'isolated-native-fixture' })
+      if (path === 'agents')
+        await page.locator('[data-agents-main="session"] [data-session-terminal]').waitFor()
+      const retained = await hints()
+      assert(
+        await page.evaluate(() => window.codexHintRemember()),
+        'Could not retain actual target',
+      )
+      const baseline = await proof()
+      const startingOpened = baseline.opened.length
+      const observe = async (stage, account, writesBefore) => {
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        )
+        const renderedAccount = await page
+          .locator('[data-fixture-account]')
+          .getAttribute('data-fixture-account')
+        assert.equal(renderedAccount, account)
+        const current = await proof()
+        const currentWrites = current.writes.map(({ id, data }) => ({ id, data }))
+        const baselineWrites = writesBefore.map(({ id, data }) => ({ id, data }))
+        const state = await page.evaluate(() => window.codexHintFixtureState())
+        assert.equal(state.account.login, account)
+        assert.equal(state.sessions[0].id, 'p0123456789ab')
+        assert.equal(state.terminals[0]?.launchedFor, state.sessions[0].id)
+        assert.equal(state.terminals[0].id, current.terminalId)
+        assert.equal(state.sessions[0].id, current.sessionId)
+        assert.equal(
+          await page.locator('[data-session-terminal]').getAttribute('data-session-terminal'),
+          current.terminalId,
+        )
+        const nativePid = current.nativePids.at(-1)
+        assert(Number.isInteger(nativePid) && nativePid > 1)
+        const ps = spawnSync(
+          '/bin/ps',
+          ['-o', 'ppid=,pgid=,lstart=,command=', '-p', String(nativePid)],
+          { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } },
+        )
+        assert.equal(ps.status, 0)
+        const match = ps.stdout
+          .trim()
+          .match(
+            /^(\d+)\s+(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/,
+          )
+        assert(match)
+        const native = {
+          pid: nativePid,
+          ppid: Number(match[1]),
+          pgid: Number(match[2]),
+          start: match[3],
+          command: match[4],
+          alive: true,
+        }
+        assert.deepEqual(currentWrites, baselineWrites, 'Hint input changed Codex PTY writes')
+        return {
+          stage,
+          account,
+          renderedAccount,
+          sessionId: state.sessions[0].id,
+          terminalId: state.terminals[0].id,
+          native,
+          opened: current.opened.slice(startingOpened),
+          writesBefore,
+          writes: currentWrites,
+        }
+      }
+      const inputBaseline = async () => {
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        )
+        return (await proof()).writes.map(({ id, data }) => ({ id, data }))
+      }
+      const stages = [await observe('initial-a', 'isolated-native-fixture', await inputBaseline())]
+      await snapshot('account-' + path + '-' + theme + '-initial-a')
+      await controls({ account: 'other' })
+      await page.locator('[data-fixture-account="other"]').waitFor()
+      const beforeB = await inputBaseline()
+      await page.keyboard.type(retained)
+      assert.equal(
+        (await proof()).opened.length,
+        startingOpened,
+        'retained callback opened under B',
+      )
+      assert.equal(
+        await page.evaluate(() => window.codexHintActivateRemembered()),
+        false,
+        'retained callback accepted under B',
+      )
+      stages.push(await observe('rejected-b', 'other', beforeB))
+      await snapshot('account-' + path + '-' + theme + '-rejected-b')
+      await cancel()
+      await controls({ account: 'isolated-native-fixture' })
+      await page.locator('[data-fixture-account="isolated-native-fixture"]').waitFor()
+      const beforeRestored = await inputBaseline()
+      await page.keyboard.type(retained)
+      assert.equal(
+        (await proof()).opened.length,
+        startingOpened,
+        'retained callback revived on restored A',
+      )
+      assert.equal(
+        await page.evaluate(() => window.codexHintActivateRemembered()),
+        false,
+        'retained callback accepted on restored A',
+      )
+      stages.push(await observe('rejected-restored-a', 'isolated-native-fixture', beforeRestored))
+      await snapshot('account-' + path + '-' + theme + '-rejected-restored-a')
+      await cancel()
+      const fresh = await hints()
+      const beforeFresh = await inputBaseline()
+      await page.keyboard.type(fresh)
+      const activated = await until(
+        (current) => current.opened.length === startingOpened + 1,
+        'fresh account hint activation',
+      )
+      assert.equal(activated.opened.at(-1), 'https://example.invalid/fixture')
+      stages.push(await observe('fresh-activation', 'isolated-native-fixture', beforeFresh))
+      await snapshot('account-' + path + '-' + theme + '-fresh-activation')
+      accountReceipts.push({
+        path,
+        theme,
+        action: 'account-a-b-a-fresh-activation',
+        status: 'pass',
+        stages,
+      })
+      cases.push(accountReceipts.at(-1))
+      await cancel()
+    }
+  }
+  validateAccountTransitionReceipts(accountReceipts)
   let label = await hints(),
     before = await proof()
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
