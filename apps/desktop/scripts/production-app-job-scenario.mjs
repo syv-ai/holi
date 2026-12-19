@@ -191,10 +191,39 @@ export async function runProductionJobScenario({
       },
       { binding: true },
     )
-  const processKeys = (rows) =>
-    rows
-      .map(({ pid, startTicks, executable, cwd }) => ({ pid, startTicks, executable, cwd }))
-      .sort((a, b) => a.pid - b.pid)
+  const listingObservations = new Map()
+  const processKeys = (rows) => {
+    const agents = []
+    for (const row of rows) {
+      const readOnlyListing =
+        isClaude &&
+        (JSON.stringify(row.args) === JSON.stringify(['agents', '--json', '--all']) ||
+          JSON.stringify(row.args) === JSON.stringify(['agents', '--json']))
+      if (readOnlyListing) {
+        const proof = {
+          pid: row.pid,
+          startTicks: row.startTicks,
+          cwd: row.cwd,
+          executable: row.executable,
+          args: row.args,
+        }
+        const key = JSON.stringify(proof)
+        if (!listingObservations.has(key)) {
+          assert(listingObservations.size < 32, 'Too many Claude listing observations')
+          listingObservations.set(key, proof)
+          result.readOnlyListingObservations = [...listingObservations.values()]
+        }
+      } else {
+        agents.push({
+          pid: row.pid,
+          startTicks: row.startTicks,
+          executable: row.executable,
+          cwd: row.cwd,
+        })
+      }
+    }
+    return agents.sort((a, b) => a.pid - b.pid)
+  }
   const observeNative = async (vault, sessionId, requestIndex) => {
     const vaultRoot = await realpath(vault.clone)
     const scope = createHash('sha256')
@@ -490,6 +519,7 @@ export async function runProductionJobScenario({
       jobId: alphaId,
       request: { ...native.requests[0] },
     })
+    signal.throwIfAborted()
     const alphaTitle = `Alpha active job ${randomUUID()}`
     assert.match(await notify(alpha, alphaId, alphaTitle), /^(notified|added to the inbox)$/)
     const alphaEntry = await notice(alpha, alphaId, alphaTitle)
