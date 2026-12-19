@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { validateAccountTransitionReceipts } from './pi-link-hints-native-smoke-receipts.mjs'
+import {
+  validateAccountTransitionReceipts,
+  validateActiveResponseInterruptionReceipts,
+} from './pi-link-hints-native-smoke-receipts.mjs'
 
 const receipt = (path, theme) => ({
   path,
@@ -29,6 +32,150 @@ const receipt = (path, theme) => ({
       writes: [],
     }),
   ),
+})
+
+const interruptionReceipt = (path, theme) => {
+  const owner = {
+    account: 'isolated-native-fixture',
+    remote: 'native-fixture/pi-links',
+    provider: 'pi',
+    sessionId: 'session',
+    terminalId: 'terminal',
+  }
+  const native = { pid: 123, ppid: 1, pgid: 123, start: 'start-123', command: 'pi', alive: true }
+  const launch = { pid: 123, contextIndex: 0, argv: ['pi', '--fixture'] }
+  const baseline = [{ id: 'terminal', data: 'prompt' }]
+  const interruptedWrites = [...baseline, { id: 'terminal', data: '\u001b' }]
+  const stage = (stream, requestCount, writes, recognized) => ({
+    owner: structuredClone(owner),
+    native: structuredClone(native),
+    launch: structuredClone(launch),
+    launchCount: 1,
+    stream,
+    requestCount,
+    opened: [],
+    writes,
+    recognized,
+  })
+  return {
+    path,
+    theme,
+    held: stage({ ordinal: 1, started: true, closed: false, completed: false }, 1, baseline, [
+      'Held-open synthetic response.',
+    ]),
+    interrupted: stage(
+      { ordinal: 1, started: true, closed: true, completed: false },
+      1,
+      interruptedWrites,
+      ['interrupted'],
+    ),
+    recovery: {
+      ...stage({ ordinal: 2, started: true, closed: true, completed: true }, 2, interruptedWrites, [
+        'Native fixture says hello.',
+      ]),
+      prompt: `Recovery ${path}-${theme}`,
+      receivedPrompt: `Recovery ${path}-${theme}`,
+    },
+    escape: {
+      key: 'Escape',
+      code: 'Escape',
+      trusted: true,
+      modifiers: { alt: false, ctrl: false, meta: false, shift: false },
+      target: 'terminal',
+      terminalId: 'terminal',
+    },
+  }
+}
+
+const interruptionMatrix = () =>
+  ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => interruptionReceipt(path, theme)),
+  )
+
+test('accepts complete active-response interruption and recovery matrix', () => {
+  const receipts = interruptionMatrix()
+  assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+})
+
+test('rejects interruption evidence that could mistake completion or stale recovery for success', () => {
+  const cases = [
+    (r) => {
+      r.held.stream.closed = true
+      r.held.stream.completed = true
+    },
+    (r) => {
+      r.interrupted.stream.completed = true
+    },
+    (r) => {
+      r.escape = undefined
+    },
+    (r) => {
+      r.escape.trusted = false
+    },
+    (r) => {
+      r.escape.terminalId = 'other'
+    },
+    (r) => {
+      r.escape.modifiers.ctrl = true
+    },
+    (r) => {
+      r.interrupted.writes[1].data = 'ESC'
+    },
+    (r) => {
+      r.recovery.receivedPrompt = `${r.recovery.prompt} stale`
+    },
+    (r) => {
+      r.recovery.receivedPrompt = `prefix ${r.recovery.prompt}`
+    },
+    (r) => {
+      r.recovery.stream.completed = false
+    },
+    (r) => {
+      r.recovery.recognized = ['']
+    },
+    (r) => {
+      r.held.owner.account = 'other'
+    },
+    (r) => {
+      r.interrupted.owner.remote = 'other/repo'
+    },
+    (r) => {
+      r.recovery.owner.provider = 'claude'
+    },
+    (r) => {
+      r.recovery.owner.sessionId = 'other-session'
+    },
+    (r) => {
+      r.recovery.owner.terminalId = 'other-terminal'
+    },
+    (r) => {
+      r.recovery.native.pid = 124
+      r.recovery.launch.pid = 124
+    },
+    (r) => {
+      r.recovery.native.start = 'reused-pid'
+    },
+    (r) => {
+      r.recovery.launch.argv = ['other']
+    },
+    (r) => {
+      r.recovery.launchCount = 2
+    },
+    (r) => {
+      r.interrupted.opened = ['https://example.invalid']
+    },
+    (r) => {
+      r.recovery.writes.push({ id: 'other', data: '\u001b' })
+    },
+  ]
+  for (const change of cases) {
+    const receipts = interruptionMatrix()
+    change(receipts[0])
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  }
+  const complete = interruptionMatrix()
+  assert.throws(() => validateActiveResponseInterruptionReceipts(complete.slice(1)))
+  assert.throws(() => validateActiveResponseInterruptionReceipts([...complete, complete[0]]))
 })
 
 test('accepts one complete live ownership receipt for each caller and theme', () => {

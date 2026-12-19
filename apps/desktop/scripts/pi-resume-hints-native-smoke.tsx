@@ -37,10 +37,33 @@ type Controls = {
   theme?: 'light' | 'dark'
   compact?: boolean
 }
-const keyEvents: Array<{ key: string; trusted: boolean }> = []
+const keyEvents: Array<{
+  key: string
+  code: string
+  modifiers: { alt: boolean; ctrl: boolean; meta: boolean; shift: boolean }
+  trusted: boolean
+  target: string
+  terminalId: string | null
+}> = []
 window.addEventListener(
   'keydown',
-  (event) => keyEvents.push({ key: event.key, trusted: event.isTrusted }),
+  (event) => {
+    const target = event.target instanceof HTMLTextAreaElement ? event.target : null
+    keyEvents.push({
+      key: event.key,
+      code: event.code,
+      modifiers: {
+        alt: event.altKey,
+        ctrl: event.ctrlKey,
+        meta: event.metaKey,
+        shift: event.shiftKey,
+      },
+      trusted: event.isTrusted,
+      target: target ? 'terminal' : 'other',
+      terminalId:
+        target?.closest('[data-session-terminal]')?.getAttribute('data-session-terminal') ?? null,
+    })
+  },
   true,
 )
 let remembered: HostHintTarget | undefined
@@ -60,6 +83,12 @@ fixture.piHintFixtureState = () => ({
   keyEvents,
   targets: targets().map(({ label, token }) => ({ label, token })),
   text: document.querySelector('[data-session-terminal]')?.textContent,
+  account: store.get(sessionAtom),
+  remote: store.get(activeRemoteAtom),
+  path: document.querySelector<HTMLElement>('[data-fixture-path]')?.dataset.fixturePath,
+  theme: document.documentElement.dataset.theme,
+  displayedTerminalId:
+    document.querySelector<HTMLElement>('[data-session-terminal]')?.dataset.sessionTerminal,
 })
 fixture.piHintRemember = () => {
   remembered = targets().find(
@@ -95,7 +124,12 @@ function Fixture() {
   }
   return (
     <TooltipProvider>
-      <div className="flex h-screen flex-col" data-pane="primary" data-pane-focused="true">
+      <div
+        className="flex h-screen flex-col"
+        data-pane="primary"
+        data-pane-focused="true"
+        data-fixture-path={path}
+      >
         <div className="flex shrink-0 items-center gap-2 px-4 py-2">
           <Button id="host-focus" variant="quiet">
             Native Pi resume acceptance

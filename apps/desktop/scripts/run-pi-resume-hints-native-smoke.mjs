@@ -47,6 +47,7 @@ let outcome = 'unverified'
 let log = ''
 const cases = [],
   frames = []
+const interruptionReceipts = []
 const startedAt = process.hrtime.bigint()
 let api
 try {
@@ -216,6 +217,14 @@ try {
     await api('fixture.input', { id: state.terminalId, data })
   }
   const normalizedText = (text) => text.toLowerCase().replace(/[^a-z]/g, '')
+  const recognizeScreenshot = (name) =>
+    JSON.parse(
+      execFileSync(visionBinary, [join(evidence, name + '.png')], {
+        timeout: 15000,
+        maxBuffer: 1024 * 1024,
+        encoding: 'utf8',
+      }),
+    )
   const provePaintedMarker = async (name, marker) => {
     const before = await proof()
     const normalizedMarker = normalizedText(marker)
@@ -227,13 +236,7 @@ try {
     await delay(250)
     await settle()
     await snapshot(name)
-    const recognized = JSON.parse(
-      execFileSync(visionBinary, [join(evidence, name + '.png')], {
-        timeout: 15000,
-        maxBuffer: 1024 * 1024,
-        encoding: 'utf8',
-      }),
-    )
+    const recognized = recognizeScreenshot(name)
     const normalizedRecognition = normalizedText(recognized.join(' '))
     assert(
       normalizedRecognition.includes(normalizedMarker),
@@ -336,7 +339,7 @@ try {
       await settle()
       await wait(async () => {
         const p = await proof()
-        return p.snapshot.requestCount === 1 && p.snapshot.trustObservations.launches[0]?.denied
+        return p.streams[0]?.started && p.snapshot.trustObservations.launches[0]?.denied
       }, 'native held response and trust denial')
       await snapshot(name + '-native-ready')
       if (mode) {
@@ -344,14 +347,189 @@ try {
         outcome = 'cancelled'
         break scenarios
       }
-      await input('\u001b')
-      await wait(async () => (await proof()).streams[0].closed, 'real native response cancellation')
-      const completedPrompt = 'Completed prior exchange ' + name
-      await input(completedPrompt + '\r')
+      const observeInterruptionStage = async (observed, streamIndex, image) => {
+        const renderer = await evaluate('window.piHintFixtureState()')
+        const session = renderer.sessions.find((item) => item.id === observed.state.sessionId)
+        const terminal = renderer.terminals.find((item) => item.id === renderer.displayedTerminalId)
+        assert.equal(renderer.path, caller)
+        assert.equal(renderer.theme, theme)
+        assert.equal(renderer.account?.login, 'isolated-native-fixture')
+        assert.equal(renderer.remote, observed.state.remote)
+        assert.equal(renderer.displayedTerminalId, observed.state.terminalId)
+        assert.equal(terminal?.launchedFor, observed.state.sessionId)
+        assert.equal(
+          session?.provider,
+          observed.state.sessions.find((item) => item.id === session?.id)?.provider,
+        )
+        assert.equal(session?.provider, 'pi')
+        const producer = observed.snapshot.native.find((item) => item.hostSession === session.id)
+        const launch = observed.launches.find(
+          (item) =>
+            item.contextIndex === observed.snapshots.length - 1 &&
+            item.pid === producer?.nativePid &&
+            item.argv.includes('--model'),
+        )
+        assert(launch && producer && !producer.failure && !launch.failure && !producer.receipt)
+        const stat = execFileSync(
+          '/bin/ps',
+          ['-o', 'ppid=,pgid=,lstart=,command=', '-p', String(launch.pid)],
+          { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } },
+        )
+          .trim()
+          .match(
+            /^(\d+)\s+(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/,
+          )
+        assert(stat, 'native process identity unavailable')
+        return {
+          owner: {
+            account: renderer.account.login,
+            remote: renderer.remote,
+            provider: session.provider,
+            sessionId: session.id,
+            terminalId: terminal.id,
+          },
+          native: {
+            pid: launch.pid,
+            ppid: Number(stat[1]),
+            pgid: Number(stat[2]),
+            start: stat[3],
+            command: stat[4],
+            alive: true,
+          },
+          launch: { pid: launch.pid, contextIndex: launch.contextIndex, argv: launch.argv },
+          launchCount: observed.launches.length,
+          stream: observed.streams[streamIndex],
+          requestCount: observed.snapshot.requestCount,
+          opened: observed.opened,
+          writes: observed.writes,
+          recognized: recognizeScreenshot(image),
+        }
+      }
+      const textarea = await evaluate(`(() => {
+        const terminal = document.querySelector('[data-session-terminal="${state.terminalId}"]')
+        const input = terminal?.querySelector('.xterm-helper-textarea')
+        if (!terminal || !input || !terminal.contains(input)) return false
+        input.focus()
+        return document.activeElement === input
+      })()`)
+      assert.equal(textarea, true, 'current terminal textarea did not own focus')
+      await settle()
+      const held = await proof()
+      const heldStage = await observeInterruptionStage(held, 0, name + '-native-ready')
+      const ownerState = await evaluate('window.piHintFixtureState()')
+      assert.equal(held.streams[0]?.started, true, 'initial stream did not start')
+      assert.equal(held.streams[0]?.closed, false, 'initial response was not open')
+      assert.equal(held.streams[0]?.completed, false, 'initial response was already complete')
+      assert.equal(held.snapshot.requestCount, 1)
+      assert.equal(ownerState.path, caller)
+      assert.equal(ownerState.theme, theme)
+      assert.equal(ownerState.remote, state.remote)
+      const displayedSession = ownerState.sessions.find((item) => item.id === state.sessionId)
+      const displayedTerminal = ownerState.terminals.find(
+        (item) => item.id === ownerState.displayedTerminalId,
+      )
+      assert.equal(ownerState.displayedTerminalId, state.terminalId)
+      assert.equal(displayedTerminal?.launchedFor, displayedSession?.id)
+      assert.equal(displayedSession?.provider, state.sessions[0].provider)
+      const keysBeforeEscape = await evaluate('window.piHintFixtureState().keyEvents.length')
+      await key('Escape')
+      const escapeEvents = await evaluate(
+        `window.piHintFixtureState().keyEvents.slice(${keysBeforeEscape})`,
+      )
+      assert(
+        escapeEvents.some(
+          (event) =>
+            event.key === 'Escape' &&
+            event.code === 'Escape' &&
+            event.trusted &&
+            event.target === 'terminal' &&
+            event.terminalId === state.terminalId &&
+            !event.modifiers.alt &&
+            !event.modifiers.ctrl &&
+            !event.modifiers.meta &&
+            !event.modifiers.shift,
+        ),
+        'trusted Escape was not received by the current terminal',
+      )
+      const interrupted = await wait(async () => {
+        const p = await proof()
+        return p.streams[0].closed && p
+      }, 'real native response cancellation')
+      assert.equal(interrupted.snapshot.requestCount, 1, 'cancellation completed the response')
+      assert.equal(
+        interrupted.launches.length,
+        held.launches.length,
+        'native process relaunched during interruption',
+      )
+      const escapeWrites = interrupted.writes.slice(held.writes.length)
+      assert.deepEqual(
+        escapeWrites,
+        [{ id: state.terminalId, data: '\u001b' }],
+        'PTY did not receive exact Escape',
+      )
+      assert.deepEqual(interrupted.opened, [], 'cancellation opened a URL')
+      assert.equal(interrupted.state.remote, state.remote)
+      assert.equal(interrupted.state.sessionId, state.sessionId)
+      assert.equal(interrupted.state.terminalId, state.terminalId)
+      assert.equal(interrupted.state.sessions[0].provider, state.sessions[0].provider)
+      await snapshot(name + '-interrupted')
+      const interruptedStage = await observeInterruptionStage(interrupted, 0, name + '-interrupted')
+      const completedPrompt = 'Recovery ' + name
+      await evaluate(
+        `document.querySelector('[data-session-terminal="${state.terminalId}"] .xterm-helper-textarea').focus()`,
+      )
+      await page.call('Input.insertText', { text: completedPrompt })
+      await key('Enter')
       await wait(async () => {
         const p = await proof()
-        return p.snapshot.requestCount === 2 && p.streams[1].closed
-      }, 'completed initial exchange')
+        return p.streams[1]?.completed && p.streams[1]?.closed
+      }, 'synthetic recovery exchange')
+      const recovered = await proof()
+      const actualPrompt = recovered.snapshot.requests[1].messages
+        .filter((message) => message.role === 'user')
+        .at(-1)?.content
+      const receivedPrompt =
+        typeof actualPrompt === 'string'
+          ? actualPrompt
+          : Array.isArray(actualPrompt)
+            ? actualPrompt
+                .filter((part) => part.type === 'text')
+                .map((part) => part.text)
+                .join('')
+            : ''
+      assert.equal(receivedPrompt, completedPrompt, 'exact recovery prompt was not received')
+      assert.equal(recovered.streams[1]?.completed, true)
+      assert.equal(recovered.streams[1]?.closed, true)
+      await snapshot(name + '-recovered')
+      const recoveryOCR = recognizeScreenshot(name + '-recovered')
+      assert(
+        normalizedText(recoveryOCR.join(' ')).includes(
+          normalizedText('Native fixture says hello.'),
+        ),
+        'native recovery reply was not recognized',
+      )
+      const recoveryStage = await observeInterruptionStage(recovered, 1, name + '-recovered')
+      for (const stage of [interruptedStage, recoveryStage]) {
+        assert.deepEqual(stage.owner, heldStage.owner)
+        assert.deepEqual(stage.native, heldStage.native)
+        assert.deepEqual(stage.launch, heldStage.launch)
+        assert.equal(stage.launchCount, heldStage.launchCount)
+        assert.deepEqual(stage.opened, heldStage.opened)
+      }
+      interruptionReceipts.push({
+        path: caller,
+        theme,
+        held: heldStage,
+        interrupted: interruptedStage,
+        recovery: { ...recoveryStage, prompt: completedPrompt, receivedPrompt },
+        escape: escapeEvents.find(
+          (event) =>
+            event.key === 'Escape' &&
+            event.trusted &&
+            event.target === 'terminal' &&
+            event.terminalId === state.terminalId,
+        ),
+      })
       const original = await proof()
       const firstLaunch = original.launches
         .filter(
@@ -608,6 +786,13 @@ try {
     }
   if (!mode) {
     assert.equal(cases.length, 4)
+    const { validateActiveResponseInterruptionReceipts } =
+      await import('./pi-link-hints-native-smoke-receipts.mjs')
+    validateActiveResponseInterruptionReceipts(interruptionReceipts)
+    await writeFile(
+      join(evidence, 'active-response-interruption-receipts.json'),
+      JSON.stringify(interruptionReceipts, null, 2),
+    )
     outcome = 'pass'
   }
 } catch (error) {
@@ -688,6 +873,7 @@ try {
         provenance,
         nativeSource,
         cases,
+        activeResponseInterruptionCases: interruptionReceipts,
         cleanup,
         video: video ?? null,
         cancellationCapture: mode && frames.length ? 'surface-light-native-ready.png' : null,
