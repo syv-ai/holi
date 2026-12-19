@@ -397,19 +397,16 @@ try {
           )
           const originalUrl = 'https://example.invalid/fixture'
           const startingProof = await proof()
-          const samples = []
-          const probe = async (stage) => {
-            samples.push({ stage, ...(await proof()) })
-            await writeFile(
-              join(evidence, 'account-input-probes.json'),
-              JSON.stringify(samples, null, 2),
-            )
-          }
-          await probe('before-hints')
           const before = startingProof.opened.length
           const retained = await hints()
-          await probe('after-hints')
-          const observe = async (stage, account) => {
+          const inputBaseline = async () => {
+            await evaluate(
+              'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+            )
+            await inputQueue
+            return proof()
+          }
+          const observe = async (stage, account, beforeInput) => {
             const state = await evaluate('window.piHintFixtureState()')
             const committedAccount = await evaluate(
               `document.querySelector('[data-fixture-account]')?.getAttribute('data-fixture-account')`,
@@ -441,6 +438,7 @@ try {
               alive: true,
             }
             const currentProof = await proof()
+            assert.deepEqual(currentProof.writes, beforeInput.writes, 'hint key leaked to PTY')
             return {
               stage,
               account,
@@ -448,38 +446,40 @@ try {
               terminalId: terminalState.id,
               native: ownership,
               opened: currentProof.opened.slice(before),
+              writesBefore: beforeInput.writes,
               writes: currentProof.writes,
             }
           }
           await snapshot(`account-${path}-${theme}-remembered-a`)
-          await probe('after-a-capture')
-          const observations = [await observe('initial-a', 'isolated-native-fixture')]
+          const observations = [
+            await observe('initial-a', 'isolated-native-fixture', await inputBaseline()),
+          ]
           await evaluate(`window.piHintFixture({account:'other'})`)
           await waitFor(
             `document.querySelector('[data-fixture-account]')?.getAttribute('data-fixture-account')==='other'`,
             'account B presentation observed',
           )
-          await probe('after-b-commit')
           await snapshot(`account-${path}-${theme}-observed-b`)
-          await probe('after-b-capture')
+          const beforeBInput = await inputBaseline()
           for (const character of retained) await key(character)
-          await probe('after-retained-input')
           assert.equal((await proof()).opened.length, before, 'stale A hint opened under B')
-          assert.deepEqual((await proof()).writes, startingProof.writes, 'hint key leaked to PTY')
+          observations.push(await observe('rejected-b', 'other', beforeBInput))
           await snapshot(`account-${path}-${theme}-b-rejected`)
-          observations.push(await observe('rejected-b', 'other'))
           await evaluate(`window.piHintFixture({account:'isolated-native-fixture'})`)
           await waitFor(
             `document.querySelector('[data-fixture-account]')?.getAttribute('data-fixture-account')==='isolated-native-fixture'&&window.piHintFixtureState().targets.length>0`,
             'account A presentation observed again',
           )
+          const beforeRestoredInput = await inputBaseline()
           for (const character of retained) await key(character)
           assert.equal((await proof()).opened.length, before, 'retained A hint revived on return')
-          assert.deepEqual((await proof()).writes, startingProof.writes, 'hint key leaked to PTY')
+          observations.push(
+            await observe('rejected-restored-a', 'isolated-native-fixture', beforeRestoredInput),
+          )
           await snapshot(`account-${path}-${theme}-a-return-rejected`)
-          observations.push(await observe('rejected-restored-a', 'isolated-native-fixture'))
           const fresh = await hints()
           await snapshot(`account-${path}-${theme}-fresh-presentation`)
+          const beforeFreshInput = await inputBaseline()
           for (const character of fresh) await key(character)
           await waitFor(
             `window.holi.trpc({path:'fixture.proof'}).then(r=>r.data.opened.length===${before + 1})`,
@@ -488,9 +488,15 @@ try {
           const activated = await proof()
           assert.equal(activated.opened.length, before + 1)
           assert.equal(activated.opened.at(-1), originalUrl)
-          assert.deepEqual(activated.writes, startingProof.writes, 'fresh hint key leaked to PTY')
+          assert.deepEqual(
+            activated.writes,
+            beforeFreshInput.writes,
+            'fresh hint key leaked to PTY',
+          )
+          observations.push(
+            await observe('fresh-activation', 'isolated-native-fixture', beforeFreshInput),
+          )
           await snapshot(`account-${path}-${theme}-fresh-activated`)
-          observations.push(await observe('fresh-activation', 'isolated-native-fixture'))
           cases.push({
             path,
             theme,

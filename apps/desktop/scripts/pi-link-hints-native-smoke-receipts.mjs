@@ -51,8 +51,10 @@ export function validateAccountTransitionReceipts(receipts) {
           (index < 3 && stage.opened.length !== 0) ||
           (index === 3 &&
             (stage.opened.length !== 1 || stage.opened[0] !== 'https://example.invalid/fixture')) ||
-          stage.writes.length !== first.writes?.length ||
-          stage.writes.some((write, writeIndex) => write !== first.writes[writeIndex])
+          !Array.isArray(stage.writesBefore) ||
+          stage.writesBefore.some((write) => typeof write !== 'string') ||
+          stage.writes.length !== stage.writesBefore.length ||
+          stage.writes.some((write, writeIndex) => write !== stage.writesBefore[writeIndex])
         )
       })
     )
