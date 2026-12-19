@@ -1068,15 +1068,25 @@ async function runShellSimulator() {
             },
             after: async () => {
               const actual = await vaultByteSnapshot()
-              const mutationPaths = validateNoteMutations(summaryBefore, actual, {})
+              const expectedBytes = Buffer.from('Public root fixture.X\n')
+              const mutationPaths = validateNoteMutations(summaryBefore, actual, {
+                'fixture/shell/Note 01.md': expectedBytes,
+              })
               await offlineAssertion()
-              assert.deepEqual(await ownedNoteHashes(), offlineSnapshot.shell.notes)
+              assert.deepEqual(await readFile(join(shellFixture, 'Note 01.md')), expectedBytes)
+              const expectedHashes = { ...offlineSnapshot.shell.notes }
+              expectedHashes['Note 01.md'] = createHash('sha256').update(expectedBytes).digest('hex')
+              assert.deepEqual(await ownedNoteHashes(), expectedHashes)
               await receipt('native-note-explanation.json', {
                 sourceHead: provenance.sourceHead,
                 binaryHash: provenance.binaryHash,
                 bundleHash: provenance.bundleHash,
                 deterministicFixture: 'Simulated explanation output exposes the complete prompt',
-                noteHashesUnchanged: true,
+                noteHashesChangedOnlyForExpectedEditorMutation: true,
+                expectedMutation: {
+                  path: 'fixture/shell/Note 01.md',
+                  savedBytes: expectedBytes.toString('utf8'),
+                },
                 mutationPaths,
                 networkRequests: 0,
               })

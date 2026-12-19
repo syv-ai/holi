@@ -515,18 +515,40 @@ final class HoliShellAcceptance: XCTestCase {
         app.buttons["note-summary-dismiss"].tap()
 
         let source = app.textViews["note-source"]
-        source.coordinate(withNormalizedOffset: CGVector(dx: 0.11, dy: 0.06)).doubleTap()
+        let passageStart = source.coordinate(withNormalizedOffset: CGVector(dx: 0.11, dy: 0.06))
+        let passageEnd = source.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.06))
+        passageStart.press(forDuration: 0.05, thenDragTo: passageEnd)
+        let selectedPassage = try XCTUnwrap(source.value as? String)
         explain.tap()
         let simulated = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "Simulated explanation output:")
         ).firstMatch
         XCTAssertTrue(simulated.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(simulated.label.contains("Public"), simulated.label)
-        XCTAssertFalse(simulated.label.contains("root fixture"), simulated.label)
+        XCTAssertTrue(simulated.label.contains(selectedPassage), simulated.label)
         XCTAssertFalse(simulated.label.contains("saved source"), simulated.label)
+        XCTAssertFalse(simulated.label.contains("root fixture"), simulated.label)
+        XCTAssertTrue(app.buttons["note-summary-dismiss"].waitForExistence(timeout: 10))
         capture("native-note-explanation-selected-passage")
         app.buttons["note-summary-dismiss"].tap()
-        XCTAssertEqual(source.value as? String, "Public root fixture.\n")
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        let secondStart = source.coordinate(withNormalizedOffset: CGVector(dx: 0.11, dy: 0.06))
+        secondStart.press(forDuration: 0.05, thenDragTo: source.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.06)))
+        explain.tap()
+        XCTAssertTrue(app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "Simulated explanation output:")
+        ).firstMatch.waitForExistence(timeout: 10))
+        let cancel = app.buttons["note-summary-cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        let thirdStart = source.coordinate(withNormalizedOffset: CGVector(dx: 0.11, dy: 0.06))
+        thirdStart.press(forDuration: 0.05, thenDragTo: source.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.06)))
+        explain.tap()
+        XCTAssertTrue(app.buttons["note-summary-cancel"].waitForExistence(timeout: 10))
+        source.tap()
+        typeNativeKeyboardText("X")
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        XCTAssertEqual(source.value as? String, "Public root fixture.X\n")
     }
 
     func testNativeNoteExplanationSimulatorUnavailableRefusal() throws {
@@ -560,7 +582,31 @@ final class HoliShellAcceptance: XCTestCase {
         swipeUntilHittable(explain)
         XCTAssertTrue(explain.isHittable, app.debugDescription)
         capture("native-note-explanation-largest-type-landscape-action")
-        XCTAssertGreaterThan(app.textViews["note-source"].frame.height, 44)
+        let source = app.textViews["note-source"]
+        XCTAssertGreaterThan(source.frame.height, 44)
+        let start = source.coordinate(withNormalizedOffset: CGVector(dx: 0.11, dy: 0.06))
+        start.press(forDuration: 0.05, thenDragTo: source.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.06)))
+        let selected = try XCTUnwrap(source.value as? String)
+        explain.tap()
+        let simulated = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "Simulated explanation output:")
+        ).firstMatch
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(simulated.label.contains(selected), simulated.label)
+        XCTAssertTrue(app.scrollViews["note-summary-output"].isHittable, app.debugDescription)
+        let dismiss = app.buttons["note-summary-dismiss"]
+        XCTAssertTrue(dismiss.isHittable, app.debugDescription)
+        dismiss.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        XCTAssertTrue(explain.isHittable, app.debugDescription)
+        start.press(forDuration: 0.05, thenDragTo: source.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.06)))
+        explain.tap()
+        let cancel = app.buttons["note-summary-cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        XCTAssertTrue(cancel.isHittable, app.debugDescription)
+        cancel.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        XCTAssertTrue(source.isHittable, app.debugDescription)
     }
 
     func testNativeNoteSummaryExplicitDeterministicLifecycleAndInvalidation() throws {
