@@ -97,6 +97,8 @@ const fixture = window as unknown as {
   }>
 }
 fixture.codexHintFixtureState = () => ({
+  path: document.querySelector('[data-agents-main="session"]') ? 'agents' : 'surface',
+  theme: document.documentElement.dataset.theme,
   account: store.get(sessionAtom),
   remote: store.get(activeRemoteAtom),
   sessions: store.get(agentSessionsAtom),

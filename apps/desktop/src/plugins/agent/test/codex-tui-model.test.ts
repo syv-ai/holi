@@ -70,9 +70,15 @@ describe('loopback Codex Responses model', () => {
     )
     expect(held.status).toBe(200)
     const reader = held.body!.getReader()
-    const first = new TextDecoder().decode((await reader.read()).value)
-    expect(first).toContain('Held-open synthetic response.')
-    expect(first).not.toContain('response.completed')
+    const decoder = new TextDecoder()
+    let received = ''
+    while (!received.includes('Held-open synthetic response.')) {
+      const chunk = await reader.read()
+      expect(chunk.done).toBe(false)
+      received += decoder.decode(chunk.value, { stream: true })
+    }
+    expect(received).not.toContain('response.completed')
+    expect(model.responses[0]?.state).toBe('held')
     const continued = reader.read()
     controller.abort()
     await expect(continued).rejects.toThrow()

@@ -9,6 +9,140 @@ const accounts = [
 ]
 const url = 'https://example.invalid/fixture'
 
+const interruptionStages = ['held', 'interrupted', 'recovery']
+const isNonemptyString = (value) => typeof value === 'string' && value.trim().length > 0
+const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
+
+export function validateActiveResponseInterruptionReceipts(receipts) {
+  if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
+  const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
+  const seen = new Set()
+  for (const receipt of receipts) {
+    const key = `${receipt?.path}:${receipt?.theme}`
+    const stagesForReceipt = interruptionStages.map((name) => receipt?.[name])
+    const owner = stagesForReceipt[0]?.owner
+    const native = stagesForReceipt[0]?.native
+    const launch = stagesForReceipt[0]?.launch
+    const validNative = (identity) =>
+      Number.isSafeInteger(identity?.pid) &&
+      identity.pid > 1 &&
+      Number.isSafeInteger(identity?.ppid) &&
+      identity.ppid > 0 &&
+      Number.isSafeInteger(identity?.pgid) &&
+      identity.pgid > 0 &&
+      isNonemptyString(identity?.start) &&
+      isNonemptyString(identity?.command) &&
+      identity.alive === true
+    const validWrites = (writes) =>
+      Array.isArray(writes) &&
+      writes.every(
+        (write) =>
+          typeof write?.id === 'string' &&
+          isNonemptyString(write.id) &&
+          typeof write.data === 'string',
+      )
+    const validStage = (stage, ordinal, requestCount, closed, completed) =>
+      stage?.stream?.ordinal === ordinal &&
+      stage.stream.started === true &&
+      stage.stream.closed === closed &&
+      stage.stream.completed === completed &&
+      stage.requestCount === requestCount &&
+      Array.isArray(stage.opened) &&
+      stage.opened.every(isNonemptyString) &&
+      sameJson(stage.opened, stagesForReceipt[0]?.opened) &&
+      validWrites(stage.writes) &&
+      Array.isArray(stage.recognized) &&
+      stage.recognized.length > 0 &&
+      stage.recognized.every(isNonemptyString) &&
+      stage.owner?.account === 'isolated-native-fixture' &&
+      stage.owner?.remote === 'fixture/codex-links' &&
+      stage.owner?.provider === 'codex' &&
+      isNonemptyString(stage.owner?.sessionId) &&
+      isNonemptyString(stage.owner?.terminalId) &&
+      validNative(stage.native) &&
+      stage.native.pid === stage.launch?.pid &&
+      Number.isSafeInteger(stage.launch?.contextIndex) &&
+      stage.launch.contextIndex >= 0 &&
+      Array.isArray(stage.launch?.argv) &&
+      stage.launch.argv.length > 0 &&
+      stage.launch.argv.every((arg) => typeof arg === 'string') &&
+      stage.launchCount === stagesForReceipt[0]?.launchCount
+    const sameIdentity = (stage) =>
+      sameJson(stage.owner, owner) &&
+      sameJson(stage.native, native) &&
+      sameJson(stage.launch, launch)
+    const heldWrites = stagesForReceipt[0]?.writes
+    const interruptedWrites = stagesForReceipt[1]?.writes
+    const recoveryWrites = stagesForReceipt[2]?.writes
+    const prefix = heldWrites?.length <= interruptedWrites?.length ? heldWrites : null
+    const escapeDelta =
+      prefix &&
+      interruptedWrites
+        .slice(0, prefix.length)
+        .every((write, index) => sameJson(write, prefix[index]))
+        ? interruptedWrites.slice(prefix.length)
+        : null
+    const prompt = `Recovery ${receipt?.path}-${receipt?.theme}`
+    const escape = receipt?.escape
+    const modifiers = escape?.modifiers
+    const recognizedText = (strings, expectedText) => {
+      const normalize = (text) => text.toLowerCase().replace(/[\s\p{P}]/gu, '')
+      return normalize(strings.join(' ')).includes(normalize(expectedText))
+    }
+    if (
+      !expected.has(key) ||
+      seen.has(key) ||
+      !paths.includes(receipt?.path) ||
+      !themes.includes(receipt?.theme) ||
+      !owner ||
+      !isNonemptyString(owner.sessionId) ||
+      !isNonemptyString(owner.terminalId) ||
+      !Number.isSafeInteger(native?.pid) ||
+      !validNative(native) ||
+      !Number.isSafeInteger(launch?.pid) ||
+      launch.pid !== native.pid ||
+      !Array.isArray(launch?.argv) ||
+      !Number.isSafeInteger(launch?.contextIndex) ||
+      !Number.isSafeInteger(stagesForReceipt[0]?.launchCount) ||
+      !validStage(stagesForReceipt[0], 1, 1, false, false) ||
+      !validStage(stagesForReceipt[1], 1, 1, true, false) ||
+      !validStage(stagesForReceipt[2], 2, 2, true, true) ||
+      !stagesForReceipt.every(sameIdentity) ||
+      !prefix ||
+      escapeDelta?.length !== 1 ||
+      escapeDelta[0].id !== owner.terminalId ||
+      escapeDelta[0].data !== '\u001b' ||
+      !validWrites(recoveryWrites) ||
+      recoveryWrites.length < interruptedWrites.length ||
+      !interruptedWrites.every((write, index) => sameJson(write, recoveryWrites[index])) ||
+      recoveryWrites
+        .slice(interruptedWrites.length)
+        .some((write) => write.id !== owner.terminalId) ||
+      recoveryWrites
+        .slice(interruptedWrites.length)
+        .map((write) => write.data)
+        .join('') !==
+        prompt + '\r' ||
+      escape?.key !== 'Escape' ||
+      escape.code !== 'Escape' ||
+      escape.trusted !== true ||
+      !modifiers ||
+      ['alt', 'ctrl', 'meta', 'shift'].some((keyName) => modifiers[keyName] !== false) ||
+      escape.target !== 'terminal' ||
+      escape.terminalId !== owner.terminalId ||
+      !isNonemptyString(receipt?.recovery?.prompt) ||
+      receipt.recovery.prompt !== prompt ||
+      receipt.recovery.receivedPrompt !== prompt ||
+      !recognizedText(stagesForReceipt[0].recognized, 'Held-open synthetic response.') ||
+      !recognizedText(stagesForReceipt[2].recognized, 'https://example.invalid/fixture')
+    )
+      throw new Error(`Incomplete active-response interruption evidence for ${key}`)
+    seen.add(key)
+  }
+  if (seen.size !== expected.size) throw new Error('Missing active-response interruption receipt')
+  return receipts
+}
+
 export function validatePointerActivationReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Pointer receipts must be an array')
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
