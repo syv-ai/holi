@@ -54,7 +54,7 @@ export function isolatedEnvironment({ home, root, profile }) {
   }
 }
 
-export function createLocalModelServer() {
+export function createLocalModelServer({ holdFirstResponse = true } = {}) {
   const requests = [],
     streams = []
   let count = 0
@@ -109,11 +109,11 @@ export function createLocalModelServer() {
         connection: 'close',
       })
       const content =
-        stream.ordinal === 1
+        holdFirstResponse && stream.ordinal === 1
           ? 'Held-open synthetic response.'
           : 'Native fixture says hello. allow this tool [1] Yes [2] No. https://example.invalid/fixture'
       response.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`)
-      if (stream.ordinal === 1) return
+      if (holdFirstResponse && stream.ordinal === 1) return
       stream.completed = true
       response.write(
         `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`,

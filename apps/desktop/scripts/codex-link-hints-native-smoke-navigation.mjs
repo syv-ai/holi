@@ -36,10 +36,10 @@ const ready = (context) =>
   context.snapshot.consumed.some((event) => event.admitted) &&
   context.output.includes(url)
 
-const retainedOwners = (current) =>
-  remotes.map((remote) => {
+const retainedOwners = (current, selectedRemotes = remotes, isReady = ready, ownerEvidence) =>
+  selectedRemotes.map((remote) => {
     const context = current.contexts.findLast((context) => context.remote === remote)
-    assert(ready(context), 'Both original native contexts must remain ready')
+    assert(isReady(context), 'Both original native contexts must remain ready')
     return {
       remote,
       sessionId: context.sessionId,
@@ -52,6 +52,7 @@ const retainedOwners = (current) =>
       native: nativeIdentity(context.nativePids[0]),
       writes: context.writes,
       ready: true,
+      ...(ownerEvidence?.(context) ?? {}),
     }
   })
 
@@ -66,7 +67,21 @@ export async function runVaultNavigation({
   snapshot,
   geometry,
   cancelWhenNativeReady,
+  adapter,
 }) {
+  const selectedRemotes = adapter?.remotes ?? remotes
+  const isReady = adapter?.ready ?? ready
+  const fixtureState = () =>
+    page.evaluate((name) => window[name](), adapter?.state ?? 'codexHintFixtureState')
+  const remember = () =>
+    page.evaluate((name) => window[name](), adapter?.remember ?? 'codexHintRemember')
+  const activateRemembered = () =>
+    page.evaluate(
+      (name) => window[name](),
+      adapter?.activateRemembered ?? 'codexHintActivateRemembered',
+    )
+  const ownersFor = (current) =>
+    retainedOwners(current, selectedRemotes, isReady, adapter?.ownerEvidence)
   const writesAtAdmission = (await proof()).writes
   let previousCommit = 0
   let previousMainCommit = 0
@@ -74,7 +89,7 @@ export async function runVaultNavigation({
   const commit = async (native, path, theme) => {
     await controls({ native, path, theme, visible: true, account: 'isolated-native-fixture' })
     const current = await until(async (current) => {
-      const state = await page.evaluate(() => window.codexHintFixtureState())
+      const state = await fixtureState()
       const presentation = state.presentation
       return (
         presentation?.epoch > previousCommit &&
@@ -98,12 +113,12 @@ export async function runVaultNavigation({
             1)
       )
     }, 'committed exact retained vault presentation')
-    const state = await page.evaluate(() => window.codexHintFixtureState())
+    const state = await fixtureState()
     const terminal = state.terminals.find((terminal) => terminal.id === native.terminalId)
     assert.equal(terminal?.launchedFor, native.sessionId)
     assert.equal(
       state.sessions.find((session) => session.id === native.sessionId)?.provider,
-      'codex',
+      adapter?.provider ?? 'codex',
     )
     previousCommit = state.presentation.epoch
     previousMainCommit = current.presentation.epoch
@@ -118,17 +133,24 @@ export async function runVaultNavigation({
       () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     )
     let last
+    let stableSince = Date.now()
     await until(async (current) => {
-      const state = await page.evaluate(() => window.codexHintFixtureState())
+      const state = await fixtureState()
       const target = state.targets.find((target) => target.adapter && target.label === url)
       const signature = JSON.stringify([current.writes, current.offset, target?.token])
       const stable = signature === last
+      if (!stable) stableSince = Date.now()
       last = signature
-      return stable && target && current.writes.every((write) => write.applied)
+      return (
+        stable &&
+        Date.now() - stableSince >= (adapter?.settleQuietMs ?? 0) &&
+        target &&
+        current.writes.every((write) => write.applied)
+      )
     }, 'committed native replay and protocol settlement')
   }
   const rendererOutput = async (current, optional = false) => {
-    const state = await page.evaluate(() => window.codexHintFixtureState())
+    const state = await fixtureState()
     const target = state.targets.find((target) => target.adapter && target.label === url)
     if (optional && !target) return null
     assert(target && typeof target.token === 'string', 'Displayed production native hint missing')
@@ -144,18 +166,18 @@ export async function runVaultNavigation({
     }
   }
   const readiness = []
-  for (const remote of remotes) {
+  for (const remote of selectedRemotes) {
     const native = await request('fixture.start', { ...geometry, mode: 'success', remote })
     await commit(native, 'surface', 'light')
     await until(
-      (current) => ready(current.contexts.findLast((context) => context.remote === remote)),
+      (current) => isReady(current.contexts.findLast((context) => context.remote === remote)),
       'native retained vault ready',
     )
-    await snapshot(remote === remotes[0] ? 'vault-a-native-ready' : 'vault-b-native-ready')
+    await snapshot(remote === selectedRemotes[0] ? 'vault-a-native-ready' : 'vault-b-native-ready')
     const current = await proof()
-    const state = await page.evaluate(() => window.codexHintFixtureState())
+    const state = await fixtureState()
     readiness.push({
-      ready: ready(current.contexts.findLast((context) => context.remote === remote)),
+      ready: isReady(current.contexts.findLast((context) => context.remote === remote)),
       presentation: state.presentation,
       mainPresentation: current.presentation,
       displayedTerminalId: await page
@@ -164,27 +186,27 @@ export async function runVaultNavigation({
       selectedSessionId: state.presentation.sessionId,
     })
   }
-  const owners = retainedOwners(await proof())
+  const owners = ownersFor(await proof())
   if (cancelWhenNativeReady)
     return { owners, readiness, writesAtAdmission, receipts: [], cancelled: true }
   const receipts = []
   let priorRecordedWrites = writesAtAdmission
   for (const path of ['surface', 'agents']) {
     for (const theme of ['light', 'dark']) {
-      await commit(await request('fixture.present', { remote: remotes[0] }), path, theme)
+      await commit(await request('fixture.present', { remote: selectedRemotes[0] }), path, theme)
       const baseline = await proof()
       baseline.actionBoundary = await request('fixture.hintBoundary')
       const startingOpened = baseline.opened.length
       let previousWrites = priorRecordedWrites
-      const beforeOwners = retainedOwners(baseline)
+      const beforeOwners = ownersFor(baseline)
       const identity = ({ writes, ...owner }) => owner
       assert.deepEqual(beforeOwners.map(identity), owners.map(identity))
       const observe = async (stage, before, staleAccepted, freshDiscovered = false) => {
         const actionAfter = await request('fixture.hintBoundary')
         const current = await proof()
-        const state = await page.evaluate(() => window.codexHintFixtureState())
-        const observedOwners = retainedOwners(current)
-        const actionOwners = retainedOwners(before)
+        const state = await fixtureState()
+        const observedOwners = ownersFor(current)
+        const actionOwners = ownersFor(before)
         const displayedTerminalId = await page
           .locator('[data-session-terminal]')
           .getAttribute('data-session-terminal')
@@ -239,18 +261,15 @@ export async function runVaultNavigation({
         }
       }
       const rejectRemembered = async () => {
-        const accepted = await page.evaluate(() => window.codexHintActivateRemembered())
+        const accepted = await activateRemembered()
         assert.equal(accepted, false, 'Old A hint regained authority')
         return accepted
       }
       const oldLabel = await hints()
-      assert(
-        await page.evaluate(() => window.codexHintRemember()),
-        'Actual A hint could not be remembered',
-      )
+      assert(await remember(), 'Actual A hint could not be remembered')
       const stages = [await observe('initial-a', baseline, null)]
       const captured = await request('fixture.holdAttachment')
-      await commit(await request('fixture.present', { remote: remotes[1] }), path, theme)
+      await commit(await request('fixture.present', { remote: selectedRemotes[1] }), path, theme)
       const beforeB = await proof()
       beforeB.actionBoundary = await request('fixture.hintBoundary')
       await page.keyboard.type(oldLabel)
@@ -258,7 +277,7 @@ export async function runVaultNavigation({
       stages.push(await observe('rejected-b', beforeB, rejectedB))
       await snapshot('vault-' + path + '-' + theme + '-rejected-b')
       await cancel()
-      await commit(await request('fixture.present', { remote: remotes[0] }), path, theme)
+      await commit(await request('fixture.present', { remote: selectedRemotes[0] }), path, theme)
       const beforeRestored = await proof()
       beforeRestored.actionBoundary = await request('fixture.hintBoundary')
       await page.keyboard.type(oldLabel)
@@ -287,7 +306,7 @@ export async function runVaultNavigation({
               delivery.order > delayedAttachment.disposed.order &&
               delivery.epoch === beforeOutput.binding.epoch,
           ) &&
-          (await page.evaluate(() => window.codexHintFixtureState())).rendererDeliveries.some(
+          (await fixtureState()).rendererDeliveries.some(
             (delivery) =>
               delivery.order > delayedAttachment.disposed.order &&
               delivery.invalidatedDuringDispatch &&
@@ -299,9 +318,7 @@ export async function runVaultNavigation({
       await settle()
       const recoveryProof = await proof()
       const deliveryOrders = new Set(recoveryProof.deliveries.map((delivery) => delivery.order))
-      const rendererDeliveries = (
-        await page.evaluate(() => window.codexHintFixtureState())
-      ).rendererDeliveries.filter(
+      const rendererDeliveries = (await fixtureState()).rendererDeliveries.filter(
         (delivery) =>
           delivery.order > recovered.redraws.at(-1).order && deliveryOrders.has(delivery.order),
       )
