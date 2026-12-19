@@ -29,8 +29,19 @@ export function validateAccountTransitionReceipts(receipts) {
           stage.account !== accounts[index] ||
           stage.sessionId !== 'native-pi-hint-session' ||
           stage.terminalId !== 'native-pi-hint-terminal' ||
-          native?.pid !== first.native?.pid ||
-          native?.ppid !== first.native?.ppid ||
+          !Number.isSafeInteger(native?.pid) ||
+          native.pid <= 1 ||
+          !Number.isSafeInteger(native?.ppid) ||
+          native.ppid < 1 ||
+          !Number.isSafeInteger(native?.pgid) ||
+          native.pgid < 1 ||
+          typeof native?.start !== 'string' ||
+          !native.start.trim() ||
+          typeof native?.command !== 'string' ||
+          !native.command.trim() ||
+          native?.alive !== true ||
+          native.pid !== first.native?.pid ||
+          native.ppid !== first.native?.ppid ||
           native?.pgid !== first.native?.pgid ||
           native?.start !== first.native?.start ||
           native?.command !== first.native?.command ||
@@ -39,8 +50,7 @@ export function validateAccountTransitionReceipts(receipts) {
           !Array.isArray(stage.writes) ||
           (index < 3 && stage.opened.length !== 0) ||
           (index === 3 &&
-            (stage.opened.length !== 1 ||
-              stage.opened[0] !== 'https://example.invalid/fixture')) ||
+            (stage.opened.length !== 1 || stage.opened[0] !== 'https://example.invalid/fixture')) ||
           stage.writes.length !== first.writes?.length ||
           stage.writes.some((write, writeIndex) => write !== first.writes[writeIndex])
         )
