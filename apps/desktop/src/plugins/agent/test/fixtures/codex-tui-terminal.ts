@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { stripVTControlCharacters, TextDecoder } from 'node:util'
 import { createRequire } from 'node:module'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -105,7 +106,6 @@ export function createCodexTuiTerminals({
   fixtureConsent?: FixtureConsent
 } = {}): CodexTuiTerminals {
   const sessions = new Map<string, Session>()
-  let serial = 0
   const deliver = (s: Session, text: string, present = true) => {
     s.output = (s.output + text).slice(-MAX_CAPTURE)
     s.args.onOutput?.(text)
@@ -206,7 +206,7 @@ export function createCodexTuiTerminals({
   return {
     open(args) {
       if (!args.lease()) return { ok: false, message: 'The presentation is no longer active.' }
-      const id = `codex-${++serial}`
+      const id = `codex-${randomUUID()}`
       const s: Session = {
         args,
         claimant: args.lease,
