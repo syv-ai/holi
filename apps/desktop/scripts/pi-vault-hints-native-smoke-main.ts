@@ -990,7 +990,12 @@ process.once('SIGTERM', stop)
 app.on('window-all-closed', stop)
 void (async () => {
   try {
-    helpers = await import(helper)
+    const nativeHelpers = await import(helper)
+    helpers = {
+      ...nativeHelpers,
+      createLocalModelServer: () =>
+        nativeHelpers.createLocalModelServer({ holdFirstResponse: false }),
+    }
     ;({ startOwnedPty } = await import(ptyHelper))
     await app.whenReady()
     await bridge.start()
