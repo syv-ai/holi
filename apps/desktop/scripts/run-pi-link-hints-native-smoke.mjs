@@ -13,6 +13,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { externalizeDepsPlugin } from 'electron-vite'
 import { runPiNativeTuiFixture } from '../../../scripts/pi-native-tui-fixture.mjs'
 import { verifyPiProvenance } from '../../../scripts/pi-native-tui-provenance.mjs'
+import { validateAccountTransitionReceipts } from './pi-link-hints-native-smoke-receipts.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
@@ -381,6 +382,76 @@ try {
         await cancel()
         cases.push({ action: `${name}-a-b-a-rejected`, status: 'pass' })
       }
+      for (const path of ['surface', 'agents']) {
+        await evaluate(`window.piHintFixture({path:${JSON.stringify(path)}})`)
+        if (path === 'agents')
+          await waitFor(
+            `!!document.querySelector('[data-agents-main="session"] [data-session-terminal]')`,
+            'account transition caller',
+          )
+        for (const theme of ['light', 'dark']) {
+          await evaluate(
+            `window.piHintFixture({theme:${JSON.stringify(theme)},account:'isolated-native-fixture'})`,
+          )
+          const originalUrl = 'https://example.invalid/fixture'
+          const startingProof = await proof()
+          const before = startingProof.opened.length
+          const retained = await hints()
+          await snapshot(`account-${path}-${theme}-remembered-a`)
+          const originalOwnership = {
+            sessionId: 'native-pi-hint-session',
+            terminalId: 'native-pi-hint-terminal',
+            nativePid: handle.nativePid,
+          }
+          assert(
+            Number.isSafeInteger(originalOwnership.nativePid) && originalOwnership.nativePid > 1,
+          )
+          await evaluate(`window.piHintFixture({account:'other'})`)
+          await waitFor(
+            `window.piHintFixtureState().account.login==='other'&&window.piHintFixtureState().targets.length===0`,
+            'account B presentation observed',
+          )
+          await snapshot(`account-${path}-${theme}-observed-b`)
+          for (const character of retained) await key(character)
+          assert.equal((await proof()).opened.length, before, 'stale A hint opened under B')
+          assert.deepEqual((await proof()).writes, startingProof.writes, 'hint key leaked to PTY')
+          await snapshot(`account-${path}-${theme}-b-rejected`)
+          await evaluate(`window.piHintFixture({account:'isolated-native-fixture'})`)
+          await waitFor(
+            `window.piHintFixtureState().account.login==='isolated-native-fixture'&&window.piHintFixtureState().targets.length>0`,
+            'account A presentation observed again',
+          )
+          for (const character of retained) await key(character)
+          assert.equal((await proof()).opened.length, before, 'retained A hint revived on return')
+          assert.deepEqual((await proof()).writes, startingProof.writes, 'hint key leaked to PTY')
+          await snapshot(`account-${path}-${theme}-a-return-rejected`)
+          const fresh = await hints()
+          for (const character of fresh) await key(character)
+          const activated = await proof()
+          assert.equal(activated.opened.length, before + 1)
+          assert.equal(activated.opened.at(-1), originalUrl)
+          assert.deepEqual(activated.writes, startingProof.writes, 'fresh hint key leaked to PTY')
+          await snapshot(`account-${path}-${theme}-fresh-activated`)
+          cases.push({
+            path,
+            theme,
+            action: 'account-a-b-a-fresh-activation',
+            status: 'pass',
+            ownership: originalOwnership,
+            observations: [
+              'hint-retained-at-a',
+              'b-rendered-before-rejection',
+              'a-rendered-before-rejection',
+              'fresh-hint-activated',
+            ],
+            opened: activated.opened.slice(before),
+            ptyWritesUnchanged: true,
+          })
+        }
+      }
+      validateAccountTransitionReceipts(
+        cases.filter((entry) => entry.action === 'account-a-b-a-fresh-activation'),
+      )
       let label = await hints(),
         before = (await proof()).opened.length
       await evaluate(`window.piHintFixture({visible:false})`)
