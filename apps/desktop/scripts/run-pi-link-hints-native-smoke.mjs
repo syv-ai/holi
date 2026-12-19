@@ -245,13 +245,25 @@ try {
   const link = `document.querySelector('[data-hint-target="https://example.invalid/fixture"]')`
   const hints = async () => {
     let ready = false
+    let lastSignature
+    let stableSince = Date.now()
     for (let n = 0; n < 100; n++) {
+      const current = await proof()
+      const targets = await evaluate('window.piHintFixtureState().targets')
       const bytes = terminal.output.length
-      await delay(200)
-      if (terminal.output.length === bytes && (await proof()).offset === bytes) {
+      const signature = JSON.stringify({
+        bytes,
+        offset: current.offset,
+        writes: current.writes,
+        targets,
+      })
+      if (signature !== lastSignature) stableSince = Date.now()
+      lastSignature = signature
+      if (current.offset === bytes && Date.now() - stableSince >= 600) {
         ready = true
         break
       }
+      await delay(200)
     }
     assert(ready, 'native output did not settle at the renderer bridge')
     await evaluate(
