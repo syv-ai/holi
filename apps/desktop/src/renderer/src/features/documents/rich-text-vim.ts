@@ -15,6 +15,7 @@ import {
   graphemeParts as segments,
   logicalLineAt as lineAt,
   logicalLines,
+  logicalLineSeparator,
   normalCaret,
   safeRange,
   STRUCTURAL_CONTAINERS,
@@ -249,16 +250,10 @@ function openLine(view: EditorView, above: boolean, editable: () => boolean) {
     return
   }
   const boundary = above ? line.from : line.to
-  if (code) {
-    view.dispatch(state.tr.insertText('\n', boundary))
-    select(view, above ? boundary : boundary + 1)
-  } else {
-    const hardBreak = state.schema.nodes.hardBreak
-    if (!hardBreak) return
-    const separator = hardBreak.create()
-    view.dispatch(state.tr.insert(boundary, separator))
-    select(view, above ? boundary : boundary + separator.nodeSize)
-  }
+  const separator = logicalLineSeparator(state, line.block)
+  if (!separator) return
+  view.dispatch(state.tr.insert(boundary, separator))
+  select(view, above ? boundary : boundary + separator.nodeSize)
   setMode(view, 'insert', true)
 }
 

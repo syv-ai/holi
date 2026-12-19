@@ -10,7 +10,10 @@ A `.md` file opens in ReUI's rich-text editor (`rich-text-editor-2`, Tiptap) rat
 - **Saving and outside changes.** Typing saves after a pause. Incoming changes merge with pending local note edits; unresolved overlaps remain in the same note with conflict markers.
 - **Keys.** "/" opens the block menu in insert mode; in Vim normal mode it opens
   document search, whose incremental match is confirmed with Enter. `n` and `N` step
-  through the matches in either direction, wrapping, and `p` keeps its paste meaning. ⌘B
+  through the matches in either direction, wrapping, and `p` keeps its paste meaning. Vim's
+  line commands (`j`, `k`, `dd`, `o`, `V`) work on the file's lines: a paragraph written
+  over several source lines is that many lines, as are hard breaks and a code block's lines,
+  and `o` or a linewise `p` inside it adds a source line, not a hard break. ⌘B
   is always the editor's, bold where bold applies, so it never reaches the shell's
   sidebar toggle. ⌘K opens the link field in the format bubble. ⇧⌥↓ duplicates the
   caret's block (VS Code's copy line down; the block menu's Duplicate says so), since ⌘D

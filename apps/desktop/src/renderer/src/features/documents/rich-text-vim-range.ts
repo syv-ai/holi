@@ -53,7 +53,7 @@ export function logicalLines(block: ReturnType<typeof textBlocks>[number]) {
   const breaks: number[] = []
   block.node.descendants((node, offset) => {
     if (node.type.name === 'hardBreak') breaks.push(block.from + offset)
-    if (block.node.type.name === 'codeBlock' && node.isText) {
+    if (node.isText) {
       for (let index = 0; index < (node.text ?? '').length; index++)
         if (node.text?.[index] === '\n') breaks.push(block.from + offset + index)
     }
@@ -66,6 +66,15 @@ export function logicalLines(block: ReturnType<typeof textBlocks>[number]) {
   }
   lines.push({ block, from, to: block.to })
   return lines
+}
+
+export function logicalLineSeparator(
+  state: EditorState,
+  block: ReturnType<typeof textBlocks>[number],
+) {
+  return block.node.type.name === 'codeBlock' || block.node.textContent.includes('\n')
+    ? state.schema.text('\n')
+    : (state.schema.nodes.hardBreak?.create() ?? null)
 }
 
 export function logicalLineAt(state: EditorState, pos: number) {

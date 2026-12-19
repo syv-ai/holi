@@ -7,6 +7,7 @@ import {
   containerAt,
   graphemeBoundaries,
   logicalLineAt as lineAt,
+  logicalLineSeparator,
   STRUCTURAL_CONTAINERS,
 } from './rich-text-vim-range'
 
@@ -166,8 +167,7 @@ export function pasteVimRegister(
       pasteRegister.linewiseTextblock === 'hardBreak' &&
       line.block.node.type.name !== 'codeBlock'
     ) {
-      const hardBreak = view.state.schema.nodes.hardBreak
-      const separator = hardBreak?.create()
+      const separator = logicalLineSeparator(view.state, line.block)
       if (separator) {
         const repeated = content.content
         const fragment =

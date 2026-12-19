@@ -736,6 +736,26 @@ describe('rich-text Vim extension', () => {
     expect(ed.view.dom.dataset.vimMode).toBe('insert')
   })
 
+  it('moves over the source lines of a soft-wrapped markdown paragraph', () => {
+    const ed = open('<p>x</p>')
+    ed.commands.setContent({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'one\ntwo\nthree' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'next' }] },
+      ],
+    })
+    ed.commands.setTextSelection(2)
+    key(ed, 'j')
+    expect(ed.state.selection.head).toBe(6)
+    key(ed, 'j')
+    expect(ed.state.selection.head).toBe(10)
+    key(ed, 'j')
+    expect(ed.state.selection.$from.parent.textContent).toBe('next')
+    key(ed, 'k')
+    expect(ed.state.selection.head).toBe(10)
+  })
+
   it('opens a blank logical line above with O', () => {
     const ed = open('<p>one</p><p>two</p>')
     ed.commands.setTextSelection(6)
