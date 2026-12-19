@@ -88,6 +88,7 @@ declare global {
       startDrag(paths: string[]): void
       setAppearance(scheme: 'light' | 'dark' | 'system'): void
       setDockIcon(pngDataUrl: string): void
+      setVimKeyRepeat(vim: boolean): void
       showSaveDialog(input: {
         remote: string
         path: string

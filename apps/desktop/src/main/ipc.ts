@@ -1,6 +1,7 @@
 import type { AnyRouter } from '@trpc/server'
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, shell } from 'electron'
 import { isDockIconPng } from './dock-icon'
+import { followVimKeyRepeat } from './press-and-hold'
 import { unauthorizedApplicationSender } from './application-sender'
 import type { FlushChannel } from './flush'
 import { basename, dirname, join } from 'node:path'
@@ -39,6 +40,11 @@ export function registerIpc(deps: {
     if (scheme === 'light' || scheme === 'dark' || scheme === 'system') {
       nativeTheme.themeSource = scheme
     }
+  })
+
+  ipcMain.on('holi:vimKeyRepeat', (event, vim: unknown) => {
+    if (!deps.authorizeSender(event)) return
+    if (typeof vim === 'boolean') followVimKeyRepeat(vim)
   })
 
   ipcMain.on('holi:dockIcon', (event, pngDataUrl: unknown) => {

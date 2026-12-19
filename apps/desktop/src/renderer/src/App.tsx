@@ -8,6 +8,7 @@ import { Splash } from '@/features/shell/splash'
 import { useDockIcon } from '@/lib/app-icon'
 import { useColorScheme } from '@/state/color-scheme'
 import { useEditorFont } from '@/state/editor-font'
+import { useVimKeyRepeat } from '@/state/preferences'
 import { loadSessionAtom, sessionAtom } from '@/state/session'
 import { loadVaultsAtom, vaultsAtom, vaultsLoadedAtom } from '@/state/vaults'
 
@@ -22,6 +23,7 @@ export function App() {
   useWindowGlass()
   useEditorFont()
   useDockIcon()
+  useVimKeyRepeat()
 
   useEffect(() => {
     void loadSession()
