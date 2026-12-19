@@ -53,18 +53,18 @@ const owner = {}
 
 describe('createNoteAssistance', () => {
   it('explains only a validated selection from the matching unsaved UTF-16 draft', () => {
-    const note = draft('saved sentinel\n🙂 drafted passage\nbody sentinel')
+    const note = draft('saved sentinel\n🙂 drafted\npassage\nbody sentinel')
     const f = fixture()
     const body = note.handle.getState().currentLFBody
-    const location = body.indexOf('drafted passage')
+    const location = body.indexOf('🙂 drafted')
     f.summary.explainSelection({
       owner,
       draft: note.handle,
       isCurrent: () => true,
-      selection: { body, location, length: 'drafted passage'.length },
+      selection: { body, location, length: '🙂 drafted\npassage'.length },
     })
     expect(f.starts).toHaveLength(1)
-    expect(f.starts[0]?.prompt).toContain('drafted passage')
+    expect(f.starts[0]?.prompt).toContain('🙂 drafted\npassage')
     expect(f.starts[0]?.prompt).not.toContain('saved sentinel')
     expect(f.starts[0]?.prompt).not.toContain('body sentinel')
     expect(f.starts[0]?.prompt).not.toContain('saved source')

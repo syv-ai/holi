@@ -846,15 +846,6 @@ export function createNotesBrowserView(navigation: Navigation) {
                                     ),
                                   },
                                   [
-                                    h('Label', {
-                                      row: 0,
-                                      text:
-                                        summaryState.value.kind === 'explanation'
-                                          ? 'Selection explanation'
-                                          : 'Note summary',
-                                      automationText: 'note-assistance-title',
-                                      style: dynamicType,
-                                    }),
                                     summaryState.value.phase === 'running'
                                       ? h('StackLayout', { row: 0, orientation: 'horizontal' }, [
                                           h('ActivityIndicator', {
