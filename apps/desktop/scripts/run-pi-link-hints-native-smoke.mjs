@@ -13,7 +13,10 @@ import tailwindcss from '@tailwindcss/vite'
 import { externalizeDepsPlugin } from 'electron-vite'
 import { runPiNativeTuiFixture } from '../../../scripts/pi-native-tui-fixture.mjs'
 import { verifyPiProvenance } from '../../../scripts/pi-native-tui-provenance.mjs'
-import { validateAccountTransitionReceipts } from './pi-link-hints-native-smoke-receipts.mjs'
+import {
+  validateAccountTransitionReceipts,
+  validatePointerActivationReceipts,
+} from './pi-link-hints-native-smoke-receipts.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
@@ -510,6 +513,151 @@ try {
       validateAccountTransitionReceipts(
         cases.filter((entry) => entry.action === 'account-a-b-a-fresh-activation'),
       )
+      const pointerCases = []
+      for (const path of ['surface', 'agents']) {
+        for (const theme of ['light', 'dark']) {
+          await evaluate(
+            `window.piHintFixture({path:${JSON.stringify(path)},theme:${JSON.stringify(theme)},account:'isolated-native-fixture',remote:'native-fixture/pi-links',provider:'pi',owner:'native-pi-hint-session',visible:true})`,
+          )
+          if (path === 'agents')
+            await waitFor(
+              `!!document.querySelector('[data-agents-main="session"] [data-session-terminal]')`,
+              'Pi pointer caller',
+            )
+          await hints()
+          await cancel()
+          await evaluate(`document.querySelector('.xterm-helper-textarea').focus()`)
+          const pointerTarget = () =>
+            evaluate(`(() => {
+              const state = window.piHintFixtureState()
+              const target = state.targets.find(item => item.label === 'https://example.invalid/fixture')
+              if (!target) return null
+              const hit = document.elementFromPoint(target.x, target.y)
+              const terminal = hit?.closest('[data-session-terminal]')
+              if (!terminal || !hit.closest('.xterm-screen')) return null
+              const rect = terminal.getBoundingClientRect()
+              return {
+                x: target.x,
+                y: target.y,
+                token: target.token,
+                bounds: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+                displayed: {
+                  path: document.querySelector('[data-agents-main="session"]') ? 'agents' : 'surface',
+                  theme: document.documentElement.dataset.theme,
+                  account: state.account?.login,
+                  remote: state.remote,
+                  provider: state.sessions[0]?.provider,
+                  sessionId: state.sessions[0]?.id,
+                  terminalId: terminal.getAttribute('data-session-terminal'),
+                  launchedFor: state.terminals[0]?.launchedFor,
+                },
+              }
+            })()`)
+          const target = await pointerTarget()
+          assert(target, 'Fresh Pi terminal URL geometry missing')
+          const identity = async () => {
+            const ps = spawnSync(
+              '/bin/ps',
+              ['-o', 'ppid=,pgid=,lstart=,command=', '-p', String(handle.nativePid)],
+              { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } },
+            )
+            assert.equal(ps.status, 0)
+            const match = ps.stdout
+              .trim()
+              .match(
+                /^(\d+)\s+(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/,
+              )
+            assert(match)
+            return {
+              pid: handle.nativePid,
+              ppid: Number(match[1]),
+              pgid: Number(match[2]),
+              start: match[3],
+              command: match[4],
+              alive: true,
+            }
+          }
+          const native = await identity()
+          const activations = []
+          for (const modifier of ['none', 'meta']) {
+            const fresh = await pointerTarget()
+            assert.deepEqual(fresh, target, 'Pi pointer target or display owner changed')
+            const before = await proof()
+            const nativeBefore = await identity()
+            const observationsBefore = await evaluate('window.piHintObservePointer()')
+            const modifiers = modifier === 'meta' ? 4 : 0
+            await cdp('Input.dispatchMouseEvent', {
+              type: 'mouseMoved',
+              x: fresh.x,
+              y: fresh.y,
+            })
+            await cdp('Input.dispatchMouseEvent', {
+              type: 'mousePressed',
+              x: fresh.x,
+              y: fresh.y,
+              button: 'left',
+              clickCount: 1,
+              modifiers,
+            })
+            await cdp('Input.dispatchMouseEvent', {
+              type: 'mouseReleased',
+              x: fresh.x,
+              y: fresh.y,
+              button: 'left',
+              clickCount: 1,
+              modifiers,
+            })
+            await delay(250)
+            const after = await proof()
+            const observations = await evaluate('window.piHintObservePointer()')
+            const nativeAfter = await identity()
+            assert.deepEqual(nativeAfter, nativeBefore, 'Pi native process identity changed')
+            assert.equal(
+              observations.length,
+              1,
+              'Expected one trusted Pi terminal pointer observation',
+            )
+            const event = observations[0]
+            const afterTarget = await pointerTarget()
+            assert.deepEqual(afterTarget, fresh, 'Pi pointer changed terminal display')
+            activations.push({
+              ...event,
+              modifier,
+              bounds: fresh.bounds,
+              target: { x: fresh.x, y: fresh.y, token: fresh.token },
+              displayedBefore: fresh.displayed,
+              displayedAfter: afterTarget.displayed,
+              opened: after.opened.slice(before.opened.length),
+              callbackCount: after.opened.length - before.opened.length,
+              writesBefore: before.writes,
+              writes: after.writes,
+              nativeBefore,
+              nativeAfter,
+              observationsBefore,
+              observations,
+            })
+            assert.equal(event.trusted, true)
+            assert.equal(event.button, 0)
+            assert.equal(event.metaKey, modifier === 'meta')
+            assert.deepEqual(after.writes, before.writes, 'Pi pointer leaked into PTY input')
+            assert.deepEqual(
+              activations.at(-1).opened,
+              modifier === 'meta' ? ['https://example.invalid/fixture'] : [],
+            )
+            await snapshot(`pointer-${path}-${theme}-${modifier}`)
+          }
+          pointerCases.push({
+            ...target.displayed,
+            action: 'terminal-pointer-activation',
+            status: 'pass',
+            native,
+            activations,
+          })
+        }
+      }
+      validatePointerActivationReceipts(pointerCases)
+      cases.push(...pointerCases)
+      await writeFile(join(evidence, 'pointer-cases.json'), JSON.stringify(pointerCases, null, 2))
       let label = await hints(),
         before = (await proof()).opened.length
       await evaluate(`window.piHintFixture({visible:false})`)
