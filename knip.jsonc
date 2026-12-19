@@ -51,6 +51,7 @@
         "scripts/claude-link-hints-native-smoke.tsx",
         "scripts/claude-link-hints-native-smoke-main.ts",
         "scripts/claude-production-callers-main.ts",
+        "scripts/production-claude-print-setup.ts",
         "scripts/claude-production-callers-renderer.tsx",
         "scripts/community-hints-native-smoke-main.ts",
         "scripts/community-hints-native-smoke.tsx",
