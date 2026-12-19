@@ -70,6 +70,7 @@ export class WindowsPiRpcRun {
     }
     const args = ['--mode', 'rpc']
     if (options.noTools === true) args.push(...NO_TOOLS)
+    else if (options.skills !== undefined) args.push('--skill', options.skills)
     if (options.system !== undefined && options.system !== '')
       args.push('--append-system-prompt', options.system)
     args.push('--append-system-prompt', SCRATCHPAD_GUIDANCE)

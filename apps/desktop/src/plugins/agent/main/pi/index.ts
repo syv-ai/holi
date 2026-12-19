@@ -5,6 +5,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveBin } from '../../../../main/plugin-api'
 import { buildPiEnv } from './env'
+import { vaultSkills } from './skills'
 import { hasPiHistory } from '../native-history'
 import { SCRATCHPAD_GUIDANCE } from '../../shared/scratchpad-guidance'
 import type { AgentProvider } from '../provider'
@@ -213,6 +214,8 @@ export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
       const supplements = [SCRATCHPAD_GUIDANCE, opts.appendSystemPrompt]
         .filter((text): text is string => text !== undefined && text.trim() !== '')
         .join('\n\n')
+      const skills = vaultSkills(target.root)
+      if (skills !== undefined) args.push('--skill', skills)
       args.push('--append-system-prompt', supplements)
       if (opts.prompt !== undefined && opts.prompt.trim() !== '') args.push('--', opts.prompt)
       return {
