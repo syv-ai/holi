@@ -116,6 +116,68 @@ function assertVaultState(state, remote, initial) {
   assert.equal(state.inputCount, initial.inputCount, 'Vault hint leaked to PTY')
 }
 
+async function captureCurrentLinkHints(
+  driver,
+  { initial, target, stage, label, readinessRetirements, rejectRemembered = false },
+) {
+  let preparation
+  let freshState
+  let freshTarget
+  await driver.wait(label, async () => {
+    if (!preparation) {
+      preparation = await driver.state()
+      assertVaultState(preparation, initial.displayedRemote, initial)
+      assert(Number.isSafeInteger(preparation.outputBytes), 'Native output offset is absent')
+      await driver.hints('terminal')
+    }
+    let current = await driver.state()
+    assertVaultState(current, initial.displayedRemote, initial)
+    if (current.outputBytes === preparation.outputBytes) {
+      if (current.hints.length !== 2) return false
+      const presented = current.hints
+      const discovered = presented.find((hint) => hint.target === target && hint.key)
+      assert(discovered, 'Did not discover a fresh current link target')
+      if (rejectRemembered)
+        assert.equal(
+          await driver.activateRememberedHint(),
+          false,
+          'Fresh discovery revived stale vault hint',
+        )
+      await driver.capture(stage)
+      current = await driver.state()
+      if (current.outputBytes === preparation.outputBytes) {
+        assertVaultState(current, initial.displayedRemote, initial)
+        assert.deepEqual(current.hints, presented, 'Fresh hints changed without output')
+        freshState = current
+        freshTarget = discovered
+        return true
+      }
+    }
+    assert(
+      current.outputBytes > preparation.outputBytes,
+      'Native output generation did not advance',
+    )
+    assert.equal(
+      await driver.activateRememberedHint(),
+      false,
+      'Readiness redraw revived the retained stale target',
+    )
+    const rejected = await driver.state()
+    assertVaultState(rejected, initial.displayedRemote, initial)
+    const retirement = {
+      beforeOutputBytes: preparation.outputBytes,
+      afterOutputBytes: rejected.outputBytes,
+      staleRejected: true,
+    }
+    readinessRetirements.push(retirement)
+    await driver.readinessRetired?.(retirement)
+    await driver.clearHints()
+    preparation = undefined
+    return false
+  })
+  return { state: freshState, target: freshTarget }
+}
+
 function assertVaultEvidence(vault, account, matchesOwner) {
   assert(vault, 'Complete vault evidence is required')
   assertVaultOwners(vault.initialOwners)
@@ -169,12 +231,236 @@ function assertVaultEvidence(vault, account, matchesOwner) {
   )
 }
 
+function pointerState(state) {
+  const { display, identity, owners, inputs, opened } = state
+  return structuredClone({ display, identity, owners, inputs, opened })
+}
+
+function assertPointerEvidence(evidence, display, identity, owners, retained) {
+  assert(
+    Array.isArray(evidence) && evidence.length === 2,
+    'Complete HTTP/HTTPS pointer evidence is required',
+  )
+  assertVaultOwners(owners)
+  const protocols = new Set(['http', 'https'])
+  let previous
+  const assertState = (state) => {
+    assert(state, 'Pointer state is absent')
+    assert.deepEqual(state.display, display, 'Pointer displayed ownership changed')
+    assert.deepEqual(state.identity, identity, 'Pointer physical owner changed')
+    assert.deepEqual(state.owners, owners, 'Pointer vault owners changed')
+    assert(
+      Array.isArray(state.opened) && state.opened.every((url) => typeof url === 'string'),
+      'Pointer opened history is absent',
+    )
+    assert(Array.isArray(state.inputs), 'Complete raw pointer input history is required')
+    if (retained)
+      assert.deepEqual(
+        state.inputs,
+        retained.inputs.slice(0, state.inputs.length),
+        'Pointer history is not the exact retained raw input prefix',
+      )
+    const counters = new Map()
+    for (const input of state.inputs) {
+      assert(
+        typeof input.id === 'string' &&
+          input.id &&
+          typeof input.action === 'string' &&
+          typeof input.data === 'string' &&
+          input.data,
+        'Raw pointer input is invalid',
+      )
+      if (retained)
+        assert(
+          retained.owners.some(
+            (owner) =>
+              owner.terminalId === input.id &&
+              owner.sessionId === owner.terminalOwner?.sessionId &&
+              owner.terminalOwner?.nativePid === owner.terminalOwner?.process?.pid &&
+              Number.isInteger(owner.terminalOwner?.process?.pid) &&
+              owner.terminalOwner.process.pid > 0 &&
+              typeof owner.terminalOwner.process.started === 'string' &&
+              owner.terminalOwner.process.started.length > 0,
+          ),
+          'Pointer input terminal has no retained physical owner',
+        )
+      if (input.action !== 'solicited-native-terminal-protocol') continue
+      const counts = counters.get(input.id) ?? {
+        cursorReplies: 0,
+        secondaryReplies: 0,
+        statusReplies: 0,
+      }
+      const admission = input.admission
+      assert(typeof admission?.output === 'string', 'Pointer protocol admission is absent')
+      if (/^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.test(input.data)) counts.cursorReplies++
+      else if (input.data === '\x1b[>0;276;0c') counts.secondaryReplies++
+      else if (input.data === '\x1b[0n') counts.statusReplies++
+      for (const [field, query] of [
+        ['cursorReplies', /\x1b\[6n/g],
+        ['secondaryReplies', /\x1b\[>0?c/g],
+        ['statusReplies', /\x1b\[5n/g],
+      ]) {
+        assert.equal(
+          admission[field],
+          counts[field],
+          'Pointer protocol counter was replayed or skipped',
+        )
+        assert(
+          counts[field] <= (admission.output.match(query)?.length ?? 0),
+          'Pointer protocol query budget exceeded',
+        )
+      }
+      counters.set(input.id, counts)
+    }
+  }
+  const assertInputs = (before, after, point) => {
+    let remaining = 4
+    assert(after.length >= before.length, 'Pointer input history was truncated')
+    assert.deepEqual(after.slice(0, before.length), before, 'Pointer raw input history was altered')
+    for (const input of after.slice(before.length)) {
+      assert.equal(
+        input.action,
+        'solicited-native-terminal-protocol',
+        'Pointer leaked user input to a PTY',
+      )
+      assert(
+        owners.some((owner) => owner.terminalId === input.id),
+        'Pointer protocol terminal is not owned',
+      )
+      const admission = input.admission
+      assert(typeof admission?.output === 'string', 'Pointer protocol admission is absent')
+      const output = admission.output
+      const cursor = /^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.exec(input.data)
+      const mouse = /^\x1b\[<(0|35);([1-9][0-9]{0,2});([1-9][0-9]{0,2})(M|m)$/.exec(input.data)
+      if (mouse) {
+        assert(point, 'Mouse protocol arrived outside a pointer interaction')
+        assert.deepEqual(
+          admission.pointer,
+          {
+            row: point.row,
+            minColumn: point.minColumn,
+            maxColumn: point.maxColumn,
+            remaining,
+          },
+          'Mouse protocol did not consume the interaction coordinate budget',
+        )
+        remaining--
+      }
+      const budget = (count, query) =>
+        Number.isInteger(count) && count > 0 && count <= (output.match(query)?.length ?? 0)
+      const enabled = (mode) =>
+        output.lastIndexOf('\x1b[?' + mode + 'h') > output.lastIndexOf('\x1b[?' + mode + 'l')
+      assert(
+        (cursor &&
+          Number(cursor[1]) <= 200 &&
+          Number(cursor[2]) <= 500 &&
+          budget(admission.cursorReplies, /\x1b\[6n/g)) ||
+          (input.data === '\x1b[>0;276;0c' && budget(admission.secondaryReplies, /\x1b\[>0?c/g)) ||
+          (input.data === '\x1b[0n' && budget(admission.statusReplies, /\x1b\[5n/g)) ||
+          (['\x1b[I', '\x1b[O'].includes(input.data) && enabled('1004')) ||
+          (mouse &&
+            enabled('1003') &&
+            input.id === display.terminalId &&
+            admission.pointer?.remaining > 0 &&
+            Number(mouse[2]) >= admission.pointer.minColumn &&
+            Number(mouse[2]) <= admission.pointer.maxColumn &&
+            Number(mouse[3]) === admission.pointer.row),
+        'Unexplained pointer bytes are not admitted native protocol',
+      )
+    }
+  }
+  if (retained)
+    assert.equal(
+      evidence[0].before.inputs.filter(
+        (input) => input.action !== 'solicited-native-terminal-protocol',
+      ).length,
+      retained.initialInputCount,
+      'Initial pointer history did not retain the earlier user inputs',
+    )
+  for (const entry of evidence) {
+    assert(protocols.delete(entry.protocol), 'Duplicate or unexpected pointer protocol')
+    assert.equal(entry.url, entry.protocol + '://example.invalid/holi-1169-recovery')
+    assertState(entry.before)
+    if (previous) {
+      assert.deepEqual(
+        entry.before.opened,
+        previous.opened,
+        'Pointer opened history changed between protocols',
+      )
+      assertInputs(previous.inputs, entry.before.inputs)
+    }
+    let before = entry.before
+    for (const [kind, modified] of [
+      ['plain', false],
+      ['modified', true],
+    ]) {
+      const interaction = entry[kind]
+      assert(
+        Array.isArray(interaction?.events) && interaction.events.length === 1,
+        'Exactly one observed pointerdown is required',
+      )
+      const event = interaction.events[0]
+      assert.equal(event.type, 'pointerdown')
+      assert.equal(event.trusted, true, 'Pointer event was not trusted')
+      assert.equal(event.isPrimary, true)
+      assert.equal(event.pointerType, 'mouse')
+      assert.equal(event.button, 0)
+      assert.deepEqual(
+        event.modifiers,
+        { alt: false, ctrl: false, meta: modified, shift: false },
+        'Wrong pointer modifiers',
+      )
+      assert.equal(event.terminalId, display.terminalId, 'Pointer hit the wrong terminal')
+      assert.deepEqual(event.display, display, 'Pointer event displayed the wrong owner')
+      const bounds = event.bounds
+      assert(
+        bounds &&
+          [
+            bounds.left,
+            bounds.top,
+            bounds.right,
+            bounds.bottom,
+            event.x,
+            event.y,
+            interaction.point?.x,
+            interaction.point?.y,
+          ].every(Number.isFinite),
+        'Pointer geometry is absent',
+      )
+      assert(
+        bounds.right > bounds.left &&
+          bounds.bottom > bounds.top &&
+          event.x >= bounds.left &&
+          event.x < bounds.right &&
+          event.y >= bounds.top &&
+          event.y < bounds.bottom,
+        'Pointer was outside its terminal',
+      )
+      assert(
+        Math.abs(event.x - interaction.point.x) <= 1 &&
+          Math.abs(event.y - interaction.point.y) <= 1,
+        'Observed pointer missed its intended coordinates',
+      )
+      assertState(interaction.after)
+      assert.deepEqual(
+        interaction.after.opened,
+        modified ? [...before.opened, entry.url] : before.opened,
+        'Pointer did not preserve the exact opened history',
+      )
+      assertInputs(before.inputs, interaction.after.inputs, interaction.point)
+      before = interaction.after
+    }
+    previous = before
+  }
+}
+
 export async function runClaudeProductionScenario({ scenario, driver }) {
   assert(['native-link-hint', 'bash-tool-use'].includes(scenario), 'Unsupported live scenario')
   const checks = []
   let accountEvidence
   let vaultEvidence
   let resizeEvidence
+  const pointerEvidence = []
   await driver.wait('native ready editor', async () => {
     const state = await driver.state()
     assertNativePromptSafe(state.text)
@@ -314,19 +600,18 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       )
     }
     await driver.settle()
-    await driver.hints('terminal')
-    await driver.wait('fresh account link target', async () =>
-      (await driver.state()).hints.some((hint) => hint.target === selected.target && hint.key),
-    )
-    const freshStateAccount = await driver.state()
+    accountEvidence.readinessRetirements = []
+    const { state: freshStateAccount, target: fresh } = await captureCurrentLinkHints(driver, {
+      initial,
+      target: selected.target,
+      stage: 'native-account-fresh-hints',
+      label: 'fresh account link target',
+      readinessRetirements: accountEvidence.readinessRetirements,
+    })
     assert.deepEqual(freshStateAccount.identity, initialOwner)
     assert.deepEqual(freshStateAccount.opened, initial.opened)
     assert.equal(freshStateAccount.inputCount, initial.inputCount)
-    const fresh = freshStateAccount.hints.find(
-      (hint) => hint.target === selected.target && hint.key,
-    )
     assert(fresh, 'Restored account did not discover a fresh current link target')
-    await driver.capture('native-account-fresh-hints')
     for (const character of fresh.key) await driver.hintKey(character)
     await driver.wait(
       'fresh account link activates',
@@ -392,21 +677,17 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       )
     }
     await driver.settle()
-    await driver.hints('terminal')
-    await driver.wait('fresh restored vault link target', async () =>
-      (await driver.state()).hints.some((hint) => hint.target === selected.target && hint.key),
-    )
-    assertVaultState(await driver.state(), vaultInitial.displayedRemote, vaultInitial)
-    assert.equal(
-      await driver.activateRememberedHint(),
-      false,
-      'Fresh discovery revived stale vault hint',
-    )
-    const vaultFresh = await driver.state()
+    vaultEvidence.readinessRetirements = []
+    const { state: vaultFresh, target: vaultTarget } = await captureCurrentLinkHints(driver, {
+      initial: vaultInitial,
+      target: selected.target,
+      stage: 'native-vault-fresh-hints',
+      label: 'fresh restored vault link target',
+      readinessRetirements: vaultEvidence.readinessRetirements,
+      rejectRemembered: true,
+    })
     assertVaultState(vaultFresh, vaultInitial.displayedRemote, vaultInitial)
-    const vaultTarget = vaultFresh.hints.find((hint) => hint.target === selected.target && hint.key)
     assert(vaultTarget, 'Restored vault has no fresh original target')
-    await driver.capture('native-vault-fresh-hints')
     for (const character of vaultTarget.key) await driver.hintKey(character)
     await driver.wait(
       'fresh vault hint opens original URL once',
@@ -501,53 +782,12 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       opened: activated.opened,
       inputCount: activated.inputCount,
     }
-    let preparation
-    let freshState
-    let freshTarget
-    await driver.wait('retained visit restores current link hints', async () => {
-      if (!preparation) {
-        preparation = await driver.state()
-        assertVaultState(preparation, vaultInitial.displayedRemote, readinessInitial)
-        assert(Number.isSafeInteger(preparation.outputBytes), 'Native output offset is absent')
-        await driver.hints('terminal')
-      }
-      let current = await driver.state()
-      if (current.outputBytes === preparation.outputBytes) {
-        if (current.hints.length !== 2) return false
-        const presented = current.hints
-        const target = presented.find((hint) => hint.target === selected.target && hint.key)
-        assert(target, 'Resize did not discover a fresh current link target')
-        await driver.capture('native-restored-fresh-hints')
-        current = await driver.state()
-        if (current.outputBytes === preparation.outputBytes) {
-          assertVaultState(current, vaultInitial.displayedRemote, readinessInitial)
-          assert.deepEqual(current.hints, presented, 'Fresh resized hints changed without output')
-          freshState = current
-          freshTarget = target
-          return true
-        }
-      }
-      assert(
-        current.outputBytes > preparation.outputBytes,
-        'Native output generation did not advance',
-      )
-      assert.equal(
-        await driver.activateRememberedHint(),
-        false,
-        'Readiness redraw revived the retained stale target',
-      )
-      const rejected = await driver.state()
-      assertVaultState(rejected, vaultInitial.displayedRemote, readinessInitial)
-      const retirement = {
-        beforeOutputBytes: preparation.outputBytes,
-        afterOutputBytes: rejected.outputBytes,
-        staleRejected: true,
-      }
-      resizeEvidence.readinessRetirements.push(retirement)
-      await driver.readinessRetired?.(retirement)
-      await driver.clearHints()
-      preparation = undefined
-      return false
+    const { state: freshState, target: freshTarget } = await captureCurrentLinkHints(driver, {
+      initial: readinessInitial,
+      target: selected.target,
+      stage: 'native-restored-fresh-hints',
+      label: 'retained visit restores current link hints',
+      readinessRetirements: resizeEvidence.readinessRetirements,
     })
     const beforeFreshActivation = freshState.opened
     for (const character of freshTarget.key) await driver.hintKey(character)
@@ -567,22 +807,36 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     checks.push('presentation-revisit-rejects-stale-target')
     for (const protocol of ['http', 'https']) {
       const url = `${protocol}://example.invalid/holi-1169-recovery`
-      const initial = (await driver.state()).opened
-      await driver.pointer(url, false)
+      const before = pointerState(await driver.state())
+      const plain = await driver.pointer(url, false)
       await driver.settle()
+      const plainAfter = pointerState(await driver.state())
       assert.deepEqual(
-        (await driver.state()).opened,
-        initial,
+        plainAfter.opened,
+        before.opened,
         'Ordinary pointer activated a terminal URL',
       )
-      await driver.pointer(url, true)
+      const modified = await driver.pointer(url, true)
       await driver.wait(
         'modified pointer activates exactly once',
-        async () => (await driver.state()).opened.length > initial.length,
+        async () => (await driver.state()).opened.length > before.opened.length,
       )
-      assert.deepEqual((await driver.state()).opened, [...initial, url])
+      const after = pointerState(await driver.state())
+      pointerEvidence.push({
+        protocol,
+        url,
+        before,
+        plain: { ...plain, after: plainAfter },
+        modified: { ...modified, after },
+      })
       checks.push(`${protocol}-native-pointer-modifier-only`)
     }
+    assertPointerEvidence(
+      pointerEvidence,
+      pointerEvidence[0].before.display,
+      vaultInitial.identity,
+      vaultInitial.owners,
+    )
     await driver.capture('native-links-activated')
   } else {
     await driver.wait('genuine native Bash approval', async () => {
@@ -629,6 +883,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
   return {
     ok: true,
     checks,
+    ...(pointerEvidence.length ? { pointerEvidence } : {}),
     ...(resizeEvidence ? { resizeEvidence } : {}),
     ...(accountEvidence ? { accountEvidence } : {}),
     ...(vaultEvidence ? { vaultEvidence } : {}),
@@ -763,6 +1018,54 @@ export function assertClaudeProductionReceipt(report) {
           'Both physical vault terminals require matching original retirement evidence',
         )
       }
+      assert.deepEqual(
+        scenario.pointerEvidence?.[0]?.before?.opened,
+        [...scenario.vaultEvidence.activation.opened, scenario.vaultEvidence.original],
+        'Pointer opened history did not follow fresh resized recovery',
+      )
+      const originalContext = scenario.contexts.find(
+        (context) => context.remote === scenario.identity.remote,
+      )
+      assert.equal(
+        scenario.identity.remote,
+        scenario.vaultEvidence.initialRemote,
+        'Pointer remote differs from the original physical owner',
+      )
+      const originalOwner = scenario.vaultEvidence.initialOwners.find(
+        (owner) => owner.remote === scenario.identity.remote,
+      )
+      assert(originalContext && originalOwner, 'Original pointer context is absent')
+      assert.deepEqual(
+        physicalIdentity(originalOwner),
+        physicalIdentity({ ...originalContext, ...originalContext.terminalOwner.process }),
+        'Selected context differs from original physical owner',
+      )
+      assert(
+        typeof originalContext.vault === 'string' && originalContext.vault.length > 0,
+        'Owned vault path is absent',
+      )
+      assert(Array.isArray(report.inputs), 'Complete retained raw input log is absent')
+      assertPointerEvidence(
+        scenario.pointerEvidence,
+        {
+          caller: scenario.caller,
+          theme: scenario.theme,
+          login: 'synthetic-fixture-A',
+          remote: scenario.identity.remote,
+          vault: originalContext.vault,
+          provider: 'claude',
+          sessionId: scenario.identity.sessionId,
+          terminalId: scenario.identity.terminalId,
+          launchedFor: scenario.identity.sessionId,
+        },
+        physicalIdentity({ ...scenario.identity, ...scenario.identity.terminalOwner.process }),
+        scenario.vaultEvidence.initialOwners,
+        {
+          inputs: report.inputs,
+          owners: report.scenarios.flatMap((entry) => entry.contexts ?? []),
+          initialInputCount: scenario.vaultEvidence.activation.inputCount,
+        },
+      )
       const resize = scenario.resizeEvidence
       const resizedEvents = resize?.orderedResizes ?? []
       const changedIndex = resizedEvents.findIndex(

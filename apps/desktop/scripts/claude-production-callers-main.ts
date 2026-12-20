@@ -23,12 +23,24 @@ const owners: Array<{ directory: string | null; removed: boolean; nativeDrained:
 const scenarios: Record<string, unknown>[] = []
 const rejected: string[] = []
 const opened: string[] = []
-const inputs: Array<{ action: string; id: string; data: string }> = []
+const inputs: Array<{
+  action: string
+  id: string
+  data: string
+  admission?: {
+    output: string
+    cursorReplies: number
+    secondaryReplies: number
+    statusReplies: number
+    pointer: typeof pendingPointer
+  }
+}> = []
 const captures: Record<string, unknown>[] = []
 const resizes: Array<{ id: string; cols: number; rows: number; at: number; outputBytes: number }> =
   []
 type ClaudeContext = Awaited<ReturnType<typeof createClaudeTuiContext>>
 type OwnedContext = {
+  vault: string
   remote: string
   context: ClaudeContext
   capabilities?: ReturnType<typeof agentCapabilities>
@@ -113,6 +125,7 @@ const closeContext = (owner: OwnedContext) =>
 const contextSnapshots = () =>
   contexts.map((owner) => ({
     remote: owner.remote,
+    vault: owner.vault,
     sessionId: owner.sessionId,
     terminalId: owner.terminalId,
     registered: owner.registered,
@@ -351,6 +364,7 @@ async function run() {
         const native = protocol.get(id)
         const cursor = /^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.exec(data)
         let reply = false
+        const pointerAdmission = pendingPointer ? { ...pendingPointer } : null
         if (
           native &&
           cursor &&
@@ -412,6 +426,17 @@ async function run() {
           action: reply ? 'solicited-native-terminal-protocol' : inputAction,
           id,
           data,
+          ...(reply && native
+            ? {
+                admission: {
+                  output: native.output,
+                  cursorReplies: native.cursorReplies,
+                  secondaryReplies: native.secondaryReplies,
+                  statusReplies: native.statusReplies,
+                  pointer: pointerAdmission,
+                },
+              }
+            : {}),
         })
         owner.context.terminals.write(id, data, () => lease() && owner.registered)
       } else if (message.name === 'pty-resize') {
@@ -578,6 +603,7 @@ async function run() {
               },
             })
             const owner: OwnedContext = {
+              vault: ctx.vault,
               remote: ownerRemote,
               context: ctx,
               sessionId: '',
@@ -803,6 +829,8 @@ async function run() {
               lines: await evaluate(
                 '[...document.querySelectorAll("[data-session-terminal] .xterm-rows > div")].map(row=>row.textContent ?? "")',
               ),
+              display: await evaluate('window.claudeProductionCallers.displayedOwnership()'),
+              inputs: structuredClone(inputs),
               displayedRemote: observedRemote,
               owners: liveOwners,
               identityReady: selectedContext.identities.some(
@@ -1198,18 +1226,35 @@ async function run() {
                     maxColumn: point.maxColumn,
                     remaining: 4,
                   }
-                  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-                    await win!.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
-                      type,
-                      x: point.x,
-                      y: point.y,
-                      modifiers: modified ? 4 : 0,
-                      ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }),
-                    })
-                    if (type === 'mouseMoved') await pause(150)
+                  await evaluate('window.claudeProductionCallers.beginPointerObservation()')
+                  try {
+                    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+                      await win!.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+                        type,
+                        x: point.x,
+                        y: point.y,
+                        modifiers: modified ? 4 : 0,
+                        ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }),
+                      })
+                      if (type === 'mouseMoved') await pause(150)
+                    }
+                    await pause(150)
+                    return {
+                      events: await evaluate(
+                        'window.claudeProductionCallers.endPointerObservation()',
+                      ),
+                      point: {
+                        x: point.x,
+                        y: point.y,
+                        row: point.row,
+                        minColumn: point.minColumn,
+                        maxColumn: point.maxColumn,
+                      },
+                    }
+                  } finally {
+                    pendingPointer = null
+                    await evaluate('window.claudeProductionCallers.endPointerObservation()')
                   }
-                  await pause(150)
-                  pendingPointer = null
                 },
               },
             })
@@ -1235,6 +1280,7 @@ async function run() {
         } finally {
           entry.contexts = scenarioOwners.map((owner) => ({
             remote: owner.remote,
+            vault: owner.vault,
             sessionId: owner.sessionId,
             terminalId: owner.terminalId,
             terminalOwner: owner.identity,

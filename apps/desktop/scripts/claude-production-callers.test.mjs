@@ -228,6 +228,44 @@ test('native Bash cancellation needs positive refusal evidence, not absence or a
   )
 })
 
+function admittedMouseInput(id) {
+  return {
+    action: 'solicited-native-terminal-protocol',
+    id,
+    data: '\x1b[<0;3;2M',
+    admission: {
+      output: '\x1b[?1003h',
+      cursorReplies: 0,
+      secondaryReplies: 0,
+      statusReplies: 0,
+      pointer: { row: 2, minColumn: 2, maxColumn: 5, remaining: 4 },
+    },
+  }
+}
+
+function pointerObservationResult(display, modified) {
+  return {
+    events: [pointerObservation(display, modified)],
+    point: { x: 30, y: 40, row: 2, minColumn: 2, maxColumn: 5 },
+  }
+}
+
+function pointerObservation(display, modified) {
+  return {
+    type: 'pointerdown',
+    trusted: true,
+    isPrimary: true,
+    button: 0,
+    pointerType: 'mouse',
+    x: 30,
+    y: 40,
+    modifiers: { alt: false, ctrl: false, meta: modified, shift: false },
+    terminalId: display.terminalId,
+    bounds: { left: 10, top: 20, right: 200, bottom: 300 },
+    display: structuredClone(display),
+  }
+}
+
 function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {}) {
   const state = {
     identityReady: true,
@@ -247,6 +285,18 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
     opened: ['https://example.invalid/holi-1169-recovery'],
     inputCount: 0,
     terminalControls: 0,
+    inputs: [],
+    display: {
+      caller: 'AgentSurface',
+      theme: 'light',
+      login: 'synthetic-fixture-A',
+      remote: 'fixture/owner-A',
+      vault: '/fixture/A',
+      provider: 'claude',
+      sessionId: 'session',
+      terminalId: 'terminal',
+      launchedFor: 'session',
+    },
   }
   state.owners = [
     { remote: 'fixture/owner-A', ...state.identity },
@@ -300,6 +350,13 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
       const { remote: displayedRemote, ...identity } = owner
       state.displayedRemote = displayedRemote
       state.identity = { ...identity }
+      Object.assign(state.display, {
+        remote,
+        vault: remote === 'fixture/owner-A' ? '/fixture/A' : '/fixture/B',
+        sessionId: identity.sessionId,
+        terminalId: identity.terminalId,
+        launchedFor: identity.sessionId,
+      })
       this.presentation++
       state.hints = []
       hintsActive = false
@@ -307,6 +364,7 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
     },
     async switchAccount(login) {
       state.displayedLogin = login
+      state.display.login = login
       this.presentation++
       state.hints = []
       hintsActive = false
@@ -383,9 +441,16 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
     },
     async type(text) {
       editor += text
+      for (const data of text)
+        state.inputs.push({ action: 'user', id: state.identity.terminalId, data })
       state.inputCount += text.length
     },
     async key(key) {
+      state.inputs.push({
+        action: 'user',
+        id: state.identity.terminalId,
+        data: key === 'Enter' ? '\r' : '\x1b',
+      })
       state.inputCount++
       if (key === 'Escape') {
         state.streams.at(-1).closed = true
@@ -426,7 +491,12 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
       }
     },
     async pointer(url, modified) {
+      state.inputs.push(admittedMouseInput(state.identity.terminalId))
       if (modified) state.opened.push(url)
+      return {
+        events: [pointerObservation(state.display, modified)],
+        point: { x: 30, y: 40, row: 2, minColumn: 2, maxColumn: 5 },
+      }
     },
   }
   return { driver, state, captures }
@@ -569,6 +639,101 @@ for (const fault of ['missing-without-output', 'failed-activation', 'continuous-
   })
 }
 
+function freshReadinessDriver(segment, fault) {
+  const fixture = syntheticLinkDriver()
+  const { driver, state } = fixture
+  const capture = driver.capture.bind(driver)
+  const hints = driver.hints.bind(driver)
+  const key = driver.hintKey.bind(driver)
+  let preparing = false
+  let redraws = 0
+  let dispatches = 0
+  let staleDispatches = 0
+  let baseline
+  driver.hints = async (scope) => {
+    await hints(scope)
+    if (preparing && redraws > 0)
+      state.hints = state.hints.map((hint, index) => ({
+        ...hint,
+        key: index === 0 ? 'c' : 'd',
+      }))
+  }
+  driver.capture = async (stage) => {
+    await capture(stage)
+    if (stage === `native-${segment}-fresh-activated`) preparing = false
+    if (stage !== `native-${segment}-fresh-hints`) return
+    preparing = true
+    baseline ??= structuredClone(state)
+    if (redraws === 0 || fault === 'continuous-redraw') {
+      redraws++
+      if (fault !== 'missing-without-output' && fault !== 'failed-activation') {
+        state.outputBytes += 32
+        driver.presentation++
+      }
+      if (fault !== 'failed-activation') await driver.clearHints()
+      if (fault === 'wrong-owner') state.identity.pid++
+      if (fault === 'wrong-remote') state.displayedRemote = 'fixture/owner-B'
+      if (fault === 'leaked-input') state.inputCount++
+    }
+  }
+  driver.hintKey = async (value) => {
+    if (preparing) {
+      dispatches++
+      if (!state.hints.some((hint) => hint.key === value)) staleDispatches++
+      if (fault === 'failed-activation') {
+        state.outputBytes += 32
+        driver.presentation++
+        await driver.clearHints()
+        return
+      }
+    }
+    await key(value)
+  }
+  return {
+    ...fixture,
+    observations: () => ({ dispatches, staleDispatches, baseline }),
+  }
+}
+
+for (const segment of ['account', 'vault']) {
+  test(`${segment} readiness replaces capture-retired hints before a single fresh activation`, async () => {
+    const { driver, state, observations } = freshReadinessDriver(segment, 'capture-redraw')
+    const outcome = await runClaudeProductionScenario({ scenario: 'native-link-hint', driver })
+    const { dispatches, staleDispatches, baseline } = observations()
+    assert.equal(outcome.ok, true)
+    assert.equal(dispatches, 1)
+    assert.equal(staleDispatches, 0)
+    const evidence = outcome[`${segment}Evidence`]
+    assert.deepEqual(evidence.activation.opened, [...baseline.opened, evidence.original])
+    assert(evidence.readinessRetirements.length > 0)
+    assert(evidence.readinessRetirements.every((entry) => entry.staleRejected))
+    assert.equal(state.inputCount, baseline.inputCount)
+    assert.equal(state.displayedRemote, baseline.displayedRemote)
+    assert.equal(state.displayedLogin, baseline.displayedLogin)
+    assert.deepEqual(state.identity, baseline.identity)
+    assert.deepEqual(state.owners, baseline.owners)
+  })
+
+  for (const fault of [
+    'missing-without-output',
+    'continuous-redraw',
+    'failed-activation',
+    'wrong-owner',
+    'wrong-remote',
+    'leaked-input',
+  ]) {
+    test(`${segment} readiness fails closed without activation retries: ${fault}`, async () => {
+      const { driver, state, observations } = freshReadinessDriver(segment, fault)
+      await assert.rejects(runClaudeProductionScenario({ scenario: 'native-link-hint', driver }))
+      const { dispatches, staleDispatches, baseline } = observations()
+      assert.equal(dispatches, fault === 'failed-activation' ? 1 : 0)
+      assert.equal(staleDispatches, 0)
+      assert.deepEqual(state.opened, baseline.opened)
+      if (fault !== 'leaked-input') assert.equal(state.inputCount, baseline.inputCount)
+    })
+  }
+}
+
 test('Bash cancellation completes without an account driver or account evidence', async () => {
   const { driver, state, captures } = syntheticLinkDriver({ bash: true })
   delete driver.switchAccount
@@ -668,6 +833,8 @@ function productionReceipt() {
       remote: owner.remote,
       sessionId: owner.sessionId,
       terminalId: owner.terminalId,
+      vault: '/fixture/' + owner.remote,
+      context: { remote: owner.remote, directory: '/fixture/disposable/' + owner.sessionId },
       terminalOwner: {
         sessionId: owner.sessionId,
         path: '/isolated/ownership/' + owner.sessionId,
@@ -696,6 +863,72 @@ function productionReceipt() {
     }))
     scenario.closedContext = scenario.closedContexts[0].closedContext
     scenario.closedModel = scenario.closedContexts[0].closedModel
+    scenario.identity.remote = owners[0].remote
+    const pointerState = structuredClone({
+      display: {
+        caller: scenario.caller,
+        theme: scenario.theme,
+        login: 'synthetic-fixture-A',
+        remote: owners[0].remote,
+        vault: scenario.contexts[0].vault,
+        provider: 'claude',
+        sessionId: identity.sessionId,
+        terminalId: identity.terminalId,
+        launchedFor: identity.sessionId,
+      },
+      identity,
+      owners,
+      opened: [url, url, url, url],
+      inputs: [
+        ...Array.from({ length: 20 }, (_, index) => ({
+          action: 'user',
+          id: index === 0 ? owners[1].terminalId : identity.terminalId,
+          data: 'prior native prompt ' + index,
+        })),
+        {
+          action: 'solicited-native-terminal-protocol',
+          id: identity.terminalId,
+          data: '\x1b[0n',
+          admission: {
+            output: '\x1b[5n',
+            cursorReplies: 0,
+            secondaryReplies: 0,
+            statusReplies: 1,
+            pointer: null,
+          },
+        },
+      ],
+    })
+    scenario.pointerEvidence = ['http', 'https'].map((protocol, index) => {
+      const target = protocol + '://example.invalid/holi-1169-recovery'
+      const before = structuredClone(pointerState)
+      const mouse = admittedMouseInput(identity.terminalId)
+      mouse.admission.statusReplies = index + 1
+      mouse.admission.output += '\x1b[5n'.repeat(index + 1)
+      pointerState.inputs.push(mouse)
+      const plain = {
+        ...pointerObservationResult(before.display, false),
+        after: structuredClone(pointerState),
+      }
+      pointerState.inputs.push({
+        action: 'solicited-native-terminal-protocol',
+        id: identity.terminalId,
+        data: '\x1b[0n',
+        admission: {
+          output: '\x1b[5n'.repeat(index + 2),
+          cursorReplies: 0,
+          secondaryReplies: 0,
+          statusReplies: index + 2,
+          pointer: null,
+        },
+      })
+      pointerState.opened.push(target)
+      const modified = {
+        ...pointerObservationResult(before.display, true),
+        after: structuredClone(pointerState),
+      }
+      return { protocol, url: target, before, plain, modified }
+    })
     scenario.vaultEvidence = structuredClone({
       original: url,
       initialOpened: [url, url],
@@ -759,7 +992,36 @@ function productionReceipt() {
       ],
     }
   }
+  const inputs = []
+  for (const [index, scenario] of scenarios.entries()) {
+    if (scenario.scenario !== 'native-link-hint') continue
+    Object.assign(
+      scenario,
+      JSON.parse(
+        JSON.stringify(scenario)
+          .replaceAll('owned-session', 'owned-session-' + index)
+          .replaceAll('owned-terminal', 'owned-terminal-' + index),
+      ),
+    )
+    const priorUserCount = inputs.filter(
+      (input) => input.action !== 'solicited-native-terminal-protocol',
+    ).length
+    for (const evidence of [scenario.accountEvidence, scenario.vaultEvidence]) {
+      evidence.initialInputCount += priorUserCount
+      evidence.activation.inputCount += priorUserCount
+      for (const transition of evidence.transitions) transition.inputCount += priorUserCount
+    }
+    for (const entry of scenario.pointerEvidence)
+      for (const state of [entry.before, entry.plain.after, entry.modified.after])
+        state.inputs = [...structuredClone(inputs), ...state.inputs]
+    inputs.splice(
+      0,
+      inputs.length,
+      ...structuredClone(scenario.pointerEvidence[1].modified.after.inputs),
+    )
+  }
   return {
+    inputs,
     scenarios,
     captures: scenarios.flatMap((scenario) =>
       (scenario.scenario === 'native-link-hint'
@@ -1077,4 +1339,229 @@ test('native acceptance requires actual vault transition captures', () => {
   const report = productionReceipt()
   report.captures = report.captures.filter((capture) => capture.stage !== 'native-vault-B-rejected')
   assert.throws(() => assertClaudeProductionReceipt(report), /transition captures are absent/)
+})
+
+test('native acceptance requires interaction-local pointer evidence despite successful named checks', () => {
+  const report = productionReceipt()
+  delete report.scenarios[0].pointerEvidence
+  assert.throws(() => assertClaudeProductionReceipt(report), /pointer/i)
+})
+
+test('native acceptance rejects corrupted pointer observations, ownership and complete histories', () => {
+  for (const mutate of [
+    (evidence) => evidence.pop(),
+    (evidence) => evidence.push(structuredClone(evidence[0])),
+    (evidence) => {
+      evidence[1].protocol = 'http'
+    },
+    (evidence) => {
+      evidence[0].plain.after.inputs.at(-1).admission.pointer.row++
+    },
+    (evidence) => {
+      evidence[0].modified.after.inputs.at(-1).admission.output = ''
+    },
+    (evidence) => {
+      evidence[0].plain.events = []
+    },
+    (evidence) => {
+      evidence[0].plain.events.push(structuredClone(evidence[0].plain.events[0]))
+    },
+    (evidence) => {
+      evidence[0].plain.events[0].trusted = false
+    },
+    (evidence) => {
+      evidence[0].plain.events[0].isPrimary = false
+    },
+    (evidence) => {
+      evidence[0].plain.events[0].button = 2
+    },
+    (evidence) => {
+      evidence[0].modified.events[0].modifiers.meta = false
+    },
+    (evidence) => {
+      evidence[0].plain.events[0].modifiers.ctrl = true
+    },
+    (evidence) => {
+      evidence[0].plain.events[0].terminalId = 'wrong'
+    },
+    (evidence) => {
+      evidence[0].plain.events[0].x = -1
+    },
+    ...[
+      'caller',
+      'theme',
+      'login',
+      'remote',
+      'vault',
+      'provider',
+      'sessionId',
+      'terminalId',
+      'launchedFor',
+    ].map((field) => (evidence) => {
+      evidence[0].plain.after.display[field] = 'wrong'
+    }),
+    (evidence) => {
+      evidence[0].plain.events[0].display.remote = 'fixture/wrong'
+    },
+    (evidence) => {
+      evidence[0].modified.after.identity.started = 'replacement'
+    },
+    (evidence) => {
+      evidence[0].before.identity.pid++
+    },
+    (evidence) => {
+      evidence[0].plain.after.owners[1].started = 'replacement'
+    },
+    (evidence) => {
+      evidence[0].plain.after.inputs[0].data = 'replacement'
+    },
+    (evidence) => {
+      evidence[0].modified.after.inputs.push({ action: 'user', id: 'other-pty', data: 'x' })
+    },
+    (evidence) => {
+      evidence[0].plain.after.inputs.push({
+        action: 'solicited-native-terminal-protocol',
+        id: 'other-pty',
+        data: 'x',
+      })
+    },
+    (evidence) => {
+      evidence[0].plain.after.opened[0] = 'https://example.invalid/replacement'
+    },
+    (evidence) => {
+      evidence[0].plain.after.opened.push(evidence[0].url)
+    },
+    (evidence) => {
+      evidence[0].modified.after.opened.pop()
+    },
+    (evidence) => {
+      evidence[0].modified.after.opened.push(evidence[0].url)
+    },
+    (evidence) => {
+      evidence[0].modified.after.opened[evidence[0].modified.after.opened.length - 1] =
+        'https://example.invalid/wrong'
+    },
+  ]) {
+    const report = productionReceipt()
+    assert(report.scenarios[0].pointerEvidence, 'Complete constructed pointer evidence is required')
+    mutate(report.scenarios[0].pointerEvidence)
+    assert.throws(() => assertClaudeProductionReceipt(report))
+  }
+})
+
+test('native acceptance uses the owned vault path rather than inventing fields in the context snapshot', () => {
+  const report = productionReceipt()
+  for (const scenario of report.scenarios.filter(
+    (entry) => entry.scenario === 'native-link-hint',
+  )) {
+    for (const context of scenario.contexts) {
+      assert.equal(typeof context.vault, 'string')
+      context.context = { directory: '/fixture/disposable/' + context.sessionId }
+    }
+  }
+  assert.doesNotThrow(() => assertClaudeProductionReceipt(report))
+})
+
+test('native acceptance rejects replayed final query replies and unowned protocol terminals', () => {
+  for (const fault of ['duplicate', 'unowned']) {
+    const report = productionReceipt()
+    const inputs = report.scenarios[0].pointerEvidence[1].modified.after.inputs
+    const reply = structuredClone(inputs.at(-1))
+    if (fault === 'unowned') reply.id = 'unowned-terminal'
+    inputs.push(reply)
+    report.inputs = structuredClone(inputs)
+    assert.throws(() => assertClaudeProductionReceipt(report), /counter|terminal.*owner/, fault)
+  }
+})
+
+test('native acceptance rejects reused mouse budgets within one interaction', () => {
+  const report = productionReceipt()
+  const inputs = report.scenarios[0].pointerEvidence[1].modified.after.inputs
+  const mouse = admittedMouseInput(report.scenarios[0].identity.terminalId)
+  mouse.admission.statusReplies = inputs.at(-1).admission.statusReplies
+  mouse.admission.output += inputs.at(-1).admission.output
+  inputs.push(mouse, structuredClone(mouse))
+  report.inputs = structuredClone(inputs)
+  assert.throws(() => assertClaudeProductionReceipt(report), /interaction coordinate budget/)
+})
+
+test('native acceptance anchors every pointer snapshot to the complete retained input log', () => {
+  for (const fault of ['remove-prefix', 'replace-prefix', 'other-pty-prefix']) {
+    const report = productionReceipt()
+    const scenario = report.scenarios[0]
+    report.inputs = structuredClone(scenario.pointerEvidence[1].modified.after.inputs)
+    if (fault === 'other-pty-prefix') {
+      report.inputs[0].id = scenario.contexts[1].terminalId
+      for (const entry of scenario.pointerEvidence)
+        for (const state of [entry.before, entry.plain.after, entry.modified.after])
+          state.inputs[0].id = scenario.contexts[1].terminalId
+    }
+    for (const entry of scenario.pointerEvidence)
+      for (const state of [entry.before, entry.plain.after, entry.modified.after]) {
+        if (fault === 'replace-prefix')
+          state.inputs[0].data = 'x'.repeat(state.inputs[0].data.length)
+        else state.inputs.shift()
+      }
+    assert.throws(() => assertClaudeProductionReceipt(report), undefined, fault)
+  }
+})
+
+test('native acceptance rejects a remote and vault crosswired onto another physical owner', () => {
+  const report = productionReceipt()
+  const scenario = report.scenarios[0]
+  scenario.identity.remote = scenario.contexts[1].remote
+  for (const entry of scenario.pointerEvidence) {
+    for (const state of [entry.before, entry.plain.after, entry.modified.after]) {
+      state.display.remote = scenario.contexts[1].remote
+      state.display.vault = scenario.contexts[1].vault
+    }
+    for (const interaction of [entry.plain, entry.modified]) {
+      interaction.events[0].display.remote = scenario.contexts[1].remote
+      interaction.events[0].display.vault = scenario.contexts[1].vault
+    }
+  }
+  assert.throws(() => assertClaudeProductionReceipt(report))
+})
+
+test('native acceptance permits separately owned query budgets and a fully consumed mouse interaction', () => {
+  const report = productionReceipt()
+  const scenario = report.scenarios.filter((entry) => entry.scenario === 'native-link-hint').at(-1)
+  const inputs = scenario.pointerEvidence[1].modified.after.inputs
+  for (const owner of scenario.contexts) {
+    inputs.push({
+      action: 'solicited-native-terminal-protocol',
+      id: owner.terminalId,
+      data: '\x1b[2;3R',
+      admission: {
+        output: '\x1b[6n\x1b[5n\x1b[5n\x1b[5n',
+        cursorReplies: 1,
+        secondaryReplies: 0,
+        statusReplies: owner === scenario.contexts[0] ? 3 : 0,
+        pointer: null,
+      },
+    })
+    inputs.push({
+      action: 'solicited-native-terminal-protocol',
+      id: owner.terminalId,
+      data: '\x1b[>0;276;0c',
+      admission: {
+        ...structuredClone(inputs.at(-1).admission),
+        output: inputs.at(-1).admission.output + '\x1b[>c',
+        secondaryReplies: 1,
+      },
+    })
+  }
+  for (let remaining = 4; remaining > 0; remaining--) {
+    const mouse = admittedMouseInput(scenario.identity.terminalId)
+    Object.assign(mouse.admission, {
+      output: '\x1b[?1003h\x1b[6n\x1b[>c' + '\x1b[5n'.repeat(3),
+      cursorReplies: 1,
+      secondaryReplies: 1,
+      statusReplies: 3,
+    })
+    mouse.admission.pointer.remaining = remaining
+    inputs.push(mouse)
+  }
+  report.inputs = structuredClone(inputs)
+  assert.doesNotThrow(() => assertClaudeProductionReceipt(report))
 })
