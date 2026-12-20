@@ -8,11 +8,20 @@ import {
   RotateCwIcon,
   TriangleAlertIcon,
   XIcon,
+  ZoomInIcon,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   Empty,
   EmptyContent,
@@ -31,8 +40,10 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { IconButton } from '@/composites/icon-button'
+import { useShortcutLabel } from '@/composites/shortcut-keys'
 import { activeRemoteAtom, openExternal, vimCodeEditingAtom } from '@/plugin-api'
 import { addressFor, type PageInfo } from '../shared/page'
+import { stepZoom, zoomPercent, type ZoomStep } from '../shared/zoom'
 import { browserCap } from './browser-cap'
 import { createBrowserHintAdapter } from './browser-hints'
 import { addressAskAtom, BROWSER, pagesAtom, vimModesAtom } from './state'
@@ -144,6 +155,49 @@ function usePlacement(
     }
   }, [on, remote, id, host])
   return still
+}
+
+function ZoomMenu({ remote }: { remote: string }) {
+  const [zoom, setZoom] = useState<number | null>(null)
+  const zoomInKeys = useShortcutLabel(['mod', '+'])
+  const zoomOutKeys = useShortcutLabel(['mod', '-'])
+  const actualSizeKeys = useShortcutLabel(['mod', '0'])
+  const zoomBy = (step?: ZoomStep): void =>
+    void browserCap
+      .zoom(remote, step === undefined ? {} : { step })
+      .then(({ factor }) => setZoom(factor))
+      .catch(() => {})
+  const stays = (step: ZoomStep): boolean => zoom !== null && stepZoom(zoom, step) === zoom
+  return (
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open) zoomBy()
+      }}
+    >
+      <DropdownMenuTrigger asChild>
+        <IconButton type="button" label="Zoom">
+          <ZoomInIcon />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuLabel>
+          {zoom === null ? 'Zoom' : `Zoom ${zoomPercent(zoom)}`}
+        </DropdownMenuLabel>
+        <DropdownMenuItem disabled={stays('in')} onSelect={() => zoomBy('in')}>
+          Zoom in
+          <DropdownMenuShortcut>{zoomInKeys}</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={stays('out')} onSelect={() => zoomBy('out')}>
+          Zoom out
+          <DropdownMenuShortcut>{zoomOutKeys}</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={stays('reset')} onSelect={() => zoomBy('reset')}>
+          Actual size
+          <DropdownMenuShortcut>{actualSizeKeys}</DropdownMenuShortcut>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 }
 
 function SiteMark({ page }: { page: PageInfo | undefined }) {
@@ -404,6 +458,7 @@ export function BrowserSurface({ id, visible }: { id?: string; visible: boolean 
             </InputGroupAddon>
           ) : null}
         </InputGroup>
+        <ZoomMenu remote={remote} />
       </div>
       <div ref={host} className="relative min-h-0 flex-1">
         {page === undefined ? (
