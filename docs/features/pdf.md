@@ -37,7 +37,7 @@ Holi turns a markdown note into a branded PDF through a Typst template, and open
 - Typst is pinned to one version: templates are authored against it, and a committed template must render the same on every machine.
 - The viewer makes no network request. Keep `fontFallback: null`, the bundled `@fontsource` signature faces and `stamp.manifests: []`.
 - `holi-vault://` gets no CORS header. Opening it to renderer `fetch` would open it to the sandboxed vault-app frames too, which send the same `null` origin.
-- The viewer's keys reach it only from inside it. A layout-effect guard stops a key the viewer would claim when the event started elsewhere.
+- The viewer's keys reach it only from inside it. A layout-effect guard stops a key the viewer would claim when the event started elsewhere. A key that matches one of Holi's live shortcuts (⌘1 is both the viewer's fit-width and Go to tab 1) is Holi's, from inside the viewer or not: Holi runs it, and when Holi declines it (held, composing, a dialog open) the viewer does not get it either.
 - Colliding or out-of-scope command categories are disabled as one list (open, print, close, capture, export, protect, fullscreen, menu, redaction, stamps, forms, insert image/attachment/rubber stamp, the Insert tab). Names must be the viewer's own: an unknown name matches nothing and fails silently.
 - Signatures never go in a vault: it is a shared repo, and an image of a signature there is a disclosure.
 - Every mark rewrites the whole file and the diff is opaque. Accepted, and stated.

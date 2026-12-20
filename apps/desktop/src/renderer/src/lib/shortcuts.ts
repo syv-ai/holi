@@ -377,18 +377,35 @@ export interface ShortcutMatch {
   index: number
 }
 
+function liveCandidates(
+  ctx: Pick<KeyContext, 'live' | 'capture'>,
+  table: readonly Shortcut[],
+): Shortcut[] {
+  return table.filter(
+    (shortcut) =>
+      shortcut.boundBy === undefined &&
+      ctx.live.has(shortcut.id) &&
+      (shortcut.capture === true) === (ctx.capture === true),
+  )
+}
+
+export function ownsShortcutKey(
+  e: KeyboardEvent,
+  ctx: Pick<KeyContext, 'mac' | 'live' | 'capture'>,
+  table: readonly Shortcut[] = SHORTCUTS,
+): boolean {
+  return liveCandidates(ctx, table).some((shortcut) =>
+    shortcut.keys.some((spec) => matchShortcutKey(e, spec, ctx.mac)),
+  )
+}
+
 export function resolveShortcut(
   e: KeyboardEvent,
   ctx: KeyContext,
   table: readonly Shortcut[] = SHORTCUTS,
 ): ShortcutMatch | null {
   if (e.isComposing || e.defaultPrevented) return null
-  const candidates = table.filter(
-    (shortcut) =>
-      shortcut.boundBy === undefined &&
-      ctx.live.has(shortcut.id) &&
-      (shortcut.capture === true) === (ctx.capture === true),
-  )
+  const candidates = liveCandidates(ctx, table)
   const exact = (shortcut: Shortcut): boolean =>
     shortcut.keys.some(
       (spec) => matchShortcutKey(e, spec, ctx.mac) && spec.includes('⇧') === e.shiftKey,
