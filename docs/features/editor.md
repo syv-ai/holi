@@ -10,7 +10,43 @@ A `.md` file opens in ReUI's rich-text editor (`rich-text-editor-2`, Tiptap) rat
 - **Saving and outside changes.** Typing saves after a pause. Incoming changes merge with pending local note edits; unresolved overlaps remain in the same note with conflict markers.
 - **Keys.** "/" opens the block menu in insert mode; in Vim normal mode it opens
   document search, whose incremental match is confirmed with Enter. `n` and `N` step
-  through the matches in either direction, wrapping, and `p` keeps its paste meaning. ⌘B
+  through the matches in either direction, wrapping, and `p` keeps its paste meaning. Vim's
+  line commands (`j`, `k`, `dd`, `cc`, `yy`, `o`, `V` and counts) work on the file's lines.
+  Each source line of a paragraph is its own line, and so is each line after a hard break or
+  in a code block; `dj` on the last line or `dk` on the first does nothing. Every command
+  that acts on a range of lines (`dd`, `cc`, `yy`, `d`, `c` or `y` with `j` or `k`, and `d`,
+  `c`, `y`, `x` and `p` in visual line mode) takes the same lines and gives the same answer
+  (`rich-text-vim-lines.ts`); `x` in visual mode is `d`. A range that starts or ends partway
+  through a block is cut at the line break there, so `dj` or `Vjd` across two paragraphs
+  takes only the lines it covers, and blocks it covers whole go with it. In a list a range
+  takes only the lines it covers, and an item goes whole when all its lines are covered. A
+  parent item's line stands for its subtree: a range that ends on that line, when the rest of
+  the item is nested lists, covers the item with all its nested items, so `dd`, `Vd` and `yy`
+  on a parent take it with its subtree and `Vp` on it replaces the item and its subtree. A
+  range that goes on from a parent line into only some of its nested lines is refused by `d`,
+  `x` and `p` ("does not fit in this list" or "does not fit at this position"), and nothing
+  changes; `c` there empties the parent line and the nested lines it covers. A range may
+  cross list items but not table cells. When what is left of the last block would join the first, the
+  two must be the same kind of block (type, heading level and code language) in the same
+  place: two headings of
+  different levels, code blocks in different languages, or a paragraph followed by a quote
+  are refused, while a quote's paragraph takes the lines of a plain paragraph after it, as
+  Markdown's lazy continuation does, and the cut items of one list join into the first.
+  `c` leaves one empty line, so a first block it covers whole stays as an empty block of
+  its kind. A yank never joins anything and is refused only where its range crosses a table
+  cell. A list put next to a list of the same kind joins it, as Markdown reads the two, by
+  `p` and visual `p` alike, and a counted put of a list is one list. A yanked item or a
+  yanked whole list put by `p` or `P` on a list item's line goes into that item's list as
+  siblings, before it or after it and its nested items, as items of that list (a bullet
+  item put in a numbered list is numbered); a plain item and a task item do not mix, so that
+  put is refused. A
+  visual `p` puts the register's lines where the covered lines were: after the kept lines of
+  the first block, else before
+  those of the last block, else in the first block; a register block that would join a
+  block of another kind is refused. `o` in a wrapped paragraph and a `p` of yanked lines add a
+  source line, or a hard break in a paragraph that already uses them or in a table cell, and
+  a `p` of yanked lines on a heading adds a paragraph after it, since a Markdown heading
+  holds one line. ⌘B
   is always the editor's, bold where bold applies, so it never reaches the shell's
   sidebar toggle. ⌘K opens the link field in the format bubble. ⇧⌥↓ duplicates the
   caret's block (VS Code's copy line down; the block menu's Duplicate says so), since ⌘D
