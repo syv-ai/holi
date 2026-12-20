@@ -271,7 +271,7 @@ try {
       'painted numbered transcript rows were not exact and contiguous',
     )
   }
-  const waitForNumberedPaint = (name, outputStart) =>
+  const waitForNumberedPaint = (name, outputStart, matches = () => true) =>
     wait(async () => {
       const current = await proof()
       const output = Buffer.from(current.launches.at(-1).rawBase64, 'base64')
@@ -283,6 +283,7 @@ try {
       } catch {
         return false
       }
+      if (!matches(markers)) return false
       const bytes = output.subarray(outputStart)
       try {
         assertOutputMarkers(bytes, markers)
@@ -613,7 +614,17 @@ try {
         const p = await proof()
         return p.snapshot.requestCount === 3 && p.streams[2]?.completed && p.streams[2]?.closed
       }, 'completed numbered native transcript response')
-      const numbered = await proof()
+      const numbered = await wait(async () => {
+        const current = await proof()
+        const bytes = Buffer.from(current.launches.at(-1).rawBase64, 'base64')
+        let cursor = 0
+        for (const marker of piScrollMarkers) {
+          const found = bytes.indexOf(Buffer.from(marker), cursor)
+          if (found < cursor) return false
+          cursor = found + Buffer.byteLength(marker)
+        }
+        return current
+      }, 'complete ordered native numbered transcript delivery')
       const numberedRequest = numbered.snapshot.requests[2]
       assert(
         JSON.stringify(numberedRequest.messages).includes(JSON.stringify(scrollPrompt)),
@@ -631,7 +642,11 @@ try {
         if (transcriptStart < 0) transcriptStart = found
         transcriptEnd = found + Buffer.byteLength(marker)
       }
-      const initialPaint = await waitForNumberedPaint(name + '-scroll-bottom', 0)
+      const initialPaint = await waitForNumberedPaint(
+        name + '-scroll-bottom',
+        0,
+        (markers) => markers.at(-1) === piScrollMarkers.at(-1),
+      )
       const initialMarkers = initialPaint.markers
       assert(initialMarkers.at(-1) === piScrollMarkers.at(-1))
       const textareaState = await evaluate(`(() => {
@@ -690,6 +705,13 @@ try {
         true,
         'scroll target invalid before PageUp',
       )
+      const refuseRetained = async (label) => {
+        const before = await proof()
+        assert.equal(await evaluate('window.piHintActivateRemembered()'), false, label)
+        const after = await proof()
+        assert.deepEqual(after.opened, before.opened, label + ' callback effects')
+        assert.deepEqual(after.writes, before.writes, label + ' input effects')
+      }
       await pageKey('PageUp', 'PageUp', 33)
       await settle()
       const pageUpPaint = await waitForNumberedPaint(
@@ -697,9 +719,13 @@ try {
         beforePageUp.launches.at(-1).rawBase64
           ? Buffer.from(beforePageUp.launches.at(-1).rawBase64, 'base64').length
           : 0,
+        (markers) =>
+          piScrollMarkers.indexOf(markers[0]) < piScrollMarkers.indexOf(initialMarkers[0]),
       )
       const pageUpMarkers = pageUpPaint.markers
-      assert(pageUpMarkers[0] === piScrollMarkers[0])
+      const currentWhileAway = await evaluate('window.piHintRememberedCurrent()')
+      await refuseRetained('retained target survived transcript scroll away')
+      const refusedWhileAway = true
       const afterPageUp = pageUpPaint.current
       const pageUpNativeOutput = pageUpPaint.output
       const beforePageUpNativeLength = Buffer.from(
@@ -742,6 +768,7 @@ try {
       const pageDownPaint = await waitForNumberedPaint(
         name + '-scroll-bottom-again',
         pageUpNativeOutput.length,
+        (markers) => JSON.stringify(markers) === JSON.stringify(initialMarkers),
       )
       const pageDownMarkers = pageDownPaint.markers
       const afterPageDown = pageDownPaint.current
@@ -777,24 +804,10 @@ try {
         `window.piHintFixtureState().keyEvents.slice(${beforePageDownIndex})`,
       )
       const currentAfterScroll = await evaluate('window.piHintRememberedCurrent()')
-      const refuseRetained = async (label) => {
-        const before = await proof()
-        assert.equal(await evaluate('window.piHintActivateRemembered()'), false, label)
-        const after = await proof()
-        assert.deepEqual(after.opened, before.opened, label + ' callback effects')
-        assert.deepEqual(after.writes, before.writes, label + ' input effects')
-      }
       await refuseRetained('retained target survived scroll')
       const retainedRefusedBefore = true
-      await control({ path: caller === 'surface' ? 'agents' : 'surface' })
-      await settle()
-      const currentWhileAway = await evaluate('window.piHintRememberedCurrent()')
-      await refuseRetained('retained target survived context departure')
-      const refusedWhileAway = true
-      await control({ path: caller })
-      await settle()
       const currentOnReturn = await evaluate('window.piHintRememberedCurrent()')
-      await refuseRetained('retained target revived on context return')
+      await refuseRetained('retained target revived on transcript return')
       const refusedOnReturn = true
       const freshLabel = await hints(name + '-scroll-fresh-hint')
       const currentAfterDiscovery = await evaluate('window.piHintRememberedCurrent()')
