@@ -467,7 +467,7 @@ function assertPointerEvidence(evidence, display, identity, owners, retained) {
   }
 }
 
-export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, display } = {}) {
+export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, owners, display } = {}) {
   assert(evidence?.gestures?.length === 2, 'Native scroll gestures are absent')
   assert(evidence.away?.markers?.length >= 1, 'Away transcript markers are absent')
   assert(evidence.returned?.markers?.length >= 1, 'Returned transcript markers are absent')
@@ -482,6 +482,9 @@ export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, displ
   const expected = ['\x1b[5~', '\x1b[6~']
   const normalizedOwner = physicalIdentity(owner ?? JSON.parse(evidence.owner))
   const terminalId = normalizedOwner.terminalId
+  assert.deepEqual(physicalIdentity(JSON.parse(evidence.owner)), normalizedOwner)
+  if (owners) assert.deepEqual(evidence.owners, owners)
+  if (display) assert.deepEqual(evidence.display, display)
   assert(terminalId, 'Scroll terminal identity is absent')
   assert.equal(evidence.initialAdmission?.target, evidence.target)
   assert.equal(evidence.initialAdmission?.terminalId, terminalId)
@@ -514,7 +517,11 @@ export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, displ
           event.displayMatchesAnchor === true,
       ),
     )
-    assert(gesture.events.every((event) => event.windowCurrent === true))
+    assert(
+      gesture.events.every(
+        (event) => event.windowCurrent === true && event.targetTag === 'TEXTAREA',
+      ),
+    )
     assert(
       gesture.events.every(
         (event) =>
@@ -574,6 +581,10 @@ export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, displ
   const rawSegment = retainedOutput.subarray(evidence.output.startOffset, evidence.output.endOffset)
   assert.equal(rawSegment.length, evidence.output.bytes)
   assert.equal(createHash('sha256').update(rawSegment).digest('hex'), evidence.output.sha256)
+  assert(
+    !/\x1b\[\?1049[hl]/.test(rawSegment.toString('utf8')),
+    'Scroll changed terminal alternate buffer',
+  )
   const inputInterval = inputs
     ? inputs.slice(evidence.inputStartIndex, evidence.inputEndIndex)
     : evidence.inputHistory
@@ -1201,6 +1212,7 @@ export function assertClaudeProductionReceipt(report) {
           ...scenario.identity.terminalOwner.process,
         }),
         display: scenario.pointerEvidence[0].before.display,
+        owners: scenario.vaultEvidence.initialOwners,
       })
       for (const owner of scenario.vaultEvidence.initialOwners) {
         const originals = scenario.contexts?.filter((context) => context.remote === owner.remote)

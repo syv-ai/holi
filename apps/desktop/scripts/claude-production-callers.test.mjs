@@ -24,6 +24,12 @@ test('scroll evidence requires observed keys and the complete raw interval', () 
   const evidence = syntheticScrollEvidence()
   assert.doesNotThrow(() => assertScrollEvidence(evidence))
   assert.throws(() =>
+    assertScrollEvidence(evidence, { owner: { ...JSON.parse(evidence.owner), pid: 98765 } }),
+  )
+  assert.throws(() =>
+    assertScrollEvidence(evidence, { owners: [{ ...JSON.parse(evidence.owner), pid: 98765 }] }),
+  )
+  assert.throws(() =>
     assertScrollEvidence({
       ...evidence,
       measuredKeys: { ...evidence.measuredKeys, events: evidence.measuredKeys.events.slice(1) },
@@ -98,6 +104,7 @@ function syntheticScrollEvidence() {
       terminalInstanceCurrent: true,
       windowCurrent: true,
       displayMatchesAnchor: true,
+      targetTag: 'TEXTAREA',
       modifiers: { alt: false, ctrl: false, meta: false, shift: false },
       display,
     }))
@@ -638,7 +645,7 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
               ],
             },
           })
-        state.streams.push({ started: true, closed: true, completed: true })
+        state.streams.push({ started: true, closed: false, completed: true })
         prose =
           state.prompts.at(-1) === 'f show synthetic scroll fixture'
             ? Array.from(

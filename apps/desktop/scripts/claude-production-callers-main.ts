@@ -1234,6 +1234,7 @@ async function run() {
                   assert.deepEqual(returnedState.identity, start.identity)
                   assert.deepEqual(returnedState.owners, start.owners)
                   await evaluate('document.querySelector("[data-pane=fixture]").focus()')
+                  await pause(350)
                   for (const type of ['keyDown', 'keyUp'])
                     await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
                       type,

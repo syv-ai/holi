@@ -160,10 +160,18 @@ const diagnosticObserver = new MutationObserver((mutations) => {
     )
   })
   if (measuredInvalidations) {
-    if (document.querySelector<HTMLElement>('[data-session-terminal]') !== measuredTerminal)
+    if (
+      document.querySelector<HTMLElement>('[data-session-terminal]') !== measuredTerminal ||
+      mutations.some((mutation) =>
+        [...mutation.removedNodes].some(
+          (node) =>
+            node instanceof Element && measuredTerminal !== null && node.contains(measuredTerminal),
+        ),
+      )
+    )
       recordMeasuredInvalidation({ type: 'terminal-instance-changed' })
     if (
-      relevant.some((mutation) => {
+      mutations.some((mutation) => {
         const target =
           mutation.target instanceof Element ? mutation.target : mutation.target.parentElement
         return target?.matches(
@@ -213,6 +221,17 @@ const recordMeasuredInvalidation = (event: Record<string, unknown>) => {
   if (measuredInvalidations.length < 4096) measuredInvalidations.push(event)
   else measuredKeysDropped++
 }
+store.sub(sessionAtom, () => recordMeasuredInvalidation({ type: 'account-change' }))
+store.sub(activeRemoteAtom, () => recordMeasuredInvalidation({ type: 'vault-change' }))
+store.sub(presentationAtom, () => recordMeasuredInvalidation({ type: 'presentation-change' }))
+store.sub(visibleAtom, () => recordMeasuredInvalidation({ type: 'presentation-visit' }))
+const recordBindingChange = () => {
+  if (measuredDisplay && JSON.stringify(displayedOwnership()) !== JSON.stringify(measuredDisplay))
+    recordMeasuredInvalidation({ type: 'binding-change' })
+}
+store.sub(agentSessionsAtom, recordBindingChange)
+store.sub(agentTerminalsAtom, recordBindingChange)
+store.sub(vaultsAtom, recordBindingChange)
 window.addEventListener(
   'pointerdown',
   (event) => {
