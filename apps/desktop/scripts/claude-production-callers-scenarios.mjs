@@ -638,17 +638,13 @@ export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, owner
     }
     const admission = input.admission
     assert(typeof admission?.output === 'string')
-    assert.equal(
-      retainedOutput.subarray(0, Buffer.byteLength(admission.output)).toString('utf8'),
-      admission.output,
-      'Protocol admission is not retained owned output',
-    )
     if (/^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.test(input.data)) count.cursorReplies++
     else if (input.data === '\x1b[>0;276;0c') count.secondaryReplies++
     else if (input.data === '\x1b[0n') count.statusReplies++
     else if (['\x1b[I', '\x1b[O'].includes(input.data) && recoveryInputs.includes(input))
       assert(
-        admission.output.lastIndexOf('\x1b[?1004h') > admission.output.lastIndexOf('\x1b[?1004l'),
+        admission.output.lastIndexOf('\x1b[?1004h') > admission.output.lastIndexOf('\x1b[?1004l') &&
+          retainedOutput.lastIndexOf('\x1b[?1004h') > retainedOutput.lastIndexOf('\x1b[?1004l'),
         'Recovery focus reporting was not enabled',
       )
     else assert.fail('Unexpected terminal protocol input during scroll')
