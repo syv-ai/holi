@@ -1091,6 +1091,234 @@ async function run() {
                 },
                 wait,
                 capture,
+                scrollTranscript: async (target: string) => {
+                  await pause(350)
+                  await focusEditor()
+                  await pause(150)
+                  await evaluate(
+                    'window.claudeProductionCallers.rememberHint(' + JSON.stringify(target) + ')',
+                  )
+                  const start = await state()
+                  const startDimensions = await nativeSize()
+                  const owner = JSON.stringify(start.identity)
+                  const requestCount = start.requests.length
+                  const outputStart = output.length
+                  const alternateStart = output.subarray(outputStart).toString('utf8')
+                  const initialOpened = [...start.opened]
+                  const initialInputCount = start.inputCount
+                  const gestures: Record<string, unknown>[] = []
+                  const readMarkers = async () => {
+                    const current = await state()
+                    return current.lines.flatMap(
+                      (line: string) => line.match(/HOLI_SCROLL_ROW_\d{3}/g) ?? [],
+                    )
+                  }
+                  const targetMarkers = await readMarkers()
+                  const dispatch = async (key: 'PageUp' | 'PageDown') => {
+                    const expected = key === 'PageUp' ? '\x1b[5~' : '\x1b[6~'
+                    assert.deepEqual(
+                      await nativeSize(),
+                      startDimensions,
+                      'Terminal dimensions changed during scroll',
+                    )
+                    assert.deepEqual(
+                      (await state()).identity,
+                      start.identity,
+                      'Native terminal owner changed during scroll',
+                    )
+                    assert.equal(
+                      displayedRemote,
+                      start.displayedRemote,
+                      'Displayed vault changed during scroll',
+                    )
+                    assert.equal(pendingInput, '')
+                    pendingInput = expected
+                    inputAction = label + ':native-scroll:' + key
+                    await focusEditor()
+                    for (const type of ['keyDown', 'keyUp'])
+                      await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                        type,
+                        key,
+                        code: key,
+                        windowsVirtualKeyCode: key === 'PageUp' ? 33 : 34,
+                      })
+                    await wait('native scroll input delivery ' + key, () => pendingInput === '')
+                    const afterEvents = await evaluate(
+                      'window.claudeProductionCallers.diagnostics()',
+                    )
+                    const nativeKeyEvents = afterEvents.events.filter(
+                      (event: Record<string, unknown>) =>
+                        event.phase === 'key-capture' &&
+                        event.key === key &&
+                        event.trusted === true,
+                    )
+                    assert(nativeKeyEvents.length >= 2, 'Untrusted or absent native scroll gesture')
+                    assert.deepEqual(
+                      nativeKeyEvents.map((event: Record<string, unknown>) => event.type),
+                      ['keydown', 'keyup'],
+                    )
+                    gestures.push({
+                      key,
+                      trusted: true,
+                      delivered: true,
+                      expectedBytes: expected,
+                      events: nativeKeyEvents,
+                      inputPrefixHistory: structuredClone(
+                        inputs
+                          .filter(
+                            (input) =>
+                              input.action === inputAction ||
+                              input.action === 'solicited-native-terminal-protocol',
+                          )
+                          .slice(-8),
+                      ),
+                    })
+                  }
+                  const awayMarkersBefore = targetMarkers
+                  await dispatch('PageUp')
+                  await wait('painted transcript moved away', async () => {
+                    const markers = await readMarkers()
+                    return markers.length > 0 && markers.join('|') !== awayMarkersBefore.join('|')
+                  })
+                  const awayMarkers = await readMarkers()
+                  assert.equal(
+                    await evaluate('window.claudeProductionCallers.activateRememberedHint()'),
+                    false,
+                  )
+                  const awayState = await state()
+                  assert.deepEqual(awayState.opened, initialOpened, 'Away stale hint opened a URL')
+                  assert.equal(
+                    awayState.inputCount,
+                    initialInputCount,
+                    'Away stale hint leaked input',
+                  )
+                  await capture('scroll-away')
+                  const awaySize = await nativeSize()
+                  const away = {
+                    markers: awayMarkers,
+                    staleRejected: true,
+                    opened: awayState.opened,
+                    inputCount: awayState.inputCount,
+                    owner: JSON.stringify(awayState.identity),
+                    owners: awayState.owners,
+                    display: awayState.display,
+                    dimensions: { cols: awaySize.cols, rows: awaySize.rows },
+                    image: `${label}-scroll-away.png`,
+                  }
+                  await dispatch('PageDown')
+                  await wait('painted transcript returned', async () => {
+                    const markers = await readMarkers()
+                    return markers.length > 0 && markers.join('|') !== awayMarkers.join('|')
+                  })
+                  const returnedMarkers = await readMarkers()
+                  assert.deepEqual(
+                    returnedMarkers,
+                    targetMarkers,
+                    'Native scroll did not return to the captured transcript position',
+                  )
+                  assert.equal(
+                    await evaluate('window.claudeProductionCallers.activateRememberedHint()'),
+                    false,
+                  )
+                  const returnedState = await state()
+                  assert.deepEqual(
+                    returnedState.opened,
+                    initialOpened,
+                    'Returned stale hint opened a URL',
+                  )
+                  assert.equal(
+                    returnedState.inputCount,
+                    initialInputCount,
+                    'Returned stale hint leaked input',
+                  )
+                  await capture('scroll-return')
+                  assert.equal(returnedState.displayedRemote, start.displayedRemote)
+                  assert.deepEqual(returnedState.identity, start.identity)
+                  assert.deepEqual(returnedState.owners, start.owners)
+                  await evaluate('document.querySelector("[data-pane=fixture]").focus()')
+                  for (const type of ['keyDown', 'keyUp'])
+                    await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                      type,
+                      key: 'f',
+                      code: 'KeyF',
+                      windowsVirtualKeyCode: 70,
+                      ...(type === 'keyDown' ? { text: 'f', unmodifiedText: 'f' } : {}),
+                    })
+                  await wait(
+                    'fresh current scroll link hints',
+                    async () => (await state()).hints.length === 2,
+                  )
+                  const freshHints = await state()
+                  const freshTarget = freshHints.hints.find(
+                    (hint: { target: string }) => hint.target === target,
+                  )
+                  assert(freshTarget?.key, 'Fresh scroll target is absent')
+                  assert.equal(
+                    await evaluate('window.claudeProductionCallers.activateRememberedHint()'),
+                    false,
+                  )
+                  for (const character of freshTarget.key) {
+                    assert(/^[a-z]$/.test(character))
+                    for (const type of ['keyDown', 'keyUp'])
+                      await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                        type,
+                        key: character,
+                        code: 'Key' + character.toUpperCase(),
+                        windowsVirtualKeyCode: character.toUpperCase().charCodeAt(0),
+                        ...(type === 'keyDown'
+                          ? { text: character, unmodifiedText: character }
+                          : {}),
+                      })
+                  }
+                  await wait(
+                    'fresh scroll link activates once',
+                    async () => (await state()).opened.length === initialOpened.length + 1,
+                  )
+                  const activated = await state()
+                  const dimensions = await nativeSize()
+                  const outputEnd = output.length
+                  const outputSegment = output.subarray(outputStart, outputEnd)
+                  const evidence = {
+                    target,
+                    targetMarkers,
+                    gestures,
+                    away,
+                    returned: {
+                      markers: returnedMarkers,
+                      staleRejected: true,
+                      owner: JSON.stringify(returnedState.identity),
+                      owners: returnedState.owners,
+                      display: returnedState.display,
+                      dimensions: { cols: dimensions.cols, rows: dimensions.rows },
+                      image: `${label}-scroll-return.png`,
+                    },
+                    freshActivation: {
+                      target: activated.opened.at(-1),
+                      opened: activated.opened,
+                      inputCount: activated.inputCount,
+                    },
+                    initialOpened,
+                    initialInputCount,
+                    finalOpened: [...activated.opened],
+                    urlDelta: activated.opened.slice(initialOpened.length),
+                    inputHistory: structuredClone(inputs.slice(start.inputs.length)),
+                    owner,
+                    owners: start.owners,
+                    display: start.display,
+                    startDimensions: { cols: startDimensions.cols, rows: startDimensions.rows },
+                    output: {
+                      startOffset: outputStart,
+                      endOffset: outputEnd,
+                      bytes: outputSegment.length,
+                      sha256: createHash('sha256').update(outputSegment).digest('hex'),
+                    },
+                    modelRequestsAfterStart: activated.requests.length - requestCount,
+                    alternateBufferChanged: /\x1b\[\?1049[hl]/.test(
+                      alternateStart + outputSegment.toString('utf8'),
+                    ),
+                  }
+                  return evidence
+                },
                 readinessRetired: (retirement: Record<string, unknown>) =>
                   trace({ phase: 'resize-hint-readiness-retired', ...retirement }),
                 resizeWindow,

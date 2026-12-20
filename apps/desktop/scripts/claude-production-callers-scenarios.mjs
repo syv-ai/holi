@@ -454,12 +454,93 @@ function assertPointerEvidence(evidence, display, identity, owners, retained) {
   }
 }
 
+export function assertScrollEvidence(evidence) {
+  assert(evidence?.gestures?.length === 2, 'Native scroll gestures are absent')
+  assert(evidence.away?.markers?.length >= 3, 'Away transcript markers are absent')
+  assert(evidence.returned?.markers?.length >= 3, 'Returned transcript markers are absent')
+  assert(evidence.targetMarkers?.length >= 3, 'Captured target-position markers are absent')
+  assert(
+    evidence.away.markers.join('|') !== evidence.returned.markers.join('|'),
+    'Painted transcript markers did not move directionally',
+  )
+  assert(
+    Number(evidence.away.markers[0].slice(-3)) < Number(evidence.targetMarkers[0].slice(-3)),
+    'PageUp did not move toward earlier transcript markers',
+  )
+  assert.deepEqual(
+    evidence.returned.markers,
+    evidence.targetMarkers,
+    'PageDown did not restore the captured position',
+  )
+  assert(
+    evidence.gestures.every((gesture) => gesture.trusted && gesture.delivered),
+    'Native scroll gesture was not trusted and delivered',
+  )
+  assert(
+    evidence.gestures.every(
+      (gesture) =>
+        gesture.events.length === 2 &&
+        gesture.events.map((event) => event.type).join('|') === 'keydown|keyup',
+    ),
+    'Native scroll gesture sequence is incomplete',
+  )
+  assert.deepEqual(
+    evidence.gestures.map((gesture) => gesture.expectedBytes),
+    ['\x1b[5~', '\x1b[6~'],
+  )
+  for (const gesture of evidence.gestures) {
+    const bytes = gesture.inputPrefixHistory
+      .filter((input) => input.action !== 'solicited-native-terminal-protocol')
+      .map((input) => input.data)
+      .join('')
+    assert.equal(bytes, gesture.expectedBytes, 'Native scroll input prefix changed')
+  }
+  assert.deepEqual(
+    evidence.inputHistory
+      .filter((input) => input.action !== 'solicited-native-terminal-protocol')
+      .map((input) => input.data)
+      .join(''),
+    evidence.gestures.map((gesture) => gesture.expectedBytes).join(''),
+    'Scroll interval contains unexplained native input',
+  )
+  assert(evidence.gestures[0].key === 'PageUp' && evidence.gestures[1].key === 'PageDown')
+  assert(evidence.away.staleRejected && evidence.returned.staleRejected)
+  assert(
+    evidence.freshActivation?.target === evidence.target,
+    'Fresh scroll target did not activate',
+  )
+  assert(evidence.freshActivation.opened.length === evidence.initialOpened.length + 1)
+  assert.deepEqual(evidence.urlDelta, [evidence.target])
+  assert.deepEqual(evidence.freshActivation.opened, [...evidence.initialOpened, evidence.target])
+  assert.equal(evidence.freshActivation.inputCount, evidence.initialInputCount)
+  assert(evidence.away.image && evidence.returned.image, 'Native scroll captures are absent')
+  assert(
+    evidence.owner &&
+      evidence.away.owner === evidence.owner &&
+      evidence.returned.owner === evidence.owner,
+  )
+  assert.deepEqual(evidence.away.owners, evidence.owners)
+  assert.deepEqual(evidence.returned.owners, evidence.owners)
+  assert.deepEqual(evidence.away.display, evidence.display)
+  assert.deepEqual(evidence.returned.display, evidence.display)
+  assert.deepEqual(evidence.away.dimensions, evidence.startDimensions)
+  assert.deepEqual(evidence.returned.dimensions, evidence.startDimensions)
+  assert.equal(evidence.modelRequestsAfterStart, 0, 'Scroll interval issued another model request')
+  assert.equal(evidence.alternateBufferChanged, false, 'Scroll changed terminal alternate buffer')
+  assert(
+    evidence.output?.endOffset >= evidence.output?.startOffset &&
+      evidence.output.bytes === evidence.output.endOffset - evidence.output.startOffset,
+  )
+  assert(/^[a-f0-9]{64}$/.test(evidence.output.sha256), 'Scroll output provenance is absent')
+}
+
 export async function runClaudeProductionScenario({ scenario, driver }) {
   assert(['native-link-hint', 'bash-tool-use'].includes(scenario), 'Unsupported live scenario')
   const checks = []
   let accountEvidence
   let vaultEvidence
   let resizeEvidence
+  let scrollEvidence
   const pointerEvidence = []
   await driver.wait('native ready editor', async () => {
     const state = await driver.state()
@@ -838,6 +919,26 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       vaultInitial.owners,
     )
     await driver.capture('native-links-activated')
+    await driver.type('f show synthetic scroll fixture')
+    await driver.wait('native scroll fixture prompt', async () =>
+      nativeEditor(await driver.state(), 'f show synthetic scroll fixture'),
+    )
+    await driver.key('Enter')
+    await driver.wait('native numbered scroll transcript and recovery URLs', async () => {
+      const state = await driver.state()
+      return (
+        state.text.includes('HOLI_SCROLL_ROW_001') &&
+        state.text.includes('HOLI_SCROLL_ROW_160') &&
+        state.text.includes('http://example.invalid/holi-1169-recovery') &&
+        state.text.includes('https://example.invalid/holi-1169-recovery') &&
+        state.prompts.includes('f show synthetic scroll fixture') &&
+        state.streams.some((stream) => stream.completed)
+      )
+    })
+    await driver.settle()
+    scrollEvidence = await driver.scrollTranscript(selected.target)
+    assertScrollEvidence(scrollEvidence)
+    checks.push('native-transcript-scroll-retires-stale-target-and-rediscovers-current-link')
   } else {
     await driver.wait('genuine native Bash approval', async () => {
       const state = await driver.state()
@@ -884,6 +985,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     ok: true,
     checks,
     ...(pointerEvidence.length ? { pointerEvidence } : {}),
+    ...(scrollEvidence ? { scrollEvidence } : {}),
     ...(resizeEvidence ? { resizeEvidence } : {}),
     ...(accountEvidence ? { accountEvidence } : {}),
     ...(vaultEvidence ? { vaultEvidence } : {}),
@@ -919,6 +1021,7 @@ export function assertClaudeProductionReceipt(report) {
             'vault-selection-rejects-stale-target-with-both-native-owners-retained',
             'http-native-pointer-modifier-only',
             'https-native-pointer-modifier-only',
+            'native-transcript-scroll-retires-stale-target-and-rediscovers-current-link',
           ]
         : [
             'global-hints-available',
@@ -980,6 +1083,7 @@ export function assertClaudeProductionReceipt(report) {
         'Synthetic account transition evidence is absent or changed native ownership',
       )
       assertVaultEvidence(scenario.vaultEvidence, account, matchesOwner)
+      assertScrollEvidence(scenario.scrollEvidence)
       for (const owner of scenario.vaultEvidence.initialOwners) {
         const originals = scenario.contexts?.filter((context) => context.remote === owner.remote)
         const closures = scenario.closedContexts?.filter(
@@ -1132,6 +1236,12 @@ export function assertClaudeProductionReceipt(report) {
       report.captures?.filter((capture) => capture.label === key.replaceAll(':', '-')) ?? []
     if (scenario.scenario === 'native-link-hint')
       assert(
+        captures.some((capture) => capture.filename === scenario.scrollEvidence.away.image) &&
+          captures.some((capture) => capture.filename === scenario.scrollEvidence.returned.image),
+        'Actual native scroll images are absent',
+      )
+    if (scenario.scenario === 'native-link-hint')
+      assert(
         [
           'native-vault-initial',
           'native-vault-B-rejected',
@@ -1143,6 +1253,8 @@ export function assertClaudeProductionReceipt(report) {
           'native-account-A-restored-rejected',
           'native-account-fresh-hints',
           'native-account-fresh-activated',
+          'scroll-away',
+          'scroll-return',
         ].every((stage) => captures.some((capture) => capture.stage === stage)),
         'Actual account or vault transition captures are absent',
       )

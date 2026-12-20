@@ -77,8 +77,14 @@ export function startModelServer({
       }
       requests.push({ method: request.method, url: request.url, body })
       const lastMessage = body.messages.at(-1)
+      const lastText =
+        typeof lastMessage?.content === 'string'
+          ? lastMessage.content
+          : lastMessage?.content?.at(-1)?.type === 'text'
+            ? lastMessage.content.at(-1).text
+            : undefined
       const scrollFixture =
-        lastMessage?.role === 'user' && lastMessage.content === 'f show synthetic scroll fixture'
+        lastMessage?.role === 'user' && lastText === 'f show synthetic scroll fixture'
       const matchingToolResult =
         responseScenario === 'bash-tool-use' &&
         toolUseState === 'pending' &&

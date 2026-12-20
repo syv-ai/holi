@@ -10,6 +10,7 @@ import {
   assertCancelledBash,
   assertClaudeProductionReceipt,
   assertNativePromptSafe,
+  assertScrollEvidence,
   createFixturePresentationOwnership,
   physicalIdentity,
   runClaudeProductionScenario,
@@ -17,6 +18,82 @@ import {
 
 const consent = 'workspace-and-synthetic-api-key'
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+
+test('native scroll evidence requires trusted directional movement and stale-target retirement', () => {
+  const evidence = {
+    gestures: [
+      {
+        key: 'PageUp',
+        trusted: true,
+        delivered: true,
+        expectedBytes: '\x1b[5~',
+        events: [{ type: 'keydown' }, { type: 'keyup' }],
+        inputPrefixHistory: [{ action: 'scroll:PageUp', data: '\x1b[5~' }],
+      },
+      {
+        key: 'PageDown',
+        trusted: true,
+        delivered: true,
+        expectedBytes: '\x1b[6~',
+        events: [{ type: 'keydown' }, { type: 'keyup' }],
+        inputPrefixHistory: [{ action: 'scroll:PageDown', data: '\x1b[6~' }],
+      },
+    ],
+    away: {
+      markers: ['HOLI_SCROLL_ROW_081', 'HOLI_SCROLL_ROW_082', 'HOLI_SCROLL_ROW_083'],
+      staleRejected: true,
+      owner: 'owner',
+      owners: ['owner'],
+      display: { remote: 'fixture/A' },
+      dimensions: { cols: 120, rows: 40 },
+      image: 'away.png',
+    },
+    returned: {
+      markers: ['HOLI_SCROLL_ROW_121', 'HOLI_SCROLL_ROW_122', 'HOLI_SCROLL_ROW_123'],
+      staleRejected: true,
+      owner: 'owner',
+      owners: ['owner'],
+      display: { remote: 'fixture/A' },
+      dimensions: { cols: 120, rows: 40 },
+      image: 'return.png',
+    },
+    targetMarkers: ['HOLI_SCROLL_ROW_121', 'HOLI_SCROLL_ROW_122', 'HOLI_SCROLL_ROW_123'],
+    owner: 'owner',
+    owners: ['owner'],
+    display: { remote: 'fixture/A' },
+    output: { startOffset: 4, endOffset: 4, bytes: 0, sha256: 'a'.repeat(64) },
+    owner: 'owner',
+    startDimensions: { cols: 120, rows: 40 },
+    target: 'https://example.invalid/holi-1169-recovery',
+    initialOpened: [],
+    initialInputCount: 0,
+    urlDelta: ['https://example.invalid/holi-1169-recovery'],
+    inputHistory: [
+      { action: 'scroll:PageUp', data: '\x1b[5~' },
+      { action: 'scroll:PageDown', data: '\x1b[6~' },
+    ],
+    freshActivation: {
+      target: 'https://example.invalid/holi-1169-recovery',
+      opened: ['https://example.invalid/holi-1169-recovery'],
+      inputCount: 0,
+    },
+    modelRequestsAfterStart: 0,
+    alternateBufferChanged: false,
+  }
+  assert.doesNotThrow(() => assertScrollEvidence(evidence))
+  assert.throws(() =>
+    assertScrollEvidence({
+      ...evidence,
+      gestures: [{ ...evidence.gestures[0], trusted: false }, evidence.gestures[1]],
+    }),
+  )
+  assert.throws(() =>
+    assertScrollEvidence({
+      ...evidence,
+      returned: { ...evidence.returned, markers: evidence.away.markers },
+    }),
+  )
+})
 
 test('public physical identity excludes routing metadata while owners retain their remote', () => {
   const owner = {
@@ -487,7 +564,77 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
           })
         state.streams.push({ started: true, closed: true, completed: true })
         prose =
-          'http://example.invalid/holi-1169-recovery https://example.invalid/holi-1169-recovery approval required. fixture-command-name'
+          state.prompts.at(-1) === 'f show synthetic scroll fixture'
+            ? Array.from(
+                { length: 160 },
+                (_, index) => `HOLI_SCROLL_ROW_${String(index + 1).padStart(3, '0')}`,
+              ).join(' ') +
+              ' http://example.invalid/holi-1169-recovery https://example.invalid/holi-1169-recovery'
+            : 'http://example.invalid/holi-1169-recovery https://example.invalid/holi-1169-recovery approval required. fixture-command-name'
+      }
+    },
+    async scrollTranscript(target) {
+      captures.push('scroll-away', 'scroll-return')
+      const owner = JSON.stringify(state.identity)
+      const dimensions = { ...terminalSize }
+      return {
+        target,
+        gestures: [
+          {
+            key: 'PageUp',
+            trusted: true,
+            delivered: true,
+            expectedBytes: '\x1b[5~',
+            events: [{ type: 'keydown' }, { type: 'keyup' }],
+            inputPrefixHistory: [{ action: 'scroll:PageUp', data: '\x1b[5~' }],
+          },
+          {
+            key: 'PageDown',
+            trusted: true,
+            delivered: true,
+            expectedBytes: '\x1b[6~',
+            events: [{ type: 'keydown' }, { type: 'keyup' }],
+            inputPrefixHistory: [{ action: 'scroll:PageDown', data: '\x1b[6~' }],
+          },
+        ],
+        away: {
+          markers: ['HOLI_SCROLL_ROW_041', 'HOLI_SCROLL_ROW_042', 'HOLI_SCROLL_ROW_043'],
+          staleRejected: true,
+          owner,
+          owners: state.owners,
+          display: state.display,
+          dimensions,
+          image: 'fixture-scroll-away.png',
+        },
+        returned: {
+          markers: ['HOLI_SCROLL_ROW_121', 'HOLI_SCROLL_ROW_122', 'HOLI_SCROLL_ROW_123'],
+          staleRejected: true,
+          owner,
+          owners: state.owners,
+          display: state.display,
+          dimensions,
+          image: 'fixture-scroll-return.png',
+        },
+        targetMarkers: ['HOLI_SCROLL_ROW_121', 'HOLI_SCROLL_ROW_122', 'HOLI_SCROLL_ROW_123'],
+        owner,
+        owners: structuredClone(state.owners),
+        display: structuredClone(state.display),
+        output: { startOffset: 0, endOffset: 0, bytes: 0, sha256: 'a'.repeat(64) },
+        startDimensions: dimensions,
+        initialOpened: [...state.opened],
+        initialInputCount: state.inputCount,
+        urlDelta: [target],
+        inputHistory: [
+          { action: 'scroll:PageUp', data: '\x1b[5~' },
+          { action: 'scroll:PageDown', data: '\x1b[6~' },
+        ],
+        freshActivation: {
+          target,
+          opened: [...state.opened, target],
+          inputCount: state.inputCount,
+        },
+        modelRequestsAfterStart: 0,
+        alternateBufferChanged: false,
       }
     },
     async pointer(url, modified) {
@@ -517,7 +664,11 @@ test('constructed scenario rejects old account targets and opens a freshly disco
     'http://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
   ])
-  assert.deepEqual(state.prompts, ['f held response fixture', 'f show synthetic links fixture'])
+  assert.deepEqual(state.prompts, [
+    'f held response fixture',
+    'f show synthetic links fixture',
+    'f show synthetic scroll fixture',
+  ])
   assert.deepEqual(outcome.accountEvidence.activation.opened, [
     ...outcome.accountEvidence.initialOpened,
     outcome.accountEvidence.original,
@@ -616,7 +767,7 @@ test('resize readiness rejects a capture-retired key and opens only a genuinely 
     'http://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
   ])
-  assert.equal(state.inputCount, baseline.inputCount)
+  assert.equal(state.inputCount, baseline.inputCount + 'f show synthetic scroll fixture'.length + 1)
   assert.deepEqual(state.identity, baseline.identity)
   assert.deepEqual(state.owners, baseline.owners)
   assert(outcome.resizeEvidence.readinessRetirements.length > 0)
@@ -707,7 +858,10 @@ for (const segment of ['account', 'vault']) {
     assert.deepEqual(evidence.activation.opened, [...baseline.opened, evidence.original])
     assert(evidence.readinessRetirements.length > 0)
     assert(evidence.readinessRetirements.every((entry) => entry.staleRejected))
-    assert.equal(state.inputCount, baseline.inputCount)
+    assert.equal(
+      state.inputCount,
+      baseline.inputCount + 'f show synthetic scroll fixture'.length + 1,
+    )
     assert.equal(state.displayedRemote, baseline.displayedRemote)
     assert.equal(state.displayedLogin, baseline.displayedLogin)
     assert.deepEqual(state.identity, baseline.identity)
@@ -992,6 +1146,80 @@ function productionReceipt() {
       ],
     }
   }
+  for (const scenario of scenarios.filter((entry) => entry.scenario === 'native-link-hint')) {
+    const owner = JSON.stringify({
+      sessionId: scenario.identity.sessionId,
+      terminalId: scenario.identity.terminalId,
+      pid: 12345,
+      started: 'owned-start',
+    })
+    const owners = scenario.vaultEvidence.initialOwners
+    const display = { remote: scenario.identity.remote }
+    const dimensions = { cols: 120, rows: 40 }
+    scenario.checks = [
+      ...scenario.checks,
+      'native-transcript-scroll-retires-stale-target-and-rediscovers-current-link',
+    ]
+    scenario.scrollEvidence = {
+      gestures: [
+        {
+          key: 'PageUp',
+          trusted: true,
+          delivered: true,
+          expectedBytes: '\x1b[5~',
+          events: [{ type: 'keydown' }, { type: 'keyup' }],
+          inputPrefixHistory: [{ action: 'scroll:PageUp', data: '\x1b[5~' }],
+        },
+        {
+          key: 'PageDown',
+          trusted: true,
+          delivered: true,
+          expectedBytes: '\x1b[6~',
+          events: [{ type: 'keydown' }, { type: 'keyup' }],
+          inputPrefixHistory: [{ action: 'scroll:PageDown', data: '\x1b[6~' }],
+        },
+      ],
+      away: {
+        markers: ['HOLI_SCROLL_ROW_081', 'HOLI_SCROLL_ROW_082', 'HOLI_SCROLL_ROW_083'],
+        staleRejected: true,
+        owner,
+        owners,
+        display,
+        dimensions,
+        image: `${scenario.caller}-${scenario.theme}-native-link-hint-scroll-away.png`,
+      },
+      returned: {
+        markers: ['HOLI_SCROLL_ROW_121', 'HOLI_SCROLL_ROW_122', 'HOLI_SCROLL_ROW_123'],
+        staleRejected: true,
+        owner,
+        owners,
+        display,
+        dimensions,
+        image: `${scenario.caller}-${scenario.theme}-native-link-hint-scroll-return.png`,
+      },
+      targetMarkers: ['HOLI_SCROLL_ROW_121', 'HOLI_SCROLL_ROW_122', 'HOLI_SCROLL_ROW_123'],
+      owner,
+      owners,
+      display,
+      output: { startOffset: 0, endOffset: 0, bytes: 0, sha256: 'a'.repeat(64) },
+      startDimensions: dimensions,
+      target: 'https://example.invalid/holi-1169-recovery',
+      initialOpened: [],
+      initialInputCount: 0,
+      urlDelta: ['https://example.invalid/holi-1169-recovery'],
+      inputHistory: [
+        { action: 'scroll:PageUp', data: '\x1b[5~' },
+        { action: 'scroll:PageDown', data: '\x1b[6~' },
+      ],
+      freshActivation: {
+        target: 'https://example.invalid/holi-1169-recovery',
+        opened: ['https://example.invalid/holi-1169-recovery'],
+        inputCount: 0,
+      },
+      modelRequestsAfterStart: 0,
+      alternateBufferChanged: false,
+    }
+  }
   const inputs = []
   for (const [index, scenario] of scenarios.entries()) {
     if (scenario.scenario !== 'native-link-hint') continue
@@ -1038,11 +1266,14 @@ function productionReceipt() {
             'native-account-A-restored-rejected',
             'native-account-fresh-hints',
             'native-account-fresh-activated',
+            'scroll-away',
+            'scroll-return',
           ]
         : ['native-ready', 'native-bash-refusal-result']
       ).map((stage) => ({
         label: `${scenario.caller}-${scenario.theme}-${scenario.scenario}`,
         stage,
+        filename: `${scenario.caller}-${scenario.theme}-${scenario.scenario}-${stage}.png`,
       })),
     ),
     nonactivating: { visible: false, focused: false },

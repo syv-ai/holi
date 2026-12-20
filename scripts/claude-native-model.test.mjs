@@ -71,6 +71,38 @@ test('explicit scroll fixture prompt returns bounded numbered rows and recovery 
   assert.match(text, /https:\/\/example\.invalid\/holi-1169-recovery/)
 })
 
+test('only an explicit last-user text-block prompt selects the scroll transcript', async (t) => {
+  const model = await startModelServer()
+  t.after(() => close(model))
+  const prompt = 'f show synthetic scroll fixture'
+  const cases = [
+    [{ role: 'user', content: [{ type: 'text', text: prompt }] }, true],
+    [{ role: 'user', content: [{ type: 'tool_result', content: prompt }] }, false],
+    [{ role: 'assistant', content: [{ type: 'text', text: prompt }] }, false],
+    [{ role: 'user', content: [{ type: 'text', text: prompt + ' unrelated' }] }, false],
+  ]
+  for (const [message, selected] of cases) {
+    const response = await fetch('http://127.0.0.1:' + model.port + '/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'fixture', messages: [message] }),
+    })
+    const text = await response.text()
+    assert.equal(text.includes('HOLI_SCROLL_ROW_160'), selected)
+  }
+  const response = await fetch('http://127.0.0.1:' + model.port + '/v1/messages', {
+    method: 'POST',
+    body: JSON.stringify({
+      model: 'fixture',
+      messages: [
+        { role: 'user', content: prompt },
+        { role: 'assistant', content: 'previous response' },
+        { role: 'user', content: 'different current request' },
+      ],
+    }),
+  })
+  assert.doesNotMatch(await response.text(), /HOLI_SCROLL_ROW_160/)
+})
+
 test('opt-in native hint response includes a URL and inert permission prose', async (t) => {
   const model = await startModelServer({ responseScenario: 'native-link-hint' })
   t.after(() => close(model))
