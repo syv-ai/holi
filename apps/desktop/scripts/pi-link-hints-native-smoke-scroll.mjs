@@ -101,7 +101,7 @@ export function validatePiTranscriptScrollReceipt(receipt) {
       cursor = found + Buffer.byteLength(marker)
     }
   }
-  outputSpan(receipt.scrollOutput.reply, piScrollMarkers)
+  outputSpan(receipt.scrollOutput.reply, receipt.markers.initial)
   outputSpan(receipt.scrollOutput.pageUp, receipt.markers.pageUp)
   outputSpan(receipt.scrollOutput.pageDown, receipt.markers.pageDown)
   assert(receipt.scrollOutput.pageUp.start >= receipt.scrollOutput.reply.end)

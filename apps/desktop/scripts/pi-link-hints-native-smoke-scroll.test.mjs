@@ -128,6 +128,18 @@ test('accepts native numbered transcript scroll and one fresh hint recovery', ()
   assert.equal(validatePiTranscriptScrollReceipt(receipt()), true)
 })
 
+test('accepts a native viewport repaint without requiring unpainted transcript history', () => {
+  const value = receipt()
+  const bytes = Buffer.from(value.markers.initial.join('\n'))
+  value.scrollOutput.reply = {
+    ...value.scrollOutput.reply,
+    bytes,
+    end: value.scrollOutput.reply.start + bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  }
+  assert.equal(validatePiTranscriptScrollReceipt(value), true)
+})
+
 test('requires one scroll receipt for each caller and theme', () => {
   const receipts = ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => ({ path, theme, receipt: receipt() })),

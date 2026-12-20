@@ -614,17 +614,13 @@ try {
         const p = await proof()
         return p.snapshot.requestCount === 3 && p.streams[2]?.completed && p.streams[2]?.closed
       }, 'completed numbered native transcript response')
-      const numbered = await wait(async () => {
-        const current = await proof()
-        const bytes = Buffer.from(current.launches.at(-1).rawBase64, 'base64')
-        let cursor = 0
-        for (const marker of piScrollMarkers) {
-          const found = bytes.indexOf(Buffer.from(marker), cursor)
-          if (found < cursor) return false
-          cursor = found + Buffer.byteLength(marker)
-        }
-        return current
-      }, 'complete ordered native numbered transcript delivery')
+      const initialPaint = await waitForNumberedPaint(
+        name + '-scroll-bottom',
+        0,
+        (markers) => markers.at(-1) === piScrollMarkers.at(-1),
+      )
+      const initialMarkers = initialPaint.markers
+      const numbered = initialPaint.current
       const numberedRequest = numbered.snapshot.requests[2]
       assert(
         JSON.stringify(numberedRequest.messages).includes(JSON.stringify(scrollPrompt)),
@@ -633,7 +629,7 @@ try {
       const responseBuffer = Buffer.from(numbered.launches.at(-1).rawBase64, 'base64')
       let transcriptStart = -1
       let transcriptEnd = -1
-      for (const marker of piScrollMarkers) {
+      for (const marker of initialMarkers) {
         const found = responseBuffer.indexOf(
           Buffer.from(marker),
           transcriptEnd < 0 ? 0 : transcriptEnd,
@@ -642,12 +638,6 @@ try {
         if (transcriptStart < 0) transcriptStart = found
         transcriptEnd = found + Buffer.byteLength(marker)
       }
-      const initialPaint = await waitForNumberedPaint(
-        name + '-scroll-bottom',
-        0,
-        (markers) => markers.at(-1) === piScrollMarkers.at(-1),
-      )
-      const initialMarkers = initialPaint.markers
       assert(initialMarkers.at(-1) === piScrollMarkers.at(-1))
       const textareaState = await evaluate(`(() => {
         const terminal = document.querySelector('[data-session-terminal="${state.terminalId}"]')
