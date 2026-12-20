@@ -9,6 +9,7 @@ import {
   graphemeBoundaries,
   logicalLineAt as lineAt,
   logicalLineSeparator,
+  logicalLines,
   STRUCTURAL_CONTAINERS,
 } from './rich-text-vim-range'
 import { applyMutation, planLineRange } from './rich-text-vim-lines'
@@ -56,27 +57,51 @@ function repeatVimRegister(
     }
   }
 
-  const content = Array.from({ length: repetitions }, () => register.content.content).reduce(
-    (combined, fragment) => combined.append(fragment),
-    Fragment.empty,
-  )
-  return new Slice(content, register.content.openStart, register.content.openEnd)
+  const nodes: ProseMirrorNode[] = []
+  for (let repetition = 0; repetition < repetitions; repetition++)
+    register.content.content.forEach((node) => {
+      const before = nodes.at(-1)
+      if (register.linewise && joinsList(before, node))
+        nodes[nodes.length - 1] = before.copy(before.content.append(node.content))
+      else nodes.push(node)
+    })
+  return new Slice(Fragment.from(nodes), register.content.openStart, register.content.openEnd)
+}
+
+function joinsList(
+  before: ProseMirrorNode | null | undefined,
+  after: ProseMirrorNode | null,
+): before is ProseMirrorNode {
+  return !!before?.type.isInGroup('list') && before.type === after?.type
+}
+
+function joinLists(tr: Transaction, from: number, to: number, steps: number) {
+  const mapping = tr.mapping.slice(steps)
+  const joined = tr.steps.length
+  for (const at of [mapping.map(to, 1), mapping.map(from, -1)]) {
+    const $at = tr.doc.resolve(at)
+    if (joinsList($at.nodeBefore, $at.nodeAfter) && canJoin(tr.doc, at)) tr.join(at)
+  }
+  return tr.mapping.slice(joined)
 }
 
 function insertLines(tr: Transaction, pos: number, content: Slice) {
+  const steps = tr.steps.length
   tr.replaceRange(pos, pos, content)
   if (!tr.docChanged) return pos
-  const inserted = tr.steps.length
-  for (const at of [tr.mapping.map(pos, 1), tr.mapping.map(pos, -1)]) {
-    const $at = tr.doc.resolve(at)
-    if (
-      $at.nodeBefore?.type.isInGroup('list') &&
-      $at.nodeBefore.type === $at.nodeAfter?.type &&
-      canJoin(tr.doc, at)
-    )
-      tr.join(at)
+  return joinLists(tr, pos, pos, steps).map(pos)
+}
+
+function listItemsOf(register: VimRegister) {
+  const lists = register.content.content.content
+  if (!register.linewise || !lists.length || !lists.every((node) => node.type.isInGroup('list')))
+    return null
+  const items = lists.flatMap((list) => list.content.content)
+  const types = new Set(items.map((item) => item.type.name))
+  return {
+    content: new Slice(Fragment.from(items), 0, 0),
+    container: types.size === 1 ? [...types][0] : undefined,
   }
-  return tr.mapping.slice(inserted).map(pos)
 }
 
 export function replaceVimRegisterSelection(
@@ -124,7 +149,14 @@ export function putVimLines(
   if (plan.kind === 'rejected') return plan.feedback
   if (!plan.mutation) return 'Vim register does not fit at this position; no text was changed'
   const tr = closeHistory(applyMutation(view.state.tr, plan.mutation))
-  tr.setSelection(TextSelection.near(tr.doc.resolve(plan.caret), 1)).scrollIntoView()
+  const edits = plan.mutation.kind === 'sequence' ? plan.mutation.edits : [plan.mutation]
+  const caret = joinLists(
+    tr,
+    Math.min(...edits.map((edit) => edit.range.from)),
+    Math.max(...edits.map((edit) => edit.range.to)),
+    0,
+  ).map(plan.caret)
+  tr.setSelection(TextSelection.near(tr.doc.resolve(caret), 1)).scrollIntoView()
   view.dispatch(tr)
   closeHistoryBoundary()
   return true
@@ -167,16 +199,24 @@ export function pasteVimRegister(
             ) ?? view.state.selection.head)
           : view.state.selection.head
     const pos = Math.max(0, Math.min(at, view.state.doc.content.size))
-    if (pasteRegister.linewiseContainer) {
-      const item = line && containerAt(view.state, line.block.from, ['listItem', 'taskItem'])
+    const item = line && containerAt(view.state, line.block.from, ['listItem', 'taskItem'])
+    const registerBlocks = pasteRegister.content.content.content
+    const mixedListRegister =
+      pasteRegister.linewise &&
+      registerBlocks.some((block) => block.type.isInGroup('list')) &&
+      !registerBlocks.every((block) => block.type.isInGroup('list'))
+    const items = pasteRegister.linewiseContainer
+      ? { content, container: pasteRegister.linewiseContainer }
+      : item && listItemsOf(pasteRegister)
+    if (mixedListRegister && item) {
+      onFeedback?.('Vim list register must be pasted into a matching list; no text was changed')
+    } else if (items) {
       const node = item ? view.state.doc.nodeAt(item.pos) : null
-      if (!item || item.type !== pasteRegister.linewiseContainer || !node) {
+      if (!item || item.type !== items.container || !node) {
         onFeedback?.('Vim list register must be pasted into a matching list; no text was changed')
       } else {
         const insertAt = key === 'p' ? item.pos + node.nodeSize : item.pos
-        const tr = closeHistory(
-          view.state.tr.replaceRange(insertAt, insertAt, pasteRegister.content),
-        )
+        const tr = closeHistory(view.state.tr.replaceRange(insertAt, insertAt, items.content))
         try {
           tr.doc.check()
           if (!tr.docChanged) throw new Error('empty replacement')
@@ -212,6 +252,44 @@ export function pasteVimRegister(
         )
         closeHistoryBoundary()
         updateCount()
+      }
+    } else if (
+      line &&
+      nested?.type === 'taskItem' &&
+      pasteRegister.linewiseTextblock === 'textLines'
+    ) {
+      const paragraph = view.state.schema.nodes.paragraph!
+      const lines = logicalLines(line.block)
+      const blocks = lines.map(({ from, to }) =>
+        paragraph.create(
+          null,
+          line.block.node.content.cut(from - line.block.from, to - line.block.from),
+        ),
+      )
+      const source = content.content.firstChild?.isBlock
+        ? content.content
+        : Fragment.from(paragraph.create(null, content.content))
+      const pasted: ProseMirrorNode[] = []
+      source.forEach((node) => {
+        for (const { from, to } of logicalLines({ from: 0, to: node.content.size, node }))
+          pasted.push(paragraph.create(null, node.content.cut(from, to)))
+      })
+      const index = lines.findIndex(({ from }) => from === line.from) + (key === 'p' ? 1 : 0)
+      blocks.splice(index, 0, ...pasted)
+      const tr = closeHistory(
+        view.state.tr.replaceWith(line.block.from - 1, line.block.to + 1, blocks),
+      )
+      const caret =
+        line.block.from + blocks.slice(0, index).reduce((size, node) => size + node.nodeSize, 0)
+      try {
+        tr.doc.check()
+        view.dispatch(
+          tr.setSelection(TextSelection.near(tr.doc.resolve(caret), 1)).scrollIntoView(),
+        )
+        closeHistoryBoundary()
+        updateCount()
+      } catch {
+        onFeedback?.('Vim register does not fit at this position; no text was changed')
       }
     } else if (
       line &&

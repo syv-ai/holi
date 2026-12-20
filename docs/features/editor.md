@@ -19,10 +19,14 @@ A `.md` file opens in ReUI's rich-text editor (`rich-text-editor-2`, Tiptap) rat
   (`rich-text-vim-lines.ts`); `x` in visual mode is `d`. A range that starts or ends partway
   through a block is cut at the line break there, so `dj` or `Vjd` across two paragraphs
   takes only the lines it covers, and blocks it covers whole go with it. In a list a range
-  takes only the lines it covers: an item goes whole when all its lines are covered, or when
-  its first paragraph is and everything else in it is nested lists, so `dd` on a parent item
-  takes its nested items too and `yy` on it puts back a sibling item. A range may cross list
-  items but not table cells. When what is left of the last block would join the first, the
+  takes only the lines it covers, and an item goes whole when all its lines are covered. A
+  parent item's line stands for its subtree: a range that ends on that line, when the rest of
+  the item is nested lists, covers the item with all its nested items, so `dd`, `Vd` and `yy`
+  on a parent take it with its subtree and `Vp` on it replaces the item and its subtree. A
+  range that goes on from a parent line into only some of its nested lines is refused by `d`,
+  `x` and `p` ("does not fit in this list" or "does not fit at this position"), and nothing
+  changes; `c` there empties the parent line and the nested lines it covers. A range may
+  cross list items but not table cells. When what is left of the last block would join the first, the
   two must be the same kind of block (type, heading level and code language) in the same
   place: two headings of
   different levels, code blocks in different languages, or a paragraph followed by a quote
@@ -30,7 +34,12 @@ A `.md` file opens in ReUI's rich-text editor (`rich-text-editor-2`, Tiptap) rat
   Markdown's lazy continuation does, and the cut items of one list join into the first.
   `c` leaves one empty line, so a first block it covers whole stays as an empty block of
   its kind. A yank never joins anything and is refused only where its range crosses a table
-  cell. A list put next to a list of the same kind joins it, as Markdown reads the two. A
+  cell. A list put next to a list of the same kind joins it, as Markdown reads the two, by
+  `p` and visual `p` alike, and a counted put of a list is one list. A yanked item or a
+  yanked whole list put by `p` or `P` on a list item's line goes into that item's list as
+  siblings, before it or after it and its nested items, as items of that list (a bullet
+  item put in a numbered list is numbered); a plain item and a task item do not mix, so that
+  put is refused. A
   visual `p` puts the register's lines where the covered lines were: after the kept lines of
   the first block, else before
   those of the last block, else in the first block; a register block that would join a

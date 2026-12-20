@@ -10,6 +10,7 @@ import { WikiLink } from '../wiki-link'
 import { TaskList } from '@tiptap/extension-list'
 import { RichTextTaskItem } from '../rich-text/rich-text-task-item'
 import { createDocumentExtensions } from '../document-extensions'
+import { DocumentMarkdown } from '../markdown'
 
 let editor: Editor | null = null
 const editors = new Set<Editor>()
@@ -1724,6 +1725,20 @@ describe('rich-text Vim extension', () => {
     }
   })
 
+  it('puts a yanked paragraph as a sibling inside a blockquote', () => {
+    const ed = open('<blockquote><p>quoted</p></blockquote>')
+    ed.commands.setTextSelection(2)
+    key(ed, 'y')
+    key(ed, 'y')
+    key(ed, 'p')
+    const saved = ed.getHTML()
+    ed.commands.setContent(saved)
+    expect(ed.state.doc.firstChild?.type.name).toBe('blockquote')
+    expect(ed.state.doc.firstChild?.childCount).toBe(2)
+    expect(ed.state.doc.firstChild?.child(0).type.name).toBe('paragraph')
+    expect(ed.state.doc.firstChild?.child(1).type.name).toBe('paragraph')
+  })
+
   it('pastes listwise registers as sibling list items', () => {
     const ed = open('<ul><li><p>first</p></li><li><p>second</p></li></ul>')
     let firstText = 0
@@ -2048,6 +2063,86 @@ describe('rich-text Vim extension', () => {
       key(ed, 'r', { ctrlKey: true })
       expect(ed.getHTML(), `${html} :: ${sequence.join('')} redo`).toBe(expected)
     }
+  })
+
+  it('pastes a partial task-item source line without changing task membership', () => {
+    for (const put of ['p', 'P'] as const) {
+      for (const content of [
+        '<p>first<br><strong>source</strong></p>',
+        '- [x] first\n  **source**',
+      ]) {
+        const ed = new Editor({
+          extensions: [
+            StarterKit,
+            TaskList,
+            RichTextTaskItem.configure({ nested: true }),
+            DocumentMarkdown,
+            RichTextVim.configure({ enabled: false, editable: () => true }),
+          ],
+          content: content.startsWith('-')
+            ? content
+            : `<ul data-type="taskList"><li data-type="taskItem" data-checked="true">${content}</li></ul>`,
+          contentType: content.startsWith('-') ? 'markdown' : 'html',
+        })
+        own(ed)
+        configureRichTextVim(ed.view, true, true, () => true)
+        let sourcePos = 0
+        ed.state.doc.descendants((node, pos) => {
+          if (node.isText && node.text === 'source') sourcePos = pos
+        })
+        ed.commands.setTextSelection(sourcePos)
+        key(ed, 'y')
+        key(ed, 'y')
+        key(ed, 'k')
+        key(ed, put)
+        const saved = ed.getMarkdown()
+        ed.commands.setContent(saved, { contentType: 'markdown' })
+        expect(ed.state.doc.check()).toBeUndefined()
+        const list = ed.state.doc.firstChild!
+        expect(list.type.name).toBe('taskList')
+        expect(list.childCount).toBe(1)
+        const task = list.firstChild!
+        expect(task.type.name).toBe('taskItem')
+        expect(task.attrs.checked).toBe(true)
+        expect(ed.state.doc.textContent).toBe(task.textContent)
+        expect(task.textBetween(0, task.content.size, '\n', '\n').split('\n')).toEqual(
+          put === 'p' ? ['first', 'source', 'source'] : ['source', 'first', 'source'],
+        )
+        expect(ed.getHTML().match(/<strong>source<\/strong>/g)).toHaveLength(2)
+        expect(saved).toContain('- [x]')
+      }
+    }
+  })
+
+  it('rejects a mixed list and paragraph register without changing the document or undo history', () => {
+    const feedback = vi.fn()
+    const ed = open(
+      '<ul><li><p>source list</p></li></ul><p>source paragraph</p><ul><li><p>target</p></li></ul>',
+      true,
+      feedback,
+    )
+    ed.commands.setTextSelection(1)
+    key(ed, 'y')
+    key(ed, 'j')
+    const original = ed.state.doc
+    let targetPos = 0
+    ed.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'target') targetPos = pos
+    })
+    ed.commands.setTextSelection(targetPos)
+    key(ed, 'p')
+    expect(feedback).toHaveBeenCalled()
+    expect(ed.state.doc.eq(original)).toBe(true)
+    key(ed, 'u')
+    expect(ed.state.doc.eq(original)).toBe(true)
+    let paragraphPos = 0
+    ed.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'source paragraph') paragraphPos = pos
+    })
+    ed.commands.setTextSelection(paragraphPos)
+    key(ed, 'p')
+    expect(ed.state.doc.textContent.match(/source list/g)).toHaveLength(2)
+    expect(ed.state.doc.textContent.match(/source paragraph/g)).toHaveLength(2)
   })
 
   it('repeats code-block registers as structured slices and repeats empty logical lines', () => {
@@ -2875,6 +2970,13 @@ describe('Vim line ranges over a note’s source lines', () => {
     expect(saved(tasks.ed)).toBe('- [ ] one')
   })
 
+  it('does not delete nested descendants outside a visual line selection', () => {
+    const { ed } = note('before\n\n- parent\n  - child')
+    caretOn(ed, 'before')
+    press(ed, 'V j d')
+    expect(saved(ed)).toBe('before\n\n- parent\n  - child')
+  })
+
   it('cuts a list item with its nested items and puts a yanked one as a sibling', () => {
     for (const [markdown, expected] of [
       ['- a\n  - a1\n  - a2\n- b', '- b'],
@@ -2902,6 +3004,70 @@ describe('Vim line ranges over a note’s source lines', () => {
     caretOn(ed, 'b')
     press(ed, 'P')
     expect(saved(ed)).toBe('- a\n  - n\n- a\n  - n\n- b')
+  })
+
+  const LIST = 'Vim line range does not fit in this list; no text was changed'
+  const MISFIT = 'Vim register does not fit at this position; no text was changed'
+  const MATCHING = 'Vim list register must be pasted into a matching list; no text was changed'
+  const PARENT = '- a\n  - a1\n  - a2\n  - a3\n- b'
+  const MIDDLE = '- top\n  - mid\n    - leaf1\n    - leaf2\n  - mid2\n- end'
+  const YANK_A = ['a', 'y y'] as const
+  type Edit = readonly [string, string, string, string, (readonly [string, string])?]
+
+  function expectEdit([keys, markdown, at, want, yank]: Edit) {
+    const { ed, feedback } = note(markdown)
+    if (yank) {
+      caretOn(ed, yank[0])
+      press(ed, yank[1])
+    }
+    caretOn(ed, at)
+    press(ed, keys)
+    if ([LIST, MISFIT, MATCHING].includes(want)) {
+      expect(feedback).toHaveBeenCalledWith(want)
+      expect(saved(ed)).toBe(markdown)
+      return
+    }
+    expect(feedback).not.toHaveBeenCalled()
+    expect(saved(ed)).toBe(want)
+    const reloaded = note(saved(ed)).ed
+    expect(reloaded.getJSON()).toEqual(ed.getJSON())
+    expect(saved(reloaded)).toBe(want)
+    key(ed, 'u')
+    expect(saved(ed)).toBe(markdown)
+  }
+
+  it.for<Edit>([
+    ['V j d', PARENT, 'a', LIST],
+    ['V j j d', PARENT, 'a', LIST],
+    ['d j', PARENT, 'a', LIST],
+    ['V j x', PARENT, 'a', LIST],
+    ['2 d d', MIDDLE, 'mid', LIST],
+    ['V j p', PARENT, 'a', MISFIT, ['b', 'y y']],
+    ['d d', PARENT, 'a', '- b'],
+    ['4 d d', PARENT, 'a', '- b'],
+    ['V j j j d', PARENT, 'a', '- b'],
+    ['d d', MIDDLE, 'mid', '- top\n  - mid2\n- end'],
+    ['3 d d', MIDDLE, 'mid', '- top\n  - mid2\n- end'],
+    ['V p', '- a\n  - n\n- b', 'a', '- b\n- b', ['b', 'y y']],
+  ])('takes a parent item only with its whole subtree: %s on %j', expectEdit)
+
+  it.for<Edit>([
+    ['P', '- a\n  - n', 'a', '- a\n  - n\n- a\n  - n', YANK_A],
+    ['p', '- a\n  - n', 'a', '- a\n  - n\n- a\n  - n', YANK_A],
+    ['p', '- a', 'a', '- a\n- a', YANK_A],
+    ['p', '- a\n  - n\n\nz\n\n- b\n- c', 'b', '- a\n  - n\n\nz\n\n- b\n- a\n  - n\n- c', YANK_A],
+    ['p', '- a\n  - n\n\nz\n\n1. o', 'o', '- a\n  - n\n\nz\n\n1. o\n2. a\n   - n', YANK_A],
+    ['p', '- a\n\nz\n\n- [ ] o', 'o', MATCHING, YANK_A],
+  ])('puts a yanked only item of its list as a sibling: %s on %j', expectEdit)
+
+  it.for<Edit>([
+    ['3 p', 'z\n\n- a', 'z', 'z\n\n- a\n- a\n- a\n- a', YANK_A],
+    ['2 p', '- q\n\nz', 'z', '- q\n\nz\n\n- q\n- q', ['q', 'y y']],
+    ['V p', '- x\n\nz\n\n- a', 'z', '- x\n- a\n- a', YANK_A],
+  ])('puts a list as one list joined to its neighbours: %s on %j', expectEdit)
+
+  it('cuts lines across a paragraph between the two it joins', () => {
+    expectEdit(['d 2 j', 'a  \nb\n\nmid\n\nc\nd', 'b', 'a  \nd'])
   })
 
   it('keeps the separator after the line before a cut that joins two blocks', () => {

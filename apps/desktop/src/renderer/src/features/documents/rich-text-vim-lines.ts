@@ -91,6 +91,7 @@ function coverage(state: EditorState, { first, last }: Span, kept: Block | null)
     LIST_ITEMS.includes(node.type.name) &&
     !!node.firstChild?.isTextblock &&
     node.content.content.slice(1).every((child) => child.type.isInGroup('list')) &&
+    last.to <= pos + node.firstChild.nodeSize &&
     inside(node.firstChild, pos + 1)
   const inside = (node: ProseMirrorNode, pos: number): boolean => {
     if (node.isTextblock)
@@ -151,7 +152,25 @@ function finish(
   caret: (nodes: Covered[]) => number,
 ): Planned | Refusal {
   const nodes = coverage(state, span, kept)
-  const removed = removeCovered(nodes, span.head)
+  let unhighlightedSubtree = false
+  state.doc.descendants((node, pos) => {
+    if (!LIST_ITEMS.includes(node.type.name) || !node.firstChild?.isTextblock) return
+    const itemEnd = pos + node.nodeSize
+    const textEnd = pos + 1 + node.firstChild.nodeSize
+    if (
+      span.first.block.from < pos &&
+      span.last.block.from >= pos + 1 &&
+      span.last.to <= textEnd &&
+      node.childCount > 1 &&
+      span.last.to < itemEnd
+    )
+      unhighlightedSubtree = true
+  })
+  if (unhighlightedSubtree) return refuse(LIST)
+  const outside = nodes.filter(
+    (node) => !own.some(({ range }) => range.from <= node.pos && end(node) <= range.to),
+  )
+  const removed = removeCovered(outside, span.head)
   if ('feedback' in removed) return removed
   return { edits: [...own, ...removed], caret: caret(nodes) }
 }
@@ -167,6 +186,17 @@ function registerOf(state: EditorState, span: Span): VimRegister {
       linewiseTextblock: code ? 'codeBlock' : 'textLines',
     }
   const nodes = coverage(state, span, null)
+  if (nodes.length === 1 && nodes[0]!.node.type.name === 'blockquote') {
+    const paragraph = nodes[0]!.node.firstChild
+    if (paragraph?.isTextblock) {
+      return {
+        content: new Slice(Fragment.from(paragraph), 0, 0),
+        schema: state.schema,
+        linewise: true,
+        linewiseTextblock: 'textLines',
+      }
+    }
+  }
   const from = headPartial ? first.from : nodes[0]!.pos
   const to = tailPartial ? last.to : end(nodes.at(-1)!)
   const content = state.doc.slice(from, to).content
