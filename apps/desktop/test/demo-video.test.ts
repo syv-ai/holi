@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -69,6 +69,17 @@ describe('demo video captions', () => {
       output,
     ])
     expect(dimensions.trim()).toBe('80x104')
+    const { stdout: duration } = await run('ffprobe', [
+      '-v',
+      'error',
+      '-show_entries',
+      'format=duration',
+      '-of',
+      'csv=p=0',
+      output,
+    ])
+    expect(Number(duration.trim())).toBeGreaterThanOrEqual(0.7)
+    expect(Number(duration.trim())).toBeLessThan(0.9)
     const { stdout: frame } = await run(
       'ffmpeg',
       [
@@ -89,8 +100,8 @@ describe('demo video captions', () => {
     const pixel = (x: number, y: number) => [
       ...frame.subarray((y * 80 + x) * 3, (y * 80 + x) * 3 + 3),
     ]
-    expect(pixel(40, 20)[0]).toBeGreaterThan(180)
-    expect(pixel(40, 20)[1]).toBeLessThan(80)
+    expect(pixel(40, 39)[0]).toBeGreaterThan(180)
+    expect(pixel(40, 39)[1]).toBeLessThan(80)
     expect(pixel(40, 50)[0]).toBeGreaterThan(180)
     expect(pixel(40, 50)[1]).toBeGreaterThan(180)
   })

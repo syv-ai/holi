@@ -74,14 +74,17 @@ export const test = base.extend<{ page: Page }>({
         lastStepAt = null
         captions = []
         let captionRender: { images: string[]; band: number } | null = null
-        if (cropped && stepCaptions.length > 0) {
-          captionRender = await renderCaptions(page, stepCaptions, cropped, testInfo.outputDir)
+        try {
+          if (cropped && stepCaptions.length > 0) {
+            captionRender = await renderCaptions(page, stepCaptions, cropped, testInfo.outputDir)
+          }
+        } finally {
+          const closed = await Promise.race([
+            app.close().then(() => true),
+            new Promise<false>((done) => setTimeout(() => done(false), 15_000)),
+          ])
+          if (!closed && pid !== undefined) process.kill(pid, 'SIGKILL')
         }
-        const closed = await Promise.race([
-          app.close().then(() => true),
-          new Promise<false>((done) => setTimeout(() => done(false), 15_000)),
-        ])
-        if (!closed && pid !== undefined) process.kill(pid, 'SIGKILL')
         const raw = testInfo.outputPath('raw.webm')
         await page.video()?.saveAs(raw)
         await finishVideo(
@@ -172,12 +175,12 @@ async function renderCaptions(
   let band = 0
   for (const step of steps) {
     await page.setContent(
-      `<html><body style="margin:0;background:transparent"><div id="caption" style="box-sizing:border-box;width:${box.width - 32}px;margin:16px auto;padding:8px 16px;font:500 20px/1.3 system-ui,sans-serif">${escapeHtml(step.title)}</div></body></html>`,
+      `<html><body style="margin:0;width:${box.width}px;background:transparent"><div id="caption" style="box-sizing:border-box;width:${box.width - 32}px;margin:16px auto;padding:8px 16px;font:500 20px/1.3 system-ui,sans-serif">${escapeHtml(step.title)}</div></body></html>`,
     )
     band = Math.max(band, Math.ceil((await page.locator('#caption').boundingBox())!.height) + 32)
   }
   for (const [index, step] of steps.entries()) {
-    await page.setContent(`<html><body style="margin:0;background:transparent"><div id="caption"
+    await page.setContent(`<html><body style="margin:0;width:${box.width}px;background:transparent"><div id="caption"
       style="box-sizing:border-box;width:${box.width - 32}px;margin:16px auto;padding:8px 16px;
       border-radius:8px;background:rgba(0,0,0,.78);color:white;font:500 20px/1.3 system-ui,sans-serif;
       text-align:center">${escapeHtml(step.title)}</div></body></html>`)
@@ -187,6 +190,7 @@ async function renderCaptions(
     await page.screenshot({
       path: image,
       omitBackground: true,
+      scale: 'css',
       clip: { x: 0, y: 0, width: box.width, height },
     })
     images.push(image)
@@ -227,7 +231,7 @@ export async function crop(target: Locator): Promise<void> {
   const x = even(Math.max(0, box.x - CROP_MARGIN))
   const y = even(Math.max(0, box.y - CROP_MARGIN))
   const right = Math.min(SIZE.width, box.x + box.width + CROP_MARGIN)
-  const bottom = Math.min(SIZE.height, box.y + box.height + CROP_MARGIN + CAPTION_BAND)
+  const bottom = Math.min(SIZE.height, box.y + box.height + CROP_MARGIN)
   if (right - x < MIN_CROP || bottom - y < MIN_CROP) {
     throw new Error(
       `crop: ${target} is outside the ${SIZE.width}x${SIZE.height} window ` +
@@ -273,8 +277,8 @@ async function encode(from: string, to: string, start: number, filter: string[],
     start.toFixed(3),
     '-i',
     from,
-    ...(end === undefined ? [] : ['-t', Math.max(0, end - start).toFixed(3)]),
     ...filter,
+    ...(end === undefined ? [] : ['-t', Math.max(0, end - start).toFixed(3)]),
     '-c:v',
     'libvpx-vp9',
     '-crf',
