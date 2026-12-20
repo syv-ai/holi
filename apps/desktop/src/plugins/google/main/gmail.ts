@@ -41,6 +41,7 @@ export interface MailThreadSummary {
   subject: string
   from: MailAddress
   date: string
+  previewDate?: string
   snippet: string
   unread: boolean
   answered: boolean
@@ -303,6 +304,7 @@ export async function fetchThreadPage(
     metadata.filter((row) => row.kind === 'readable'),
     names,
     knownAddresses,
+    describeThreadList(options).mailboxLabel,
   )
   return {
     page: { threads, nextPageToken, syncedAt: new Date().toISOString() },
@@ -397,28 +399,30 @@ export async function summarizeThreadMetadata(
   api: GoogleApi,
   rows: ThreadMetadata[],
   knownAddresses?: string[],
-  options: { strictLabels?: boolean; basic?: boolean } = {},
+  options: { strictLabels?: boolean; basic?: boolean; mailboxLabel?: string | null } = {},
 ): Promise<MailThreadSummary[]> {
   const readable = rows.filter((row) => row.kind === 'readable')
   if (readable.length === 0) return []
+  const mailboxLabel = options.mailboxLabel ?? null
   if (options.basic)
     return readable.map((thread) => ({
-      ...summarize(thread, new Map(), undefined),
+      ...summarize(thread, new Map(), undefined, mailboxLabel),
       automationUnknown: true,
       detailsPending: true,
       hasInvite: false,
     }))
   const names = options.strictLabels ? await fetchLabelNamesStrict(api) : await fetchLabelNames(api)
-  return projectThreadRows(api, readable, names, knownAddresses)
+  return projectThreadRows(api, readable, names, knownAddresses, mailboxLabel)
 }
 
 async function projectThreadRows(
   api: GoogleApi,
   threads: ReadableThreadMetadata[],
   names: Map<string, string>,
-  knownAddresses?: string[],
+  knownAddresses: string[] | undefined,
+  mailboxLabel: string | null,
 ): Promise<MailThreadSummary[]> {
-  const summaries = threads.map((thread) => summarize(thread, names, knownAddresses))
+  const summaries = threads.map((thread) => summarize(thread, names, knownAddresses, mailboxLabel))
 
   const [{ invitationIds, unknownIds }, invites] = await Promise.all([
     fetchLatestIncomingInvitations(api, threads),
@@ -653,11 +657,16 @@ function latestIncomingOf(messages: RawMessage[]): RawMessage | undefined {
 function summarize(
   thread: { id: string; messages: RawMessage[] },
   labelNames: Map<string, string>,
-  knownAddresses?: string[],
+  knownAddresses: string[] | undefined,
+  mailboxLabel: string | null,
 ): Omit<MailThreadSummary, 'hasInvite'> {
   const { messages } = thread
   const first = messages[0]!
   const last = messages.at(-1)!
+  const shown =
+    (mailboxLabel === 'SENT'
+      ? [...messages].reverse().find((message) => message.labelIds?.includes('SENT') === true)
+      : undefined) ?? last
 
   const allLabels = messages.flatMap((m) => m.labelIds ?? [])
   const category = last.labelIds?.map((id) => CATEGORY_BY_LABEL[id]).find((c) => c !== undefined)
@@ -686,9 +695,10 @@ function summarize(
   return {
     id: thread.id,
     subject: headerOf(first.payload, 'Subject')?.trim() || '(no subject)',
-    from: parseAddress(headerOf(last.payload, 'From')),
+    from: parseAddress(headerOf(shown.payload, 'From')),
     date: isoDate(last),
-    snippet: last.snippet ?? '',
+    ...(shown === last ? {} : { previewDate: isoDate(shown) }),
+    snippet: shown.snippet ?? '',
     unread: messages.some((m) => m.labelIds?.includes('UNREAD') === true),
     answered:
       [...messages]

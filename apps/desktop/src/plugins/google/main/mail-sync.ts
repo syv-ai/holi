@@ -105,6 +105,7 @@ async function syncLoadedList(
     throw new Error('mail continuation cursor does not match this list')
 
   const loaded = new Set(request.loadedIds)
+  const { mailboxLabel } = describeThreadList(options)
   if (paginating) {
     let pageToken: string | undefined = options.pageToken
     const seen = new Set<string>()
@@ -120,6 +121,7 @@ async function syncLoadedList(
       const threads = await summarizeThreadMetadata(api, metadata, knownAddresses, {
         strictLabels: true,
         basic: context.basic,
+        mailboxLabel,
       })
       page = {
         threads,
@@ -209,6 +211,7 @@ async function syncLoadedList(
   const fresh = await summarizeThreadMetadata(api, freshOutcomes, knownAddresses, {
     strictLabels: true,
     basic: context.basic,
+    mailboxLabel,
   })
   const outcomes = await fetchThreadMetadata(api, revalidate, revalidate, {
     failOnTransient: true,
@@ -219,6 +222,7 @@ async function syncLoadedList(
   const revalidated = await summarizeThreadMetadata(api, outcomes, knownAddresses, {
     strictLabels: true,
     basic: context.basic,
+    mailboxLabel,
   })
   const summaries = [...fresh, ...revalidated]
   const membershipQuery = describeThreadList(options).q
@@ -403,7 +407,7 @@ async function syncList(
       ? admitted.has(id)
       : changed.has(id) || (baselineKey !== key && cachedIds.has(id)),
   )
-  const refreshed = await summarizeThreadMetadata(api, rows, knownAddresses)
+  const refreshed = await summarizeThreadMetadata(api, rows, knownAddresses, { mailboxLabel })
   const retain = new Set<string>()
   for (const { id, kind } of metadata) {
     if (kind === 'not-found') departed.add(id)
