@@ -547,7 +547,7 @@ export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, owner
     'Measured key evidence differs from the gestures',
   )
   assert.deepEqual(
-    evidence.inputHistory,
+    evidence.inputHistory.filter((input) => input.action !== 'solicited-native-terminal-protocol'),
     evidence.gestures.map((gesture) => gesture.inputRecord),
   )
   assert(evidence.away.staleRejected && evidence.returned.staleRejected)
@@ -599,6 +599,22 @@ export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, owner
     evidence.gestures.map((gesture) => gesture.inputRecord),
     'Scroll interval contains unexplained user input',
   )
+  assert(
+    Number.isInteger(evidence.recoveryInputEndIndex) &&
+      evidence.recoveryInputEndIndex >= evidence.inputEndIndex,
+  )
+  assert.equal(
+    evidence.recoveryInputEndIndex - evidence.inputEndIndex,
+    evidence.recoveryInputHistory.length,
+  )
+  const recoveryInputs = inputs
+    ? inputs.slice(evidence.inputEndIndex, evidence.recoveryInputEndIndex)
+    : evidence.recoveryInputHistory
+  assert.deepEqual(recoveryInputs, evidence.recoveryInputHistory)
+  assert(
+    recoveryInputs.every((input) => input.action === 'solicited-native-terminal-protocol'),
+    'Fresh hint keys leaked input',
+  )
   const counts = new Map()
   for (const input of inputs?.slice(0, evidence.inputStartIndex) ?? []) {
     if (input.action !== 'solicited-native-terminal-protocol') continue
@@ -612,9 +628,9 @@ export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, owner
     else if (input.data === '\x1b[0n') count.statusReplies++
     counts.set(input.id, count)
   }
-  for (const input of inputInterval) {
+  for (const input of [...inputInterval, ...recoveryInputs]) {
     if (input.action !== 'solicited-native-terminal-protocol') continue
-    assert(evidence.owners.some((entry) => entry.terminalId === input.id))
+    assert.equal(input.id, terminalId, 'Scroll protocol came from another terminal')
     const count = counts.get(input.id) ?? {
       cursorReplies: 0,
       secondaryReplies: 0,
@@ -622,9 +638,19 @@ export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, owner
     }
     const admission = input.admission
     assert(typeof admission?.output === 'string')
+    assert.equal(
+      retainedOutput.subarray(0, Buffer.byteLength(admission.output)).toString('utf8'),
+      admission.output,
+      'Protocol admission is not retained owned output',
+    )
     if (/^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.test(input.data)) count.cursorReplies++
     else if (input.data === '\x1b[>0;276;0c') count.secondaryReplies++
     else if (input.data === '\x1b[0n') count.statusReplies++
+    else if (['\x1b[I', '\x1b[O'].includes(input.data) && recoveryInputs.includes(input))
+      assert(
+        admission.output.lastIndexOf('\x1b[?1004h') > admission.output.lastIndexOf('\x1b[?1004l'),
+        'Recovery focus reporting was not enabled',
+      )
     else assert.fail('Unexpected terminal protocol input during scroll')
     for (const [field, query] of [
       ['cursorReplies', /\x1b\[6n/g],

@@ -1230,6 +1230,8 @@ async function run() {
                   const measuredKeys = await evaluate(
                     'window.claudeProductionCallers.endMeasuredKeys()',
                   )
+                  const measuredInputEndIndex = inputs.length
+                  const measuredOutputEnd = output.length
                   assert.equal(returnedState.displayedRemote, start.displayedRemote)
                   assert.deepEqual(returnedState.identity, start.identity)
                   assert.deepEqual(returnedState.owners, start.owners)
@@ -1275,7 +1277,7 @@ async function run() {
                   )
                   const activated = await state()
                   const dimensions = await nativeSize()
-                  const outputEnd = output.length
+                  const outputEnd = measuredOutputEnd
                   const outputSegment = output.subarray(outputStart, outputEnd)
                   assert.equal(measuredKeys.dropped, 0, 'Measured key recorder overflowed')
                   assert.equal(
@@ -1294,7 +1296,9 @@ async function run() {
                     initialAdmission,
                     inputAction: label + ':native-scroll:',
                     inputStartIndex,
-                    inputEndIndex: inputs.length,
+                    inputEndIndex: measuredInputEndIndex,
+                    recoveryInputEndIndex: inputs.length,
+                    recoveryInputHistory: structuredClone(inputs.slice(measuredInputEndIndex)),
                     away,
                     returned: {
                       markers: returnedMarkers,
@@ -1316,7 +1320,9 @@ async function run() {
                     initialInputCount,
                     finalOpened: [...activated.opened],
                     urlDelta: activated.opened.slice(initialOpened.length),
-                    inputHistory: structuredClone(inputs.slice(inputStartIndex)),
+                    inputHistory: structuredClone(
+                      inputs.slice(inputStartIndex, measuredInputEndIndex),
+                    ),
                     owner,
                     owners: start.owners,
                     display: start.display,

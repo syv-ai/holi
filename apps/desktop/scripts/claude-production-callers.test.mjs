@@ -23,6 +23,34 @@ const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 test('scroll evidence requires observed keys and the complete raw interval', () => {
   const evidence = syntheticScrollEvidence()
   assert.doesNotThrow(() => assertScrollEvidence(evidence))
+  const recovery = structuredClone(evidence)
+  recovery.recoveryInputHistory = [
+    {
+      action: 'solicited-native-terminal-protocol',
+      id: 'terminal',
+      data: '\x1b[O',
+      admission: {
+        output: Buffer.from(evidence.output.base64, 'base64').toString('utf8'),
+        cursorReplies: 0,
+        secondaryReplies: 0,
+        statusReplies: 0,
+        pointer: null,
+      },
+    },
+  ]
+  recovery.recoveryInputEndIndex++
+  assert.doesNotThrow(() => assertScrollEvidence(recovery))
+  assert.throws(() =>
+    assertScrollEvidence({
+      ...recovery,
+      recoveryInputHistory: [
+        {
+          ...recovery.recoveryInputHistory[0],
+          data: 'unexplained',
+        },
+      ],
+    }),
+  )
   assert.throws(() =>
     assertScrollEvidence(evidence, { owner: { ...JSON.parse(evidence.owner), pid: 98765 } }),
   )
@@ -117,7 +145,7 @@ function syntheticScrollEvidence() {
       events,
     }
   })
-  const raw = Buffer.from('retained scroll output')
+  const raw = Buffer.from('\x1b[?1004hretained scroll output')
   const inputs = gestures.map((gesture) => gesture.inputRecord)
   const markers = (first) =>
     Array.from({ length: 3 }, (_, i) => 'HOLI_SCROLL_ROW_' + String(first + i).padStart(3, '0'))
@@ -134,6 +162,8 @@ function syntheticScrollEvidence() {
     inputStartIndex: 0,
     inputEndIndex: 2,
     inputHistory: inputs,
+    recoveryInputEndIndex: 2,
+    recoveryInputHistory: [],
     away: {
       markers: markers(81),
       staleRejected: true,
@@ -700,6 +730,7 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
       }
       evidence.inputHistory = structuredClone(state.inputs.slice(startIndex))
       evidence.inputEndIndex = state.inputs.length
+      evidence.recoveryInputEndIndex = evidence.inputEndIndex
       evidence.away.owner = owner
       evidence.away.owners = structuredClone(state.owners)
       evidence.away.display = structuredClone(state.display)
@@ -1275,11 +1306,11 @@ function productionReceipt() {
     scroll.returned.owner = owner
     scroll.returned.owners = owners
     scroll.returned.display = display
-    scroll.output.base64 = Buffer.from('retained scroll output').toString('base64')
+    const scrollOutput = Buffer.from(scroll.output.base64, 'base64')
     scenario.rawOutput = {
-      bytes: Buffer.from('retained scroll output').length,
-      sha256: createHash('sha256').update('retained scroll output').digest('hex'),
-      base64: Buffer.from('retained scroll output').toString('base64'),
+      bytes: scrollOutput.length,
+      sha256: createHash('sha256').update(scrollOutput).digest('hex'),
+      base64: scrollOutput.toString('base64'),
     }
   }
   const inputs = []
@@ -1322,6 +1353,7 @@ function productionReceipt() {
       inputs.push(gesture.inputRecord)
     }
     scenario.scrollEvidence.inputEndIndex = inputs.length
+    scenario.scrollEvidence.recoveryInputEndIndex = inputs.length
     scenario.scrollEvidence.inputHistory = scenario.scrollEvidence.gestures.map(
       (gesture) => gesture.inputRecord,
     )
@@ -1897,6 +1929,7 @@ test('native acceptance permits separately owned query budgets and a fully consu
   scenario.scrollEvidence.inputStartIndex = inputs.length
   scenario.scrollEvidence.inputEndIndex =
     inputs.length + scenario.scrollEvidence.inputHistory.length
+  scenario.scrollEvidence.recoveryInputEndIndex = scenario.scrollEvidence.inputEndIndex
   report.inputs = structuredClone([...inputs, ...scenario.scrollEvidence.inputHistory])
   assert.doesNotThrow(() => assertClaudeProductionReceipt(report))
 })
