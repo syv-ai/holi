@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -10,6 +11,7 @@ import {
   assertCancelledBash,
   assertClaudeProductionReceipt,
   assertNativePromptSafe,
+  assertScrollEvidence,
   createFixturePresentationOwnership,
   physicalIdentity,
   runClaudeProductionScenario,
@@ -17,6 +19,202 @@ import {
 
 const consent = 'workspace-and-synthetic-api-key'
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+
+test('scroll evidence requires observed keys and the complete raw interval', () => {
+  const evidence = syntheticScrollEvidence()
+  assert.doesNotThrow(() => assertScrollEvidence(evidence))
+  const recovery = structuredClone(evidence)
+  recovery.recoveryInputHistory = [
+    {
+      action: 'solicited-native-terminal-protocol',
+      id: 'terminal',
+      data: '\x1b[O',
+      admission: {
+        output: Buffer.from(evidence.output.base64, 'base64').toString('utf8'),
+        cursorReplies: 0,
+        secondaryReplies: 0,
+        statusReplies: 0,
+        pointer: null,
+      },
+    },
+  ]
+  recovery.recoveryInputEndIndex++
+  assert.doesNotThrow(() => assertScrollEvidence(recovery))
+  const cursor = structuredClone(recovery)
+  cursor.recoveryInputHistory[0].data = '\x1b[200;500R'
+  cursor.recoveryInputHistory[0].admission.cursorReplies = 1
+  assert.doesNotThrow(() => assertScrollEvidence(cursor))
+  for (const data of ['\x1b[201;1R', '\x1b[1;501R']) {
+    const invalid = structuredClone(cursor)
+    invalid.recoveryInputHistory[0].data = data
+    assert.throws(() => assertScrollEvidence(invalid))
+  }
+  assert.throws(() =>
+    assertScrollEvidence({
+      ...recovery,
+      recoveryInputHistory: [
+        {
+          ...recovery.recoveryInputHistory[0],
+          data: 'unexplained',
+        },
+      ],
+    }),
+  )
+  assert.throws(() =>
+    assertScrollEvidence(evidence, { owner: { ...JSON.parse(evidence.owner), pid: 98765 } }),
+  )
+  assert.throws(() =>
+    assertScrollEvidence(evidence, { owners: [{ ...JSON.parse(evidence.owner), pid: 98765 }] }),
+  )
+  assert.throws(() =>
+    assertScrollEvidence({
+      ...evidence,
+      measuredKeys: { ...evidence.measuredKeys, events: evidence.measuredKeys.events.slice(1) },
+    }),
+  )
+  assert.throws(() =>
+    assertScrollEvidence({
+      ...evidence,
+      output: { ...evidence.output, sha256: 'a'.repeat(64) },
+    }),
+  )
+  assert.throws(() =>
+    assertScrollEvidence({
+      ...evidence,
+      measuredKeys: { ...evidence.measuredKeys, invalidations: [{ type: 'resize' }] },
+    }),
+  )
+  assert.throws(() =>
+    assertScrollEvidence({
+      ...evidence,
+      gestures: evidence.gestures.map((gesture, index) =>
+        index === 0
+          ? { ...gesture, inputRecord: { ...gesture.inputRecord, id: 'other-terminal' } }
+          : gesture,
+      ),
+    }),
+  )
+  assert.throws(() =>
+    assertScrollEvidence({
+      ...evidence,
+      initialAdmission: { ...evidence.initialAdmission, target: 'https://other.invalid/' },
+    }),
+  )
+  assert.throws(() =>
+    assertScrollEvidence({
+      ...evidence,
+      away: { ...evidence.away, markers: evidence.targetMarkers },
+    }),
+  )
+})
+
+function syntheticScrollEvidence() {
+  const identity = { sessionId: 'session', terminalId: 'terminal', pid: 12345, started: 'launch' }
+  const owner = JSON.stringify(identity)
+  const display = {
+    caller: 'AgentSurface',
+    theme: 'light',
+    login: 'synthetic-fixture-A',
+    remote: 'fixture/owner-A',
+    vault: '/fixture/A',
+    provider: 'claude',
+    sessionId: identity.sessionId,
+    terminalId: identity.terminalId,
+    launchedFor: identity.sessionId,
+  }
+  const target = 'https://example.invalid/holi-1169-recovery'
+  const keys = ['PageUp', 'PageDown']
+  const gestures = keys.map((key, index) => {
+    const expectedBytes = index === 0 ? '\x1b[5~' : '\x1b[6~'
+    const inputRecord = {
+      action: 'fixture:native-scroll:' + key,
+      id: identity.terminalId,
+      data: expectedBytes,
+    }
+    const events = ['keydown', 'keyup'].map((type) => ({
+      type,
+      key,
+      code: key,
+      trusted: true,
+      repeat: false,
+      terminalId: identity.terminalId,
+      terminalInstanceCurrent: true,
+      windowCurrent: true,
+      displayMatchesAnchor: true,
+      targetTag: 'TEXTAREA',
+      modifiers: { alt: false, ctrl: false, meta: false, shift: false },
+      display,
+    }))
+    return {
+      key,
+      expectedBytes,
+      beforeInputCount: index,
+      afterInputCount: index + 1,
+      inputRecord,
+      events,
+    }
+  })
+  const raw = Buffer.from('\x1b[?1004h\x1b[6nretained scroll output')
+  const inputs = gestures.map((gesture) => gesture.inputRecord)
+  const markers = (first) =>
+    Array.from({ length: 3 }, (_, i) => 'HOLI_SCROLL_ROW_' + String(first + i).padStart(3, '0'))
+  return {
+    target,
+    gestures,
+    initialAdmission: { target, terminalId: identity.terminalId, display },
+    measuredKeys: {
+      dropped: 0,
+      invalidations: [],
+      events: gestures.flatMap((gesture) => gesture.events),
+    },
+    inputAction: 'fixture:native-scroll:',
+    inputStartIndex: 0,
+    inputEndIndex: 2,
+    inputHistory: inputs,
+    recoveryInputEndIndex: 2,
+    recoveryInputHistory: [],
+    away: {
+      markers: markers(81),
+      staleRejected: true,
+      opened: [],
+      inputCount: 1,
+      owner,
+      owners: [identity],
+      display,
+      dimensions: { cols: 120, rows: 40 },
+      image: 'away.png',
+    },
+    returned: {
+      markers: markers(121),
+      staleRejected: true,
+      opened: [],
+      inputCount: 2,
+      owner,
+      owners: [identity],
+      display,
+      dimensions: { cols: 120, rows: 40 },
+      image: 'return.png',
+    },
+    targetMarkers: markers(121),
+    owner,
+    owners: [identity],
+    display,
+    output: {
+      startOffset: 4,
+      endOffset: raw.length,
+      bytes: raw.length - 4,
+      sha256: createHash('sha256').update(raw.subarray(4)).digest('hex'),
+      base64: raw.toString('base64'),
+    },
+    startDimensions: { cols: 120, rows: 40 },
+    initialOpened: [],
+    initialInputCount: 0,
+    freshActivation: { target, opened: [target], inputCount: 2 },
+    urlDelta: [target],
+    modelRequestsAfterStart: 0,
+    alternateBufferChanged: false,
+  }
+}
 
 test('public physical identity excludes routing metadata while owners retain their remote', () => {
   const owner = {
@@ -414,6 +612,7 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
       this.rememberedPresentation = this.presentation
       this.rememberedLogin = state.displayedLogin
       this.rememberedUrl = url
+      return { target: url, terminalId: state.identity.terminalId, display: state.display }
     },
     presentation: 0,
     async revisit() {
@@ -485,10 +684,70 @@ function syntheticLinkDriver({ reviveRestoredAccount = false, bash = false } = {
               ],
             },
           })
-        state.streams.push({ started: true, closed: true, completed: true })
+        state.streams.push({ started: true, closed: false, completed: true })
         prose =
-          'http://example.invalid/holi-1169-recovery https://example.invalid/holi-1169-recovery approval required. fixture-command-name'
+          state.prompts.at(-1) === 'f show synthetic scroll fixture'
+            ? Array.from(
+                { length: 160 },
+                (_, index) => `HOLI_SCROLL_ROW_${String(index + 1).padStart(3, '0')}`,
+              ).join(' ') +
+              ' http://example.invalid/holi-1169-recovery https://example.invalid/holi-1169-recovery'
+            : 'http://example.invalid/holi-1169-recovery https://example.invalid/holi-1169-recovery approval required. fixture-command-name'
       }
+    },
+    async scrollTranscript(target) {
+      captures.push('scroll-away', 'scroll-return')
+      const evidence = syntheticScrollEvidence()
+      const owner = JSON.stringify(state.identity)
+      const initialInputCount = state.inputCount
+      const initialOpened = [...state.opened]
+      const startIndex = state.inputs.length
+      evidence.owner = owner
+      evidence.owners = structuredClone(state.owners)
+      evidence.display = structuredClone(state.display)
+      evidence.initialAdmission = {
+        target,
+        terminalId: state.identity.terminalId,
+        display: structuredClone(state.display),
+      }
+      evidence.initialOpened = initialOpened
+      evidence.initialInputCount = initialInputCount
+      evidence.away.opened = [...initialOpened]
+      evidence.returned.opened = [...initialOpened]
+      evidence.away.inputCount = initialInputCount + 1
+      evidence.returned.inputCount = initialInputCount + 2
+      evidence.target = target
+      evidence.urlDelta = [target]
+      evidence.freshActivation = {
+        target,
+        opened: [...initialOpened, target],
+        inputCount: initialInputCount + 2,
+      }
+      evidence.inputAction = 'fixture:native-scroll:'
+      evidence.inputStartIndex = startIndex
+      for (const gesture of evidence.gestures) {
+        gesture.beforeInputCount = state.inputCount
+        gesture.inputRecord.action = evidence.inputAction + gesture.key
+        gesture.inputRecord.id = state.identity.terminalId
+        gesture.events.forEach((event) => {
+          event.display = structuredClone(state.display)
+          event.terminalId = state.identity.terminalId
+        })
+        state.inputs.push(gesture.inputRecord)
+        state.inputCount++
+        gesture.afterInputCount = state.inputCount
+      }
+      evidence.inputHistory = structuredClone(state.inputs.slice(startIndex))
+      evidence.inputEndIndex = state.inputs.length
+      evidence.recoveryInputEndIndex = evidence.inputEndIndex
+      evidence.away.owner = owner
+      evidence.away.owners = structuredClone(state.owners)
+      evidence.away.display = structuredClone(state.display)
+      evidence.returned.owner = owner
+      evidence.returned.owners = structuredClone(state.owners)
+      evidence.returned.display = structuredClone(state.display)
+      evidence.measuredKeys.events = evidence.gestures.flatMap((gesture) => gesture.events)
+      return evidence
     },
     async pointer(url, modified) {
       state.inputs.push(admittedMouseInput(state.identity.terminalId))
@@ -517,7 +776,11 @@ test('constructed scenario rejects old account targets and opens a freshly disco
     'http://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
   ])
-  assert.deepEqual(state.prompts, ['f held response fixture', 'f show synthetic links fixture'])
+  assert.deepEqual(state.prompts, [
+    'f held response fixture',
+    'f show synthetic links fixture',
+    'f show synthetic scroll fixture',
+  ])
   assert.deepEqual(outcome.accountEvidence.activation.opened, [
     ...outcome.accountEvidence.initialOpened,
     outcome.accountEvidence.original,
@@ -616,7 +879,7 @@ test('resize readiness rejects a capture-retired key and opens only a genuinely 
     'http://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
   ])
-  assert.equal(state.inputCount, baseline.inputCount)
+  assert.equal(state.inputCount, baseline.inputCount + 'f show synthetic scroll fixture'.length + 3)
   assert.deepEqual(state.identity, baseline.identity)
   assert.deepEqual(state.owners, baseline.owners)
   assert(outcome.resizeEvidence.readinessRetirements.length > 0)
@@ -707,7 +970,10 @@ for (const segment of ['account', 'vault']) {
     assert.deepEqual(evidence.activation.opened, [...baseline.opened, evidence.original])
     assert(evidence.readinessRetirements.length > 0)
     assert(evidence.readinessRetirements.every((entry) => entry.staleRejected))
-    assert.equal(state.inputCount, baseline.inputCount)
+    assert.equal(
+      state.inputCount,
+      baseline.inputCount + 'f show synthetic scroll fixture'.length + 3,
+    )
     assert.equal(state.displayedRemote, baseline.displayedRemote)
     assert.equal(state.displayedLogin, baseline.displayedLogin)
     assert.deepEqual(state.identity, baseline.identity)
@@ -791,7 +1057,11 @@ function productionReceipt() {
           listing: { pid: 12345 },
           terminalOwner: { process: { pid: 12345, started: 'owned-start' } },
         },
-        rawOutput: { bytes: 1, sha256: 'a'.repeat(64) },
+        rawOutput: {
+          bytes: 1,
+          sha256: createHash('sha256').update('x').digest('hex'),
+          base64: Buffer.from('x').toString('base64'),
+        },
         context: {
           executableVersion: '2.1.319 (Claude Code)',
           setupConsent: { confirmed: true },
@@ -992,6 +1262,66 @@ function productionReceipt() {
       ],
     }
   }
+  for (const scenario of scenarios.filter((entry) => entry.scenario === 'native-link-hint')) {
+    const owner = JSON.stringify({
+      sessionId: scenario.identity.sessionId,
+      terminalId: scenario.identity.terminalId,
+      pid: 12345,
+      started: 'owned-start',
+    })
+    const owners = scenario.vaultEvidence.initialOwners
+    const display = scenario.pointerEvidence[0].before.display
+    const dimensions = { cols: 120, rows: 40 }
+    scenario.checks = [
+      ...scenario.checks,
+      'native-transcript-scroll-retires-stale-target-and-rediscovers-current-link',
+    ]
+    scenario.scrollEvidence = syntheticScrollEvidence()
+    const scroll = scenario.scrollEvidence
+    scroll.target = 'https://example.invalid/holi-1169-recovery'
+    scroll.owner = owner
+    scroll.owners = owners
+    scroll.display = display
+    scroll.initialAdmission = {
+      target: scroll.target,
+      terminalId: scenario.identity.terminalId,
+      display,
+    }
+    scroll.away.image = `${scenario.caller}-${scenario.theme}-native-link-hint-scroll-away.png`
+    scroll.returned.image = `${scenario.caller}-${scenario.theme}-native-link-hint-scroll-return.png`
+    scroll.inputAction = 'fixture:native-scroll:'
+    scroll.initialOpened = [...scenario.pointerEvidence.at(-1).modified.after.opened]
+    scroll.initialInputCount = 0
+    scroll.freshActivation = {
+      target: scroll.target,
+      opened: [...scroll.initialOpened, scroll.target],
+      inputCount: 2,
+    }
+    scroll.urlDelta = [scroll.target]
+    for (const gesture of scroll.gestures) {
+      gesture.inputRecord.id = scenario.identity.terminalId
+      gesture.inputRecord.action = scroll.inputAction + gesture.key
+      gesture.events.forEach((event) => {
+        event.terminalId = scenario.identity.terminalId
+        event.display = display
+      })
+    }
+    scroll.measuredKeys.events = scroll.gestures.flatMap((gesture) => gesture.events)
+    scroll.away.opened = [...scroll.initialOpened]
+    scroll.returned.opened = [...scroll.initialOpened]
+    scroll.away.owner = owner
+    scroll.away.owners = owners
+    scroll.away.display = display
+    scroll.returned.owner = owner
+    scroll.returned.owners = owners
+    scroll.returned.display = display
+    const scrollOutput = Buffer.from(scroll.output.base64, 'base64')
+    scenario.rawOutput = {
+      bytes: scrollOutput.length,
+      sha256: createHash('sha256').update(scrollOutput).digest('hex'),
+      base64: scrollOutput.toString('base64'),
+    }
+  }
   const inputs = []
   for (const [index, scenario] of scenarios.entries()) {
     if (scenario.scenario !== 'native-link-hint') continue
@@ -1011,6 +1341,14 @@ function productionReceipt() {
       evidence.activation.inputCount += priorUserCount
       for (const transition of evidence.transitions) transition.inputCount += priorUserCount
     }
+    scenario.scrollEvidence.initialInputCount = priorUserCount
+    scenario.scrollEvidence.away.inputCount = priorUserCount + 1
+    scenario.scrollEvidence.returned.inputCount = priorUserCount + 2
+    scenario.scrollEvidence.freshActivation.inputCount = priorUserCount + 2
+    scenario.scrollEvidence.gestures.forEach((gesture, gestureIndex) => {
+      gesture.beforeInputCount = priorUserCount + gestureIndex
+      gesture.afterInputCount = priorUserCount + gestureIndex + 1
+    })
     for (const entry of scenario.pointerEvidence)
       for (const state of [entry.before, entry.plain.after, entry.modified.after])
         state.inputs = [...structuredClone(inputs), ...state.inputs]
@@ -1018,6 +1356,15 @@ function productionReceipt() {
       0,
       inputs.length,
       ...structuredClone(scenario.pointerEvidence[1].modified.after.inputs),
+    )
+    scenario.scrollEvidence.inputStartIndex = inputs.length
+    for (const gesture of scenario.scrollEvidence.gestures) {
+      inputs.push(gesture.inputRecord)
+    }
+    scenario.scrollEvidence.inputEndIndex = inputs.length
+    scenario.scrollEvidence.recoveryInputEndIndex = inputs.length
+    scenario.scrollEvidence.inputHistory = scenario.scrollEvidence.gestures.map(
+      (gesture) => gesture.inputRecord,
     )
   }
   return {
@@ -1038,11 +1385,30 @@ function productionReceipt() {
             'native-account-A-restored-rejected',
             'native-account-fresh-hints',
             'native-account-fresh-activated',
+            'scroll-away',
+            'scroll-return',
           ]
         : ['native-ready', 'native-bash-refusal-result']
       ).map((stage) => ({
         label: `${scenario.caller}-${scenario.theme}-${scenario.scenario}`,
         stage,
+        filename: `${scenario.caller}-${scenario.theme}-${scenario.scenario}-${stage}.png`,
+        ...(stage === 'scroll-away' || stage === 'scroll-return'
+          ? {
+              terminalId: scenario.identity.terminalId,
+              sessionId: scenario.identity.sessionId,
+              remote: scenario.identity.remote,
+              outputBytes: scenario.rawOutput.bytes,
+              outputSha256: scenario.rawOutput.sha256,
+              snapshot: {
+                display: scenario.scrollEvidence.display,
+                lines:
+                  stage === 'scroll-away'
+                    ? scenario.scrollEvidence.away.markers
+                    : scenario.scrollEvidence.returned.markers,
+              },
+            }
+          : {}),
       })),
     ),
     nonactivating: { visible: false, focused: false },
@@ -1470,7 +1836,11 @@ test('native acceptance rejects replayed final query replies and unowned protoco
     if (fault === 'unowned') reply.id = 'unowned-terminal'
     inputs.push(reply)
     report.inputs = structuredClone(inputs)
-    assert.throws(() => assertClaudeProductionReceipt(report), /counter|terminal.*owner/, fault)
+    assert.throws(
+      () => assertClaudeProductionReceipt(report),
+      /Scroll inputs|counter|terminal.*owner/,
+      fault,
+    )
   }
 })
 
@@ -1482,7 +1852,10 @@ test('native acceptance rejects reused mouse budgets within one interaction', ()
   mouse.admission.output += inputs.at(-1).admission.output
   inputs.push(mouse, structuredClone(mouse))
   report.inputs = structuredClone(inputs)
-  assert.throws(() => assertClaudeProductionReceipt(report), /interaction coordinate budget/)
+  assert.throws(
+    () => assertClaudeProductionReceipt(report),
+    /Scroll inputs|interaction coordinate budget/,
+  )
 })
 
 test('native acceptance anchors every pointer snapshot to the complete retained input log', () => {
@@ -1562,6 +1935,10 @@ test('native acceptance permits separately owned query budgets and a fully consu
     mouse.admission.pointer.remaining = remaining
     inputs.push(mouse)
   }
-  report.inputs = structuredClone(inputs)
+  scenario.scrollEvidence.inputStartIndex = inputs.length
+  scenario.scrollEvidence.inputEndIndex =
+    inputs.length + scenario.scrollEvidence.inputHistory.length
+  scenario.scrollEvidence.recoveryInputEndIndex = scenario.scrollEvidence.inputEndIndex
+  report.inputs = structuredClone([...inputs, ...scenario.scrollEvidence.inputHistory])
   assert.doesNotThrow(() => assertClaudeProductionReceipt(report))
 })

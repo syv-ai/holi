@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 
 export function createFixturePresentationOwnership() {
   let selected = null
@@ -66,12 +67,24 @@ function nativeEditor(state, expected) {
 }
 
 export function physicalIdentity(owner) {
-  return {
+  const identity = {
     sessionId: owner?.sessionId,
     terminalId: owner?.terminalId,
     pid: owner?.pid,
     started: owner?.started,
   }
+  assert(
+    typeof identity.sessionId === 'string' &&
+      identity.sessionId.length > 0 &&
+      typeof identity.terminalId === 'string' &&
+      identity.terminalId.length > 0 &&
+      Number.isInteger(identity.pid) &&
+      identity.pid > 0 &&
+      typeof identity.started === 'string' &&
+      identity.started.length > 0,
+    'Physical terminal identity is incomplete',
+  )
+  return identity
 }
 
 function assertVaultOwners(owners) {
@@ -454,12 +467,213 @@ function assertPointerEvidence(evidence, display, identity, owners, retained) {
   }
 }
 
+export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, owners, display } = {}) {
+  assert(evidence?.gestures?.length === 2, 'Native scroll gestures are absent')
+  assert(evidence.away?.markers?.length >= 1, 'Away transcript markers are absent')
+  assert(evidence.returned?.markers?.length >= 1, 'Returned transcript markers are absent')
+  assert(evidence.targetMarkers?.length >= 1, 'Captured target-position markers are absent')
+  assert.notDeepEqual(evidence.away.markers, evidence.targetMarkers)
+  assert(
+    Number(evidence.away.markers[0].slice(-3)) < Number(evidence.targetMarkers[0].slice(-3)),
+    'PageUp did not move toward earlier transcript markers',
+  )
+  assert.deepEqual(evidence.returned.markers, evidence.targetMarkers)
+  assert(evidence.gestures[0].key === 'PageUp' && evidence.gestures[1].key === 'PageDown')
+  const expected = ['\x1b[5~', '\x1b[6~']
+  const normalizedOwner = physicalIdentity(owner ?? JSON.parse(evidence.owner))
+  const terminalId = normalizedOwner.terminalId
+  assert.deepEqual(physicalIdentity(JSON.parse(evidence.owner)), normalizedOwner)
+  if (owners) assert.deepEqual(evidence.owners, owners)
+  if (display) assert.deepEqual(evidence.display, display)
+  assert(terminalId, 'Scroll terminal identity is absent')
+  assert.equal(evidence.initialAdmission?.target, evidence.target)
+  assert.equal(evidence.initialAdmission?.terminalId, terminalId)
+  assert.deepEqual(evidence.initialAdmission?.display, display ?? evidence.display)
+  assert.deepEqual(
+    evidence.measuredKeys?.invalidations,
+    [],
+    'Measured interval changed ownership or surface',
+  )
+  for (let index = 0; index < 2; index++) {
+    const gesture = evidence.gestures[index]
+    assert.deepEqual(
+      gesture.events?.map((event) => event.type),
+      ['keydown', 'keyup'],
+    )
+    assert.deepEqual(
+      gesture.events.map((event) => event.key),
+      [gesture.key, gesture.key],
+    )
+    assert.deepEqual(
+      gesture.events.map((event) => event.code),
+      [gesture.key, gesture.key],
+    )
+    assert(gesture.events.every((event) => event.trusted === true && event.repeat === false))
+    assert(
+      gesture.events.every(
+        (event) =>
+          event.terminalId === terminalId &&
+          event.terminalInstanceCurrent === true &&
+          event.displayMatchesAnchor === true,
+      ),
+    )
+    assert(
+      gesture.events.every(
+        (event) => event.windowCurrent === true && event.targetTag === 'TEXTAREA',
+      ),
+    )
+    assert(
+      gesture.events.every(
+        (event) =>
+          JSON.stringify(event.modifiers) ===
+          JSON.stringify({ alt: false, ctrl: false, meta: false, shift: false }),
+      ),
+    )
+    assert(
+      gesture.events.every(
+        (event) => JSON.stringify(event.display) === JSON.stringify(display ?? evidence.display),
+      ),
+    )
+    assert.equal(gesture.expectedBytes, expected[index])
+    assert.equal(gesture.inputRecord?.id, terminalId)
+    assert.equal(gesture.inputRecord?.data, expected[index])
+    assert.equal(gesture.inputRecord?.action, evidence.inputAction + gesture.key)
+    assert.equal(gesture.afterInputCount, gesture.beforeInputCount + 1)
+  }
+  assert.equal(evidence.measuredKeys?.dropped, 0, 'Measured key evidence overflowed')
+  assert.deepEqual(
+    evidence.measuredKeys?.events,
+    evidence.gestures.flatMap((gesture) => gesture.events),
+    'Measured key evidence differs from the gestures',
+  )
+  assert.deepEqual(
+    evidence.inputHistory.filter((input) => input.action !== 'solicited-native-terminal-protocol'),
+    evidence.gestures.map((gesture) => gesture.inputRecord),
+  )
+  assert(evidence.away.staleRejected && evidence.returned.staleRejected)
+  assert.deepEqual(evidence.away.opened, evidence.initialOpened)
+  assert.deepEqual(evidence.returned.opened, evidence.initialOpened)
+  assert.equal(evidence.away.inputCount, evidence.initialInputCount + 1)
+  assert.equal(evidence.returned.inputCount, evidence.initialInputCount + 2)
+  assert.equal(evidence.freshActivation?.target, evidence.target)
+  assert.deepEqual(evidence.urlDelta, [evidence.target])
+  assert.deepEqual(evidence.freshActivation.opened, [...evidence.initialOpened, evidence.target])
+  assert.equal(evidence.freshActivation.inputCount, evidence.initialInputCount + 2)
+  assert(evidence.away.image && evidence.returned.image)
+  assert.equal(evidence.away.owner, evidence.owner)
+  assert.equal(evidence.returned.owner, evidence.owner)
+  assert.deepEqual(evidence.away.owners, evidence.owners)
+  assert.deepEqual(evidence.returned.owners, evidence.owners)
+  assert.deepEqual(evidence.away.display, evidence.display)
+  assert.deepEqual(evidence.returned.display, evidence.display)
+  assert.deepEqual(evidence.away.dimensions, evidence.startDimensions)
+  assert.deepEqual(evidence.returned.dimensions, evidence.startDimensions)
+  assert.equal(evidence.modelRequestsAfterStart, 0)
+  assert.equal(evidence.alternateBufferChanged, false)
+  assert(Number.isInteger(evidence.output?.startOffset) && evidence.output.startOffset >= 0)
+  assert(
+    Number.isInteger(evidence.output?.endOffset) &&
+      evidence.output.endOffset >= evidence.output.startOffset,
+  )
+  assert.equal(evidence.output.bytes, evidence.output.endOffset - evidence.output.startOffset)
+  const retainedOutput = rawOutput ?? Buffer.from(evidence.output.base64 ?? '', 'base64')
+  assert(evidence.output.endOffset <= retainedOutput.length)
+  const rawSegment = retainedOutput.subarray(evidence.output.startOffset, evidence.output.endOffset)
+  assert.equal(rawSegment.length, evidence.output.bytes)
+  assert.equal(createHash('sha256').update(rawSegment).digest('hex'), evidence.output.sha256)
+  assert(
+    !/\x1b\[\?1049[hl]/.test(rawSegment.toString('utf8')),
+    'Scroll changed terminal alternate buffer',
+  )
+  const inputInterval = inputs
+    ? inputs.slice(evidence.inputStartIndex, evidence.inputEndIndex)
+    : evidence.inputHistory
+  if (inputs)
+    assert.deepEqual(
+      inputInterval,
+      evidence.inputHistory,
+      'Scroll inputs are not the exact indexed retained interval',
+    )
+  assert.deepEqual(
+    inputInterval.filter((input) => input.action !== 'solicited-native-terminal-protocol'),
+    evidence.gestures.map((gesture) => gesture.inputRecord),
+    'Scroll interval contains unexplained user input',
+  )
+  assert(
+    Number.isInteger(evidence.recoveryInputEndIndex) &&
+      evidence.recoveryInputEndIndex >= evidence.inputEndIndex,
+  )
+  assert.equal(
+    evidence.recoveryInputEndIndex - evidence.inputEndIndex,
+    evidence.recoveryInputHistory.length,
+  )
+  const recoveryInputs = inputs
+    ? inputs.slice(evidence.inputEndIndex, evidence.recoveryInputEndIndex)
+    : evidence.recoveryInputHistory
+  assert.deepEqual(recoveryInputs, evidence.recoveryInputHistory)
+  assert(
+    recoveryInputs.every((input) => input.action === 'solicited-native-terminal-protocol'),
+    'Fresh hint keys leaked input',
+  )
+  const counts = new Map()
+  for (const input of inputs?.slice(0, evidence.inputStartIndex) ?? []) {
+    if (input.action !== 'solicited-native-terminal-protocol') continue
+    const count = counts.get(input.id) ?? {
+      cursorReplies: 0,
+      secondaryReplies: 0,
+      statusReplies: 0,
+    }
+    if (/^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.test(input.data)) count.cursorReplies++
+    else if (input.data === '\x1b[>0;276;0c') count.secondaryReplies++
+    else if (input.data === '\x1b[0n') count.statusReplies++
+    counts.set(input.id, count)
+  }
+  for (const input of [...inputInterval, ...recoveryInputs]) {
+    if (input.action !== 'solicited-native-terminal-protocol') continue
+    assert.equal(input.id, terminalId, 'Scroll protocol came from another terminal')
+    const count = counts.get(input.id) ?? {
+      cursorReplies: 0,
+      secondaryReplies: 0,
+      statusReplies: 0,
+    }
+    const admission = input.admission
+    assert(typeof admission?.output === 'string')
+    const cursor = /^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.exec(input.data)
+    if (cursor) {
+      assert(
+        Number(cursor[1]) <= 200 && Number(cursor[2]) <= 500,
+        'Protocol coordinates exceed native bounds',
+      )
+      count.cursorReplies++
+    } else if (input.data === '\x1b[>0;276;0c') count.secondaryReplies++
+    else if (input.data === '\x1b[0n') count.statusReplies++
+    else if (['\x1b[I', '\x1b[O'].includes(input.data) && recoveryInputs.includes(input))
+      assert(
+        admission.output.lastIndexOf('\x1b[?1004h') > admission.output.lastIndexOf('\x1b[?1004l') &&
+          retainedOutput.lastIndexOf('\x1b[?1004h') > retainedOutput.lastIndexOf('\x1b[?1004l'),
+        'Recovery focus reporting was not enabled',
+      )
+    else assert.fail('Unexpected terminal protocol input during scroll')
+    for (const [field, query] of [
+      ['cursorReplies', /\x1b\[6n/g],
+      ['secondaryReplies', /\x1b\[>0?c/g],
+      ['statusReplies', /\x1b\[5n/g],
+    ]) {
+      assert.equal(admission[field], count[field], 'Protocol admission counter changed')
+      assert(count[field] <= (admission.output.match(query)?.length ?? 0))
+    }
+    counts.set(input.id, count)
+  }
+  assert.equal(evidence.inputEndIndex - evidence.inputStartIndex, inputInterval.length)
+}
+
 export async function runClaudeProductionScenario({ scenario, driver }) {
   assert(['native-link-hint', 'bash-tool-use'].includes(scenario), 'Unsupported live scenario')
   const checks = []
   let accountEvidence
   let vaultEvidence
   let resizeEvidence
+  let scrollEvidence
   const pointerEvidence = []
   await driver.wait('native ready editor', async () => {
     const state = await driver.state()
@@ -838,6 +1052,31 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       vaultInitial.owners,
     )
     await driver.capture('native-links-activated')
+    await driver.type('f show synthetic scroll fixture')
+    await driver.wait('native scroll fixture prompt', async () =>
+      nativeEditor(await driver.state(), 'f show synthetic scroll fixture'),
+    )
+    await driver.key('Enter')
+    await driver.wait('native numbered scroll transcript and recovery URLs', async () => {
+      const state = await driver.state()
+      return (
+        state.lines.some((line) => /HOLI_SCROLL_ROW_\d{3}/.test(line)) &&
+        state.lines.some((line) => line.includes('http://example.invalid/holi-1169-recovery')) &&
+        state.lines.some((line) => line.includes('https://example.invalid/holi-1169-recovery')) &&
+        state.prompts.includes('f show synthetic scroll fixture') &&
+        state.requests.some((request) =>
+          JSON.stringify(request).includes('f show synthetic scroll fixture'),
+        ) &&
+        state.streams.at(-1)?.started &&
+        state.streams.at(-1)?.completed &&
+        state.prompts.includes('f show synthetic scroll fixture') &&
+        state.streams.some((stream) => stream.completed)
+      )
+    })
+    await driver.settle()
+    scrollEvidence = await driver.scrollTranscript(selected.target)
+    assertScrollEvidence(scrollEvidence)
+    checks.push('native-transcript-scroll-retires-stale-target-and-rediscovers-current-link')
   } else {
     await driver.wait('genuine native Bash approval', async () => {
       const state = await driver.state()
@@ -884,6 +1123,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     ok: true,
     checks,
     ...(pointerEvidence.length ? { pointerEvidence } : {}),
+    ...(scrollEvidence ? { scrollEvidence } : {}),
     ...(resizeEvidence ? { resizeEvidence } : {}),
     ...(accountEvidence ? { accountEvidence } : {}),
     ...(vaultEvidence ? { vaultEvidence } : {}),
@@ -919,6 +1159,7 @@ export function assertClaudeProductionReceipt(report) {
             'vault-selection-rejects-stale-target-with-both-native-owners-retained',
             'http-native-pointer-modifier-only',
             'https-native-pointer-modifier-only',
+            'native-transcript-scroll-retires-stale-target-and-rediscovers-current-link',
           ]
         : [
             'global-hints-available',
@@ -937,6 +1178,13 @@ export function assertClaudeProductionReceipt(report) {
     assert(
       scenario.rawOutput?.bytes > 0 && /^[a-f0-9]{64}$/.test(scenario.rawOutput?.sha256),
       'Native output provenance is absent',
+    )
+    const retainedOutput = Buffer.from(scenario.rawOutput.base64 ?? '', 'base64')
+    assert.equal(retainedOutput.length, scenario.rawOutput.bytes, 'Raw output byte count changed')
+    assert.equal(
+      createHash('sha256').update(retainedOutput).digest('hex'),
+      scenario.rawOutput.sha256,
+      'Retained native output hash changed',
     )
     if (scenario.scenario === 'native-link-hint') {
       const account = scenario.accountEvidence
@@ -980,6 +1228,20 @@ export function assertClaudeProductionReceipt(report) {
         'Synthetic account transition evidence is absent or changed native ownership',
       )
       assertVaultEvidence(scenario.vaultEvidence, account, matchesOwner)
+      assert(
+        Array.isArray(scenario.pointerEvidence) && scenario.pointerEvidence.length === 2,
+        'Complete pointer evidence is required',
+      )
+      assertScrollEvidence(scenario.scrollEvidence, {
+        rawOutput: Buffer.from(scenario.rawOutput.base64, 'base64'),
+        inputs: report.inputs,
+        owner: physicalIdentity({
+          ...scenario.identity,
+          ...scenario.identity.terminalOwner.process,
+        }),
+        display: scenario.pointerEvidence[0].before.display,
+        owners: scenario.vaultEvidence.initialOwners,
+      })
       for (const owner of scenario.vaultEvidence.initialOwners) {
         const originals = scenario.contexts?.filter((context) => context.remote === owner.remote)
         const closures = scenario.closedContexts?.filter(
@@ -1131,6 +1393,27 @@ export function assertClaudeProductionReceipt(report) {
     const captures =
       report.captures?.filter((capture) => capture.label === key.replaceAll(':', '-')) ?? []
     if (scenario.scenario === 'native-link-hint')
+      for (const [phase, image, markers] of [
+        ['away', scenario.scrollEvidence.away.image, scenario.scrollEvidence.away.markers],
+        [
+          'return',
+          scenario.scrollEvidence.returned.image,
+          scenario.scrollEvidence.returned.markers,
+        ],
+      ]) {
+        const capture = captures.find((entry) => entry.filename === image)
+        assert(capture, `Actual native scroll ${phase} image is absent`)
+        assert.equal(capture.sessionId, scenario.identity.sessionId)
+        assert.equal(capture.terminalId, scenario.identity.terminalId)
+        assert.equal(capture.remote, scenario.identity.remote)
+        assert.deepEqual(capture.snapshot?.display, scenario.scrollEvidence.display)
+        assert(
+          markers.every((marker) => capture.snapshot?.lines?.some((line) => line.includes(marker))),
+        )
+        const capturedRaw = retainedOutput.subarray(0, capture.outputBytes)
+        assert.equal(createHash('sha256').update(capturedRaw).digest('hex'), capture.outputSha256)
+      }
+    if (scenario.scenario === 'native-link-hint')
       assert(
         [
           'native-vault-initial',
@@ -1143,6 +1426,8 @@ export function assertClaudeProductionReceipt(report) {
           'native-account-A-restored-rejected',
           'native-account-fresh-hints',
           'native-account-fresh-activated',
+          'scroll-away',
+          'scroll-return',
         ].every((stage) => captures.some((capture) => capture.stage === stage)),
         'Actual account or vault transition captures are absent',
       )
