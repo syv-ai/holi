@@ -639,6 +639,101 @@ for (const fault of ['missing-without-output', 'failed-activation', 'continuous-
   })
 }
 
+function freshReadinessDriver(segment, fault) {
+  const fixture = syntheticLinkDriver()
+  const { driver, state } = fixture
+  const capture = driver.capture.bind(driver)
+  const hints = driver.hints.bind(driver)
+  const key = driver.hintKey.bind(driver)
+  let preparing = false
+  let redraws = 0
+  let dispatches = 0
+  let staleDispatches = 0
+  let baseline
+  driver.hints = async (scope) => {
+    await hints(scope)
+    if (preparing && redraws > 0)
+      state.hints = state.hints.map((hint, index) => ({
+        ...hint,
+        key: index === 0 ? 'c' : 'd',
+      }))
+  }
+  driver.capture = async (stage) => {
+    await capture(stage)
+    if (stage === `native-${segment}-fresh-activated`) preparing = false
+    if (stage !== `native-${segment}-fresh-hints`) return
+    preparing = true
+    baseline ??= structuredClone(state)
+    if (redraws === 0 || fault === 'continuous-redraw') {
+      redraws++
+      if (fault !== 'missing-without-output' && fault !== 'failed-activation') {
+        state.outputBytes += 32
+        driver.presentation++
+      }
+      if (fault !== 'failed-activation') await driver.clearHints()
+      if (fault === 'wrong-owner') state.identity.pid++
+      if (fault === 'wrong-remote') state.displayedRemote = 'fixture/owner-B'
+      if (fault === 'leaked-input') state.inputCount++
+    }
+  }
+  driver.hintKey = async (value) => {
+    if (preparing) {
+      dispatches++
+      if (!state.hints.some((hint) => hint.key === value)) staleDispatches++
+      if (fault === 'failed-activation') {
+        state.outputBytes += 32
+        driver.presentation++
+        await driver.clearHints()
+        return
+      }
+    }
+    await key(value)
+  }
+  return {
+    ...fixture,
+    observations: () => ({ dispatches, staleDispatches, baseline }),
+  }
+}
+
+for (const segment of ['account', 'vault']) {
+  test(`${segment} readiness replaces capture-retired hints before a single fresh activation`, async () => {
+    const { driver, state, observations } = freshReadinessDriver(segment, 'capture-redraw')
+    const outcome = await runClaudeProductionScenario({ scenario: 'native-link-hint', driver })
+    const { dispatches, staleDispatches, baseline } = observations()
+    assert.equal(outcome.ok, true)
+    assert.equal(dispatches, 1)
+    assert.equal(staleDispatches, 0)
+    const evidence = outcome[`${segment}Evidence`]
+    assert.deepEqual(evidence.activation.opened, [...baseline.opened, evidence.original])
+    assert(evidence.readinessRetirements.length > 0)
+    assert(evidence.readinessRetirements.every((entry) => entry.staleRejected))
+    assert.equal(state.inputCount, baseline.inputCount)
+    assert.equal(state.displayedRemote, baseline.displayedRemote)
+    assert.equal(state.displayedLogin, baseline.displayedLogin)
+    assert.deepEqual(state.identity, baseline.identity)
+    assert.deepEqual(state.owners, baseline.owners)
+  })
+
+  for (const fault of [
+    'missing-without-output',
+    'continuous-redraw',
+    'failed-activation',
+    'wrong-owner',
+    'wrong-remote',
+    'leaked-input',
+  ]) {
+    test(`${segment} readiness fails closed without activation retries: ${fault}`, async () => {
+      const { driver, state, observations } = freshReadinessDriver(segment, fault)
+      await assert.rejects(runClaudeProductionScenario({ scenario: 'native-link-hint', driver }))
+      const { dispatches, staleDispatches, baseline } = observations()
+      assert.equal(dispatches, fault === 'failed-activation' ? 1 : 0)
+      assert.equal(staleDispatches, 0)
+      assert.deepEqual(state.opened, baseline.opened)
+      if (fault !== 'leaked-input') assert.equal(state.inputCount, baseline.inputCount)
+    })
+  }
+}
+
 test('Bash cancellation completes without an account driver or account evidence', async () => {
   const { driver, state, captures } = syntheticLinkDriver({ bash: true })
   delete driver.switchAccount

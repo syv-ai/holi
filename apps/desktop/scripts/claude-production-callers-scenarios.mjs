@@ -116,6 +116,68 @@ function assertVaultState(state, remote, initial) {
   assert.equal(state.inputCount, initial.inputCount, 'Vault hint leaked to PTY')
 }
 
+async function captureCurrentLinkHints(
+  driver,
+  { initial, target, stage, label, readinessRetirements, rejectRemembered = false },
+) {
+  let preparation
+  let freshState
+  let freshTarget
+  await driver.wait(label, async () => {
+    if (!preparation) {
+      preparation = await driver.state()
+      assertVaultState(preparation, initial.displayedRemote, initial)
+      assert(Number.isSafeInteger(preparation.outputBytes), 'Native output offset is absent')
+      await driver.hints('terminal')
+    }
+    let current = await driver.state()
+    assertVaultState(current, initial.displayedRemote, initial)
+    if (current.outputBytes === preparation.outputBytes) {
+      if (current.hints.length !== 2) return false
+      const presented = current.hints
+      const discovered = presented.find((hint) => hint.target === target && hint.key)
+      assert(discovered, 'Did not discover a fresh current link target')
+      if (rejectRemembered)
+        assert.equal(
+          await driver.activateRememberedHint(),
+          false,
+          'Fresh discovery revived stale vault hint',
+        )
+      await driver.capture(stage)
+      current = await driver.state()
+      if (current.outputBytes === preparation.outputBytes) {
+        assertVaultState(current, initial.displayedRemote, initial)
+        assert.deepEqual(current.hints, presented, 'Fresh hints changed without output')
+        freshState = current
+        freshTarget = discovered
+        return true
+      }
+    }
+    assert(
+      current.outputBytes > preparation.outputBytes,
+      'Native output generation did not advance',
+    )
+    assert.equal(
+      await driver.activateRememberedHint(),
+      false,
+      'Readiness redraw revived the retained stale target',
+    )
+    const rejected = await driver.state()
+    assertVaultState(rejected, initial.displayedRemote, initial)
+    const retirement = {
+      beforeOutputBytes: preparation.outputBytes,
+      afterOutputBytes: rejected.outputBytes,
+      staleRejected: true,
+    }
+    readinessRetirements.push(retirement)
+    await driver.readinessRetired?.(retirement)
+    await driver.clearHints()
+    preparation = undefined
+    return false
+  })
+  return { state: freshState, target: freshTarget }
+}
+
 function assertVaultEvidence(vault, account, matchesOwner) {
   assert(vault, 'Complete vault evidence is required')
   assertVaultOwners(vault.initialOwners)
@@ -538,19 +600,18 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       )
     }
     await driver.settle()
-    await driver.hints('terminal')
-    await driver.wait('fresh account link target', async () =>
-      (await driver.state()).hints.some((hint) => hint.target === selected.target && hint.key),
-    )
-    const freshStateAccount = await driver.state()
+    accountEvidence.readinessRetirements = []
+    const { state: freshStateAccount, target: fresh } = await captureCurrentLinkHints(driver, {
+      initial,
+      target: selected.target,
+      stage: 'native-account-fresh-hints',
+      label: 'fresh account link target',
+      readinessRetirements: accountEvidence.readinessRetirements,
+    })
     assert.deepEqual(freshStateAccount.identity, initialOwner)
     assert.deepEqual(freshStateAccount.opened, initial.opened)
     assert.equal(freshStateAccount.inputCount, initial.inputCount)
-    const fresh = freshStateAccount.hints.find(
-      (hint) => hint.target === selected.target && hint.key,
-    )
     assert(fresh, 'Restored account did not discover a fresh current link target')
-    await driver.capture('native-account-fresh-hints')
     for (const character of fresh.key) await driver.hintKey(character)
     await driver.wait(
       'fresh account link activates',
@@ -616,21 +677,17 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       )
     }
     await driver.settle()
-    await driver.hints('terminal')
-    await driver.wait('fresh restored vault link target', async () =>
-      (await driver.state()).hints.some((hint) => hint.target === selected.target && hint.key),
-    )
-    assertVaultState(await driver.state(), vaultInitial.displayedRemote, vaultInitial)
-    assert.equal(
-      await driver.activateRememberedHint(),
-      false,
-      'Fresh discovery revived stale vault hint',
-    )
-    const vaultFresh = await driver.state()
+    vaultEvidence.readinessRetirements = []
+    const { state: vaultFresh, target: vaultTarget } = await captureCurrentLinkHints(driver, {
+      initial: vaultInitial,
+      target: selected.target,
+      stage: 'native-vault-fresh-hints',
+      label: 'fresh restored vault link target',
+      readinessRetirements: vaultEvidence.readinessRetirements,
+      rejectRemembered: true,
+    })
     assertVaultState(vaultFresh, vaultInitial.displayedRemote, vaultInitial)
-    const vaultTarget = vaultFresh.hints.find((hint) => hint.target === selected.target && hint.key)
     assert(vaultTarget, 'Restored vault has no fresh original target')
-    await driver.capture('native-vault-fresh-hints')
     for (const character of vaultTarget.key) await driver.hintKey(character)
     await driver.wait(
       'fresh vault hint opens original URL once',
@@ -725,53 +782,12 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       opened: activated.opened,
       inputCount: activated.inputCount,
     }
-    let preparation
-    let freshState
-    let freshTarget
-    await driver.wait('retained visit restores current link hints', async () => {
-      if (!preparation) {
-        preparation = await driver.state()
-        assertVaultState(preparation, vaultInitial.displayedRemote, readinessInitial)
-        assert(Number.isSafeInteger(preparation.outputBytes), 'Native output offset is absent')
-        await driver.hints('terminal')
-      }
-      let current = await driver.state()
-      if (current.outputBytes === preparation.outputBytes) {
-        if (current.hints.length !== 2) return false
-        const presented = current.hints
-        const target = presented.find((hint) => hint.target === selected.target && hint.key)
-        assert(target, 'Resize did not discover a fresh current link target')
-        await driver.capture('native-restored-fresh-hints')
-        current = await driver.state()
-        if (current.outputBytes === preparation.outputBytes) {
-          assertVaultState(current, vaultInitial.displayedRemote, readinessInitial)
-          assert.deepEqual(current.hints, presented, 'Fresh resized hints changed without output')
-          freshState = current
-          freshTarget = target
-          return true
-        }
-      }
-      assert(
-        current.outputBytes > preparation.outputBytes,
-        'Native output generation did not advance',
-      )
-      assert.equal(
-        await driver.activateRememberedHint(),
-        false,
-        'Readiness redraw revived the retained stale target',
-      )
-      const rejected = await driver.state()
-      assertVaultState(rejected, vaultInitial.displayedRemote, readinessInitial)
-      const retirement = {
-        beforeOutputBytes: preparation.outputBytes,
-        afterOutputBytes: rejected.outputBytes,
-        staleRejected: true,
-      }
-      resizeEvidence.readinessRetirements.push(retirement)
-      await driver.readinessRetired?.(retirement)
-      await driver.clearHints()
-      preparation = undefined
-      return false
+    const { state: freshState, target: freshTarget } = await captureCurrentLinkHints(driver, {
+      initial: readinessInitial,
+      target: selected.target,
+      stage: 'native-restored-fresh-hints',
+      label: 'retained visit restores current link hints',
+      readinessRetirements: resizeEvidence.readinessRetirements,
     })
     const beforeFreshActivation = freshState.opened
     for (const character of freshTarget.key) await driver.hintKey(character)
