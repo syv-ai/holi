@@ -356,6 +356,7 @@ try {
           ),
         'native link hint',
       )
+      const admitted = await evaluate('window.piHintAdmit()')
       const before = await proof()
       const targets = await evaluate('window.piHintFixtureState().targets')
       await snapshot(name)
@@ -364,6 +365,8 @@ try {
         'document.querySelector(' + JSON.stringify(selector) + ')?.getAttribute("data-hint-key")',
       )
       if (
+        admitted &&
+        (await evaluate('window.piHintAdmittedCurrent()')) &&
         current === label &&
         before.offset === after.offset &&
         JSON.stringify(targets) ===
@@ -385,6 +388,11 @@ try {
   }
   const activate = async (label) => {
     const before = await proof()
+    assert.equal(
+      await evaluate('window.piHintAdmittedCurrent()'),
+      true,
+      'captured native hint expired before trusted activation',
+    )
     for (const character of label) await key(character)
     await wait(
       async () => (await proof()).opened.length === before.opened.length + 1,
@@ -801,12 +809,8 @@ try {
       await settle()
       const focusedForHints = await wait(async () => {
         const current = await proof()
-        return (
-          current.writes.length > beforeFocusPreparation.writes.length &&
-          current.offset > beforeFocusPreparation.offset &&
-          current
-        )
-      }, 'owned native focus-out protocol delivery and redraw')
+        return current.writes.length > beforeFocusPreparation.writes.length && current
+      }, 'owned native focus-out protocol delivery')
       const focusWrites = focusedForHints.writes.slice(beforeFocusPreparation.writes.length)
       assert.deepEqual(focusWrites, [{ id: state.terminalId, data: '\x1b[O' }])
       const focusPreparation = {

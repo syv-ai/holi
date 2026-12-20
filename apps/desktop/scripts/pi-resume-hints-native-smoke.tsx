@@ -74,6 +74,7 @@ window.addEventListener('keydown', recordKeyEvent, true)
 window.addEventListener('keyup', recordKeyEvent, true)
 let remembered: HostHintTarget | undefined
 let rememberedDiscovery: HostHintTarget[] = []
+let admittedDiscovery: HostHintTarget[] = []
 const targets = () => {
   const pane = document.querySelector<HTMLElement>('[data-pane]')
   return pane ? discoverHostHintTargets(pane) : []
@@ -83,6 +84,8 @@ const fixture = window as unknown as {
   piHintFixtureState(): unknown
   piHintRemember(): boolean
   piHintRememberedCurrent(): boolean
+  piHintAdmit(): boolean
+  piHintAdmittedCurrent(): boolean
   piHintActivateRemembered(): boolean | Promise<boolean>
 }
 fixture.piHintFixtureState = () => ({
@@ -98,6 +101,16 @@ fixture.piHintFixtureState = () => ({
   displayedTerminalId:
     document.querySelector<HTMLElement>('[data-session-terminal]')?.dataset.sessionTerminal,
 })
+fixture.piHintAdmit = () => {
+  admittedDiscovery = targets()
+  return (
+    admittedDiscovery.some(
+      (target) => target.adapter && target.label === 'https://example.invalid/fixture',
+    ) && hostHintsUnchanged(admittedDiscovery)
+  )
+}
+fixture.piHintAdmittedCurrent = () =>
+  admittedDiscovery.length > 0 && hostHintsUnchanged(admittedDiscovery)
 fixture.piHintRemember = () => {
   const pane = document.querySelector<HTMLElement>('[data-pane]')
   if (!pane) return false
