@@ -16,7 +16,8 @@ const bin = process.env.HOLI_1322_BIN!
 const nodeBin = process.env.HOLI_1322_NODE!
 const helper = process.env.HOLI_1322_HELPERS!
 const ptyHelper = process.env.HOLI_1322_PTY_HELPER!
-assert(root && evidence && bin && nodeBin && helper && ptyHelper)
+const scrollReply = process.env.HOLI_1322_SCROLL_REPLY!
+assert(root && evidence && bin && nodeBin && helper && ptyHelper && scrollReply)
 const remote = 'native-fixture/pi-links'
 let helpers: Parameters<typeof createPiTuiContext>[0]['helpers']
 type NativeHandle = Awaited<
@@ -155,6 +156,12 @@ const start = async (input: { cols: number; rows: number; prompt: string }) => {
       remote,
       helpers,
       nodeBin,
+      modelResponses: [
+        {
+          prompt: 'show the numbered transcript rows',
+          content: scrollReply,
+        },
+      ],
       onOwned: (owner) => owners.push(owner),
       startOwned: async (options) => {
         const handle = await startOwnedPty(options)

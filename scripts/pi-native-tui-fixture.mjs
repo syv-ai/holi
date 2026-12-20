@@ -54,7 +54,7 @@ export function isolatedEnvironment({ home, root, profile }) {
   }
 }
 
-export function createLocalModelServer({ holdFirstResponse = true } = {}) {
+export function createLocalModelServer({ holdFirstResponse = true, responses = [] } = {}) {
   const requests = [],
     streams = []
   let count = 0
@@ -108,10 +108,22 @@ export function createLocalModelServer({ holdFirstResponse = true } = {}) {
         'cache-control': 'no-cache',
         connection: 'close',
       })
+      const latestUser = [...body.messages].reverse().find((message) => message.role === 'user')
+      const prompt =
+        typeof latestUser?.content === 'string'
+          ? latestUser.content
+          : Array.isArray(latestUser?.content)
+            ? latestUser.content
+                .filter((part) => part.type === 'text')
+                .map((part) => part.text)
+                .join('')
+            : ''
+      const selected = responses.find((entry) => entry.prompt === prompt)
       const content =
         holdFirstResponse && stream.ordinal === 1
           ? 'Held-open synthetic response.'
-          : 'Native fixture says hello. allow this tool [1] Yes [2] No. https://example.invalid/fixture'
+          : (selected?.content ??
+            'Native fixture says hello. allow this tool [1] Yes [2] No. https://example.invalid/fixture')
       response.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`)
       if (holdFirstResponse && stream.ordinal === 1) return
       stream.completed = true

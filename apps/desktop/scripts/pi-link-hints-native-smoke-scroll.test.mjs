@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import test from 'node:test'
+import {
+  piScrollMarkers,
+  validatePiTranscriptScrollMatrix,
+  validatePiTranscriptScrollReceipt,
+} from './pi-link-hints-native-smoke-scroll.mjs'
+
+const receipt = () => {
+  const visibleRows = 37
+  const replyBytes = Buffer.from(piScrollMarkers.join('\n'))
+  const pageUpBytes = Buffer.from(piScrollMarkers.slice(0, visibleRows).join('\n'))
+  const pageDownBytes = Buffer.from(piScrollMarkers.slice(-visibleRows).join('\n'))
+  const owner = { terminalId: 'terminal-a', sessionId: 'session-a', provider: 'pi' }
+  const presentation = { caller: 'surface', theme: 'dark', account: 'fixture', vault: 'fixture/pi' }
+  const geometry = { columns: 125, rows: visibleRows }
+  const native = { pid: 1234, start: 'owned-process-start' }
+  return {
+    visibleRows,
+    markers: {
+      initial: piScrollMarkers.slice(-visibleRows),
+      pageUp: piScrollMarkers.slice(0, visibleRows),
+      pageDown: piScrollMarkers.slice(-visibleRows),
+    },
+    input: [
+      {
+        id: owner.terminalId,
+        data: '\x1b[5~',
+        writeIndex: 8,
+        trusted: true,
+        target: 'terminal',
+        terminalId: owner.terminalId,
+      },
+      {
+        id: owner.terminalId,
+        data: '\x1b[6~',
+        writeIndex: 9,
+        trusted: true,
+        target: 'terminal',
+        terminalId: owner.terminalId,
+      },
+    ],
+    writeStart: 8,
+    keyEvents: [
+      {
+        key: 'PageUp',
+        type: 'keydown',
+        trusted: true,
+        target: 'terminal',
+        terminalId: owner.terminalId,
+      },
+      {
+        key: 'PageUp',
+        type: 'keyup',
+        trusted: true,
+        target: 'terminal',
+        terminalId: owner.terminalId,
+      },
+      {
+        key: 'PageDown',
+        type: 'keydown',
+        trusted: true,
+        target: 'terminal',
+        terminalId: owner.terminalId,
+      },
+      {
+        key: 'PageDown',
+        type: 'keyup',
+        trusted: true,
+        target: 'terminal',
+        terminalId: owner.terminalId,
+      },
+    ],
+    owner,
+    ownerAfter: { ...owner },
+    presentation,
+    presentationAfter: { ...presentation },
+    geometry,
+    geometryAfter: { ...geometry },
+    elementIdentity: true,
+    native,
+    nativeAfter: { ...native },
+    requestCount: 2,
+    requestCountAfter: 2,
+    callbackCount: 1,
+    hintInput: [],
+    retainedTarget: {
+      currentBeforeScroll: true,
+      currentAfterScroll: false,
+      refusedBefore: true,
+      currentAfterDiscovery: false,
+      refusedAfter: true,
+    },
+    freshTargetActivated: true,
+    freshTargetActivations: 1,
+    scrollOutput: {
+      reply: {
+        bytes: replyBytes,
+        start: 500,
+        end: 500 + replyBytes.length,
+        sha256: createHash('sha256').update(replyBytes).digest('hex'),
+      },
+      pageUp: {
+        bytes: pageUpBytes,
+        start: 500 + replyBytes.length,
+        end: 500 + replyBytes.length + pageUpBytes.length,
+        sha256: createHash('sha256').update(pageUpBytes).digest('hex'),
+      },
+      pageDown: {
+        bytes: pageDownBytes,
+        start: 500 + replyBytes.length + pageUpBytes.length,
+        end: 500 + replyBytes.length + pageUpBytes.length + pageDownBytes.length,
+        sha256: createHash('sha256').update(pageDownBytes).digest('hex'),
+      },
+    },
+  }
+}
+
+test('accepts native numbered transcript scroll and one fresh hint recovery', () => {
+  assert.equal(validatePiTranscriptScrollReceipt(receipt()), true)
+})
+
+test('requires one scroll receipt for each caller and theme', () => {
+  const receipts = ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => ({ path, theme, receipt: receipt() })),
+  )
+  assert.equal(validatePiTranscriptScrollMatrix(receipts), true)
+  assert.throws(() => validatePiTranscriptScrollMatrix(receipts.slice(1)))
+  assert.throws(() => validatePiTranscriptScrollMatrix([...receipts, receipts[0]]))
+})
+
+test('rejects untrusted, changed-owner, non-returning, and uncorrelated scroll evidence', () => {
+  for (const mutate of [
+    (value) => (value.input[0].trusted = false),
+    (value) => (value.keyEvents[3].trusted = false),
+    (value) => (value.ownerAfter.terminalId = 'replacement'),
+    (value) => (value.markers.pageDown = value.markers.pageUp),
+    (value) => (value.scrollOutput.reply.end += 1),
+    (value) => (value.scrollOutput.pageUp.bytes[0] = 0),
+    (value) => (value.retainedTarget.currentBeforeScroll = false),
+    (value) => (value.presentationAfter.theme = 'light'),
+    (value) => value.geometryAfter.columns++,
+    (value) => value.nativeAfter.pid++,
+    (value) => value.requestCountAfter++,
+    (value) => value.hintInput.push({ data: '\x1b[2~' }),
+    (value) => (value.freshTargetActivations = 2),
+  ]) {
+    const value = receipt()
+    mutate(value)
+    assert.throws(() => validatePiTranscriptScrollReceipt(value))
+  }
+})
