@@ -73,6 +73,7 @@ const recordKeyEvent = (event: KeyboardEvent) => {
 window.addEventListener('keydown', recordKeyEvent, true)
 window.addEventListener('keyup', recordKeyEvent, true)
 let remembered: HostHintTarget | undefined
+let rememberedDiscovery: HostHintTarget[] = []
 const targets = () => {
   const pane = document.querySelector<HTMLElement>('[data-pane]')
   return pane ? discoverHostHintTargets(pane) : []
@@ -101,12 +102,14 @@ fixture.piHintRemember = () => {
   const pane = document.querySelector<HTMLElement>('[data-pane]')
   if (!pane) return false
   captureHostHintAdapters(pane)
-  remembered = discoverHostHintTargets(pane).find(
+  rememberedDiscovery = discoverHostHintTargets(pane)
+  remembered = rememberedDiscovery.find(
     (target) => target.adapter && target.label === 'https://example.invalid/fixture',
   )
   return Boolean(remembered)
 }
-fixture.piHintRememberedCurrent = () => (remembered ? hostHintsUnchanged([remembered]) : false)
+fixture.piHintRememberedCurrent = () =>
+  remembered && rememberedDiscovery.length > 0 ? hostHintsUnchanged(rememberedDiscovery) : false
 fixture.piHintActivateRemembered = () => (remembered ? activateHostHint(remembered) : false)
 function Fixture() {
   const [live, setLive] = useState<LiveState | null>(null)

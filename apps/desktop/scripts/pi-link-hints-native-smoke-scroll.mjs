@@ -71,6 +71,9 @@ export function validatePiTranscriptScrollReceipt(receipt) {
   assert.deepEqual(receipt.presentationAfter, receipt.presentation)
   assert.deepEqual(receipt.geometryAfter, receipt.geometry)
   assert.equal(receipt.elementIdentity, true)
+  assert.equal(receipt.screenIdentity, true)
+  assert.equal(receipt.inputIdentity, true)
+  assert.equal(receipt.lifecycleStable, true)
   assert.deepEqual(receipt.nativeAfter, receipt.native)
   assert.equal(receipt.requestCountAfter, receipt.requestCount)
   assert.equal(receipt.callbackCount, 1)
@@ -79,6 +82,10 @@ export function validatePiTranscriptScrollReceipt(receipt) {
     currentBeforeScroll: true,
     currentAfterScroll: false,
     refusedBefore: true,
+    currentWhileAway: false,
+    refusedWhileAway: true,
+    currentOnReturn: false,
+    refusedOnReturn: true,
     currentAfterDiscovery: false,
     refusedAfter: true,
   })

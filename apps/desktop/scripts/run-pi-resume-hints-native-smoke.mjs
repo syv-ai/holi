@@ -248,8 +248,10 @@ try {
     )
   const paintedScrollMarkers = (recognized) =>
     recognized.flatMap((line) => {
-      const text = line.toUpperCase()
-      return piScrollMarkers.filter((marker) => text.includes(marker))
+      const text = line.toUpperCase().replace(/[^A-Z0-9]/g, '')
+      return piScrollMarkers.filter((marker) =>
+        text.includes(marker.toUpperCase().replace(/[^A-Z0-9]/g, '')),
+      )
     })
   const assertOutputMarkers = (bytes, markers) => {
     let cursor = 0
@@ -259,6 +261,36 @@ try {
       cursor = found + Buffer.byteLength(marker)
     }
   }
+  const assertNumberedSequence = (markers) => {
+    assert(markers.length > 1, 'native transcript paint lacks numbered rows')
+    const indexes = markers.map((marker) => piScrollMarkers.indexOf(marker))
+    assert(
+      indexes.every(
+        (index, position) => index >= 0 && (!position || index === indexes[position - 1] + 1),
+      ),
+      'painted numbered transcript rows were not exact and contiguous',
+    )
+  }
+  const waitForNumberedPaint = (name, outputStart) =>
+    wait(async () => {
+      const current = await proof()
+      const output = Buffer.from(current.launches.at(-1).rawBase64, 'base64')
+      if (output.length <= outputStart) return false
+      await snapshot(name)
+      const markers = paintedScrollMarkers(recognizeScreenshot(name))
+      try {
+        assertNumberedSequence(markers)
+      } catch {
+        return false
+      }
+      const bytes = output.subarray(outputStart)
+      try {
+        assertOutputMarkers(bytes, markers)
+      } catch {
+        return false
+      }
+      return { markers, current, output, bytes }
+    }, 'numbered native paint and indexed output ' + name)
   const pageKey = async (value, code, virtualKey) => {
     const fields = { key: value, code, windowsVirtualKeyCode: virtualKey, modifiers: 0 }
     await page.call('Input.dispatchKeyEvent', { type: 'keyDown', ...fields })
@@ -567,21 +599,13 @@ try {
         'native recovery reply was not recognized',
       )
       const recoveryStage = await observeInterruptionStage(recovered, 1, name + '-recovered')
-      const textareaState = await evaluate(`(() => {
+      await evaluate(`(() => {
         const terminal = document.querySelector('[data-session-terminal="${state.terminalId}"]')
         const input = terminal?.querySelector('.xterm-helper-textarea')
         if (!terminal || !input || !terminal.contains(input)) return false
         input.focus()
-        window.__piScrollTerminal = terminal
-        const rect = terminal.getBoundingClientRect()
-        return { focused: document.activeElement === input, rect: [rect.x, rect.y, rect.width, rect.height] }
+        return document.activeElement === input
       })()`)
-      assert(textareaState && textareaState.focused, 'terminal did not own settled scroll focus')
-      await settle()
-      const retainedBefore = await evaluate('window.piHintRemember()')
-      const currentBeforeScroll = await evaluate('window.piHintRememberedCurrent()')
-      assert.equal(retainedBefore, true, 'current native URL adapter was not retained')
-      assert.equal(currentBeforeScroll, true, 'captured native URL adapter was not current')
       const scrollPrompt = piScrollPrompt
       await page.call('Input.insertText', { text: scrollPrompt })
       await key('Enter')
@@ -607,20 +631,77 @@ try {
         if (transcriptStart < 0) transcriptStart = found
         transcriptEnd = found + Buffer.byteLength(marker)
       }
-      await paintedSnapshot(name + '-scroll-bottom', piScrollMarkers.at(-1))
-      const initialOCR = recognizeScreenshot(name + '-scroll-bottom')
-      const initialMarkers = paintedScrollMarkers(initialOCR)
-      assert(initialMarkers.length > 1 && initialMarkers.at(-1) === piScrollMarkers.at(-1))
+      const initialPaint = await waitForNumberedPaint(name + '-scroll-bottom', 0)
+      const initialMarkers = initialPaint.markers
+      assert(initialMarkers.at(-1) === piScrollMarkers.at(-1))
+      const textareaState = await evaluate(`(() => {
+        const terminal = document.querySelector('[data-session-terminal="${state.terminalId}"]')
+        const input = terminal?.querySelector('.xterm-helper-textarea')
+        if (!terminal || !input || !terminal.contains(input)) return false
+        input.focus()
+        const screen = terminal.querySelector('.xterm-screen')
+        if (!screen) return false
+        window.__piScrollTerminal = terminal
+        window.__piScrollScreen = screen
+        window.__piScrollInput = input
+        const rect = terminal.getBoundingClientRect()
+        const watch = { invalid: false }
+        const sizes = new WeakMap()
+        const resize = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const size = [entry.contentRect.x, entry.contentRect.y, entry.contentRect.width, entry.contentRect.height]
+            const previous = sizes.get(entry.target)
+            if (previous && size.some((value, index) => value !== previous[index])) watch.invalid = true
+            sizes.set(entry.target, size)
+          }
+        })
+        for (const element of [terminal, screen, input]) resize.observe(element)
+        const mutation = new MutationObserver((records) => {
+          if (records.some((record) => {
+            if (record.type === 'attributes') return true
+            return [...record.addedNodes, ...record.removedNodes].some((node) =>
+              node instanceof Element && (node.matches('[data-session-terminal],.xterm-screen,.xterm-helper-textarea') || node.querySelector('[data-session-terminal],.xterm-screen,.xterm-helper-textarea'))
+            )
+          })) watch.invalid = true
+        })
+        mutation.observe(terminal.parentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-session-terminal','data-fixture-path','data-theme','hidden'] })
+        mutation.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+        const pane = terminal.closest('[data-pane]')
+        if (pane) mutation.observe(pane, { attributes: true, attributeFilter: ['data-fixture-path','data-pane-focused','hidden'] })
+        const focusChanged = () => { watch.invalid = true }
+        window.addEventListener('blur', focusChanged)
+        window.addEventListener('focus', focusChanged)
+        document.addEventListener('focusin', focusChanged)
+        document.addEventListener('focusout', focusChanged)
+        document.addEventListener('visibilitychange', focusChanged)
+        window.__piScrollWatch = { watch, resize, mutation, focusChanged }
+        return { focused: document.activeElement === input, rect: [rect.x, rect.y, rect.width, rect.height] }
+      })()`)
+      assert(textareaState && textareaState.focused, 'terminal did not own settled scroll focus')
+      await settle()
+      const retainedBefore = await evaluate('window.piHintRemember()')
+      const currentBeforeScroll = await evaluate('window.piHintRememberedCurrent()')
+      assert.equal(retainedBefore, true, 'current native URL adapter was not retained')
+      assert.equal(currentBeforeScroll, true, 'captured native URL adapter was not current')
       const beforePageUp = await proof()
       const keyStart = await evaluate('window.piHintFixtureState().keyEvents.length')
+      assert.equal(
+        await evaluate('window.piHintRememberedCurrent()'),
+        true,
+        'scroll target invalid before PageUp',
+      )
       await pageKey('PageUp', 'PageUp', 33)
       await settle()
-      await snapshot(name + '-scroll-top')
-      const pageUpOCR = recognizeScreenshot(name + '-scroll-top')
-      const pageUpMarkers = paintedScrollMarkers(pageUpOCR)
-      assert(pageUpMarkers.length > 1 && pageUpMarkers[0] === piScrollMarkers[0])
-      const afterPageUp = await proof()
-      const pageUpNativeOutput = Buffer.from(afterPageUp.launches.at(-1).rawBase64, 'base64')
+      const pageUpPaint = await waitForNumberedPaint(
+        name + '-scroll-top',
+        beforePageUp.launches.at(-1).rawBase64
+          ? Buffer.from(beforePageUp.launches.at(-1).rawBase64, 'base64').length
+          : 0,
+      )
+      const pageUpMarkers = pageUpPaint.markers
+      assert(pageUpMarkers[0] === piScrollMarkers[0])
+      const afterPageUp = pageUpPaint.current
+      const pageUpNativeOutput = pageUpPaint.output
       const beforePageUpNativeLength = Buffer.from(
         beforePageUp.launches.at(-1).rawBase64,
         'base64',
@@ -637,7 +718,12 @@ try {
         const current = window.piHintFixtureState()
         return {
           sameElement: terminal === window.__piScrollTerminal && terminal?.isConnected,
+          sameScreen: terminal?.querySelector('.xterm-screen') === window.__piScrollScreen,
+          sameInput: terminal?.querySelector('.xterm-helper-textarea') === window.__piScrollInput,
+          lifecycleClean: !window.__piScrollWatch?.watch.invalid,
           rect: rect ? [rect.x, rect.y, rect.width, rect.height] : null,
+          screenRect: (() => { const r = terminal?.querySelector('.xterm-screen')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height] : null })(),
+          inputRect: (() => { const r = terminal?.querySelector('.xterm-helper-textarea')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height] : null })(),
           caller: current.path,
           theme: current.theme,
           account: current.account?.login,
@@ -653,11 +739,13 @@ try {
       const beforePageDownIndex = await evaluate('window.piHintFixtureState().keyEvents.length')
       await pageKey('PageDown', 'PageDown', 34)
       await settle()
-      await snapshot(name + '-scroll-bottom-again')
-      const pageDownOCR = recognizeScreenshot(name + '-scroll-bottom-again')
-      const pageDownMarkers = paintedScrollMarkers(pageDownOCR)
-      const afterPageDown = await proof()
-      const pageDownNativeOutput = Buffer.from(afterPageDown.launches.at(-1).rawBase64, 'base64')
+      const pageDownPaint = await waitForNumberedPaint(
+        name + '-scroll-bottom-again',
+        pageUpNativeOutput.length,
+      )
+      const pageDownMarkers = pageDownPaint.markers
+      const afterPageDown = pageDownPaint.current
+      const pageDownNativeOutput = pageDownPaint.output
       assert(
         pageDownNativeOutput.length > pageUpNativeOutput.length,
         'PageDown caused no native redraw output',
@@ -670,7 +758,12 @@ try {
         const current = window.piHintFixtureState()
         return {
           sameElement: terminal === window.__piScrollTerminal && terminal?.isConnected,
+          sameScreen: terminal?.querySelector('.xterm-screen') === window.__piScrollScreen,
+          sameInput: terminal?.querySelector('.xterm-helper-textarea') === window.__piScrollInput,
+          lifecycleClean: !window.__piScrollWatch?.watch.invalid,
           rect: rect ? [rect.x, rect.y, rect.width, rect.height] : null,
+          screenRect: (() => { const r = terminal?.querySelector('.xterm-screen')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height] : null })(),
+          inputRect: (() => { const r = terminal?.querySelector('.xterm-helper-textarea')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height] : null })(),
           caller: current.path,
           theme: current.theme,
           account: current.account?.login,
@@ -684,12 +777,33 @@ try {
         `window.piHintFixtureState().keyEvents.slice(${beforePageDownIndex})`,
       )
       const currentAfterScroll = await evaluate('window.piHintRememberedCurrent()')
-      const retainedRefusedBefore = !(await evaluate('window.piHintActivateRemembered()'))
+      const refuseRetained = async (label) => {
+        const before = await proof()
+        assert.equal(await evaluate('window.piHintActivateRemembered()'), false, label)
+        const after = await proof()
+        assert.deepEqual(after.opened, before.opened, label + ' callback effects')
+        assert.deepEqual(after.writes, before.writes, label + ' input effects')
+      }
+      await refuseRetained('retained target survived scroll')
+      const retainedRefusedBefore = true
+      await control({ path: caller === 'surface' ? 'agents' : 'surface' })
+      await settle()
+      const currentWhileAway = await evaluate('window.piHintRememberedCurrent()')
+      await refuseRetained('retained target survived context departure')
+      const refusedWhileAway = true
+      await control({ path: caller })
+      await settle()
+      const currentOnReturn = await evaluate('window.piHintRememberedCurrent()')
+      await refuseRetained('retained target revived on context return')
+      const refusedOnReturn = true
       const freshLabel = await hints(name + '-scroll-fresh-hint')
-      await activate(freshLabel)
       const currentAfterDiscovery = await evaluate('window.piHintRememberedCurrent()')
-      const retainedRefusedAfter = !(await evaluate('window.piHintActivateRemembered()'))
+      await refuseRetained('retained target revived after fresh discovery')
+      const retainedRefusedAfter = true
+      const beforeFreshActivation = await proof()
+      await activate(freshLabel)
       const freshProof = await proof()
+      await refuseRetained('retained target revived after fresh activation')
       assert.deepEqual(
         pageDownMarkers,
         initialMarkers,
@@ -699,8 +813,28 @@ try {
       assert.equal(afterPageDown.snapshot.requestCount, numbered.snapshot.requestCount)
       assert.deepEqual(pageUpPresentation.rect, textareaState.rect)
       assert.deepEqual(pageDownPresentation.rect, textareaState.rect)
+      assert.deepEqual(pageUpPresentation.screenRect, pageDownPresentation.screenRect)
+      assert.deepEqual(pageUpPresentation.inputRect, pageDownPresentation.inputRect)
+      assert(pageUpPresentation.screenRect && pageUpPresentation.inputRect)
       assert.equal(pageUpPresentation.sameElement, true)
       assert.equal(pageDownPresentation.sameElement, true)
+      assert.equal(pageUpPresentation.sameScreen, true)
+      assert.equal(pageDownPresentation.sameScreen, true)
+      assert.equal(pageUpPresentation.sameInput, true)
+      assert.equal(pageDownPresentation.sameInput, true)
+      assert.equal(pageUpPresentation.lifecycleClean, true)
+      assert.equal(pageDownPresentation.lifecycleClean, true)
+      await evaluate(`(() => {
+        const current = window.__piScrollWatch
+        if (!current) return
+        current.resize.disconnect()
+        current.mutation.disconnect()
+        window.removeEventListener('blur', current.focusChanged)
+        window.removeEventListener('focus', current.focusChanged)
+        document.removeEventListener('focusin', current.focusChanged)
+        document.removeEventListener('focusout', current.focusChanged)
+        document.removeEventListener('visibilitychange', current.focusChanged)
+      })()`)
       assert.equal(pageUpPresentation.caller, caller)
       assert.equal(pageDownPresentation.caller, caller)
       assert.equal(pageUpPresentation.theme, theme)
@@ -745,6 +879,8 @@ try {
       assert.equal(retainedRefusedAfter, true, 'retained link revived after fresh discovery')
       const outputBytes = Buffer.from(afterPageDown.launches.at(-1).rawBase64, 'base64')
       const ownerOutput = outputBytes.subarray(transcriptStart, transcriptEnd)
+      assert.equal(freshProof.opened.length - beforeFreshActivation.opened.length, 1)
+      assert.deepEqual(freshProof.writes, beforeFreshActivation.writes)
       const scrollReceipt = {
         visibleRows: initialMarkers.length,
         markers: { initial: initialMarkers, pageUp: pageUpMarkers, pageDown: pageDownMarkers },
@@ -781,9 +917,20 @@ try {
           account: pageDownPresentation.account,
           vault: pageDownPresentation.vault,
         },
-        geometry: textareaState.rect,
-        geometryAfter: pageDownPresentation.rect,
+        geometry: {
+          terminal: textareaState.rect,
+          screen: pageUpPresentation.screenRect,
+          input: pageUpPresentation.inputRect,
+        },
+        geometryAfter: {
+          terminal: pageDownPresentation.rect,
+          screen: pageDownPresentation.screenRect,
+          input: pageDownPresentation.inputRect,
+        },
         elementIdentity: pageDownPresentation.sameElement,
+        screenIdentity: pageDownPresentation.sameScreen,
+        inputIdentity: pageDownPresentation.sameInput,
+        lifecycleStable: pageDownPresentation.lifecycleClean,
         native: { pid: heldStage.native.pid, start: heldStage.native.start },
         nativeAfter: {
           pid: heldStage.native.pid,
@@ -800,6 +947,10 @@ try {
           currentBeforeScroll,
           currentAfterScroll,
           refusedBefore: retainedRefusedBefore,
+          currentWhileAway,
+          refusedWhileAway,
+          currentOnReturn,
+          refusedOnReturn,
           currentAfterDiscovery,
           refusedAfter: retainedRefusedAfter,
         },

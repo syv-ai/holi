@@ -14,7 +14,7 @@ const receipt = () => {
   const pageDownBytes = Buffer.from(piScrollMarkers.slice(-visibleRows).join('\n'))
   const owner = { terminalId: 'terminal-a', sessionId: 'session-a', provider: 'pi' }
   const presentation = { caller: 'surface', theme: 'dark', account: 'fixture', vault: 'fixture/pi' }
-  const geometry = { columns: 125, rows: visibleRows }
+  const geometry = { terminal: [0, 0, 900, 600], screen: [0, 40, 900, 540], input: [0, 0, 0, 0] }
   const native = { pid: 1234, start: 'owned-process-start' }
   return {
     visibleRows,
@@ -77,8 +77,11 @@ const receipt = () => {
     presentation,
     presentationAfter: { ...presentation },
     geometry,
-    geometryAfter: { ...geometry },
+    geometryAfter: structuredClone(geometry),
     elementIdentity: true,
+    screenIdentity: true,
+    inputIdentity: true,
+    lifecycleStable: true,
     native,
     nativeAfter: { ...native },
     requestCount: 2,
@@ -89,6 +92,10 @@ const receipt = () => {
       currentBeforeScroll: true,
       currentAfterScroll: false,
       refusedBefore: true,
+      currentWhileAway: false,
+      refusedWhileAway: true,
+      currentOnReturn: false,
+      refusedOnReturn: true,
       currentAfterDiscovery: false,
       refusedAfter: true,
     },
@@ -139,8 +146,13 @@ test('rejects untrusted, changed-owner, non-returning, and uncorrelated scroll e
     (value) => (value.scrollOutput.reply.end += 1),
     (value) => (value.scrollOutput.pageUp.bytes[0] = 0),
     (value) => (value.retainedTarget.currentBeforeScroll = false),
+    (value) => (value.retainedTarget.refusedWhileAway = false),
+    (value) => (value.retainedTarget.currentAfterDiscovery = true),
     (value) => (value.presentationAfter.theme = 'light'),
-    (value) => value.geometryAfter.columns++,
+    (value) => value.geometryAfter.screen[2]++,
+    (value) => (value.screenIdentity = false),
+    (value) => (value.inputIdentity = false),
+    (value) => (value.lifecycleStable = false),
     (value) => value.nativeAfter.pid++,
     (value) => value.requestCountAfter++,
     (value) => value.hintInput.push({ data: '\x1b[2~' }),
