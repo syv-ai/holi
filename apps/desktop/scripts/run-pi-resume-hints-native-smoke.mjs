@@ -794,6 +794,27 @@ try {
       const currentOnReturn = await evaluate('window.piHintRememberedCurrent()')
       await refuseRetained('retained target revived on transcript return')
       const refusedOnReturn = true
+      const beforeFocusPreparation = await proof()
+      const sourceFocused = await evaluate('document.activeElement === window.__piScrollInput')
+      assert.equal(sourceFocused, true, 'scroll input lost focus before hint preparation')
+      await evaluate("document.getElementById('host-focus').focus()")
+      await settle()
+      const focusedForHints = await wait(async () => {
+        const current = await proof()
+        return current.writes.length > beforeFocusPreparation.writes.length && current
+      }, 'owned native focus-out protocol delivery')
+      const focusWrites = focusedForHints.writes.slice(beforeFocusPreparation.writes.length)
+      assert.deepEqual(focusWrites, [{ id: state.terminalId, data: '\x1b[O' }])
+      const focusPreparation = {
+        nativePid: heldStage.native.pid,
+        outputBase64: beforeFocusPreparation.launches.at(-1).rawBase64,
+        writeIndex: beforeFocusPreparation.writes.length,
+        write: focusWrites[0],
+        sourceFocused,
+        hostFocused: await evaluate(
+          "document.activeElement === document.getElementById('host-focus')",
+        ),
+      }
       const freshLabel = await hints(name + '-scroll-fresh-hint')
       const currentAfterDiscovery = await evaluate('window.piHintRememberedCurrent()')
       await refuseRetained('retained target revived after fresh discovery')
@@ -940,7 +961,8 @@ try {
         requestCount: numbered.snapshot.requestCount,
         requestCountAfter: afterPageDown.snapshot.requestCount,
         callbackCount: freshProof.opened.length - numbered.opened.length,
-        hintInput: freshProof.writes.slice(afterPageDown.writes.length),
+        focusPreparation,
+        hintInput: freshProof.writes.slice(focusedForHints.writes.length),
         retainedTarget: {
           currentBeforeScroll,
           currentAfterScroll,

@@ -88,6 +88,17 @@ export function validatePiTranscriptScrollReceipt(receipt) {
   assert.equal(receipt.requestCountAfter, receipt.requestCount)
   assert.equal(receipt.callbackCount, 1)
   assert.deepEqual(receipt.hintInput, [])
+  if (receipt.focusPreparation) {
+    const focus = receipt.focusPreparation
+    const output = Buffer.from(focus.outputBase64, 'base64')
+    const enabled = output.lastIndexOf(Buffer.from('\x1b[?1004h'))
+    assert(enabled >= 0 && enabled > output.lastIndexOf(Buffer.from('\x1b[?1004l')))
+    assert.equal(focus.nativePid, receipt.native.pid)
+    assert.equal(focus.writeIndex, receipt.writeStart + receipt.input.length)
+    assert.deepEqual(focus.write, { id: receipt.owner.terminalId, data: '\x1b[O' })
+    assert.equal(focus.sourceFocused, true)
+    assert.equal(focus.hostFocused, true)
+  }
   assert.deepEqual(receipt.retainedTarget, {
     currentBeforeScroll: true,
     currentAfterScroll: false,

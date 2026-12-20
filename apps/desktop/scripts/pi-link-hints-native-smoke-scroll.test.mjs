@@ -149,6 +149,44 @@ test('accepts a native viewport repaint without requiring unpainted transcript h
   assert.equal(validatePiTranscriptScrollReceipt(value), true)
 })
 
+test('requires the owned native focus mode for preparation reports outside hint input', () => {
+  const value = receipt()
+  value.focusPreparation = {
+    nativePid: value.native.pid,
+    outputBase64: Buffer.from('\x1b[?1004h').toString('base64'),
+    writeIndex: value.writeStart + value.input.length,
+    write: { id: value.owner.terminalId, data: '\x1b[O' },
+    sourceFocused: true,
+    hostFocused: true,
+  }
+  assert.equal(validatePiTranscriptScrollReceipt(value), true)
+  for (const mutate of [
+    (focus) => {
+      focus.outputBase64 = Buffer.from('\x1b[?1004h\x1b[?1004l').toString('base64')
+    },
+    (focus) => {
+      focus.outputBase64 = ''
+    },
+    (focus) => {
+      focus.nativePid++
+    },
+    (focus) => {
+      focus.writeIndex++
+    },
+    (focus) => {
+      focus.write.data = 'f'
+    },
+    (focus) => {
+      focus.sourceFocused = false
+    },
+  ]) {
+    const changed = receipt()
+    changed.focusPreparation = structuredClone(value.focusPreparation)
+    mutate(changed.focusPreparation)
+    assert.throws(() => validatePiTranscriptScrollReceipt(changed))
+  }
+})
+
 test('requires one scroll receipt for each caller and theme', () => {
   const receipts = ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => ({ path, theme, receipt: receipt() })),
