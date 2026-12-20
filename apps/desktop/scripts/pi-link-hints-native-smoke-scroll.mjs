@@ -8,6 +8,16 @@ export const piScrollMarkers = Array.from(
 )
 export const piScrollReply = `${piScrollMarkers.join('\n')}\nhttps://example.invalid/fixture`
 
+export function paintedPiScrollMarkers(recognized) {
+  return recognized.flatMap((line) => {
+    const text = line
+      .toUpperCase()
+      .replace(/Ø/g, '0')
+      .replace(/[^A-Z0-9]/g, '')
+    return piScrollMarkers.filter((marker) => text.includes(marker.replace(/[^A-Z0-9]/g, '')))
+  })
+}
+
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 
 export function validatePiTranscriptScrollMatrix(receipts) {

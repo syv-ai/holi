@@ -20,6 +20,7 @@ import { createCdpClient } from './native-smoke-cdp.mjs'
 import { finalizeScreencast } from './native-smoke-recording.mjs'
 import {
   piScrollMarkers,
+  paintedPiScrollMarkers,
   piScrollPrompt,
   piScrollReply,
   validatePiTranscriptScrollMatrix,
@@ -246,13 +247,7 @@ try {
         encoding: 'utf8',
       }),
     )
-  const paintedScrollMarkers = (recognized) =>
-    recognized.flatMap((line) => {
-      const text = line.toUpperCase().replace(/[^A-Z0-9]/g, '')
-      return piScrollMarkers.filter((marker) =>
-        text.includes(marker.toUpperCase().replace(/[^A-Z0-9]/g, '')),
-      )
-    })
+  const paintedScrollMarkers = paintedPiScrollMarkers
   const assertOutputMarkers = (bytes, markers) => {
     let cursor = 0
     for (const marker of markers) {

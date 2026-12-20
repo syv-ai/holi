@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import test from 'node:test'
 import {
   piScrollMarkers,
+  paintedPiScrollMarkers,
   validatePiTranscriptScrollMatrix,
   validatePiTranscriptScrollReceipt,
 } from './pi-link-hints-native-smoke-scroll.mjs'
@@ -123,6 +124,14 @@ const receipt = () => {
     },
   }
 }
+
+test('recognizes the native slashed-zero glyph without losing its row number', () => {
+  assert.deepEqual(paintedPiScrollMarkers(['SCROLL-ROW-Ø29', 'SCROLL-ROW-030']), [
+    'SCROLL-ROW-029',
+    'SCROLL-ROW-030',
+  ])
+  assert.deepEqual(paintedPiScrollMarkers(['SCROLL-ROW-129']), [])
+})
 
 test('accepts native numbered transcript scroll and one fresh hint recovery', () => {
   assert.equal(validatePiTranscriptScrollReceipt(receipt()), true)
