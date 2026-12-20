@@ -1110,6 +1110,8 @@ const invitation: Invitation = {
   canRespond: true,
   unavailableReason: null,
   responsePending: false,
+  changedSinceMail: false,
+  calendarEvent: null,
 }
 
 function invitations(

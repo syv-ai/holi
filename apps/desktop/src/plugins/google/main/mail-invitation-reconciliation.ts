@@ -1246,6 +1246,10 @@ export function createMailInvitationReconciler(
           bindingRevision: target.bindingRevision,
           joinOnly,
           calendar: verifiedCopy,
+          calendarEvent:
+            calendar?.kind === 'blocked' && !calendar.cancelled
+              ? (calendar.calendarEvent ?? null)
+              : null,
         },
         get responseFacts() {
           const refusal = roleRefusal()

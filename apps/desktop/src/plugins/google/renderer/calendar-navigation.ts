@@ -1,4 +1,5 @@
 import { atom } from 'jotai'
+import { activeRemoteRevisionValueAtom, openTabAtom } from '@/plugin-api'
 import type { OpenCalendarEventRequest } from '../shared/types'
 
 export interface CalendarNavigationRequest extends OpenCalendarEventRequest {
@@ -11,12 +12,23 @@ const sequenceAtom = atom(0)
 
 export const calendarNavigationRequestAtom = atom<CalendarNavigationRequest | null>(null)
 
-export const requestCalendarNavigationAtom = atom(
+const requestCalendarNavigationAtom = atom(
   null,
   (get, set, request: Omit<CalendarNavigationRequest, 'id'>): void => {
     const id = get(sequenceAtom) + 1
     set(sequenceAtom, id)
     set(calendarNavigationRequestAtom, { ...request, id })
+  },
+)
+
+export const openCalendarEventAtom = atom(
+  null,
+  (get, set, request: OpenCalendarEventRequest & { remote: string }): void => {
+    set(requestCalendarNavigationAtom, {
+      ...request,
+      remoteRevision: get(activeRemoteRevisionValueAtom),
+    })
+    set(openTabAtom, { kind: 'app', id: 'calendar' })
   },
 )
 

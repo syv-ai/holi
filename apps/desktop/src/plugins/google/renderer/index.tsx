@@ -17,8 +17,7 @@ import { CalendarSettingsSection } from './calendar/calendar-settings-section'
 import { MailShell } from './mail/mail-shell'
 import { mailAttentionChanged, mailUnreadAtom, startMailAttention } from './mail-attention-state'
 import { requestMailNavigationAtom } from './mail-navigation'
-import { activeRemoteRevisionValueAtom } from '@/plugin-api'
-import { requestCalendarNavigationAtom, isOpenCalendarEventRequest } from './calendar-navigation'
+import { openCalendarEventAtom, isOpenCalendarEventRequest } from './calendar-navigation'
 
 export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp[] } = {
   info: GOOGLE_INFO,
@@ -51,12 +50,7 @@ export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp
     [OPEN_CALENDAR_EVENT]: ({ remote, payload }, store) => {
       if (!isOpenCalendarEventRequest(payload)) return
       const request: OpenCalendarEventRequest = payload
-      store.set(requestCalendarNavigationAtom, {
-        ...request,
-        remote,
-        remoteRevision: store.get(activeRemoteRevisionValueAtom),
-      })
-      store.set(openTabAtom, { kind: 'app', id: 'calendar' })
+      store.set(openCalendarEventAtom, { ...request, remote })
     },
   },
   vault: (remote, store) => startMailAttention(remote, store),
