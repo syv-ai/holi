@@ -35,6 +35,7 @@ export interface DemoEvent {
   location?: string
   colorId?: string
   meet?: string
+  teams?: string
   organizer?: Person
   guests?: Person[]
   response?: 'needsAction' | 'accepted' | 'tentative' | 'declined'
@@ -125,6 +126,7 @@ const DELIVERY_PLAN: DemoEvent = {
     '________________________________________________________________________________',
     '',
   ].join('\n'),
+  teams: 'https://teams.microsoft.com/meet/312845976201?p=Qx7Lm2',
   organizer: MIKKEL,
   guests: [BO, CARLA],
 }

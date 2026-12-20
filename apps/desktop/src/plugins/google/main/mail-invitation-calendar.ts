@@ -1607,18 +1607,17 @@ function currentCalendarMismatch(event: RawEvent, details: Parsed['details']): s
 function matchesCurrentMasterMaterial(
   master: RawEvent,
   instance: RawEvent,
-  instanceConference: string | null,
   invitation: InvitationRevision,
 ): boolean {
   const { details, material } = invitation
   if (invitation.predecessors.some((prior) => prior.exceptions !== invitation.evidence.exceptions))
     return false
-  const masterConference = invitationEventLinks(master).conferenceUrl
   const changedTitle = words(master.summary) !== words(details.title)
   const changedLocation = words(master.location) !== words(details.location)
   const changedStatus =
     master.status !== undefined && master.status.toUpperCase() !== material.status
-  const changedConference = masterConference !== null && masterConference !== details.conferenceUrl
+  const changedConference =
+    eventConference(master) !== null && !sameConference(details.conferenceUrl, master)
   const changedDescription =
     textOf(master.description) !== words(material.description) &&
     textOf(master.description) !== undefined
@@ -1626,7 +1625,7 @@ function matchesCurrentMasterMaterial(
     (!changedTitle || words(instance.summary) === words(master.summary)) &&
     (!changedLocation || words(instance.location) === words(master.location)) &&
     (!changedStatus || instance.status?.toUpperCase() === master.status?.toUpperCase()) &&
-    (!changedConference || instanceConference === masterConference) &&
+    (!changedConference || eventConference(instance) === eventConference(master)) &&
     (!changedDescription || words(instance.description) === words(master.description))
   )
 }
@@ -1634,7 +1633,7 @@ function matchesCurrentMasterMaterial(
 function calendarRevisionMismatch(
   event: RawEvent,
   invitation: InvitationRevision,
-  { conferenceUrl, htmlLink }: InvitationLinks,
+  { htmlLink }: InvitationLinks,
   {
     requiresRoster = rosterChanged(invitation),
     expanded = false,
@@ -1685,13 +1684,12 @@ function calendarRevisionMismatch(
   const allDay = event.start?.date !== undefined
   if (!cancelled && (!coherentEventTimes(event) || allDay !== details.allDay))
     return 'Calendar could not verify the start and end of this event'
-  const calendarConference = httpsLink(structuredConference(event)) ?? conferenceUrl
   const calendarPageInMail = googleEventUrl(details.htmlLink)
   const timeMatches = (mail: string | null, calendar: string) =>
     mail !== null && (details.allDay ? mail === calendar : instant(mail) === instant(calendar))
   const observedRoster = requiresRoster ? calendarRoster(event) : undefined
   const matchesCurrentMaster = materialMaster
-    ? matchesCurrentMasterMaterial(materialMaster, event, calendarConference, invitation)
+    ? matchesCurrentMasterMaterial(materialMaster, event, invitation)
     : null
   const compareEnd =
     !expanded && (joinOnly || explicitFields.end || (!cancelled && !navigationOnly))
@@ -1710,8 +1708,8 @@ function calendarRevisionMismatch(
     (!expanded &&
       explicitFields.conferenceUrl &&
       details.conferenceUrl &&
-      calendarConference &&
-      details.conferenceUrl !== calendarConference) ||
+      eventConference(event) &&
+      !sameConference(details.conferenceUrl, event)) ||
     (!expanded &&
       explicitFields.htmlLink &&
       calendarPageInMail &&
@@ -1724,10 +1722,7 @@ function calendarRevisionMismatch(
         event.status.toUpperCase() !==
           (materialMaster?.status?.toUpperCase() ?? material.status)) ||
         (requiresRoster && !rosterMatches(observedRoster, invitation)) ||
-        !(
-          matchesCurrentMaster ??
-          provesChangedMaterial(invitation, event, calendarConference, htmlLink, expanded)
-        )))
+        !(matchesCurrentMaster ?? provesChangedMaterial(invitation, event, htmlLink, expanded))))
   )
     return 'Calendar has different details for this meeting than this email'
   if (joinOnly && (!start || !end || !explicitFields.start))
@@ -1946,7 +1941,6 @@ export function invitationMaterialEvidence({
 function provesChangedMaterial(
   { predecessors, evidence, details, material }: InvitationRevision,
   event: RawEvent,
-  conference: string | null,
   htmlLink: string | null,
   expanded: boolean,
 ): boolean {
@@ -1973,7 +1967,8 @@ function provesChangedMaterial(
     proves('status', event.status?.toUpperCase()) &&
     proves('location', textOf(event.location)) &&
     confirmsDescription &&
-    proves('conference', conference ?? undefined) &&
+    (predecessors.every((prior) => prior.conference === evidence.conference) ||
+      sameConference(details.conferenceUrl, event)) &&
     proves('htmlLink', htmlLink ?? undefined) &&
     proves(
       'start',
@@ -2106,6 +2101,17 @@ function mailConference(event: RawEvent) {
   return { url: prose, source: prose ? ('provider' as const) : null }
 }
 
+function eventConference(event: RawEvent) {
+  return httpsLink(structuredConference(event)) ?? mailConference(event).url
+}
+
+function sameConference(link: string | null, event: RawEvent) {
+  return (
+    link !== null &&
+    (link === httpsLink(structuredConference(event)) || link === mailConference(event).url)
+  )
+}
+
 function calendarRoster(event: RawEvent): string | undefined {
   if (
     (event.attendeesOmitted !== undefined && event.attendeesOmitted !== false) ||
@@ -2146,7 +2152,7 @@ function calendarProof(
   roster = false,
   version: 'status' | 'prose' | 'canonical-v1' | 'legacy' = 'status',
 ): string {
-  const conference = httpsLink(structuredConference(event)) ?? mailConference(event).url
+  const conference = eventConference(event)
   const description = words(event.description)
   const when = (time: RawEvent['start']) =>
     time?.date ?? (time?.dateTime ? instant(time.dateTime) : null)
