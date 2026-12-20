@@ -11,7 +11,8 @@ import {
   type Page,
   type TestStepInfo,
 } from '@playwright/test'
-import { buildProfile } from './profile'
+import { startGoogleStandIn, type GoogleStandIn } from './google'
+import { buildProfile, GOOGLE_BY_VAULT } from './profile'
 
 export { expect }
 
@@ -39,11 +40,18 @@ export const test = base.extend<{ page: Page }>({
   page: async ({}, use, testInfo) => {
     const desktop = dirname(testInfo.config.configFile!)
     const root = await mkdtemp(join(tmpdir(), 'holi-demo-'))
+    let google: GoogleStandIn | null = null
     try {
+      google = await startGoogleStandIn(Object.values(GOOGLE_BY_VAULT))
       const { profile, vaults } = await buildProfile(root, desktop)
       const app = await _electron.launch({
         args: [desktop],
-        env: { ...inheritedEnv(), HOLI_DEMO_PROFILE: profile, HOLI_VAULT_ROOT: vaults },
+        env: {
+          ...inheritedEnv(),
+          HOLI_DEMO_PROFILE: profile,
+          HOLI_VAULT_ROOT: vaults,
+          HOLI_DEMO_GOOGLE: google.origin,
+        },
         recordVideo: {
           dir: join(root, 'video'),
           size: SIZE,
@@ -99,13 +107,19 @@ export const test = base.extend<{ page: Page }>({
         await Promise.all((captionRender?.images ?? []).map((path) => rm(path, { force: true })))
       }
     } finally {
+      await google?.close()
       await rm(root, { recursive: true, force: true })
     }
   },
 })
 
 function inheritedEnv(): Record<string, string> {
-  const dropped = new Set(['ELECTRON_RENDERER_URL', 'ELECTRON_RUN_AS_NODE'])
+  const dropped = new Set([
+    'ELECTRON_RENDERER_URL',
+    'ELECTRON_RUN_AS_NODE',
+    'HOLI_GOOGLE_CLIENT_ID',
+    'HOLI_GOOGLE_CLIENT_SECRET',
+  ])
   return Object.fromEntries(
     Object.entries(process.env).filter(
       (entry): entry is [string, string] => entry[1] !== undefined && !dropped.has(entry[0]),
@@ -318,5 +332,15 @@ export async function openFile(page: Page, path: string): Promise<void> {
       .describe(name)
     if ((await row.getAttribute('aria-expanded')) === 'true') continue
     await row.click()
+  }
+}
+
+export async function openMailbox(page: Page, name: string): Promise<void> {
+  const menu = page.getByRole('button', { name: /^Mail view: / }).describe('Mail view')
+  if (await menu.isVisible()) {
+    await menu.click()
+    await page.getByRole('menuitemradio', { name, exact: true }).describe(name).click()
+  } else {
+    await page.getByRole('tab', { name, exact: true }).describe(name).click()
   }
 }

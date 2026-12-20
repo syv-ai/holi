@@ -28,6 +28,7 @@ import { agentMain } from '../main'
 import { agentConfigSlug } from '../main/claude/config-dir'
 import type { SessionSummary } from '../main/claude/listing'
 import { agentScratchRoots } from '../main/host/scratch-roots'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 const native = vi.hoisted(() => ({
   children: [] as FakeNativeChild[],
@@ -388,6 +389,7 @@ async function rig() {
     plugins: [agentMain, holisMain],
     registry,
     userData,
+    credentials: testCredentials,
     coreSeeds: [],
     active: () => null,
     rootFor,

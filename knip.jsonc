@@ -86,6 +86,7 @@
       "ignore": ["test/fixtures/**", "scripts/fixtures/mdx-external/**"],
       "ignoreIssues": {
         "src/main/plugin-api.ts": ["exports", "types"],
+        "scripts/demo/fixture.ts": ["exports"],
         "src/renderer/src/components/ui/**": ["exports", "types"],
       },
       "ignoreBinaries": ["pgrep", "ffmpeg", "ffprobe", "pmset", "script", "mkfifo"],

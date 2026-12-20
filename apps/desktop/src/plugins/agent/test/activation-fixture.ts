@@ -18,6 +18,7 @@ import type { RunOptions } from '../main/claude/cli'
 import type { AgentRuntimeDeps, PtyProcess, StartArgs } from '../main/host/pty'
 import { agentMain } from '../main/index'
 import type { BridgeRoute, MainPlugin, PluginCtx } from '../../../main/plugin-api'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 const adapters = vi.hoisted(() => ({
   version: vi.fn(() => 'test'),
@@ -495,6 +496,7 @@ export async function rig(
     plugins: [agentPlugin, automationsPlugin, holisMain, ...(lifecycle?.plugins ?? [])],
     registry,
     userData,
+    credentials: testCredentials,
     coreSeeds: [],
     active: () => {
       if (!liveContext || activeRemote === null) return null

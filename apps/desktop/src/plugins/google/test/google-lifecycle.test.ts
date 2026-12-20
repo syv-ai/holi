@@ -19,6 +19,7 @@ import { GoogleTokenStore } from '../main/token-store'
 import { createVaultAccounts } from '../main/vault-accounts'
 import { createMailMarkerStore } from '../main/markers'
 import type { LoopbackServer } from '../main/loopback-flow'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 vi.mock('../main/electron', () => ({
   createGoogleAccountsManager: vi.fn(),
@@ -149,6 +150,7 @@ async function rig() {
     plugins: [google],
     registry,
     userData: dir,
+    credentials: testCredentials,
     coreSeeds: [],
     active: () => null,
     rootFor: async (remote) => roots[remote] ?? null,

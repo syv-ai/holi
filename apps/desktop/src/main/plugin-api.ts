@@ -97,6 +97,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   onDisplayChange(cb: (remote: string | null) => void): () => void
   window(): BrowserWindow | null
   userData: string
+  credentials: SafeStorageLike
   register(namespaces: readonly string[], table: CapabilityTable): () => void
   emit(remote: string, name: string, payload: unknown, guard?: () => boolean): void
   on(
@@ -160,6 +161,7 @@ export interface Notice extends NativeNotice {
 
 export interface AppCtx {
   userData: string
+  credentials: SafeStorageLike
   vaults(): Promise<LiveVault[]>
   scan(root: string): Promise<VaultSnapshot>
   open(remote: string, path: string): void
@@ -279,6 +281,7 @@ export { renameNote } from './vault/rename'
 export { holiTheme, readVaultTheme } from './vault/theme'
 export { readVaultSettings, writePluginSettings, writeVaultSettings } from './vault/settings'
 export { readVaultEnv } from './vault/dotenv'
+import type { SafeStorageLike } from './github/token-store'
 export type { SafeStorageLike } from './github/token-store'
 export { installedInfos } from './plugin-host/installed'
 export { shellJobId, shellReadBridgeEnv } from './bridge/env-file'

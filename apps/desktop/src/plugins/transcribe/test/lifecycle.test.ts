@@ -9,6 +9,7 @@ import { cap, noParams, type MainPlugin } from '../../../main/plugin-api'
 import { createPluginHost } from '../../../main/plugin-host/host'
 import { transcribeMain } from '../main/index'
 import { chunkWav } from './engine-helpers'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 vi.mock('electron', () => ({
   safeStorage: {
@@ -91,6 +92,7 @@ it.each(['stop', 'stopAll', 'settings', 'snapshot', 'joined-stop', 'joined-setti
       plugins: [agent, tasks, transcribe],
       registry,
       userData: dir,
+      credentials: testCredentials,
       coreSeeds: [],
       active: () => vault,
       rootFor: async () => {

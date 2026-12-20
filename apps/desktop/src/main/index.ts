@@ -23,6 +23,7 @@ import {
   nativeImage,
   net,
   protocol,
+  safeStorage,
   webContents,
   webFrameMain,
   session as electronSession,
@@ -396,6 +397,7 @@ async function main(): Promise<void> {
     app.dock.setIcon(nativeImage.createFromPath(join(app.getAppPath(), 'build/icon.png')))
   }
 
+  demo?.keepRendererOffGoogle(electronSession.defaultSession.webRequest)
   const session = await (demo?.session() ?? createSession())
   const commitAuthors = createCommitAuthors((remote) => session.api.commitAccounts(remote))
   const mdxTrust = createMdxTrustStore(join(app.getPath('userData'), 'mdx-trust.json'))
@@ -487,6 +489,7 @@ async function main(): Promise<void> {
     plugins: MAIN_PLUGINS,
     registry: capabilities,
     userData: userDataDir,
+    credentials: demo?.credentials ?? safeStorage,
     coreSeeds: CORE_SEEDS,
     release: app.getVersion(),
     active: () => host.active(),

@@ -9,6 +9,7 @@ import type { PluginEvent } from '../../../../main/plugin-host/events'
 import { createPluginHost } from '../../../../main/plugin-host/host'
 import { agentMain } from '../../main/index'
 import type { SessionSummary } from '../../main/claude/listing'
+import { testCredentials } from '../../../../../test/helpers/credentials'
 
 export function activationHosts(
   userData: string,
@@ -48,6 +49,7 @@ export function activationHosts(
     ],
     registry,
     userData,
+    credentials: testCredentials,
     coreSeeds: [],
     active: () => null,
     rootFor: async (remote) => roots[remote as Remote] ?? null,

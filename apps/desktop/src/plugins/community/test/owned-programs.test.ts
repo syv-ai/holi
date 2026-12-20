@@ -44,6 +44,7 @@ import { runCheck, runSetup } from '../main/setup'
 import type { Install } from '../main/store'
 import { createSupervisor } from '../main/supervisor'
 import { installCommunityCatalogue } from './catalogue'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 vi.mock('../../../main/plugin-api', async (actual) => ({
   ...(await actual<typeof import('../../../main/plugin-api')>()),
@@ -1358,6 +1359,7 @@ async function coreHostedCommunity(userData: string) {
     ],
     registry,
     userData,
+    credentials: testCredentials,
     coreSeeds: [],
     active: () => null,
     rootFor,

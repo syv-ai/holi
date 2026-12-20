@@ -637,7 +637,11 @@ boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 - Demo mode (`main/demo-mode.ts`, for `pnpm demo`'s recordings) is the one other
   profile: an unpackaged Holi started with `HOLI_DEMO_PROFILE=<dir>` uses `<dir>` as
   `userData`, signs in from a plaintext session file there and answers every GitHub call
-  as if offline. A packaged build ignores the variable.
+  as if offline. Plugins get a plaintext credential store in their context
+  (`ctx.credentials`, `safeStorage` otherwise), so a demo never reads the keychain. Main's Google requests go to the local stand-in named by
+  `HOLI_DEMO_GOOGLE` (`scripts/demo/google.ts`, seeded mail and calendar) and the
+  renderer's are cancelled ([decision 0041](adr/0041-offline-google-in-demo-mode.md)). A
+  packaged build ignores the variables.
 - Per vault, `.holi/settings/app.local.yaml` and `plugins.local.yaml` hold machine-local
   settings (the first also the reminder watermark); `app.yaml` and `plugins.yaml` hold
   the shared ones.

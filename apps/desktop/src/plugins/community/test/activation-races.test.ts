@@ -46,6 +46,7 @@ import { PLUGIN_COMMANDS_DIR, pluginServerOrigin } from '@holi/shared'
 import { createFrameOrigins } from '../../../main/frame-origins'
 import { AGENT_INFO } from '../../agent/info'
 import { installCommunityCatalogue } from './catalogue'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 const roots: string[] = []
 const commandName = `holi-community-test-${process.pid}`
@@ -203,6 +204,7 @@ async function hostedRaceHarness() {
     ],
     registry,
     userData,
+    credentials: testCredentials,
     coreSeeds: [],
     active: () => null,
     rootFor,
