@@ -18,6 +18,14 @@ import {
 } from '../../../scripts/pi-native-tui-provenance.mjs'
 import { createCdpClient } from './native-smoke-cdp.mjs'
 import { finalizeScreencast } from './native-smoke-recording.mjs'
+import {
+  piScrollMarkers,
+  paintedPiScrollMarkers,
+  piScrollPrompt,
+  piScrollReply,
+  validatePiTranscriptScrollMatrix,
+  validatePiTranscriptScrollReceipt,
+} from './pi-link-hints-native-smoke-scroll.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
@@ -48,6 +56,7 @@ let log = ''
 const cases = [],
   frames = []
 const interruptionReceipts = []
+const scrollReceipts = []
 const startedAt = process.hrtime.bigint()
 let api
 try {
@@ -135,6 +144,7 @@ try {
       HOLI_1322_NODE: process.execPath,
       HOLI_1322_HELPERS: join(repository, 'scripts/pi-native-tui-fixture.mjs'),
       HOLI_1322_PTY_HELPER: join(repository, 'scripts/pi-native-tui-process.mjs'),
+      HOLI_1322_SCROLL_REPLY: piScrollReply,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -237,6 +247,51 @@ try {
         encoding: 'utf8',
       }),
     )
+  const paintedScrollMarkers = paintedPiScrollMarkers
+  const assertOutputMarkers = (bytes, markers) => {
+    let cursor = 0
+    for (const marker of markers) {
+      const found = bytes.indexOf(Buffer.from(marker), cursor)
+      assert(found >= cursor, 'native scroll repaint omitted or reordered a painted marker')
+      cursor = found + Buffer.byteLength(marker)
+    }
+  }
+  const assertNumberedSequence = (markers) => {
+    assert(markers.length > 1, 'native transcript paint lacks numbered rows')
+    const indexes = markers.map((marker) => piScrollMarkers.indexOf(marker))
+    assert(
+      indexes.every(
+        (index, position) => index >= 0 && (!position || index === indexes[position - 1] + 1),
+      ),
+      'painted numbered transcript rows were not exact and contiguous',
+    )
+  }
+  const waitForNumberedPaint = (name, outputStart, matches = () => true) =>
+    wait(async () => {
+      const current = await proof()
+      const output = Buffer.from(current.launches.at(-1).rawBase64, 'base64')
+      if (output.length <= outputStart) return false
+      await snapshot(name)
+      const markers = paintedScrollMarkers(recognizeScreenshot(name))
+      try {
+        assertNumberedSequence(markers)
+      } catch {
+        return false
+      }
+      if (!matches(markers)) return false
+      const bytes = output.subarray(outputStart)
+      try {
+        assertOutputMarkers(bytes, markers)
+      } catch {
+        return false
+      }
+      return { markers, current, output, bytes }
+    }, 'numbered native paint and indexed output ' + name)
+  const pageKey = async (value, code, virtualKey) => {
+    const fields = { key: value, code, windowsVirtualKeyCode: virtualKey, modifiers: 0 }
+    await page.call('Input.dispatchKeyEvent', { type: 'keyDown', ...fields })
+    await page.call('Input.dispatchKeyEvent', { type: 'keyUp', ...fields })
+  }
   const provePaintedMarker = async (name, marker) => {
     const before = await proof()
     const normalizedMarker = normalizedText(marker)
@@ -301,6 +356,7 @@ try {
           ),
         'native link hint',
       )
+      const admitted = await evaluate('window.piHintAdmit()')
       const before = await proof()
       const targets = await evaluate('window.piHintFixtureState().targets')
       await snapshot(name)
@@ -309,6 +365,8 @@ try {
         'document.querySelector(' + JSON.stringify(selector) + ')?.getAttribute("data-hint-key")',
       )
       if (
+        admitted &&
+        (await evaluate('window.piHintAdmittedCurrent()')) &&
         current === label &&
         before.offset === after.offset &&
         JSON.stringify(targets) ===
@@ -330,6 +388,11 @@ try {
   }
   const activate = async (label) => {
     const before = await proof()
+    assert.equal(
+      await evaluate('window.piHintAdmittedCurrent()'),
+      true,
+      'captured native hint expired before trusted activation',
+    )
     for (const character of label) await key(character)
     await wait(
       async () => (await proof()).opened.length === before.opened.length + 1,
@@ -540,6 +603,430 @@ try {
         'native recovery reply was not recognized',
       )
       const recoveryStage = await observeInterruptionStage(recovered, 1, name + '-recovered')
+      await evaluate(`(() => {
+        const terminal = document.querySelector('[data-session-terminal="${state.terminalId}"]')
+        const input = terminal?.querySelector('.xterm-helper-textarea')
+        if (!terminal || !input || !terminal.contains(input)) return false
+        input.focus()
+        return document.activeElement === input
+      })()`)
+      const scrollPrompt = piScrollPrompt
+      await page.call('Input.insertText', { text: scrollPrompt })
+      await key('Enter')
+      await wait(async () => {
+        const p = await proof()
+        return p.snapshot.requestCount === 3 && p.streams[2]?.completed && p.streams[2]?.closed
+      }, 'completed numbered native transcript response')
+      const initialPaint = await waitForNumberedPaint(
+        name + '-scroll-bottom',
+        0,
+        (markers) => markers.at(-1) === piScrollMarkers.at(-1),
+      )
+      const initialMarkers = initialPaint.markers
+      const numbered = initialPaint.current
+      const numberedRequest = numbered.snapshot.requests[2]
+      assert(
+        JSON.stringify(numberedRequest.messages).includes(JSON.stringify(scrollPrompt)),
+        'exact numbered-transcript prompt was not received',
+      )
+      const responseBuffer = Buffer.from(numbered.launches.at(-1).rawBase64, 'base64')
+      let transcriptStart = -1
+      let transcriptEnd = -1
+      for (const marker of initialMarkers) {
+        const found = responseBuffer.indexOf(
+          Buffer.from(marker),
+          transcriptEnd < 0 ? 0 : transcriptEnd,
+        )
+        assert(found > transcriptEnd, 'native owner output lacks ordered numbered transcript bytes')
+        if (transcriptStart < 0) transcriptStart = found
+        transcriptEnd = found + Buffer.byteLength(marker)
+      }
+      assert(initialMarkers.at(-1) === piScrollMarkers.at(-1))
+      const textareaState = await evaluate(`(() => {
+        const terminal = document.querySelector('[data-session-terminal="${state.terminalId}"]')
+        const input = terminal?.querySelector('.xterm-helper-textarea')
+        if (!terminal || !input || !terminal.contains(input)) return false
+        input.focus()
+        const screen = terminal.querySelector('.xterm-screen')
+        if (!screen) return false
+        window.__piScrollTerminal = terminal
+        window.__piScrollScreen = screen
+        window.__piScrollInput = input
+        const rect = terminal.getBoundingClientRect()
+        const watch = { invalid: false }
+        const sizes = new WeakMap()
+        const resize = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const size = [entry.contentRect.x, entry.contentRect.y, entry.contentRect.width, entry.contentRect.height]
+            const previous = sizes.get(entry.target)
+            if (previous && size.some((value, index) => value !== previous[index])) watch.invalid = true
+            sizes.set(entry.target, size)
+          }
+        })
+        for (const element of [terminal, screen, input]) resize.observe(element)
+        const mutation = new MutationObserver((records) => {
+          if (records.some((record) => {
+            if (record.type === 'attributes') return true
+            return [...record.addedNodes, ...record.removedNodes].some((node) =>
+              node instanceof Element && (node.matches('[data-session-terminal],.xterm-screen,.xterm-helper-textarea') || node.querySelector('[data-session-terminal],.xterm-screen,.xterm-helper-textarea'))
+            )
+          })) watch.invalid = true
+        })
+        mutation.observe(terminal.parentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-session-terminal','data-fixture-path','data-theme','hidden'] })
+        mutation.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+        const pane = terminal.closest('[data-pane]')
+        if (pane) mutation.observe(pane, { attributes: true, attributeFilter: ['data-fixture-path','data-pane-focused','hidden'] })
+        const focusChanged = () => { watch.invalid = true }
+        window.addEventListener('blur', focusChanged)
+        window.addEventListener('focus', focusChanged)
+        document.addEventListener('focusin', focusChanged)
+        document.addEventListener('focusout', focusChanged)
+        document.addEventListener('visibilitychange', focusChanged)
+        window.__piScrollWatch = { watch, resize, mutation, focusChanged }
+        return { focused: document.activeElement === input, rect: [rect.x, rect.y, rect.width, rect.height] }
+      })()`)
+      assert(textareaState && textareaState.focused, 'terminal did not own settled scroll focus')
+      await settle()
+      const retainedBefore = await evaluate('window.piHintRemember()')
+      const currentBeforeScroll = await evaluate('window.piHintRememberedCurrent()')
+      assert.equal(retainedBefore, true, 'current native URL adapter was not retained')
+      assert.equal(currentBeforeScroll, true, 'captured native URL adapter was not current')
+      const beforePageUp = await proof()
+      const keyStart = await evaluate('window.piHintFixtureState().keyEvents.length')
+      assert.equal(
+        await evaluate('window.piHintRememberedCurrent()'),
+        true,
+        'scroll target invalid before PageUp',
+      )
+      const refuseRetained = async (label) => {
+        const before = await proof()
+        assert.equal(await evaluate('window.piHintActivateRemembered()'), false, label)
+        const after = await proof()
+        assert.deepEqual(after.opened, before.opened, label + ' callback effects')
+        assert.deepEqual(after.writes, before.writes, label + ' input effects')
+      }
+      await pageKey('PageUp', 'PageUp', 33)
+      await settle()
+      const pageUpPaint = await waitForNumberedPaint(
+        name + '-scroll-top',
+        beforePageUp.launches.at(-1).rawBase64
+          ? Buffer.from(beforePageUp.launches.at(-1).rawBase64, 'base64').length
+          : 0,
+        (markers) =>
+          piScrollMarkers.indexOf(markers[0]) < piScrollMarkers.indexOf(initialMarkers[0]),
+      )
+      const pageUpMarkers = pageUpPaint.markers
+      const currentWhileAway = await evaluate('window.piHintRememberedCurrent()')
+      await refuseRetained('retained target survived transcript scroll away')
+      const refusedWhileAway = true
+      const afterPageUp = pageUpPaint.current
+      const pageUpNativeOutput = pageUpPaint.output
+      const beforePageUpNativeLength = Buffer.from(
+        beforePageUp.launches.at(-1).rawBase64,
+        'base64',
+      ).length
+      assert(
+        pageUpNativeOutput.length > beforePageUpNativeLength,
+        'PageUp caused no native redraw output',
+      )
+      const pageUpOutputBytes = pageUpNativeOutput.subarray(beforePageUpNativeLength)
+      assertOutputMarkers(pageUpOutputBytes, pageUpMarkers)
+      const pageUpPresentation = await evaluate(`(() => {
+        const terminal = document.querySelector('[data-session-terminal="${state.terminalId}"]')
+        const rect = terminal?.getBoundingClientRect()
+        const current = window.piHintFixtureState()
+        return {
+          sameElement: terminal === window.__piScrollTerminal && terminal?.isConnected,
+          sameScreen: terminal?.querySelector('.xterm-screen') === window.__piScrollScreen,
+          sameInput: terminal?.querySelector('.xterm-helper-textarea') === window.__piScrollInput,
+          lifecycleClean: !window.__piScrollWatch?.watch.invalid,
+          rect: rect ? [rect.x, rect.y, rect.width, rect.height] : null,
+          screenRect: (() => { const r = terminal?.querySelector('.xterm-screen')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height] : null })(),
+          inputRect: (() => { const r = terminal?.querySelector('.xterm-helper-textarea')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height] : null })(),
+          caller: current.path,
+          theme: current.theme,
+          account: current.account?.login,
+          vault: current.remote,
+          terminalId: current.displayedTerminalId,
+          sessionId: current.terminals.find((item) => item.id === current.displayedTerminalId)?.launchedFor,
+          provider: current.sessions.find((item) => item.id === current.terminals.find((terminal) => terminal.id === current.displayedTerminalId)?.launchedFor)?.provider,
+        }
+      })()`)
+      const pageUpEvents = await evaluate(
+        `window.piHintFixtureState().keyEvents.slice(${keyStart})`,
+      )
+      const beforePageDownIndex = await evaluate('window.piHintFixtureState().keyEvents.length')
+      await pageKey('PageDown', 'PageDown', 34)
+      await settle()
+      const pageDownPaint = await waitForNumberedPaint(
+        name + '-scroll-bottom-again',
+        pageUpNativeOutput.length,
+        (markers) => JSON.stringify(markers) === JSON.stringify(initialMarkers),
+      )
+      const pageDownMarkers = pageDownPaint.markers
+      const afterPageDown = pageDownPaint.current
+      const pageDownNativeOutput = pageDownPaint.output
+      assert(
+        pageDownNativeOutput.length > pageUpNativeOutput.length,
+        'PageDown caused no native redraw output',
+      )
+      const pageDownOutputBytes = pageDownNativeOutput.subarray(pageUpNativeOutput.length)
+      assertOutputMarkers(pageDownOutputBytes, pageDownMarkers)
+      const pageDownPresentation = await evaluate(`(() => {
+        const terminal = document.querySelector('[data-session-terminal="${state.terminalId}"]')
+        const rect = terminal?.getBoundingClientRect()
+        const current = window.piHintFixtureState()
+        return {
+          sameElement: terminal === window.__piScrollTerminal && terminal?.isConnected,
+          sameScreen: terminal?.querySelector('.xterm-screen') === window.__piScrollScreen,
+          sameInput: terminal?.querySelector('.xterm-helper-textarea') === window.__piScrollInput,
+          lifecycleClean: !window.__piScrollWatch?.watch.invalid,
+          rect: rect ? [rect.x, rect.y, rect.width, rect.height] : null,
+          screenRect: (() => { const r = terminal?.querySelector('.xterm-screen')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height] : null })(),
+          inputRect: (() => { const r = terminal?.querySelector('.xterm-helper-textarea')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height] : null })(),
+          caller: current.path,
+          theme: current.theme,
+          account: current.account?.login,
+          vault: current.remote,
+          terminalId: current.displayedTerminalId,
+          sessionId: current.terminals.find((item) => item.id === current.displayedTerminalId)?.launchedFor,
+          provider: current.sessions.find((item) => item.id === current.terminals.find((terminal) => terminal.id === current.displayedTerminalId)?.launchedFor)?.provider,
+        }
+      })()`)
+      const pageDownEvents = await evaluate(
+        `window.piHintFixtureState().keyEvents.slice(${beforePageDownIndex})`,
+      )
+      const currentAfterScroll = await evaluate('window.piHintRememberedCurrent()')
+      await refuseRetained('retained target survived scroll')
+      const retainedRefusedBefore = true
+      const currentOnReturn = await evaluate('window.piHintRememberedCurrent()')
+      await refuseRetained('retained target revived on transcript return')
+      const refusedOnReturn = true
+      const beforeFocusPreparation = await proof()
+      const sourceFocused = await evaluate('document.activeElement === window.__piScrollInput')
+      assert.equal(sourceFocused, true, 'scroll input lost focus before hint preparation')
+      await evaluate("document.getElementById('host-focus').focus()")
+      await settle()
+      const focusedForHints = await wait(async () => {
+        const current = await proof()
+        return current.writes.length > beforeFocusPreparation.writes.length && current
+      }, 'owned native focus-out protocol delivery')
+      const focusWrites = focusedForHints.writes.slice(beforeFocusPreparation.writes.length)
+      assert.deepEqual(focusWrites, [{ id: state.terminalId, data: '\x1b[O' }])
+      const focusPreparation = {
+        nativePid: heldStage.native.pid,
+        outputBase64: beforeFocusPreparation.launches.at(-1).rawBase64,
+        writeIndex: beforeFocusPreparation.writes.length,
+        write: focusWrites[0],
+        sourceFocused,
+        hostFocused: await evaluate(
+          "document.activeElement === document.getElementById('host-focus')",
+        ),
+      }
+      const freshLabel = await hints(name + '-scroll-fresh-hint')
+      const currentAfterDiscovery = await evaluate('window.piHintRememberedCurrent()')
+      await refuseRetained('retained target revived after fresh discovery')
+      const retainedRefusedAfter = true
+      const beforeFreshActivation = await proof()
+      await activate(freshLabel)
+      const freshProof = await proof()
+      await refuseRetained('retained target revived after fresh activation')
+      assert.deepEqual(
+        pageDownMarkers,
+        initialMarkers,
+        'PageDown did not return to initial transcript rows',
+      )
+      assert.equal(afterPageUp.snapshot.requestCount, numbered.snapshot.requestCount)
+      assert.equal(afterPageDown.snapshot.requestCount, numbered.snapshot.requestCount)
+      assert.deepEqual(pageUpPresentation.rect, textareaState.rect)
+      assert.deepEqual(pageDownPresentation.rect, textareaState.rect)
+      assert.deepEqual(pageUpPresentation.screenRect, pageDownPresentation.screenRect)
+      assert.deepEqual(pageUpPresentation.inputRect, pageDownPresentation.inputRect)
+      assert(pageUpPresentation.screenRect && pageUpPresentation.inputRect)
+      assert.equal(pageUpPresentation.sameElement, true)
+      assert.equal(pageDownPresentation.sameElement, true)
+      assert.equal(pageUpPresentation.sameScreen, true)
+      assert.equal(pageDownPresentation.sameScreen, true)
+      assert.equal(pageUpPresentation.sameInput, true)
+      assert.equal(pageDownPresentation.sameInput, true)
+      assert.equal(pageUpPresentation.lifecycleClean, true)
+      assert.equal(pageDownPresentation.lifecycleClean, true)
+      await evaluate(`(() => {
+        const current = window.__piScrollWatch
+        if (!current) return
+        current.resize.disconnect()
+        current.mutation.disconnect()
+        window.removeEventListener('blur', current.focusChanged)
+        window.removeEventListener('focus', current.focusChanged)
+        document.removeEventListener('focusin', current.focusChanged)
+        document.removeEventListener('focusout', current.focusChanged)
+        document.removeEventListener('visibilitychange', current.focusChanged)
+      })()`)
+      assert.equal(pageUpPresentation.caller, caller)
+      assert.equal(pageDownPresentation.caller, caller)
+      assert.equal(pageUpPresentation.theme, theme)
+      assert.equal(pageDownPresentation.theme, theme)
+      assert.equal(pageUpPresentation.account, 'isolated-native-fixture')
+      assert.equal(pageDownPresentation.account, 'isolated-native-fixture')
+      assert.equal(pageUpPresentation.vault, state.remote)
+      assert.equal(pageDownPresentation.vault, state.remote)
+      assert.equal(pageUpPresentation.terminalId, state.terminalId)
+      assert.equal(pageDownPresentation.terminalId, state.terminalId)
+      assert.equal(pageUpPresentation.sessionId, state.sessionId)
+      assert.equal(pageDownPresentation.sessionId, state.sessionId)
+      assert.equal(pageUpPresentation.provider, 'pi')
+      assert.equal(pageDownPresentation.provider, 'pi')
+      assert.equal(afterPageUp.launches.length, numbered.launches.length)
+      assert.equal(afterPageDown.launches.length, numbered.launches.length)
+      const scrollWrites = afterPageDown.writes.slice(numbered.writes.length)
+      const expectedScrollWrites = [
+        { id: state.terminalId, data: '\u001b[5~' },
+        { id: state.terminalId, data: '\u001b[6~' },
+      ]
+      assert.deepEqual(
+        scrollWrites,
+        expectedScrollWrites,
+        'native PTY did not receive exact scroll keys',
+      )
+      assert.deepEqual(
+        pageUpEvents.map((event) => [event.key, event.type, event.trusted, event.target]),
+        [
+          ['PageUp', 'keydown', true, 'terminal'],
+          ['PageUp', 'keyup', true, 'terminal'],
+        ],
+      )
+      assert.deepEqual(
+        pageDownEvents.map((event) => [event.key, event.type, event.trusted, event.target]),
+        [
+          ['PageDown', 'keydown', true, 'terminal'],
+          ['PageDown', 'keyup', true, 'terminal'],
+        ],
+      )
+      assert.equal(retainedRefusedBefore, true, 'retained link survived transcript scroll')
+      assert.equal(retainedRefusedAfter, true, 'retained link revived after fresh discovery')
+      const outputBytes = Buffer.from(afterPageDown.launches.at(-1).rawBase64, 'base64')
+      const ownerOutput = outputBytes.subarray(transcriptStart, transcriptEnd)
+      assert.equal(freshProof.opened.length - beforeFreshActivation.opened.length, 1)
+      assert.deepEqual(freshProof.writes, beforeFreshActivation.writes)
+      const scrollReceipt = {
+        visibleRows: initialMarkers.length,
+        markers: { initial: initialMarkers, pageUp: pageUpMarkers, pageDown: pageDownMarkers },
+        writeStart: numbered.writes.length,
+        keyEvents: [...pageUpEvents, ...pageDownEvents].map(
+          ({ key, type, trusted, target, terminalId }) => ({
+            key,
+            type,
+            trusted,
+            target,
+            terminalId,
+          }),
+        ),
+        input: scrollWrites.map((write, index) => {
+          const event = index === 0 ? pageUpEvents[0] : pageDownEvents[0]
+          return {
+            ...write,
+            writeIndex: numbered.writes.length + index,
+            trusted: event.trusted,
+            target: event.target,
+            terminalId: event.terminalId,
+          }
+        }),
+        owner: { terminalId: state.terminalId, sessionId: state.sessionId, provider: 'pi' },
+        ownerAfter: {
+          terminalId: pageDownPresentation.terminalId,
+          sessionId: pageDownPresentation.sessionId,
+          provider: pageDownPresentation.provider,
+        },
+        presentation: { caller, theme, account: 'isolated-native-fixture', vault: state.remote },
+        presentationAfter: {
+          caller: pageDownPresentation.caller,
+          theme: pageDownPresentation.theme,
+          account: pageDownPresentation.account,
+          vault: pageDownPresentation.vault,
+        },
+        geometry: {
+          terminal: textareaState.rect,
+          screen: pageUpPresentation.screenRect,
+          input: pageUpPresentation.inputRect,
+        },
+        geometryAfter: {
+          terminal: pageDownPresentation.rect,
+          screen: pageDownPresentation.screenRect,
+          input: pageDownPresentation.inputRect,
+        },
+        elementIdentity: pageDownPresentation.sameElement,
+        screenIdentity: pageDownPresentation.sameScreen,
+        inputIdentity: pageDownPresentation.sameInput,
+        lifecycleStable: pageDownPresentation.lifecycleClean,
+        native: { pid: heldStage.native.pid, start: heldStage.native.start },
+        nativeAfter: {
+          pid: heldStage.native.pid,
+          start: execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(heldStage.native.pid)], {
+            encoding: 'utf8',
+            env: { ...process.env, LC_ALL: 'C' },
+          }).trim(),
+        },
+        requestCount: numbered.snapshot.requestCount,
+        requestCountAfter: afterPageDown.snapshot.requestCount,
+        callbackCount: freshProof.opened.length - numbered.opened.length,
+        focusPreparation,
+        hintInput: freshProof.writes.slice(focusedForHints.writes.length),
+        retainedTarget: {
+          currentBeforeScroll,
+          currentAfterScroll,
+          refusedBefore: retainedRefusedBefore,
+          currentWhileAway,
+          refusedWhileAway,
+          currentOnReturn,
+          refusedOnReturn,
+          currentAfterDiscovery,
+          refusedAfter: retainedRefusedAfter,
+        },
+        freshTargetActivated: freshProof.opened.length === numbered.opened.length + 1,
+        freshTargetActivations: freshProof.opened.length - numbered.opened.length,
+        scrollOutput: {
+          reply: {
+            bytes: ownerOutput,
+            start: transcriptStart,
+            end: transcriptEnd,
+            sha256: createHash('sha256').update(ownerOutput).digest('hex'),
+          },
+          pageUp: {
+            bytes: pageUpOutputBytes,
+            start: beforePageUpNativeLength,
+            end: pageUpNativeOutput.length,
+            sha256: createHash('sha256').update(pageUpOutputBytes).digest('hex'),
+          },
+          pageDown: {
+            bytes: pageDownOutputBytes,
+            start: pageUpNativeOutput.length,
+            end: pageDownNativeOutput.length,
+            sha256: createHash('sha256').update(pageDownOutputBytes).digest('hex'),
+          },
+        },
+      }
+      validatePiTranscriptScrollReceipt(scrollReceipt)
+      scrollReceipts.push({ path: caller, theme, receipt: scrollReceipt })
+      await writeFile(
+        join(evidence, name + '-scroll-receipt.json'),
+        JSON.stringify(
+          {
+            ...scrollReceipt,
+            scrollOutput: Object.fromEntries(
+              Object.entries(scrollReceipt.scrollOutput).map(([label, span]) => [
+                label,
+                {
+                  start: span.start,
+                  end: span.end,
+                  sha256: span.sha256,
+                },
+              ]),
+            ),
+          },
+          null,
+          2,
+        ),
+      )
       for (const stage of [interruptedStage, recoveryStage]) {
         assert.deepEqual(stage.owner, heldStage.owner)
         assert.deepEqual(stage.native, heldStage.native)
@@ -717,10 +1204,10 @@ try {
       await key('Enter')
       await wait(async () => {
         const p = await proof()
-        return p.snapshot.requestCount === 3 && p.streams[2].closed
+        return p.snapshot.requestCount === 4 && p.streams[3].closed
       }, 'real resumed model completion')
       const resumedProof = await proof()
-      const request = resumedProof.snapshot.requests[2]
+      const request = resumedProof.snapshot.requests[3]
       const messages = request.messages
       assert(
         messages.some(
@@ -736,6 +1223,18 @@ try {
             JSON.stringify(message.content).includes('Native fixture says hello.'),
         ),
         'resumed request lost prior assistant exchange',
+      )
+      assert(
+        messages.some(
+          (message) =>
+            message.role === 'user' && JSON.stringify(message.content).includes(piScrollPrompt),
+        ) &&
+          messages.some(
+            (message) =>
+              message.role === 'assistant' &&
+              JSON.stringify(message.content).includes(piScrollMarkers.at(-1)),
+          ),
+        'resumed request lost numbered transcript exchange',
       )
       assert(
         JSON.stringify(
@@ -817,6 +1316,32 @@ try {
     }
   if (!mode) {
     assert.equal(cases.length, 4)
+    validatePiTranscriptScrollMatrix(scrollReceipts)
+    await writeFile(
+      join(evidence, 'scroll-receipts.json'),
+      JSON.stringify(
+        scrollReceipts.map(({ path, theme, receipt }) => ({
+          path,
+          theme,
+          markers: receipt.markers,
+          owner: receipt.owner,
+          writeStart: receipt.writeStart,
+          input: receipt.input,
+          scrollOutput: Object.fromEntries(
+            Object.entries(receipt.scrollOutput).map(([name, span]) => [
+              name,
+              {
+                start: span.start,
+                end: span.end,
+                sha256: span.sha256,
+              },
+            ]),
+          ),
+        })),
+        null,
+        2,
+      ),
+    )
     const { validateActiveResponseInterruptionReceipts } =
       await import('./pi-link-hints-native-smoke-receipts.mjs')
     validateActiveResponseInterruptionReceipts(interruptionReceipts)

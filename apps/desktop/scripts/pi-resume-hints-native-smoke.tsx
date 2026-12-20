@@ -17,7 +17,13 @@ import {
   type AgentSession,
   type AgentTerminal,
 } from '../src/plugins/agent/renderer/state/sessions'
-import { discoverHostHintTargets, type HostHintTarget } from '../src/renderer/src/lib/host-hints'
+import {
+  activateHostHint,
+  captureHostHintAdapters,
+  discoverHostHintTargets,
+  hostHintsUnchanged,
+  type HostHintTarget,
+} from '../src/renderer/src/lib/host-hints'
 import '../src/renderer/src/index.css'
 
 const store = createStore()
@@ -38,6 +44,7 @@ type Controls = {
   compact?: boolean
 }
 const keyEvents: Array<{
+  type: 'keydown' | 'keyup'
   key: string
   code: string
   modifiers: { alt: boolean; ctrl: boolean; meta: boolean; shift: boolean }
@@ -45,28 +52,29 @@ const keyEvents: Array<{
   target: string
   terminalId: string | null
 }> = []
-window.addEventListener(
-  'keydown',
-  (event) => {
-    const target = event.target instanceof HTMLTextAreaElement ? event.target : null
-    keyEvents.push({
-      key: event.key,
-      code: event.code,
-      modifiers: {
-        alt: event.altKey,
-        ctrl: event.ctrlKey,
-        meta: event.metaKey,
-        shift: event.shiftKey,
-      },
-      trusted: event.isTrusted,
-      target: target ? 'terminal' : 'other',
-      terminalId:
-        target?.closest('[data-session-terminal]')?.getAttribute('data-session-terminal') ?? null,
-    })
-  },
-  true,
-)
+const recordKeyEvent = (event: KeyboardEvent) => {
+  const target = event.target instanceof HTMLTextAreaElement ? event.target : null
+  keyEvents.push({
+    type: event.type as 'keydown' | 'keyup',
+    key: event.key,
+    code: event.code,
+    modifiers: {
+      alt: event.altKey,
+      ctrl: event.ctrlKey,
+      meta: event.metaKey,
+      shift: event.shiftKey,
+    },
+    trusted: event.isTrusted,
+    target: target ? 'terminal' : 'other',
+    terminalId:
+      target?.closest('[data-session-terminal]')?.getAttribute('data-session-terminal') ?? null,
+  })
+}
+window.addEventListener('keydown', recordKeyEvent, true)
+window.addEventListener('keyup', recordKeyEvent, true)
 let remembered: HostHintTarget | undefined
+let rememberedDiscovery: HostHintTarget[] = []
+let admittedDiscovery: HostHintTarget[] = []
 const targets = () => {
   const pane = document.querySelector<HTMLElement>('[data-pane]')
   return pane ? discoverHostHintTargets(pane) : []
@@ -75,6 +83,9 @@ const fixture = window as unknown as {
   piHintFixture(value: Controls): void
   piHintFixtureState(): unknown
   piHintRemember(): boolean
+  piHintRememberedCurrent(): boolean
+  piHintAdmit(): boolean
+  piHintAdmittedCurrent(): boolean
   piHintActivateRemembered(): boolean | Promise<boolean>
 }
 fixture.piHintFixtureState = () => ({
@@ -90,13 +101,29 @@ fixture.piHintFixtureState = () => ({
   displayedTerminalId:
     document.querySelector<HTMLElement>('[data-session-terminal]')?.dataset.sessionTerminal,
 })
+fixture.piHintAdmit = () => {
+  admittedDiscovery = targets()
+  return (
+    admittedDiscovery.some(
+      (target) => target.adapter && target.label === 'https://example.invalid/fixture',
+    ) && hostHintsUnchanged(admittedDiscovery)
+  )
+}
+fixture.piHintAdmittedCurrent = () =>
+  admittedDiscovery.length > 0 && hostHintsUnchanged(admittedDiscovery)
 fixture.piHintRemember = () => {
-  remembered = targets().find(
+  const pane = document.querySelector<HTMLElement>('[data-pane]')
+  if (!pane) return false
+  captureHostHintAdapters(pane)
+  rememberedDiscovery = discoverHostHintTargets(pane)
+  remembered = rememberedDiscovery.find(
     (target) => target.adapter && target.label === 'https://example.invalid/fixture',
   )
   return Boolean(remembered)
 }
-fixture.piHintActivateRemembered = () => remembered?.adapter?.activate(remembered) ?? false
+fixture.piHintRememberedCurrent = () =>
+  remembered && rememberedDiscovery.length > 0 ? hostHintsUnchanged(rememberedDiscovery) : false
+fixture.piHintActivateRemembered = () => (remembered ? activateHostHint(remembered) : false)
 function Fixture() {
   const [live, setLive] = useState<LiveState | null>(null)
   const [mounted, setMounted] = useState(false)

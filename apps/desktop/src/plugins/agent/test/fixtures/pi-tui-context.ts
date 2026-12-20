@@ -29,7 +29,7 @@ type NativeHandle = {
   close(): Promise<{ drained: boolean }>
 }
 type Helpers = {
-  createLocalModelServer(): {
+  createLocalModelServer(options?: { responses?: Array<{ prompt: string; content: string }> }): {
     server: import('node:http').Server
     requests: unknown[]
     streams: Array<{ closed: boolean }>
@@ -55,6 +55,7 @@ export async function createPiTuiContext({
   startOwned = startOwnedPty,
   helpers,
   nodeBin = process.execPath,
+  modelResponses = [],
 }: {
   root: string
   bin: string
@@ -63,6 +64,7 @@ export async function createPiTuiContext({
   startOwned?: (options: Record<string, unknown>) => Promise<NativeHandle>
   helpers: Helpers
   nodeBin?: string
+  modelResponses?: Array<{ prompt: string; content: string }>
 }) {
   if (process.platform !== 'darwin')
     throw new Error('Native TUI containment requires macOS Seatbelt')
@@ -76,7 +78,7 @@ export async function createPiTuiContext({
     root: directory,
     profile: join(directory, 'pi'),
   })
-  const model = helpers.createLocalModelServer()
+  const model = helpers.createLocalModelServer({ responses: modelResponses })
   const native: Array<{
     handle: NativeHandle
     argv: string[]

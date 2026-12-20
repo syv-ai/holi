@@ -21,6 +21,32 @@ import {
   runPiNativeTuiFixture,
 } from './pi-native-tui-fixture.mjs'
 
+test('local model fixture selects a response by the exact latest user prompt', async (t) => {
+  const model = createLocalModelServer({
+    holdFirstResponse: false,
+    responses: [{ prompt: 'numbered transcript', content: 'ROW-001\nROW-002' }],
+  })
+  await new Promise((resolve) => model.server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => {
+    model.server.closeAllConnections()
+    model.server.closeIdleConnections()
+    await new Promise((resolve) => model.server.close(resolve))
+  })
+  const address = model.server.address()
+  const response = await fetch(`http://127.0.0.1:${address.port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: 'fixture-model',
+      messages: [{ role: 'user', content: 'numbered transcript' }],
+      stream: true,
+    }),
+  })
+  const body = await response.text()
+  assert.match(body, /ROW-001\\nROW-002/)
+  assert.equal(model.requests.length, 1)
+})
+
 async function packageFixture() {
   const root = await mkdtemp(join(tmpdir(), 'holi-660-package-test-'))
   const folder = join(root, 'node_modules/@earendil-works/pi-coding-agent')
