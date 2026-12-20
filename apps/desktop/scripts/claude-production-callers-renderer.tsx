@@ -133,7 +133,70 @@ diagnosticObserver.observe(document.documentElement, {
   attributes: true,
   attributeFilter: ['data-hint-key', 'data-hint-target'],
 })
+const displayedOwnership = () => {
+  const terminals = [...document.querySelectorAll<HTMLElement>('[data-session-terminal]')]
+  const terminalId = terminals.length === 1 ? terminals[0]?.dataset.sessionTerminal : ''
+  const terminal = store.get(agentTerminalsAtom).find((row) => row.id === terminalId)
+  const sessionId = terminal?.launchedFor
+  const remote = document.querySelector('[data-displayed-remote]')?.textContent ?? ''
+  const theme = document.documentElement.dataset.theme
+  return {
+    caller: document.querySelector<HTMLElement>('[data-displayed-caller]')?.dataset.displayedCaller,
+    theme:
+      document.documentElement.classList.contains('dark') === (theme === 'dark') ? theme : null,
+    login: document.querySelector('[data-displayed-login]')?.textContent ?? '',
+    remote,
+    vault: store.get(vaultsAtom).find((vault) => vault.remote === remote)?.path,
+    provider: store.get(agentSessionsAtom).find((row) => row.id === sessionId)?.provider,
+    sessionId,
+    terminalId,
+    launchedFor: terminal?.launchedFor,
+  }
+}
+let pointerEvents: Record<string, unknown>[] | null = null
+window.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (!pointerEvents) return
+    const terminal =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>('[data-session-terminal]')
+        : null
+    const bounds = terminal?.getBoundingClientRect()
+    pointerEvents.push({
+      type: event.type,
+      trusted: event.isTrusted,
+      isPrimary: event.isPrimary,
+      pointerType: event.pointerType,
+      button: event.button,
+      x: event.clientX,
+      y: event.clientY,
+      modifiers: {
+        alt: event.altKey,
+        ctrl: event.ctrlKey,
+        meta: event.metaKey,
+        shift: event.shiftKey,
+      },
+      terminalId: terminal?.dataset.sessionTerminal,
+      bounds: bounds
+        ? { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom }
+        : null,
+      display: displayedOwnership(),
+    })
+  },
+  { capture: true, passive: true },
+)
 const api = {
+  displayedOwnership,
+  beginPointerObservation() {
+    if (pointerEvents) throw new Error('Pointer observation already armed')
+    pointerEvents = []
+  },
+  endPointerObservation() {
+    const events = pointerEvents
+    pointerEvents = null
+    return events
+  },
   startDiagnostics() {
     diagnosticEvents.length = 0
     diagnosticSequence = 0
@@ -248,7 +311,7 @@ function Fixture() {
         <Button data-fixture-global variant="ghost" onClick={() => {}}>
           Fixture navigation
         </Button>
-        <span>
+        <span data-displayed-caller={value?.caller}>
           {value
             ? `${value.caller} · ${value.theme} · native Claude`
             : 'Preparing contained native Claude'}

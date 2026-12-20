@@ -169,12 +169,160 @@ function assertVaultEvidence(vault, account, matchesOwner) {
   )
 }
 
+function pointerState(state) {
+  const { display, identity, owners, inputs, opened } = state
+  return structuredClone({ display, identity, owners, inputs, opened })
+}
+
+function assertPointerEvidence(evidence, display, identity, owners) {
+  assert(
+    Array.isArray(evidence) && evidence.length === 2,
+    'Complete HTTP/HTTPS pointer evidence is required',
+  )
+  assertVaultOwners(owners)
+  const protocols = new Set(['http', 'https'])
+  let previous
+  const assertState = (state) => {
+    assert(state, 'Pointer state is absent')
+    assert.deepEqual(state.display, display, 'Pointer displayed ownership changed')
+    assert.deepEqual(state.identity, identity, 'Pointer physical owner changed')
+    assert.deepEqual(state.owners, owners, 'Pointer vault owners changed')
+    assert(
+      Array.isArray(state.opened) && state.opened.every((url) => typeof url === 'string'),
+      'Pointer opened history is absent',
+    )
+    assert(Array.isArray(state.inputs), 'Complete raw pointer input history is required')
+    for (const input of state.inputs)
+      assert(
+        typeof input.id === 'string' &&
+          input.id &&
+          typeof input.action === 'string' &&
+          typeof input.data === 'string' &&
+          input.data,
+        'Raw pointer input is invalid',
+      )
+  }
+  const assertInputs = (before, after) => {
+    assert(after.length >= before.length, 'Pointer input history was truncated')
+    assert.deepEqual(after.slice(0, before.length), before, 'Pointer raw input history was altered')
+    for (const input of after.slice(before.length)) {
+      assert.equal(
+        input.action,
+        'solicited-native-terminal-protocol',
+        'Pointer leaked user input to a PTY',
+      )
+      const admission = input.admission
+      assert(typeof admission?.output === 'string', 'Pointer protocol admission is absent')
+      const output = admission.output
+      const cursor = /^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.exec(input.data)
+      const mouse = /^\x1b\[<(0|35);([1-9][0-9]{0,2});([1-9][0-9]{0,2})(M|m)$/.exec(input.data)
+      const budget = (count, query) =>
+        Number.isInteger(count) && count > 0 && count <= (output.match(query)?.length ?? 0)
+      const enabled = (mode) =>
+        output.lastIndexOf('\x1b[?' + mode + 'h') > output.lastIndexOf('\x1b[?' + mode + 'l')
+      assert(
+        (cursor &&
+          Number(cursor[1]) <= 200 &&
+          Number(cursor[2]) <= 500 &&
+          budget(admission.cursorReplies, /\x1b\[6n/g)) ||
+          (input.data === '\x1b[>0;276;0c' && budget(admission.secondaryReplies, /\x1b\[>0?c/g)) ||
+          (input.data === '\x1b[0n' && budget(admission.statusReplies, /\x1b\[5n/g)) ||
+          (['\x1b[I', '\x1b[O'].includes(input.data) && enabled('1004')) ||
+          (mouse &&
+            enabled('1003') &&
+            input.id === display.terminalId &&
+            admission.pointer?.remaining > 0 &&
+            Number(mouse[2]) >= admission.pointer.minColumn &&
+            Number(mouse[2]) <= admission.pointer.maxColumn &&
+            Number(mouse[3]) === admission.pointer.row),
+        'Unexplained pointer bytes are not admitted native protocol',
+      )
+    }
+  }
+  for (const entry of evidence) {
+    assert(protocols.delete(entry.protocol), 'Duplicate or unexpected pointer protocol')
+    assert.equal(entry.url, entry.protocol + '://example.invalid/holi-1169-recovery')
+    assertState(entry.before)
+    if (previous) {
+      assert.deepEqual(
+        entry.before.opened,
+        previous.opened,
+        'Pointer opened history changed between protocols',
+      )
+      assertInputs(previous.inputs, entry.before.inputs)
+    }
+    let before = entry.before
+    for (const [kind, modified] of [
+      ['plain', false],
+      ['modified', true],
+    ]) {
+      const interaction = entry[kind]
+      assert(
+        Array.isArray(interaction?.events) && interaction.events.length === 1,
+        'Exactly one observed pointerdown is required',
+      )
+      const event = interaction.events[0]
+      assert.equal(event.type, 'pointerdown')
+      assert.equal(event.trusted, true, 'Pointer event was not trusted')
+      assert.equal(event.isPrimary, true)
+      assert.equal(event.pointerType, 'mouse')
+      assert.equal(event.button, 0)
+      assert.deepEqual(
+        event.modifiers,
+        { alt: false, ctrl: false, meta: modified, shift: false },
+        'Wrong pointer modifiers',
+      )
+      assert.equal(event.terminalId, display.terminalId, 'Pointer hit the wrong terminal')
+      assert.deepEqual(event.display, display, 'Pointer event displayed the wrong owner')
+      const bounds = event.bounds
+      assert(
+        bounds &&
+          [
+            bounds.left,
+            bounds.top,
+            bounds.right,
+            bounds.bottom,
+            event.x,
+            event.y,
+            interaction.point?.x,
+            interaction.point?.y,
+          ].every(Number.isFinite),
+        'Pointer geometry is absent',
+      )
+      assert(
+        bounds.right > bounds.left &&
+          bounds.bottom > bounds.top &&
+          event.x >= bounds.left &&
+          event.x < bounds.right &&
+          event.y >= bounds.top &&
+          event.y < bounds.bottom,
+        'Pointer was outside its terminal',
+      )
+      assert(
+        Math.abs(event.x - interaction.point.x) <= 1 &&
+          Math.abs(event.y - interaction.point.y) <= 1,
+        'Observed pointer missed its intended coordinates',
+      )
+      assertState(interaction.after)
+      assert.deepEqual(
+        interaction.after.opened,
+        modified ? [...before.opened, entry.url] : before.opened,
+        'Pointer did not preserve the exact opened history',
+      )
+      assertInputs(before.inputs, interaction.after.inputs)
+      before = interaction.after
+    }
+    previous = before
+  }
+}
+
 export async function runClaudeProductionScenario({ scenario, driver }) {
   assert(['native-link-hint', 'bash-tool-use'].includes(scenario), 'Unsupported live scenario')
   const checks = []
   let accountEvidence
   let vaultEvidence
   let resizeEvidence
+  const pointerEvidence = []
   await driver.wait('native ready editor', async () => {
     const state = await driver.state()
     assertNativePromptSafe(state.text)
@@ -567,22 +715,36 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     checks.push('presentation-revisit-rejects-stale-target')
     for (const protocol of ['http', 'https']) {
       const url = `${protocol}://example.invalid/holi-1169-recovery`
-      const initial = (await driver.state()).opened
-      await driver.pointer(url, false)
+      const before = pointerState(await driver.state())
+      const plain = await driver.pointer(url, false)
       await driver.settle()
+      const plainAfter = pointerState(await driver.state())
       assert.deepEqual(
-        (await driver.state()).opened,
-        initial,
+        plainAfter.opened,
+        before.opened,
         'Ordinary pointer activated a terminal URL',
       )
-      await driver.pointer(url, true)
+      const modified = await driver.pointer(url, true)
       await driver.wait(
         'modified pointer activates exactly once',
-        async () => (await driver.state()).opened.length > initial.length,
+        async () => (await driver.state()).opened.length > before.opened.length,
       )
-      assert.deepEqual((await driver.state()).opened, [...initial, url])
+      const after = pointerState(await driver.state())
+      pointerEvidence.push({
+        protocol,
+        url,
+        before,
+        plain: { ...plain, after: plainAfter },
+        modified: { ...modified, after },
+      })
       checks.push(`${protocol}-native-pointer-modifier-only`)
     }
+    assertPointerEvidence(
+      pointerEvidence,
+      pointerEvidence[0].before.display,
+      vaultInitial.identity,
+      vaultInitial.owners,
+    )
     await driver.capture('native-links-activated')
   } else {
     await driver.wait('genuine native Bash approval', async () => {
@@ -629,6 +791,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
   return {
     ok: true,
     checks,
+    ...(pointerEvidence.length ? { pointerEvidence } : {}),
     ...(resizeEvidence ? { resizeEvidence } : {}),
     ...(accountEvidence ? { accountEvidence } : {}),
     ...(vaultEvidence ? { vaultEvidence } : {}),
@@ -763,6 +926,30 @@ export function assertClaudeProductionReceipt(report) {
           'Both physical vault terminals require matching original retirement evidence',
         )
       }
+      assert.deepEqual(
+        scenario.pointerEvidence?.[0]?.before?.opened,
+        [...scenario.vaultEvidence.activation.opened, scenario.vaultEvidence.original],
+        'Pointer opened history did not follow fresh resized recovery',
+      )
+      const originalContext = scenario.contexts.find(
+        (context) => context.remote === scenario.identity.remote,
+      )
+      assertPointerEvidence(
+        scenario.pointerEvidence,
+        {
+          caller: scenario.caller,
+          theme: scenario.theme,
+          login: 'synthetic-fixture-A',
+          remote: scenario.identity.remote,
+          vault: originalContext?.context?.vault?.root,
+          provider: 'claude',
+          sessionId: scenario.identity.sessionId,
+          terminalId: scenario.identity.terminalId,
+          launchedFor: scenario.identity.sessionId,
+        },
+        physicalIdentity({ ...scenario.identity, ...scenario.identity.terminalOwner.process }),
+        scenario.vaultEvidence.initialOwners,
+      )
       const resize = scenario.resizeEvidence
       const resizedEvents = resize?.orderedResizes ?? []
       const changedIndex = resizedEvents.findIndex(
