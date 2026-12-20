@@ -2,6 +2,7 @@ import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -809,6 +810,39 @@ describe('Pi background runs', () => {
     await manager.leave()
     expect(brackets).toEqual(['begin', 'end'])
     expect(manager.sessions()).toEqual([])
+  })
+
+  it("gives a run the vault's skills directory, and a tool-less run none", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'holi-pi-skills-'))
+    try {
+      const skills = join(root, '.claude', 'skills')
+      mkdirSync(skills, { recursive: true })
+      const argv: string[][] = []
+      const manager = createPiBackground({
+        bin: () => '/usr/bin/pi',
+        spawn: (_bin, args) => {
+          argv.push(args)
+          return fake().child
+        },
+        bracket: () => {},
+        changed: () => {},
+      })
+      manager.setVault('owner/vault', root)
+      await manager.launch({ name: 'a', prompt: 'first' })
+      await manager.launch({ name: 'b', prompt: 'second', noTools: true })
+      expect(argv[0]).toEqual([
+        '--mode',
+        'rpc',
+        '--skill',
+        '.claude/skills',
+        '--append-system-prompt',
+        SCRATCHPAD_GUIDANCE,
+      ])
+      expect(argv[1]).not.toContain('--skill')
+      await manager.leave()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('acknowledges a follow-up before its turn finishes and drains held close on leave', async () => {

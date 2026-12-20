@@ -195,6 +195,36 @@ describe('the Pi provider', () => {
     ])
   })
 
+  it("points Pi at the vault's own skills directory when it has one", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-pi-skills-'))
+    try {
+      const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi' })
+      const target = { ...TARGET, root }
+      expect(pi.terminal(target)?.args).not.toContain('--skill')
+      await mkdir(join(root, '.claude', 'skills'), { recursive: true })
+      expect(pi.terminal(target, { prompt: 'hi' })?.args).toEqual([
+        '--skill',
+        '.claude/skills',
+        '--append-system-prompt',
+        SCRATCHPAD_GUIDANCE,
+        '--',
+        'hi',
+      ])
+      const id = '123e4567-e89b-42d3-a456-426614174000'
+      expect(pi.terminal(target, { resume: id })?.args.slice(0, 4)).toEqual([
+        '--session-id',
+        id,
+        '--skill',
+        '.claude/skills',
+      ])
+      expect(
+        pi.terminal(target, { fence: { dir: '/scratch', state: '/state' } })?.args,
+      ).not.toContain('--skill')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("launches stock Pi with the user's environment and no prompt by default", () => {
     const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi' })
     const cmd = pi.terminal(TARGET)

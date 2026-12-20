@@ -53,7 +53,12 @@ instructions, which Claude Code reads natively, so no `CLAUDE.md` is seeded), an
 ([agent-memory.md](agent-memory.md)). Claude Code reads them from the cwd. **Personal layer:**
 `CLAUDE.local.md` and anything `*.local.*`, gitignored. A session reads `.claude/settings.json`,
 `CLAUDE.md` and `AGENTS.md` when its process starts, so a change reaches it on Restart; hooks and
-skills are re-read per use.
+skills are re-read per use. `.claude/skills/` is the vault's one skill folder for every agent:
+each Pi process Holi starts with the vault as its cwd gets `--skill .claude/skills`, read when it
+starts; a run with no tools and a fenced session get none. Codex reads `.agents/skills` (from its
+cwd up to the repository root), `~/.agents/skills`, `/etc/codex/skills` and its bundled skills,
+has no launch option for another folder, and sees no vault skills; a custom harness gets none
+([ADR 0044](../adr/0044-vault-skills-reach-pi-at-launch.md)).
 
 **Per-turn context is a line or two.** The `UserPromptSubmit` hook prints `Focused note: <path>` from
 `.holi/state/context.local.json`, with `(selected lines 12-18; ...)` when text is selected in it,
