@@ -397,6 +397,32 @@ export async function createClaudeTuiContext({
     )
     await ensureSeeded(vault, [coreSeed([]), claudeSeed])
     throwIfAborted()
+    await new Promise<void>((resolve, reject) => {
+      trackCommandWork(
+        commandWork,
+        (done) =>
+          execProgram(
+            '/usr/bin/git',
+            ['init', '--quiet'],
+            {
+              cwd: vault,
+              env: {
+                ...process.env,
+                HOME: home,
+                GIT_CONFIG_NOSYSTEM: '1',
+                GIT_CONFIG_GLOBAL: '/dev/null',
+                GIT_CONFIG_COUNT: '0',
+              },
+              timeoutMs: 5000,
+              maxBuffer: 65536,
+              encoding: 'utf8',
+            },
+            done,
+          ),
+        (error) => (error ? reject(error) : resolve()),
+      )
+    })
+    throwIfAborted()
     model = await nativeHelpers.startModelServer({ responseScenario, holdFirstResponse })
     throwIfAborted()
     const port = bridge.port()
