@@ -22,8 +22,10 @@ What is inferred, not seen in a real Teams mail: that Outlook keeps the sequence
 guest-only update sent to everyone; that Outlook's `ATTENDEE` lines leave the organizer
 out; and that Google lists the organizer of an imported Outlook invitation as a guest.
 If all three hold, Calendar's guest list can never equal the mail's after a guest-only
-Outlook update, and the card refused with "The Calendar details do not match this
-revision of the invitation" and no RSVP, which is what the report shows.
+Outlook update, and the card would refuse with "The Calendar details do not match this
+revision of the invitation" and no RSVP. The reported Teams thread, checked later, failed on
+its meeting link instead, not its guest list
+([ADR 0045](0045-one-conference-in-two-link-forms.md)).
 
 When the check fails for any reason, the card had no way forward but Retry, though
 Holi had found the person's event in Calendar.

@@ -278,6 +278,17 @@ function calendarEvent(account: DemoAccount, event: DemoEvent): Event {
           },
         }
       : {}),
+    ...(event.teams
+      ? {
+          conferenceData: {
+            entryPoints: [
+              { entryPointType: 'video', uri: event.teams, label: event.teams.slice(8) },
+            ],
+            conferenceSolution: { key: { type: 'addOn' }, name: 'Microsoft Teams' },
+            conferenceId: event.teams.split('/').at(-1)!.split('?')[0],
+          },
+        }
+      : {}),
     ...(event.guests
       ? {
           attendees: [

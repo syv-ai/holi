@@ -155,7 +155,12 @@ The mail-state and send-consent decisions are recorded in
   email. An occurrence stays bound to its revision. Two mails at the same sequence
   need Calendar to show the newer mail's details before RSVP. Its guest list is
   compared without the organizer: Google can list the organizer as a guest, and
-  Outlook appears not to (inferred, not checked against a real Teams mail). When Holi
+  Outlook appears not to (inferred, not checked against a real Teams mail). Its meeting
+  link matches Calendar's structured conference link or, only when that is absent or
+  Teams' short `teams.microsoft.com/meet/` form, the first conference link in the event's
+  text. On one real Outlook Teams invitation, Google kept the short link as the conference
+  and the mail's long join link in the description
+  ([ADR 0045](../adr/0045-one-conference-in-two-link-forms.md)). When Holi
   found the person's event but its details do not match the mail, the card offers
   **Respond in Calendar**, which opens that event's card in Holi's Calendar, as a
   reminder notification does; a series is not offered

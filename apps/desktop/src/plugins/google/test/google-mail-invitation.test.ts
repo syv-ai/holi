@@ -2156,6 +2156,118 @@ it('uses current master material for unmailed series navigation', async () => {
   })
 })
 
+const teamsJoin = (room: string) =>
+  `https://teams.microsoft.com/l/meetup-join/19%3ameeting_${room}%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%7d`
+const teamsMeet = (id: string) => `https://teams.microsoft.com/meet/${id}?p=AbCdEf`
+const teamsInvite = (room: string) =>
+  invite().replace('https://meet.google.com/abc-defg-hij', teamsJoin(room))
+const teamsText = (room: string) => `Join the meeting now\n${teamsJoin(room)}\nMeeting ID: 314 159`
+
+it('offers RSVP when Calendar keeps the Teams join link in its text beside a short room link', async () => {
+  const { state, read, respond } = await rig()
+  state.messages[0] = gmailMessage('update', 200, teamsInvite('q1'))
+  state.events.set('primary', [
+    { ...event(), hangoutLink: teamsMeet('31415926535'), description: teamsText('q1') },
+  ])
+  expect(await read()).toMatchObject({ canRespond: true, conferenceUrl: teamsJoin('q1') })
+  expect(await respond('accepted')).toMatchObject({ channel: 'calendar', refreshPending: false })
+  expect(state.calendarUpdateRequests).toHaveLength(1)
+})
+
+it('proves a same-sequence Teams update by the join link Calendar keeps in its text', async () => {
+  const { state, read, respond } = await rig()
+  state.messages = [
+    gmailMessage('previous', 200, invite().replace(/^DESCRIPTION:[^\r\n]*\r\n/m, '')),
+    gmailMessage('latest', 300, teamsInvite('q1').replace('20240701T090000Z', '20240702T090000Z')),
+  ]
+  state.events.set('primary', [
+    { ...event(), hangoutLink: teamsMeet('31415926535'), description: teamsJoin('q1') },
+  ])
+  expect(await read()).toMatchObject({ canRespond: true, conferenceUrl: teamsJoin('q1') })
+  expect(await respond('accepted')).toMatchObject({ channel: 'calendar', refreshPending: false })
+})
+
+it.each([
+  {
+    case: 'another Teams link in its text',
+    hangoutLink: teamsMeet('31415926535'),
+    description: teamsText('q2'),
+  },
+  {
+    case: 'the mail link left only in its text beside a recognised room',
+    hangoutLink: teamsJoin('q2'),
+    description: teamsText('q1'),
+  },
+  {
+    case: 'the mail link second in its text beside a short room',
+    hangoutLink: teamsMeet('31415926535'),
+    description: `${teamsText('q2')}\n${teamsText('q1')}`,
+  },
+  {
+    case: 'a short room and no link in its text',
+    hangoutLink: teamsMeet('31415926535'),
+    description: undefined,
+  },
+  {
+    case: 'the mail link in its text beside a room that is not Teams',
+    hangoutLink: 'https://example.webex.com/meet/ada.holm',
+    description: teamsText('q1'),
+  },
+])('refuses a Teams invitation when Calendar has $case', async ({ hangoutLink, description }) => {
+  const { state, read, respond } = await rig()
+  state.messages[0] = gmailMessage('update', 200, teamsInvite('q1'))
+  state.events.set('primary', [{ ...event(), hangoutLink, description }])
+  expect(await read()).toMatchObject({
+    canRespond: false,
+    unavailableReason: 'Calendar has different details for this meeting than this email',
+  })
+  await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
+})
+
+it('joins a series occurrence when Calendar moved its Teams room to a short link', async () => {
+  const { state, read } = await rig()
+  state.messages[0] = gmailMessage(
+    'update',
+    200,
+    teamsInvite('q1').replace('END:VEVENT', 'RRULE:FREQ=WEEKLY\r\nEND:VEVENT'),
+  )
+  const room = { hangoutLink: teamsMeet('27182818284'), description: teamsText('q2') }
+  state.events.set('primary', [{ ...event({ id: 'series', series: true }), sequence: 5, ...room }])
+  const next = { ...upcomingInstance('next', '2099-07-09', ''), sequence: 5, ...room }
+  state.instances.set('primary', [next])
+  expect(await read()).toMatchObject({
+    scope: 'series',
+    conferenceUrl: teamsJoin('q2'),
+    htmlLink: next.htmlLink,
+  })
+})
+
+it('withholds an occurrence in another short Teams room than its newer master', async () => {
+  const { state, read } = await rig()
+  state.messages[0] = gmailMessage(
+    'update',
+    200,
+    teamsInvite('q1').replace('END:VEVENT', 'RRULE:FREQ=WEEKLY\r\nEND:VEVENT'),
+  )
+  const master = {
+    ...event({ id: 'series', series: true }),
+    sequence: 5,
+    hangoutLink: teamsMeet('27182818284'),
+  }
+  const next = {
+    ...upcomingInstance('next', '2099-07-09', teamsMeet('16180339887')),
+    sequence: 5,
+  }
+  state.events.set('primary', [master])
+  state.instances.set('primary', [next])
+  expect(await read()).toMatchObject({
+    scope: 'series',
+    conferenceUrl: null,
+    htmlLink: master.htmlLink,
+  })
+})
+
 it('joins the next verified series occurrence but answers only the master', async () => {
   const { state, read, respond } = await rig()
   state.messages[0] = gmailMessage(
