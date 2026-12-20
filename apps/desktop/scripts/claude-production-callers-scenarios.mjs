@@ -638,8 +638,14 @@ export function assertScrollEvidence(evidence, { rawOutput, inputs, owner, owner
     }
     const admission = input.admission
     assert(typeof admission?.output === 'string')
-    if (/^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.test(input.data)) count.cursorReplies++
-    else if (input.data === '\x1b[>0;276;0c') count.secondaryReplies++
+    const cursor = /^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.exec(input.data)
+    if (cursor) {
+      assert(
+        Number(cursor[1]) <= 200 && Number(cursor[2]) <= 500,
+        'Protocol coordinates exceed native bounds',
+      )
+      count.cursorReplies++
+    } else if (input.data === '\x1b[>0;276;0c') count.secondaryReplies++
     else if (input.data === '\x1b[0n') count.statusReplies++
     else if (['\x1b[I', '\x1b[O'].includes(input.data) && recoveryInputs.includes(input))
       assert(

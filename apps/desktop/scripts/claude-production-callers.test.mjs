@@ -40,6 +40,15 @@ test('scroll evidence requires observed keys and the complete raw interval', () 
   ]
   recovery.recoveryInputEndIndex++
   assert.doesNotThrow(() => assertScrollEvidence(recovery))
+  const cursor = structuredClone(recovery)
+  cursor.recoveryInputHistory[0].data = '\x1b[200;500R'
+  cursor.recoveryInputHistory[0].admission.cursorReplies = 1
+  assert.doesNotThrow(() => assertScrollEvidence(cursor))
+  for (const data of ['\x1b[201;1R', '\x1b[1;501R']) {
+    const invalid = structuredClone(cursor)
+    invalid.recoveryInputHistory[0].data = data
+    assert.throws(() => assertScrollEvidence(invalid))
+  }
   assert.throws(() =>
     assertScrollEvidence({
       ...recovery,
@@ -145,7 +154,7 @@ function syntheticScrollEvidence() {
       events,
     }
   })
-  const raw = Buffer.from('\x1b[?1004hretained scroll output')
+  const raw = Buffer.from('\x1b[?1004h\x1b[6nretained scroll output')
   const inputs = gestures.map((gesture) => gesture.inputRecord)
   const markers = (first) =>
     Array.from({ length: 3 }, (_, i) => 'HOLI_SCROLL_ROW_' + String(first + i).padStart(3, '0'))
