@@ -1095,11 +1095,14 @@ async function run() {
                   await pause(350)
                   await focusEditor()
                   await pause(150)
-                  await evaluate(
+                  const initialAdmission = await evaluate(
                     'window.claudeProductionCallers.rememberHint(' + JSON.stringify(target) + ')',
                   )
+                  await evaluate('window.claudeProductionCallers.beginMeasuredKeys()')
                   const start = await state()
+                  const inputStartIndex = inputs.length
                   const startDimensions = await nativeSize()
+                  const resizeCount = resizes.filter((resize) => resize.id === terminalId).length
                   const owner = JSON.stringify(start.identity)
                   const requestCount = start.requests.length
                   const outputStart = output.length
@@ -1132,9 +1135,10 @@ async function run() {
                       'Displayed vault changed during scroll',
                     )
                     assert.equal(pendingInput, '')
+                    const beforeGesture = await state()
+                    const gestureInputStart = inputs.length
                     pendingInput = expected
                     inputAction = label + ':native-scroll:' + key
-                    await focusEditor()
                     for (const type of ['keyDown', 'keyUp'])
                       await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
                         type,
@@ -1143,35 +1147,34 @@ async function run() {
                         windowsVirtualKeyCode: key === 'PageUp' ? 33 : 34,
                       })
                     await wait('native scroll input delivery ' + key, () => pendingInput === '')
-                    const afterEvents = await evaluate(
-                      'window.claudeProductionCallers.diagnostics()',
+                    const afterGesture = await state()
+                    assert.deepEqual(await nativeSize(), startDimensions)
+                    assert.equal(
+                      resizes.filter((resize) => resize.id === terminalId).length,
+                      resizeCount,
+                      'Terminal dimensions changed during the measured interval',
                     )
-                    const nativeKeyEvents = afterEvents.events.filter(
-                      (event: Record<string, unknown>) =>
-                        event.phase === 'key-capture' &&
-                        event.key === key &&
-                        event.trusted === true,
+                    assert.equal(afterGesture.requests.length, requestCount)
+                    assert.equal(
+                      afterGesture.inputCount,
+                      beforeGesture.inputCount + 1,
+                      'Native scroll gesture did not produce exactly one terminal input record',
                     )
-                    assert(nativeKeyEvents.length >= 2, 'Untrusted or absent native scroll gesture')
-                    assert.deepEqual(
-                      nativeKeyEvents.map((event: Record<string, unknown>) => event.type),
-                      ['keydown', 'keyup'],
+                    const gestureInputs = inputs
+                      .slice(gestureInputStart)
+                      .filter((input) => input.action === inputAction)
+                    assert.equal(
+                      gestureInputs.length,
+                      1,
+                      'Scroll key input was absent or duplicated',
                     )
                     gestures.push({
                       key,
-                      trusted: true,
-                      delivered: true,
                       expectedBytes: expected,
-                      events: nativeKeyEvents,
-                      inputPrefixHistory: structuredClone(
-                        inputs
-                          .filter(
-                            (input) =>
-                              input.action === inputAction ||
-                              input.action === 'solicited-native-terminal-protocol',
-                          )
-                          .slice(-8),
-                      ),
+                      action: inputAction,
+                      beforeInputCount: beforeGesture.inputCount,
+                      afterInputCount: afterGesture.inputCount,
+                      inputRecord: structuredClone(gestureInputs[0]),
                     })
                   }
                   const awayMarkersBefore = targetMarkers
@@ -1181,17 +1184,15 @@ async function run() {
                     return markers.length > 0 && markers.join('|') !== awayMarkersBefore.join('|')
                   })
                   const awayMarkers = await readMarkers()
+                  const awayBeforeActivation = await state()
                   assert.equal(
                     await evaluate('window.claudeProductionCallers.activateRememberedHint()'),
                     false,
                   )
                   const awayState = await state()
-                  assert.deepEqual(awayState.opened, initialOpened, 'Away stale hint opened a URL')
-                  assert.equal(
-                    awayState.inputCount,
-                    initialInputCount,
-                    'Away stale hint leaked input',
-                  )
+                  assert.deepEqual(awayState.opened, awayBeforeActivation.opened)
+                  assert.equal(awayState.inputCount, awayBeforeActivation.inputCount)
+                  assert.equal(awayState.inputCount, initialInputCount + 1)
                   await capture('scroll-away')
                   const awaySize = await nativeSize()
                   const away = {
@@ -1216,22 +1217,19 @@ async function run() {
                     targetMarkers,
                     'Native scroll did not return to the captured transcript position',
                   )
+                  const returnedBeforeActivation = await state()
                   assert.equal(
                     await evaluate('window.claudeProductionCallers.activateRememberedHint()'),
                     false,
                   )
                   const returnedState = await state()
-                  assert.deepEqual(
-                    returnedState.opened,
-                    initialOpened,
-                    'Returned stale hint opened a URL',
-                  )
-                  assert.equal(
-                    returnedState.inputCount,
-                    initialInputCount,
-                    'Returned stale hint leaked input',
-                  )
+                  assert.deepEqual(returnedState.opened, returnedBeforeActivation.opened)
+                  assert.equal(returnedState.inputCount, returnedBeforeActivation.inputCount)
+                  assert.equal(returnedState.inputCount, initialInputCount + 2)
                   await capture('scroll-return')
+                  const measuredKeys = await evaluate(
+                    'window.claudeProductionCallers.endMeasuredKeys()',
+                  )
                   assert.equal(returnedState.displayedRemote, start.displayedRemote)
                   assert.deepEqual(returnedState.identity, start.identity)
                   assert.deepEqual(returnedState.owners, start.owners)
@@ -1278,14 +1276,30 @@ async function run() {
                   const dimensions = await nativeSize()
                   const outputEnd = output.length
                   const outputSegment = output.subarray(outputStart, outputEnd)
+                  assert.equal(measuredKeys.dropped, 0, 'Measured key recorder overflowed')
+                  assert.equal(
+                    measuredKeys.events.length,
+                    4,
+                    'Measured interval has extra key events',
+                  )
+                  gestures.forEach((gesture, index) => {
+                    gesture.events = measuredKeys.events.slice(index * 2, index * 2 + 2)
+                  })
                   const evidence = {
                     target,
                     targetMarkers,
                     gestures,
+                    measuredKeys,
+                    initialAdmission,
+                    inputAction: label + ':native-scroll:',
+                    inputStartIndex,
+                    inputEndIndex: inputs.length,
                     away,
                     returned: {
                       markers: returnedMarkers,
                       staleRejected: true,
+                      opened: returnedState.opened,
+                      inputCount: returnedState.inputCount,
                       owner: JSON.stringify(returnedState.identity),
                       owners: returnedState.owners,
                       display: returnedState.display,
@@ -1301,7 +1315,7 @@ async function run() {
                     initialInputCount,
                     finalOpened: [...activated.opened],
                     urlDelta: activated.opened.slice(initialOpened.length),
-                    inputHistory: structuredClone(inputs.slice(start.inputs.length)),
+                    inputHistory: structuredClone(inputs.slice(inputStartIndex)),
                     owner,
                     owners: start.owners,
                     display: start.display,
@@ -1311,6 +1325,7 @@ async function run() {
                       endOffset: outputEnd,
                       bytes: outputSegment.length,
                       sha256: createHash('sha256').update(outputSegment).digest('hex'),
+                      base64: output.toString('base64'),
                     },
                     modelRequestsAfterStart: activated.requests.length - requestCount,
                     alternateBufferChanged: /\x1b\[\?1049[hl]/.test(
@@ -1494,6 +1509,7 @@ async function run() {
             })
             throw error
           } finally {
+            await evaluate('window.claudeProductionCallers.endMeasuredKeys()').catch(() => {})
             diagnostics.renderer = await evaluate(
               'window.claudeProductionCallers.diagnostics()',
             ).catch((error) => ({ error: String(error) }))

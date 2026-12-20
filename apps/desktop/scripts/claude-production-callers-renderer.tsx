@@ -90,6 +90,34 @@ for (const type of ['keydown', 'keyup'] as const)
   window.addEventListener(
     type,
     (event) => {
+      if (measuredKeys) {
+        const terminal =
+          event.target instanceof Element
+            ? event.target.closest<HTMLElement>('[data-session-terminal]')
+            : null
+        if (measuredKeys.length < 4096)
+          measuredKeys.push({
+            type,
+            key: event.key,
+            code: event.code,
+            trusted: event.isTrusted,
+            repeat: event.repeat,
+            modifiers: {
+              alt: event.altKey,
+              ctrl: event.ctrlKey,
+              meta: event.metaKey,
+              shift: event.shiftKey,
+            },
+            terminalId: terminal?.dataset.sessionTerminal ?? null,
+            terminalInstanceCurrent: terminal === measuredTerminal,
+            targetTag: event.target instanceof Element ? event.target.tagName : null,
+            windowCurrent: event.view === window,
+            display: displayedOwnership(),
+            displayMatchesAnchor:
+              JSON.stringify(displayedOwnership()) === JSON.stringify(measuredDisplay),
+          })
+        else measuredKeysDropped++
+      }
       if (!diagnosticsEnabled) return
       const details = () => ({
         type,
@@ -110,8 +138,15 @@ for (const type of ['keydown', 'keyup'] as const)
     },
     true,
   )
-for (const type of ['focusin', 'blur', 'resize', 'scroll', 'visibilitychange'])
-  window.addEventListener(type, () => recordDiagnostic({ phase: 'surface-event', type }), true)
+for (const type of ['focusin', 'blur', 'resize', 'visibilitychange'])
+  window.addEventListener(
+    type,
+    () => {
+      recordMeasuredInvalidation({ type, display: displayedOwnership() })
+      recordDiagnostic({ phase: 'surface-event', type })
+    },
+    true,
+  )
 const diagnosticObserver = new MutationObserver((mutations) => {
   if (!diagnosticsEnabled) return
   const relevant = mutations.filter((mutation) => {
@@ -124,6 +159,20 @@ const diagnosticObserver = new MutationObserver((mutations) => {
       )
     )
   })
+  if (measuredInvalidations) {
+    if (document.querySelector<HTMLElement>('[data-session-terminal]') !== measuredTerminal)
+      recordMeasuredInvalidation({ type: 'terminal-instance-changed' })
+    if (
+      relevant.some((mutation) => {
+        const target =
+          mutation.target instanceof Element ? mutation.target : mutation.target.parentElement
+        return target?.matches(
+          '[data-displayed-remote], [data-displayed-login], [data-displayed-caller]',
+        )
+      })
+    )
+      recordMeasuredInvalidation({ type: 'display-mutated', display: displayedOwnership() })
+  }
   if (relevant.length) recordDiagnostic({ phase: 'dom-mutation', mutations: relevant.length })
 })
 diagnosticObserver.observe(document.documentElement, {
@@ -154,6 +203,16 @@ const displayedOwnership = () => {
   }
 }
 let pointerEvents: Record<string, unknown>[] | null = null
+let measuredKeys: Record<string, unknown>[] | null = null
+let measuredInvalidations: Record<string, unknown>[] | null = null
+let measuredTerminal: HTMLElement | null = null
+let measuredDisplay: Record<string, unknown> | null = null
+let measuredKeysDropped = 0
+const recordMeasuredInvalidation = (event: Record<string, unknown>) => {
+  if (!measuredInvalidations) return
+  if (measuredInvalidations.length < 4096) measuredInvalidations.push(event)
+  else measuredKeysDropped++
+}
 window.addEventListener(
   'pointerdown',
   (event) => {
@@ -188,6 +247,24 @@ window.addEventListener(
 )
 const api = {
   displayedOwnership,
+  beginMeasuredKeys() {
+    if (measuredKeys) throw new Error('Measured key observation already armed')
+    measuredKeys = []
+    measuredInvalidations = []
+    measuredTerminal = document.querySelector<HTMLElement>('[data-session-terminal]')
+    if (!measuredTerminal) throw new Error('Measured terminal is absent')
+    measuredDisplay = displayedOwnership()
+    measuredKeysDropped = 0
+  },
+  endMeasuredKeys() {
+    const events = measuredKeys
+    const invalidations = measuredInvalidations
+    measuredKeys = null
+    measuredInvalidations = null
+    measuredTerminal = null
+    measuredDisplay = null
+    return { events, invalidations, dropped: measuredKeysDropped }
+  },
   beginPointerObservation() {
     if (pointerEvents) throw new Error('Pointer observation already armed')
     pointerEvents = []
@@ -276,6 +353,12 @@ const api = {
     const pane = document.querySelector<HTMLElement>('[data-pane="fixture"]')!
     rememberedHint = discoverHostHintTargets(pane).find((target) => target.label === url)
     if (!rememberedHint) throw new Error('No current link target')
+    return {
+      target: rememberedHint.label,
+      terminalId:
+        pane.querySelector<HTMLElement>('[data-session-terminal]')?.dataset.sessionTerminal,
+      display: displayedOwnership(),
+    }
   },
   activateRememberedHint() {
     return rememberedHint ? activateHostHint(rememberedHint) : false
