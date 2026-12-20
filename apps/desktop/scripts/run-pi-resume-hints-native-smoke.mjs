@@ -801,8 +801,12 @@ try {
       await settle()
       const focusedForHints = await wait(async () => {
         const current = await proof()
-        return current.writes.length > beforeFocusPreparation.writes.length && current
-      }, 'owned native focus-out protocol delivery')
+        return (
+          current.writes.length > beforeFocusPreparation.writes.length &&
+          current.offset > beforeFocusPreparation.offset &&
+          current
+        )
+      }, 'owned native focus-out protocol delivery and redraw')
       const focusWrites = focusedForHints.writes.slice(beforeFocusPreparation.writes.length)
       assert.deepEqual(focusWrites, [{ id: state.terminalId, data: '\x1b[O' }])
       const focusPreparation = {
