@@ -40,6 +40,7 @@ const resizes: Array<{ id: string; cols: number; rows: number; at: number; outpu
   []
 type ClaudeContext = Awaited<ReturnType<typeof createClaudeTuiContext>>
 type OwnedContext = {
+  vault: string
   remote: string
   context: ClaudeContext
   capabilities?: ReturnType<typeof agentCapabilities>
@@ -124,6 +125,7 @@ const closeContext = (owner: OwnedContext) =>
 const contextSnapshots = () =>
   contexts.map((owner) => ({
     remote: owner.remote,
+    vault: owner.vault,
     sessionId: owner.sessionId,
     terminalId: owner.terminalId,
     registered: owner.registered,
@@ -601,6 +603,7 @@ async function run() {
               },
             })
             const owner: OwnedContext = {
+              vault: ctx.vault,
               remote: ownerRemote,
               context: ctx,
               sessionId: '',
@@ -1240,7 +1243,13 @@ async function run() {
                       events: await evaluate(
                         'window.claudeProductionCallers.endPointerObservation()',
                       ),
-                      point: { x: point.x, y: point.y },
+                      point: {
+                        x: point.x,
+                        y: point.y,
+                        row: point.row,
+                        minColumn: point.minColumn,
+                        maxColumn: point.maxColumn,
+                      },
                     }
                   } finally {
                     pendingPointer = null
@@ -1271,6 +1280,7 @@ async function run() {
         } finally {
           entry.contexts = scenarioOwners.map((owner) => ({
             remote: owner.remote,
+            vault: owner.vault,
             sessionId: owner.sessionId,
             terminalId: owner.terminalId,
             terminalOwner: owner.identity,

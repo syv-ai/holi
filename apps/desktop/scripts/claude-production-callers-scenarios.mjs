@@ -174,7 +174,7 @@ function pointerState(state) {
   return structuredClone({ display, identity, owners, inputs, opened })
 }
 
-function assertPointerEvidence(evidence, display, identity, owners) {
+function assertPointerEvidence(evidence, display, identity, owners, retained) {
   assert(
     Array.isArray(evidence) && evidence.length === 2,
     'Complete HTTP/HTTPS pointer evidence is required',
@@ -192,7 +192,14 @@ function assertPointerEvidence(evidence, display, identity, owners) {
       'Pointer opened history is absent',
     )
     assert(Array.isArray(state.inputs), 'Complete raw pointer input history is required')
-    for (const input of state.inputs)
+    if (retained)
+      assert.deepEqual(
+        state.inputs,
+        retained.inputs.slice(0, state.inputs.length),
+        'Pointer history is not the exact retained raw input prefix',
+      )
+    const counters = new Map()
+    for (const input of state.inputs) {
       assert(
         typeof input.id === 'string' &&
           input.id &&
@@ -201,8 +208,51 @@ function assertPointerEvidence(evidence, display, identity, owners) {
           input.data,
         'Raw pointer input is invalid',
       )
+      if (retained)
+        assert(
+          retained.owners.some(
+            (owner) =>
+              owner.terminalId === input.id &&
+              owner.sessionId === owner.terminalOwner?.sessionId &&
+              owner.terminalOwner?.nativePid === owner.terminalOwner?.process?.pid &&
+              Number.isInteger(owner.terminalOwner?.process?.pid) &&
+              owner.terminalOwner.process.pid > 0 &&
+              typeof owner.terminalOwner.process.started === 'string' &&
+              owner.terminalOwner.process.started.length > 0,
+          ),
+          'Pointer input terminal has no retained physical owner',
+        )
+      if (input.action !== 'solicited-native-terminal-protocol') continue
+      const counts = counters.get(input.id) ?? {
+        cursorReplies: 0,
+        secondaryReplies: 0,
+        statusReplies: 0,
+      }
+      const admission = input.admission
+      assert(typeof admission?.output === 'string', 'Pointer protocol admission is absent')
+      if (/^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.test(input.data)) counts.cursorReplies++
+      else if (input.data === '\x1b[>0;276;0c') counts.secondaryReplies++
+      else if (input.data === '\x1b[0n') counts.statusReplies++
+      for (const [field, query] of [
+        ['cursorReplies', /\x1b\[6n/g],
+        ['secondaryReplies', /\x1b\[>0?c/g],
+        ['statusReplies', /\x1b\[5n/g],
+      ]) {
+        assert.equal(
+          admission[field],
+          counts[field],
+          'Pointer protocol counter was replayed or skipped',
+        )
+        assert(
+          counts[field] <= (admission.output.match(query)?.length ?? 0),
+          'Pointer protocol query budget exceeded',
+        )
+      }
+      counters.set(input.id, counts)
+    }
   }
-  const assertInputs = (before, after) => {
+  const assertInputs = (before, after, point) => {
+    let remaining = 4
     assert(after.length >= before.length, 'Pointer input history was truncated')
     assert.deepEqual(after.slice(0, before.length), before, 'Pointer raw input history was altered')
     for (const input of after.slice(before.length)) {
@@ -211,11 +261,29 @@ function assertPointerEvidence(evidence, display, identity, owners) {
         'solicited-native-terminal-protocol',
         'Pointer leaked user input to a PTY',
       )
+      assert(
+        owners.some((owner) => owner.terminalId === input.id),
+        'Pointer protocol terminal is not owned',
+      )
       const admission = input.admission
       assert(typeof admission?.output === 'string', 'Pointer protocol admission is absent')
       const output = admission.output
       const cursor = /^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.exec(input.data)
       const mouse = /^\x1b\[<(0|35);([1-9][0-9]{0,2});([1-9][0-9]{0,2})(M|m)$/.exec(input.data)
+      if (mouse) {
+        assert(point, 'Mouse protocol arrived outside a pointer interaction')
+        assert.deepEqual(
+          admission.pointer,
+          {
+            row: point.row,
+            minColumn: point.minColumn,
+            maxColumn: point.maxColumn,
+            remaining,
+          },
+          'Mouse protocol did not consume the interaction coordinate budget',
+        )
+        remaining--
+      }
       const budget = (count, query) =>
         Number.isInteger(count) && count > 0 && count <= (output.match(query)?.length ?? 0)
       const enabled = (mode) =>
@@ -239,6 +307,14 @@ function assertPointerEvidence(evidence, display, identity, owners) {
       )
     }
   }
+  if (retained)
+    assert.equal(
+      evidence[0].before.inputs.filter(
+        (input) => input.action !== 'solicited-native-terminal-protocol',
+      ).length,
+      retained.initialInputCount,
+      'Initial pointer history did not retain the earlier user inputs',
+    )
   for (const entry of evidence) {
     assert(protocols.delete(entry.protocol), 'Duplicate or unexpected pointer protocol')
     assert.equal(entry.url, entry.protocol + '://example.invalid/holi-1169-recovery')
@@ -309,7 +385,7 @@ function assertPointerEvidence(evidence, display, identity, owners) {
         modified ? [...before.opened, entry.url] : before.opened,
         'Pointer did not preserve the exact opened history',
       )
-      assertInputs(before.inputs, interaction.after.inputs)
+      assertInputs(before.inputs, interaction.after.inputs, interaction.point)
       before = interaction.after
     }
     previous = before
@@ -934,6 +1010,25 @@ export function assertClaudeProductionReceipt(report) {
       const originalContext = scenario.contexts.find(
         (context) => context.remote === scenario.identity.remote,
       )
+      assert.equal(
+        scenario.identity.remote,
+        scenario.vaultEvidence.initialRemote,
+        'Pointer remote differs from the original physical owner',
+      )
+      const originalOwner = scenario.vaultEvidence.initialOwners.find(
+        (owner) => owner.remote === scenario.identity.remote,
+      )
+      assert(originalContext && originalOwner, 'Original pointer context is absent')
+      assert.deepEqual(
+        physicalIdentity(originalOwner),
+        physicalIdentity({ ...originalContext, ...originalContext.terminalOwner.process }),
+        'Selected context differs from original physical owner',
+      )
+      assert(
+        typeof originalContext.vault === 'string' && originalContext.vault.length > 0,
+        'Owned vault path is absent',
+      )
+      assert(Array.isArray(report.inputs), 'Complete retained raw input log is absent')
       assertPointerEvidence(
         scenario.pointerEvidence,
         {
@@ -941,7 +1036,7 @@ export function assertClaudeProductionReceipt(report) {
           theme: scenario.theme,
           login: 'synthetic-fixture-A',
           remote: scenario.identity.remote,
-          vault: originalContext?.context?.vault?.root,
+          vault: originalContext.vault,
           provider: 'claude',
           sessionId: scenario.identity.sessionId,
           terminalId: scenario.identity.terminalId,
@@ -949,6 +1044,11 @@ export function assertClaudeProductionReceipt(report) {
         },
         physicalIdentity({ ...scenario.identity, ...scenario.identity.terminalOwner.process }),
         scenario.vaultEvidence.initialOwners,
+        {
+          inputs: report.inputs,
+          owners: report.scenarios.flatMap((entry) => entry.contexts ?? []),
+          initialInputCount: scenario.vaultEvidence.activation.inputCount,
+        },
       )
       const resize = scenario.resizeEvidence
       const resizedEvents = resize?.orderedResizes ?? []
