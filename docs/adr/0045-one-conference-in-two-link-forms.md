@@ -24,11 +24,14 @@ Holi already uses the link in the event's text, the long one.
 
 ## Options considered
 
-- The mail's link matches when it equals Calendar's structured link, or the link Holi
-  reads as the event's conference: the structured link when it is a recognized
-  conference URL, otherwise the first recognized conference link in the event's
-  description (or location). Nothing new is trusted; both are links Calendar itself
-  holds for the event, and the second is the one Join already opens.
+- The mail's link matches when it equals Calendar's structured link, or, when that
+  structured link is Teams' short meeting form or absent, the first recognized conference
+  link in the event's description (or location). Both are links Calendar itself holds for
+  the event, and the second is the one Join already opens for a Teams short-link event.
+- The same, with any unrecognized structured link letting the description vouch: a
+  Webex or other add-on room would then be matched by whatever Teams or Zoom link its
+  text carries. Wrongly answering a mail is worse than refusing it, and the only
+  evidence of two forms is Teams.
 - Teach Holi that a Teams short link and a long link name the same meeting: there is no
   documented mapping between the two forms (the short one carries a numeric meeting ID
   and passcode, the long one a thread ID), so it would be a guess.
@@ -39,25 +42,38 @@ Holi already uses the link in the event's text, the long one.
 
 ## Decision
 
-One rule decides whether the mail's link is the event's conference, and every
-comparison between a mail and a Calendar copy uses it: the first check on a single
-event, the proof that a same-sequence update reached Calendar, and a series occurrence
-that followed its organizer's newer master. A comparison between two Calendar copies
-(an occurrence and its master, and the stored proof of a written response) compares like
-with like and is unchanged.
+One rule decides whether the mail's link is the event's conference, and every comparison
+between a mail and a Calendar copy uses it: the first check on a single event, the proof
+that a same-sequence update reached Calendar, and whether a series master newer than the
+mail changed its room. The mail's link matches Calendar's structured link, or the first
+recognized conference link in the event's description or location when the structured
+link is absent or Teams' short meeting form (`https://teams.microsoft.com/meet/<digits>`).
+The short form stays unrecognized as a conference link, so Join keeps opening the long
+one. When the structured link is anything else, the description does not count, and a
+description is read only for its first recognized conference link.
 
-The rule does not widen past those two links. When the structured link is a recognized
-conference URL, a different link in the description does not count, so an old link left in
-the text cannot vouch for a stale mail; a description is read only for its first
-recognized conference link.
+Comparisons between two Calendar copies (the stored proof of a written response, and
+whether an occurrence followed its newer master's room) take each copy's link the same
+way: the structured link, else the first link in its text. The occurrence check used to
+compare the occurrence's structured link with the master's text link, which never agree
+for Teams; it now compares like with like. One case became stricter: a master with only
+an unrecognized structured link and no link in its text used to count as having no room,
+so any occurrence passed; now its room counts, and an occurrence in another room is not
+offered.
 
 ## Consequences
 
-The real Teams thread offers Accept, Maybe and Decline (checked in a development build on
-that thread). A mail whose link is in neither place is still refused, and so is one whose
-link Calendar keeps only in its text beside a recognized structured room. A Calendar copy
-whose description still carries an old link first, with an unrecognized structured link,
-would match a mail with that old link at the same sequence. The sequence check comes
-first, and an organizer's update is expected to replace the description (not verified),
-so this needs a copy Calendar never updated at an unchanged sequence; it is accepted as
-the cost of the rule. See [Google](../features/google.md).
+Verified on the real thread: the single-event check, in a development build carrying the
+one-line precursor of this rule (the mail's link may also equal the link in the event's
+text), turned the refusal into Accept, Maybe and Decline. Not verified against Google: the
+same-sequence update and series paths, which rest on tests only, and the shape of
+`conferenceData` for Teams events beyond that one thread.
+
+A mail whose link is in neither place is still refused, as is one whose link Calendar
+keeps only in its text beside a recognized or non-Teams structured room, or second in its
+text. The remaining gap is now reachable only for Teams short-link events: a Calendar copy
+whose description still carries an old link first would match a mail with that old link at
+the same sequence. The sequence check comes first, and an organizer's update is expected
+to replace the description (not verified), so this needs a copy Calendar never updated at
+an unchanged sequence; it is accepted as the cost of the rule. See
+[Google](../features/google.md).

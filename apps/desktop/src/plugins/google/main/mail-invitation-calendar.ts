@@ -35,6 +35,7 @@ import {
   googleEventUrl,
   httpsLink,
   providerConferenceUrl,
+  teamsShortMeetingUrl,
 } from '../shared/meeting-links'
 
 type CalendarReadApi = Pick<GoogleApi, 'get'>
@@ -2106,9 +2107,12 @@ function eventConference(event: RawEvent) {
 }
 
 function sameConference(link: string | null, event: RawEvent) {
+  const structured = httpsLink(structuredConference(event))
   return (
     link !== null &&
-    (link === httpsLink(structuredConference(event)) || link === mailConference(event).url)
+    (link === structured ||
+      ((structured === null || teamsShortMeetingUrl(structured)) &&
+        link === mailConference(event).url))
   )
 }
 
