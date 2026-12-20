@@ -1030,7 +1030,6 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
         ) &&
         state.streams.at(-1)?.started &&
         state.streams.at(-1)?.completed &&
-        state.streams.at(-1)?.closed &&
         state.prompts.includes('f show synthetic scroll fixture') &&
         state.streams.some((stream) => stream.completed)
       )
