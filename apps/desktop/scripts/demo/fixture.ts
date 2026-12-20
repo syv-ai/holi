@@ -32,6 +32,8 @@ let recording: Page | null = null
 let region: Region | null = null
 let recordingStartedAt = 0
 let firstStepAt: number | null = null
+let lastStepAt: number | null = null
+let captions: { title: string; start: number; end: number }[] = []
 
 export const test = base.extend<{ page: Page }>({
   page: async ({}, use, testInfo) => {
@@ -65,8 +67,16 @@ export const test = base.extend<{ page: Page }>({
         recording = null
         const cropped = region
         const start = firstStepAt === null ? 0 : (firstStepAt - recordingStartedAt) / 1000
+        const end = lastStepAt === null ? undefined : (lastStepAt - recordingStartedAt) / 1000
+        const stepCaptions = captions
         region = null
         firstStepAt = null
+        lastStepAt = null
+        captions = []
+        let captionRender: { images: string[]; band: number } | null = null
+        if (cropped && stepCaptions.length > 0) {
+          captionRender = await renderCaptions(page, stepCaptions, cropped, testInfo.outputDir)
+        }
         const closed = await Promise.race([
           app.close().then(() => true),
           new Promise<false>((done) => setTimeout(() => done(false), 15_000)),
@@ -74,7 +84,16 @@ export const test = base.extend<{ page: Page }>({
         if (!closed && pid !== undefined) process.kill(pid, 'SIGKILL')
         const raw = testInfo.outputPath('raw.webm')
         await page.video()?.saveAs(raw)
-        await finishVideo(raw, testInfo.outputPath('video.webm'), start, cropped)
+        await finishVideo(
+          raw,
+          testInfo.outputPath('video.webm'),
+          start,
+          cropped,
+          end,
+          stepCaptions,
+          captionRender,
+        )
+        await Promise.all((captionRender?.images ?? []).map((path) => rm(path, { force: true })))
       }
     } finally {
       await rm(root, { recursive: true, force: true })
@@ -101,11 +120,25 @@ test.step = Object.assign(
     step(
       title,
       async (info) => {
-        const caption = await recording?.screencast.showOverlay(captionHtml(title))
-        if (recording) firstStepAt ??= performance.now()
+        const active = recording
+        const started = performance.now()
+        let caption:
+          Awaited<ReturnType<NonNullable<typeof active>['screencast']['showOverlay']>> | undefined
+        if (active && !region) caption = await active.screencast.showOverlay(captionHtml(title))
+        if (active) firstStepAt ??= started
         try {
           return await body(info)
         } finally {
+          const ended = performance.now()
+          if (active) {
+            lastStepAt = ended
+            if (region)
+              captions.push({
+                title,
+                start: (started - recordingStartedAt) / 1000,
+                end: (ended - recordingStartedAt) / 1000,
+              })
+          }
           await caption?.dispose()
         }
       },
@@ -115,7 +148,7 @@ test.step = Object.assign(
 )
 
 function captionHtml(title: string): string {
-  const text = title.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+  const text = escapeHtml(title)
   const frame = region ?? { x: 0, y: 0, ...SIZE }
   const lift = region ? 16 : CAPTION_BAND
   return `<div style="position: absolute; left: ${frame.x + frame.width / 2}px;
@@ -123,6 +156,68 @@ function captionHtml(title: string): string {
     width: max-content; max-width: ${Math.min(frame.width - 32, SIZE.width * 0.8)}px;
     padding: 8px 16px; border-radius: 8px; background: rgba(0, 0, 0, 0.78); color: white;
     font: 500 20px/1.3 system-ui, sans-serif; text-align: center;">${text}</div>`
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+}
+
+async function renderCaptions(
+  page: Page,
+  steps: { title: string }[],
+  box: Region,
+  directory: string,
+): Promise<{ images: string[]; band: number }> {
+  const images: string[] = []
+  let band = 0
+  for (const step of steps) {
+    await page.setContent(
+      `<html><body style="margin:0;background:transparent"><div id="caption" style="box-sizing:border-box;width:${box.width - 32}px;margin:16px auto;padding:8px 16px;font:500 20px/1.3 system-ui,sans-serif">${escapeHtml(step.title)}</div></body></html>`,
+    )
+    band = Math.max(band, Math.ceil((await page.locator('#caption').boundingBox())!.height) + 32)
+  }
+  for (const [index, step] of steps.entries()) {
+    await page.setContent(`<html><body style="margin:0;background:transparent"><div id="caption"
+      style="box-sizing:border-box;width:${box.width - 32}px;margin:16px auto;padding:8px 16px;
+      border-radius:8px;background:rgba(0,0,0,.78);color:white;font:500 20px/1.3 system-ui,sans-serif;
+      text-align:center">${escapeHtml(step.title)}</div></body></html>`)
+    const caption = page.locator('#caption')
+    const height = Math.ceil((await caption.boundingBox())!.height) + 32
+    const image = join(directory, `caption-${index}.png`)
+    await page.screenshot({
+      path: image,
+      omitBackground: true,
+      clip: { x: 0, y: 0, width: box.width, height },
+    })
+    images.push(image)
+  }
+  return { images, band }
+}
+
+function captionFilter(
+  box: Region,
+  steps: { start: number; end: number }[],
+  render: { images: string[]; band: number } | null,
+): string[] {
+  if (steps.length === 0 || !render)
+    return ['-vf', `crop=${box.width}:${box.height}:${box.x}:${box.y}`]
+  const band = render.band
+  const graph = [
+    `[0:v]crop=${box.width}:${box.height}:${box.x}:${box.y},pad=${box.width}:${box.height + band}:0:0:black[base]`,
+  ]
+  let current = 'base'
+  const inputs: string[] = []
+  for (const [index, step] of steps.entries()) {
+    inputs.push('-loop', '1', '-i', render.images[index]!)
+    const next = `v${index}`
+    graph.push(`[${index + 1}:v]format=rgba[caption${index}]`)
+    graph.push(
+      `[${current}][caption${index}]overlay=0:${box.height}:enable='between(t,${step.start.toFixed(3)},${step.end.toFixed(3)})'[${next}]`,
+    )
+    current = next
+  }
+  graph.push(`[${current}]format=yuv420p[out]`)
+  return [...inputs, '-filter_complex', graph.join(';'), '-map', '[out]']
 }
 
 export async function crop(target: Locator): Promise<void> {
@@ -143,11 +238,20 @@ export async function crop(target: Locator): Promise<void> {
   await target.page().screencast.showActions({ ...ACTIONS, style: { title: 'display: none' } })
 }
 
-async function finishVideo(raw: string, to: string, start: number, box: Region | null) {
-  const filter = box ? ['-vf', `crop=${box.width}:${box.height}:${box.x}:${box.y}`] : []
+export async function finishVideo(
+  raw: string,
+  to: string,
+  start: number,
+  box: Region | null,
+  end?: number,
+  steps: { title: string; start: number; end: number }[] = [],
+  render: { images: string[]; band: number } | null = null,
+) {
+  const relativeSteps = steps.map((step) => ({ start: step.start - start, end: step.end - start }))
+  const filter = box ? captionFilter(box, relativeSteps, render) : []
   const part = `${to}.part.webm`
   try {
-    await encode(raw, part, start, filter)
+    await encode(raw, part, start, filter, end)
   } catch (error) {
     await rm(part, { force: true })
     await rename(raw, to)
@@ -160,15 +264,16 @@ async function finishVideo(raw: string, to: string, start: number, box: Region |
   await rm(raw)
 }
 
-async function encode(from: string, to: string, start: number, filter: string[]) {
+async function encode(from: string, to: string, start: number, filter: string[], end?: number) {
   await promisify(execFile)('ffmpeg', [
     '-v',
     'error',
     '-y',
-    '-i',
-    from,
     '-ss',
     start.toFixed(3),
+    '-i',
+    from,
+    ...(end === undefined ? [] : ['-t', Math.max(0, end - start).toFixed(3)]),
     ...filter,
     '-c:v',
     'libvpx-vp9',
