@@ -87,7 +87,9 @@ const NOT_PLAIN =
 
 const PLAIN_CHAR = /[\p{L}\p{N}@._+:/,=%-]/u
 const HARMLESS_REDIRECT = /^2>(?:&1|\/dev\/null)(?=[ \t\n]|$)/
-const HERE_TAG = /^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|([\w.-]+))(?=[ \t\n]|$)/
+const HERE_TAG = /^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|\\([\w.-]+)|([\w.-]+))(?=[ \t\n]|$)/
+const SEND_OPTIONS = {"values":["to","subject","draft","at","zone","account","body"],"many":["attach","cc","bcc"],"flags":["replace"]}
+const EVERY_COMMAND = { values: ['vault', 'fields'], flags: ['json'] }
 
 function literalSend(command) {
   const words = []
@@ -111,7 +113,7 @@ function literalSend(command) {
     } else if (word === null && c === '<') {
       const tag = HERE_TAG.exec(rest)
       if (tag === null || here !== null) return null
-      here = { dash: tag[1] === '-', tag: tag[2] ?? tag[3] ?? tag[4], expands: tag[4] !== undefined }
+      here = { dash: tag[1] === '-', tag: tag[2] ?? tag[3] ?? tag[4] ?? tag[5], expands: tag[5] !== undefined }
       i += tag[0].length
     } else if (c === "'" || c === '"') {
       const end = command.indexOf(c, i + 1)
@@ -120,7 +122,7 @@ function literalSend(command) {
       if (/[\n\r\uE000\uE100\uE101]/.test(text) || (c === '"' && /[$`\\]/.test(text))) return null
       word = (word ?? '') + text
       i = end + 1
-    } else if (PLAIN_CHAR.test(c)) {
+    } else if (PLAIN_CHAR.test(c) && !(word === null && c === '=')) {
       word = (word ?? '') + c
       i++
     } else {
@@ -135,10 +137,32 @@ function literalSend(command) {
     const lines = after.split('\n')
     const close = lines.findIndex((line) => (here.dash ? line.replace(/^\t+/, '') : line) === here.tag)
     if (close < 0 || lines.slice(close + 1).join('').trim() !== '') return null
-    if (here.expands && /`|\$\(/.test(lines.slice(0, close).join('\n'))) return null
+    if (here.expands && /[`$\\]/.test(after)) return null
   }
-  if (!/^(?:.*\/)?holi(?:\.exe)?$/i.test(words[0] ?? '') || words[1] !== 'google' || words[2] !== 'send') return null
-  return { words: words.slice(3), body: here !== null }
+  if (words[0] !== 'holi' || words[1] !== 'google' || words[2] !== 'send') return null
+  const options = optionsIn(words.slice(3))
+  return options === null ? null : { options, body: here !== null }
+}
+
+function optionsIn(words) {
+  const options = {}
+  for (let i = 0; i < words.length; i++) {
+    const option = /^--([A-Za-z][A-Za-z0-9-]*)(?:=(.*))?$/s.exec(words[i])
+    if (option === null) return null
+    const [, name, inline] = option
+    const many = SEND_OPTIONS.many.includes(name)
+    if (SEND_OPTIONS.flags.includes(name) || EVERY_COMMAND.flags.includes(name)) {
+      if (inline !== undefined || Object.hasOwn(options, name)) return null
+      options[name] = []
+      continue
+    }
+    if (!many && !SEND_OPTIONS.values.includes(name) && !EVERY_COMMAND.values.includes(name)) return null
+    if (!many && Object.hasOwn(options, name)) return null
+    const value = inline ?? words[++i] ?? ''
+    if (value === '' || value.startsWith('-')) return null
+    options[name] = [...(options[name] ?? []), value]
+  }
+  return options
 }
 
 function valuesOf(words, name) {
@@ -152,23 +176,14 @@ function valuesOf(words, name) {
 
 const SCHEDULE_VALUE = /^[A-Za-z0-9@._+:\/,-]+$/
 
-function scheduleIn({ words, body }) {
-  if (body) return null
-  const read = { draft: [], at: [], zone: [], to: [], cc: [], bcc: [] }
-  let replace = false
-  for (let i = 0; i < words.length; i++) {
-    const option = /^--([a-z]+)(?:=(.*))?$/s.exec(words[i])
-    if (option === null) return null
-    const [, name, inline] = option
-    if (name === 'replace' && inline === undefined) {
-      replace = true
-      continue
-    }
-    if (!Object.hasOwn(read, name)) return null
-    const value = inline ?? words[++i] ?? ''
-    if (!(name === 'at' ? /^[0-9T: -]+$/ : SCHEDULE_VALUE).test(value) || value.startsWith('-')) return null
-    read[name].push(value)
-  }
+const SCHEDULES = ['draft', 'at', 'zone', 'to', 'cc', 'bcc', 'replace']
+
+function scheduleIn({ options, body }) {
+  if (body || Object.keys(options).some((name) => !SCHEDULES.includes(name))) return null
+  const read = { draft: [], at: [], zone: [], to: [], cc: [], bcc: [], ...options }
+  const replace = Object.hasOwn(options, 'replace')
+  for (const name of SCHEDULES.slice(0, -1))
+    if (read[name].some((value) => !(name === 'at' ? /^[0-9T: -]+$/ : SCHEDULE_VALUE).test(value))) return null
   const { draft, at, zone, to, cc, bcc } = read
   if (draft.length !== 1 || at.length !== 1 || zone.length !== 1 || to.length > 1) return null
   const when = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/.exec(at[0])
@@ -219,17 +234,17 @@ const SENDS_MAIL = (audience) =>
   'It cannot be recalled, so Holi asks every time — even if you have allowed ' +
   'this command before. The message text is on stdin and is not shown here.'
 
-function plainAudience(words) {
-  const attached = valuesOf(words, 'attach')
+function plainAudience(options) {
+  const attached = options.attach ?? []
   const attachments = attached.length ? ` It attaches: ${attached.join(', ')}.` : ''
-  if (words.some((word) => word === '--draft' || word.startsWith('--draft='))) {
+  if (Object.hasOwn(options, 'draft')) {
     return (
       'It sends a draft that already exists in Gmail. The recipients are in the ' +
       'draft rather than in this command, so open it in Drafts if you want to check them.' +
       attachments
     )
   }
-  const recipients = ['to', 'cc', 'bcc'].flatMap((name) => valuesOf(words, name)).filter(Boolean)
+  const recipients = ['to', 'cc', 'bcc'].flatMap((name) => options[name] ?? [])
   return (
     (recipients.length === 0
       ? 'Holi could not read the recipients out of this command, so check it before allowing.'
@@ -246,10 +261,10 @@ const MAIL_PROMPT = (command, _next, verb) => {
     kind = 'send-or-schedule'
     return SENDS_MAIL(`${audienceOf(command, verb)}${attachmentsOf(command)}`) + NOT_PLAIN
   }
-  if (plain.words.some((word) => /^--(?:at|zone|replace)(?:=|$)/.test(word)))
+  if (['at', 'zone', 'replace'].some((name) => Object.hasOwn(plain.options, name)))
     return schedulePrompt(scheduleIn(plain))
   kind = 'send'
-  return SENDS_MAIL(plainAudience(plain.words))
+  return SENDS_MAIL(plainAudience(plain.options))
 }
 
 const REACHES_A_HUMAN = {
@@ -332,7 +347,7 @@ function ansiEscape(text, at) {
 
 const KEYWORDS = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', 'time', 'command', 'builtin', 'exec'])
 const ONLY_READS_ITS_WORDS = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg'])
-const HOLI_WORD = /^(?:\$\{?HOLI_BIN\}?|(?:.*[\\/])?[Hh][Oo][Ll][Ii](?:\.[Ee][Xx][Ee])?)$/
+const HOLI_WORD = /^(?:\$\{?HOLI_BIN\}?|=?(?:.*[\\/])?[Hh][Oo][Ll][Ii](?:\.[Ee][Xx][Ee])?)$/
 const EXPANDS = /[`$]/
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 const RUNNERS = new Set(['env', 'nohup', 'nice', 'sudo', 'xargs', 'timeout', 'gtimeout', 'stdbuf', 'setsid'])

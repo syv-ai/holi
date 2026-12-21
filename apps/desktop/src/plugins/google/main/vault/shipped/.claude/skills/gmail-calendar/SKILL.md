@@ -306,7 +306,8 @@ it must name who gets the mail and when, and Holi refuses the command when the
 recipients or the zone do not match. Write every `send` as the examples
 here do: one `holi google send` command alone in its Bash call, each value
 written out, in single or double quotes where it has spaces. A composed send
-takes its body from a here-document, never from a pipe. Nothing else may be in
+takes its body from a here-document with a quoted delimiter (`<<'EOF'`), never
+from a pipe. The command starts with the bare word `holi`, not a path to it. Nothing else may be in
 the call: no other command before or after it, no `cd … &&`, no variable,
 substitution, backslash, brace or wildcard, no `--json`, `--account` or
 `--vault`, and no redirection but a trailing `2>&1`; a trailing `# comment` is

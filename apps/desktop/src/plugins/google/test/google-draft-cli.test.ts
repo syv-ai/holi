@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { emptyVaultSnapshot } from '@holi/shared'
@@ -174,7 +174,7 @@ function rig(scheduledSends?: ScheduledSends) {
     return registry.run(request.name, 'cli', context(remote, root, files), request.params)
   }
   const resolve = (argv: string[]) => resolveArgv(['google', ...argv], registry.commands(), null)
-  return { calls, run, resolve }
+  return { calls, run, resolve, commands: registry.commands() }
 }
 
 function rawMessage(call: { body?: unknown }): string {
@@ -452,6 +452,42 @@ describe('google draft CLI', () => {
       expect(schedule).not.toHaveBeenCalled()
     },
   )
+
+  it.each([
+    [['--draft=', '--to', 'eve@x.io', '--subject', 's']],
+    [['--draft', '', '--to', 'eve@x.io', '--subject', 's']],
+    [['--cc', '--draft', '--to', 'eve@x.io', '--subject', 's']],
+    [['--attach', '--draft', '--to', 'eve@x.io', '--subject', 's']],
+    [['--cc', '--draft=x', '--to', 'eve@x.io', '--subject', 's']],
+    [['--attach', '--to', '--to', 'eve@x.io', '--subject', 's']],
+    [['--attach', '--cc', '--cc', 'eve@x.io', '--to', 'ada@syv.ai', '--subject', 's']],
+    [['--to=--cc', '--subject', 's']],
+  ])('sends nothing when an option swallowed another or a draft id is empty: %j', async (argv) => {
+    const { calls, run } = rig()
+    await expect(run('vault/one', ['send', ...argv], 'body')).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    })
+    expect(calls).toEqual([])
+  })
+
+  it('keeps the send gate reading options as the CLI does', async () => {
+    const { commands } = rig()
+    const { cli } = commands.find((command) => command.name === 'google.send')!
+    const gate = await readFile(
+      new URL('../main/vault/shipped/.claude/hooks/google-send-gate.mjs', import.meta.url),
+      'utf8',
+    )
+    const table = JSON.parse(/^const SEND_OPTIONS = (\{.*\})$/m.exec(gate)![1]!) as {
+      values: string[]
+      many: string[]
+      flags: string[]
+    }
+    const sorted = (names: readonly (string | undefined)[]) => [...new Set(names)].sort()
+    expect(sorted(table.values)).toEqual(sorted([...cli!.values!, cli!.stdin, cli!.stdinUnless]))
+    expect(sorted(table.many)).toEqual(sorted(cli!.many!))
+    expect(sorted(table.flags)).toEqual(sorted(cli!.flags!))
+    expect(cli!.args).toEqual([])
+  })
 
   it('refuses an option send does not have', () => {
     const { resolve } = rig()

@@ -621,6 +621,13 @@ function sendParams(raw: unknown): ComposeWrite & {
   const p = paramsObject(raw)
   if (p.mail !== undefined) return { ...composeParams(raw), mayHaveGone: p.mayHaveGone === true }
   const draft = optionalStringParam(p, 'draft')
+  if (Object.hasOwn(p, 'draft') && draft === undefined)
+    throw new CapabilityError('BAD_REQUEST', '--draft needs a draft id')
+  for (const key of ['to', 'cc', 'bcc', 'attach']) {
+    const given = typeof p[key] === 'string' ? [p[key]] : Array.isArray(p[key]) ? p[key] : []
+    if (given.some((value) => typeof value === 'string' && value.startsWith('--')))
+      throw new CapabilityError('BAD_REQUEST', `--${key} needs a value, not another option`)
+  }
   const expectedAccountSub = expectedAccountParam(p)
   const scheduling = Object.hasOwn(p, 'at')
   if (!scheduling && (Object.hasOwn(p, 'zone') || Object.hasOwn(p, 'replace')))
