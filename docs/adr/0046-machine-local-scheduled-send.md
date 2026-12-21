@@ -46,10 +46,13 @@ vault and never on the draft. One coordinator in the process-wide Google owner r
 it. A clock on the activated vault (every 20 seconds, and once at activation) sends what is due
 through that vault's own connection, one check at a time: a check that is still running when the
 next one is due is joined, never run beside. Nothing fires for a vault that is not the activated
-one: its times pass and are held when it is next opened. A hold is announced once, by a
-desktop notification, to the vault it belongs to: at once when that vault is the activated one,
-and otherwise when it is next activated, so a hold made while another vault was open (an account
-change holds across vaults) is not silent. The schedule belongs to one machine;
+one: its times pass and are held when it is next opened. A hold is announced once. The announcement is a pull: the Google renderer
+asks main what is held and not yet announced (`google.announceHeldScheduled`) when its vault
+starts and whenever main signals a new hold, and only that answer marks an entry as announced,
+so a hold made before the renderer was listening, or while another vault was open (an account
+change holds across vaults), is still shown as a toast. Main also raises a desktop notification
+for a new hold on the activated vault, which the system shows only when no Holi window has the
+focus. The schedule belongs to one machine;
 another machine with the same vault and account knows nothing of it. Closing the last window
 quits Holi ([ADR 0038](0038-quit-on-last-window.md)) and nothing asks first, so mail scheduled
 for a time when Holi is not running is held as missed at the next start.
@@ -90,7 +93,10 @@ A draft that is sent or discarded by hand, through any door of `google.send` or
 `google.discardDraft`, goes through the same claim as the clock. While the clock is sending it,
 the send or discard by hand is refused; otherwise the entry is claimed first, so the clock stays
 off it, and success takes the schedule with it. A send by hand whose outcome is unknown leaves
-the entry held as unconfirmed, and any other failure puts the schedule back as it was.
+the entry held as unconfirmed, and any other failure, or a discard whose outcome is unknown,
+puts the schedule back as it was. When the schedule file cannot be read at all, a send or
+discard by hand goes ahead as if nothing were scheduled: refusing all mail would be worse than a
+stale entry, which is held as gone at its time.
 
 An account change holds everything scheduled on that connection, durably: disconnecting,
 removing, an expired grant, and a reconnect or relink all raise the accounts manager's change
@@ -100,23 +106,27 @@ same connection id, and the binding must still be current when the send is dispa
 **The agent.** `holi google send --draft <id> --at <local time> --zone <IANA zone>` with the
 draft's recipients repeated as `--to`, `--cc` and `--bcc` schedules instead of sending. It stays
 under the `send` verb because every vault's gate already asks for `send`, including vaults whose
-shipped hook predates this; a new verb would not be gated there. The gate reads those options
-from the words the shell hands to Holi, quotes and escapes taken away, which are the words main
-parses. It shows a date, time, zone and recipients only when the whole command is exactly one
-plain `holi google send` with `--draft`, `--at`, `--zone`, the recipients and at most `--replace`,
-all literal. Anything else makes it say that it could not read the command, show none of it, and
-say that the command may send now as well as later: a second command or a function or alias
-definition beside it, a pipe, `&`, a redirection or here-document, a variable or substitution, a
-brace or glob character, an option it does not know, an option given twice, or a value that
-starts with a dash. A `send` without a visible `--at` whose words could still expand into one is
-not called a plain send either. The hook names which of these it decided on stderr
-(`schedule`, `unreadable`, `send`, `send-or-schedule`), which is what its tests read. Main refuses the command unless the
+shipped hook predates this; a new verb would not be gated there. The gate has one rule
+for both of its confident answers. It says that a command sends now (kind `send`), or that it
+schedules, with the date, time, zone and recipients (kind `schedule`), only when the whole
+command is exactly one plain `holi google send` made of literal words: bare words and quoted
+text, a here-document body for a composed send, and at most a trailing comment or `2>&1`. It
+does not try to read more shell than that. Everything else that reaches `send` is answered
+without confidence, as `unreadable` when a schedule option is visible and `send-or-schedule`
+otherwise, and the prompt says the command may send now or later and that what is shown may not
+be everything: a second command, a function or alias definition, a pipe, `&`, any other
+redirection, a variable or substitution, `$'…'`, a backslash, a brace or glob character, an
+unterminated quote, a wrapper such as `bash -c`, `eval` or `xargs`. A schedule is `unreadable`
+too when it carries an option the gate does not know, one given twice, a value that starts with
+a dash or a date that does not exist. The hook names its answer on stderr, with the time and
+zone it read, which is what its tests read. The cost is that a body piped into `send`, common
+until now, gets the unsure prompt; the shipped skill tells the agent to use a here-document. Main refuses the command unless the
 recipients are the draft's and the zone is this machine's. Approval is given once, when
 scheduling; the fingerprint is what keeps it valid until the time. A draft that already has a
 time is refused unless the command carries `--replace`, which the gate's prompt states. Main
-treats `--at` as present whenever it is written: an empty or malformed time is refused, never
-read as a plain send, and so are `--zone` or `--replace` without `--at`. `send` refuses options
-it does not have.
+treats `--at` as present whenever it is written: an empty or malformed time is refused, never read as a plain send, and so are `--zone` or `--replace` without `--at`, and `--at` with
+`--attach`, a subject or a body. `send` and `reply` refuse options they do not have, so `reply
+--at` is refused instead of sent.
 
 Provisionally, an agent's cancel never deletes. `holi google cancel-scheduled` turns the entry
 into a held one, cancelled by the agent, and raises the same notification as any other hold; the
@@ -135,16 +145,22 @@ crash during the request leaves.
 
 An unconfirmed entry may already have been sent. The clock never sends it and it cannot be
 given a new time, by reschedule or by scheduling the draft again from the composer or the agent:
-the person can remove it, or send it now after being told it may have gone. Send
-now refuses for a minute after the claim, three times the request timeout, so the first request
-has ended one way or the other, and then reads the draft first. Gmail removes a sent draft, so a
+the person can remove it, or send it after being told it may have gone, with Send now
+under Scheduled or Send in the composer, which ask first. Both refuse for a minute after the
+claim, three times the request timeout, so the first request has ended one way or the other,
+and then read the draft first. The agent's `send --draft` on such an entry is refused with
+those words, as it has nobody to ask. Gmail removes a sent draft, so a
 send that did go through is found as gone and is not sent twice.
 
 **A lost schedule.** A schedule file that cannot be read is set aside under a timestamped name
 (`google-scheduled-sends.json.unreadable-<time>`, each kept) and the schedule starts empty.
-Nothing is sent from it, and the person is told once that the schedule was lost and that the
-drafts are still in Gmail Drafts. A file written by a newer Holi is left exactly as it is:
-listing and scheduling are refused with words that say to update, and the clock sends nothing.
+Nothing is sent from it. Holi says once that the schedule was lost and that the drafts are still
+in Gmail Drafts, as a toast if the renderer is listening at that moment and as a desktop
+notification if no Holi window has the focus; a person who is looking at neither is not told
+again. A file written by a newer Holi is left exactly as it is, and so is a damaged one that
+cannot be set aside (a folder that cannot be written): listing, scheduling, rescheduling and
+cancelling are refused with the reason, which the Scheduled view shows, the clock sends nothing
+and logs the reason once.
 
 ## Consequences
 
@@ -155,10 +171,12 @@ vault that is not on screen. Quitting with mail scheduled says nothing. Editing 
 draft, in Holi or in Gmail, holds it rather than sending the new text; the composer says so. A
 vault with an older shipped gate is still asked, with the generic prompt for sending a draft and
 the full command above it, until `holi skills update`. The fingerprint download includes
-attachment bytes at scheduling and at the time. A draft sent or deleted through `holi google api`
-or in Gmail itself is not seen until its time, when it is held as gone.
+attachment bytes at scheduling and at the time. A draft sent through `holi google api`, or sent or deleted in Gmail itself, is not seen until
+its time, when it is held as gone.
 
 Open points for the owner: the five-minute tolerance; holding on every account change, which also
 holds when an account is only re-selected as the vault's default; whether the clock should cover
 vaults that are not activated; refusing a repeated daylight saving hour instead of choosing one;
-the agent's cancel becoming a hold; and whether quitting with mail scheduled should ask.
+the agent's cancel becoming a hold; whether quitting with mail scheduled should ask; one announcement names one account, the first
+held entry's, though holds may span several; and connecting the same Google account to another
+vault raises a change for that connection, which holds this vault's scheduled mail too.
