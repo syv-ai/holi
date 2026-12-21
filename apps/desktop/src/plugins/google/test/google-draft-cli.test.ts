@@ -401,8 +401,30 @@ describe('google draft CLI', () => {
         to: ['ada@syv.ai', 'bo@syv.ai'],
         cc: [],
         bcc: ['cy@syv.ai'],
+        replace: false,
       },
     })
     expect(calls).toEqual([])
+
+    await run('vault/one', [
+      ...argv,
+      '--zone',
+      'Europe/Copenhagen',
+      '--to',
+      'ada@syv.ai',
+      '--replace',
+    ])
+    expect(schedule).toHaveBeenLastCalledWith(
+      'vault/one',
+      expect.objectContaining({ confirmed: expect.objectContaining({ replace: true }) }),
+    )
+    await expect(run('vault/one', ['send', '--draft', 'r1', '--replace'])).rejects.toThrow(/--at/)
+  })
+
+  it('hands a scheduled message the agent cancels to the person', async () => {
+    const cancel = vi.fn(async () => null)
+    const { run } = rig({ cancel } as unknown as ScheduledSends)
+    await run('vault/one', ['cancel-scheduled', 's1'])
+    expect(cancel).toHaveBeenCalledWith('vault/one', 's1', 'agent')
   })
 })

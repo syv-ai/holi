@@ -10,7 +10,11 @@ import { openGoogleCache } from './cache'
 import { accountApi } from './account-api'
 import { GoogleApi } from './api'
 import { readDraft } from './gmail'
-import { createScheduledSends, type ScheduledSends } from './scheduled-send'
+import {
+  createScheduledSends,
+  ScheduledSendNotDispatched,
+  type ScheduledSends,
+} from './scheduled-send'
 import type { GoogleSession } from './session'
 import type { GoogleAccountsManager } from './accounts'
 import type { SafeStorageLike } from './token-store'
@@ -127,8 +131,11 @@ export async function getGoogleOwner(
             readDraft: (draftId) =>
               readDraft(new GoogleApi({ accessToken: () => session.getAccessToken() }), draftId),
             sendDraft: async (draftId) => {
+              await session.getAccessToken().catch(() => {
+                throw new ScheduledSendNotDispatched('Holi could not reach Google.')
+              })
               if (!binding.isCurrent())
-                throw new Error('that Google account is no longer connected')
+                throw new ScheduledSendNotDispatched('That Google account is no longer connected.')
               await dataForSession(session).sendMail({
                 draftId,
                 mail: { to: [], subject: '', body: '' },
@@ -138,7 +145,10 @@ export async function getGoogleOwner(
         },
       })
       accounts.onChange(async (connectionId) => {
-        if (connectionId !== null) await scheduledSends.holdConnection(connectionId)
+        if (connectionId === null) return
+        await scheduledSends
+          .holdConnection(connectionId)
+          .catch((error) => console.warn(`[google scheduled send] hold: ${String(error)}`))
       })
       return {
         accounts,

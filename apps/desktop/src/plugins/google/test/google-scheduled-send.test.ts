@@ -1,10 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { GoogleApiError, GoogleWriteUncertainError } from '../main/api'
 import type { DraftBody } from '../main/gmail'
-import { createScheduledSends } from '../main/scheduled-send'
+import { createScheduledSends, ScheduledSendNotDispatched } from '../main/scheduled-send'
+import { localInstant, type ScheduledSend } from '../shared/scheduled-send'
 
 type ScheduledMailbox = NonNullable<
   Awaited<ReturnType<Parameters<typeof createScheduledSends>[0]['mailbox']>>
@@ -21,9 +22,13 @@ const MINUTE = 60_000
 const START = Date.UTC(2026, 11, 21, 9, 0)
 const AT = START + 60 * MINUTE
 
+const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 25))
+
 const draft = (patch: Partial<DraftBody> = {}): DraftBody => ({
   draftId: 'r1',
   threadId: null,
+  from: null,
+  replyTo: null,
   to: [{ name: 'Ada Holm', email: 'ada@syv.ai' }],
   cc: [],
   bcc: [],
@@ -45,14 +50,19 @@ async function rig() {
     current: true,
     drafts: new Map<string, DraftBody>([['r1', draft()]]),
     sent: [] as string[],
+    reads: [] as string[],
+    held: [] as ScheduledSend[],
+    lost: 0,
     sendFails: null as unknown,
-    sendHangs: null as (() => void) | null,
+    dispatched: null as (() => void) | null,
+    sendWaits: null as Promise<void> | null,
     readFails: null as unknown,
-    afterRead: null as (() => Promise<void>) | null,
+    afterRead: null as (() => Promise<unknown>) | null,
   }
   const mailbox: ScheduledMailbox = {
     isCurrent: () => world.current,
     readDraft: async (id) => {
+      world.reads.push(id)
       if (world.readFails !== null) throw world.readFails
       const found = world.drafts.get(id)
       if (!found) throw new GoogleApiError('not-found', 404, 'Requested entity was not found.')
@@ -61,27 +71,31 @@ async function rig() {
     },
     sendDraft: async (id) => {
       if (world.sendFails !== null) throw world.sendFails
-      if (world.sendHangs !== null) {
-        world.sendHangs()
-        return new Promise<never>(() => {})
-      }
+      world.dispatched?.()
+      await world.sendWaits
       world.sent.push(id)
       world.drafts.delete(id)
     },
   }
-  const open = () =>
-    createScheduledSends({
+  const open = () => {
+    const opened = createScheduledSends({
       userData,
       mailbox: async (remote, connectionId) =>
         world.connected && remote === VAULT && connectionId === ACCOUNT ? mailbox : null,
       now: () => world.now,
       zone: () => 'Europe/Copenhagen',
+      log: () => undefined,
     })
+    opened.onHeld((_remote, entries) => world.held.push(...entries))
+    opened.onLost(() => world.lost++)
+    return opened
+  }
   const sends = open()
-  const schedule = () =>
-    sends.schedule(VAULT, { connectionId: ACCOUNT, draftId: 'r1', origin: 'ui', sendAt: AT })
+  const schedule = (draftId = 'r1') =>
+    sends.schedule(VAULT, { connectionId: ACCOUNT, draftId, origin: 'ui', sendAt: AT })
   const only = async (from = sends) => (await from.list(VAULT))[0]
-  return { world, sends, open, schedule, only }
+  const file = join(userData, 'google-scheduled-sends.json')
+  return { world, sends, open, schedule, only, file }
 }
 
 describe('scheduled sends', () => {
@@ -106,9 +120,9 @@ describe('scheduled sends', () => {
     await schedule()
 
     world.now = AT + 6 * MINUTE
-    const held = await sends.runDue(VAULT)
+    await sends.runDue(VAULT)
     expect(world.sent).toEqual([])
-    expect(held.map((entry) => entry.hold)).toEqual(['missed'])
+    expect(world.held.map((entry) => entry.hold)).toEqual(['missed'])
 
     await sends.runDue(VAULT)
     expect(world.sent).toEqual([])
@@ -148,14 +162,19 @@ describe('scheduled sends', () => {
     expect(world.sent).toEqual([])
   })
 
-  it('does not send a draft whose body or attachment changed', async () => {
+  it('does not send a draft whose body, sender or attachment changed', async () => {
+    const attached = { filename: 'a.txt', mimeType: 'text/plain', data: 'aGk' }
     for (const patch of [
       { text: 'See you elsewhere.', html: '<p>See you elsewhere.</p>' },
-      { attachments: [{ filename: 'a.txt', mimeType: 'text/plain', data: 'aGk' }] },
+      { attachments: [{ filename: 'a.txt', mimeType: 'text/plain', data: 'aGV5' }] },
+      { attachments: [{ ...attached, disposition: 'inline' as const, contentId: 'logo' }] },
+      { from: 'Ada Holm <ada.alias@syv.ai>' },
+      { replyTo: 'eve@syv.ai' },
     ]) {
       const { world, sends, schedule, only } = await rig()
+      world.drafts.set('r1', draft({ attachments: [attached] }))
       await schedule()
-      world.drafts.set('r1', draft(patch))
+      world.drafts.set('r1', draft({ attachments: [attached], ...patch }))
       world.now = AT
       await sends.runDue(VAULT)
       expect(world.sent).toEqual([])
@@ -210,16 +229,17 @@ describe('scheduled sends', () => {
     const { world, sends, open, schedule, only } = await rig()
     await schedule()
     world.now = AT
-    const dispatched = new Promise<void>((resolve) => (world.sendHangs = resolve))
+    const dispatched = new Promise<void>((resolve) => (world.dispatched = resolve))
+    world.sendWaits = new Promise<void>(() => {})
     void sends.runDue(VAULT)
     await dispatched
     expect((await only())?.state).toBe('sending')
 
-    world.sendHangs = null
+    world.sendWaits = null
     const restarted = open()
     world.now = AT + MINUTE
-    const held = await restarted.runDue(VAULT)
-    expect(held.map((entry) => entry.hold)).toEqual(['unconfirmed'])
+    await restarted.runDue(VAULT)
+    expect(world.held.map((entry) => entry.hold)).toEqual(['unconfirmed'])
     await restarted.runDue(VAULT)
     expect(world.sent).toEqual([])
   })
@@ -257,7 +277,7 @@ describe('scheduled sends', () => {
     expect(await sends.list('ada/other')).toEqual([])
     const [entry] = await sends.list(VAULT)
     await expect(sends.sendNow('ada/other', entry!.id)).rejects.toThrow()
-    await sends.cancel('ada/other', entry!.id)
+    await sends.cancel('ada/other', entry!.id, 'person')
     expect(await sends.list(VAULT)).toHaveLength(1)
   })
 
@@ -272,7 +292,7 @@ describe('scheduled sends', () => {
     await sends.runDue(VAULT)
     expect(world.sent).toEqual([])
 
-    await sends.cancel(VAULT, (await only())!.id)
+    await sends.cancel(VAULT, (await only())!.id, 'person')
     world.now = AT + 60 * MINUTE
     await sends.runDue(VAULT)
     expect(world.sent).toEqual([])
@@ -283,7 +303,7 @@ describe('scheduled sends', () => {
     const { world, sends, schedule, only } = await rig()
     await schedule()
     const { id } = (await only())!
-    world.afterRead = () => sends.cancel(VAULT, id)
+    world.afterRead = () => sends.cancel(VAULT, id, 'person')
 
     world.now = AT
     await sends.runDue(VAULT)
@@ -293,12 +313,12 @@ describe('scheduled sends', () => {
 
   it('schedules for the agent only what the command line showed', async () => {
     const { sends, only } = await rig()
-    const agent = (confirmed: { at: string; zone: string; to: string[] }) =>
+    const agent = (confirmed: { at: string; zone: string; to: string[]; bcc?: string[] }) =>
       sends.schedule(VAULT, {
         connectionId: ACCOUNT,
         draftId: 'r1',
         origin: 'agent',
-        confirmed: { cc: [], bcc: [], ...confirmed },
+        confirmed: { cc: [], bcc: [], replace: false, ...confirmed },
       })
 
     await expect(
@@ -312,10 +332,324 @@ describe('scheduled sends', () => {
     ).rejects.toThrow(/future/)
     await expect(
       agent({ at: '2027-03-28T02:30', zone: 'Europe/Copenhagen', to: ['ada@syv.ai'] }),
-    ).rejects.toThrow(/exists/)
+    ).rejects.toThrow(/does not exist/)
+    await expect(
+      agent({ at: '2027-10-31T02:30', zone: 'Europe/Copenhagen', to: ['ada@syv.ai'] }),
+    ).rejects.toThrow(/happens twice/)
     expect(await sends.list(VAULT)).toEqual([])
 
     await agent({ at: '2026-12-22T08:00', zone: 'Europe/Copenhagen', to: ['Ada@syv.ai'] })
     expect((await only())?.sendAt).toBe(Date.UTC(2026, 11, 22, 7, 0))
+  })
+
+  it('does not schedule for the agent a draft with a hidden recipient the command left out', async () => {
+    const { world, sends } = await rig()
+    world.drafts.set('r1', draft({ bcc: [{ name: '', email: 'eve@syv.ai' }] }))
+    const agent = (bcc: string[]) =>
+      sends.schedule(VAULT, {
+        connectionId: ACCOUNT,
+        draftId: 'r1',
+        origin: 'agent',
+        confirmed: {
+          at: '2026-12-22T08:00',
+          zone: 'Europe/Copenhagen',
+          to: ['ada@syv.ai'],
+          cc: [],
+          bcc,
+          replace: false,
+        },
+      })
+
+    await expect(agent([])).rejects.toThrow(/recipients/)
+    expect(await sends.list(VAULT)).toEqual([])
+    await agent(['eve@syv.ai'])
+    expect(await sends.list(VAULT)).toHaveLength(1)
+  })
+
+  it('makes the agent say so when it replaces a time a draft already has', async () => {
+    const { sends, schedule, only } = await rig()
+    const agent = (replace: boolean) =>
+      sends.schedule(VAULT, {
+        connectionId: ACCOUNT,
+        draftId: 'r1',
+        origin: 'agent',
+        confirmed: {
+          at: '2026-12-22T08:00',
+          zone: 'Europe/Copenhagen',
+          to: ['ada@syv.ai'],
+          cc: [],
+          bcc: [],
+          replace,
+        },
+      })
+
+    await expect(agent(true)).rejects.toThrow(/no scheduled time/)
+    await schedule()
+    await expect(agent(false)).rejects.toThrow(/--replace/)
+    expect((await only())?.sendAt).toBe(AT)
+    await agent(true)
+    expect((await only())?.sendAt).toBe(Date.UTC(2026, 11, 22, 7, 0))
+  })
+
+  it('runs one check at a time, so a slow one is not mistaken for a crash', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.now = AT
+    let read!: () => void
+    world.afterRead = () => new Promise<void>((resolve) => (read = resolve))
+    const dispatched = new Promise<void>((resolve) => (world.dispatched = resolve))
+    let finish!: () => void
+    world.sendWaits = new Promise<void>((resolve) => (finish = resolve))
+
+    const first = sends.runDue(VAULT)
+    await settled()
+    const second = sends.runDue(VAULT)
+    await settled()
+    world.afterRead = null
+    read()
+    await dispatched
+    void sends.runDue(VAULT)
+    await settled()
+
+    expect((await only())?.state).toBe('sending')
+    expect(world.held).toEqual([])
+    await expect(sends.sendNow(VAULT, (await only())!.id)).rejects.toThrow(/being sent/)
+
+    finish()
+    await Promise.all([first, second])
+    expect(world.sent).toEqual(['r1'])
+    expect(await sends.list(VAULT)).toEqual([])
+  })
+
+  it('keeps a send the person started from being held by the clock that lost to it', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.now = AT
+    const reads: (() => void)[] = []
+    world.afterRead = () => new Promise<void>((resolve) => reads.push(resolve))
+    const dispatched = new Promise<void>((resolve) => (world.dispatched = resolve))
+    let finish!: () => void
+    world.sendWaits = new Promise<void>((resolve) => (finish = resolve))
+
+    const tick = sends.runDue(VAULT)
+    await settled()
+    const now = sends.sendNow(VAULT, (await only())!.id)
+    await settled()
+    world.afterRead = null
+    reads[1]!()
+    await dispatched
+    reads[0]!()
+    await tick
+    await sends.runDue(VAULT)
+
+    expect((await only())?.state).toBe('sending')
+    expect(world.held).toEqual([])
+
+    finish()
+    expect(await now).toEqual({ outcome: 'sent' })
+    expect(world.sent).toEqual(['r1'])
+    expect(await sends.list(VAULT)).toEqual([])
+  })
+
+  it('does not send at the old time a message rescheduled while its draft was being checked', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    const { id } = (await only())!
+    world.now = AT
+    const reads: (() => void)[] = []
+    world.afterRead = () => new Promise<void>((resolve) => reads.push(resolve))
+
+    const tick = sends.runDue(VAULT)
+    await settled()
+    const moved = sends.reschedule(VAULT, id, AT + 24 * 60 * MINUTE)
+    await settled()
+    reads[1]!()
+    expect(await moved).toEqual({ outcome: 'scheduled' })
+    reads[0]!()
+    await tick
+
+    expect(world.sent).toEqual([])
+    expect(await only()).toMatchObject({ state: 'scheduled', sendAt: AT + 24 * 60 * MINUTE })
+  })
+
+  it('holds a message whose time ran out while its draft was being checked', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.now = AT + 4 * MINUTE
+    world.afterRead = async () => {
+      world.now = AT + 6 * MINUTE
+    }
+
+    await sends.runDue(VAULT)
+    expect(world.sent).toEqual([])
+    expect((await only())?.hold).toBe('missed')
+  })
+
+  it('does not send when the account stops being current after the draft was checked', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.now = AT
+    world.afterRead = async () => {
+      world.current = false
+    }
+
+    await sends.runDue(VAULT)
+    expect(world.sent).toEqual([])
+    expect((await only())?.hold).toBe('account-changed')
+  })
+
+  it('stops checking once the vault is no longer the active one', async () => {
+    const { world, sends, schedule } = await rig()
+    world.drafts.set('r2', draft({ draftId: 'r2' }))
+    await schedule('r1')
+    await schedule('r2')
+    world.now = AT
+    world.reads.length = 0
+    const vault = new AbortController()
+    world.afterRead = async () => vault.abort()
+
+    await sends.runDue(VAULT, vault.signal)
+    expect(world.sent).toEqual([])
+    expect(world.reads).toHaveLength(1)
+    expect((await sends.list(VAULT)).map((entry) => entry.state)).toEqual([
+      'scheduled',
+      'scheduled',
+    ])
+  })
+
+  it('tries again within the tolerance when nothing left this computer', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.sendFails = new ScheduledSendNotDispatched('Holi could not reach Google.')
+
+    world.now = AT
+    await sends.runDue(VAULT)
+    expect((await only())?.state).toBe('scheduled')
+    expect(world.held).toEqual([])
+
+    world.sendFails = null
+    world.now = AT + MINUTE
+    await sends.runDue(VAULT)
+    expect(world.sent).toEqual(['r1'])
+  })
+
+  it('holds a send Google refused, with what Google said', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.sendFails = new GoogleApiError('unknown', 400, 'Invalid To header')
+
+    world.now = AT
+    await sends.runDue(VAULT)
+    expect(await only()).toMatchObject({ hold: 'refused', detail: 'Invalid To header' })
+  })
+
+  it('lets an unconfirmed message be sent only once its first try must have ended', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.sendFails = new GoogleWriteUncertainError(new TypeError('socket closed'))
+    world.now = AT
+    await sends.runDue(VAULT)
+    const { id } = (await only())!
+    world.sendFails = null
+
+    await expect(sends.reschedule(VAULT, id, AT + 60 * MINUTE)).rejects.toThrow(/already/)
+    world.now = AT + 30_000
+    await expect(sends.sendNow(VAULT, id)).rejects.toThrow(/does not know yet/)
+    expect(world.sent).toEqual([])
+
+    world.now = AT + 2 * MINUTE
+    world.drafts.delete('r1')
+    expect(await sends.sendNow(VAULT, id)).toEqual({ outcome: 'held', hold: 'draft-gone' })
+    expect(world.sent).toEqual([])
+  })
+
+  it('does not send a held message rescheduled after its draft changed', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.now = AT + 6 * MINUTE
+    await sends.runDue(VAULT)
+    world.drafts.set('r1', draft({ subject: 'Another plan' }))
+
+    const later = AT + 60 * MINUTE
+    expect(await sends.reschedule(VAULT, (await only())!.id, later)).toEqual({
+      outcome: 'held',
+      hold: 'draft-changed',
+    })
+    world.now = later
+    await sends.runDue(VAULT)
+    expect(world.sent).toEqual([])
+  })
+
+  it('hands a message the agent cancels to the person instead of removing it', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+
+    await sends.cancel(VAULT, (await only())!.id, 'agent')
+    expect((await only())?.hold).toBe('cancelled-by-agent')
+    expect(world.held.map((entry) => entry.hold)).toEqual(['cancelled-by-agent'])
+
+    world.now = AT
+    await sends.runDue(VAULT)
+    expect(world.sent).toEqual([])
+    expect(await sends.sendNow(VAULT, (await only())!.id)).toEqual({ outcome: 'sent' })
+  })
+
+  it('forgets the schedule of a draft that was sent or discarded by hand', async () => {
+    const { world, sends, schedule } = await rig()
+    await schedule()
+
+    await sends.forgetDraft(ACCOUNT, 'r1')
+    expect(await sends.list(VAULT)).toEqual([])
+    world.now = AT
+    await sends.runDue(VAULT)
+    expect(world.held).toEqual([])
+  })
+
+  it('sets an unreadable schedule aside, says so once, and sends nothing from it', async () => {
+    const { world, sends, schedule, file } = await rig()
+    await schedule()
+    await writeFile(file, '{"version":1,"vaults":{"ada/notes":[{"id":"x"}]}}')
+
+    expect(await sends.list(VAULT)).toEqual([])
+    await sends.holdConnection(ACCOUNT)
+    world.now = AT
+    await sends.runDue(VAULT)
+    expect(world.sent).toEqual([])
+    expect(world.lost).toBe(1)
+    expect(await readFile(`${file}.unreadable`, 'utf8')).toContain('"id":"x"')
+
+    world.now = START
+    await schedule()
+    expect(await sends.list(VAULT)).toHaveLength(1)
+  })
+})
+
+describe('a local time as an instant', () => {
+  it('reads a wall time in its zone', () => {
+    expect(localInstant('2026-12-22T08:00', 'Europe/Copenhagen')).toEqual({
+      ok: true,
+      instant: Date.UTC(2026, 11, 22, 7, 0),
+    })
+    expect(localInstant('2027-07-01 08:00', 'America/New_York')).toEqual({
+      ok: true,
+      instant: Date.UTC(2027, 6, 1, 12, 0),
+    })
+  })
+
+  it('refuses a time the clocks skip or repeat, and a date that does not exist', () => {
+    expect(localInstant('2027-03-28T02:30', 'Europe/Copenhagen')).toEqual({
+      ok: false,
+      reason: 'nonexistent',
+    })
+    expect(localInstant('2027-10-31T02:30', 'Europe/Copenhagen')).toEqual({
+      ok: false,
+      reason: 'ambiguous',
+    })
+    expect(localInstant('2027-10-31T03:00', 'Europe/Copenhagen').ok).toBe(true)
+    expect(localInstant('2027-02-30T08:00', 'Europe/Copenhagen')).toEqual({
+      ok: false,
+      reason: 'format',
+    })
+    expect(localInstant('2027-02-20T08:00', 'Mars/Olympus').ok).toBe(false)
   })
 })

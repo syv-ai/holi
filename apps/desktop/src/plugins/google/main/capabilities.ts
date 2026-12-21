@@ -647,9 +647,17 @@ function sendParams(
     return {
       draftId: draft,
       mail: { to: [], subject: '', body: '' },
-      later: { at, zone, to: listed('to'), cc: listed('cc'), bcc: listed('bcc') },
+      later: {
+        at,
+        zone,
+        to: listed('to'),
+        cc: listed('cc'),
+        bcc: listed('bcc'),
+        replace: flagParam(p, 'replace'),
+      },
     }
   }
+  if (flagParam(p, 'replace')) throw new CapabilityError('BAD_REQUEST', '--replace goes with --at')
   if (draft !== undefined) {
     if (p.to !== undefined) {
       throw new CapabilityError('BAD_REQUEST', '--draft and --to are alternatives')
@@ -741,7 +749,7 @@ function scheduledLine(entry: ScheduledSend): string {
   }).format(entry.sendAt)
   const state =
     entry.state === 'held'
-      ? `held (${entry.hold}), not sent`
+      ? `held for the person (${entry.hold}), not sent`
       : entry.state === 'sending'
         ? 'sending now'
         : 'scheduled'
@@ -896,6 +904,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     if (!deps.scheduledSends)
       throw new CapabilityError('UNAVAILABLE', 'scheduled sending is unavailable')
     return deps.scheduledSends
+  }
+
+  const draftLeft = async (session: GoogleSession, draftId: string): Promise<void> => {
+    if (session.accountSub !== null)
+      await deps.scheduledSends?.forgetDraft(session.accountSub, draftId)
   }
 
   const accountOf = async (ctx: CapabilityContext, expectedAccountSub?: string) => {
@@ -2001,8 +2014,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
       },
       run: async (ctx, { expectedAccountSub, ...input }) => {
-        const { data } = await accountOf(ctx, expectedAccountSub)
+        const { session, data } = await accountOf(ctx, expectedAccountSub)
         await google(() => data.discardDraft(input))
+        await draftLeft(session, input.draftId)
         return ok
       },
     }),
@@ -2062,6 +2076,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           'send a message (--to, --subject, [--cc], [--attach <path>]...; the body on stdin), or --draft <id>; asks first',
         stdin: 'body',
         stdinUnless: 'draft',
+        flags: ['replace'],
         many: ['attach', 'cc', 'bcc'],
       },
       params: sendParams,
@@ -2082,9 +2097,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           )
           return { id: null, scheduled }
         }
-        const { data } = await accountOf(ctx, expectedAccountSub)
+        const { session, data } = await accountOf(ctx, expectedAccountSub)
         const mail = await withAttachments(ctx, input.mail, attach ?? [])
-        return google(() => data.sendMail({ ...input, mail }))
+        const sent = await google(() => data.sendMail({ ...input, mail }))
+        if (input.draftId !== undefined) await draftLeft(session, input.draftId)
+        return sent
       },
       cliValue: (result) =>
         result.scheduled === undefined
@@ -2119,13 +2136,22 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui', 'cli'],
       cli: {
         args: ['id'],
-        summary: 'cancel a scheduled send (the draft stays in Gmail); ids from `scheduled`',
+        summary:
+          'stop a scheduled send and hand it to the person, who sends, reschedules or removes it; ids from `scheduled`',
       },
       params: (raw) => idParams(paramsObject(raw)),
-      run: async (ctx, { id }) => {
-        await scheduling().cancel(ctx.remote, id)
-        return ok
+      run: async (ctx, { id }): Promise<{ ok: true; held?: ScheduledSend }> => {
+        const by = ctx.door === 'ui' ? 'person' : 'agent'
+        const kept = await scheduling().cancel(ctx.remote, id, by)
+        return kept === null ? ok : { ...ok, held: kept }
       },
+      cliValue: (result) =>
+        result.held === undefined ? result : { ...result, held: fenceScheduled(result.held) },
+      text: (result) =>
+        result.held === undefined
+          ? 'removed'
+          : `it will not send on its own: ${scheduledLine(result.held)}\n` +
+            'Holi has told the person, who can send it, give it a new time or remove it in Mail.',
     }),
 
     'google.scheduleSend': cap({

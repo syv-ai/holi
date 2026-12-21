@@ -24,6 +24,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fenceThread } from '../main/untrusted'
 import type { GoogleData } from '../main/data'
+import type { ScheduledSends } from '../main/scheduled-send'
 import { GoogleSession } from '../main/session'
 import type { StoredGoogleAuth } from '../main/token-store'
 
@@ -54,6 +55,7 @@ interface RigOptions {
   chooseLocalMailFiles?: (window: Electron.BrowserWindow | null) => Promise<string[] | null>
   getWindow?: () => Electron.BrowserWindow | null
   presentationLease?: () => () => boolean
+  scheduledSends?: ScheduledSends
 }
 
 function rig({
@@ -66,6 +68,7 @@ function rig({
   chooseLocalMailFiles,
   getWindow,
   presentationLease,
+  scheduledSends,
   settings = {
     read: async () => ({ calendars: {}, imageSenders: [], imagesFromAllSenders: false }),
     write: async () => {},
@@ -121,6 +124,7 @@ function rig({
     chooseLocalMailFiles,
     getWindow,
     presentationLease,
+    ...(scheduledSends === undefined ? {} : { scheduledSends }),
     settings,
   })
   registry.register(GOOGLE_NAMESPACES, capabilities)
@@ -1186,6 +1190,30 @@ describe('the composer', () => {
       expect(calls).toEqual([])
     },
   )
+
+  it.each([
+    ['send', { mail: MAIL, draftId: 'd-1' }],
+    ['discardDraft', { draftId: 'd-1' }],
+  ])('forgets the schedule of a draft once %s took it out of Drafts', async (name, params) => {
+    const forgetDraft = vi.fn(async () => {})
+    const { call } = rig({ scheduledSends: { forgetDraft } as unknown as ScheduledSends })
+    await call(name, params)
+    expect(forgetDraft).toHaveBeenCalledWith('sub-1', 'd-1')
+  })
+
+  it('keeps the schedule of a draft whose send by hand failed', async () => {
+    const forgetDraft = vi.fn(async () => {})
+    const { call } = rig({
+      scheduledSends: { forgetDraft } as unknown as ScheduledSends,
+      data: {
+        sendMail: async () => {
+          throw new Error('offline')
+        },
+      },
+    })
+    await expect(call('send', { mail: MAIL, draftId: 'd-1' })).rejects.toThrow()
+    expect(forgetDraft).not.toHaveBeenCalled()
+  })
 
   it.each([
     ['draftBody', { id: 'd-1' }],

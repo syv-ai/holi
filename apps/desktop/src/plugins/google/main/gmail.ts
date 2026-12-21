@@ -1208,6 +1208,8 @@ export interface DraftSummary {
 export interface DraftBody {
   draftId: string
   threadId: string | null
+  from: string | null
+  replyTo: string | null
   to: MailAddress[]
   cc: MailAddress[]
   bcc: MailAddress[]
@@ -1354,6 +1356,8 @@ export async function readDraft(
   return {
     draftId,
     threadId: threadIdOf(message),
+    from: headerOf(payload, 'From'),
+    replyTo: headerOf(payload, 'Reply-To'),
     to: parseAddresses(headerOf(payload, 'To')),
     cc: parseAddresses(headerOf(payload, 'Cc')),
     bcc: parseAddresses(headerOf(payload, 'Bcc')),
