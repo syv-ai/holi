@@ -1,6 +1,6 @@
 import { Fragment, Slice } from '@tiptap/pm/model'
 import type { Node as ProseMirrorNode, Schema } from '@tiptap/pm/model'
-import { TextSelection, type Transaction } from '@tiptap/pm/state'
+import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { canJoin } from '@tiptap/pm/transform'
 import type { EditorView } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
@@ -104,6 +104,49 @@ function listItemsOf(register: VimRegister) {
   }
 }
 
+type Line = NonNullable<ReturnType<typeof lineAt>>
+
+function paragraphsOf(schema: Schema, blocks: Fragment) {
+  const paragraph = schema.nodes.paragraph!
+  const lines: ProseMirrorNode[] = []
+  blocks.forEach((node) => {
+    if (!node.isTextblock) lines.push(node)
+    else
+      for (const { from, to } of logicalLines({ from: 0, to: node.content.size, node }))
+        lines.push(paragraph.create(null, node.content.cut(from, to)))
+  })
+  return Fragment.from(lines)
+}
+
+function quoteDepth(state: EditorState, line: Line) {
+  const $line = state.doc.resolve(line.block.from)
+  let depth = 0
+  while (depth < $line.depth - 1 && $line.node(-1 - depth).type.name === 'blockquote') depth++
+  return depth
+}
+
+function quotedLinesAt(
+  state: EditorState,
+  first: Line,
+  last: Line,
+  content: Slice,
+  joins: boolean,
+) {
+  const inItem = !!containerAt(state, first.block.from, ['listItem', 'taskItem'])
+  const sameParent =
+    state.doc.resolve(first.block.from).start(-1) === state.doc.resolve(last.block.from).start(-1)
+  let levels = joins || inItem ? Infinity : sameParent ? quoteDepth(state, first) : 0
+  let lines = content.content
+  while (
+    levels-- > 0 &&
+    lines.childCount &&
+    lines.content.every((node) => node.type.name === 'blockquote')
+  )
+    lines = Fragment.from(lines.content.flatMap((quote) => quote.content.content))
+  if (lines === content.content) return content
+  return new Slice(inItem ? paragraphsOf(state.schema, lines) : lines, 0, 0)
+}
+
 export function replaceVimRegisterSelection(
   view: EditorView,
   from: number,
@@ -139,12 +182,23 @@ export function putVimLines(
   count: number,
   closeHistoryBoundary: () => void,
 ): true | string {
-  const head = lineAt(view.state, Math.min(anchor, cursor))?.block
-  const content = repeatVimRegister(
+  const first = lineAt(view.state, Math.min(anchor, cursor))
+  const last = lineAt(view.state, Math.max(anchor, cursor))
+  const repeated = repeatVimRegister(
     register,
     count,
-    head ? logicalLineSeparator(view.state, head) : null,
+    first ? logicalLineSeparator(view.state, first.block) : null,
   )
+  const content =
+    first && last
+      ? quotedLinesAt(
+          view.state,
+          first,
+          last,
+          repeated,
+          first.from > first.block.from || last.to < last.block.to,
+        )
+      : repeated
   const plan = planLineRange(view.state, anchor, cursor, { kind: 'p', content })
   if (plan.kind === 'rejected') return plan.feedback
   if (!plan.mutation) return 'Vim register does not fit at this position; no text was changed'
@@ -176,7 +230,11 @@ export function pasteVimRegister(
   const line = lineAt(view.state, view.state.selection.head)
   const separator = line ? logicalLineSeparator(view.state, line.block) : null
   const content = repeatVimRegister(register, repetitions, separator)
-  const pasteRegister = { ...register, content }
+  const pasteRegister = {
+    ...register,
+    content:
+      register.linewise && line ? quotedLinesAt(view.state, line, line, content, false) : content,
+  }
   if (count) updateCount()
   if (editable()) {
     const nested = line && containerAt(view.state, line.block.from, STRUCTURAL_CONTAINERS)
@@ -266,14 +324,12 @@ export function pasteVimRegister(
           line.block.node.content.cut(from - line.block.from, to - line.block.from),
         ),
       )
-      const source = content.content.firstChild?.isBlock
-        ? content.content
-        : Fragment.from(paragraph.create(null, content.content))
-      const pasted: ProseMirrorNode[] = []
-      source.forEach((node) => {
-        for (const { from, to } of logicalLines({ from: 0, to: node.content.size, node }))
-          pasted.push(paragraph.create(null, node.content.cut(from, to)))
-      })
+      const pasted = paragraphsOf(
+        view.state.schema,
+        content.content.firstChild?.isBlock
+          ? content.content
+          : Fragment.from(paragraph.create(null, content.content)),
+      ).content
       const index = lines.findIndex(({ from }) => from === line.from) + (key === 'p' ? 1 : 0)
       blocks.splice(index, 0, ...pasted)
       const tr = closeHistory(
