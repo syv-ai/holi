@@ -1,0 +1,156 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 190463931f3e8a338538b67b534e829886f9e10b..d134fcf49537133acf1b92df50a9dae6a79ea04d 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -840,7 +840,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = line.length - content.length;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+@@ -967,11 +967,7 @@ function parseListItems(items, helpers) {
+ 		if (item.tokens && item.tokens.length > 0) item.tokens.forEach((itemToken) => {
+ 			if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") content.push(...helpers.parseChildren([itemToken]));
+ 			else if (itemToken.type === "text" && itemToken.tokens) {
+-				const inlineContent = helpers.parseChildren([itemToken]);
+-				content.push({
+-					type: "paragraph",
+-					content: inlineContent
+-				});
++				content.push(...helpers.parseChildren([{ ...itemToken, type: "paragraph" }]));
+ 			} else {
+ 				const parsed = helpers.parseChildren([itemToken]);
+ 				if (parsed.length > 0) content.push(...parsed);
+diff --git a/dist/index.js b/dist/index.js
+index ea0c6259bde7a1405a211675166802babf2f871f..f2f0da00dce9935ae47ac81f3e2ecfb3e445c478 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -828,7 +828,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = line.length - content.length;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+@@ -955,11 +955,7 @@ function parseListItems(items, helpers) {
+ 		if (item.tokens && item.tokens.length > 0) item.tokens.forEach((itemToken) => {
+ 			if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") content.push(...helpers.parseChildren([itemToken]));
+ 			else if (itemToken.type === "text" && itemToken.tokens) {
+-				const inlineContent = helpers.parseChildren([itemToken]);
+-				content.push({
+-					type: "paragraph",
+-					content: inlineContent
+-				});
++				content.push(...helpers.parseChildren([{ ...itemToken, type: "paragraph" }]));
+ 			} else {
+ 				const parsed = helpers.parseChildren([itemToken]);
+ 				if (parsed.length > 0) content.push(...parsed);
+diff --git a/dist/kit/index.cjs b/dist/kit/index.cjs
+index 0bf4fec69fc2b095f86423b8387092abcae88772..d518514de331a4e15072d56e5f5c6165b7daf857 100644
+--- a/dist/kit/index.cjs
++++ b/dist/kit/index.cjs
+@@ -782,7 +782,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = line.length - content.length;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+@@ -909,11 +909,7 @@ function parseListItems(items, helpers) {
+ 		if (item.tokens && item.tokens.length > 0) item.tokens.forEach((itemToken) => {
+ 			if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") content.push(...helpers.parseChildren([itemToken]));
+ 			else if (itemToken.type === "text" && itemToken.tokens) {
+-				const inlineContent = helpers.parseChildren([itemToken]);
+-				content.push({
+-					type: "paragraph",
+-					content: inlineContent
+-				});
++				content.push(...helpers.parseChildren([{ ...itemToken, type: "paragraph" }]));
+ 			} else {
+ 				const parsed = helpers.parseChildren([itemToken]);
+ 				if (parsed.length > 0) content.push(...parsed);
+diff --git a/dist/kit/index.js b/dist/kit/index.js
+index d6a09b93b4144b53ce67fc37ad69355939e4ce22..9a6e3555e86f91554086f0f1e91ba71f0cc3aa9c 100644
+--- a/dist/kit/index.js
++++ b/dist/kit/index.js
+@@ -781,7 +781,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = line.length - content.length;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+@@ -908,11 +908,7 @@ function parseListItems(items, helpers) {
+ 		if (item.tokens && item.tokens.length > 0) item.tokens.forEach((itemToken) => {
+ 			if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") content.push(...helpers.parseChildren([itemToken]));
+ 			else if (itemToken.type === "text" && itemToken.tokens) {
+-				const inlineContent = helpers.parseChildren([itemToken]);
+-				content.push({
+-					type: "paragraph",
+-					content: inlineContent
+-				});
++				content.push(...helpers.parseChildren([{ ...itemToken, type: "paragraph" }]));
+ 			} else {
+ 				const parsed = helpers.parseChildren([itemToken]);
+ 				if (parsed.length > 0) content.push(...parsed);
+diff --git a/dist/ordered-list/index.cjs b/dist/ordered-list/index.cjs
+index c24ddec9cc77b4cb72e5be36fa6f0b0edeefb50f..af0b49af998ae64cf6f6fdd1b6606fbd8ac0af3f 100644
+--- a/dist/ordered-list/index.cjs
++++ b/dist/ordered-list/index.cjs
+@@ -276,7 +276,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = line.length - content.length;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+@@ -403,11 +403,7 @@ function parseListItems(items, helpers) {
+ 		if (item.tokens && item.tokens.length > 0) item.tokens.forEach((itemToken) => {
+ 			if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") content.push(...helpers.parseChildren([itemToken]));
+ 			else if (itemToken.type === "text" && itemToken.tokens) {
+-				const inlineContent = helpers.parseChildren([itemToken]);
+-				content.push({
+-					type: "paragraph",
+-					content: inlineContent
+-				});
++				content.push(...helpers.parseChildren([{ ...itemToken, type: "paragraph" }]));
+ 			} else {
+ 				const parsed = helpers.parseChildren([itemToken]);
+ 				if (parsed.length > 0) content.push(...parsed);
+diff --git a/dist/ordered-list/index.js b/dist/ordered-list/index.js
+index ecc0efa7e872661d5d6e7b4c0c20475e99e1d611..d85546ed5461e0b59c5d21e96077d376e1eef22c 100644
+--- a/dist/ordered-list/index.js
++++ b/dist/ordered-list/index.js
+@@ -275,7 +275,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = line.length - content.length;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+@@ -402,11 +402,7 @@ function parseListItems(items, helpers) {
+ 		if (item.tokens && item.tokens.length > 0) item.tokens.forEach((itemToken) => {
+ 			if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") content.push(...helpers.parseChildren([itemToken]));
+ 			else if (itemToken.type === "text" && itemToken.tokens) {
+-				const inlineContent = helpers.parseChildren([itemToken]);
+-				content.push({
+-					type: "paragraph",
+-					content: inlineContent
+-				});
++				content.push(...helpers.parseChildren([{ ...itemToken, type: "paragraph" }]));
+ 			} else {
+ 				const parsed = helpers.parseChildren([itemToken]);
+ 				if (parsed.length > 0) content.push(...parsed);
