@@ -110,7 +110,13 @@ shipped hook predates this; a new verb would not be gated there. The gate has on
 for both of its confident answers. It says that a command sends now (kind `send`), or that it
 schedules, with the date, time, zone and recipients (kind `schedule`), only when the whole
 command is exactly one plain `holi google send` made of literal words: bare words and quoted
-text, a here-document body for a composed send, and at most a trailing comment or `2>&1`. It
+text, a here-document body for a composed send, and at most a trailing comment or `2>&1`. The command
+must start with the bare word `holi`, since a path or zsh's `=holi` runs whatever is there. A
+here-document counts only when its delimiter is quoted or its body holds no `$`, backtick or
+backslash, because the shell expands and joins lines in an unquoted one. The options are walked
+once with the CLI's own table of which take a value, which repeat and which are flags
+(duplicated in the hook, which ships as one file; a test keeps the two equal), and an empty
+value, a value that starts with a dash, an unknown option or a stray word is not literal. It
 does not try to read more shell than that. Everything else that reaches `send` is answered
 without confidence, as `unreadable` when a schedule option is visible and `send-or-schedule`
 otherwise, and the prompt says the command may send now or later and that what is shown may not
@@ -126,7 +132,9 @@ scheduling; the fingerprint is what keeps it valid until the time. A draft that 
 time is refused unless the command carries `--replace`, which the gate's prompt states. Main
 treats `--at` as present whenever it is written: an empty or malformed time is refused, never read as a plain send, and so are `--zone` or `--replace` without `--at`, and `--at` with
 `--attach`, a subject or a body. `send` and `reply` refuse options they do not have, so `reply
---at` is refused instead of sent.
+--at` is refused instead of sent. Main also refuses an empty `--draft`, which used to be read as
+no draft and sent a new message, and a recipient or attachment value that is itself an option
+(`--cc --draft`), which the CLI's repeating options would swallow.
 
 Provisionally, an agent's cancel never deletes. `holi google cancel-scheduled` turns the entry
 into a held one, cancelled by the agent, and raises the same notification as any other hold; the
