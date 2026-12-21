@@ -40,6 +40,7 @@ import { watchNeedsYou } from './inbox/needs-you'
 import { INBOX_FILE, parseInbox } from './inbox/rules'
 import { sweepAgentMemory, SWEEP_EVERY_MS } from './memory/sweep'
 import { reconcileMemoryOverviewHook } from './memory/overview-hook'
+import { reconcileNewFilesNote } from './memory/new-files-note'
 import type { SessionSummary } from './claude/listing'
 import { createAgentProbeOwner } from './probe-owner'
 import { hasBackground } from './provider'
@@ -133,6 +134,10 @@ export const agentMain: MainPlugin = {
         memorySync = memorySync
           .then(async () => {
             memoryQueued = false
+            if (ctx.activationSignal.aborted) return
+            await reconcileNewFilesNote(ctx.root, {
+              active: () => !ctx.activationSignal.aborted,
+            }).catch((error: unknown) => console.error('[agent] new files note:', error))
             if (ctx.activationSignal.aborted) return
             const enabled = (await readVaultSettings(ctx.root)).agentMemory
             if (ctx.activationSignal.aborted) return

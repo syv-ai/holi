@@ -1,0 +1,84 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 046d626d413aa7d710572e470c38807f3a4703be..725575afd53aa4db1b4003c24edcd5031f1d70bf 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -4954,17 +4954,18 @@ function renderNestedMarkdownContent(node, h, prefixOrGenerator, ctx, options) {
+ 	if (!node || !Array.isArray(node.content)) return "";
+ 	const prefix = typeof prefixOrGenerator === "function" ? prefixOrGenerator(ctx) : prefixOrGenerator;
+ 	const [content, ...children] = node.content;
+-	let output = `${prefix}${h.renderChildren([content])}`;
++	const indentLine = (line) => {
++		if (!(options === null || options === void 0 ? void 0 : options.alignNestedToPrefix)) return h.indent(line);
++		const configured = h.indent("");
++		const prefixWidth = columnWidth(prefix);
++		return (columnWidth(configured) >= prefixWidth ? configured : " ".repeat(prefixWidth)) + line;
++	};
++	const mainContent = h.renderChildren([content]);
++	let output = `${prefix}${(options === null || options === void 0 ? void 0 : options.indentMainContent) ? mainContent.split("\n").map((line, index) => index === 0 || !line ? line : indentLine(line)).join("\n") : mainContent}`;
+ 	if (children && children.length > 0) children.forEach((child, index) => {
+ 		var _h$renderChild, _h$renderChild2;
+ 		const childContent = (_h$renderChild = (_h$renderChild2 = h.renderChild) === null || _h$renderChild2 === void 0 ? void 0 : _h$renderChild2.call(h, child, index + 1)) !== null && _h$renderChild !== void 0 ? _h$renderChild : h.renderChildren([child]);
+ 		if (childContent !== void 0 && childContent !== null) {
+-			const indentLine = (line) => {
+-				if (!(options === null || options === void 0 ? void 0 : options.alignNestedToPrefix)) return h.indent(line);
+-				const configured = h.indent("");
+-				const prefixWidth = columnWidth(prefix);
+-				return (columnWidth(configured) >= prefixWidth ? configured : " ".repeat(prefixWidth)) + line;
+-			};
+ 			const indentedChild = childContent.split("\n").map((line) => line ? indentLine(line) : indentLine("")).join("\n");
+ 			output += child.type === "paragraph" ? `\n\n${indentedChild}` : `\n${indentedChild}`;
+ 		}
+diff --git a/dist/index.d.cts b/dist/index.d.cts
+index 02745cec7dc9ddd795397cfd001128c5126a627e..6e925bf638c1f19bc5048cff4ce943e5c47a7b38 100644
+--- a/dist/index.d.cts
++++ b/dist/index.d.cts
+@@ -5727,6 +5727,7 @@ declare function renderNestedMarkdownContent(node: JSONContent, h: {
+ }, prefixOrGenerator: string | ((ctx: any) => string), ctx?: any, options?: {
+   /** See the `@param` note above. */
+   alignNestedToPrefix?: boolean;
++  indentMainContent?: boolean;
+ }): string;
+ //#endregion
+ //#region src/utilities/markdown/serializeAttributes.d.ts
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 918c0c5766f84ae9a165a6831419a46a4e6fb660..5ede0673f634e2e02045d1ed0453ce233cb66b01 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -5726,6 +5726,7 @@ declare function renderNestedMarkdownContent(node: JSONContent, h: {
+ }, prefixOrGenerator: string | ((ctx: any) => string), ctx?: any, options?: {
+   /** See the `@param` note above. */
+   alignNestedToPrefix?: boolean;
++  indentMainContent?: boolean;
+ }): string;
+ //#endregion
+ //#region src/utilities/markdown/serializeAttributes.d.ts
+diff --git a/dist/index.js b/dist/index.js
+index c39cdd1f3be6bd4e757248bae19c245da06a626c..70c24e52857320905ca322ade5c932f8f3ac29bc 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -4942,17 +4942,18 @@ function renderNestedMarkdownContent(node, h, prefixOrGenerator, ctx, options) {
+ 	if (!node || !Array.isArray(node.content)) return "";
+ 	const prefix = typeof prefixOrGenerator === "function" ? prefixOrGenerator(ctx) : prefixOrGenerator;
+ 	const [content, ...children] = node.content;
+-	let output = `${prefix}${h.renderChildren([content])}`;
++	const indentLine = (line) => {
++		if (!(options === null || options === void 0 ? void 0 : options.alignNestedToPrefix)) return h.indent(line);
++		const configured = h.indent("");
++		const prefixWidth = columnWidth(prefix);
++		return (columnWidth(configured) >= prefixWidth ? configured : " ".repeat(prefixWidth)) + line;
++	};
++	const mainContent = h.renderChildren([content]);
++	let output = `${prefix}${(options === null || options === void 0 ? void 0 : options.indentMainContent) ? mainContent.split("\n").map((line, index) => index === 0 || !line ? line : indentLine(line)).join("\n") : mainContent}`;
+ 	if (children && children.length > 0) children.forEach((child, index) => {
+ 		var _h$renderChild, _h$renderChild2;
+ 		const childContent = (_h$renderChild = (_h$renderChild2 = h.renderChild) === null || _h$renderChild2 === void 0 ? void 0 : _h$renderChild2.call(h, child, index + 1)) !== null && _h$renderChild !== void 0 ? _h$renderChild : h.renderChildren([child]);
+ 		if (childContent !== void 0 && childContent !== null) {
+-			const indentLine = (line) => {
+-				if (!(options === null || options === void 0 ? void 0 : options.alignNestedToPrefix)) return h.indent(line);
+-				const configured = h.indent("");
+-				const prefixWidth = columnWidth(prefix);
+-				return (columnWidth(configured) >= prefixWidth ? configured : " ".repeat(prefixWidth)) + line;
+-			};
+ 			const indentedChild = childContent.split("\n").map((line) => line ? indentLine(line) : indentLine("")).join("\n");
+ 			output += child.type === "paragraph" ? `\n\n${indentedChild}` : `\n${indentedChild}`;
+ 		}

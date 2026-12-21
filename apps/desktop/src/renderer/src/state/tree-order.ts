@@ -12,9 +12,16 @@ export const treeOrderAtom = atom((get): Record<string, string[]> => {
   return remote === null ? {} : (get(treeOrderByVaultAtom)[remote] ?? {})
 })
 
-export const setTreeOrderAtom = atom(null, (get, set, folder: string, children: string[]) => {
-  const remote = get(activeRemoteAtom)
-  if (remote === null) return
-  const all = get(treeOrderByVaultAtom)
-  set(treeOrderByVaultAtom, { ...all, [remote]: { ...all[remote], [folder]: children } })
-})
+export const setTreeOrderAtom = atom(
+  null,
+  (get, set, folder: string, children: string[] | null) => {
+    const remote = get(activeRemoteAtom)
+    if (remote === null) return
+    const all = get(treeOrderByVaultAtom)
+    const { [folder]: _previous, ...others } = all[remote] ?? {}
+    set(treeOrderByVaultAtom, {
+      ...all,
+      [remote]: children === null ? others : { ...others, [folder]: children },
+    })
+  },
+)

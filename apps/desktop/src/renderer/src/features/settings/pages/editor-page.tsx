@@ -26,7 +26,7 @@ export function EditorPage() {
     >
       <SettingsFieldRow
         title="Vim mode"
-        description="Use Vim editing in notes, code, plain-text files, mail bodies, recipients and subjects, ordinary Holi text fields, and plain browser text fields on this machine. In notes, code, plain-text and mail editors and Holi fields, f in normal mode labels available Holi controls. Terminals are unchanged."
+        description="Use Vim editing in notes, code, plain-text files, mail bodies, recipients and subjects, ordinary Holi text fields, and plain browser text fields on this machine. In notes, code, plain-text and mail editors and Holi fields, f in normal mode labels available Holi controls. Terminals keep their own keys. On macOS, held keys repeat everywhere in Holi instead of showing accents, from the next launch."
         htmlFor="settings-vim-code-editing"
       >
         <Switch

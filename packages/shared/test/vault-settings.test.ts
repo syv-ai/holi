@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { writeSettingsText } from '../src/settings-yaml'
 import {
   EDITOR_FONTS,
   EDITOR_FONT_STACKS,
@@ -56,6 +57,7 @@ describe('resolved setting answers', () => {
       parseSettingsPatch(
         '{"dailyNotes":null,"hooks":{"relink":null},"editorFont":"bad"}',
         CORE_TRANSFORMS,
+        'local',
       ),
     ).toEqual({
       patch: { dailyNotes: null, hooks: { relink: null } },
@@ -184,6 +186,50 @@ describe('resolveAppSettings — the local override', () => {
       committed({ editorFont: 'mono' }),
     )
     expect(s.editorFont).toBe('mono')
+  })
+})
+
+describe('a personal setting', () => {
+  const flipped = !VAULT_SETTING_DEFAULTS.newFilesStartLocal
+
+  it('is answered by this machine’s file and never by the vault’s', () => {
+    const fromVault = resolveVaultSettings(
+      {
+        app: committed({ newFilesStartLocal: flipped }),
+        appLocal: null,
+        plugins: null,
+        pluginsLocal: null,
+      },
+      [],
+    )
+    expect(fromVault.newFilesStartLocal).toBe(VAULT_SETTING_DEFAULTS.newFilesStartLocal)
+    expect(fromVault.appSettingsLayers?.committed.newFilesStartLocal).toBeUndefined()
+    expect(fromVault.appSettingsLayers?.sources.newFilesStartLocal).toBe('default')
+
+    const fromMachine = resolveAppSettings(null, committed({ newFilesStartLocal: flipped }))
+    expect(fromMachine.newFilesStartLocal).toBe(flipped)
+  })
+
+  it('is not guessed when this machine’s file cannot be read', () => {
+    const fault = (local: string | null) => resolveAppSettings(null, local).localFault
+    const written = writeSettingsText({}, 'local', [])
+    for (const fine of [null, '', '  \n', '# only a comment\n', written, 'colorScheme: dark\n']) {
+      expect(fault(fine), String(fine)).toBeUndefined()
+    }
+    expect(fault(committed({ newFilesStartLocal: flipped }))).toBeUndefined()
+    for (const broken of ['newFilesStartLocal: [true', '- a\n- b', 'just words', 'null', '~']) {
+      expect(fault(broken), broken).toBe('unreadable')
+    }
+    expect(fault('newFilesStartLocal: maybe\n')).toBe('newFilesStartLocal')
+    expect(resolveAppSettings('- a\n- b', null).localFault).toBeUndefined()
+  })
+
+  it('cannot be written to the vault’s file', () => {
+    const patch = JSON.stringify({ newFilesStartLocal: flipped })
+    expect(parseSettingsPatch(patch, CORE_TRANSFORMS, 'committed').patch).toEqual({})
+    expect(parseSettingsPatch(patch, CORE_TRANSFORMS, 'local').patch).toEqual({
+      newFilesStartLocal: flipped,
+    })
   })
 })
 
@@ -377,12 +423,20 @@ describe('seedSettings', () => {
 
 describe('parseSettingsPatch — the write-side trust boundary', () => {
   it('keeps the keys it was given and invents none', () => {
-    const { patch } = parseSettingsPatch(JSON.stringify({ dailyNotes: false }), CORE_TRANSFORMS)
+    const { patch } = parseSettingsPatch(
+      JSON.stringify({ dailyNotes: false }),
+      CORE_TRANSFORMS,
+      'local',
+    )
     expect(patch).toEqual({ dailyNotes: false })
   })
 
   it('accepts Pi as a machine-local agent provider and reads it back', () => {
-    const { patch, warnings } = parseSettingsPatch('{"agentProvider":"pi"}', CORE_TRANSFORMS)
+    const { patch, warnings } = parseSettingsPatch(
+      '{"agentProvider":"pi"}',
+      CORE_TRANSFORMS,
+      'local',
+    )
     expect(warnings).toEqual([])
     expect(patch).toEqual({ agentProvider: 'pi' })
     expect(resolveAppSettings(null, committed(patch))).toMatchObject({
@@ -397,7 +451,7 @@ describe('parseSettingsPatch — the write-side trust boundary', () => {
     ['a non-object hooks block', { hooks: 'all' }],
     ['a file cap of zero', { maxCommittedFileBytes: 0 }],
   ])('drops %s rather than writing it, and says so', (_label, value) => {
-    const { patch, warnings } = parseSettingsPatch(JSON.stringify(value), CORE_TRANSFORMS)
+    const { patch, warnings } = parseSettingsPatch(JSON.stringify(value), CORE_TRANSFORMS, 'local')
     expect(patch).toEqual({})
     expect(warnings.length).toBeGreaterThan(0)
   })
@@ -406,6 +460,7 @@ describe('parseSettingsPatch — the write-side trust boundary', () => {
     const { patch } = parseSettingsPatch(
       JSON.stringify({ dailyNotes: true, reminders: { 'a.md': 'x' }, nonsense: 1 }),
       CORE_TRANSFORMS,
+      'local',
     )
     expect(patch).toEqual({ dailyNotes: true })
   })
@@ -414,6 +469,7 @@ describe('parseSettingsPatch — the write-side trust boundary', () => {
     const { patch } = parseSettingsPatch(
       JSON.stringify({ hooks: { relink: false, 'rm-rf': true, 'normalize-md': 'yes' } }),
       CORE_TRANSFORMS,
+      'local',
     )
     expect(patch.hooks).toEqual({ relink: false })
   })
@@ -422,6 +478,7 @@ describe('parseSettingsPatch — the write-side trust boundary', () => {
     const { patch } = parseSettingsPatch(
       JSON.stringify({ hooks: { 'rm-rf': true } }),
       CORE_TRANSFORMS,
+      'local',
     )
     expect(patch).toEqual({})
   })
@@ -429,16 +486,17 @@ describe('parseSettingsPatch — the write-side trust boundary', () => {
   it.each([[null], ['{ not json'], ['[]'], ['"a string"'], ['42']])(
     'treats unusable input (%s) as an empty patch',
     (json) => {
-      expect(parseSettingsPatch(json, CORE_TRANSFORMS).patch).toEqual({})
+      expect(parseSettingsPatch(json, CORE_TRANSFORMS, 'local').patch).toEqual({})
     },
   )
 
   it('accepts everything the seed writes', () => {
     expect(
-      parseSettingsPatch(JSON.stringify(seedSettings('committed')), CORE_TRANSFORMS).patch,
+      parseSettingsPatch(JSON.stringify(seedSettings('committed')), CORE_TRANSFORMS, 'committed')
+        .patch,
     ).toEqual(seedSettings('committed'))
     expect(
-      parseSettingsPatch(JSON.stringify(seedSettings('local')), CORE_TRANSFORMS).patch,
+      parseSettingsPatch(JSON.stringify(seedSettings('local')), CORE_TRANSFORMS, 'local').patch,
     ).toEqual(seedSettings('local'))
   })
 })
@@ -547,7 +605,7 @@ describe('the schema is the only declaration', () => {
       for (const option of setting.type.options) {
         const file = committed({ [setting.key]: option.value })
 
-        const write = parseSettingsPatch(file, CORE_TRANSFORMS)
+        const write = parseSettingsPatch(file, CORE_TRANSFORMS, 'local')
         expect(write.warnings, `${setting.key} = ${JSON.stringify(option.value)}`).toEqual([])
         expect(write.patch[setting.key]).toEqual(option.value)
 
@@ -563,7 +621,7 @@ describe('the schema is the only declaration', () => {
       for (const setting of VAULT_SETTINGS) {
         const file = committed({ [setting.key]: bad })
         const dropped = resolveAppSettings(file, null).warnings.length > 0
-        const refused = parseSettingsPatch(file, CORE_TRANSFORMS).warnings.length > 0
+        const refused = parseSettingsPatch(file, CORE_TRANSFORMS, 'local').warnings.length > 0
         expect(refused, `${setting.key} = ${JSON.stringify(bad)}`).toBe(
           bad === null ? false : dropped,
         )
@@ -592,7 +650,8 @@ describe('the schema is the only declaration', () => {
       resolveAppSettings(null, committed({ confirmCloseSplitTabs: false })).confirmCloseSplitTabs,
     ).toBe(false)
     expect(
-      parseSettingsPatch(committed({ confirmCloseSplitTabs: false }), CORE_TRANSFORMS).patch,
+      parseSettingsPatch(committed({ confirmCloseSplitTabs: false }), CORE_TRANSFORMS, 'local')
+        .patch,
     ).toEqual({ confirmCloseSplitTabs: false })
   })
 
@@ -621,7 +680,7 @@ describe('optional agent features', () => {
       agentMemory: true,
       warnings: [],
     })
-    expect(parseSettingsPatch(committed, [])).toEqual({
+    expect(parseSettingsPatch(committed, [], 'committed')).toEqual({
       patch: { agentInbox: false, agentHistory: false, agentMemory: false },
       warnings: [],
     })
@@ -645,7 +704,11 @@ describe('a view setting keeps its files apart', () => {
   })
 
   it('takes null in a write as unsetting the key', () => {
-    const { patch, warnings } = parseSettingsPatch(committed({ frontPage: null }), CORE_TRANSFORMS)
+    const { patch, warnings } = parseSettingsPatch(
+      committed({ frontPage: null }),
+      CORE_TRANSFORMS,
+      'local',
+    )
     expect(warnings).toEqual([])
     expect(patch).toEqual({ frontPage: null })
   })

@@ -186,17 +186,6 @@ function registerOf(state: EditorState, span: Span): VimRegister {
       linewiseTextblock: code ? 'codeBlock' : 'textLines',
     }
   const nodes = coverage(state, span, null)
-  if (nodes.length === 1 && nodes[0]!.node.type.name === 'blockquote') {
-    const paragraph = nodes[0]!.node.firstChild
-    if (paragraph?.isTextblock) {
-      return {
-        content: new Slice(Fragment.from(paragraph), 0, 0),
-        schema: state.schema,
-        linewise: true,
-        linewiseTextblock: 'textLines',
-      }
-    }
-  }
   const from = headPartial ? first.from : nodes[0]!.pos
   const to = tailPartial ? last.to : end(nodes.at(-1)!)
   const content = state.doc.slice(from, to).content

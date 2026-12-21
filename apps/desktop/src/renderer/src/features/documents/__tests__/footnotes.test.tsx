@@ -2,6 +2,8 @@ import { Editor } from '@tiptap/react'
 import { fireEvent } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { createDocumentExtensions } from '../document-extensions'
 import { RichTextTable } from '../rich-text/rich-text-table'
 
@@ -32,7 +34,7 @@ function open(markdown: string, onOpenLink = vi.fn()) {
     content: markdown,
     contentType: 'markdown',
   })
-  editors.push(editor)
+  editors.push(checkedEditor(editor))
   return editor
 }
 

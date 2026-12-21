@@ -7,6 +7,7 @@ import {
   _electron,
   test as base,
   expect,
+  type ElectronApplication,
   type Locator,
   type Page,
   type TestStepInfo,
@@ -29,6 +30,7 @@ interface Region {
   height: number
 }
 
+let application: ElectronApplication | null = null
 let recording: Page | null = null
 let region: Region | null = null
 let recordingStartedAt = 0
@@ -36,7 +38,12 @@ let firstStepAt: number | null = null
 let lastStepAt: number | null = null
 let captions: { title: string; start: number; end: number }[] = []
 
-export const test = base.extend<{ page: Page }>({
+export const test = base.extend<{ page: Page; electronApp: ElectronApplication }>({
+  electronApp: async ({ page }, use) => {
+    const app = application
+    if (!app || !app.windows().includes(page)) throw new Error('No owned demo application.')
+    await use(app)
+  },
   page: async ({}, use, testInfo) => {
     const desktop = dirname(testInfo.config.configFile!)
     const root = await mkdtemp(join(tmpdir(), 'holi-demo-'))
@@ -69,9 +76,11 @@ export const test = base.extend<{ page: Page }>({
           timeout: 60_000,
         })
         await expect(view(page, 'Board')).toBeVisible()
+        application = app
         recording = page
         await use(page)
       } finally {
+        application = null
         recording = null
         const cropped = region
         const start = firstStepAt === null ? 0 : (firstStepAt - recordingStartedAt) / 1000

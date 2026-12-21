@@ -26,13 +26,18 @@ async function readOrNull(abs: string): Promise<string | null> {
 }
 
 export async function readVaultSettings(root: string): Promise<ResolvedVaultSettings> {
+  let localUnreadable = false
   const [app, appLocal, plugins, pluginsLocal] = await Promise.all([
     readOrNull(join(root, SETTINGS_FILE)),
-    readOrNull(join(root, SETTINGS_LOCAL_FILE)),
+    readFile(join(root, SETTINGS_LOCAL_FILE), 'utf8').catch((error: NodeJS.ErrnoException) => {
+      localUnreadable = error.code !== 'ENOENT'
+      return null
+    }),
     readOrNull(join(root, PLUGINS_FILE)),
     readOrNull(join(root, PLUGINS_LOCAL_FILE)),
   ])
-  return resolveVaultSettings({ app, appLocal, plugins, pluginsLocal }, installedInfos())
+  const resolved = resolveVaultSettings({ app, appLocal, plugins, pluginsLocal }, installedInfos())
+  return localUnreadable ? { ...resolved, localFault: 'unreadable' } : resolved
 }
 
 export interface VaultSettingsWrite {

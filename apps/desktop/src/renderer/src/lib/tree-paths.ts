@@ -14,11 +14,6 @@ const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/
 
 export const isWindowsPath = (path: string): boolean => WINDOWS_PATH.test(path)
 
-export const sourceName = (source: string): string =>
-  WINDOWS_PATH.test(source)
-    ? source.slice(Math.max(source.lastIndexOf('\\'), source.lastIndexOf('/')) + 1)
-    : basename(source)
-
 export const sourceInside = (
   root: string,
   source: string,

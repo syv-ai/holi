@@ -123,6 +123,8 @@ export interface ResolvedAppSettings {
   agentProvider: AgentProviderId
   killAgentSessionWhenClosing: boolean
 
+  newFilesStartLocal: boolean
+
   gridArcade: boolean
 
   navigationRail: boolean
@@ -136,6 +138,7 @@ export interface ResolvedAppSettings {
   autoUpdateSkills: boolean
 
   warnings: string[]
+  localFault?: LocalSettingsFault
 }
 
 export interface ResolvedVaultSettings extends ResolvedAppSettings {
@@ -177,7 +180,7 @@ function resolveAppSettingsLayers(
   committedJson: string | null,
   localJson: string | null,
 ): NonNullable<ResolvedVaultSettings['appSettingsLayers']> {
-  const files = [parseFile(committedJson), parseFile(localJson)] as const
+  const files = [parseFile(committedJson).data, parseFile(localJson).data] as const
   const answers: [Record<string, unknown>, Record<string, unknown>] = [{}, {}]
   const sources: Record<string, SettingTarget | 'default'> = {}
 
@@ -216,11 +219,11 @@ function resolveAppSettingsLayers(
     }
     for (const index of [0, 1] as const) {
       const raw = files[index][setting.key]
-      if (raw === undefined) continue
+      if (raw === undefined || (index === 0 && setting.personal === true)) continue
       const result = readValue(setting, raw)
       if (result.ok) answers[index][setting.key] = result.value
     }
-    const selected = files[1][setting.key] !== undefined ? 1 : 0
+    const selected = files[1][setting.key] !== undefined || setting.personal === true ? 1 : 0
     sources[setting.key] =
       answers[selected][setting.key] !== undefined
         ? selected === 1
@@ -252,16 +255,47 @@ function resolveAppSettingsLayers(
   }
 }
 
-function parseFile(text: string | null): Record<string, unknown> {
-  if (text === null || text.trim() === '') return {}
+export type LocalSettingsFault = 'unreadable' | 'newFilesStartLocal'
+
+interface ParsedFile {
+  data: Record<string, unknown>
+  readable: boolean
+}
+
+function parseFile(text: string | null): ParsedFile {
+  if (text === null || text.trim() === '') return { data: {}, readable: true }
   try {
     const parsed: unknown = parseYaml(text)
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {}
+    if (parsed === null || parsed === undefined) {
+      const content = text
+        .split('\n')
+        .map((line) =>
+          line
+            .replace(/^\s*#.*$/, '')
+            .replace(/\s+#.*$/, '')
+            .trim(),
+        )
+        .filter((line) => line !== '' && line !== '---' && line !== '...')
+      return content.length === 0 ? { data: {}, readable: true } : { data: {}, readable: false }
+    }
+    return typeof parsed === 'object' && !Array.isArray(parsed)
+      ? { data: parsed as Record<string, unknown>, readable: true }
+      : { data: {}, readable: false }
   } catch {
-    return {}
+    return { data: {}, readable: false }
   }
+}
+
+export function localFaultMessage(fault: LocalSettingsFault): string {
+  return fault === 'unreadable'
+    ? `Holi cannot read ${SETTINGS_LOCAL_FILE}, so it does not know whether your new files start local. Correct the file by hand, or delete it, which resets every setting you overrode on this machine.`
+    : `newFilesStartLocal in ${SETTINGS_LOCAL_FILE} is neither true nor false, so Holi does not know whether your new files start local. Flip “New files start local” in Settings, or correct the file.`
+}
+
+function localFaultOf(local: ParsedFile): LocalSettingsFault | undefined {
+  if (!local.readable) return 'unreadable'
+  const value = local.data.newFilesStartLocal
+  return value === undefined || typeof value === 'boolean' ? undefined : 'newFilesStartLocal'
 }
 
 function pick(files: Record<string, unknown>[], key: string): unknown {
@@ -276,7 +310,8 @@ export function resolveAppSettings(
   committedJson: string | null,
   localJson: string | null,
 ): ResolvedAppSettings {
-  const files = [parseFile(committedJson), parseFile(localJson)]
+  const local = parseFile(localJson)
+  const files = [parseFile(committedJson).data, local.data]
   const warnings: string[] = []
   const out: Record<string, unknown> = {}
 
@@ -290,7 +325,11 @@ export function resolveAppSettings(
       out[setting.key] = { vault: vault ?? null, user: user ?? null }
       continue
     }
-    const raw = pick(files, setting.key)
+    const personal = setting.personal === true
+    if (personal && setting.key in files[0]!) {
+      warnings.push(`dropped "${setting.key}": each machine sets it in ${SETTINGS_LOCAL_FILE}`)
+    }
+    const raw = pick(personal ? files.slice(1) : files, setting.key)
     if (raw === undefined) {
       out[setting.key] = clone(setting.default)
       continue
@@ -306,7 +345,12 @@ export function resolveAppSettings(
     }
   }
 
-  return { ...(out as Omit<ResolvedAppSettings, 'warnings'>), warnings }
+  const fault = localFaultOf(local)
+  return {
+    ...(out as Omit<ResolvedAppSettings, 'warnings' | 'localFault'>),
+    warnings,
+    ...(fault === undefined ? {} : { localFault: fault }),
+  }
 }
 
 function readLayer(key: string, file: Record<string, unknown>, warnings: string[]): string | null {
@@ -355,6 +399,7 @@ export type VaultSettingKey =
   | 'spaceAsksAgent'
   | 'agentProvider'
   | 'killAgentSessionWhenClosing'
+  | 'newFilesStartLocal'
   | 'gridArcade'
   | 'navigationRail'
   | 'confirmCloseSplitTabs'
@@ -404,6 +449,8 @@ export interface VaultSetting {
 
   default: unknown
   target: SettingTarget
+
+  personal?: true
 
   askedAtBirth: boolean
 
@@ -677,6 +724,19 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
     section: 'general',
   },
   {
+    key: 'newFilesStartLocal',
+    label: 'New files start local',
+    explanation:
+      'A document you create in Holi, or a file you drop into the file tree, gets .local. in its name and stays on this machine until you share it from its menu there. The agent is asked to name the files it creates the same way, and it may not. Only this machine’s file answers it: a vault cannot turn it on for its members.',
+    type: { kind: 'boolean' },
+    default: false,
+    target: 'local',
+    personal: true,
+    askedAtBirth: false,
+    whereToChange: LOCAL_FILE_HINT,
+    section: 'general',
+  },
+  {
     key: 'agentProvider',
     label: 'New sessions run',
     explanation:
@@ -711,17 +771,18 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
   },
 ]
 
-export const VAULT_SETTING_DEFAULTS: Omit<ResolvedVaultSettings, 'warnings'> = Object.freeze({
-  ...Object.fromEntries(VAULT_SETTINGS.map((s) => [s.key, s.default])),
+export const VAULT_SETTING_DEFAULTS: Omit<ResolvedVaultSettings, 'warnings' | 'localFault'> =
+  Object.freeze({
+    ...Object.fromEntries(VAULT_SETTINGS.map((s) => [s.key, s.default])),
 
-  plugins: Object.freeze({ vault: Object.freeze({}), localOff: Object.freeze([]) }),
+    plugins: Object.freeze({ vault: Object.freeze({}), localOff: Object.freeze([]) }),
 
-  pluginValues: Object.freeze({}),
-}) as unknown as Omit<ResolvedVaultSettings, 'warnings'>
+    pluginValues: Object.freeze({}),
+  }) as unknown as Omit<ResolvedVaultSettings, 'warnings' | 'localFault'>
 
 type _SchemaCoversSettings =
-  Exclude<keyof ResolvedAppSettings, 'warnings'> extends VaultSettingKey
-    ? VaultSettingKey extends Exclude<keyof ResolvedAppSettings, 'warnings'>
+  Exclude<keyof ResolvedAppSettings, 'warnings' | 'localFault'> extends VaultSettingKey
+    ? VaultSettingKey extends Exclude<keyof ResolvedAppSettings, 'warnings' | 'localFault'>
       ? true
       : ['schema declares a key ResolvedAppSettings does not have']
     : ['ResolvedAppSettings has a key no schema entry declares']
@@ -863,11 +924,12 @@ export function parseSettingsPatch(
   json: string | null,
 
   known: readonly TransformToggle[],
+  target: SettingTarget,
 ): {
   patch: Record<string, unknown>
   warnings: string[]
 } {
-  const raw = parseFile(json)
+  const raw = parseFile(json).data
   const patch: Record<string, unknown> = {}
   const warnings: string[] = []
 
@@ -876,6 +938,10 @@ export function parseSettingsPatch(
     const value = raw[setting.key]
     if (value === null) {
       patch[setting.key] = null
+      continue
+    }
+    if (target === 'committed' && setting.personal === true) {
+      warnings.push(`refused "${setting.key}": each machine sets it in ${SETTINGS_LOCAL_FILE}`)
       continue
     }
 

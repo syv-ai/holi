@@ -8,7 +8,6 @@ import {
   parentOf,
   remapUnder,
   sourceInside,
-  sourceName,
 } from '@/lib/tree-paths'
 
 describe('tree-paths', () => {
@@ -45,14 +44,6 @@ describe('tree-paths — folder & clipboard helpers', () => {
 
 describe('tree-paths: a file dropped from the OS', () => {
   const WIN_ROOT = 'C:\\Users\\ada\\Holi\\o\\r'
-
-  it('names a file by its last segment, whichever separator the OS uses', () => {
-    expect(sourceName('C:\\Users\\ada\\Downloads\\a b.png')).toBe('a b.png')
-    expect(sourceName('C:/Users/ada/Downloads/a.png')).toBe('a.png')
-    expect(sourceName('\\\\server\\share\\a.pdf')).toBe('a.pdf')
-    expect(sourceName('/Users/ada/Downloads/a.png')).toBe('a.png')
-    expect(sourceName('/Users/ada/a\\b.png')).toBe('a\\b.png')
-  })
 
   it('finds the vault path of a file already in the vault', () => {
     expect(sourceInside(WIN_ROOT, `${WIN_ROOT}\\notes\\a.md`)).toBe('notes/a.md')

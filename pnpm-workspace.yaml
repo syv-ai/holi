@@ -20,6 +20,8 @@ minimumReleaseAgeExclude:
   - '@syv-ai/pptx-renderer@1.5.0'
 
 patchedDependencies:
+  '@tiptap/core@3.32.0': patches/@tiptap__core@3.32.0.patch
+  '@tiptap/extension-list@3.32.0': patches/@tiptap__extension-list@3.32.0.patch
   'codemirror-markdown-tables@1.0.0': patches/codemirror-markdown-tables@1.0.0.patch
   'docx-preview@0.4.1': patches/docx-preview@0.4.1.patch
   sonner@2.0.7: patches/sonner@2.0.7.patch

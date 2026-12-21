@@ -2,6 +2,7 @@ import type { Task, TaskStatus } from '@holi/shared'
 import {
   isClosedStatus,
   isOverdue,
+  movesThatShare,
   privateTaskPath,
   sharedTaskPath,
   snapshotTasks,
@@ -11,6 +12,7 @@ import { atom } from 'jotai'
 import { flushSync } from 'react-dom'
 import { flushAllBuffers, freezeBuffers } from '@/lib/buffer-registry'
 import { capClient, type UiCapability } from '@/lib/cap-client'
+import { confirmShareAtom } from './share-confirm'
 import { shellWorkspaceAtom } from './shell-tabs'
 import { closeTabsWhere } from './shell-workspace'
 import { tabPath } from './tab-descriptor'
@@ -98,7 +100,7 @@ type TaskVerbs = {
   >
   'tasks.update': UiCapability<{ path: string; patch: Record<string, unknown> }, Task>
   'tasks.move': UiCapability<
-    { path: string; folder: string; status?: string; order?: number },
+    { path: string; folder: string; status?: string; order?: number; share?: boolean },
     Task
   >
   'tasks.delete': UiCapability<{ path: string }, unknown>
@@ -178,9 +180,15 @@ export const moveTaskAtom = atom(
   ): Promise<string | null> => {
     const remote = get(activeRemoteAtom)
     if (!remote) return null
+    const name = path.slice(path.lastIndexOf('/') + 1)
+    const move = { from: path, to: folder === '' ? name : `${folder}/${name}` }
+    const share = movesThatShare([move]).length > 0
+    if (share && !(await set(confirmShareAtom, { remote, moves: [move] }))) return null
+    if (get(activeRemoteAtom) !== remote) return null
     const moved = await tasksCap.move(remote, {
       path,
       folder,
+      ...(share ? { share } : {}),
       ...(status === undefined ? {} : { status }),
       ...(order === undefined ? {} : { order }),
     })
@@ -226,7 +234,7 @@ export const deleteTasksAtom = atom(null, async (get, set, paths: readonly strin
 export const shareTaskAtom = atom(null, async (_get, set, path: string) => {
   const to = sharedTaskPath(path)
   if (to === null) return null
-  await set(renameNoteAtom, { from: path, to })
+  if ((await set(renameNoteAtom, { from: path, to })) === 'declined') return null
   return to
 })
 
