@@ -135,19 +135,29 @@ export const googleMain: MainPlugin = {
       if (remote === ctx.remote && !ctx.activationSignal.aborted)
         ctx.emit(ctx.remote, SCHEDULED_SENDS_EVENT, {})
     })
-    const unsubscribeHeld = scheduledSends.onHeld((remote, held) => {
-      if (remote !== ctx.remote || ctx.activationSignal.aborted) return
-      ctx.notify({
-        title:
-          held.length === 1 ? 'A scheduled email was not sent' : 'Scheduled emails were not sent',
-        body: 'Open Mail to send, reschedule or remove.',
-      })
+    const announceHeld = () =>
+      scheduledSends
+        .announceHeld(ctx.remote)
+        .then((held) => {
+          if (held.length === 0 || ctx.activationSignal.aborted) return
+          ctx.notify({
+            title:
+              held.length === 1
+                ? 'A scheduled email was not sent'
+                : 'Scheduled emails were not sent',
+            body: 'Open Mail to send, reschedule or remove.',
+          })
+        })
+        .catch((error) => console.warn(`[google scheduled send] ${String(error)}`))
+    const unsubscribeHeld = scheduledSends.onHeld((remote) => {
+      if (remote === ctx.remote && !ctx.activationSignal.aborted) void announceHeld()
     })
+    void announceHeld()
     const unsubscribeLost = scheduledSends.onLost(() => {
       if (ctx.activationSignal.aborted) return
       ctx.notify({
         title: 'Scheduled emails were lost',
-        body: 'Holi could not read its list of scheduled emails. Nothing was sent. Schedule them again in Mail.',
+        body: 'Holi could not read its list of scheduled emails. Nothing was sent, and the drafts are still in Gmail Drafts. Schedule them again in Mail.',
       })
     })
     const sendDue = () =>

@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { emptyVaultSnapshot } from '@holi/shared'
+import { CapabilityError } from '../../../main/capabilities/error'
 import { resolveArgv } from '../../../main/bridge/cli'
 import {
   createCapabilityRegistry,
@@ -172,7 +173,8 @@ function rig(scheduledSends?: ScheduledSends) {
     if (request.kind !== 'run') throw new Error(`expected run, got ${request.kind}`)
     return registry.run(request.name, 'cli', context(remote, root, files), request.params)
   }
-  return { calls, run }
+  const resolve = (argv: string[]) => resolveArgv(['google', ...argv], registry.commands(), null)
+  return { calls, run, resolve }
 }
 
 function rawMessage(call: { body?: unknown }): string {
@@ -418,7 +420,29 @@ describe('google draft CLI', () => {
       'vault/one',
       expect.objectContaining({ confirmed: expect.objectContaining({ replace: true }) }),
     )
-    await expect(run('vault/one', ['send', '--draft', 'r1', '--replace'])).rejects.toThrow(/--at/)
+  })
+
+  it.each([
+    [['--at', '']],
+    [['--at=']],
+    [['--at', 'tomorrow', '--zone', 'Europe/Copenhagen', '--to', 'ada@syv.ai']],
+    [['--replace']],
+    [['--zone', 'Europe/Copenhagen']],
+  ])('sends nothing now when a draft is given half a schedule: %j', async (extra) => {
+    const schedule = vi.fn(async () => {
+      throw new CapabilityError('BAD_REQUEST', 'not a time')
+    })
+    const { calls, run } = rig({ schedule } as unknown as ScheduledSends)
+    await expect(run('vault/one', ['send', '--draft', 'r1', ...extra])).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    })
+    expect(calls).toEqual([])
+  })
+
+  it('refuses an option send does not have', () => {
+    const { resolve } = rig()
+    expect(resolve(['send', '--draft', 'r1', '--att', '2026-12-22T08:00']).kind).toBe('usage')
+    expect(resolve(['send', '--draft', 'r1', '--account', 'ada@syv.ai']).kind).toBe('run')
   })
 
   it('hands a scheduled message the agent cancels to the person', async () => {

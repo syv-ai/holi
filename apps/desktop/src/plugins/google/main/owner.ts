@@ -8,13 +8,8 @@ import { createMailAttention, type MailAttention } from './mail-attention'
 import { createMailMarkerStore } from './markers'
 import { openGoogleCache } from './cache'
 import { accountApi } from './account-api'
-import { GoogleApi } from './api'
-import { readDraft } from './gmail'
-import {
-  createScheduledSends,
-  ScheduledSendNotDispatched,
-  type ScheduledSends,
-} from './scheduled-send'
+import { createScheduledSends, type ScheduledSends } from './scheduled-send'
+import { holdScheduledOnAccountChange, scheduledMailboxes } from './scheduled-mailbox'
 import type { GoogleSession } from './session'
 import type { GoogleAccountsManager } from './accounts'
 import type { SafeStorageLike } from './token-store'
@@ -122,34 +117,11 @@ export async function getGoogleOwner(
       })
       const scheduledSends = createScheduledSends({
         userData,
-        mailbox: async (remote, connectionId) => {
-          const binding = await accounts.bindingFor(remote, connectionId)
-          if (binding === null || binding.session.accountSub !== connectionId) return null
-          const { session } = binding
-          return {
-            isCurrent: binding.isCurrent,
-            readDraft: (draftId) =>
-              readDraft(new GoogleApi({ accessToken: () => session.getAccessToken() }), draftId),
-            sendDraft: async (draftId) => {
-              await session.getAccessToken().catch(() => {
-                throw new ScheduledSendNotDispatched('Holi could not reach Google.')
-              })
-              if (!binding.isCurrent())
-                throw new ScheduledSendNotDispatched('That Google account is no longer connected.')
-              await dataForSession(session).sendMail({
-                draftId,
-                mail: { to: [], subject: '', body: '' },
-              })
-            },
-          }
-        },
+        mailbox: scheduledMailboxes({ accounts }),
       })
-      accounts.onChange(async (connectionId) => {
-        if (connectionId === null) return
-        await scheduledSends
-          .holdConnection(connectionId)
-          .catch((error) => console.warn(`[google scheduled send] hold: ${String(error)}`))
-      })
+      holdScheduledOnAccountChange(accounts, scheduledSends, (message) =>
+        console.warn(`[google scheduled send] ${message}`),
+      )
       return {
         accounts,
         dataForSession,

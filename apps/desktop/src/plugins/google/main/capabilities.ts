@@ -619,8 +619,13 @@ function sendParams(
   if (p.mail !== undefined) return composeParams(raw)
   const draft = optionalStringParam(p, 'draft')
   const expectedAccountSub = expectedAccountParam(p)
-  const at = optionalStringParam(p, 'at')
-  if (at !== undefined) {
+  const scheduling = Object.hasOwn(p, 'at')
+  if (!scheduling && (Object.hasOwn(p, 'zone') || Object.hasOwn(p, 'replace')))
+    throw new CapabilityError('BAD_REQUEST', '--zone and --replace go with --at')
+  if (scheduling) {
+    const at = optionalStringParam(p, 'at')
+    if (at === undefined)
+      throw new CapabilityError('BAD_REQUEST', '--at needs a time, YYYY-MM-DDTHH:MM')
     if (draft === undefined)
       throw new CapabilityError('BAD_REQUEST', '--at schedules a draft: give --draft <id>')
     if (p.attach !== undefined)
@@ -657,7 +662,6 @@ function sendParams(
       },
     }
   }
-  if (flagParam(p, 'replace')) throw new CapabilityError('BAD_REQUEST', '--replace goes with --at')
   if (draft !== undefined) {
     if (p.to !== undefined) {
       throw new CapabilityError('BAD_REQUEST', '--draft and --to are alternatives')
@@ -906,10 +910,15 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     return deps.scheduledSends
   }
 
-  const draftLeft = async (session: GoogleSession, draftId: string): Promise<void> => {
-    if (session.accountSub !== null)
-      await deps.scheduledSends?.forgetDraft(session.accountSub, draftId)
-  }
+  const leaving = <T>(
+    session: GoogleSession,
+    draftId: string,
+    how: 'send' | 'discard',
+    work: () => Promise<T>,
+  ): Promise<T> =>
+    session.accountSub === null || deps.scheduledSends === undefined
+      ? work()
+      : deps.scheduledSends.leaving(session.accountSub, draftId, how, work)
 
   const accountOf = async (ctx: CapabilityContext, expectedAccountSub?: string) => {
     const scoped = cliRequests.get(ctx)
@@ -2015,8 +2024,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
       run: async (ctx, { expectedAccountSub, ...input }) => {
         const { session, data } = await accountOf(ctx, expectedAccountSub)
-        await google(() => data.discardDraft(input))
-        await draftLeft(session, input.draftId)
+        await google(() =>
+          leaving(session, input.draftId, 'discard', () => data.discardDraft(input)),
+        )
         return ok
       },
     }),
@@ -2073,9 +2083,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       cli: {
         args: [],
         summary:
-          'send a message (--to, --subject, [--cc], [--attach <path>]...; the body on stdin), or --draft <id>; asks first',
+          'send a message (--to, --subject, [--cc], [--attach <path>]...; the body on stdin), or --draft <id>; ' +
+          "with --draft, --at <YYYY-MM-DDTHH:MM> --zone <IANA zone> and the draft's recipients as --to, --cc, --bcc " +
+          'schedule it to send later from this computer ([--replace] a time it already has); asks first',
         stdin: 'body',
         stdinUnless: 'draft',
+        values: ['to', 'subject', 'draft', 'at', 'zone'],
         flags: ['replace'],
         many: ['attach', 'cc', 'bcc'],
       },
@@ -2099,9 +2112,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
         const { session, data } = await accountOf(ctx, expectedAccountSub)
         const mail = await withAttachments(ctx, input.mail, attach ?? [])
-        const sent = await google(() => data.sendMail({ ...input, mail }))
-        if (input.draftId !== undefined) await draftLeft(session, input.draftId)
-        return sent
+        const { draftId } = input
+        const send = () => data.sendMail({ ...input, mail })
+        return google(() =>
+          draftId === undefined ? send() : leaving(session, draftId, 'send', send),
+        )
       },
       cliValue: (result) =>
         result.scheduled === undefined

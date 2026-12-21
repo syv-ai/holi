@@ -26,6 +26,7 @@ export interface ScheduledSend {
   hold?: ScheduledSendHold
   detail?: string
   claimedAt?: number
+  announced?: true
 }
 
 export type ScheduledSendOutcome =

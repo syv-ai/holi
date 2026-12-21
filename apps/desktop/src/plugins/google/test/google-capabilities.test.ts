@@ -4,7 +4,7 @@ import { emptyVaultSnapshot, type VaultSnapshot } from '@holi/shared'
 import type { MailMarkerPreferences } from '../shared/mail-markers'
 import { resolveArgv } from '../../../main/bridge/cli'
 import { projectJsonFields } from '../../../main/bridge/json-fields'
-import type { CapabilityError } from '../../../main/capabilities/error'
+import { CapabilityError } from '../../../main/capabilities/error'
 import { createCapabilityRegistry, type Door } from '../../../main/capabilities/registry'
 import { noCoreServices } from '../../../main/capabilities/services'
 import type { GoogleAccountsManager, GoogleAccountsOverview } from '../main/accounts'
@@ -1194,25 +1194,34 @@ describe('the composer', () => {
   it.each([
     ['send', { mail: MAIL, draftId: 'd-1' }],
     ['discardDraft', { draftId: 'd-1' }],
-  ])('forgets the schedule of a draft once %s took it out of Drafts', async (name, params) => {
-    const forgetDraft = vi.fn(async () => {})
-    const { call } = rig({ scheduledSends: { forgetDraft } as unknown as ScheduledSends })
+  ])('takes %s of a draft through the claim on its schedule', async (name, params) => {
+    const leaving = vi.fn(async (_sub: string, _draft: string, _how: string, work: () => unknown) =>
+      work(),
+    )
+    const { call, calls } = rig({ scheduledSends: { leaving } as unknown as ScheduledSends })
     await call(name, params)
-    expect(forgetDraft).toHaveBeenCalledWith('sub-1', 'd-1')
+    expect(leaving).toHaveBeenCalledWith(
+      'sub-1',
+      'd-1',
+      name === 'send' ? 'send' : 'discard',
+      expect.any(Function),
+    )
+    expect(calls.map((entry) => entry.name)).toContain(
+      name === 'send' ? 'sendMail' : 'discardDraft',
+    )
   })
 
-  it('keeps the schedule of a draft whose send by hand failed', async () => {
-    const forgetDraft = vi.fn(async () => {})
-    const { call } = rig({
-      scheduledSends: { forgetDraft } as unknown as ScheduledSends,
-      data: {
-        sendMail: async () => {
-          throw new Error('offline')
-        },
-      },
+  it.each([
+    ['send', { mail: MAIL, draftId: 'd-1' }],
+    ['discardDraft', { draftId: 'd-1' }],
+  ])('does not %s a draft the schedule refuses to hand over', async (name, params) => {
+    const leaving = vi.fn(async () => {
+      throw new CapabilityError('CONFLICT', 'being sent')
     })
-    await expect(call('send', { mail: MAIL, draftId: 'd-1' })).rejects.toThrow()
-    expect(forgetDraft).not.toHaveBeenCalled()
+    const { call, calls } = rig({ scheduledSends: { leaving } as unknown as ScheduledSends })
+    await expect(call(name, params)).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(calls.map((entry) => entry.name)).not.toContain('sendMail')
+    expect(calls.map((entry) => entry.name)).not.toContain('discardDraft')
   })
 
   it.each([
