@@ -32,6 +32,17 @@ its row menu only.
 - **Where a new item goes** is next to the focused row (`newItemPlace`): inside a focused folder as
   its first row, right after a focused file or app in its folder, and at the root when nothing is
   focused. The name field appears there as a row at that level.
+- **A new file can start local.** With this person's New files start local on
+  ([settings](settings.md)), a new document is `Untitled.local.md` and a file dropped in from
+  outside the vault gets `.local.` before its extension (`keptLocalPath`), so it stays on this
+  machine, dimmed like any local file, until it is shared from its row menu. Main names both and
+  reads the setting itself (`main/vault/new-files.ts`); when this machine's settings file is
+  broken ([settings](settings.md), `localFault`) it creates nothing and says why, in one toast
+  for a whole drop. A dropped file with no extension cannot carry
+  the marker and is refused by name. Folders, and what a claim makes (a task, a link, an app), are
+  made as ever, the mobile app's new note is shared at once, and a shared note still shows the
+  names of the local files it links
+  ([ADR 0047](../adr/0047-new-files-start-local.md)).
 - **A task** is named by its title; the tasks plugin names the file, and it opens pinned, as ⌘⇧T's does, whether
   or not the tree shows task files. **An app** is `holi apps init`'s scaffold (`index.html` and an
   `app.yaml`, never overwriting), and its `index.html` opens, which expands the bundle. A typed
@@ -49,8 +60,9 @@ its row menu only.
   request the shell and the tree both hear; the tree keeps the last one it answered, since it
   may mount after the ask).
 
-**Row menu.** Right-click on a row offers (`features/sidebar/file-menu-actions.tsx`): Open in split view (a file or an app, not a folder); Start session with this context, or with these files for a selection the row is part of, while an agent is running ([agent sessions](agent-sessions.md)); Open in Finder (Explorer on Windows, the file manager elsewhere), Copy relative path (⌥⇧⌘C), Copy absolute path (⌥⌘C), and Copy Holi link on a file that is not local; Rename (F2), Move up, Move down and Move to a folder or the vault root; what a claim adds, each item shown when its `when` holds (Finish this app on an unfinished app); and Delete. A markdown note's row also has Create vault app, the document menu's own ([editor](editor.md)): it and Copy Holi link are one definition with the document menu's (`NOTE_ACTIONS`, `state/document-runs.ts`), with the same enable rule and the agent's mark on the agentic one; Create vault app opens the note, whose pill follows the run. Main resolves the absolute path and does the revealing (`files.absolutePath`, `files.reveal`), inside the vault and in the platform's separators, so no absolute path crosses from the renderer. Below the row's items, and alone on empty space, comes the New menu: New folder, New task and each claim's New item, made where a new item goes (above); then Show task files, Show hidden files and Collapse all.
+**Row menu.** Right-click on a row offers (`features/sidebar/file-menu-actions.tsx`): Open in split view (a file or an app, not a folder); Start session with this context, or with these files for a selection the row is part of, while an agent is running ([agent sessions](agent-sessions.md)); Open in Finder (Explorer on Windows, the file manager elsewhere), Copy relative path (⌥⇧⌘C), Copy absolute path (⌥⌘C), and Copy Holi link on a file that is not local; Share with the vault on a file whose own name carries `.local.` (the rename that takes the marker out, `keptInVaultPath`, with links rewritten as any move does; there is no way back, since history keeps a shared file); Rename (F2), Move up, Move down and Move to a folder or the vault root; what a claim adds, each item shown when its `when` holds (Finish this app on an unfinished app); and Delete. A markdown note's row also has Create vault app, the document menu's own ([editor](editor.md)): it and Copy Holi link are one definition with the document menu's (`NOTE_ACTIONS`, `state/document-runs.ts`), with the same enable rule and the agent's mark on the agentic one; Create vault app opens the note, whose pill follows the run. Main resolves the absolute path and does the revealing (`files.absolutePath`, `files.reveal`), inside the vault and in the platform's separators, so no absolute path crosses from the renderer. Below the row's items, and alone on empty space, comes the New menu: New folder, New task and each claim's New item, made where a new item goes (above); then Show task files, Show hidden files and Collapse all.
 
+- A move that would share a local file asks first, whatever started it: Share with the vault, a rename that drops `.local.`, a drag or a rename out of a `.local.` folder, a task moved out of one. The confirm (`state/share-confirm.ts`, mounted in the shell) names the files, belongs to the vault it was asked in and answers no when the vault changes. Declined, nothing moves, and the name and the order stay. A taken name is reported before anything is asked. Main's move primitives (`renameNote`, `moveNotes`, which carries the folders too) refuse such a move that was not confirmed, judging by what is on disk (`main/vault/share-guard.ts`).
 - Rename, cut-and-paste and drag are one batch move: a single-pass link rewrite over the whole `from → to` map, open tabs retargeted, and a commit before and after. A move that would change nothing, or put a folder inside itself, is refused.
 - Copy, paste and Duplicate make new files and leave links pointing at the originals. Duplicate appends ` copy`.
 - Create, move and copy refuse to overwrite an existing path.
@@ -58,7 +70,7 @@ its row menu only.
 - A deleted folder goes with its documents: its `.gitkeep` and the folders left empty go too.
   A file the preview never listed (a `.local.` file) stays, and so does the folder holding it. A
   folder with no documents left goes without a preview.
-- The name field opens in place: a rename in the row, and a new folder, or a file a New item made as Untitled, in its own row as soon as the vault has it, selected and scrolled into view, so typing names it. Enter commits; Escape or leaving the field cancels. A note is renamed without its `.md`, which is added back, and New File appends `.md` when no extension is typed.
+- The name field opens in place: a rename in the row, and a new folder, or a file a New item made as Untitled, in its own row as soon as the vault has it, selected and scrolled into view, so typing names it. Enter commits; Escape or leaving the field cancels. The field selects the name up to its extension, and up to the first `.local.` on a local file (`nameStemEnd`; nothing at all on a name that starts with the marker), so typing a new name keeps the file local. A note is renamed without its `.md`, which is added back, and New File appends `.md` when no extension is typed.
 
 **Drag and drop.** One mechanism. A row's drag is a native OS drag of the target files, so they can be dropped into other apps. Everything dropped on the tree arrives as files, except a web address dragged from a browser, which a claim that takes one saves (New Link: [links](links.md)); for files the path decides: a source inside this vault is a move through the move path, anything else is copied in. The destination is the folder under the pointer, a file's folder, or the root for empty space. The target folder is tinted while a drag is over it, and a closed folder opens after a short hover. A name clash is refused per file with an exclusive copy, and the skipped names stay listed until dismissed. A cloud placeholder that is not downloaded (`ETIMEDOUT`) is refused by name, and a folder from Finder is refused with a sentence. Dropping a row into Finder does not work, which is why Copy to Folder and Move to Folder exist; both auto-rename at the destination, and a move warns about dangling links and removes only the files whose copy landed.
 
@@ -164,7 +176,7 @@ Path identity and filesystem access follow [canonical path authority](../adr/001
 - `packages/shared/src/unread.ts`, `apps/desktop/src/main/vault/unread.ts` and
   `apps/desktop/src/renderer/src/state/unread.ts`: the unread rules, the pull's commits and the
   kept set, and the renderer's copy of it
-- `packages/shared/src/path-safety.ts`: `isHiddenPath`, `isLocalOnlyPath`, `isKeepFile`
+- `packages/shared/src/path-safety.ts`: `isHiddenPath`, `isLocalOnlyPath`, `keptLocalPath`, `keptInVaultPath`, `isKeepFile`
 - `packages/shared/src/icon-map.ts`: icon map parsing and validation
 - `apps/desktop/src/main/vault/vault-store.ts`, `vault-files.ts`, `git-ignored.ts`: scan, non-content rules, ignored paths
 - `apps/desktop/src/main/vault/move.ts`, `copy.ts`, `import-files.ts`, `export-files.ts`: move with link rewrite, copy, import, copy and move out

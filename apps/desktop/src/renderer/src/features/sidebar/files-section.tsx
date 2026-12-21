@@ -20,14 +20,7 @@ import {
 } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
 import { toast } from 'sonner'
-import {
-  GITKEEP,
-  holiWebLink,
-  isSecretPath,
-  TASKS_CLAIM,
-  unreadFolders,
-  vaultPathIndex,
-} from '@holi/shared'
+import { holiWebLink, isSecretPath, TASKS_CLAIM, unreadFolders, vaultPathIndex } from '@holi/shared'
 import { cn } from '@/lib/cn'
 
 import { ConfirmDialog } from '@/composites/confirm-dialog'
@@ -57,15 +50,8 @@ import { folderDocumentAt } from '@/state/folder-documents'
 import { revealInFilesRequestAtom } from '@/state/reveal-in-files'
 import { buildTreeData, ROOT_ID, type TreeItemData } from '@/lib/tree-data'
 import { planMoveFolders, planMoveInto, planRenameFolder, type Move } from '@/lib/tree-actions'
-import {
-  basename,
-  isWindowsPath,
-  joinPath,
-  parentOf,
-  sourceInside,
-  sourceName,
-} from '@/lib/tree-paths'
-import { canMoveInto } from '@/lib/tree-view'
+import { basename, isWindowsPath, joinPath, parentOf, sourceInside } from '@/lib/tree-paths'
+import { canMoveInto, nameStemEnd } from '@/lib/tree-view'
 import { trpc } from '@/lib/trpc'
 import { setSubscriptionAtom } from '@/state/subscriptions'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
@@ -86,7 +72,6 @@ import { setTreeOrderAtom, treeOrderAtom } from '@/state/tree-order'
 import { markReadAtom, unreadAtom, unreadErrorAtom, invalidateUnread } from '@/state/unread'
 import {
   createFolderAtom,
-  createNoteAtom,
   activeRemoteAtom,
   openedRemoteAtom,
   vaultNavigationKeyAtom,
@@ -121,7 +106,7 @@ import {
   type FileCreate,
 } from './file-menu-actions'
 import { displayName, FileGlyph, HeldBackMark, RowHover } from './file-row'
-import { attempt, freeName, useFiles } from './use-files'
+import { attempt, freeName, useCreateDocument, useFiles } from './use-files'
 
 const INDENT = 16
 
@@ -205,7 +190,7 @@ export function FilesSection({
     parent: string
   } | null>(null)
   const vaults = useAtomValue(vaultsAtom)
-  const createNote = useSetAtom(createNoteAtom)
+  const createDocument = useCreateDocument()
   const createFolder = useSetAtom(createFolderAtom)
   const moveNotes = useSetAtom(moveNotesAtom)
   const keepInVault = useSetAtom(keepInVaultAtom)
@@ -374,10 +359,11 @@ export function FilesSection({
   const folderOf = (item: ItemInstance<TreeItemData>) =>
     item.getId() === ROOT_ID ? '' : item.getId()
 
-  async function move(moves: Move[], folders: Move[] = []) {
+  async function move(moves: Move[], folders: Move[] = []): Promise<boolean> {
     const remote = files.remote
-    await moveNotes({ moves, folders })
+    if ((await moveNotes({ moves, folders })) === 'declined') return false
     if (stillCurrent(remote)) onMoved(moves)
+    return true
   }
 
   async function moveInto(sources: string[], dest: string): Promise<string[]> {
@@ -391,7 +377,7 @@ export function FilesSection({
     const moves = planMoveInto(files.allPaths, sources, dest)
     const folders = planMoveFolders(dirs, sources, dest)
     if (moves.length === 0 && folders.length === 0) return []
-    await move(moves, folders)
+    if (!(await move(moves, folders))) return []
     return sources.map((source) => joinPath(dest, basename(source)))
   }
 
@@ -406,16 +392,13 @@ export function FilesSection({
       else inside.push(rel)
     }
     const moved = inside.length > 0 ? await moveInto(inside, dest) : []
-    const copied: string[] = []
-    if (outside.length > 0) {
-      const skipped = await importFiles(outside, dest)
-      for (const { name, reason } of skipped) toast.error(`${name}: ${reason}`)
-      const took = new Set(skipped.map((skip) => skip.name))
-      for (const source of outside) {
-        if (!took.has(sourceName(source))) copied.push(joinPath(dest, sourceName(source)))
-      }
-    }
-    land([...moved, ...copied])
+    const { imported, skipped, refused } =
+      outside.length > 0
+        ? await importFiles(outside, dest)
+        : { imported: [], skipped: [], refused: undefined }
+    if (refused !== undefined) toast.error('Couldn’t add the files.', { description: refused })
+    for (const { name, reason } of skipped) toast.error(`${name}: ${reason}`)
+    land([...moved, ...imported])
   }
 
   async function rename(item: ItemInstance<TreeItemData>, value: string) {
@@ -431,30 +414,27 @@ export function FilesSection({
       toast.error(`“${name}” already exists in this folder. Choose another name.`)
       return
     }
+    const remote = files.remote
+    if (remote === null) return
     const parent = parentOf(from)
     const siblings = order[parent]
-    if (siblings?.includes(from)) {
-      setOrder(
-        parent,
-        siblings.map((id) => (id === from ? to : id)),
-      )
-    }
     const inside = order[from]
-    if (inside) {
-      setOrder(
-        to,
-        inside.map((id) => joinPath(to, id.slice(from.length + 1))),
-      )
+    const isFolder = item.getItemData()?.isFolder === true
+    const moves = isFolder ? planRenameFolder(files.allPaths, from, name).moves : [{ from, to }]
+    const moved = await move(moves, isFolder ? [{ from, to }] : [])
+    if (moved && stillCurrent(remote)) {
+      if (siblings?.includes(from))
+        setOrder(
+          parent,
+          siblings.map((id) => (id === from ? to : id)),
+        )
+      if (inside)
+        setOrder(
+          to,
+          inside.map((id) => joinPath(to, id.slice(from.length + 1))),
+        )
+      land([to])
     }
-    if (item.getItemData()?.isFolder !== true) {
-      await move([{ from, to }])
-    } else {
-      const { moves } = planRenameFolder(files.allPaths, from, name)
-      await move(
-        moves.length > 0 ? moves : [{ from: `${from}/${GITKEEP}`, to: `${to}/${GITKEEP}` }],
-      )
-    }
-    land([to])
   }
 
   async function onDrop(items: ItemInstance<TreeItemData>[], target: DragTarget<TreeItemData>) {
@@ -462,6 +442,7 @@ export function FilesSection({
     const sources = items.map((item) => item.getId())
     const moving = sources.filter((source) => parentOf(source) !== dest)
     const moved = moving.length > 0 ? await moveInto(moving, dest) : []
+    if (moving.length > 0 && moved.length === 0) return
     if ('insertionIndex' in target) {
       const landed = sources.map((source) => joinPath(dest, basename(source)))
       const siblings = target.item
@@ -479,6 +460,9 @@ export function FilesSection({
   const tree = useTree<TreeItemData>({
     rootItemId: ROOT_ID,
     indent: INDENT,
+    hotkeys: {
+      completeRenaming: { ...renamingFeature.hotkeys!.completeRenaming!, preventDefault: true },
+    },
     getItemName: (item) => item.getItemData()?.name ?? '',
     isItemFolder: (item) =>
       item.getItemData()?.isFolder === true &&
@@ -718,11 +702,10 @@ export function FilesSection({
   }
 
   async function newNote(parent: string, { name = false } = {}): Promise<boolean> {
-    const path = joinPath(parent, freeName(files.taken, parent, 'Untitled', '.md'))
     const remote = files.remote
     if (remote === null) return false
-    await createNote(path)
-    if (!stillCurrent(remote)) return false
+    const path = await createDocument(parent)
+    if (path === null || !stillCurrent(remote)) return false
     land([path], { name })
     onOpen(path)
     return true
@@ -815,10 +798,10 @@ export function FilesSection({
           void attempt(`keep “${basename(path)}” local`, () =>
             resolveHeldBack({ path, action: 'keep' }),
           ),
-        keepInVault: (path) => {
+        share: (path) => {
           const remote = files.remote
           if (remote !== null)
-            void attempt(`keep “${basename(path)}” in the vault`, () => keepInVault(path, remote))
+            void attempt(`share “${basename(path)}”`, () => keepInVault(path, remote))
         },
         ...(Array.from(unread).some((path) => path === id || path.startsWith(`${id}/`))
           ? { markRead: (path: string) => void markRead(path) }
@@ -1217,12 +1200,11 @@ export function FilesSection({
                                     renameVim.vimFieldProps.onFocus?.(event)
                                     item.getRenameInputProps().onFocus?.(event)
                                     const value = event.currentTarget.value
-                                    const dot = value.lastIndexOf('.')
                                     event.currentTarget.setSelectionRange(
                                       0,
-                                      (item.isFolder() && !browsable.has(item.getId())) || dot <= 0
+                                      item.isFolder() && !browsable.has(item.getId())
                                         ? value.length
-                                        : dot,
+                                        : nameStemEnd(value),
                                     )
                                   }}
                                   onClick={(event) => event.stopPropagation()}

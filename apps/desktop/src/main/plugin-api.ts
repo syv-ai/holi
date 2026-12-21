@@ -278,6 +278,7 @@ export {
 export { moveNotes } from './vault/move'
 export { completionStatuses, readVaultStatuses } from './vault/statuses'
 export { renameNote } from './vault/rename'
+export { refuseUnconfirmedShare, UnconfirmedShareError } from './vault/share-guard'
 export { holiTheme, readVaultTheme } from './vault/theme'
 export { readVaultSettings, writePluginSettings, writeVaultSettings } from './vault/settings'
 export { readVaultEnv } from './vault/dotenv'

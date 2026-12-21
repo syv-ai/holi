@@ -63,6 +63,19 @@ export function keptInVaultPath(path: string): string | null {
   return isLocalOnlyPath(kept) ? null : kept
 }
 
+export function keptLocalPath(path: string): string | null {
+  if (isLocalOnlyPath(path)) return path
+  const slash = path.lastIndexOf('/')
+  const name = path.slice(slash + 1)
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0 || dot === name.length - 1) return null
+  return `${path.slice(0, slash + 1)}${name.slice(0, dot)}.local${name.slice(dot)}`
+}
+
+export function movesThatShare<T extends { from: string; to: string }>(moves: readonly T[]): T[] {
+  return moves.filter((move) => isLocalOnlyPath(move.from) && !isLocalOnlyPath(move.to))
+}
+
 export const LOCAL_ONLY_IGNORE_LINES: readonly string[] = [
   '*.local.*',
   '.env',

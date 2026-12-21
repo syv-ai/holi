@@ -450,7 +450,11 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     doors: ['app'],
     params: noParams,
     run: async (ctx) => {
-      const { warnings: _warnings, ...settings } = await readVaultSettings(ctx.root)
+      const {
+        warnings: _warnings,
+        localFault: _localFault,
+        ...settings
+      } = await readVaultSettings(ctx.root)
       return settings
     },
   }),

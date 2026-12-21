@@ -32,7 +32,7 @@ describe('renameNote', () => {
       await gate
       await writeFile(join(root, 'ref.md'), 'saved [[old.md]]', 'utf8')
     })
-    const rename = renameNote(root, 'old.md', 'new.md')
+    const rename = renameNote(root, 'old.md', 'new.md', { share: false })
     await new Promise((r) => setTimeout(r, 50))
     open()
     await Promise.all([save, rename])
@@ -42,8 +42,8 @@ describe('renameNote', () => {
   it('waits for a folder move under way, so neither undoes the other', async () => {
     const root = await vault({ 't.md': 'task', 'd.md': 'done, see [[t.md]]' })
     await Promise.all([
-      moveNotes(root, [{ from: 'd.md', to: 'archive/d.md' }]),
-      renameNote(root, 't.md', 'lane/t.md'),
+      moveNotes(root, [{ from: 'd.md', to: 'archive/d.md' }], { share: false }),
+      renameNote(root, 't.md', 'lane/t.md', { share: false }),
     ])
     expect(await readFile(join(root, 'archive/d.md'), 'utf8')).toBe('done, see [[lane/t.md]]')
     await expect(readFile(join(root, 'd.md'), 'utf8')).rejects.toThrow()
@@ -54,7 +54,7 @@ describe('renameNote', () => {
       'old.md': 'the body',
       'ref.md': 'see [[old.md]] and again [[old.md]]',
     })
-    const result = await renameNote(root, 'old.md', 'sub/new.md')
+    const result = await renameNote(root, 'old.md', 'sub/new.md', { share: false })
 
     expect(result).toEqual({ rewritten: [{ path: 'ref.md', count: 2 }] })
     await expect(readFile(join(root, 'old.md'), 'utf8')).rejects.toThrow()
@@ -69,7 +69,7 @@ describe('renameNote', () => {
     const root = await vault({ [SCRATCHPAD_PATH]: '', 'old.md': 'body' })
     await writeFile(join(root, SCRATCHPAD_PATH), bytes)
 
-    const result = await renameNote(root, 'old.md', 'new.md')
+    const result = await renameNote(root, 'old.md', 'new.md', { share: false })
     expect(result.rewritten).toEqual([])
     expect(await readFile(join(root, SCRATCHPAD_PATH))).toEqual(bytes)
   })
@@ -82,7 +82,7 @@ describe('renameNote', () => {
       '.holi/comments/old.md.json': thread('mine'),
       '.holi/comments/new.md.json': thread('kept'),
     })
-    await renameNote(root, 'old.md', 'new.md')
+    await renameNote(root, 'old.md', 'new.md', { share: false })
     await expect(readFile(join(root, '.holi/comments/old.md.json'), 'utf8')).rejects.toThrow()
     const moved = JSON.parse(await readFile(join(root, '.holi/comments/new.md.json'), 'utf8'))
     expect(Object.keys(moved.threads).sort()).toEqual(['kept', 'mine'])

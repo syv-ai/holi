@@ -1,12 +1,15 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import {
+  VAULT_SETTING_DEFAULTS,
   VAULT_SETTING_DESCRIPTORS,
   formatRepoSize,
+  localFaultMessage,
   REPO_SIZE_LIMIT_KB,
   repoUsagePercent,
   syncLabel,
   type SyncLabel,
 } from '@holi/shared'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -16,7 +19,8 @@ import { useRepoSize } from '@/state/repo-usage'
 import { activeRemoteAtom, retrySyncAtom, syncStateAtom, vaultsAtom } from '@/state/vaults'
 import { ExternalLinkIcon, FolderOpenIcon, ShieldCheckIcon } from 'lucide-react'
 import { Switch } from '@/components/ui/switch'
-import { useVaultSettings } from '../use-vault-settings'
+import { activeVaultSettingsAtom } from '@/state/settings'
+import { useSettingsWrite, useVaultSettings } from '../use-vault-settings'
 import { SettingsGroup, SettingsFieldRow, SettingsRowsLoading } from '../settings-kit'
 import { AgentsCard } from './agents-card'
 import { FrontPageRows } from './front-page-rows'
@@ -59,6 +63,38 @@ function RepoSizeRow({ remote }: { remote: string }) {
         </div>
       )}
     </SettingsFieldRow>
+  )
+}
+
+const START_LOCAL = VAULT_SETTING_DESCRIPTORS.find((row) => row.key === 'newFilesStartLocal')!
+
+function NewFilesRow() {
+  const settings = useAtomValue(activeVaultSettingsAtom)
+  const write = useSettingsWrite()
+  return (
+    <>
+      {settings?.localFault !== undefined && (
+        <Alert variant="destructive" className="my-3">
+          <AlertTitle>This machine’s settings file is broken</AlertTitle>
+          <AlertDescription>
+            {localFaultMessage(settings.localFault)} Until then Holi creates no new documents and
+            copies no files into this vault.
+          </AlertDescription>
+        </Alert>
+      )}
+      <SettingsFieldRow
+        title={START_LOCAL.label}
+        description={START_LOCAL.explanation}
+        htmlFor="settings-newFilesStartLocal"
+      >
+        <Switch
+          id="settings-newFilesStartLocal"
+          checked={settings?.newFilesStartLocal ?? VAULT_SETTING_DEFAULTS.newFilesStartLocal}
+          disabled={settings === null}
+          onCheckedChange={(on) => void write('newFilesStartLocal', on)}
+        />
+      </SettingsFieldRow>
+    </>
   )
 }
 
@@ -120,6 +156,7 @@ export function GeneralPage() {
             ) : null}
           </div>
         </SettingsFieldRow>
+        <NewFilesRow />
         {}
         <SettingsFieldRow
           title="Claude Code"

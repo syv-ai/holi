@@ -23,6 +23,7 @@ import { SidebarProvider } from '@/components/ui/sidebar'
 // eslint-disable-next-line no-restricted-imports
 import { tasksRenderer } from '../../../../../plugins/tasks/renderer'
 import { FilesSection } from '../files-section'
+import { ShareConfirm } from '../../shell/share-confirm'
 import { installFakeHoli } from '@/test/fake-holi'
 import { subscribeToUnread } from '@/state/unread'
 import { sessionAtom } from '@/state/session'
@@ -37,7 +38,11 @@ const unreadQuery = vi.hoisted(() =>
   vi.fn(async (): Promise<UnreadResponse> => ({ paths: [], receipt: null, histories: [] })),
 )
 const deleteMany = vi.hoisted(() => vi.fn(async (_input: unknown) => undefined))
-const createNote = vi.hoisted(() => vi.fn(async (_input: unknown) => undefined))
+const createNote = vi.hoisted(() =>
+  vi.fn(async (input: { folder: string }): Promise<{ path: string } | undefined> => ({
+    path: input.folder === '' ? 'Untitled.md' : `${input.folder}/Untitled.md`,
+  })),
+)
 const createTask = vi.hoisted(() =>
   vi.fn(async ({ folder }: { folder: string; title: string; status: string }) =>
     folder === '' ? 'task.created.md' : `${folder}/task.created.md`,
@@ -101,7 +106,7 @@ vi.mock('@/lib/trpc', () => ({
     files: { unread: { query: unreadQuery } },
     notes: {
       deleteMany: { mutate: deleteMany },
-      create: { mutate: createNote },
+      createDocument: { mutate: createNote },
       write: { mutate: writeNote },
     },
     subscriptions: { list: { query: subscriptionList }, set: { mutate: subscriptionSet } },
@@ -1021,8 +1026,7 @@ test('the Files header New creates a document in the selected folder and focuses
   await waitFor(() =>
     expect(createNote).toHaveBeenLastCalledWith({
       remote: 'mara/notes',
-      path: 'kunder/Untitled.md',
-      text: '',
+      folder: 'kunder',
     }),
   )
   act(() =>
@@ -1258,8 +1262,7 @@ test('New document creates inside the selected folder', async () => {
   await waitFor(() =>
     expect(createNote).toHaveBeenLastCalledWith({
       remote: 'mara/notes',
-      path: 'kunder/Untitled.md',
-      text: '',
+      folder: 'kunder',
     }),
   )
   store.set(snapshotAtom, {
@@ -1381,12 +1384,13 @@ test('a delayed New document cannot land in a different keyed vault', async () =
   let finish!: () => void
   createNote.mockImplementationOnce(
     () =>
-      new Promise<undefined>((resolve) => {
-        finish = () => resolve(undefined)
+      new Promise<{ path: string }>((resolve) => {
+        finish = () => resolve({ path: 'Untitled.md' })
       }),
   )
   fireEvent.contextMenu(screen.getByRole('tree'))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'New document' }))
+  await waitFor(() => expect(finish).toBeTypeOf('function'))
   act(() => {
     store.set(activeRemoteAtom, 'other/vault')
     store.set(openedRemoteAtom, 'other/vault')
@@ -1412,8 +1416,7 @@ test.each([true, false])(
     await waitFor(() =>
       expect(createNote).toHaveBeenLastCalledWith({
         remote: 'mara/notes',
-        path: 'kunder/Untitled.md',
-        text: '',
+        folder: 'kunder',
       }),
     )
     act(() =>
@@ -1438,8 +1441,9 @@ test.each([true, false])(
   },
 )
 
-test('New document beside a selected file skips an existing Untitled name and lands', async () => {
+test('New document beside a selected file lands under the name main gave it', async () => {
   const { store } = mount()
+  createNote.mockResolvedValueOnce({ path: 'kunder/Untitled 2.md' })
   act(() =>
     store.set(snapshotAtom, {
       ...store.get(snapshotAtom)!,
@@ -1456,8 +1460,7 @@ test('New document beside a selected file skips an existing Untitled name and la
   await waitFor(() =>
     expect(createNote).toHaveBeenLastCalledWith({
       remote: 'mara/notes',
-      path: 'kunder/Untitled 2.md',
-      text: '',
+      folder: 'kunder',
     }),
   )
   act(() =>
@@ -1734,4 +1737,36 @@ test('a newer file arrival retires a directory waiting for its snapshot', async 
     off()
     fake.restore()
   }
+})
+
+test('renaming a local folder warns that all of its contents will be shared', async () => {
+  const { store } = mount()
+  act(() =>
+    store.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      dirs: ['drafts.local.d'],
+      docs: [
+        {
+          path: 'drafts.local.d/plan.md',
+          kind: 'note',
+          updatedAt: '2026-10-23T10:00:00Z',
+        },
+      ],
+    }),
+  )
+  render(
+    <Provider store={store}>
+      <ShareConfirm />
+    </Provider>,
+  )
+  fireEvent.contextMenu(screen.getByRole('treeitem', { name: 'drafts.local.d' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: /^Rename/ }))
+  const input = await screen.findByLabelText('Rename drafts.local.d')
+  await userEvent.clear(input)
+  await userEvent.type(input, 'drafts{Enter}')
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog).toHaveTextContent(/folders?.*all.*contents/i)
+  expect(dialog).toHaveTextContent('drafts.local.d')
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
 })
