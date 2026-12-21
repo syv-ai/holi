@@ -94,8 +94,7 @@ export function SendLaterDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            Holi sends it from this computer at that time, only while Holi is running and online. A
-            missed time is held for you and never sent late.
+            Keep this computer awake and online with Holi running. Missed sends are held for review.
           </DialogDescription>
         </DialogHeader>
         <DialogBody>

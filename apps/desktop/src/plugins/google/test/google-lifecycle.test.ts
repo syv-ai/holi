@@ -23,6 +23,7 @@ import { testCredentials } from '../../../../test/helpers/credentials'
 
 vi.mock('../main/electron', () => ({
   createGoogleAccountsManager: vi.fn(),
+  onGooglePowerResume: vi.fn(() => () => {}),
   chooseLocalEventFile: vi.fn(async () => null),
   chooseLocalMailFiles: vi.fn(async () => null),
 }))

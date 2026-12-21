@@ -309,13 +309,15 @@ The mail-state and send-consent decisions are recorded in
   "New message", is its accessible name.
 - **Scheduled send** is machine-local ([ADR 0046](../adr/0046-machine-local-scheduled-send.md)):
   Gmail's API has no scheduled send, so Holi keeps the Gmail draft and sends it at the chosen
-  time from this computer, only while Holi is running and online with that vault open. The
-  schedule is `userData/google-scheduled-sends.json`, one list per vault whose entries name their
-  Google connection; it is never in a vault and no other machine sees it. A clock on the
-  activated vault checks every 20 seconds, one check at a time (`main/scheduled-send.ts`, started
-  in `main/index.ts`). A send is due from its time until five minutes after it; later than that
-  it is held as missed and is never sent late. Quitting Holi with mail scheduled asks nothing:
-  what came due meanwhile is held as missed at the next start. Scheduling stores a fingerprint of
+  time from this computer while Holi is running and online. The schedule is
+  `userData/google-scheduled-sends.json`, one list per vault whose entries name their Google
+  connection; it is never in a vault and no other machine sees it. Each activated vault checks
+  every 20 seconds, whether or not it is displayed (`main/scheduled-send.ts`, started in
+  `main/index.ts`). Ordinary checks can therefore dispatch up to 20 seconds after the chosen
+  time; a later ordinary check holds the send as missed. Explicit startup and system-resume
+  recovery hold every scheduled send whose time has passed, including one only seconds late,
+  without sending it. Quitting Holi with mail scheduled asks nothing: what came due meanwhile is
+  held as missed at the next start. Scheduling stores a fingerprint of
   the draft (sender, recipients, subject, bodies, thread, attachments), and the draft is read
   again and sent only if it still matches. A changed draft, a draft that is gone from Gmail, any
   change to the Google connection, a send Google refused, a send whose outcome is unknown
@@ -334,9 +336,10 @@ The mail-state and send-consent decisions are recorded in
   A hold is announced once: the renderer asks main what is held and not yet announced when its
   vault starts and when main signals a new hold (`google.announceHeldScheduled`), and main also
   raises a desktop notification for a new hold, shown only when no Holi window has the focus.
-  The toast's Review selects the held message's
-  account and opens Mail on Scheduled. In
-  Mail, the composer's **Send later** asks first about a missing subject, as Send does, then
+  The toast's Review opens Mail on Scheduled and selects the held message's account when
+  it is still connected. Mail remains available while held local schedules exist,
+  even after their Google account is disconnected; their list and removal need no Google request.
+  In Mail, the composer's **Send later** asks first about a missing subject, as Send does, then
   opens a dialog for the date and time that names this computer's time zone and the limits above
   (`renderer/send-later-dialog.tsx`); past days cannot be picked, and the time is checked when
   Schedule is pressed, which is also when the draft is saved and scheduled. A refusal from main
@@ -347,9 +350,10 @@ The mail-state and send-consent decisions are recorded in
   Open draft instead, so the new text is scheduled again from the composer. One whose outcome is
   unknown offers Send now behind a confirmation, and Remove; one whose draft is gone from Gmail
   offers Remove alone. A scheduled draft is marked in
-  Drafts, and the composer opened on one says when it is scheduled for and, from the first edit,
-  that the schedule has to be set again; on one whose scheduled send has an unknown outcome, the
-  composer's Send asks the same confirmation as Send now.
+  Drafts, and its composer shows the schedule. Unsaved or failed edits can leave the previously
+  saved draft eligible to send until the edit is saved successfully. A changed draft observed
+  during dispatch is held. On a draft whose scheduled send has an unknown outcome, the
+  composer's Send asks the same duplicate-risk confirmation as Send now.
 - **Linking** a thread or event makes a task without a generated Gmail or Google Calendar link; Holi has no route to open those items. Event descriptions and sender-authored links remain content ([tasks](tasks.md)). Summarize and Catch me up use thread ids rather than Google web links. The shipped Google skill follows the same rule; existing vaults receive that guidance when the user runs `holi skills update`.
 - **One set of capabilities, three doors** (`google.*`, [architecture](../architecture.md)): the views call them at the UI door, the agent as `holi google <verb>` through the core bridge, which already authenticates per vault and names the caller's remote, and a vault app reads `google.agenda` and `google.search` at the app door behind its `appGrant`. `holi google draft-read <draftId>` reads a draft's current plain-text body and metadata without exposing HTML or attachment bytes; mail-authored text is fenced in CLI output. `holi google draft --update <draftId>` accepts a replacement body on stdin; omitted recipients, subject, reply headers, thread and attachments are inherited from the freshly fetched draft, while supplied recipients, subject and attachment paths replace only those fields. Supplying the draft's current thread does not rebuild its reply headers. Every call resolves the account from the caller's remote, never the vault on screen. Reads and writes go through the account's data layer, which is never stale: mail is the cache brought current by a delta, the agenda is always fetched. The agent's `read` is prose only (`textOnly`), a separate entry from the reader's `thread`, so unsanitised HTML reaches only the renderer. At the CLI text seam, `read` conservatively removes confidently recognized quoted reply/forward history, signature delimiters and calendar join boilerplate; ambiguous text and ordinary sign-offs remain. `holi google read <id> --full` returns the complete body as before. CLI search snippets likewise lose invisible preheader controls and decode HTML entities; the UI, reader, Gmail data and HTML are unchanged. `send` takes a composed message with its body on stdin, or `--draft <id>`, which reads no stdin. `send --draft <id> --at <YYYY-MM-DDTHH:MM> --zone <IANA zone>` with the draft's recipients repeated as `--to`, `--cc` and `--bcc` schedules the draft instead of sending it: main refuses it unless the recipients are the draft's and the zone is this computer's, and refuses a draft that already has a time unless `--replace` is given. The gate reads those options as the shell hands them to Holi and shows who gets the mail and the exact local date, time and time zone only when the whole command is one plain `holi google send` made of literal words. The same rule decides whether it calls a command a plain send at all: with anything else in or around it (another command, a pipe, a wrapper, a variable, a backslash, a brace or glob, an unknown or repeated schedule option) its prompt says it cannot tell whether the mail goes now or later. Main refuses an empty or malformed `--at` rather than sending, and `--at` with a subject, body or attachment; `send` and `reply` refuse options they do not have, and `send` refuses an empty `--draft` and a recipient or attachment value that begins with `--`. A draft sent now takes nothing beside it: main refuses `--draft` with `--to`, `--cc`, `--bcc`, `--subject`, `--body` or `--attach`, an empty value included, and the gate calls such a command neither a plain send nor a draft whose recipients are in the draft. Text on stdin beside `--draft` is not read and not sent; the gate is unsure about a here-document there. A plain send is unsure too with an option its prompt does not show (`--account`, `--vault`, `--json`, `--fields`, `--body`), with neither a draft nor an address in `--to`, or with a control or formatting character in a quoted value. The gate reports what it read (kind, draft id, recipients, subject, attachments, and a schedule's time and zone) as one JSON line on stderr, which only its tests read. `holi google scheduled` lists what is scheduled or held. `holi google cancel-scheduled <id>` never deletes: it holds the message as cancelled by the agent and Holi tells the person, who sends, reschedules or removes it. Neither asks. Google's error kinds cross as refusal codes (`UNAUTHORIZED`, `FORBIDDEN`, `RATE_LIMITED`, `NOT_FOUND`), so the UI picks Reconnect or Retry by code.
 

@@ -117,10 +117,23 @@ async function rig() {
   const announced = async (from = sends) =>
     (await from.announceHeld(VAULT)).map((entry) => entry.hold)
   const file = join(userData, 'google-scheduled-sends.json')
-  return { world, sends, open, schedule, only, announced, file }
+  return { world, sends, open, schedule, only, announced, file, userData }
 }
 
 describe('scheduled sends', () => {
+  it('serializes concurrent recovery of one unreadable schedule', async () => {
+    const { sends, open, file } = await rig()
+    await writeFile(file, '{')
+    const other = open()
+
+    const results = await Promise.all([sends.list(VAULT), other.list(VAULT)])
+
+    expect(results).toEqual([[], []])
+    expect(
+      (await readdir(dirname(file))).filter((name) => name.includes('.unreadable-')),
+    ).toHaveLength(1)
+  })
+
   it('sends an approved draft once its time comes, and not before', async () => {
     const { world, sends, schedule, only } = await rig()
     await schedule()
@@ -130,7 +143,7 @@ describe('scheduled sends', () => {
     expect(world.sent).toEqual([])
     expect((await only())?.state).toBe('scheduled')
 
-    world.now = AT + MINUTE
+    world.now = AT + 10_000
     await sends.runDue(VAULT)
     await sends.runDue(VAULT)
     expect(world.sent).toEqual(['r1'])
@@ -151,6 +164,36 @@ describe('scheduled sends', () => {
 
     expect(await sends.sendNow(VAULT, (await only())!.id)).toEqual({ outcome: 'sent' })
     expect(world.sent).toEqual(['r1'])
+  })
+
+  it('fences a token-waiting delivery when recovery begins', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.now = AT
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => (release = resolve))
+    world.beforeDispatch = () => waiting
+
+    const tick = sends.runDue(VAULT)
+    await settled()
+    const recovery = sends.recoverMissed(VAULT)
+    release()
+    await Promise.all([tick, recovery])
+
+    expect(world.sent).toEqual([])
+    expect(await only()).toMatchObject({ state: 'held', hold: 'missed' })
+  })
+
+  it('holds any scheduled time already passed during explicit startup recovery', async () => {
+    const { world, sends, schedule, only, announced } = await rig()
+    await schedule()
+
+    world.now = AT + 1_000
+    await sends.recoverMissed(VAULT)
+
+    expect(world.sent).toEqual([])
+    expect(await only()).toMatchObject({ state: 'held', hold: 'missed' })
+    expect(await announced()).toEqual(['missed'])
   })
 
   it('holds a time that passed while Holi was not running', async () => {
@@ -220,15 +263,15 @@ describe('scheduled sends', () => {
     await schedule()
     world.readFails = new TypeError('fetch failed')
 
-    world.now = AT + MINUTE
+    world.now = AT + 10_000
     await sends.runDue(VAULT)
-    expect((await only())?.state).toBe('scheduled')
+    expect((await only())?.hold).toBe('refused')
 
     world.now = AT + LATE
     world.readFails = null
     await sends.runDue(VAULT)
     expect(world.sent).toEqual([])
-    expect((await only())?.hold).toBe('missed')
+    expect((await only())?.hold).toBe('refused')
   })
 
   it('never sends again after a send whose outcome is unknown', async () => {
@@ -275,6 +318,36 @@ describe('scheduled sends', () => {
     await sends.runDue(VAULT)
     expect(world.sent).toEqual([])
     expect((await only())?.hold).toBe('account-changed')
+  })
+
+  it('restores a scheduled send when the clock moves back before dispatch', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.now = AT
+    world.beforeDispatch = async () => {
+      world.now = AT - MINUTE
+    }
+
+    await sends.runDue(VAULT)
+
+    expect(world.sent).toEqual([])
+    expect((await only())?.state).toBe('scheduled')
+  })
+
+  it('keeps an uncertain outcome held when the draft changed before recovery', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.now = AT
+    world.sendFails = new GoogleWriteUncertainError(new TypeError('socket closed'))
+    await sends.runDue(VAULT)
+    world.sendFails = null
+    world.drafts.set('r1', draft({ text: 'edited after the uncertain send' }))
+    world.now = AT + UNCONFIRMED_SETTLE_MS
+
+    await sends.sendNow(VAULT, (await only())!.id)
+
+    expect((await only())?.hold).toBe('unconfirmed')
+    expect(world.sent).toEqual([])
   })
 
   it('holds a due send when its account is no longer connected to the vault', async () => {
@@ -549,20 +622,20 @@ describe('scheduled sends', () => {
     ])
   })
 
-  it('tries again within the tolerance when nothing left this computer', async () => {
+  it('holds a pre-dispatch readiness failure for the person to review', async () => {
     const { world, sends, schedule, only, announced } = await rig()
     await schedule()
     world.sendFails = new ScheduledSendNotDispatched('Holi could not reach Google.')
 
     world.now = AT
     await sends.runDue(VAULT)
-    expect((await only())?.state).toBe('scheduled')
-    expect(await announced()).toEqual([])
+    expect((await only())?.hold).toBe('refused')
+    expect(await announced()).toEqual(['refused'])
 
     world.sendFails = null
-    world.now = AT + MINUTE
+    world.now = AT + 10_000
     await sends.runDue(VAULT)
-    expect(world.sent).toEqual(['r1'])
+    expect(world.sent).toEqual([])
   })
 
   it('holds a send Google refused, with what Google said', async () => {
