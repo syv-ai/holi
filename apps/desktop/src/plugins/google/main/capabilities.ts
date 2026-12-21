@@ -58,7 +58,7 @@ import { listContacts } from './people'
 import { GoogleReconnectRequiredError } from './session'
 import { meetingParams, type MeetingCreation } from './meeting-creation'
 import type { AgentConfirmation, ScheduledSends } from './scheduled-send'
-import type { ScheduledSend } from '../shared/scheduled-send'
+import type { HeldScheduledNotice, ScheduledSend } from '../shared/scheduled-send'
 import { cleanSearchSnippet } from './mail-text'
 import { fenceEvents, fenceThread, fenceThreads } from './untrusted'
 import { isMailMarker, validateBatch, validateThreadId, type MarkerValue } from './markers'
@@ -612,11 +612,14 @@ async function withAttachments(
   return { ...mail, attachments: await vaultAttachments(ctx, attach) }
 }
 
-function sendParams(
-  raw: unknown,
-): ComposeWrite & { attach?: string[]; expectedAccountSub?: string; later?: AgentConfirmation } {
+function sendParams(raw: unknown): ComposeWrite & {
+  attach?: string[]
+  expectedAccountSub?: string
+  later?: AgentConfirmation
+  mayHaveGone?: boolean
+} {
   const p = paramsObject(raw)
-  if (p.mail !== undefined) return composeParams(raw)
+  if (p.mail !== undefined) return { ...composeParams(raw), mayHaveGone: p.mayHaveGone === true }
   const draft = optionalStringParam(p, 'draft')
   const expectedAccountSub = expectedAccountParam(p)
   const scheduling = Object.hasOwn(p, 'at')
@@ -630,6 +633,11 @@ function sendParams(
       throw new CapabilityError('BAD_REQUEST', '--at schedules a draft: give --draft <id>')
     if (p.attach !== undefined)
       throw new CapabilityError('BAD_REQUEST', '--draft and --attach are alternatives')
+    if (p.subject !== undefined || (typeof p.body === 'string' && p.body !== ''))
+      throw new CapabilityError(
+        'BAD_REQUEST',
+        '--at schedules the draft as it is: change the draft first, then give no subject or body',
+      )
     const zone = optionalStringParam(p, 'zone')
     if (zone === undefined)
       throw new CapabilityError(
@@ -915,10 +923,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     draftId: string,
     how: 'send' | 'discard',
     work: () => Promise<T>,
+    mayHaveGone = false,
   ): Promise<T> =>
     session.accountSub === null || deps.scheduledSends === undefined
       ? work()
-      : deps.scheduledSends.leaving(session.accountSub, draftId, how, work)
+      : deps.scheduledSends.leaving(session.accountSub, draftId, how, work, { mayHaveGone })
 
   const accountOf = async (ctx: CapabilityContext, expectedAccountSub?: string) => {
     const scoped = cliRequests.get(ctx)
@@ -2095,7 +2104,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       params: sendParams,
       run: async (
         ctx,
-        { attach, expectedAccountSub, later, ...input },
+        { attach, expectedAccountSub, later, mayHaveGone, ...input },
       ): Promise<{ id: string | null; scheduled?: ScheduledSend }> => {
         if (later !== undefined) {
           const scoped = cliRequests.get(ctx)
@@ -2115,7 +2124,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         const { draftId } = input
         const send = () => data.sendMail({ ...input, mail })
         return google(() =>
-          draftId === undefined ? send() : leaving(session, draftId, 'send', send),
+          draftId === undefined
+            ? send()
+            : leaving(session, draftId, 'send', send, ctx.door === 'ui' && mayHaveGone === true),
         )
       },
       cliValue: (result) =>
@@ -2128,6 +2139,17 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           : `scheduled, not sent yet: ${scheduledLine(result.scheduled)}\n` +
             'Holi sends it then only while it is running and online on this computer. ' +
             'A missed time is held for the person, never sent late.',
+    }),
+
+    'google.announceHeldScheduled': cap({
+      doors: ['ui'],
+      params: () => ({}),
+      run: async (ctx): Promise<HeldScheduledNotice | null> => {
+        const held = await scheduling().announceHeld(ctx.remote)
+        return held.length === 0
+          ? null
+          : { count: held.length, connectionId: held[0]!.connectionId }
+      },
     }),
 
     'google.scheduled': cap({
@@ -2219,6 +2241,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         summary:
           'reply to the sender (--all: everyone on the thread), [--attach <path>]...; the body on stdin; asks first',
         stdin: 'body',
+        values: [],
         many: ['attach'],
       },
       params: (raw) => {

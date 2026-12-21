@@ -135,24 +135,13 @@ export const googleMain: MainPlugin = {
       if (remote === ctx.remote && !ctx.activationSignal.aborted)
         ctx.emit(ctx.remote, SCHEDULED_SENDS_EVENT, {})
     })
-    const announceHeld = () =>
-      scheduledSends
-        .announceHeld(ctx.remote)
-        .then((held) => {
-          if (held.length === 0 || ctx.activationSignal.aborted) return
-          ctx.notify({
-            title:
-              held.length === 1
-                ? 'A scheduled email was not sent'
-                : 'Scheduled emails were not sent',
-            body: 'Open Mail to send, reschedule or remove.',
-          })
-        })
-        .catch((error) => console.warn(`[google scheduled send] ${String(error)}`))
     const unsubscribeHeld = scheduledSends.onHeld((remote) => {
-      if (remote === ctx.remote && !ctx.activationSignal.aborted) void announceHeld()
+      if (remote !== ctx.remote || ctx.activationSignal.aborted) return
+      ctx.notify({
+        title: 'A scheduled email was not sent',
+        body: 'Open Mail to send, reschedule or remove.',
+      })
     })
-    void announceHeld()
     const unsubscribeLost = scheduledSends.onLost(() => {
       if (ctx.activationSignal.aborted) return
       ctx.notify({

@@ -439,10 +439,26 @@ describe('google draft CLI', () => {
     expect(calls).toEqual([])
   })
 
+  it.each([[['--attach', 'a.pdf']], [['--subject', 'New']]])(
+    'does not schedule a draft together with something that would change it: %j',
+    async (extra) => {
+      const schedule = vi.fn(async () => ({}))
+      const { run } = rig({ schedule } as unknown as ScheduledSends)
+      const argv = ['send', '--draft', 'r1', '--at', '2026-12-22T08:00']
+      const rest = ['--zone', 'Europe/Copenhagen', '--to', 'ada@syv.ai', ...extra]
+      await expect(run('vault/one', [...argv, ...rest])).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+      expect(schedule).not.toHaveBeenCalled()
+    },
+  )
+
   it('refuses an option send does not have', () => {
     const { resolve } = rig()
     expect(resolve(['send', '--draft', 'r1', '--att', '2026-12-22T08:00']).kind).toBe('usage')
     expect(resolve(['send', '--draft', 'r1', '--account', 'ada@syv.ai']).kind).toBe('run')
+    expect(resolve(['reply', 't1', '--at', '2026-12-22T08:00']).kind).toBe('usage')
+    expect(resolve(['reply', 't1', '--all', '--attach', 'a.pdf']).kind).toBe('stdin')
   })
 
   it('hands a scheduled message the agent cancels to the person', async () => {

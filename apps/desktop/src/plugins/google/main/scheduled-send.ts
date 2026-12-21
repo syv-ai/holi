@@ -15,7 +15,8 @@ import {
 const VERSION = 1
 /** @public */
 export const SEND_GRACE_MS = 5 * 60_000
-const UNCONFIRMED_SETTLE_MS = 60_000
+/** @public */
+export const UNCONFIRMED_SETTLE_MS = 60_000
 
 const HOLDS: readonly ScheduledSendHold[] = [
   'missed',
@@ -86,6 +87,7 @@ export interface ScheduledSends {
     draftId: string,
     how: 'send' | 'discard',
     work: () => Promise<T>,
+    options?: { mayHaveGone?: boolean },
   ): Promise<T>
   announceHeld(remote: string): Promise<ScheduledSend[]>
   onChange(listener: (remote: string) => void): () => void
@@ -186,6 +188,17 @@ const describe = (error: unknown): string => {
 const NEWER =
   'The scheduled messages on this computer were written by a newer Holi. Update Holi to see ' +
   'them. Nothing is sent until then, and the drafts are still in Gmail.'
+const STUCK =
+  'Holi cannot read its list of scheduled messages on this computer, and could not set the ' +
+  'damaged file aside. Nothing is scheduled or sent from it until that folder can be written.'
+const NOT_SETTLED = 'Holi does not know yet whether this was sent. Wait a minute, then try again.'
+const SEND_MAY_REPEAT =
+  'This message was scheduled and may already have been sent. Check Sent first. To send it ' +
+  'anyway, use Send now under Scheduled in Mail.'
+const DRAFT_GONE = 'The draft is no longer in Gmail. It may already have been sent: check Sent.'
+const unreadable = (error: unknown): boolean =>
+  error instanceof CapabilityError && (error.message === NEWER || error.message === STUCK)
+
 const MAY_HAVE_GONE =
   'This message may already have been sent, so it cannot be given a new time. Check Sent, ' +
   'then send it now or remove it under Scheduled.'
@@ -208,7 +221,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
   const inFlight = new Map<string, symbol>()
   const ticks = new Map<string, { pending: Promise<void>; rerun: boolean; signal?: AbortSignal }>()
   let lostUntold = false
-  let newerLogged = false
+  const refusalsLogged = new Set<string>()
 
   async function recovering<T>(work: () => Promise<T>): Promise<T> {
     try {
@@ -220,11 +233,10 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         () => true,
         () => false,
       )
-      if (setAside) {
-        log('the list of scheduled messages was unreadable and has been set aside')
-        if (lostListeners.size === 0) lostUntold = true
-        for (const listener of lostListeners) listener()
-      }
+      if (!setAside) throw new CapabilityError('UNAVAILABLE', STUCK)
+      log('the list of scheduled messages was unreadable and has been set aside')
+      if (lostListeners.size === 0) lostUntold = true
+      for (const listener of lostListeners) listener()
       return work()
     }
   }
@@ -571,10 +583,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         entry.hold === 'unconfirmed' &&
         now() - (entry.claimedAt ?? entry.sendAt) < UNCONFIRMED_SETTLE_MS
       )
-        throw new CapabilityError(
-          'CONFLICT',
-          'Holi does not know yet whether this was sent. Wait a minute, then try again.',
-        )
+        throw new CapabilityError('CONFLICT', NOT_SETTLED)
       return deliver(remote, entry, { onTime: false })
     },
 
@@ -596,9 +605,10 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
           try {
             await sweep(remote, tick.signal)
           } catch (error) {
-            if (!(error instanceof CapabilityError) || error.message !== NEWER) throw error
-            if (!newerLogged) log('the list of scheduled messages is from a newer Holi')
-            newerLogged = true
+            if (!unreadable(error)) throw error
+            const { message } = error as Error
+            if (!refusalsLogged.has(message)) log(message)
+            refusalsLogged.add(message)
           }
         } while (tick.rerun && tick.signal?.aborted !== true)
       })().finally(() => {
@@ -630,14 +640,33 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       draftId: string,
       how: 'send' | 'discard',
       work: () => Promise<T>,
+      options: { mayHaveGone?: boolean } = {},
     ): Promise<T> {
       const mine = (item: ScheduledSend) =>
         item.connectionId === connectionId && item.draftId === draftId
-      const vaults = (await recovering(() => store.read())).vaults
+      const vaults = await recovering(() => store.read()).then(
+        (read) => read.vaults,
+        (error: unknown) => {
+          if (unreadable(error)) return null
+          throw error
+        },
+      )
+      if (vaults === null) return work()
       const remote = Object.keys(vaults).find((key) => vaults[key]!.some(mine))
       const seen = remote === undefined ? undefined : vaults[remote]!.find(mine)
       if (remote === undefined || seen === undefined) return work()
       if (seen.state === 'sending') throw new CapabilityError('CONFLICT', SENDING)
+      if (how === 'send' && seen.hold === 'unconfirmed') {
+        if (now() - (seen.claimedAt ?? seen.sendAt) < UNCONFIRMED_SETTLE_MS)
+          throw new CapabilityError('CONFLICT', NOT_SETTLED)
+        if (options.mayHaveGone !== true) throw new CapabilityError('CONFLICT', SEND_MAY_REPEAT)
+        const mailbox = await deps.mailbox(remote, connectionId)
+        if (mailbox === null) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+        if ((await approvedDraft(seen, mailbox)) === 'draft-gone') {
+          await move(remote, seen, (current) => held(current, 'draft-gone', 'told'))
+          throw new CapabilityError('CONFLICT', DRAFT_GONE)
+        }
+      }
       const mark = Symbol(seen.id)
       try {
         const claimed = await move(

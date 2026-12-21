@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -8,6 +8,7 @@ import {
   createScheduledSends,
   ScheduledSendNotDispatched,
   SEND_GRACE_MS,
+  UNCONFIRMED_SETTLE_MS,
 } from '../main/scheduled-send'
 import { localInstant } from '../shared/scheduled-send'
 
@@ -63,6 +64,7 @@ async function rig() {
     sent: [] as string[],
     reads: [] as string[],
     signals: 0,
+    logged: [] as string[],
     lost: 0,
     sendFails: null as unknown,
     dispatched: null as (() => void) | null,
@@ -102,7 +104,7 @@ async function rig() {
         return world.now
       },
       zone: () => 'Europe/Copenhagen',
-      log: () => undefined,
+      log: (message) => world.logged.push(message),
     })
     opened.onHeld(() => world.signals++)
     opened.onLost(() => world.lost++)
@@ -583,11 +585,11 @@ describe('scheduled sends', () => {
     world.sendFails = null
 
     expect(await refusal(sends.reschedule(VAULT, id, AT + 60 * MINUTE))).toBe('CONFLICT')
-    world.now = AT + 30_000
+    world.now = AT + UNCONFIRMED_SETTLE_MS - 1
     expect(await refusal(sends.sendNow(VAULT, id))).toBe('CONFLICT')
     expect(world.sent).toEqual([])
 
-    world.now = AT + 2 * MINUTE
+    world.now = AT + UNCONFIRMED_SETTLE_MS
     world.drafts.delete('r1')
     expect(await sends.sendNow(VAULT, id)).toEqual({ outcome: 'held', hold: 'draft-gone' })
     expect(world.sent).toEqual([])
@@ -854,6 +856,134 @@ describe('scheduled sends', () => {
     world.drafts.set('r1', draft({ subject: 'Another plan' }))
     await sends.sendNow(VAULT, (await only())!.id).catch(() => undefined)
     expect(await sends.announceHeld(VAULT)).toEqual([])
+  })
+
+  const unconfirmed = async () => {
+    const made = await rig()
+    await made.schedule()
+    made.world.sendFails = new GoogleWriteUncertainError(new TypeError('socket closed'))
+    made.world.now = AT
+    await made.sends.runDue(VAULT)
+    made.world.sendFails = null
+    return made
+  }
+
+  it('does not let a send by hand repeat a message that may already have gone', async () => {
+    const { world, sends, only } = await unconfirmed()
+    let ran = 0
+    const byHand = (mayHaveGone: boolean) =>
+      refusal(
+        sends.leaving(
+          ACCOUNT,
+          'r1',
+          'send',
+          async () => {
+            ran++
+          },
+          { mayHaveGone },
+        ),
+      )
+
+    world.now = AT + UNCONFIRMED_SETTLE_MS - 1
+    expect(await byHand(true)).toBe('CONFLICT')
+    world.now = AT + UNCONFIRMED_SETTLE_MS
+    expect(await byHand(false)).toBe('CONFLICT')
+    expect(ran).toBe(0)
+    expect((await only())?.hold).toBe('unconfirmed')
+
+    expect(await byHand(true)).toBeNull()
+    expect(ran).toBe(1)
+    expect(await sends.list(VAULT)).toEqual([])
+  })
+
+  it('finds a message that did go, instead of sending it again by hand', async () => {
+    const { world, sends, only } = await unconfirmed()
+    world.drafts.delete('r1')
+    world.now = AT + UNCONFIRMED_SETTLE_MS
+    let ran = false
+    const sent = sends.leaving(
+      ACCOUNT,
+      'r1',
+      'send',
+      async () => {
+        ran = true
+      },
+      { mayHaveGone: true },
+    )
+    expect(await refusal(sent)).toBe('CONFLICT')
+    expect(ran).toBe(false)
+    expect((await only())?.hold).toBe('draft-gone')
+  })
+
+  it('does not send by hand a draft whose schedule changed while it was being checked', async () => {
+    const { world, sends, only } = await unconfirmed()
+    world.now = AT + UNCONFIRMED_SETTLE_MS
+    const { id } = (await only())!
+    world.afterRead = () => sends.cancel(VAULT, id, 'person')
+    let ran = false
+    const sent = sends.leaving(
+      ACCOUNT,
+      'r1',
+      'send',
+      async () => {
+        ran = true
+      },
+      { mayHaveGone: true },
+    )
+    expect(await refusal(sent)).toBe('CONFLICT')
+    expect(ran).toBe(false)
+  })
+
+  it('keeps the schedule when a discard by hand has an unknown outcome', async () => {
+    const { sends, schedule, only } = await rig()
+    await schedule()
+    await sends
+      .leaving(ACCOUNT, 'r1', 'discard', async () => {
+        throw new GoogleWriteUncertainError(new TypeError('socket closed'))
+      })
+      .catch(() => undefined)
+    expect(await only()).toMatchObject({ state: 'scheduled', sendAt: AT })
+  })
+
+  it('announces a hold the clock made at the time', async () => {
+    const { world, sends, schedule, announced } = await rig()
+    await schedule()
+    world.drafts.set('r1', draft({ subject: 'Another plan' }))
+    world.now = AT
+    await sends.runDue(VAULT)
+    expect(await announced()).toEqual(['draft-changed'])
+  })
+
+  it('still sends and discards drafts by hand when the schedule cannot be read', async () => {
+    const { sends, schedule, file } = await rig()
+    await schedule()
+    await writeFile(file, (await readFile(file, 'utf8')).replace('"version": 1', '"version": 2'))
+    let ran = 0
+    const work = async () => {
+      ran++
+    }
+    await sends.leaving(ACCOUNT, 'r1', 'send', work)
+    await sends.leaving(ACCOUNT, 'r9', 'discard', work)
+    expect(ran).toBe(2)
+  })
+
+  it('says why, once, when a damaged schedule cannot be set aside', async () => {
+    const { world, sends, file } = await rig()
+    await writeFile(file, 'not json')
+    await chmod(dirname(file), 0o555)
+    try {
+      expect(await refusal(sends.list(VAULT))).toBe('UNAVAILABLE')
+      await sends.runDue(VAULT)
+      await sends.runDue(VAULT)
+      expect(world.logged).toHaveLength(1)
+      let ran = false
+      await sends.leaving(ACCOUNT, 'r1', 'send', async () => {
+        ran = true
+      })
+      expect(ran).toBe(true)
+    } finally {
+      await chmod(dirname(file), 0o755)
+    }
   })
 })
 

@@ -84,3 +84,8 @@ export function localInstantProblem(
     ? `The clocks go forward over that time in ${zone}, so it does not exist. Choose another time.`
     : `The clocks go back over that time in ${zone}, so it happens twice. Choose another time.`
 }
+
+export interface HeldScheduledNotice {
+  count: number
+  connectionId: string
+}

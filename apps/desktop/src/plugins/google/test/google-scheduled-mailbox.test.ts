@@ -43,6 +43,19 @@ describe('the mailbox a scheduled send goes out through', () => {
     expect(await mailboxes('ada/vault', 'sub-2')).toBeNull()
   })
 
+  it('has no mailbox when the binding answers for another account', async () => {
+    const mailboxes = scheduledMailboxes({
+      accounts: {
+        bindingFor: async () =>
+          ({
+            session: { accountSub: 'sub-9', getAccessToken: async () => 'token' },
+            isCurrent: () => true,
+          }) as unknown as Binding,
+      },
+    })
+    expect(await mailboxes('ada/vault', 'sub-1')).toBeNull()
+  })
+
   it('says nothing left the machine when the token cannot be had', async () => {
     const { world, mailboxes } = rig({
       token: async () => {

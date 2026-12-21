@@ -1200,15 +1200,38 @@ describe('the composer', () => {
     )
     const { call, calls } = rig({ scheduledSends: { leaving } as unknown as ScheduledSends })
     await call(name, params)
-    expect(leaving).toHaveBeenCalledWith(
+    expect(leaving.mock.calls[0]!.slice(0, 3)).toEqual([
       'sub-1',
       'd-1',
       name === 'send' ? 'send' : 'discard',
-      expect.any(Function),
-    )
+    ])
     expect(calls.map((entry) => entry.name)).toContain(
       name === 'send' ? 'sendMail' : 'discardDraft',
     )
+  })
+
+  it('passes on that the person was told the mail may have gone, only when they were', async () => {
+    const leaving = vi.fn(
+      async (_s: string, _d: string, _h: string, work: () => unknown, _o?: unknown) => work(),
+    )
+    const { call } = rig({ scheduledSends: { leaving } as unknown as ScheduledSends })
+    await call('send', { mail: MAIL, draftId: 'd-1' })
+    await call('send', { mail: MAIL, draftId: 'd-1', mayHaveGone: true })
+    expect(leaving.mock.calls.map((args) => args[4])).toEqual([
+      { mayHaveGone: false },
+      { mayHaveGone: true },
+    ])
+  })
+
+  it('hands the renderer what is held and not yet announced, once it asks', async () => {
+    const announceHeld = vi
+      .fn()
+      .mockResolvedValueOnce([{ connectionId: 'sub-2' }, { connectionId: 'sub-1' }])
+      .mockResolvedValue([])
+    const { call } = rig({ scheduledSends: { announceHeld } as unknown as ScheduledSends })
+    expect(await call('announceHeldScheduled', {})).toEqual({ count: 2, connectionId: 'sub-2' })
+    expect(await call('announceHeldScheduled', {})).toBeNull()
+    expect(announceHeld).toHaveBeenCalledTimes(2)
   })
 
   it.each([
