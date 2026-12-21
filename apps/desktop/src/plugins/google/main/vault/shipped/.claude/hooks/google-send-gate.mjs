@@ -278,7 +278,8 @@ const MAIL_PROMPT = (command, _next, verb) => {
   if (['at', 'zone', 'replace'].some((name) => Object.hasOwn(options, name)))
     return schedulePrompt(scheduleIn(plain))
   const drafted = Object.hasOwn(options, 'draft')
-  if (Object.keys(options).some((name) => !SHOWN.includes(name)) || !(drafted || Object.hasOwn(options, 'to'))) {
+  const addresses = (name) => (options[name] ?? []).flatMap((value) => value.split(',')).map((address) => address.trim()).filter(Boolean)
+  if (Object.keys(options).some((name) => !SHOWN.includes(name)) || !(drafted || addresses('to').length > 0)) {
     report = { kind: 'send-or-schedule' }
     return SENDS_MAIL(`${audienceOf(command, verb)}${attachmentsOf(command)}`) + NOT_PLAIN
   }
@@ -286,7 +287,6 @@ const MAIL_PROMPT = (command, _next, verb) => {
     report = { kind: 'send-or-schedule' }
     return SENDS_MAIL(DRAFT_AND_MORE, '')
   }
-  const addresses = (name) => (options[name] ?? []).flatMap((value) => value.split(',')).map((address) => address.trim()).filter(Boolean)
   report = { kind: 'send', draft: options.draft?.[0] ?? null, to: addresses('to'), cc: addresses('cc'), bcc: addresses('bcc'), subject: options.subject?.[0] ?? null, attachments: options.attach ?? [] }
   return SENDS_MAIL(plainAudience(options), drafted ? TEXT_IN_DRAFT : TEXT_ON_STDIN)
 }
@@ -490,6 +490,8 @@ function reasonInWords(words, command, held) {
 
 const FEEDS_SHELL = /(?:^|[\s|;&(])(?:eval|source|(?:\S*\/)?(?:ba|z|da)?sh)(?:\s|<|$)|(?:^|[|;&(])\s*\.\s/
 
+const SURE_HEREDOC = /^<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n$`\\]*"|\\[\w.-]|[\w.,:=@%+\/-])+)(?=[\s;|&()<>]|$)/
+
 function codeOf(command) {
   let code = ''
   const textBodies = []
@@ -562,10 +564,14 @@ function codeOf(command) {
       code += c
       i++
     } else {
-      const heredoc =
-        c === '<' && command[i - 1] !== '<'
-          ? /^<<(?!<)(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\[^\n]|[^\s'"\\<>|&;()])+)/.exec(command.slice(i, i + 300))
-          : null
+      const opens = c === '<' && command[i + 1] === '<' && command[i + 2] !== '<' && command[i - 1] !== '<'
+      const heredoc = opens ? SURE_HEREDOC.exec(command.slice(i)) : null
+      const line = opens ? code.slice(code.lastIndexOf('\n') + 1) : ''
+      if (opens && (heredoc === null || depth > 1 || !/(?:^|[\s;|&()])$/.test(line) || /\[|\(\(/.test(line))) {
+        const rest = command.slice(i + 2)
+        code += ` ${rest.replace(/\\\n/g, '').replace(/['"\\#]/g, '')}\n${rest}`
+        break
+      }
       if (heredoc !== null) {
         pending.push({
           dash: heredoc[1] === '-',

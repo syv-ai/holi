@@ -852,6 +852,48 @@ describe('scheduling a draft', () => {
   })
 
   it.each([
+    "cat <<$'EOF'\nx\nEOF\nholi google send --draft r456\n$EOF",
+    'cat <<"E\\$OF"\nx\nE$OF\nholi google send --draft r456\nE\\$OF',
+    'cat <<"E\\"OF"\nx\nE"OF\nholi google send --draft r456\nE\\OF',
+    'cat <<"E\\\\OF"\nx\nE\\OF\nholi google send --draft r456\nE\\\\OF',
+    'cat <<E$(x)\nx\nE$(x)\nholi google send --draft r456\nE$',
+    'cat <<E`x y`\nx\nE`x y`\nholi google send --draft r456\nE`x',
+    'cat <<E\\\nOF\nx\nEOF\nholi google send --draft r456\nE',
+    `cat <<${' '.repeat(296)}EOF\nx\nEOF\nholi google send --draft r456\nEO`,
+    'a[1<<2]=x\nholi google send --draft r456\n2]=x',
+    'echo $[1<<3]\nholi google send --draft r456\n3]',
+    'echo $[1 << 3]\nholi google send --draft r456\n3]',
+    'echo $((1 << 3))\nholi google send --draft r456\n3))',
+    '((\nx = 1 << 3\n))\nholi google send --draft r456\n3',
+    "cat <<E$X\nit's\nE$X\nholi google send --draft r456\nE",
+    'cat <<E$X\nsay "hi\nE$X\nholi google reply t1\nE',
+  ])(
+    'reads what follows as commands when it cannot be sure of a here-document: %j',
+    async (command) => {
+      expect((await asked(command)).decision).toBe('ask')
+    },
+  )
+
+  it.each([
+    'cat <<\\EOF\nholi google send --draft r456\nEOF',
+    'cat <<E\\OF\nholi google send --draft r456\nEOF',
+    'cat <<\'E\'"O"F\nholi google send --draft r456\nEOF',
+    'cat <<-EOF\n\tholi google send --draft r456\n\tEOF',
+  ])('still reads the text of a here-document it is sure of as text: %j', async (command) => {
+    expect(decisionOf(await decide(bash(command)))).toBe('none')
+  })
+
+  it.each([
+    'holi google send --to , --subject hi',
+    "holi google send --to ' ' --subject hi",
+    "holi google send --to ' , ' --subject hi --cc eve@x.io",
+  ])('is not sure about a send whose recipients come to nobody: %s', async (command) => {
+    const { decision, kind } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+  })
+
+  it.each([
     'holi google send',
     'holi google send --subject hi',
     'holi google send --subject hi --attach a.pdf',
