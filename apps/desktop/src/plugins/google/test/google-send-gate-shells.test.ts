@@ -309,6 +309,10 @@ function problems(row: ShellCase, shell: Shell): string[] {
     const [read, ran] = [gate.read![field], was.read[field]].map((value) => JSON.stringify(value))
     if (read !== ran) found.push(`the hook is sure ${field} is ${read}, and holi was handed ${ran}`)
   }
+  if (was.read.draft === null && (was.read.to as string[]).length === 0)
+    found.push('the hook is sure about a send that names nobody and no draft')
+  if (/[\p{Cc}\p{Cf}]/u.test(Object.values(gate.read!).flat().join('')))
+    found.push('the hook is sure about a value with a control or direction character')
   for (const extra of was.unreported)
     found.push(`the hook is sure, and holi was also handed ${extra}, which it does not report`)
   if (was.refused && was.read.kind === 'send' && was.read.draft !== null)

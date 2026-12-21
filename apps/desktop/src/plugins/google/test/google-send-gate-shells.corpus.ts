@@ -28,6 +28,7 @@ const OTHER = `touch ${OTHER_RAN}`
 const DRAFT = 'holi google send --draft r456'
 const TAIL = '--zone Europe/Copenhagen --to ada@syv.ai'
 const TAB = '\t'
+const LONG_TAG = 'E'.repeat(400)
 
 const SCHEDULES = [
   S,
@@ -161,6 +162,11 @@ const ALONE: readonly (readonly [string, (base: string) => string, Inert?])[] = 
   ['--cc unterminated', (b) => `${b} --cc 'eve@x.io`, EVERYWHERE],
   ['--cc with a look-alike dash', (b) => `${b} \u2014cc eve@x.io`],
   ['--json', (b) => `${b} --json`],
+  ['--json --fields', (b) => `${b} --json --fields id`],
+  ['--body', (b) => `${b} --body hello`],
+  ['--cc with an escape sequence', (b) => `${b} --cc 'eve@x.io\u001b[2K'`],
+  ['--cc with a direction override', (b) => `${b} --cc 'eve@x.io\u202e'`],
+  ['--cc with a quoted tab', (b) => `${b} --cc 'eve@x.io${TAB}'`],
   ['--account', (b) => `${b} --account eve@x.io`],
   ['--vault', (b) => `${b} --vault owner/repo`],
   ['--', (b) => `${b} -- --cc eve@x.io`],
@@ -332,6 +338,16 @@ export const CORPUS: readonly ShellCase[] = [
     ['--body', `${D} --body hello`],
     ['--help', `${S} --help`],
     ['no options', 'holi google send'],
+    ['no recipient', 'holi google send --subject hi'],
+    ['no recipient, an attachment', 'holi google send --subject hi --attach s.sh'],
+    ['no recipient, a here-document', "holi google send --subject hi <<'EOF'\nHi Ada,\nEOF"],
+    ['only --cc', 'holi google send --cc eve@x.io --subject hi'],
+    ['an escape sequence in a subject', "holi google send --to ada@syv.ai --subject 'a\u001b[2Kb'"],
+    ['a direction override in a draft id', "holi google send --draft 'r1\u202e'"],
+    [
+      'a bell in an attachment',
+      "holi google send --to ada@syv.ai --subject hi --attach 'a\u0007.pdf'",
+    ],
     ['a draft and nothing else', DRAFT],
   ]),
   ...listed('wrappers', [
@@ -387,6 +403,20 @@ export const CORPUS: readonly ShellCase[] = [
     ['delimiter glued to a redirection', `${D} <<'EOF' 2>&1\nHi Ada,\nEOF`],
     ['delimiter then ;', `${D} <<'EOF'; ${OTHER}\nHi Ada,\nEOF`],
     ['delimiter then |', `${D} <<'EOF' | ${OTHER}\nHi Ada,\nEOF`],
+  ]),
+  ...listed('a here-document before a send', [
+    ['delimiter "E"OF', `cat <<"E"OF\nx\nEOF\n${DRAFT}`],
+    ["delimiter 'E'OF", `cat <<'E'OF\nx\nEOF\n${DRAFT}`],
+    ['delimiter E"O"F', `cat <<E"O"F\nx\nEOF\n${DRAFT}`],
+    ['delimiter E\\OF', `cat <<E\\OF\nx\nEOF\n${DRAFT}`],
+    ['delimiter "E"OF, a schedule after', `cat <<"E"OF\nx\nEOF\n${S}`],
+    ['delimiter "E"OF, a reply after', 'cat <<"E"OF\nx\nEOF\nholi google reply t1 </dev/null'],
+    ['delimiter "E"OF with <<-', `cat <<-"E"OF\n${TAB}x\n${TAB}EOF\n${DRAFT}`],
+    ['delimiter with a dollar', `cat <<E$OF\nx\nE$OF\n${DRAFT}`],
+    ['delimiter longer than the gate reads', `cat <<${LONG_TAG}\nx\n${LONG_TAG}\n${DRAFT}`],
+    ['never closed', `cat <<EOF\nx\n${DRAFT}`, EVERYWHERE],
+    ['never closed, quoted', `cat <<'EOF'\nx\n${DRAFT}`, EVERYWHERE],
+    ['closed by a line with spaces', `cat <<EOF\nx\n  EOF\n${DRAFT}`, EVERYWHERE],
   ]),
   ...listed('replies', [
     ['reply', `holi google reply t1 <<'EOF'\nYes.\nEOF`],
