@@ -43,9 +43,14 @@ function audienceOf(command, verb) {
       : 'It goes to the sender of the thread. Holi works that out from the thread, ' +
           'so the recipient is not visible in this command.'
   }
-  const recipients = [...command.matchAll(/--(?:to|cc)[= ]+(?:"([^"]+)"|'([^']+)'|(\S+))/g)]
+  const written = [...command.matchAll(/--(?:to|cc)[= ]+(?:"([^"]+)"|'([^']+)'|(\S+))/g)]
     .map((m) => m[1] ?? m[2] ?? m[3])
     .filter(Boolean)
+  const words = asTheShellReads(command.split('<<')[0] ?? '')
+    .split(/[\s|;&()]+/)
+    .map((word) => word.replaceAll('\uE000', ' '))
+  const read = ['to', 'cc', 'bcc'].flatMap((name) => valuesOf(words, name)).filter(Boolean)
+  const recipients = [...new Set([...written, ...read])]
   if (recipients.length === 0) {
     return 'Holi could not read the recipients out of this command, so check it before allowing.'
   }
@@ -75,41 +80,84 @@ const UNREADABLE_SCHEDULE =
   'know exactly what it sends, to whom and when. Holi asks every time, even if you have ' +
   'allowed this command before.'
 
-const SCHEDULE_VALUE = /^[A-Za-z0-9@._+:\/,-]+$/
+const NOT_PLAIN =
+  ' This is not one plain holi google send command written out in full, so Holi cannot ' +
+  'tell whether it sends the mail now or schedules it for a later time, and what is shown ' +
+  'here may not be everything it does.'
 
-function unquoted(code) {
-  let out = ''
-  for (let i = 0; i < code.length; i++) {
-    const c = code[i]
-    if (c === '\\') {
+const PLAIN_CHAR = /[\p{L}\p{N}@._+:/,=%-]/u
+const HARMLESS_REDIRECT = /^2>(?:&1|\/dev\/null)(?=[ \t\n]|$)/
+const HERE_TAG = /^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|([\w.-]+))(?=[ \t\n]|$)/
+
+function literalSend(command) {
+  const words = []
+  let word = null
+  let here = null
+  let i = 0
+  for (; i < command.length && command[i] !== '\n'; ) {
+    const c = command[i]
+    const rest = command.slice(i)
+    if (c === ' ' || c === '\t') {
+      if (word !== null) words.push(word)
+      word = null
       i++
-    } else if (c === "'" || (c === '$' && code[i + 1] === "'")) {
-      if (c === '$') i++
-      for (i++; i < code.length && code[i] !== "'"; i++) if (c === '$' && code[i] === '\\') i++
-    } else if (c === '"') {
-      for (i++; i < code.length && code[i] !== '"'; i++) {
-        if (code[i] === '\\') i++
-        else if (code[i] === '$' || code[i] === '`') out += code[i]
-      }
+    } else if (c === '\\' && command[i + 1] === '\n') {
+      i += 2
+    } else if (word === null && c === '#') {
+      const end = command.indexOf('\n', i)
+      i = end < 0 ? command.length : end
+    } else if (word === null && HARMLESS_REDIRECT.test(rest)) {
+      i += HARMLESS_REDIRECT.exec(rest)[0].length
+    } else if (word === null && c === '<') {
+      const tag = HERE_TAG.exec(rest)
+      if (tag === null || here !== null) return null
+      here = { dash: tag[1] === '-', tag: tag[2] ?? tag[3] ?? tag[4], expands: tag[4] !== undefined }
+      i += tag[0].length
+    } else if (c === "'" || c === '"') {
+      const end = command.indexOf(c, i + 1)
+      if (end < 0) return null
+      const text = command.slice(i + 1, end)
+      if (/[\n\r\uE000\uE100\uE101]/.test(text) || (c === '"' && /[$`\\]/.test(text))) return null
+      word = (word ?? '') + text
+      i = end + 1
+    } else if (PLAIN_CHAR.test(c)) {
+      word = (word ?? '') + c
+      i++
     } else {
-      out += c
+      return null
     }
   }
-  return out
+  if (word !== null) words.push(word)
+  const after = command.slice(i + 1)
+  if (here === null) {
+    if (after.trim() !== '') return null
+  } else {
+    const lines = after.split('\n')
+    const close = lines.findIndex((line) => (here.dash ? line.replace(/^\t+/, '') : line) === here.tag)
+    if (close < 0 || lines.slice(close + 1).join('').trim() !== '') return null
+    if (here.expands && /`|\$\(/.test(lines.slice(0, close).join('\n'))) return null
+  }
+  if (!/^(?:.*\/)?holi(?:\.exe)?$/i.test(words[0] ?? '') || words[1] !== 'google' || words[2] !== 'send') return null
+  return { words: words.slice(3), body: here !== null }
 }
 
-const opaque = (command) => /[`${}*?[\]]/.test(unquoted(codeOf(command).code))
+function valuesOf(words, name) {
+  const values = []
+  for (let i = 0; i < words.length; i++) {
+    if (words[i] === `--${name}`) values.push(words[++i] ?? '')
+    else if (words[i].startsWith(`--${name}=`)) values.push(words[i].slice(name.length + 3))
+  }
+  return values
+}
 
-function scheduleWords(command) {
-  if (command.includes('<<') || /[\uE000\uE100\uE101]/.test(command) || opaque(command)) return null
-  const words = asTheShellReads(command)
-  if (/[|;&()<>\n\r#!]/.test(words) || EXPANDS.test(words)) return null
-  const tokens = words.split(/[ \t]+/).filter(Boolean)
-  if (!HOLI_WORD.test(tokens[0]) || tokens[1] !== 'google' || tokens[2] !== 'send') return null
+const SCHEDULE_VALUE = /^[A-Za-z0-9@._+:\/,-]+$/
+
+function scheduleIn({ words, body }) {
+  if (body) return null
   const read = { draft: [], at: [], zone: [], to: [], cc: [], bcc: [] }
   let replace = false
-  for (let i = 3; i < tokens.length; i++) {
-    const option = /^--([a-z]+)(?:=(.*))?$/s.exec(tokens[i])
+  for (let i = 0; i < words.length; i++) {
+    const option = /^--([a-z]+)(?:=(.*))?$/s.exec(words[i])
     if (option === null) return null
     const [, name, inline] = option
     if (name === 'replace' && inline === undefined) {
@@ -117,7 +165,7 @@ function scheduleWords(command) {
       continue
     }
     if (!Object.hasOwn(read, name)) return null
-    const value = (inline ?? tokens[++i] ?? '').replaceAll('\uE000', name === 'at' ? ' ' : '\uE000')
+    const value = inline ?? words[++i] ?? ''
     if (!(name === 'at' ? /^[0-9T: -]+$/ : SCHEDULE_VALUE).test(value) || value.startsWith('-')) return null
     read[name].push(value)
   }
@@ -138,16 +186,15 @@ function scheduleWords(command) {
     .filter(([, people]) => people.length > 0)
     .map(([label, people]) => `${label}: ${people.join(', ')}`)
   if (audience.length === 0) return null
-  return { day, time: `${when[4]}:${when[5]}`, zone: zone[0], audience, replace }
+  return { at: `${when[1]}-${when[2]}-${when[3]}T${when[4]}:${when[5]}`, day, time: `${when[4]}:${when[5]}`, zone: zone[0], audience, replace }
 }
 
-function scheduleOf(command) {
-  const schedule = scheduleWords(command)
+function schedulePrompt(schedule) {
   if (schedule === null) {
     kind = 'unreadable'
     return UNREADABLE_SCHEDULE
   }
-  kind = 'schedule'
+  kind = `schedule ${schedule.at} ${schedule.zone}`
   const date = schedule.day.toLocaleDateString('en-GB', {
     weekday: 'long',
     day: 'numeric',
@@ -167,25 +214,42 @@ function scheduleOf(command) {
   )
 }
 
-function laterOf(command) {
-  const tokens = asTheShellReads(command).split(/[\s|;&()\uE000]+/)
-  if (tokens.some((token) => token === '--at' || token.startsWith('--at='))) return 'scheduled'
-  return opaque(command) ? 'unknown' : 'now'
+const SENDS_MAIL = (audience) =>
+  `This sends mail from your account. ${audience} ` +
+  'It cannot be recalled, so Holi asks every time — even if you have allowed ' +
+  'this command before. The message text is on stdin and is not shown here.'
+
+function plainAudience(words) {
+  const attached = valuesOf(words, 'attach')
+  const attachments = attached.length ? ` It attaches: ${attached.join(', ')}.` : ''
+  if (words.some((word) => word === '--draft' || word.startsWith('--draft='))) {
+    return (
+      'It sends a draft that already exists in Gmail. The recipients are in the ' +
+      'draft rather than in this command, so open it in Drafts if you want to check them.' +
+      attachments
+    )
+  }
+  const recipients = ['to', 'cc', 'bcc'].flatMap((name) => valuesOf(words, name)).filter(Boolean)
+  return (
+    (recipients.length === 0
+      ? 'Holi could not read the recipients out of this command, so check it before allowing.'
+      : `It goes to: ${recipients.join(', ')}.`) + attachments
+  )
 }
 
 const MAIL_PROMPT = (command, _next, verb) => {
-  const later = verb === 'send' ? laterOf(command) : 'now'
-  if (later === 'scheduled') return scheduleOf(command)
-  kind = later === 'unknown' ? 'send-or-schedule' : 'send'
-  return (
-    `This sends mail from your account. ${audienceOf(command, verb)}${attachmentsOf(command)} ` +
-    'It cannot be recalled, so Holi asks every time — even if you have allowed ' +
-    'this command before. The message text is on stdin and is not shown here.' +
-    (later === 'unknown'
-      ? ' Part of this command comes from a variable, a substitution or a pattern, so Holi ' +
-        'cannot tell whether it sends the mail now or schedules it for a later time.'
-      : '')
-  )
+  if (verb !== 'send') return SENDS_MAIL(`${audienceOf(command, verb)}${attachmentsOf(command)}`)
+  const plain = literalSend(command)
+  if (plain === null) {
+    const seen = asTheShellReads(command).split(/[\s|;&()\uE000]+/)
+    if (seen.some((word) => /^--(?:at|zone|replace)(?:=|$)/.test(word))) return schedulePrompt(null)
+    kind = 'send-or-schedule'
+    return SENDS_MAIL(`${audienceOf(command, verb)}${attachmentsOf(command)}`) + NOT_PLAIN
+  }
+  if (plain.words.some((word) => /^--(?:at|zone|replace)(?:=|$)/.test(word)))
+    return schedulePrompt(scheduleIn(plain))
+  kind = 'send'
+  return SENDS_MAIL(plainAudience(plain.words))
 }
 
 const REACHES_A_HUMAN = {
@@ -211,7 +275,7 @@ function asTheShellReads(command) {
     const c = command[i]
     if (c === '\\') {
       const next = command[++i]
-      if (next !== undefined && next !== '\n') out += /[;|&()<>]/.test(next) ? `\uE100${next.charCodeAt(0)}\uE101` : next === ' ' ? '\uE000' : next
+      if (next !== undefined && next !== '\n') out += /[;|&()<>\t\r]/.test(next) ? `\uE100${next.charCodeAt(0)}\uE101` : next === ' ' ? '\uE000' : next
     } else if (c === '$' && command[i + 1] === "'") {
       i += 2
       while (i < command.length && command[i] !== "'") {
@@ -251,11 +315,11 @@ function asTheShellReads(command) {
 
 function ansiEscape(text, at) {
   const c = text[at]
-  const hex = /^x([0-9a-fA-F]{1,2})(?![0-9a-fA-F])/.exec(text.slice(at))
+  const hex = /^x([0-9a-fA-F]{1,2})/.exec(text.slice(at))
   if (hex) return [String.fromCharCode(parseInt(hex[1], 16)), hex[0].length]
   const uni = text[at] === 'u'
-    ? /^u([0-9a-fA-F]{4})(?![0-9a-fA-F])/.exec(text.slice(at))
-    : /^U([0-9a-fA-F]{8})(?![0-9a-fA-F])/.exec(text.slice(at))
+    ? /^u([0-9a-fA-F]{1,4})/.exec(text.slice(at))
+    : /^U([0-9a-fA-F]{1,8})/.exec(text.slice(at))
   if (uni) {
     const code = parseInt(uni[1], 16)
     return [code <= 0x10ffff ? String.fromCodePoint(code) : '', uni[0].length]

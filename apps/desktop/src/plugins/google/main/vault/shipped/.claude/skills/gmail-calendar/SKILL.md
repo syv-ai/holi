@@ -303,11 +303,16 @@ IANA time zone (a refusal names the right one). A time the clocks skip or
 repeat on a daylight saving night is refused: pick another.
 Repeat every recipient of the draft: the user's approval shows the command, so
 it must name who gets the mail and when, and Holi refuses the command when the
-recipients or the zone do not match. Write the command plainly and on its own: one `holi`
-command with literal values and nothing else in the same Bash call, no other
-command before or after it, no variables, substitutions, pipes, braces or
-wildcards, or the approval cannot show the time and the recipients and says
-only that it could not read them. Nothing is sent when you run it. Tell the user the three limits:
+recipients or the zone do not match. Write every `send` as the examples
+here do: one `holi google send` command alone in its Bash call, each value
+written out, in single or double quotes where it has spaces. A composed send
+takes its body from a here-document, never from a pipe. Nothing else may be in
+the call: no other command before or after it, no `cd … &&`, no variable,
+substitution, backslash, brace or wildcard, no `--json`, `--account` or
+`--vault`, and no redirection but a trailing `2>&1`; a trailing `# comment` is
+fine. Written any other way, the approval cannot say whether the mail goes now
+or later, shows no time and recipients for a scheduled one, and tells the user
+it could not read the command. Nothing is sent when you run it. Tell the user the three limits:
 it goes out only while Holi is running and online on this computer; a time that
 is missed is held for them in Mail under Scheduled and never sent late; and
 editing the draft after scheduling holds it too, so change the draft first and
