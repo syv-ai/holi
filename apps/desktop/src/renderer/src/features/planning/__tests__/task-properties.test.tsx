@@ -7,6 +7,7 @@ import { act, render, screen, waitFor } from '@/test/render'
 import { nowAtom } from '@/state/clock'
 import { EditorActivityContext, useDocumentActivity } from '@/hooks/use-editor-activity'
 import { statusesFileAtom } from '@/state/planning'
+import { pendingShareAtom } from '@/state/share-confirm'
 import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 import { TaskProperties } from '../task-properties'
 
@@ -201,16 +202,20 @@ test('a document that is not a task draws no fields', () => {
 
 const PRIVATE: Task = { ...TASK, path: 'task.write-brief.local.md' }
 
-test('a private task says so, and sharing it is a rename to the shared name', async () => {
+test('a private task says so, and sharing it asks first, then renames to the shared name', async () => {
   rename.mockResolvedValue({})
-  const { onMoved } = setup(PRIVATE)
+  const { onMoved, store } = setup(PRIVATE)
   await userEvent.click(screen.getByRole('button', { name: 'Sharing: Private' }))
   await userEvent.click(await screen.findByRole('menuitemradio', { name: /Shared with vault/ }))
+  await waitFor(() => expect(store.get(pendingShareAtom)?.paths).toEqual([PRIVATE.path]))
+  expect(rename).not.toHaveBeenCalled()
+  act(() => store.get(pendingShareAtom)!.answer(true))
   await waitFor(() =>
     expect(rename).toHaveBeenCalledWith({
       remote: 'syv-ai/site',
       from: PRIVATE.path,
       to: TASK.path,
+      share: true,
     }),
   )
   await waitFor(() => expect(onMoved).toHaveBeenCalledWith(PRIVATE.path, TASK.path))

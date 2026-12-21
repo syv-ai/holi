@@ -12,9 +12,12 @@ import {
   renameNoteAtom,
   moveNotesAtom,
   deleteManyAtom,
+  snapshotAtom,
 } from '@/state/vaults'
+import { moveTaskAtom } from '@/state/tasks'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { allTabs } from '@/state/shell-workspace'
+import { pendingShareAtom } from '@/state/share-confirm'
 
 Range.prototype.getBoundingClientRect ??= () => new DOMRect()
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList
@@ -133,7 +136,7 @@ describe('renameNoteAtom', () => {
         act(() => editor.dispatch({ changes: { from: 0, insert: 'ghost' } }))
         expect(editor.state.doc.toString()).toBe('during commit\n')
         releaseMutation()
-        await act(() => pending)
+        await act(async () => void (await pending))
         view.unmount()
         await act(() => new Promise((resolve) => setTimeout(resolve, 700)))
         const writes = holi.calls.filter((op) => op.path === 'notes.write')
@@ -156,5 +159,129 @@ describe('renameNoteAtom', () => {
     await store.set(renameNoteAtom, { from: 'a.md', to: 'b.md' })
 
     expect(holi.calls).toEqual([])
+  })
+})
+
+describe('a rename or move that would share a local file', () => {
+  const REMOTE = 'syv-ai/notes'
+  const share = { from: 'Untitled.local.md', to: 'Plan.md' }
+
+  function vault() {
+    holi = installFakeHoli((op) => {
+      if (op.path === 'notes.move' || op.path === 'notes.rename') return { rewritten: [] }
+      if (op.path === 'vaults.snapshot') return emptySnapshot()
+      if (op.path === 'cap.run') return { path: 'q/task.x.md' }
+      return undefined
+    })
+    const store = createStore()
+    store.set(activeRemoteAtom, REMOTE)
+    store.set(openedRemoteAtom, REMOTE)
+    return store
+  }
+
+  const asked = (store: ReturnType<typeof createStore>) =>
+    waitFor(() => {
+      const pending = store.get(pendingShareAtom)
+      if (pending === null) throw new Error('not asked yet')
+      return pending
+    })
+
+  it.each([
+    [
+      'move',
+      (store: ReturnType<typeof createStore>) => store.set(moveNotesAtom, { moves: [share] }),
+    ],
+    ['rename', (store: ReturnType<typeof createStore>) => store.set(renameNoteAtom, share)],
+  ] as const)('asks first, and a %s that is declined touches nothing', async (_name, run) => {
+    const store = vault()
+
+    const declined = run(store)
+    const pending = await asked(store)
+    expect(pending.paths).toEqual([share.from])
+    expect(holi!.calls).toEqual([])
+    pending.answer(false)
+
+    expect(await declined).toBe('declined')
+    expect(holi!.calls).toEqual([])
+    expect(store.get(pendingShareAtom)).toBeNull()
+  })
+
+  it('moves once confirmed, telling main the share was confirmed', async () => {
+    const store = vault()
+
+    const shared = store.set(moveNotesAtom, { moves: [share] })
+    ;(await asked(store)).answer(true)
+    await shared
+
+    expect(holi!.calls.find((call) => call.path === 'notes.move')!.input).toEqual({
+      remote: REMOTE,
+      moves: [share],
+      folders: [],
+      share: true,
+    })
+  })
+
+  it('asks about a folder that would be shared, though no file of it was listed', async () => {
+    const store = vault()
+    const folders = [{ from: 'drafts.local.d', to: 'drafts' }]
+
+    const declined = store.set(moveNotesAtom, { moves: [], folders })
+    const pending = await asked(store)
+    expect(pending.paths).toEqual(['drafts.local.d'])
+    pending.answer(false)
+
+    expect(await declined).toBe('declined')
+    expect(holi!.calls).toEqual([])
+  })
+
+  it('asks before a task leaves a local folder, and tells main once confirmed', async () => {
+    const store = vault()
+
+    const declined = store.set(moveTaskAtom, 'p.local.d/task.x.md', 'q')
+    const first = await asked(store)
+    expect(first.paths).toEqual(['p.local.d/task.x.md'])
+    expect(first.remote).toBe(REMOTE)
+    first.answer(false)
+    expect(await declined).toBeNull()
+    expect(holi!.calls).toEqual([])
+
+    const moved = store.set(moveTaskAtom, 'p.local.d/task.x.md', 'q')
+    ;(await asked(store)).answer(true)
+    await moved
+    const run = holi!.calls.find((call) => call.path === 'cap.run')!.input as {
+      paramsJson: string
+    }
+    expect(JSON.parse(run.paramsJson)).toEqual({
+      path: 'p.local.d/task.x.md',
+      folder: 'q',
+      share: true,
+    })
+  })
+
+  it('does not ask when the name is taken, and leaves the clash to main', async () => {
+    const store = vault()
+    store.set(snapshotAtom, {
+      ...emptySnapshot(),
+      docs: [{ path: 'Plan.md', title: 'Plan', updatedAt: '2026-10-23T10:00:00Z' }],
+    } as never)
+
+    await store.set(renameNoteAtom, share)
+
+    expect(store.get(pendingShareAtom)).toBeNull()
+    expect(holi!.calls.find((call) => call.path === 'notes.rename')!.input).toEqual({
+      remote: REMOTE,
+      ...share,
+    })
+  })
+
+  it('does not ask about a move that keeps a file local', async () => {
+    const store = vault()
+
+    await store.set(moveNotesAtom, {
+      moves: [{ from: 'Untitled.local.md', to: 'inbox/Plan.local.md' }],
+    })
+
+    expect(store.get(pendingShareAtom)).toBeNull()
+    expect(holi!.calls.map((call) => call.path)).toContain('notes.move')
   })
 })

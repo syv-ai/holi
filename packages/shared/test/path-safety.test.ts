@@ -11,6 +11,8 @@ import {
   isKeepFile,
   isLocalOnlyPath,
   keptInVaultPath,
+  keptLocalPath,
+  movesThatShare,
   isSecretPath,
   isVaultConfigPath,
   vaultRelPath,
@@ -273,5 +275,44 @@ describe('keptInVaultPath', () => {
     expect(keptInVaultPath('Home.local.app/index.html')).toBeNull()
     expect(keptInVaultPath('.env.local.txt')).toBeNull()
     expect(keptInVaultPath('config/.secrets.local.yaml')).toBeNull()
+  })
+})
+
+describe('keptLocalPath', () => {
+  it('puts the marker before the extension, where keptInVaultPath takes it out again', () => {
+    for (const path of ['Untitled.md', 'inbox/photo 2.png', 'a/archive.tar.gz']) {
+      const local = keptLocalPath(path)
+      expect(local).not.toBeNull()
+      expect(isLocalOnlyPath(local!)).toBe(true)
+      expect(keptInVaultPath(local!)).toBe(path)
+    }
+  })
+
+  it('leaves a path that is already local as it is', () => {
+    expect(keptLocalPath('USER.local.md')).toBe('USER.local.md')
+    expect(keptLocalPath('Home.local.app/index.html')).toBe('Home.local.app/index.html')
+    expect(keptLocalPath('.env')).toBe('.env')
+  })
+
+  it('refuses a name with no extension to put the marker before', () => {
+    expect(keptLocalPath('Makefile')).toBeNull()
+    expect(keptLocalPath('notes/.gitkeep')).toBeNull()
+    expect(keptLocalPath('trailing.')).toBeNull()
+  })
+})
+
+describe('movesThatShare', () => {
+  it('finds the moves that take a file out from under the local rule', () => {
+    const renamed = { from: 'Untitled.local.md', to: 'Plan.md' }
+    const draggedOut = { from: 'Home.local.app/notes.md', to: 'notes.md' }
+    expect(
+      movesThatShare([
+        renamed,
+        draggedOut,
+        { from: 'a.local.md', to: 'inbox/a.local.md' },
+        { from: 'a.md', to: 'b.md' },
+        { from: 'b.md', to: 'b.local.md' },
+      ]),
+    ).toEqual([renamed, draggedOut])
   })
 })

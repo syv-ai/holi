@@ -16,7 +16,12 @@ import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { parseTaskFile, privateTaskPath, sharedTaskPath, SCRATCHPAD_PATH } from '@holi/shared'
-import { SETTINGS_FILE, VAULT_SETTING_DEFAULTS } from '@holi/shared'
+import {
+  localFaultMessage,
+  SETTINGS_FILE,
+  SETTINGS_LOCAL_FILE,
+  VAULT_SETTING_DEFAULTS,
+} from '@holi/shared'
 import { describe, expect, it, vi } from 'vitest'
 import { createVaultHost } from '../src/main/vault/active-vault'
 import { seedVault } from './helpers/seed'
@@ -647,16 +652,10 @@ describe('notes', () => {
     expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('# B\n')
   })
 
-  it('creates, including the folders on the way', async () => {
-    const { caller, root } = await rig()
-    await caller.notes.create({ remote: REMOTE, path: 'projects/q2/new.md', text: 'hi' })
-    expect(await readFile(join(root, 'projects/q2/new.md'), 'utf8')).toBe('hi')
-  })
-
   it('makes a created note visible to the very next snapshot read', async () => {
     const { caller } = await rig({ 'a.md': '# A\n' })
     await caller.vaults.open({ remote: REMOTE })
-    await caller.notes.create({ remote: REMOTE, path: 'fresh.md', text: '# Fresh\n' })
+    await caller.notes.write({ remote: REMOTE, path: 'fresh.md', text: '# Fresh\n' })
     const snap = await caller.vaults.snapshot({ remote: REMOTE })
     expect(snap.docs.map((d) => d.path)).toEqual(expect.arrayContaining(['a.md', 'fresh.md']))
   })
@@ -669,13 +668,6 @@ describe('notes', () => {
     const paths = snap.docs.map((d) => d.path)
     expect(paths).toContain('a.md')
     expect(paths).not.toContain('b.md')
-  })
-
-  it('refuses to create over an existing note', async () => {
-    const { caller } = await rig({ 'a.md': 'mine\n' })
-    await expect(
-      caller.notes.create({ remote: REMOTE, path: 'a.md', text: 'theirs' }),
-    ).rejects.toThrow(/already exists/)
   })
 
   it('reports a missing note rather than returning empty text', async () => {
@@ -721,6 +713,101 @@ describe('notes', () => {
     expect(await readFile(join(root, 'ref.md'), 'utf8')).toBe(
       'see [[sub/new.md]] and [[sub/new.md|Alias]] and [[task:t1]]',
     )
+  })
+
+  it('refuses a rename or a move that would share a local file until it is confirmed', async () => {
+    const { caller, root } = await rig({ 'plan.local.md': 'mine', 'ref.md': '[[plan.local.md]]' })
+
+    await expect(
+      caller.notes.rename({ remote: REMOTE, from: 'plan.local.md', to: 'plan.md' }),
+    ).rejects.toThrow(/would share/)
+    await expect(
+      caller.notes.move({ remote: REMOTE, moves: [{ from: 'plan.local.md', to: 'plan.md' }] }),
+    ).rejects.toThrow(/would share/)
+    expect(await readFile(join(root, 'plan.local.md'), 'utf8')).toBe('mine')
+    expect(await readFile(join(root, 'ref.md'), 'utf8')).toBe('[[plan.local.md]]')
+    await expect(readFile(join(root, 'plan.md'), 'utf8')).rejects.toThrow()
+
+    await caller.notes.move({
+      remote: REMOTE,
+      moves: [{ from: 'plan.local.md', to: 'plan.md' }],
+      share: true,
+    })
+    expect(await readFile(join(root, 'plan.md'), 'utf8')).toBe('mine')
+    expect(await readFile(join(root, 'ref.md'), 'utf8')).toBe('[[plan.md]]')
+  })
+
+  it('refuses a folder move that would share what is in it, whatever was listed', async () => {
+    const { caller, root } = await rig({ 'drafts.local.d/secret.md': 'mine' })
+    const folders = [{ from: 'drafts.local.d', to: 'drafts' }]
+
+    await expect(caller.notes.move({ remote: REMOTE, moves: [], folders })).rejects.toThrow(
+      /would share/,
+    )
+    expect(await readFile(join(root, 'drafts.local.d/secret.md'), 'utf8')).toBe('mine')
+    await expect(readFile(join(root, 'drafts/secret.md'), 'utf8')).rejects.toThrow()
+
+    await caller.notes.move({ remote: REMOTE, moves: [], folders, share: true })
+    expect(await readFile(join(root, 'drafts/secret.md'), 'utf8')).toBe('mine')
+  })
+
+  it('reports a taken name before it asks, and guards the name the disk holds', async () => {
+    const { caller, root } = await rig({ 'plan.local.md': 'mine', 'plan.md': 'theirs' })
+
+    await expect(
+      caller.notes.rename({ remote: REMOTE, from: 'plan.local.md', to: 'plan.md' }),
+    ).rejects.toThrow(/already exists/)
+    await expect(
+      caller.notes.rename({ remote: REMOTE, from: 'PLAN.LOCAL.md', to: 'other.md' }),
+    ).rejects.toThrow()
+    expect(await readFile(join(root, 'plan.local.md'), 'utf8')).toBe('mine')
+    await expect(readFile(join(root, 'other.md'), 'utf8')).rejects.toThrow()
+  })
+
+  it('still names a new document once a reset leaves this machine’s file answering nothing', async () => {
+    const { caller } = await rig()
+    for (const colorScheme of ['dark', null]) {
+      await caller.settings.write({ remote: REMOTE, localJson: JSON.stringify({ colorScheme }) })
+    }
+
+    expect(await caller.notes.createDocument({ remote: REMOTE, folder: '' })).toHaveProperty('path')
+  })
+
+  it('reads a broken local settings file once, for the settings page and for creation', async () => {
+    const { caller, root } = await rig()
+    const outside = await mkdtemp(join(tmpdir(), 'holi-outside-'))
+    dirs.push(outside)
+    await writeFile(join(outside, 'deck.pdf'), 'pdf', 'utf8')
+    await writeFile(join(root, SETTINGS_LOCAL_FILE), 'newFilesStartLocal: maybe\n', 'utf8')
+    const refused = localFaultMessage('newFilesStartLocal')
+
+    expect((await caller.settings.read({ remote: REMOTE })).localFault).toBe('newFilesStartLocal')
+    expect(await caller.notes.createDocument({ remote: REMOTE, folder: '' })).toEqual({ refused })
+    expect(
+      await caller.notes.importFiles({
+        remote: REMOTE,
+        sources: [join(outside, 'deck.pdf')],
+        folder: '',
+      }),
+    ).toEqual({ imported: [], skipped: [], refused })
+  })
+
+  it('names a new document and a dropped file by this machine’s setting, read in main', async () => {
+    const { caller, root } = await rig()
+    const outside = await mkdtemp(join(tmpdir(), 'holi-outside-'))
+    dirs.push(outside)
+    await writeFile(join(outside, 'deck.pdf'), 'pdf', 'utf8')
+    await writeFile(join(root, SETTINGS_LOCAL_FILE), 'newFilesStartLocal: true\n', 'utf8')
+
+    expect(await caller.notes.createDocument({ remote: REMOTE, folder: '' })).toEqual({
+      path: 'Untitled.local.md',
+    })
+    const dropped = await caller.notes.importFiles({
+      remote: REMOTE,
+      sources: [join(outside, 'deck.pdf')],
+      folder: '',
+    })
+    expect(dropped.imported).toEqual(['deck.local.pdf'])
   })
 
   it('rename refuses to clobber an existing destination', async () => {
@@ -982,7 +1069,12 @@ describe('tasks', () => {
     const tasks = async () =>
       (await caller.vaults.snapshot({ remote: REMOTE })).claimed.tasks!.items.map((t) => t.path)
     const share = sharedTaskPath('ops/task.fix-login.local.md')!
-    await caller.notes.rename({ remote: REMOTE, from: 'ops/task.fix-login.local.md', to: share })
+    await caller.notes.rename({
+      remote: REMOTE,
+      from: 'ops/task.fix-login.local.md',
+      to: share,
+      share: true,
+    })
     expect(await tasks()).toEqual(['ops/task.fix-login.md'])
     expect(await readFile(join(root, 'note.md'), 'utf8')).toBe('see [[ops/task.fix-login.md]]')
     expect(await readFile(join(root, 'mine.local.md'), 'utf8')).toBe(
@@ -1265,6 +1357,20 @@ describe('tasks.create with fields', () => {
 })
 
 describe('tasks.move', () => {
+  it('does not move a task out of a local folder until the share is confirmed', async () => {
+    const { caller, root } = await rig({
+      'p.local.d/task.x.md': '---\ntitle: X\nstatus: todo\n---\n',
+    })
+    const move = { remote: REMOTE, path: 'p.local.d/task.x.md', folder: 'q', status: 'doing' }
+
+    await expect(tasksCall(caller, 'move', move)).rejects.toThrow(/would share/)
+    expect(await readFile(join(root, 'p.local.d/task.x.md'), 'utf8')).toContain('status: todo')
+    await expect(readFile(join(root, 'q/task.x.md'), 'utf8')).rejects.toThrow()
+
+    const task = await tasksCall(caller, 'move', { ...move, share: true })
+    expect(task.path).toBe('q/task.x.md')
+  })
+
   it('moves the file to the target lane and rewrites inbound links, status unchanged', async () => {
     const { caller, root } = await rig({
       'projects/q2/task.fix-login.md': '---\ntitle: Fix login\nstatus: todo\n---\n',
@@ -1434,10 +1540,10 @@ describe('input validation', () => {
   })
 
   it('allows an optional field to be omitted', async () => {
-    const { caller } = await rig()
-    await expect(caller.notes.create({ remote: REMOTE, path: 'x.md' })).resolves.toEqual({
-      path: 'x.md',
-    })
+    const { caller } = await rig({ 'x.md': '' })
+    await expect(
+      caller.notes.rename({ remote: REMOTE, from: 'x.md', to: 'y.md' }),
+    ).resolves.toEqual({ rewritten: [] })
   })
 })
 
@@ -1951,7 +2057,7 @@ describe('sync', () => {
 
     await caller.sync.commitNow()
 
-    await caller.notes.create({ remote: 'syv-ai/notes', path: 'fresh.md', text: '# Fresh\n' })
+    await caller.notes.write({ remote: 'syv-ai/notes', path: 'fresh.md', text: '# Fresh\n' })
     await caller.sync.commitNow()
 
     expect(await plainGit(dest, ['status', '--porcelain'])).toBe('')
@@ -1964,7 +2070,7 @@ describe('sync', () => {
     await caller.vaults.add({ remote: 'syv-ai/notes', url: origin })
     const dest = join(base, 'Holi', 'syv-ai', 'notes')
 
-    await caller.notes.create({ remote: 'syv-ai/notes', path: 'ship.md', text: '# Ship\n' })
+    await caller.notes.write({ remote: 'syv-ai/notes', path: 'ship.md', text: '# Ship\n' })
     await caller.sync.commitNow()
     expect(await caller.sync.pushNow()).toEqual({ ok: true })
 

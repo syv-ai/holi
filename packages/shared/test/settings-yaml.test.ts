@@ -13,10 +13,20 @@ const seeded = seedSettingsText(seedSettings('committed'), 'committed', [])
 const seededLocal = seedSettingsText(seedSettings('local'), 'local', [])
 
 describe('a seeded settings file', () => {
-  it("names every setting in the vault's file, answered or not", () => {
-    for (const setting of VAULT_SETTINGS) {
+  it("names every setting a vault can answer in the vault's file, answered or not", () => {
+    for (const setting of VAULT_SETTINGS.filter((s) => s.personal !== true)) {
       expect(seeded, setting.key).toContain(`${setting.key}:`)
       expect(seeded, setting.key).toContain(setting.label)
+    }
+  })
+
+  it("leaves a personal setting out of the vault's file", () => {
+    const personal = VAULT_SETTINGS.filter((s) => s.personal === true)
+    expect(personal.map((s) => s.key)).toContain('newFilesStartLocal')
+    const pinned = writeSettingsText({ newFilesStartLocal: true }, 'committed', [])
+    for (const setting of personal) {
+      expect(seeded, setting.key).not.toContain(`${setting.key}:`)
+      expect(pinned, setting.key).not.toContain(`${setting.key}:`)
     }
   })
 

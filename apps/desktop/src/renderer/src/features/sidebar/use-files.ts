@@ -6,7 +6,7 @@ import { isHiddenPath, numberedPath, TASKS_CLAIM } from '@holi/shared'
 import { joinPath } from '@/lib/tree-paths'
 import {
   activeRemoteAtom,
-  createNoteAtom,
+  createDocumentAtom,
   showHiddenByVaultAtom,
   showTasksByVaultAtom,
   snapshotAtom,
@@ -120,13 +120,22 @@ export async function attempt(what: string, action: () => Promise<void>) {
   }
 }
 
+export function useCreateDocument(): (folder: string) => Promise<string | null> {
+  const createDocument = useSetAtom(createDocumentAtom)
+  return async (folder) => {
+    const made = await createDocument(folder)
+    if (made === null) return null
+    if ('path' in made) return made.path
+    toast.error('Couldn’t create a document.', { description: made.refused })
+    return null
+  }
+}
+
 export function useNewDocument(onCreated: (path: string) => void) {
-  const { taken } = useFiles()
-  const createNote = useSetAtom(createNoteAtom)
+  const createDocument = useCreateDocument()
   return () =>
     attempt('create a document', async () => {
-      const path = freeName(taken, '', 'Untitled', '.md')
-      await createNote(path)
-      onCreated(path)
+      const path = await createDocument('')
+      if (path !== null) onCreated(path)
     })
 }

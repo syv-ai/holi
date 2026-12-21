@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { parseSettingsPatch, resolveVaultSettings } from '@holi/shared'
 import { fireEvent, render, screen, waitFor, within } from '@/test/render'
 import { vaultSettingsAtom } from '@/state/settings'
-import { activeRemoteAtom } from '@/state/vaults'
+import { activeRemoteAtom, vaultsAtom } from '@/state/vaults'
 import { SettingsView } from '../settings-view'
 import { settingsSectionAtom } from '@/state/settings-section'
 
@@ -21,7 +21,11 @@ const resolve = () =>
   )
 const mutate = vi.fn(async (input: { committedJson?: string; localJson?: string }) => {
   const target = input.localJson === undefined ? committed : local
-  const { patch, warnings } = parseSettingsPatch(input.localJson ?? input.committedJson!, [])
+  const { patch, warnings } = parseSettingsPatch(
+    input.localJson ?? input.committedJson!,
+    [],
+    input.localJson === undefined ? 'committed' : 'local',
+  )
   for (const [key, value] of Object.entries(patch)) {
     if (value === null) delete target[key]
     else target[key] = value
@@ -31,6 +35,7 @@ const mutate = vi.fn(async (input: { committedJson?: string; localJson?: string 
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     app: { loginItem: { query: async () => ({ openAtLogin: false }) } },
+    github: { repoSize: { query: async () => ({ sizeKb: 0 }) } },
     settings: {
       read: { query: async () => resolve() },
       write: { mutate: (input: never) => mutate(input) },
@@ -41,6 +46,14 @@ vi.mock('@/lib/trpc', () => ({
 function mount(section = 'editor') {
   const store = createStore()
   store.set(activeRemoteAtom, 'test/vault')
+  store.set(vaultsAtom, [
+    {
+      remote: 'test/vault',
+      name: 'vault',
+      path: '/test/vault',
+      lastOpenedAt: new Date(0).toISOString(),
+    },
+  ])
   store.set(settingsSectionAtom, section)
   store.set(vaultSettingsAtom, { remote: 'test/vault', settings: resolve() })
   render(
@@ -99,6 +112,17 @@ test('removes a malformed personal override to restore the vault answer', async 
   fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Reset override' }))
   await waitFor(() => expect(daily).not.toBeChecked())
   expect(local.dailyNotes).toBeUndefined()
+})
+
+test('new files start local always writes this machine’s setting, even with Vault selected', async () => {
+  committed = { newFilesStartLocal: false }
+  local = { newFilesStartLocal: false }
+  mount('general')
+  const startLocal = screen.getByRole('switch', { name: /New files start local/ })
+  fireEvent.click(screen.getByRole('radio', { name: 'Vault' }))
+  fireEvent.click(startLocal)
+  await waitFor(() => expect(local.newFilesStartLocal).toBe(true))
+  expect(committed.newFilesStartLocal).toBe(false)
 })
 
 test('the Updates page edits and resets skills defaults without redirecting machine controls', async () => {

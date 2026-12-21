@@ -152,8 +152,10 @@ the [planning](planning.md) view shows every task in the vault by them.
 - The marker is in the filename, never frontmatter. A pasted `type: task` must not make tasks.
 - Privacy is in the filename too, the `.local.` marker, and nowhere else: a `private:` key would
   be a file that syncs while claiming not to.
-- A new task is private unless its creator says shared. A task shared by mistake has been pushed
-  to everyone; one kept private by mistake costs a rename.
+- A new task is private unless its creator says shared. Moving a private task out of a local
+  folder or choosing Shared asks for confirmation before changing task metadata or moving it;
+  declining leaves the task and its order unchanged. A task shared by mistake has been pushed to
+  everyone; one kept private by mistake costs a rename.
 - An app may write a private task where it may write the shared one, through the tasks
   capabilities only (`appTaskPath`). It may write no other local file.
 - Done is completion wherever the app writes it: `tasks.update` (the planning view's and a vault
