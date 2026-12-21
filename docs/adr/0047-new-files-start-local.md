@@ -80,14 +80,57 @@ itself is the ordinary one: inbound `[[links]]` are rewritten and the commit fol
 selects the name up to the marker, so typing a new name keeps the file local. There is no way back
 offered: making a pushed file local again would not take it out of history.
 
+What the agent creates is covered by advice, not enforcement. The agent is its own CLI writing
+with its own tools, and Holi does not intercept them, parse its output or rename behind it. While
+the setting is on, the agent plugin keeps a personal memory,
+`.holi/memory/new-files-start-local.local.md` (`plugins/agent/main/memory/new-files-note.ts`), that
+tells the agent to put `.local.` before the extension of each document it creates, to say so to the
+person, and to leave sharing to them. One function, `reconcileNewFilesNote`, makes the file match
+the settings: present with the current text while the setting and memory are on, absent otherwise.
+It has one caller, the plugin's memory sync, which runs when the plugin starts for a vault and at
+every snapshot of that vault. A settings write reaches it that way: the watcher watches this
+machine's settings file, the change is rescanned, and the snapshot follows within a moment. So does
+a hand edit of either settings file, a pull that changes the vault's `agentMemory`, and a fresh
+clone on a machine that has the setting but not the note. A vault that is not open is put right
+when it next opens. Under a `localFault` the file is left as it is, because the setting has no
+answer.
+
+- Holi owns the note outright. An edit to it is overwritten at the next snapshot, and the note says
+  so. That is the opposite of a seeded file, which belongs to the person once it exists: this one
+  is a view of a setting, and a person who wants other wording writes a memory of their own. The
+  Memory list in the Agents sidebar shows the note like any personal memory, and an edit made from
+  there is reverted the same way.
+- The note names what keeps its ordinary name: a file a tool or another file finds by name
+  (`package.json`, a `Makefile`, an imported module, a daily note, a file with no extension), which
+  the agent creates as it is and says will sync, a file whose name something else decides (a task,
+  a skill, a setting, an app, anything under `.holi/` or `.claude/`), and a file that is already
+  shared. Holi does not invent an extension for a dropped file either. Without the second line the
+  agent would stop writing shared memory.
+- It reaches the agent through the memory overview, the `SessionStart` hook a vault already has,
+  which lists a personal memory by its title and `description` and prints no body. So nothing is
+  seeded or updated in an existing vault. Because the exceptions are in the body, the description
+  tells the agent to read the note before it creates a file and names the main exceptions, and the
+  title says to read it too, for when the overview is over its cap and drops descriptions.
+- The personal part comes last in the overview. A vault whose shared memory alone fills the 3,000
+  characters cuts it off, and the agent is then not told. The line the hook prints at the cut
+  points at `.holi/memory/index.md`, which lists shared memories only and so never names this
+  note.
+- Only Claude Code runs that hook. Codex and Pi are given no memory overview by Holi. They read the
+  vault's `AGENTS.md`, which says memory is in `.holi/memory/`, so they see the note only if they
+  go and read that folder. Nothing was built per agent.
+- The note follows `agentMemory` too. With memory off the overview hook is not registered, so no
+  agent would be shown the note, and it is removed.
+- It never syncs and never reaches the shared index. The `.local.` in its name is the one rule that
+  keeps it out of a commit (`isLocalOnlyPath`), and `index.md` lists shared memories only.
+- It is advice. An agent can still write `plan.md`, and that file is committed and pushed like any
+  other. The window the setting closes for a person stays open for an agent that does not follow
+  the note.
+
 Left as they are:
 
 - Folders. A new folder is a `.gitkeep`, which has no content of its own, and its name syncs.
 - What plugins create (a task, a link, a vault app, a meeting's notes, the daily note). Each has a
   rule of its own (`task.<name>.local.md` is a private task, `<name>.local.app` a personal app).
-- What the agent writes. The agent is its own CLI writing with its own tools, and Holi does not
-  intercept them. An agent can be told: a personal memory (`.holi/memory/<fact>.local.md`) is
-  printed to every session at its start and never syncs. Nothing writes that memory yet.
 - Copies. `notes.copy` does not go through the move primitives and is not guarded: a copy of a
   local file under a shared name is a shared file. Nothing in Holi calls it.
 - The mobile app. Its `createNote` reads no settings, so a note made on a phone is shared at
@@ -106,11 +149,11 @@ Links need nothing new. A local note is outside the link graph: `@` does not off
 With the setting off, which it is until a person turns it on, nothing changes. With it on, the
 person's new documents and dropped files are dimmed in the tree, carry `.local` in their name and
 exist on one machine only: no backup, no history, not on their other machines, lost with the
-laptop. The settings row says they stay on this machine, and the confirm says what sharing does.
+laptop. The agent is asked to name its new files the same way, and whether it did shows in the
+tree: a file it made without the marker is not dimmed. The settings row says they stay on this machine, and the confirm says what sharing does.
 
 A vault cannot make this its default, and the settings tab's Vault layer does not apply to it.
 
-Open points for the owner: whether the agent's files should be covered, and how (telling it
-through a personal memory is advisory; holding back untracked files at commit would be a second
-local-ness rule); whether a new folder, task, link and app should follow the setting; whether
-sharing a note should offer to share the local files it points at.
+Open points for the owner: whether a new folder, task, link and app should follow the setting;
+whether sharing a note should offer to share the local files it points at; whether Codex and Pi
+should be handed the memory overview, which would also give them this note.

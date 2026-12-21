@@ -39,7 +39,9 @@ its row menu only.
   reads the setting itself (`main/vault/new-files.ts`); when this machine's settings file is
   broken ([settings](settings.md), `localFault`) it creates nothing and says why, in one toast
   for a whole drop. A dropped file with no extension cannot carry
-  the marker and is refused by name. Folders, and what a claim makes (a task, a link, an app), are
+  the marker and is refused by name. The agent is asked to name the files it creates the same
+  way, by a personal memory Holi keeps while the setting is on
+  ([agent memory](agent-memory.md)); nothing enforces it. Folders, and what a claim makes (a task, a link, an app), are
   made as ever, the mobile app's new note is shared at once, and a shared note still shows the
   names of the local files it links
   ([ADR 0047](../adr/0047-new-files-start-local.md)).

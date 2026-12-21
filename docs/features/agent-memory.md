@@ -9,19 +9,32 @@ are shown.
 **Memory, in the Agents sidebar, lists every memory**, shared and personal, grouped by type, each
 with its description, and marked personal or with its `expires` (and expired once it has passed).
 It reads the files, not `index.md`, which leaves out personal memories and changes only on commit.
-A personal memory shows after the next rescan, since the watcher ignores `.local.` files
-(`isWatchIgnoredPath`). A row opens its file.
+The vault snapshot includes personal local Markdown files, and a row opens its file. Personal
+memories remain outside the link graph.
 
 ## How it works
 
 **A memory is one file.** Frontmatter carries `type` (short and free-form), a one-line
 `description`, and an optional `title`. Anything else is kept and ignored. The body is the fact.
-Memories link with ordinary `[[.holi/memory/other.md]]` wiki-links, so rename rewriting, backlinks, chips and the
-[graph](graph.md) work on them. `AGENTS.md` suggests a starting set of types (`convention`, `environment`,
-`person`, `project`, `reference`, `preference`); nothing enforces it.
+Shared memories link with ordinary `[[.holi/memory/other.md]]` wiki-links, so rename
+rewriting, backlinks, chips and the [graph](graph.md) work on them. `AGENTS.md` suggests a
+starting set of types (`convention`, `environment`, `person`, `project`, `reference`,
+`preference`); nothing enforces it.
 
 **Personal memory is `.holi/memory/<name>.local.md`.** The `.local.` marker makes it gitignored, so it
 never leaves the clone and needs no other machinery. Anything about one individual goes there.
+
+**Holi writes one personal memory itself.** While this person's New files start local is on
+([settings](settings.md)) and memory is on, `.holi/memory/new-files-start-local.local.md` tells the
+agent to put `.local.` before the extension of each document it creates, to tell the person, and to
+leave sharing to them, and names the files that keep their ordinary name. `reconcileNewFilesNote`
+(`main/memory/new-files-note.ts` in the agent plugin) writes it with the current text or removes
+it. The plugin calls it when it starts for a vault and at every snapshot, which a change to either
+settings file causes, and it leaves the note alone while this machine's settings file is broken.
+Holi owns it: an edit, from the Memory list or anywhere else, is overwritten at the next snapshot,
+and the note says so. It is advice the agent can ignore, and only an agent that gets the overview
+below is told, which is Claude Code
+([ADR 0047](../adr/0047-new-files-start-local.md)).
 
 **A memory may expire.** Any memory, of any type, may carry an `expires` stamp: a date (it lasts
 through that day) or a local `YYYY-MM-DDTHH:MM` (it ends at that minute), on this machine's clock.
@@ -180,6 +193,7 @@ only when the user asks.
 
 - `packages/shared/src/memory-index.ts`: the pure indexer, header and empty stub, and the
   `expires` rule (`memoryExpiry`, `isExpiredMemory`)
+- `apps/desktop/src/plugins/agent/main/memory/new-files-note.ts`: the note Holi keeps while new files start local
 - `apps/desktop/src/plugins/agent/main/memory/sweep.ts`: the sweep; `main/inbox/work-log.ts`: the
   log's path, line and keep window
 - `apps/desktop/src/main/vault/hooks/memory-index.ts`: the pre-commit transform
