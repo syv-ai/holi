@@ -16,6 +16,7 @@ import {
   announceHeldScheduled,
   scheduledSendNotice,
   scheduledSendsChanged,
+  mailVisibleAtom,
 } from './mail/use-scheduled-sends'
 import { SCHEDULED_SEND_NOTICE_EVENT, SCHEDULED_SENDS_EVENT } from '../shared/scheduled-send'
 import { CalendarView } from './calendar/calendar-view'
@@ -73,7 +74,7 @@ export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp
       order: 10,
       render: MailShell,
       keepMounted: true,
-      visible: googleConnectedAtom,
+      visible: mailVisibleAtom,
       unreadAtom: mailUnreadAtom,
       sidebar: 'own',
       shortcut: '⇧⌘M',

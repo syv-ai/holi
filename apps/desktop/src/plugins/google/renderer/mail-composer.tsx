@@ -783,7 +783,7 @@ export function MailComposer({
         <p className="rounded-md bg-muted px-2 py-1 type-caption" aria-live="polite">
           {saveState === 'pristine'
             ? scheduledNote
-            : 'This draft changed after it was scheduled, so it will not send at that time. Choose Send later to schedule it again.'}
+            : 'The previously saved draft remains scheduled until this edit is saved. If saving fails, the scheduled draft may still send.'}
         </p>
       )}
 

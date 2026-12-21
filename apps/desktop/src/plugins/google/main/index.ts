@@ -56,8 +56,10 @@ export const googleMain: MainPlugin = {
   },
   async activate(ctx) {
     const ownerPromise = getGoogleOwner(ctx.userData, ctx.credentials)
+    const owner = await ownerPromise
     const { accounts, dataForSession, mailInvitations, mailAttention, mailLabels, scheduledSends } =
-      await ownerPromise
+      owner
+    await owner.recoverMissed(ctx.remote)
     for (const connection of accounts.list(ctx.remote)) {
       const legacy = accounts.legacyConnection(ctx.remote, connection.sub)
       if (legacy) await migrateMailMarkers(ctx.userData, legacy.accountSub, legacy.connectionId)
@@ -157,10 +159,14 @@ export const googleMain: MainPlugin = {
         body: 'Holi could not read its list of scheduled emails. Nothing was sent, and the drafts are still in Gmail Drafts. Schedule them again in Mail.',
       })
     })
-    const sendDue = () =>
-      scheduledSends
+    let scheduledPending: Promise<void> = Promise.resolve()
+    const sendDue = () => {
+      scheduledPending = scheduledSends
         .runDue(ctx.remote, ctx.activationSignal)
         .catch((error) => console.warn(`[google scheduled send] ${String(error)}`))
+      return scheduledPending
+    }
+    const stopPowerResume = owner.onPowerResume(ctx.remote)
     const scheduledTimer = setInterval(() => void sendDue(), SCHEDULED_SEND_TICK_MS)
     void sendDue()
     const stopScheduled = () => {
@@ -168,6 +174,7 @@ export const googleMain: MainPlugin = {
       unsubscribeScheduled()
       unsubscribeHeld()
       unsubscribeLost()
+      stopPowerResume()
     }
 
     let stopped = false
@@ -206,7 +213,7 @@ export const googleMain: MainPlugin = {
       ctx.activationSignal.removeEventListener('abort', onAbort)
       disposeGoogleCapabilities(capabilities)
       stopScheduled()
-      await Promise.all([stopTriggers(), stopLabels()])
+      await Promise.all([stopTriggers(), stopLabels(), scheduledPending])
       await localEventUploads.dispose()
       await attention.stop()
     }

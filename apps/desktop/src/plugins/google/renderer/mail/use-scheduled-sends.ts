@@ -1,24 +1,57 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useStore } from 'jotai'
 import { atom } from 'jotai'
 import { toast } from 'sonner'
-import { openTabAtom, type PluginEventHandler, type PluginStore } from '@/plugin-api'
+import {
+  activeRemoteAtom,
+  openTabAtom,
+  type PluginEventHandler,
+  type PluginStore,
+} from '@/plugin-api'
 import type {
   ScheduledSend,
   ScheduledSendNotice,
   ScheduledSendOutcome,
 } from '../../shared/scheduled-send'
+import { googleConnectedAtom } from '../account'
 import { googleCap } from '../google-cap'
 import { messageOf } from '../google-errors'
 
 const CHANGED = 'holi-scheduled-sends-changed'
 
-export const scheduledSendsChanged: PluginEventHandler = ({ remote }) => {
+export const scheduledSendsChanged: PluginEventHandler = ({ remote }, store) => {
   window.dispatchEvent(new CustomEvent(CHANGED, { detail: { remote } }))
+  refreshScheduledPresence(remote, store)
 }
 
 export const scheduledReviewAtom = atom<{ remote: string; connectionId: string } | null>(null)
+const scheduledPresenceAtom = atom<Record<string, boolean>>({})
+export const mailVisibleAtom = atom((get) => {
+  const remote = get(activeRemoteAtom)
+  return (
+    get(googleConnectedAtom) || (remote !== null && get(scheduledPresenceAtom)[remote] === true)
+  )
+})
+
+const presenceRequests = new Map<string, number>()
+
+function refreshScheduledPresence(remote: string, store: PluginStore): void {
+  const request = (presenceRequests.get(remote) ?? 0) + 1
+  presenceRequests.set(remote, request)
+  void googleCap
+    .scheduled(remote, {})
+    .then((sends) => {
+      if (presenceRequests.get(remote) !== request) return
+      store.set(scheduledPresenceAtom, (presence) => ({
+        ...presence,
+        [remote]: sends.some((send) => send.state === 'held'),
+      }))
+    })
+    .catch(() => undefined)
+}
 
 export function announceHeldScheduled(remote: string, store: PluginStore): void {
+  refreshScheduledPresence(remote, store)
   void googleCap
     .announceHeldScheduled(remote, {})
     .then((held) => {
@@ -56,6 +89,7 @@ export type ScheduledSendsState =
   | { kind: 'error'; message: string }
 
 export function useScheduledSends(remote: string | null, account: string | null) {
+  const store = useStore()
   const owner = `${remote ?? ''}\n${account ?? ''}`
   const [loaded, setLoaded] = useState<{ owner: string; value: ScheduledSendsState } | null>(null)
   const [generation, setGeneration] = useState(0)
@@ -66,10 +100,10 @@ export function useScheduledSends(remote: string | null, account: string | null)
   }, [])
 
   useEffect(() => {
-    if (remote === null || account === null) return
+    if (remote === null) return
     let cancelled = false
     void googleCap
-      .scheduled(remote, { expectedAccountSub: account })
+      .scheduled(remote, account === null ? {} : { expectedAccountSub: account })
       .then((sends) => {
         if (!cancelled) setLoaded({ owner, value: { kind: 'ready', sends } })
       })
@@ -98,7 +132,7 @@ export function useScheduledSends(remote: string | null, account: string | null)
   }, [remote, reload])
 
   const state: ScheduledSendsState =
-    remote === null || account === null
+    remote === null
       ? { kind: 'ready', sends: [] }
       : loaded?.owner === owner
         ? loaded.value
@@ -110,6 +144,7 @@ export function useScheduledSends(remote: string | null, account: string | null)
       return await work(remote)
     } finally {
       reload()
+      refreshScheduledPresence(remote, store)
     }
   }
 

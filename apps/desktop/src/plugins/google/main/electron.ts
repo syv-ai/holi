@@ -1,4 +1,4 @@
-import { dialog, shell, type BrowserWindow, type OpenDialogOptions } from 'electron'
+import { dialog, powerMonitor, shell, type BrowserWindow, type OpenDialogOptions } from 'electron'
 import { join } from 'node:path'
 import { createGoogleAccounts, type GoogleAccountsManager } from './accounts'
 import { GoogleTokenStore } from './token-store'
@@ -6,6 +6,11 @@ import { createVaultAccounts } from './vault-accounts'
 import { listenLoopback } from './loopback-server'
 import { createClientStore } from './credentials'
 import type { SafeStorageLike } from './token-store'
+
+export function onGooglePowerResume(listener: () => void): () => void {
+  powerMonitor.on('resume', listener)
+  return () => powerMonitor.removeListener('resume', listener)
+}
 
 export async function chooseLocalMailFiles(window: BrowserWindow | null): Promise<string[] | null> {
   const options: OpenDialogOptions = {

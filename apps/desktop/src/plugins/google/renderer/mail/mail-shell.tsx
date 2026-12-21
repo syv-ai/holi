@@ -347,16 +347,23 @@ function MailAccountShell({
   }
   useEffect(() => {
     if (review === null || review.remote !== remote || accountLoading) return
-    store.set(scheduledReviewAtom, null)
-    void store
-      .set(selectGoogleAccountGuardedAtom, {
+    if (account === null) {
+      store.set(scheduledReviewAtom, null)
+      showScheduled.current()
+      return
+    }
+    if (currentSub !== review.connectionId) {
+      void store.set(selectGoogleAccountGuardedAtom, {
         sub: review.connectionId,
-        isCurrent: () => store.get(activeRemoteAtom) === review.remote,
+        isCurrent: () =>
+          store.get(activeRemoteAtom) === review.remote &&
+          store.get(scheduledReviewAtom) === review,
       })
-      .then((selected) => {
-        if (selected) showScheduled.current()
-      })
-  }, [review, remote, accountLoading, store])
+      return
+    }
+    store.set(scheduledReviewAtom, null)
+    showScheduled.current()
+  }, [review, remote, account, accountLoading, currentSub, store])
 
   const navigateToInbox = useRef<() => void>(() => undefined)
   navigateToInbox.current = () => {

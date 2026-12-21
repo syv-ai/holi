@@ -19,8 +19,7 @@ export function holdCopy(hold: ScheduledSendHold, detail?: string): string {
 }
 
 export const MAY_HAVE_GONE_TITLE = 'This may already have been sent'
-export const MAY_HAVE_GONE_BODY =
-  'Google did not confirm the first try. Check Sent first. Holi sends it now only if the draft is still in Gmail.'
+export const MAY_HAVE_GONE_BODY = 'Check Sent first. Sending again may deliver a duplicate.'
 
 export const mayHaveGone = (entry: ScheduledSend): boolean =>
   entry.hold === 'draft-gone' || entry.hold === 'unconfirmed'
