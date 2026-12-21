@@ -364,6 +364,21 @@ describe('google draft CLI', () => {
     expect(calls).toEqual([])
   })
 
+  it.each([
+    [['--to', 'eve@x.io']],
+    [['--cc', 'eve@x.io']],
+    [['--bcc', 'eve@x.io']],
+    [['--subject', 'New']],
+    [['--attach', 'a.pdf']],
+    [['--body', 'New text']],
+  ])('sends no draft together with something the draft would not take: %j', async (extra) => {
+    const { calls, run } = rig()
+    await expect(run('vault/one', ['send', '--draft', 'existing', ...extra])).rejects.toMatchObject(
+      { code: 'BAD_REQUEST' },
+    )
+    expect(calls).toEqual([])
+  })
+
   it('schedules a draft with --at instead of sending it', async () => {
     const schedule = vi.fn(async () => ({
       id: 's1',

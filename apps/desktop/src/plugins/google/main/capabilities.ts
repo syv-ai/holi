@@ -678,11 +678,11 @@ function sendParams(raw: unknown): ComposeWrite & {
     }
   }
   if (draft !== undefined) {
-    if (p.to !== undefined) {
-      throw new CapabilityError('BAD_REQUEST', '--draft and --to are alternatives')
-    }
-    if (p.attach !== undefined) {
-      throw new CapabilityError('BAD_REQUEST', '--draft and --attach are alternatives')
+    const ignored = ['to', 'cc', 'bcc', 'subject', 'attach', 'body'].find(
+      (key) => p[key] !== undefined && !(key === 'body' && p.body === ''),
+    )
+    if (ignored !== undefined) {
+      throw new CapabilityError('BAD_REQUEST', `--draft and --${ignored} are alternatives`)
     }
     return {
       ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),

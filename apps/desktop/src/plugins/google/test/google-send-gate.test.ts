@@ -8,6 +8,19 @@ const GATE = join(
   '../main/vault/shipped/.claude/hooks/google-send-gate.mjs',
 )
 
+interface Read {
+  kind: string
+  at?: string
+  zone?: string
+  replace?: boolean
+  draft?: string | null
+  to?: string[]
+  cc?: string[]
+  bcc?: string[]
+  subject?: string | null
+  attachments?: string[]
+}
+
 interface Decision {
   hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string }
 }
@@ -19,6 +32,7 @@ async function decide(payload: unknown): Promise<
     kind: string | null
     at: string | null
     zone: string | null
+    read: Read | null
   }
 > {
   return new Promise((resolve, reject) => {
@@ -33,14 +47,16 @@ async function decide(payload: unknown): Promise<
       try {
         parsed = JSON.parse(stdout) as Decision
       } catch {}
-      const said = /^holi-google-send-gate: (\S+)(?: (\S+) (\S+))?$/m.exec(stderr)
+      const said = /^holi-google-send-gate: (\{.*\})$/m.exec(stderr)
+      const read = said === null ? null : (JSON.parse(said[1]!) as Read)
       resolve({
         ...parsed,
         code: code ?? 0,
         stdout,
-        kind: said?.[1] ?? null,
-        at: said?.[2] ?? null,
-        zone: said?.[3] ?? null,
+        kind: read?.kind ?? null,
+        at: read?.at ?? null,
+        zone: read?.zone ?? null,
+        read,
       })
     })
     child.stdin.end(typeof payload === 'string' ? payload : JSON.stringify(payload), 'utf8')
@@ -604,28 +620,36 @@ describe('scheduling a draft', () => {
       kind: decision.kind,
       at: decision.at,
       zone: decision.zone,
+      read: decision.read,
       reason: decision.hookSpecificOutput?.permissionDecisionReason ?? '',
     }
   }
   const UNSURE = ['unreadable', 'send-or-schedule']
 
   it('asks with the recipients and the exact local date, time and time zone', async () => {
-    const { decision, kind, at, zone, reason } = await asked(`${S} --cc bo@syv.ai`)
+    const { decision, read, reason } = await asked(`${S} --cc bo@syv.ai`)
     expect(decision).toBe('ask')
-    expect({ kind, at, zone }).toEqual({
+    expect(read).toEqual({
       kind: 'schedule',
       at: '2026-12-25T09:00',
       zone: 'Europe/Copenhagen',
+      replace: false,
+      draft: 'r456',
+      to: ['ada@syv.ai'],
+      cc: ['bo@syv.ai'],
+      bcc: [],
+      subject: null,
+      attachments: [],
     })
-    for (const shown of ['Friday', '09:00', 'Europe/Copenhagen', 'To: ada@syv.ai', 'Cc: bo@syv.ai'])
+    for (const shown of ['Friday', '09:00', 'Europe/Copenhagen', 'ada@syv.ai', 'bo@syv.ai'])
       expect(reason).toContain(shown)
   })
 
   it('reads one plain command however an agent really writes it', async () => {
     for (const hidden of ["--b'c'c eve@syv.ai", '--bcc\teve@syv.ai', '"--bcc" eve@syv.ai']) {
-      const { kind, reason } = await asked(`${S} ${hidden}`)
-      expect(kind, hidden).toBe('schedule')
-      expect(reason, hidden).toContain('Bcc: eve@syv.ai')
+      const { read, reason } = await asked(`${S} ${hidden}`)
+      expect(read, hidden).toMatchObject({ kind: 'schedule', bcc: ['eve@syv.ai'] })
+      expect(reason, hidden).toContain('eve@syv.ai')
     }
     const quoted = await asked(
       "holi google send --draft r456 --zone Europe/Copenhagen --to ada@syv.ai --a't' '2026-12-25 09:00'",
@@ -729,7 +753,15 @@ describe('scheduling a draft', () => {
     const hidden = await asked(
       "holi google send --to ada@syv.ai --'cc' eve@syv.ai --subject hi --attach 'a b.pdf' <<'EOF'\nhi\nEOF",
     )
-    expect(hidden.kind).toBe('send')
+    expect(hidden.read).toEqual({
+      kind: 'send',
+      draft: null,
+      to: ['ada@syv.ai'],
+      cc: ['eve@syv.ai'],
+      bcc: [],
+      subject: 'hi',
+      attachments: ['a b.pdf'],
+    })
     for (const shown of ['ada@syv.ai', 'eve@syv.ai', 'a b.pdf'])
       expect(hidden.reason).toContain(shown)
   })
@@ -772,6 +804,23 @@ describe('scheduling a draft', () => {
     expect(UNSURE).toContain(kind)
   })
 
+  it.each([
+    'holi google send --draft r456 --to eve@x.io',
+    'holi google send --draft r456 --cc eve@x.io',
+    'holi google send --draft r456 --bcc eve@x.io',
+    'holi google send --draft r456 --subject New',
+    'holi google send --draft r456 --attach a.pdf',
+    'holi google send --draft r456 --body New',
+    "holi google send --draft r456 <<'EOF'\nNew\nEOF",
+  ])('does not call a draft with something beside it a draft send: %s', async (command) => {
+    const { decision, kind, read, reason } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+    expect(read).toEqual({ kind })
+    expect(reason).not.toBe((await asked('holi google send --draft r456')).reason)
+    expect(reason).not.toBe((await asked('cd notes && holi google send --draft r456')).reason)
+  })
+
   it('asks about a reply run through a zsh path lookup', async () => {
     expect((await asked('=holi google reply t1')).decision).toBe('ask')
   })
@@ -794,9 +843,9 @@ describe('scheduling a draft', () => {
   })
 
   it('says when the new time replaces one the draft already has', async () => {
-    const replacing = (await asked(`${S} --replace`)).reason
-    const first = (await asked(S)).reason
-    expect(replacing).not.toBe(first)
-    expect(replacing.length).toBeGreaterThan(first.length)
+    const replacing = await asked(`${S} --replace`)
+    const first = await asked(S)
+    expect([first.read?.replace, replacing.read?.replace]).toEqual([false, true])
+    expect(replacing.reason).not.toBe(first.reason)
   })
 })

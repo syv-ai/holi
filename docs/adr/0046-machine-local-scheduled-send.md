@@ -124,15 +124,21 @@ be everything: a second command, a function or alias definition, a pipe, `&`, an
 redirection, a variable or substitution, `$'…'`, a backslash, a brace or glob character, an
 unterminated quote, a wrapper such as `bash -c`, `eval` or `xargs`. A schedule is `unreadable`
 too when it carries an option the gate does not know, one given twice, a value that starts with
-a dash or a date that does not exist. The hook names its answer on stderr, with the time and
-zone it read, which is what its tests read. The cost is that a body piped into `send`, common
+a dash or a date that does not exist. A draft sent now is a plain send only when the draft is
+all the command names: with a recipient, a subject, a body or an attachment beside it the gate
+answers `send-or-schedule` and does not say the recipients are in the draft. The hook reports
+its answer on stderr as one JSON line: the kind and, for the two confident kinds, the draft id,
+the recipients, the subject, the attachments, and a schedule's time, zone and `--replace`. Only
+its tests read that line. The cost is that a body piped into `send`, common
 until now, gets the unsure prompt; the shipped skill tells the agent to use a here-document. Main refuses the command unless the
 recipients are the draft's and the zone is this machine's. Approval is given once, when
 scheduling; the fingerprint is what keeps it valid until the time. A draft that already has a
 time is refused unless the command carries `--replace`, which the gate's prompt states. Main
 treats `--at` as present whenever it is written: an empty or malformed time is refused, never read as a plain send, and so are `--zone` or `--replace` without `--at`, and `--at` with
 `--attach`, a subject or a body. `send` and `reply` refuse options they do not have, so `reply
---at` is refused instead of sent. Main also refuses an empty `--draft`, which used to be read as
+--at` is refused instead of sent. Main refuses a draft sent now together with `--to`, `--cc`, `--bcc`, a subject, a body or
+`--attach`: the draft is sent as it is, and a `--cc` that used to be dropped without a word is
+now a refusal. Main also refuses an empty `--draft`, which used to be read as
 no draft and sent a new message, and a recipient or attachment value that is itself an option
 (`--cc --draft`), which the CLI's repeating options would swallow.
 

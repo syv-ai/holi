@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
-let kind = null
+let report = null
 
 function decide(decision, reason) {
-  if (kind !== null) process.stderr.write(`holi-google-send-gate: ${kind}\n`)
+  if (report !== null) process.stderr.write(`holi-google-send-gate: ${JSON.stringify(report)}\n`)
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -84,6 +84,13 @@ const NOT_PLAIN =
   ' This is not one plain holi google send command written out in full, so Holi cannot ' +
   'tell whether it sends the mail now or schedules it for a later time, and what is shown ' +
   'here may not be everything it does.'
+
+const BESIDE_A_DRAFT = ['to', 'cc', 'bcc', 'subject', 'attach', 'body']
+
+const DRAFT_AND_MORE =
+  'It names a draft that already exists in Gmail and also recipients, a subject, a message ' +
+  'text or attachments of its own, so Holi cannot tell from this command who gets the mail ' +
+  'or what it says. Check it before allowing.'
 
 const PLAIN_CHAR = /[\p{L}\p{N}@._+:/,=%-]/u
 const HARMLESS_REDIRECT = /^2>(?:&1|\/dev\/null)(?=[ \t\n]|$)/
@@ -201,15 +208,16 @@ function scheduleIn({ options, body }) {
     .filter(([, people]) => people.length > 0)
     .map(([label, people]) => `${label}: ${people.join(', ')}`)
   if (audience.length === 0) return null
-  return { at: `${when[1]}-${when[2]}-${when[3]}T${when[4]}:${when[5]}`, day, time: `${when[4]}:${when[5]}`, zone: zone[0], audience, replace }
+  return { at: `${when[1]}-${when[2]}-${when[3]}T${when[4]}:${when[5]}`, day, time: `${when[4]}:${when[5]}`, zone: zone[0], audience, replace, draft: draft[0], to: listed(to), cc: listed(cc), bcc: listed(bcc) }
 }
 
 function schedulePrompt(schedule) {
   if (schedule === null) {
-    kind = 'unreadable'
+    report = { kind: 'unreadable' }
     return UNREADABLE_SCHEDULE
   }
-  kind = `schedule ${schedule.at} ${schedule.zone}`
+  const { at, zone, replace, draft, to, cc, bcc } = schedule
+  report = { kind: 'schedule', at, zone, replace, draft, to, cc, bcc, subject: null, attachments: [] }
   const date = schedule.day.toLocaleDateString('en-GB', {
     weekday: 'long',
     day: 'numeric',
@@ -258,13 +266,19 @@ const MAIL_PROMPT = (command, _next, verb) => {
   if (plain === null) {
     const seen = asTheShellReads(command).split(/[\s|;&()\uE000]+/)
     if (seen.some((word) => /^--(?:at|zone|replace)(?:=|$)/.test(word))) return schedulePrompt(null)
-    kind = 'send-or-schedule'
+    report = { kind: 'send-or-schedule' }
     return SENDS_MAIL(`${audienceOf(command, verb)}${attachmentsOf(command)}`) + NOT_PLAIN
   }
-  if (['at', 'zone', 'replace'].some((name) => Object.hasOwn(plain.options, name)))
+  const { options } = plain
+  if (['at', 'zone', 'replace'].some((name) => Object.hasOwn(options, name)))
     return schedulePrompt(scheduleIn(plain))
-  kind = 'send'
-  return SENDS_MAIL(plainAudience(plain.options))
+  if (Object.hasOwn(options, 'draft') && (plain.body || BESIDE_A_DRAFT.some((name) => Object.hasOwn(options, name)))) {
+    report = { kind: 'send-or-schedule' }
+    return SENDS_MAIL(DRAFT_AND_MORE)
+  }
+  const addresses = (name) => (options[name] ?? []).flatMap((value) => value.split(',')).map((address) => address.trim()).filter(Boolean)
+  report = { kind: 'send', draft: options.draft?.[0] ?? null, to: addresses('to'), cc: addresses('cc'), bcc: addresses('bcc'), subject: options.subject?.[0] ?? null, attachments: options.attach ?? [] }
+  return SENDS_MAIL(plainAudience(options))
 }
 
 const REACHES_A_HUMAN = {
