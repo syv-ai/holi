@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { atom } from 'jotai'
 import { toast } from 'sonner'
-import { openTabAtom, type PluginEventHandler } from '@/plugin-api'
+import { openTabAtom, type PluginEventHandler, type PluginStore } from '@/plugin-api'
 import type {
   ScheduledSend,
   ScheduledSendNotice,
@@ -18,31 +18,36 @@ export const scheduledSendsChanged: PluginEventHandler = ({ remote }) => {
 
 export const scheduledReviewAtom = atom<{ remote: string; connectionId: string } | null>(null)
 
+export function announceHeldScheduled(remote: string, store: PluginStore): void {
+  void googleCap
+    .announceHeldScheduled(remote, {})
+    .then((held) => {
+      if (held === null) return
+      toast.warning(
+        held.count === 1
+          ? 'A scheduled message was not sent.'
+          : `${held.count} scheduled messages were not sent.`,
+        {
+          action: {
+            label: 'Review',
+            onClick: () => {
+              store.set(scheduledReviewAtom, { remote, connectionId: held.connectionId })
+              store.set(openTabAtom, { kind: 'app', id: 'mail' })
+            },
+          },
+        },
+      )
+    })
+    .catch(() => undefined)
+}
+
 export const scheduledSendNotice: PluginEventHandler = ({ remote, payload }, store) => {
   const notice = payload as Partial<ScheduledSendNotice> | null
-  if (notice?.kind === 'lost') {
+  if (notice?.kind === 'held') announceHeldScheduled(remote, store)
+  if (notice?.kind === 'lost')
     toast.error(
       'Holi could not read its list of scheduled messages, so it is empty now. Nothing was sent, and the drafts are still in Gmail Drafts. Schedule them again.',
     )
-    return
-  }
-  if (notice?.kind !== 'held' || typeof notice.count !== 'number') return
-  const { connectionId } = notice
-  if (typeof connectionId !== 'string') return
-  toast.warning(
-    notice.count === 1
-      ? 'A scheduled message was not sent.'
-      : `${notice.count} scheduled messages were not sent.`,
-    {
-      action: {
-        label: 'Review',
-        onClick: () => {
-          store.set(scheduledReviewAtom, { remote, connectionId })
-          store.set(openTabAtom, { kind: 'app', id: 'mail' })
-        },
-      },
-    },
-  )
 }
 
 export type ScheduledSendsState =

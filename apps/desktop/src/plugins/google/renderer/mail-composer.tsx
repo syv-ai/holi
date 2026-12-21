@@ -54,6 +54,7 @@ import { renderMailMarkdown } from './mail-markdown'
 import { mailHtmlToMarkdown } from './mail-unmarkdown'
 import { sanitizeMailHtml } from './mail-html'
 import { describeSendFailure, type SendFailure } from './mail-send-failure'
+import { MAY_HAVE_GONE_BODY, MAY_HAVE_GONE_TITLE } from './scheduled-send-copy'
 import { SendLaterDialog } from './send-later-dialog'
 import { useErrorToast } from './use-error-toast'
 import type { MailAddress } from './mail-types'
@@ -88,6 +89,7 @@ export interface MailComposerProps {
   onSent: (draft: { id: string | null }) => void
   onScheduled?: (sendAt: number) => void
   scheduledNote?: string
+  mayHaveGone?: boolean
   onDiscarded: () => void
   onClose: () => void
   onReconnect?: () => void
@@ -119,6 +121,7 @@ export function MailComposer({
   onSent,
   onScheduled,
   scheduledNote,
+  mayHaveGone = false,
   onDiscarded,
   onClose,
   onReconnect,
@@ -189,6 +192,7 @@ export function MailComposer({
   const [departing, setDeparting] = useState(false)
   const [discarding, setDiscarding] = useState(false)
   const [confirmingSubject, setConfirmingSubject] = useState(false)
+  const [confirmingRepeat, setConfirmingRepeat] = useState(false)
   const [confirmingDiscard, setConfirmingDiscard] = useState(false)
 
   const draftRef = useRef<string | null>(draftId ?? null)
@@ -474,51 +478,55 @@ export function MailComposer({
   const fieldIdentity = `${accountSubProp ?? currentSub ?? 'no-account'}:${draftId ?? 'new'}:${loads}:${tab}:${confirmingSubject}:${confirmingDiscard}`
   const subjectVim = useVimField(`google-subject:${fieldIdentity}`, subject)
 
-  const send = useCallback(async (): Promise<void> => {
-    if (
-      sendingRef.current ||
-      discardingRef.current ||
-      departingRef.current ||
-      loadingRef.current ||
-      selectingAttachmentsRef.current
-    )
-      return
-    sendingRef.current = true
-    setSending(true)
-    setFailure(null)
-    setFailedOperation(null)
-    try {
-      if (dirtyRef.current) {
-        try {
-          await save()
-        } catch {
-          return
+  const send = useCallback(
+    async (toldItMayHaveGone = false): Promise<void> => {
+      if (
+        sendingRef.current ||
+        discardingRef.current ||
+        departingRef.current ||
+        loadingRef.current ||
+        selectingAttachmentsRef.current
+      )
+        return
+      sendingRef.current = true
+      setSending(true)
+      setFailure(null)
+      setFailedOperation(null)
+      try {
+        if (dirtyRef.current) {
+          try {
+            await save()
+          } catch {
+            return
+          }
         }
-      }
-      if (accountSubRef.current === null)
-        throw new Error('No Google account is connected to this vault.')
-      const result = await googleCap.send(vault(), {
-        expectedAccountSub: accountSubRef.current ?? undefined,
-        ...(draftRef.current === null ? {} : { draftId: draftRef.current }),
-        ...(threadId === undefined ? {} : { threadId }),
-        ...(forwardOf === undefined ? {} : { forwardOf }),
-        mail: payload(),
-      })
-      if (mountedRef.current) onSent(result)
-    } catch (error: unknown) {
-      if (mountedRef.current) {
-        setFailedOperation('send')
-        const sendFailure = describeSendFailure(error)
-        setFailure({
-          ...sendFailure,
-          action: sendFailure.action === null ? 'retry' : sendFailure.action,
+        if (accountSubRef.current === null)
+          throw new Error('No Google account is connected to this vault.')
+        const result = await googleCap.send(vault(), {
+          expectedAccountSub: accountSubRef.current ?? undefined,
+          ...(draftRef.current === null ? {} : { draftId: draftRef.current }),
+          ...(threadId === undefined ? {} : { threadId }),
+          ...(forwardOf === undefined ? {} : { forwardOf }),
+          ...(toldItMayHaveGone ? { mayHaveGone: true } : {}),
+          mail: payload(),
         })
+        if (mountedRef.current) onSent(result)
+      } catch (error: unknown) {
+        if (mountedRef.current) {
+          setFailedOperation('send')
+          const sendFailure = describeSendFailure(error)
+          setFailure({
+            ...sendFailure,
+            action: sendFailure.action === null ? 'retry' : sendFailure.action,
+          })
+        }
+      } finally {
+        sendingRef.current = false
+        if (mountedRef.current) setSending(false)
       }
-    } finally {
-      sendingRef.current = false
-      if (mountedRef.current) setSending(false)
-    }
-  }, [onSent, payload, save, threadId, forwardOf, vault])
+    },
+    [onSent, payload, save, threadId, forwardOf, vault],
+  )
 
   const [choosingTime, setChoosingTime] = useState(false)
   const sendLater = useCallback(
@@ -576,7 +584,8 @@ export function MailComposer({
       return
     }
     setConfirmingSubject(false)
-    void send()
+    if (mayHaveGone) setConfirmingRepeat(true)
+    else void send()
   }
   const attemptSendLater = (): void => {
     if (subject.trim() === '' && !(confirmingSubject && confirmingFor === 'later')) {
@@ -1138,6 +1147,18 @@ export function MailComposer({
           onSchedule={sendLater}
         />
       )}
+      <ConfirmDialog
+        open={confirmingRepeat}
+        onOpenChange={setConfirmingRepeat}
+        title={MAY_HAVE_GONE_TITLE}
+        description={MAY_HAVE_GONE_BODY}
+        confirmLabel="Send now"
+        cancelLabel="Go back"
+        onConfirm={() => {
+          setConfirmingRepeat(false)
+          void send(true)
+        }}
+      />
       {sendActionTarget != null && (
         <ConfirmDialog
           open={confirmingSubject}

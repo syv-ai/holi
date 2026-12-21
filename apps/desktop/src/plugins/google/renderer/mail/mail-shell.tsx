@@ -653,6 +653,10 @@ function MailAccountShell({
           toast.success(`Scheduled to send ${sendTime(sendAt, clock)}.`)
         }}
         scheduledNote={scheduledNote(composition.draftId)}
+        mayHaveGone={
+          composition.draftId !== undefined &&
+          mail.scheduled.of(composition.draftId)?.hold === 'unconfirmed'
+        }
         onDiscarded={() => finishComposition(composition.identity, false)}
         onClose={() => finishComposition(composition.identity, false)}
         onReconnect={openConnections}

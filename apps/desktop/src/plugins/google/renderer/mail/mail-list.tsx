@@ -70,7 +70,14 @@ import { listStamp } from '../mail-stamp'
 import { useTimeFormat } from '../calendar/calendar-settings'
 import type { TimeFormat } from '../calendar/calendar-format'
 import { explainWriteFailure } from '../google-errors'
-import { holdCopy, mayHaveGone, scheduledStatus, sendTime } from '../scheduled-send-copy'
+import {
+  MAY_HAVE_GONE_BODY,
+  MAY_HAVE_GONE_TITLE,
+  holdCopy,
+  mayHaveGone,
+  scheduledStatus,
+  sendTime,
+} from '../scheduled-send-copy'
 import { SendLaterDialog } from '../send-later-dialog'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
 import type { ScheduledSend, ScheduledSendOutcome } from '../../shared/scheduled-send'
@@ -1083,15 +1090,9 @@ export function MailList({
           if (!open) setSendingNow(null)
         }}
         title={
-          confirmingSend?.hold === 'unconfirmed'
-            ? 'This may already have been sent'
-            : 'Send without a subject?'
+          confirmingSend?.hold === 'unconfirmed' ? MAY_HAVE_GONE_TITLE : 'Send without a subject?'
         }
-        description={
-          confirmingSend?.hold === 'unconfirmed'
-            ? 'Google did not confirm the first try. Check Sent first. Holi sends it now only if the draft is still in Gmail.'
-            : undefined
-        }
+        description={confirmingSend?.hold === 'unconfirmed' ? MAY_HAVE_GONE_BODY : undefined}
         confirmLabel={confirmingSend?.hold === 'unconfirmed' ? 'Send now' : 'Send anyway'}
         cancelLabel="Go back"
         onConfirm={() => {

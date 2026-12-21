@@ -10,6 +10,7 @@ import { atom, createStore, getDefaultStore, Provider } from 'jotai'
 import { activeRemoteAtom, saveBeforeClosing, sessionAtom } from '@/plugin-api'
 import { refreshGoogleAtom } from '../renderer/account'
 import { scheduledReviewAtom } from '../renderer/mail/use-scheduled-sends'
+import { SCHEDULED_SEND_NOTICE_EVENT } from '../shared/scheduled-send'
 import { MailShell } from '../renderer/mail/mail-shell'
 import { CalendarView } from '../renderer/calendar/calendar-view'
 import { googleRenderer } from '../renderer'
@@ -75,8 +76,10 @@ vi.mock('@/plugin-api', async (importOriginal) => {
 
 const openVaultMock = vi.fn()
 const scheduledMock = vi.fn((_params: unknown) => [] as unknown[])
+const announceHeldMock = vi.fn(async () => null as { count: number; connectionId: string } | null)
 const google: Record<string, (params: unknown, remote: string) => unknown> = {
   scheduled: (p) => scheduledMock(p),
+  announceHeldScheduled: () => announceHeldMock(),
   status: async (p) => {
     const result = (await statusMock(p)) as Awaited<ReturnType<typeof googleCap.status>>
     connectedAccountSubs = result.accounts.map(({ sub }) => sub)
@@ -651,6 +654,22 @@ test('a failed composer save blocks an account notification without losing the d
   expect(await screen.findByRole('textbox', { name: 'Subject' })).toHaveValue('keep this draft')
   expect(screen.getByRole('button', { name: 'Google account ada@syv.ai' })).toBeVisible()
   expect(screen.queryByText('Origin account message')).not.toBeInTheDocument()
+})
+
+test('asks main what is held when the vault starts and when main signals a new hold', async () => {
+  const store = createStore()
+  announceHeldMock.mockClear()
+  announceHeldMock.mockResolvedValueOnce({ count: 1, connectionId: 'b' })
+
+  const stop = googleRenderer.vault!('syv-ai/vault', store)
+  await waitFor(() => expect(announceHeldMock).toHaveBeenCalledTimes(1))
+
+  googleRenderer.events![SCHEDULED_SEND_NOTICE_EVENT]!(
+    { remote: 'syv-ai/vault', payload: { kind: 'held' } },
+    store,
+  )
+  await waitFor(() => expect(announceHeldMock).toHaveBeenCalledTimes(2))
+  if (typeof stop === 'function') stop()
 })
 
 test('reviewing a held scheduled message opens Scheduled on the account it belongs to', async () => {

@@ -141,6 +141,8 @@ export const googleMain: MainPlugin = {
     })
     const unsubscribeHeld = scheduledSends.onHeld((remote) => {
       if (remote !== ctx.remote || ctx.activationSignal.aborted) return
+      const notice: ScheduledSendNotice = { kind: 'held' }
+      ctx.emit(ctx.remote, SCHEDULED_SEND_NOTICE_EVENT, notice)
       ctx.notify({
         title: 'A scheduled email was not sent',
         body: 'Open Mail to send, reschedule or remove.',
