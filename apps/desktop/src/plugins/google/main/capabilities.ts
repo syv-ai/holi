@@ -679,7 +679,7 @@ function sendParams(raw: unknown): ComposeWrite & {
   }
   if (draft !== undefined) {
     const ignored = ['to', 'cc', 'bcc', 'subject', 'attach', 'body'].find(
-      (key) => p[key] !== undefined && !(key === 'body' && p.body === ''),
+      (key) => p[key] !== undefined,
     )
     if (ignored !== undefined) {
       throw new CapabilityError('BAD_REQUEST', `--draft and --${ignored} are alternatives`)

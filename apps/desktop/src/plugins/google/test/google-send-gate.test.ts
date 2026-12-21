@@ -810,7 +810,6 @@ describe('scheduling a draft', () => {
     'holi google send --draft r456 --bcc eve@x.io',
     'holi google send --draft r456 --subject New',
     'holi google send --draft r456 --attach a.pdf',
-    'holi google send --draft r456 --body New',
     "holi google send --draft r456 <<'EOF'\nNew\nEOF",
   ])('does not call a draft with something beside it a draft send: %s', async (command) => {
     const { decision, kind, read, reason } = await asked(command)
@@ -819,6 +818,79 @@ describe('scheduling a draft', () => {
     expect(read).toEqual({ kind })
     expect(reason).not.toBe((await asked('holi google send --draft r456')).reason)
     expect(reason).not.toBe((await asked('cd notes && holi google send --draft r456')).reason)
+  })
+
+  it.each([
+    'cat <<"E"OF\nx\nEOF\nholi google send --draft r9',
+    "cat <<'E'OF\nx\nEOF\nholi google send --draft r9",
+    'cat <<E"O"F\nx\nEOF\nholi google send --draft r9',
+    'cat <<E\\OF\nx\nEOF\nholi google send --draft r9',
+    'cat <<"E"OF\nx\nEOF\nholi google reply t1',
+    'cat <<EOF\nx\nholi google send --draft r9',
+    "cat <<'EOF'\nx\nholi google send --draft r9",
+    'cat <<-EOF\n\tx\n  EOF\nholi google send --draft r9',
+  ])('asks when a here-document ends where the shell ends it, or never: %s', async (command) => {
+    expect((await asked(command)).decision).toBe('ask')
+  })
+
+  it.each(
+    ['holi google send --to ada@syv.ai --subject hi', 'holi google send --draft r456'].flatMap(
+      (send) =>
+        [
+          '--account eve@x.io',
+          '--json',
+          '--vault owner/repo',
+          '--json --fields id',
+          '--body hello',
+        ].map((option) => `${send} ${option}`),
+    ),
+  )('is not sure about a send with an option its prompt does not show: %s', async (command) => {
+    const { decision, kind, read } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+    expect(read).toEqual({ kind })
+  })
+
+  it.each([
+    'holi google send',
+    'holi google send --subject hi',
+    'holi google send --subject hi --attach a.pdf',
+    "holi google send --subject hi <<'EOF'\nHi\nEOF",
+  ])('is not sure about a send that names nobody and no draft: %s', async (command) => {
+    const { decision, kind } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+  })
+
+  it.each([
+    "holi google send --to ada@syv.ai --subject 'a\u001b[2Kb'",
+    "holi google send --to 'ada@syv.ai\u202e' --subject hi",
+    "holi google send --to ada@syv.ai --subject hi --attach 'a\u0007.pdf'",
+    "holi google send --to ada@syv.ai --subject 'a\tb'",
+    'holi google send --to ada@syv.ai --subject "a\u2066b"',
+    `${S} --cc 'bo@syv.ai\u200f'`,
+    "holi google send --draft 'r1\u009b'",
+  ])('shows no value that carries a control or direction character: %j', async (command) => {
+    const { decision, kind } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+  })
+
+  it('does not say a draft takes its text from stdin', async () => {
+    const draft = await asked('holi google send --draft r456')
+    const composed = await asked("holi google send --to ada@syv.ai --subject hi <<'EOF'\nHi\nEOF")
+    expect([draft.kind, composed.kind]).toEqual(['send', 'send'])
+    expect(composed.reason).toContain('stdin')
+    expect(draft.reason).not.toContain('stdin')
+  })
+
+  it('answers in full however long the command is', async () => {
+    const path = `${'a'.repeat(200_000)}.pdf`
+    const { decision, read } = await asked(
+      `holi google send --to ada@syv.ai --subject hi --attach ${path}`,
+    )
+    expect(decision).toBe('ask')
+    expect(read).toMatchObject({ kind: 'send', attachments: [path] })
   })
 
   it('asks about a reply run through a zsh path lookup', async () => {

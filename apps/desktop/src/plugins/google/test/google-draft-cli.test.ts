@@ -371,6 +371,10 @@ describe('google draft CLI', () => {
     [['--subject', 'New']],
     [['--attach', 'a.pdf']],
     [['--body', 'New text']],
+    [['--to', '']],
+    [['--cc', '']],
+    [['--subject', '']],
+    [['--body', '']],
   ])('sends no draft together with something the draft would not take: %j', async (extra) => {
     const { calls, run } = rig()
     await expect(run('vault/one', ['send', '--draft', 'existing', ...extra])).rejects.toMatchObject(
@@ -502,6 +506,26 @@ describe('google draft CLI', () => {
     expect(sorted(table.many)).toEqual(sorted(cli!.many!))
     expect(sorted(table.flags)).toEqual(sorted(cli!.flags!))
     expect(cli!.args).toEqual([])
+    const everywhere = JSON.parse(
+      /^const EVERY_COMMAND = (\{.*\})$/m
+        .exec(gate)![1]!
+        .replace(/(\w+):/g, '"$1":')
+        .replaceAll("'", '"'),
+    ) as { values: string[]; flags: string[] }
+    const sample: Record<string, string> = { vault: 'owner/repo', fields: 'id' }
+    const argv = ['google', 'send', '--draft', 'r1', '--json']
+    const given = [
+      ...everywhere.values.map((name) => [name, `--${name}`, sample[name] ?? 'x']),
+      ...everywhere.flags.map((name) => [name, `--${name}`]),
+    ]
+    expect(sorted([...everywhere.values, ...everywhere.flags])).toEqual(
+      sorted(['vault', 'fields', 'json']),
+    )
+    for (const [name, ...words] of given) {
+      const request = resolveArgv([...argv, ...words], commands, null)
+      expect(request, name).toMatchObject({ kind: 'run', params: { draft: 'r1' } })
+      expect(request.kind === 'run' && Object.keys(request.params), name).toEqual(['draft'])
+    }
   })
 
   it('refuses an option send does not have', () => {

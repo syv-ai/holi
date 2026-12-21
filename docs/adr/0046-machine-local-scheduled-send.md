@@ -126,7 +126,17 @@ unterminated quote, a wrapper such as `bash -c`, `eval` or `xargs`. A schedule i
 too when it carries an option the gate does not know, one given twice, a value that starts with
 a dash or a date that does not exist. A draft sent now is a plain send only when the draft is
 all the command names: with a recipient, a subject, a body or an attachment beside it the gate
-answers `send-or-schedule` and does not say the recipients are in the draft. The hook reports
+answers `send-or-schedule` and does not say the recipients are in the draft. A plain send is
+also unsure when it carries an option the prompt does not show (`--account`, `--vault`,
+`--json`, `--fields`, `--body`), when it names neither a draft nor `--to`, and when a quoted
+value holds a control or formatting character (an escape sequence, a direction override, a tab
+or a line break), so no confident prompt shows one. Beyond that the gate does not judge what a
+value says: a subject or an attachment name worded like part of the prompt is shown as written,
+which is a known limit. A confident prompt says where the text comes from: stdin for a composed
+send, the draft for a draft. A here-document whose end the gate cannot find is read as commands,
+and its delimiter is put together from its quoted and unquoted parts as the shell does, so a
+send after it is still asked about. The hook writes its answer and exits only when the write
+has flushed, so a long command is answered in full. The hook reports
 its answer on stderr as one JSON line: the kind and, for the two confident kinds, the draft id,
 the recipients, the subject, the attachments, and a schedule's time, zone and `--replace`. Only
 its tests read that line. The cost is that a body piped into `send`, common
@@ -136,9 +146,11 @@ scheduling; the fingerprint is what keeps it valid until the time. A draft that 
 time is refused unless the command carries `--replace`, which the gate's prompt states. Main
 treats `--at` as present whenever it is written: an empty or malformed time is refused, never read as a plain send, and so are `--zone` or `--replace` without `--at`, and `--at` with
 `--attach`, a subject or a body. `send` and `reply` refuse options they do not have, so `reply
---at` is refused instead of sent. Main refuses a draft sent now together with `--to`, `--cc`, `--bcc`, a subject, a body or
-`--attach`: the draft is sent as it is, and a `--cc` that used to be dropped without a word is
-now a refusal. Main also refuses an empty `--draft`, which used to be read as
+--at` is refused instead of sent. Main refuses a draft sent now together with `--to`, `--cc`, `--bcc`, `--subject`, `--body` or
+`--attach`, an empty value included: the draft is sent as it is, and a `--cc` that used to be
+dropped without a word is now a refusal. Text on stdin beside `--draft` is not refused: the CLI
+reads stdin only for a command that takes it, so main never sees it, and it is not sent. The
+gate is unsure about a here-document beside a draft. Main also refuses an empty `--draft`, which used to be read as
 no draft and sent a new message, and a recipient or attachment value that is itself an option
 (`--cc --draft`), which the CLI's repeating options would swallow.
 

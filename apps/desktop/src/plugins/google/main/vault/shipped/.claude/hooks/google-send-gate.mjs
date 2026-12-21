@@ -3,17 +3,18 @@
 let report = null
 
 function decide(decision, reason) {
-  if (report !== null) process.stderr.write(`holi-google-send-gate: ${JSON.stringify(report)}\n`)
-  process.stdout.write(
-    JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: decision,
-        permissionDecisionReason: reason,
-      },
-    }),
-  )
-  process.exit(0)
+  const answer = JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: decision,
+      permissionDecisionReason: reason,
+    },
+  })
+  return new Promise(() => {
+    const answered = () => process.stdout.write(answer, () => process.exit(0))
+    if (report === null) answered()
+    else process.stderr.write(`holi-google-send-gate: ${JSON.stringify(report)}\n`, answered)
+  })
 }
 
 const ask = (reason) => decide('ask', reason)
@@ -85,7 +86,8 @@ const NOT_PLAIN =
   'tell whether it sends the mail now or schedules it for a later time, and what is shown ' +
   'here may not be everything it does.'
 
-const BESIDE_A_DRAFT = ['to', 'cc', 'bcc', 'subject', 'attach', 'body']
+const SHOWN = ['draft', 'to', 'cc', 'bcc', 'subject', 'attach']
+const BESIDE_A_DRAFT = SHOWN.slice(1)
 
 const DRAFT_AND_MORE =
   'It names a draft that already exists in Gmail and also recipients, a subject, a message ' +
@@ -126,7 +128,7 @@ function literalSend(command) {
       const end = command.indexOf(c, i + 1)
       if (end < 0) return null
       const text = command.slice(i + 1, end)
-      if (/[\n\r\uE000\uE100\uE101]/.test(text) || (c === '"' && /[$`\\]/.test(text))) return null
+      if (/[\p{Cc}\p{Cf}\uE000\uE100\uE101]/u.test(text) || (c === '"' && /[$`\\]/.test(text))) return null
       word = (word ?? '') + text
       i = end + 1
     } else if (PLAIN_CHAR.test(c) && !(word === null && c === '=')) {
@@ -237,10 +239,13 @@ function schedulePrompt(schedule) {
   )
 }
 
-const SENDS_MAIL = (audience) =>
+const TEXT_ON_STDIN = ' The message text is on stdin and is not shown here.'
+const TEXT_IN_DRAFT = ' The message text is in the draft and is not shown here.'
+
+const SENDS_MAIL = (audience, text = TEXT_ON_STDIN) =>
   `This sends mail from your account. ${audience} ` +
   'It cannot be recalled, so Holi asks every time — even if you have allowed ' +
-  'this command before. The message text is on stdin and is not shown here.'
+  `this command before.${text}`
 
 function plainAudience(options) {
   const attached = options.attach ?? []
@@ -272,13 +277,18 @@ const MAIL_PROMPT = (command, _next, verb) => {
   const { options } = plain
   if (['at', 'zone', 'replace'].some((name) => Object.hasOwn(options, name)))
     return schedulePrompt(scheduleIn(plain))
-  if (Object.hasOwn(options, 'draft') && (plain.body || BESIDE_A_DRAFT.some((name) => Object.hasOwn(options, name)))) {
+  const drafted = Object.hasOwn(options, 'draft')
+  if (Object.keys(options).some((name) => !SHOWN.includes(name)) || !(drafted || Object.hasOwn(options, 'to'))) {
     report = { kind: 'send-or-schedule' }
-    return SENDS_MAIL(DRAFT_AND_MORE)
+    return SENDS_MAIL(`${audienceOf(command, verb)}${attachmentsOf(command)}`) + NOT_PLAIN
+  }
+  if (drafted && (plain.body || BESIDE_A_DRAFT.some((name) => Object.hasOwn(options, name)))) {
+    report = { kind: 'send-or-schedule' }
+    return SENDS_MAIL(DRAFT_AND_MORE, '')
   }
   const addresses = (name) => (options[name] ?? []).flatMap((value) => value.split(',')).map((address) => address.trim()).filter(Boolean)
   report = { kind: 'send', draft: options.draft?.[0] ?? null, to: addresses('to'), cc: addresses('cc'), bcc: addresses('bcc'), subject: options.subject?.[0] ?? null, attachments: options.attach ?? [] }
-  return SENDS_MAIL(plainAudience(options))
+  return SENDS_MAIL(plainAudience(options), drafted ? TEXT_IN_DRAFT : TEXT_ON_STDIN)
 }
 
 const REACHES_A_HUMAN = {
@@ -532,9 +542,10 @@ function codeOf(command) {
           const text = command.slice(i, end < 0 ? command.length : end)
           const bodyEnd = i
           i = end < 0 ? command.length : end + 1
-          if ((dash ? text.replace(/^\t+/, '') : text) === tag || end < 0) {
-            const body = command.slice(start, end < 0 ? i : bodyEnd)
-            if (feedsShell) code += `${body}\n`
+          const closed = (dash ? text.replace(/^\t+/, '') : text) === tag
+          if (closed || end < 0) {
+            const body = command.slice(start, closed ? bodyEnd : i)
+            if (feedsShell || !closed) code += `${body}\n`
             else if (expands) textBodies.push(body)
             break
           }
@@ -553,13 +564,13 @@ function codeOf(command) {
     } else {
       const heredoc =
         c === '<' && command[i - 1] !== '<'
-          ? /^<<(?!<)(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|(\\?)([\w.-]+))/.exec(command.slice(i, i + 300))
+          ? /^<<(?!<)(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\[^\n]|[^\s'"\\<>|&;()])+)/.exec(command.slice(i, i + 300))
           : null
       if (heredoc !== null) {
         pending.push({
           dash: heredoc[1] === '-',
-          tag: heredoc[2] ?? heredoc[3] ?? heredoc[5],
-          expands: heredoc[5] !== undefined && heredoc[4] === '',
+          tag: heredoc[2].replace(/'([^']*)'|"([^"]*)"|\\(.)/g, (_, single, double, escaped) => single ?? double ?? escaped),
+          expands: !/['"\\]/.test(heredoc[2]),
         })
         code += ' '
         i += heredoc[0].length
@@ -655,11 +666,11 @@ let payload
 try {
   payload = JSON.parse(raw)
 } catch {
-  ask('Holi could not read this tool call, so it is asking rather than assuming it is safe.')
+  await ask('Holi could not read this tool call, so it is asking rather than assuming it is safe.')
 }
 
 if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-  ask('Holi could not read this tool call, so it is asking rather than assuming it is safe.')
+  await ask('Holi could not read this tool call, so it is asking rather than assuming it is safe.')
 }
 
 const SENDS = /(?:^|_)(send|reply|forward)(?:_|$)/i
@@ -668,7 +679,7 @@ const MAILISH = /gmail|mail|email/i
 if (typeof payload.tool_name === 'string' && payload.tool_name.startsWith('mcp__')) {
   const tool = payload.tool_name.slice(payload.tool_name.lastIndexOf('__') + 2)
   if (SENDS.test(tool) && MAILISH.test(payload.tool_name)) {
-    ask(
+    await ask(
       'This sends mail through a claude.ai Gmail connector rather than through Holi. ' +
         'Holi cannot see the recipients or the message, and none of its own protections ' +
         'apply — the mail is sent with a separate connection to Google. ' +
@@ -682,15 +693,15 @@ if (payload.tool_name !== 'Bash') pass()
 
 const command = payload.tool_input?.command
 if (typeof command !== 'string') {
-  ask('Holi could not read this command, so it is asking rather than assuming it is safe.')
+  await ask('Holi could not read this command, so it is asking rather than assuming it is safe.')
 }
 
 let reason
 try {
   reason = reasonToAsk(command)
 } catch {
-  ask('Holi could not read this command, so it is asking rather than assuming it is safe.')
+  await ask('Holi could not read this command, so it is asking rather than assuming it is safe.')
 }
-if (reason !== null) ask(reason)
+if (reason !== null) await ask(reason)
 
 pass()

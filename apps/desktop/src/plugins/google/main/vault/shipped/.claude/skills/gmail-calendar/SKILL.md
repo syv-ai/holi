@@ -309,9 +309,9 @@ written out, in single or double quotes where it has spaces. A composed send
 takes its body from a here-document with a quoted delimiter (`<<'EOF'`), never
 from a pipe. The command starts with the bare word `holi`, not a path to it. Nothing else may be in
 the call: no other command before or after it, no `cd … &&`, no variable,
-substitution, backslash, brace or wildcard, no `--json`, `--account` or
-`--vault`, and no redirection but a trailing `2>&1`; a trailing `# comment` is
-fine. Written any other way, the approval cannot say whether the mail goes now
+substitution, brace or wildcard, no backslash but one that ends a line to
+continue it, no `--json`, `--account`, `--vault` or `--body`, and no redirection
+but a trailing `2>&1`; a trailing `# comment` is fine. Written any other way, the approval cannot say whether the mail goes now
 or later, shows no time and recipients for a scheduled one, and tells the user
 it could not read the command. Nothing is sent when you run it. Tell the user the three limits:
 it goes out only while Holi is running and online on this computer; a time that
