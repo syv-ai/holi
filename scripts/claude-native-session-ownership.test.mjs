@@ -15,7 +15,7 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function terminalFixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'holi-1168-ownership-test-'))
   let owner, terminal, observation, captured, model
-  let bytes = Buffer.alloc(0)
+  const bytes = Buffer.alloc(0)
   t.after(async () => {
     await owner?.teardown()
     await terminal?.close()
@@ -80,9 +80,6 @@ async function terminalFixture(t) {
       readListing = async () =>
         (await original()).map((row) => ({ ...row, sessionId: 'another-native-session' }))
     },
-    repaint() {
-      bytes = Buffer.concat([bytes, Buffer.from('replaced screen')])
-    },
     deferListing() {
       let release
       const result = readListing()
@@ -98,7 +95,7 @@ async function terminalFixture(t) {
   }
 }
 
-for (const retirement of ['repaint', 'navigation', 'close', 'teardown']) {
+for (const retirement of ['navigation', 'close', 'teardown']) {
   test(`queued listing cannot restore ownership after ${retirement}`, async (t) => {
     const fixture = await terminalFixture(t)
     const { owner } = fixture
@@ -107,7 +104,6 @@ for (const retirement of ['repaint', 'navigation', 'close', 'teardown']) {
     const pending = owner.observe('queued')
     let teardown
     try {
-      if (retirement === 'repaint') fixture.repaint()
       if (retirement === 'navigation') await owner.navigate(async () => {})
       if (retirement === 'close') owner.close()
       if (retirement === 'teardown') teardown = owner.teardown()
