@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { PluginEventHandler } from '@/plugin-api'
-import type { ScheduledSend, ScheduledSendOutcome } from '../../shared/scheduled-send'
+import { atom } from 'jotai'
+import { toast } from 'sonner'
+import { openTabAtom, type PluginEventHandler } from '@/plugin-api'
+import type {
+  ScheduledSend,
+  ScheduledSendNotice,
+  ScheduledSendOutcome,
+} from '../../shared/scheduled-send'
 import { googleCap } from '../google-cap'
 import { messageOf } from '../google-errors'
 
@@ -8,6 +14,33 @@ const CHANGED = 'holi-scheduled-sends-changed'
 
 export const scheduledSendsChanged: PluginEventHandler = ({ remote }) => {
   window.dispatchEvent(new CustomEvent(CHANGED, { detail: { remote } }))
+}
+
+export const scheduledReviewAtom = atom<string | null>(null)
+
+export const scheduledSendNotice: PluginEventHandler = ({ remote, payload }, store) => {
+  const notice = payload as Partial<ScheduledSendNotice> | null
+  if (notice?.kind === 'lost') {
+    toast.error(
+      'Holi could not read its list of scheduled messages, so it is empty now. Nothing was sent. Schedule them again.',
+    )
+    return
+  }
+  if (notice?.kind !== 'held' || typeof notice.count !== 'number') return
+  toast.warning(
+    notice.count === 1
+      ? 'A scheduled message was not sent.'
+      : `${notice.count} scheduled messages were not sent.`,
+    {
+      action: {
+        label: 'Review',
+        onClick: () => {
+          store.set(scheduledReviewAtom, remote)
+          store.set(openTabAtom, { kind: 'app', id: 'mail' })
+        },
+      },
+    },
+  )
 }
 
 export type ScheduledSendsState =
@@ -20,6 +53,10 @@ export function useScheduledSends(remote: string | null, account: string | null)
   const [loaded, setLoaded] = useState<{ owner: string; value: ScheduledSendsState } | null>(null)
   const [generation, setGeneration] = useState(0)
   const reload = useCallback(() => setGeneration((n) => n + 1), [])
+  const retry = useCallback(() => {
+    setLoaded(null)
+    setGeneration((n) => n + 1)
+  }, [])
 
   useEffect(() => {
     if (remote === null || account === null) return
@@ -72,7 +109,9 @@ export function useScheduledSends(remote: string | null, account: string | null)
   return {
     state,
     reload,
-    held: state.kind === 'ready' ? state.sends.filter((entry) => entry.state === 'held').length : 0,
+    retry,
+    of: (draftId: string): ScheduledSend | undefined =>
+      state.kind === 'ready' ? state.sends.find((entry) => entry.draftId === draftId) : undefined,
     cancel: (id: string): Promise<void> =>
       act((r) => googleCap['cancel-scheduled'](r, { id })).then(() => undefined),
     sendNow: (id: string): Promise<ScheduledSendOutcome> =>

@@ -17,7 +17,11 @@ import { createCalendarReminderReceipts } from './calendar-reminder-receipts'
 import { migrateMailMarkers } from './markers'
 import { startMailLabelTasks } from './mail-label-tasks'
 import { startMailLabelClassifier } from './mail-label-classifier'
-import { SCHEDULED_SENDS_EVENT } from '../shared/scheduled-send'
+import {
+  SCHEDULED_SEND_NOTICE_EVENT,
+  SCHEDULED_SENDS_EVENT,
+  type ScheduledSendNotice,
+} from '../shared/scheduled-send'
 
 const SCHEDULED_SEND_TICK_MS = 20_000
 
@@ -144,6 +148,8 @@ export const googleMain: MainPlugin = {
     })
     const unsubscribeLost = scheduledSends.onLost(() => {
       if (ctx.activationSignal.aborted) return
+      const notice: ScheduledSendNotice = { kind: 'lost' }
+      ctx.emit(ctx.remote, SCHEDULED_SEND_NOTICE_EVENT, notice)
       ctx.notify({
         title: 'Scheduled emails were lost',
         body: 'Holi could not read its list of scheduled emails. Nothing was sent, and the drafts are still in Gmail Drafts. Schedule them again in Mail.',

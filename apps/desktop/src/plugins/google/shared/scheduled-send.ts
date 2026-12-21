@@ -36,6 +36,10 @@ export type ScheduledSendOutcome =
   | { outcome: 'held'; hold: ScheduledSendHold }
 
 export const SCHEDULED_SENDS_EVENT = 'scheduled-sends-changed'
+export const SCHEDULED_SEND_NOTICE_EVENT = 'scheduled-send-notice'
+
+export type ScheduledSendNotice =
+  { kind: 'held'; count: number; connectionId: string } | { kind: 'lost' }
 
 export type LocalInstant =
   | { ok: true; instant: number }

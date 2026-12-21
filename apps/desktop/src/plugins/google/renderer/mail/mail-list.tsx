@@ -38,6 +38,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -68,8 +70,9 @@ import { listStamp } from '../mail-stamp'
 import { useTimeFormat } from '../calendar/calendar-settings'
 import type { TimeFormat } from '../calendar/calendar-format'
 import { explainWriteFailure } from '../google-errors'
-import { holdCopy, scheduledStatus } from '../scheduled-send-copy'
+import { holdCopy, mayHaveGone, scheduledStatus, sendTime } from '../scheduled-send-copy'
 import { SendLaterDialog } from '../send-later-dialog'
+import { ConfirmDialog } from '@/composites/confirm-dialog'
 import type { ScheduledSend, ScheduledSendOutcome } from '../../shared/scheduled-send'
 import { MailMarkerStatus } from '../mail-marker-icon'
 import type { MailMarkerStatus as MarkerState } from '../use-mail-markers'
@@ -296,7 +299,15 @@ function recipients(draft: DraftSummary): string {
   return draft.to.map((address) => (address.name === '' ? address.email : address.name)).join(', ')
 }
 
-function DraftItem({ draft, onClick }: { draft: DraftSummary; onClick: () => void }) {
+function DraftItem({
+  draft,
+  scheduled,
+  onClick,
+}: {
+  draft: DraftSummary
+  scheduled: ScheduledSend | undefined
+  onClick: () => void
+}) {
   const first = draft.to[0]
   return (
     <MailRow id={draft.draftId} isSelected={false} onClick={onClick}>
@@ -313,6 +324,11 @@ function DraftItem({ draft, onClick }: { draft: DraftSummary; onClick: () => voi
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="mb-1 flex items-center justify-between gap-1">
           <span className="type-body truncate leading-tight font-medium">{recipients(draft)}</span>
+          {scheduled !== undefined && (
+            <Badge variant={scheduled.state === 'held' ? 'warning' : 'secondary'}>
+              {scheduled.state === 'held' ? 'Held' : 'Scheduled'}
+            </Badge>
+          )}
           <span className="type-caption shrink-0 whitespace-nowrap tabular-nums">
             {listStamp(draft.date)}
           </span>
@@ -348,7 +364,7 @@ function ScheduledItem({
   const held = entry.state === 'held'
   const sending = entry.state === 'sending'
   const gone = entry.hold === 'draft-gone'
-  const approved = !sending && !gone && entry.hold !== 'draft-changed'
+  const changed = entry.hold === 'draft-changed'
   const people = [...entry.to, ...entry.cc, ...entry.bcc].join(', ')
   return (
     <DropdownMenu>
@@ -389,7 +405,6 @@ function ScheduledItem({
                 aria-label={`Actions for the message to ${people}`}
                 disabled={sending}
                 onClick={(event) => event.stopPropagation()}
-                onKeyDown={(event) => event.stopPropagation()}
               >
                 <EllipsisIcon aria-hidden="true" />
               </Button>
@@ -398,11 +413,21 @@ function ScheduledItem({
         </div>
       </MailRow>
       <DropdownMenuContent align="end">
-        {approved && <DropdownMenuItem onSelect={onSendNow}>Send now</DropdownMenuItem>}
-        {approved && <DropdownMenuItem onSelect={onReschedule}>Reschedule</DropdownMenuItem>}
-        {!approved && !gone && <DropdownMenuItem onSelect={onOpen}>Open draft</DropdownMenuItem>}
+        {held && (
+          <>
+            <DropdownMenuLabel>
+              <span className="block max-w-64 font-normal">{scheduledStatus(entry, clock)}</span>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+          </>
+        )}
+        {!gone && !changed && <DropdownMenuItem onSelect={onSendNow}>Send now</DropdownMenuItem>}
+        {!gone && !changed && entry.hold !== 'unconfirmed' && (
+          <DropdownMenuItem onSelect={onReschedule}>Reschedule</DropdownMenuItem>
+        )}
+        {changed && <DropdownMenuItem onSelect={onOpen}>Open draft</DropdownMenuItem>}
         <DropdownMenuItem onSelect={onCancel}>
-          {gone ? 'Remove' : held ? 'Cancel' : 'Cancel schedule'}
+          {mayHaveGone(entry) ? 'Remove' : 'Cancel schedule'}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -489,7 +514,16 @@ export function MailList({
   const accountSub = useAtomValue(selectedGoogleAccountIdAtom) ?? null
   const clock = useTimeFormat()
   const ownList = mail.showsDrafts || mail.showsScheduled
-  const [rescheduling, setRescheduling] = useState<ScheduledSend | null>(null)
+  const [reschedule, setReschedule] = useState<{
+    remote: string | null
+    entry: ScheduledSend
+  } | null>(null)
+  const rescheduling = reschedule?.remote === mail.remote ? reschedule.entry : null
+  const [sendingNow, setSendingNow] = useState<{
+    remote: string | null
+    entry: ScheduledSend
+  } | null>(null)
+  const confirmingSend = sendingNow?.remote === mail.remote ? sendingNow.entry : null
   const [query, setQuery] = useState(mail.searchQuery)
   const rowIds = mail.list.kind === 'ready' ? mail.list.threads.map((thread) => thread.id) : []
   const labels = useMailLabels({
@@ -572,23 +606,13 @@ export function MailList({
   })
 
   const { scheduled } = mail
-  useErrorToast(
-    'mail-held',
-    scheduled.held === 0 || mail.showsScheduled
-      ? null
-      : scheduled.held === 1
-        ? 'A scheduled message was not sent.'
-        : `${scheduled.held} scheduled messages were not sent.`,
-    {
-      tone: 'warning',
-      action: { label: 'Review', onClick: () => onSelectTab('scheduled', false) },
-    },
-  )
   const settle = (work: Promise<ScheduledSendOutcome | void>, done: string) =>
     work.then(
       (result) => {
         if (result?.outcome === 'held') toast.warning(holdCopy(result.hold))
-        else if (result?.outcome !== 'unchanged') toast.success(done)
+        else if (result?.outcome === 'unchanged')
+          toast('That message had already changed, so nothing was done.')
+        else toast.success(done)
         return true
       },
       (error: unknown) => {
@@ -596,6 +620,9 @@ export function MailList({
         return false
       },
     )
+
+  const sendNow = (entry: ScheduledSend) =>
+    void settle(scheduled.sendNow(entry.id), 'Message sent.')
 
   const body = (() => {
     if (mail.showsScheduled) {
@@ -610,7 +637,7 @@ export function MailList({
             title="Couldn’t load your scheduled messages"
             description={state.message}
             action={
-              <Button variant="outline" size="xs" onClick={scheduled.reload}>
+              <Button variant="outline" size="xs" onClick={scheduled.retry}>
                 Try again
               </Button>
             }
@@ -638,9 +665,18 @@ export function MailList({
               entry={entry}
               clock={clock}
               onOpen={() => onOpenDraft(entry.draftId)}
-              onSendNow={() => void settle(scheduled.sendNow(entry.id), 'Message sent.')}
-              onReschedule={() => setRescheduling(entry)}
-              onCancel={() => void settle(scheduled.cancel(entry.id), 'Schedule cancelled.')}
+              onSendNow={() => {
+                if (entry.hold === 'unconfirmed' || entry.subject.trim() === '')
+                  setSendingNow({ remote: mail.remote, entry })
+                else sendNow(entry)
+              }}
+              onReschedule={() => setReschedule({ remote: mail.remote, entry })}
+              onCancel={() =>
+                void settle(
+                  scheduled.cancel(entry.id),
+                  mayHaveGone(entry) ? 'Removed from Scheduled.' : 'Schedule cancelled.',
+                )
+              }
             />
           ))}
         </div>
@@ -685,6 +721,7 @@ export function MailList({
             <DraftItem
               key={draft.draftId}
               draft={draft}
+              scheduled={scheduled.of(draft.draftId)}
               onClick={() => onOpenDraft(draft.draftId)}
             />
           ))}
@@ -1020,15 +1057,41 @@ export function MailList({
       <SendLaterDialog
         open={rescheduling !== null}
         onOpenChange={(open) => {
-          if (!open) setRescheduling(null)
+          if (!open) setReschedule(null)
         }}
         title="Reschedule"
+        confirmLabel="Reschedule"
         initial={rescheduling?.sendAt}
         onSchedule={(sendAt) =>
           rescheduling === null
             ? Promise.resolve(false)
-            : settle(scheduled.reschedule(rescheduling.id, sendAt), 'Message rescheduled.')
+            : settle(
+                scheduled.reschedule(rescheduling.id, sendAt),
+                `Rescheduled to send ${sendTime(sendAt, clock)}.`,
+              )
         }
+      />
+      <ConfirmDialog
+        open={confirmingSend !== null}
+        onOpenChange={(open) => {
+          if (!open) setSendingNow(null)
+        }}
+        title={
+          confirmingSend?.hold === 'unconfirmed'
+            ? 'This may already have been sent'
+            : 'Send without a subject?'
+        }
+        description={
+          confirmingSend?.hold === 'unconfirmed'
+            ? 'Google did not confirm the first try. Check Sent first. Holi sends it now only if the draft is still in Gmail.'
+            : undefined
+        }
+        confirmLabel={confirmingSend?.hold === 'unconfirmed' ? 'Send now' : 'Send anyway'}
+        cancelLabel="Go back"
+        onConfirm={() => {
+          if (confirmingSend !== null) sendNow(confirmingSend)
+          setSendingNow(null)
+        }}
       />
     </Tabs>
   )

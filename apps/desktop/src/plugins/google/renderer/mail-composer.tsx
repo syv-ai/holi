@@ -85,7 +85,8 @@ export interface MailComposerProps {
   sendAs?: string[]
   suggestions?: MailAddress[]
   onSent: (draft: { id: string | null }) => void
-  onScheduled?: () => void
+  onScheduled?: (sendAt: number) => void
+  scheduledNote?: string
   onDiscarded: () => void
   onClose: () => void
   onReconnect?: () => void
@@ -116,6 +117,7 @@ export function MailComposer({
   suggestions = [],
   onSent,
   onScheduled,
+  scheduledNote,
   onDiscarded,
   onClose,
   onReconnect,
@@ -548,10 +550,19 @@ export function MailComposer({
           draftId: draftRef.current,
           sendAt,
         })
-        if (mountedRef.current) onScheduled?.()
+        if (mountedRef.current) onScheduled?.(sendAt)
         return true
       } catch (error: unknown) {
-        if (mountedRef.current) setFailure({ ...describeSendFailure(error), action: null })
+        if (mountedRef.current) {
+          const described = describeSendFailure(error)
+          setFailure({
+            message:
+              error instanceof Error && error.message !== ''
+                ? described.message
+                : 'That was not scheduled. Your draft is still here.',
+            action: described.action === 'reconnect' ? 'reconnect' : null,
+          })
+        }
         return false
       } finally {
         sendingRef.current = false
@@ -561,14 +572,27 @@ export function MailComposer({
     [onScheduled, save, vault],
   )
 
+  const [confirmingFor, setConfirmingFor] = useState<'send' | 'later'>('send')
   const attemptSend = (): void => {
-    if (subject.trim() === '' && !confirmingSubject) {
+    if (subject.trim() === '' && !(confirmingSubject && confirmingFor === 'send')) {
+      setConfirmingFor('send')
       setConfirmingSubject(true)
       return
     }
     setConfirmingSubject(false)
     void send()
   }
+  const attemptSendLater = (): void => {
+    if (subject.trim() === '' && !(confirmingSubject && confirmingFor === 'later')) {
+      setConfirmingFor('later')
+      setConfirmingSubject(true)
+      return
+    }
+    setConfirmingSubject(false)
+    setChoosingTime(true)
+  }
+  const confirmSubject = confirmingFor === 'later' ? attemptSendLater : attemptSend
+  const confirmSubjectLabel = confirmingFor === 'later' ? 'Continue' : 'Send anyway'
 
   const discard = async (): Promise<void> => {
     if (
@@ -748,6 +772,14 @@ export function MailComposer({
           <Skeleton className="h-8 w-3/4" />
           <Skeleton className="h-40 w-full" />
         </div>
+      )}
+
+      {scheduledNote !== undefined && (
+        <p className="rounded-md bg-muted px-2 py-1 type-caption" aria-live="polite">
+          {saveState === 'pristine'
+            ? scheduledNote
+            : 'This draft changed after it was scheduled, so it will not send at that time. Choose Send later to schedule it again.'}
+        </p>
       )}
 
       {foreign && (
@@ -1016,8 +1048,8 @@ export function MailComposer({
       {confirmingSubject && sendActionTarget == null && (
         <div className="flex items-center gap-2 text-xs" role="alert">
           <span className="min-w-0 flex-1">Send without a subject?</span>
-          <Button size="sm" disabled={sending || departing || discarding} onClick={attemptSend}>
-            Send anyway
+          <Button size="sm" disabled={sending || departing || discarding} onClick={confirmSubject}>
+            {confirmSubjectLabel}
           </Button>
           <Button
             size="sm"
@@ -1063,12 +1095,7 @@ export function MailComposer({
           </Button>
         )}
         {onScheduled !== undefined && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canSend}
-            onClick={() => setChoosingTime(true)}
-          >
+          <Button size="sm" variant="outline" disabled={!canSend} onClick={attemptSendLater}>
             Send later
           </Button>
         )}
@@ -1111,6 +1138,7 @@ export function MailComposer({
           open={choosingTime}
           onOpenChange={setChoosingTime}
           title="Send later"
+          confirmLabel="Schedule"
           onSchedule={sendLater}
         />
       )}
@@ -1119,9 +1147,9 @@ export function MailComposer({
           open={confirmingSubject}
           onOpenChange={setConfirmingSubject}
           title="Send without a subject?"
-          confirmLabel="Send anyway"
+          confirmLabel={confirmSubjectLabel}
           cancelLabel="Go back"
-          onConfirm={attemptSend}
+          onConfirm={confirmSubject}
         />
       )}
     </section>
