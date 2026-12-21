@@ -25,7 +25,9 @@ A `.md` file opens in ReUI's rich-text editor (`rich-text-editor-2`, Tiptap) rat
   on a parent take it with its subtree and `Vp` on it replaces the item and its subtree. A
   range that goes on from a parent line into only some of its nested lines is refused by `d`,
   `x` and `p` ("does not fit in this list" or "does not fit at this position"), and nothing
-  changes; `c` there empties the parent line and the nested lines it covers. A range may
+  changes; `c` there empties the parent line and the nested lines it covers, unless one of
+  those is itself a parent line whose nested items the range does not all cover, which `c`
+  refuses too. A range may
   cross list items but not table cells. When what is left of the last block would join the first, the
   two must be the same kind of block (type, heading level and code language) in the same
   place: two headings of
@@ -39,14 +41,21 @@ A `.md` file opens in ReUI's rich-text editor (`rich-text-editor-2`, Tiptap) rat
   yanked whole list put by `p` or `P` on a list item's line goes into that item's list as
   siblings, before it or after it and its nested items, as items of that list (a bullet
   item put in a numbered list is numbered); a plain item and a task item do not mix, so that
-  put is refused. A
+  put is refused. A yanked whole quote put by `p` or `P` on a line that sits directly
+  in a quote puts what the quote holds at that line's depth, so a quote never lands inside
+  a copy of itself; on a list item's line, in a quote or not, it puts each of the quote's
+  lines as a paragraph in that item; anywhere else it puts the quote. A visual `p` of it
+  takes its lines where the range starts or ends partway through a block, and puts it at
+  the depth of the lines it covers when they all sit in one quote. A
   visual `p` puts the register's lines where the covered lines were: after the kept lines of
   the first block, else before
   those of the last block, else in the first block; a register block that would join a
   block of another kind is refused. `o` in a wrapped paragraph and a `p` of yanked lines add a
-  source line, or a hard break in a paragraph that already uses them or in a table cell, and
-  a `p` of yanked lines on a heading adds a paragraph after it, since a Markdown heading
-  holds one line. ⌘B
+  source line, or a hard break in a paragraph that already uses them or in a table cell; a
+  `p` of yanked lines on a heading adds a paragraph after it, since a Markdown heading
+  holds one line, and on a task item's line it makes each of that item's lines a paragraph
+  and adds the yanked lines as paragraphs among them, since a saved task item keeps no
+  second source line. ⌘B
   is always the editor's, bold where bold applies, so it never reaches the shell's
   sidebar toggle. ⌘K opens the link field in the format bubble. ⇧⌥↓ duplicates the
   caret's block (VS Code's copy line down; the block menu's Duplicate says so), since ⌘D

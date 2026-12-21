@@ -3031,9 +3031,13 @@ describe('Vim line ranges over a note’s source lines', () => {
     }
     expect(feedback).not.toHaveBeenCalled()
     expect(saved(ed)).toBe(want)
+    expect(ed.state.doc.check()).toBeUndefined()
     const reloaded = note(saved(ed)).ed
     expect(reloaded.getJSON()).toEqual(ed.getJSON())
     expect(saved(reloaded)).toBe(want)
+    const again = note(saved(reloaded)).ed
+    expect(again.getJSON()).toEqual(ed.getJSON())
+    expect(saved(again)).toBe(want)
     key(ed, 'u')
     expect(saved(ed)).toBe(markdown)
   }
@@ -3067,6 +3071,78 @@ describe('Vim line ranges over a note’s source lines', () => {
     ['2 p', '- q\n\nz', 'z', '- q\n\nz\n\n- q\n- q', ['q', 'y y']],
     ['V p', '- x\n\nz\n\n- a', 'z', '- x\n- a\n- a', YANK_A],
   ])('puts a list as one list joined to its neighbours: %s on %j', expectEdit)
+
+  const QUOTE = '> q\n\nz'
+  const QUOTES = '> one\n>\n> two\n\nz'
+  it.for<Edit>([
+    ['p', QUOTE, 'q', '> q\n>\n> q\n\nz', ['q', 'y y']],
+    ['P', QUOTE, 'q', '> q\n>\n> q\n\nz', ['q', 'y y']],
+    ['2 p', QUOTE, 'q', '> q\n>\n> q\n>\n> q\n\nz', ['q', 'y y']],
+    ['p', QUOTE, 'z', '> q\n\nz\n\n> q', ['q', 'y y']],
+    ['p', QUOTES, 'one', '> one\n>\n> one\n>\n> two\n>\n> two\n\nz', ['one', 'y j']],
+    ['P', QUOTES, 'two', '> one\n>\n> one\n>\n> two\n>\n> two\n\nz', ['one', 'y j']],
+    [
+      '2 P',
+      QUOTES,
+      'one',
+      '> one\n>\n> two\n>\n> one\n>\n> two\n>\n> one\n>\n> two\n\nz',
+      ['one', 'y j'],
+    ],
+    ['p', QUOTES, 'z', '> one\n>\n> two\n\nz\n\n> one\n>\n> two', ['one', 'y j']],
+  ])('puts a yanked whole quote inside a quote as its lines: %s on %j', expectEdit)
+
+  const quoteItems = (marker: string, at: string, keys: string, lines: string[]) => {
+    const put = Array.from({ length: keys.startsWith('2') ? 2 : 1 }, () => lines).flat()
+    const [first, ...rest] = keys.endsWith('P') ? [...put, at] : [at, ...put]
+    return [`${marker} ${first}`, ...rest].join('\n\n  ')
+  }
+  it.for<Edit>(
+    [
+      ['> q', ['q'], ['q', 'y y']],
+      ['> q1\n> q2', ['q1', 'q2'], ['q1', 'y j']],
+    ].flatMap(([quote, lines, yank]) =>
+      ['p', 'P', '2 p', '2 P'].flatMap((keys) => [
+        [
+          keys,
+          `${quote}\n\n- a\n- b`,
+          'a',
+          `${quote}\n\n${quoteItems('-', 'a', keys, lines as string[])}\n- b`,
+          yank,
+        ] as Edit,
+        [
+          keys,
+          `${quote}\n\n- [ ] a\n- [x] b`,
+          'a',
+          `${quote}\n\n${quoteItems('- [ ]', 'a', keys, lines as string[])}\n- [x] b`,
+          yank,
+        ] as Edit,
+        [
+          keys,
+          `${quote}\n\n- [ ] a\n- [x] b`,
+          'b',
+          `${quote}\n\n- [ ] a\n${quoteItems('- [x]', 'b', keys, lines as string[])}`,
+          yank,
+        ] as Edit,
+      ]),
+    ),
+  )('puts a yanked whole quote on a list item as paragraphs in it: %s on %j', expectEdit)
+
+  it.for<Edit>([
+    ['p', '> q\n\n1. a\n2. b', 'a', '> q\n\n1. a\n\n   q\n2. b', ['q', 'y y']],
+    ['P', '> q\n\n1. a\n2. b', 'a', '> q\n\n1. q\n\n   a\n2. b', ['q', 'y y']],
+  ])('puts a yanked whole quote on a numbered item as a paragraph in it: %s on %j', expectEdit)
+
+  it.for<Edit>([
+    ['p', '> > x\n\nz', 'x', '> > x\n> >\n> > x\n\nz', ['x', 'y y']],
+    ['P', '> > x\n\nz', 'x', '> > x\n> >\n> > x\n\nz', ['x', 'y y']],
+    ['V p', '> > x\n\nz', 'x', '> > x\n\nz', ['x', 'y y']],
+    ['p', '> > x\n\nz', 'z', '> > x\n\nz\n\n> > x', ['x', 'y y']],
+  ])('puts a yanked nested quote at the depth of the line put on: %s on %j', expectEdit)
+
+  it.for<Edit>([
+    ['V j p', '> q1\n> q2\n\n> one', 'q2', '> q1\n> q1\n> q2', ['q1', 'y j']],
+    ['V j p', 'first\n\n> q1\n> q2', 'first', '> q1\n> q2\n> q2', ['q1', 'y j']],
+  ])('puts a yanked whole quote over lines that join blocks as its lines: %s on %j', expectEdit)
 
   it('cuts lines across a paragraph between the two it joins', () => {
     expectEdit(['d 2 j', 'a  \nb\n\nmid\n\nc\nd', 'b', 'a  \nd'])
