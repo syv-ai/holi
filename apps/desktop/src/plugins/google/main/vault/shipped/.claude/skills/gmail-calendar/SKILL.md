@@ -303,10 +303,11 @@ IANA time zone (a refusal names the right one). A time the clocks skip or
 repeat on a daylight saving night is refused: pick another.
 Repeat every recipient of the draft: the user's approval shows the command, so
 it must name who gets the mail and when, and Holi refuses the command when the
-recipients or the zone do not match. Write the command plainly, one `holi`
-command with literal values and no variables, substitutions or pipes, or the
-approval cannot show the time and the recipients and says only that it could
-not read them. Nothing is sent when you run it. Tell the user the three limits:
+recipients or the zone do not match. Write the command plainly and on its own: one `holi`
+command with literal values and nothing else in the same Bash call, no other
+command before or after it, no variables, substitutions, pipes, braces or
+wildcards, or the approval cannot show the time and the recipients and says
+only that it could not read them. Nothing is sent when you run it. Tell the user the three limits:
 it goes out only while Holi is running and online on this computer; a time that
 is missed is held for them in Mail under Scheduled and never sent late; and
 editing the draft after scheduling holds it too, so change the draft first and

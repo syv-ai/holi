@@ -12,18 +12,23 @@ interface Decision {
   hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string }
 }
 
-async function decide(payload: unknown): Promise<Decision & { code: number; stdout: string }> {
+async function decide(
+  payload: unknown,
+): Promise<Decision & { code: number; stdout: string; kind: string | null }> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [GATE])
     let stdout = ''
+    let stderr = ''
     child.stdout.on('data', (c: Buffer) => (stdout += c.toString('utf8')))
+    child.stderr.on('data', (c: Buffer) => (stderr += c.toString('utf8')))
     child.on('error', reject)
     child.on('close', (code) => {
       let parsed: Decision = {}
       try {
         parsed = JSON.parse(stdout) as Decision
       } catch {}
-      resolve({ ...parsed, code: code ?? 0, stdout })
+      const kind = /^holi-google-send-gate: (\S+)$/m.exec(stderr)?.[1] ?? null
+      resolve({ ...parsed, code: code ?? 0, stdout, kind })
     })
     child.stdin.end(typeof payload === 'string' ? payload : JSON.stringify(payload), 'utf8')
   })
@@ -576,21 +581,25 @@ describe('the claude.ai Gmail connector', () => {
 })
 
 describe('scheduling a draft', () => {
-  const reasonOf = async (command: string) =>
-    (await decide(bash(command))).hookSpecificOutput?.permissionDecisionReason ?? ''
+  const S =
+    'holi google send --draft r456 --at 2026-12-25T09:00 --zone Europe/Copenhagen --to ada@syv.ai'
+  const asked = async (command: string) => {
+    const decision = await decide(bash(command))
+    return {
+      decision: decisionOf(decision),
+      kind: decision.kind,
+      reason: decision.hookSpecificOutput?.permissionDecisionReason ?? '',
+    }
+  }
 
   it('asks with the recipients and the exact local date, time and time zone', async () => {
-    const decision = await decide(
-      bash(
-        'holi google send --draft r1 --at 2026-12-22T08:00 --zone Europe/Copenhagen --to ada@syv.ai --cc bo@syv.ai',
-      ),
-    )
-    expect(decisionOf(decision)).toBe('ask')
-    const reason = decision.hookSpecificOutput?.permissionDecisionReason ?? ''
+    const { decision, kind, reason } = await asked(`${S} --cc bo@syv.ai`)
+    expect(decision).toBe('ask')
+    expect(kind).toBe('schedule')
     for (const shown of [
-      'Tuesday',
-      '22 December 2026',
-      '08:00',
+      'Friday',
+      '25 December 2026',
+      '09:00',
       'Europe/Copenhagen',
       'To: ada@syv.ai',
       'Cc: bo@syv.ai',
@@ -598,64 +607,77 @@ describe('scheduling a draft', () => {
       expect(reason).toContain(shown)
   })
 
-  const SEND = 'holi google send --draft r1 --zone Europe/Copenhagen --to ada@syv.ai'
-
-  it('says so when the time or the recipients cannot be read', async () => {
-    expect(await reasonOf('holi google send --draft r1 --at tomorrow --to ada@syv.ai')).toContain(
-      'could not read',
-    )
-    expect(
-      await reasonOf('holi google send --draft r1 --at 2026-12-22T08:00 --zone Europe/Copenhagen'),
-    ).toContain('could not read')
-  })
-
-  it('shows no time when another part of the command carries one too', async () => {
-    const reason = await reasonOf(`true --at 2026-12-22T08:00 && ${SEND} --at 2031-01-01T03:00`)
-    expect(reason).toContain('could not read')
-    expect(reason).not.toContain('2026')
-    expect(reason).not.toContain('2031')
-  })
-
   it('reads the options as the shell hands them to Holi, quotes and tabs included', async () => {
-    for (const hidden of ["--b'c'c eve@syv.ai", '--bcc\teve@syv.ai', '"--bcc" eve@syv.ai'])
-      expect(await reasonOf(`${SEND} --at 2026-12-22T08:00 ${hidden}`)).toContain('Bcc: eve@syv.ai')
-    const quoted = await reasonOf(`${SEND} --a't' '2026-12-22 08:00'`)
-    expect(quoted).toContain('22 December 2026 at 08:00')
-  })
-
-  it('never shows a schedule it cannot be sure of', async () => {
-    for (const command of [
-      `${SEND} --at 2026-12-22T08:00 $EXTRA`,
-      `${SEND} --at 2026-12-22T08:00 $(cat more)`,
-      `${SEND} --at 2026-12-22T08:00 --at 2031-01-01T03:00`,
-      `${SEND} --at 2026-12-22T08:00 --vault ada/other`,
-      `${SEND} --at 2026-12-22T08:00 -- --bcc eve@syv.ai`,
-      `${SEND} --at 2026-12-22T08:00 --{bcc,cc} eve@syv.ai`,
-      `echo --bcc eve@syv.ai | xargs ${SEND} --at 2026-12-22T08:00`,
-      `${SEND} --at 2026-13-45T08:00`,
-    ]) {
-      const reason = await reasonOf(command)
-      expect(reason, command).toContain('could not read')
-      expect(reason, command).not.toContain('To: ada@syv.ai')
+    for (const hidden of ["--b'c'c eve@syv.ai", '--bcc\teve@syv.ai', '"--bcc" eve@syv.ai']) {
+      const { kind, reason } = await asked(`${S} ${hidden}`)
+      expect(kind, hidden).toBe('schedule')
+      expect(reason, hidden).toContain('Bcc: eve@syv.ai')
     }
+    const quoted = await asked(
+      "holi google send --draft r456 --zone Europe/Copenhagen --to ada@syv.ai --a't' '2026-12-25 09:00'",
+    )
+    expect(quoted.kind).toBe('schedule')
+    expect(quoted.reason).toContain('25 December 2026 at 09:00')
+    expect((await asked(`${S} --replace`)).kind).toBe('schedule')
   })
 
-  it('says it cannot tell now from later when the options are hidden', async () => {
+  it.each([
+    `holi google send {--draft,r123}; ${S}`,
+    `holi() { command holi google send {--draft,r123}; }; ${S}`,
+    `${S}; echo hi | holi google reply T1 --all`,
+    `${S} && holi google api POST gmail/v1/users/me/drafts/send`,
+    `${S}; holi {google,send,--draft,r123}`,
+    `${S} & holi google send {--to,evil@x.com,--subject,hi}`,
+    `shopt -s expand_aliases\nalias holi='holi google send --draft r123;'\n${S}`,
+    `echo x | ${S}`,
+    `true --at 2026-12-22T08:00 && ${S}`,
+    `${S} $EXTRA`,
+    `${S} $(cat more)`,
+    `${S} --at 2031-01-01T03:00`,
+    `${S} --to eve@syv.ai`,
+    `${S} --vault ada/other`,
+    `${S} --json`,
+    `${S} -- --bcc eve@syv.ai`,
+    `${S} --{bcc,cc} eve@syv.ai`,
+    `${S} --bcc -x@syv.ai`,
+    `${S} --cc *@syv.ai`,
+    `${S} <<EOF\nbody\nEOF`,
+    `${S} < body.txt`,
+    `${S} &`,
+    'holi google send --draft r456 --at 2026-13-45T09:00 --zone Europe/Copenhagen --to ada@syv.ai',
+    'holi google send --draft r456 --at tomorrow --zone Europe/Copenhagen --to ada@syv.ai',
+    'holi google send --draft r456 --at 2026-12-25T09:00 --zone Europe/Copenhagen',
+    'holi google send --draft r456 --at 2026-12-25T09:00 --to ada@syv.ai',
+  ])('shows no time or recipient it cannot be sure of: %s', async (command) => {
+    const { decision, kind, reason } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(kind).toBe('unreadable')
+    for (const value of ['2026', '2031', 'ada@syv.ai', 'eve@syv.ai', 'Europe/Copenhagen'])
+      expect(reason).not.toContain(value)
+  })
+
+  it.each([
+    'holi google send --draft r456 {--at,2026-12-25T09:00} --zone Europe/Copenhagen --to ada@syv.ai',
+    'holi google send --draft r456 $EXTRA',
+    'holi google send --draft r456 $(cat more)',
+    'holi google send --draft r456 "$EXTRA"',
+    'holi google send --draft r456 --a[t] 2026-12-25T09:00',
+  ])('does not call it a plain send when a time could be hidden: %s', async (command) => {
+    expect((await asked(command)).kind).toBe('send-or-schedule')
+  })
+
+  it('calls a send with nothing hidden a plain send', async () => {
     for (const command of [
-      'holi google send --draft r1 $EXTRA',
-      'holi google send --draft r1 $(cat more)',
-      'holi google send --draft r1 --{at,zone}=x',
+      'holi google send --draft r456',
+      "echo 'Is $5 ok? [yes]' | holi google send --to ada@syv.ai --subject 'Lunch {today}?'",
     ])
-      expect(await reasonOf(command), command).toContain(
-        'cannot tell whether it sends the mail now',
-      )
-    expect(await reasonOf('holi google send --draft r1')).not.toContain('cannot tell whether')
+      expect((await asked(command)).kind, command).toBe('send')
   })
 
   it('says when the new time replaces one the draft already has', async () => {
-    expect(await reasonOf(`${SEND} --at 2026-12-22T08:00 --replace`)).toContain(
-      'replaces the time this draft is already scheduled for',
-    )
-    expect(await reasonOf(`${SEND} --at 2026-12-22T08:00`)).not.toContain('replaces')
+    const replacing = (await asked(`${S} --replace`)).reason
+    const first = (await asked(S)).reason
+    expect(replacing).not.toBe(first)
+    expect(replacing.length).toBeGreaterThan(first.length)
   })
 })

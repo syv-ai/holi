@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 
+let kind = null
+
 function decide(decision, reason) {
+  if (kind !== null) process.stderr.write(`holi-google-send-gate: ${kind}\n`)
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -66,26 +69,42 @@ const attachmentsOf = (command) => {
 }
 
 const UNREADABLE_SCHEDULE =
-  'This may schedule a draft to be sent later from your account, but Holi could not read ' +
-  'the time, the time zone and the recipients out of this command with certainty, so it ' +
-  'shows none of them. Allow it only if you know exactly what it sends, to whom and when. ' +
-  'Holi asks every time, even if you have allowed this command before.'
+  'This sends mail from your account, now or at a later time: Holi could not read out of ' +
+  'this command with certainty whether it sends a draft at once or schedules one, nor the ' +
+  'time, the time zone and the recipients, so it shows none of them. Allow it only if you ' +
+  'know exactly what it sends, to whom and when. Holi asks every time, even if you have ' +
+  'allowed this command before.'
 
-const SCHEDULE_WORD = /^--(?:at|zone|to|cc|bcc|draft|replace)(?:=|$)/
 const SCHEDULE_VALUE = /^[A-Za-z0-9@._+:\/,-]+$/
 
+function unquoted(code) {
+  let out = ''
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i]
+    if (c === '\\') {
+      i++
+    } else if (c === "'" || (c === '$' && code[i + 1] === "'")) {
+      if (c === '$') i++
+      for (i++; i < code.length && code[i] !== "'"; i++) if (c === '$' && code[i] === '\\') i++
+    } else if (c === '"') {
+      for (i++; i < code.length && code[i] !== '"'; i++) {
+        if (code[i] === '\\') i++
+        else if (code[i] === '$' || code[i] === '`') out += code[i]
+      }
+    } else {
+      out += c
+    }
+  }
+  return out
+}
+
+const opaque = (command) => /[`${}*?[\]]/.test(unquoted(codeOf(command).code))
+
 function scheduleWords(command) {
-  if (command.includes('<<') || /[\uE000\uE100\uE101]/.test(command)) return null
+  if (command.includes('<<') || /[\uE000\uE100\uE101]/.test(command) || opaque(command)) return null
   const words = asTheShellReads(command)
-  if (EXPANDS.test(words)) return null
-  const stages = words
-    .replace(/&>/g, '>')
-    .replace(/\d*[<>]&[\d-]+/g, ' ')
-    .split(/[|;&()\n]/)
-    .map(stageWords)
-    .filter((tokens) => tokens.some((token) => SCHEDULE_WORD.test(token)))
-  if (stages.length !== 1) return null
-  const tokens = stages[0]
+  if (/[|;&()<>\n\r#!]/.test(words) || EXPANDS.test(words)) return null
+  const tokens = words.split(/[ \t]+/).filter(Boolean)
   if (!HOLI_WORD.test(tokens[0]) || tokens[1] !== 'google' || tokens[2] !== 'send') return null
   const read = { draft: [], at: [], zone: [], to: [], cc: [], bcc: [] }
   let replace = false
@@ -124,7 +143,11 @@ function scheduleWords(command) {
 
 function scheduleOf(command) {
   const schedule = scheduleWords(command)
-  if (schedule === null) return UNREADABLE_SCHEDULE
+  if (schedule === null) {
+    kind = 'unreadable'
+    return UNREADABLE_SCHEDULE
+  }
+  kind = 'schedule'
   const date = schedule.day.toLocaleDateString('en-GB', {
     weekday: 'long',
     day: 'numeric',
@@ -145,17 +168,15 @@ function scheduleOf(command) {
 }
 
 function laterOf(command) {
-  const words = asTheShellReads(command)
-  const tokens = words.split(/[\s|;&()\uE000]+/)
+  const tokens = asTheShellReads(command).split(/[\s|;&()\uE000]+/)
   if (tokens.some((token) => token === '--at' || token.startsWith('--at='))) return 'scheduled'
-  return EXPANDS.test(words) || tokens.some((token) => /^-.*[{}*?[\]~]/.test(token))
-    ? 'unknown'
-    : 'now'
+  return opaque(command) ? 'unknown' : 'now'
 }
 
 const MAIL_PROMPT = (command, _next, verb) => {
   const later = verb === 'send' ? laterOf(command) : 'now'
   if (later === 'scheduled') return scheduleOf(command)
+  kind = later === 'unknown' ? 'send-or-schedule' : 'send'
   return (
     `This sends mail from your account. ${audienceOf(command, verb)}${attachmentsOf(command)} ` +
     'It cannot be recalled, so Holi asks every time — even if you have allowed ' +
