@@ -293,21 +293,30 @@ the draft and sends it from this computer at that time:
 ```sh
 holi google draft-read <draftId>         # its recipients, to repeat below
 holi google send --draft <draftId> --at 2026-12-22T08:00 --zone Europe/Copenhagen \
-  --to ada@syv.ai [--cc bo@syv.ai] [--bcc cy@syv.ai]
+  --to ada@syv.ai [--cc bo@syv.ai] [--bcc cy@syv.ai] [--replace]
 holi google scheduled                    # what is scheduled or held, with ids
-holi google cancel-scheduled <id>        # the draft stays in Gmail
+holi google cancel-scheduled <id>        # stops it and hands it to the user
 ```
 
 `--at` is local wall time, `YYYY-MM-DDTHH:MM`, and `--zone` is this computer's
-IANA time zone (a refusal names the right one).
+IANA time zone (a refusal names the right one). A time the clocks skip or
+repeat on a daylight saving night is refused: pick another.
 Repeat every recipient of the draft: the user's approval shows the command, so
 it must name who gets the mail and when, and Holi refuses the command when the
-recipients or the zone do not match. Nothing is sent when you run it. Tell the
-user the three limits: it goes out only while Holi is running and online on
-this computer; a time that is missed is held for them in Mail under Scheduled
-and never sent late; and editing the draft after scheduling holds it too, so
-change the draft first and schedule last. To move a time, cancel and schedule
-again. `scheduled` and `cancel-scheduled` never ask.
+recipients or the zone do not match. Write the command plainly, one `holi`
+command with literal values and no variables, substitutions or pipes, or the
+approval cannot show the time and the recipients and says only that it could
+not read them. Nothing is sent when you run it. Tell the user the three limits:
+it goes out only while Holi is running and online on this computer; a time that
+is missed is held for them in Mail under Scheduled and never sent late; and
+editing the draft after scheduling holds it too, so change the draft first and
+schedule last.
+
+A draft that already has a time is refused unless you add `--replace`, which
+the approval then says. `cancel-scheduled` does not delete anything: the
+message stops, Holi tells the user, and they send it, give it a new time or
+remove it in Mail. You cannot send or reschedule a held message for them.
+`scheduled` and `cancel-scheduled` never ask.
 
 **Prefer `draft` unless the user asked you to send.** A draft reaches nobody,
 needs no confirmation, and leaves them one click from sending — so "write Ada a

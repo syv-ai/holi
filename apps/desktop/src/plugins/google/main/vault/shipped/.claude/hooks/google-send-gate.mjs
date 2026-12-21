@@ -65,23 +65,67 @@ const attachmentsOf = (command) => {
   return paths.length ? ` It attaches: ${paths.join(', ')}.` : ''
 }
 
-function scheduleOf(command) {
-  const options = [...command.matchAll(/--(at|zone|to|cc|bcc)[= ]+(?:"([^"]+)"|'([^']+)'|(\S+))/g)]
-    .map((m) => [m[1], m[2] ?? m[3] ?? m[4]])
-  const all = (name) => options.filter(([key]) => key === name).map(([, value]) => value)
-  const when = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/.exec(all('at')[0] ?? '')
-  const zone = all('zone')[0]
-  const audience = [['To', 'to'], ['Cc', 'cc'], ['Bcc', 'bcc']]
-    .filter(([, name]) => all(name).length > 0)
-    .map(([label, name]) => `${label}: ${all(name).join(', ')}`)
-  const day = when && new Date(Date.UTC(Number(when[1]), Number(when[2]) - 1, Number(when[3])))
-  if (!when || !zone || audience.length === 0 || Number.isNaN(day.getTime())) {
-    return (
-      'This schedules a draft to be sent later from your account. Holi could not read the ' +
-      'time, the time zone or the recipients out of this command, so check it before allowing.'
-    )
+const UNREADABLE_SCHEDULE =
+  'This may schedule a draft to be sent later from your account, but Holi could not read ' +
+  'the time, the time zone and the recipients out of this command with certainty, so it ' +
+  'shows none of them. Allow it only if you know exactly what it sends, to whom and when. ' +
+  'Holi asks every time, even if you have allowed this command before.'
+
+const SCHEDULE_WORD = /^--(?:at|zone|to|cc|bcc|draft|replace)(?:=|$)/
+const SCHEDULE_VALUE = /^[A-Za-z0-9@._+:\/,-]+$/
+
+function scheduleWords(command) {
+  if (command.includes('<<') || /[\uE000\uE100\uE101]/.test(command)) return null
+  const words = asTheShellReads(command)
+  if (EXPANDS.test(words)) return null
+  const stages = words
+    .replace(/&>/g, '>')
+    .replace(/\d*[<>]&[\d-]+/g, ' ')
+    .split(/[|;&()\n]/)
+    .map(stageWords)
+    .filter((tokens) => tokens.some((token) => SCHEDULE_WORD.test(token)))
+  if (stages.length !== 1) return null
+  const tokens = stages[0]
+  if (!HOLI_WORD.test(tokens[0]) || tokens[1] !== 'google' || tokens[2] !== 'send') return null
+  const read = { draft: [], at: [], zone: [], to: [], cc: [], bcc: [] }
+  let replace = false
+  for (let i = 3; i < tokens.length; i++) {
+    const option = /^--([a-z]+)(?:=(.*))?$/s.exec(tokens[i])
+    if (option === null) return null
+    const [, name, inline] = option
+    if (name === 'replace' && inline === undefined) {
+      replace = true
+      continue
+    }
+    if (!Object.hasOwn(read, name)) return null
+    const value = (inline ?? tokens[++i] ?? '').replaceAll('\uE000', name === 'at' ? ' ' : '\uE000')
+    if (!(name === 'at' ? /^[0-9T: -]+$/ : SCHEDULE_VALUE).test(value) || value.startsWith('-')) return null
+    read[name].push(value)
   }
-  const date = day.toLocaleDateString('en-GB', {
+  const { draft, at, zone, to, cc, bcc } = read
+  if (draft.length !== 1 || at.length !== 1 || zone.length !== 1 || to.length > 1) return null
+  const when = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/.exec(at[0])
+  if (when === null) return null
+  const day = new Date(Date.UTC(Number(when[1]), Number(when[2]) - 1, Number(when[3])))
+  if (
+    day.getUTCMonth() !== Number(when[2]) - 1 ||
+    day.getUTCDate() !== Number(when[3]) ||
+    Number(when[4]) > 23 ||
+    Number(when[5]) > 59
+  )
+    return null
+  const listed = (values) => values.flatMap((value) => value.split(',')).filter(Boolean)
+  const audience = [['To', listed(to)], ['Cc', listed(cc)], ['Bcc', listed(bcc)]]
+    .filter(([, people]) => people.length > 0)
+    .map(([label, people]) => `${label}: ${people.join(', ')}`)
+  if (audience.length === 0) return null
+  return { day, time: `${when[4]}:${when[5]}`, zone: zone[0], audience, replace }
+}
+
+function scheduleOf(command) {
+  const schedule = scheduleWords(command)
+  if (schedule === null) return UNREADABLE_SCHEDULE
+  const date = schedule.day.toLocaleDateString('en-GB', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
@@ -89,20 +133,39 @@ function scheduleOf(command) {
     timeZone: 'UTC',
   })
   return (
-    `This schedules a draft to be sent from your account on ${date} at ${when[4]}:${when[5]}, ` +
-    `${zone} time. ${audience.join('. ')}. Holi refuses it unless these are the ` +
-    "draft's recipients and this computer's time zone. It goes out only while Holi is running " +
-    'and online on this computer: a missed time is held for you and never sent late, and a ' +
-    'draft that changes before then is held too. You can cancel it in Mail, under Scheduled, ' +
-    'until it goes out. Holi asks every time, even if you have allowed this command before.'
+    `This schedules a draft to be sent from your account on ${date} at ${schedule.time}, ` +
+    `${schedule.zone} time. ${schedule.audience.join('. ')}. ` +
+    (schedule.replace ? 'It replaces the time this draft is already scheduled for. ' : '') +
+    "Holi refuses it unless these are the draft's recipients and this computer's time zone. " +
+    'It goes out only while Holi is running and online on this computer: a missed time is ' +
+    'held for you and never sent late, and a draft that changes before then is held too. ' +
+    'You can cancel it in Mail, under Scheduled, until it goes out. Holi asks every time, ' +
+    'even if you have allowed this command before.'
   )
 }
 
-const MAIL_PROMPT = (command, _next, verb) =>
-  verb === 'send' && /--at\b/.test(command) ? scheduleOf(command) :
-  `This sends mail from your account. ${audienceOf(command, verb)}${attachmentsOf(command)} ` +
-  'It cannot be recalled, so Holi asks every time — even if you have allowed ' +
-  'this command before. The message text is on stdin and is not shown here.'
+function laterOf(command) {
+  const words = asTheShellReads(command)
+  const tokens = words.split(/[\s|;&()\uE000]+/)
+  if (tokens.some((token) => token === '--at' || token.startsWith('--at='))) return 'scheduled'
+  return EXPANDS.test(words) || tokens.some((token) => /^-.*[{}*?[\]~]/.test(token))
+    ? 'unknown'
+    : 'now'
+}
+
+const MAIL_PROMPT = (command, _next, verb) => {
+  const later = verb === 'send' ? laterOf(command) : 'now'
+  if (later === 'scheduled') return scheduleOf(command)
+  return (
+    `This sends mail from your account. ${audienceOf(command, verb)}${attachmentsOf(command)} ` +
+    'It cannot be recalled, so Holi asks every time — even if you have allowed ' +
+    'this command before. The message text is on stdin and is not shown here.' +
+    (later === 'unknown'
+      ? ' Part of this command comes from a variable, a substitution or a pattern, so Holi ' +
+        'cannot tell whether it sends the mail now or schedules it for a later time.'
+      : '')
+  )
+}
 
 const REACHES_A_HUMAN = {
   send: MAIL_PROMPT,
