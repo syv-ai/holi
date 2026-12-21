@@ -10,6 +10,8 @@ import {
 import {
   CalendarDaysIcon,
   ChevronDownIcon,
+  ClockIcon,
+  EllipsisIcon,
   FilePenIcon,
   InboxIcon,
   Columns2Icon,
@@ -24,6 +26,7 @@ import {
   XIcon,
 } from 'lucide-react'
 import { useAtomValue } from 'jotai'
+import { toast } from 'sonner'
 import { selectedGoogleAccountIdAtom } from '../account'
 import { useMailLabels } from '../use-mail-labels'
 import { MAIL_LABEL_NAMES, type MailLabelState } from '../../shared/mail-labels'
@@ -34,6 +37,7 @@ import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -61,6 +65,12 @@ import { ThreadMenu, type ThreadActions } from '../thread-menu'
 import { useErrorToast } from '../use-error-toast'
 import { CatchUpButton, type CatchUpControl } from './catch-up-button'
 import { listStamp } from '../mail-stamp'
+import { useTimeFormat } from '../calendar/calendar-settings'
+import type { TimeFormat } from '../calendar/calendar-format'
+import { explainWriteFailure } from '../google-errors'
+import { holdCopy, scheduledStatus } from '../scheduled-send-copy'
+import { SendLaterDialog } from '../send-later-dialog'
+import type { ScheduledSend, ScheduledSendOutcome } from '../../shared/scheduled-send'
 import { MailMarkerStatus } from '../mail-marker-icon'
 import type { MailMarkerStatus as MarkerState } from '../use-mail-markers'
 import { MAILBOXES, initialsOf, type MailFolder } from './data'
@@ -69,12 +79,13 @@ import { senderIconUrl } from './sender-icon'
 import type { DraftSummary, MailState, ThreadSummary } from './use-mail'
 import { useMailListViewport } from './use-mail-list-viewport'
 
-type MailView = 'inbox' | 'sent' | 'drafts' | 'unread' | 'starred'
+type MailView = 'inbox' | 'sent' | 'drafts' | 'scheduled' | 'unread' | 'starred'
 
 const MAIL_VIEWS: { id: MailView; label: string; folder: MailFolder; unread: boolean }[] = [
   { id: 'inbox', label: 'Inbox', folder: 'inbox', unread: false },
   { id: 'sent', label: 'Sent', folder: 'sent', unread: false },
   { id: 'drafts', label: 'Drafts', folder: 'drafts', unread: false },
+  { id: 'scheduled', label: 'Scheduled', folder: 'scheduled', unread: false },
   { id: 'unread', label: 'Unread', folder: 'inbox', unread: true },
   { id: 'starred', label: 'Starred', folder: 'starred', unread: false },
 ]
@@ -319,6 +330,85 @@ function DraftItem({ draft, onClick }: { draft: DraftSummary; onClick: () => voi
   )
 }
 
+function ScheduledItem({
+  entry,
+  clock,
+  onOpen,
+  onSendNow,
+  onReschedule,
+  onCancel,
+}: {
+  entry: ScheduledSend
+  clock: TimeFormat
+  onOpen: () => void
+  onSendNow: () => void
+  onReschedule: () => void
+  onCancel: () => void
+}) {
+  const held = entry.state === 'held'
+  const sending = entry.state === 'sending'
+  const gone = entry.hold === 'draft-gone'
+  const approved = !sending && !gone && entry.hold !== 'draft-changed'
+  const people = [...entry.to, ...entry.cc, ...entry.bcc].join(', ')
+  return (
+    <DropdownMenu>
+      <MailRow
+        id={`scheduled-${entry.id}`}
+        isSelected={false}
+        onClick={() => {
+          if (!sending && !gone) onOpen()
+        }}
+      >
+        <div className="flex w-2 shrink-0" />
+        <Avatar size="sm" className="mt-0.5 shrink-0">
+          <AvatarFallback className="text-xs font-semibold">
+            <ClockIcon className="size-3.5" aria-hidden="true" />
+          </AvatarFallback>
+        </Avatar>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="mb-1 flex items-center justify-between gap-1">
+            <span className="type-body truncate leading-tight font-medium">{people}</span>
+            <Badge variant={held ? 'warning' : 'secondary'}>
+              {held ? 'Held' : sending ? 'Sending' : 'Scheduled'}
+            </Badge>
+          </div>
+          <div className="mb-1 grid">
+            <p className="text-foreground min-w-0 truncate type-caption leading-tight">
+              {entry.subject === '' ? '(no subject)' : entry.subject}
+            </p>
+          </div>
+          <div className="flex min-w-0 items-start gap-2">
+            <p className="type-caption line-clamp-2 min-w-0 flex-1 leading-snug">
+              {scheduledStatus(entry, clock)}
+            </p>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Actions for the message to ${people}`}
+                disabled={sending}
+                onClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => event.stopPropagation()}
+              >
+                <EllipsisIcon aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+          </div>
+        </div>
+      </MailRow>
+      <DropdownMenuContent align="end">
+        {approved && <DropdownMenuItem onSelect={onSendNow}>Send now</DropdownMenuItem>}
+        {approved && <DropdownMenuItem onSelect={onReschedule}>Reschedule</DropdownMenuItem>}
+        {!approved && !gone && <DropdownMenuItem onSelect={onOpen}>Open draft</DropdownMenuItem>}
+        <DropdownMenuItem onSelect={onCancel}>
+          {gone ? 'Remove' : held ? 'Cancel' : 'Cancel schedule'}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 function MailSkeleton({ label, measureRef }: { label: string; measureRef?: Ref<HTMLDivElement> }) {
   return (
     <div role="status" aria-label={label}>
@@ -373,7 +463,7 @@ interface MailListProps {
 
   onSelectTab: (folder: MailFolder, unreadOnly: boolean) => void
   onCompose: () => void
-  onOpenDraft: (draft: DraftSummary) => void
+  onOpenDraft: (draftId: string) => void
   onOpenConnections: () => void
   catchUp: CatchUpControl
 
@@ -397,12 +487,15 @@ export function MailList({
   onToggleLayout,
 }: MailListProps) {
   const accountSub = useAtomValue(selectedGoogleAccountIdAtom) ?? null
+  const clock = useTimeFormat()
+  const ownList = mail.showsDrafts || mail.showsScheduled
+  const [rescheduling, setRescheduling] = useState<ScheduledSend | null>(null)
   const [query, setQuery] = useState(mail.searchQuery)
   const rowIds = mail.list.kind === 'ready' ? mail.list.threads.map((thread) => thread.id) : []
   const labels = useMailLabels({
     remote: mail.remote,
     accountSub,
-    ids: mail.showsDrafts ? [] : rowIds,
+    ids: ownList ? [] : rowIds,
   })
   const viewport = useMailListViewport(
     visible,
@@ -446,7 +539,7 @@ export function MailList({
 
   useErrorToast('mail-write', mail.writeError, { onClose: mail.dismissWriteError })
   const partial =
-    mail.list.kind === 'ready' && !mail.showsDrafts
+    mail.list.kind === 'ready' && !ownList
       ? mail.list.recoveryError !== undefined
         ? {
             message: mail.list.recoveryError,
@@ -478,7 +571,82 @@ export function MailList({
           },
   })
 
+  const { scheduled } = mail
+  useErrorToast(
+    'mail-held',
+    scheduled.held === 0 || mail.showsScheduled
+      ? null
+      : scheduled.held === 1
+        ? 'A scheduled message was not sent.'
+        : `${scheduled.held} scheduled messages were not sent.`,
+    {
+      tone: 'warning',
+      action: { label: 'Review', onClick: () => onSelectTab('scheduled', false) },
+    },
+  )
+  const settle = (work: Promise<ScheduledSendOutcome | void>, done: string) =>
+    work.then(
+      (result) => {
+        if (result?.outcome === 'held') toast.warning(holdCopy(result.hold))
+        else if (result?.outcome !== 'unchanged') toast.success(done)
+        return true
+      },
+      (error: unknown) => {
+        mail.reportError(explainWriteFailure(error))
+        return false
+      },
+    )
+
   const body = (() => {
+    if (mail.showsScheduled) {
+      const { state } = scheduled
+      if (state.kind === 'loading')
+        return <MailSkeleton label="Loading scheduled messages" measureRef={viewport.rowRef} />
+      if (state.kind === 'error')
+        return (
+          <ListMessage
+            alert
+            icon={<MailXIcon aria-hidden="true" />}
+            title="Couldn’t load your scheduled messages"
+            description={state.message}
+            action={
+              <Button variant="outline" size="xs" onClick={scheduled.reload}>
+                Try again
+              </Button>
+            }
+          />
+        )
+      if (state.sends.length === 0)
+        return (
+          <ListMessage
+            icon={<ClockIcon aria-hidden="true" />}
+            title="Nothing scheduled"
+            description="A message you choose to send later waits here until it goes out."
+            action={
+              <Button variant="outline" size="xs" onClick={onCompose}>
+                <SquarePlusIcon aria-hidden="true" />
+                Compose
+              </Button>
+            }
+          />
+        )
+      return (
+        <div role="list" aria-label="Scheduled">
+          {state.sends.map((entry) => (
+            <ScheduledItem
+              key={entry.id}
+              entry={entry}
+              clock={clock}
+              onOpen={() => onOpenDraft(entry.draftId)}
+              onSendNow={() => void settle(scheduled.sendNow(entry.id), 'Message sent.')}
+              onReschedule={() => setRescheduling(entry)}
+              onCancel={() => void settle(scheduled.cancel(entry.id), 'Schedule cancelled.')}
+            />
+          ))}
+        </div>
+      )
+    }
+
     if (mail.showsDrafts) {
       const drafts = mail.drafts
       if (drafts.kind === 'loading')
@@ -514,7 +682,11 @@ export function MailList({
       return (
         <div role="list" aria-label="Drafts">
           {drafts.drafts.map((draft) => (
-            <DraftItem key={draft.draftId} draft={draft} onClick={() => onOpenDraft(draft)} />
+            <DraftItem
+              key={draft.draftId}
+              draft={draft}
+              onClick={() => onOpenDraft(draft.draftId)}
+            />
           ))}
         </div>
       )
@@ -647,9 +819,11 @@ export function MailList({
         ? 'sent'
         : mail.folder === 'drafts'
           ? 'drafts'
-          : mail.unreadOnly
-            ? 'unread'
-            : 'inbox'
+          : mail.folder === 'scheduled'
+            ? 'scheduled'
+            : mail.unreadOnly
+              ? 'unread'
+              : 'inbox'
   const navigationRef = useRef<HTMLDivElement>(null)
   const viewsRef = useRef<HTMLDivElement>(null)
   const [viewsFit, setViewsFit] = useState(true)
@@ -773,7 +947,7 @@ export function MailList({
             </Tooltip>
 
             {}
-            {!mail.showsDrafts && <MailLabelFilter mail={mail} visible={visible} />}
+            {!ownList && <MailLabelFilter mail={mail} visible={visible} />}
 
             {onToggleLayout !== undefined && (
               <Tooltip>
@@ -843,6 +1017,19 @@ export function MailList({
           </div>
         </TabsContent>
       </div>
+      <SendLaterDialog
+        open={rescheduling !== null}
+        onOpenChange={(open) => {
+          if (!open) setRescheduling(null)
+        }}
+        title="Reschedule"
+        initial={rescheduling?.sendAt}
+        onSchedule={(sendAt) =>
+          rescheduling === null
+            ? Promise.resolve(false)
+            : settle(scheduled.reschedule(rescheduling.id, sendAt), 'Message rescheduled.')
+        }
+      />
     </Tabs>
   )
 }

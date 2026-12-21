@@ -58,8 +58,8 @@ The mail-state and send-consent decisions are recorded in
   “Pick a thread” use the shared `EmptyState`. Failed writes appear above the list.
 - **Meeting invitations in Mail** use the same cards in both readers. A calendar
 - **Mail** (`renderer/mail/`, the `mail` destination) is ReUI's app shell: the
-  account and the thread list, whose navigation offers Inbox, Sent, Drafts, Unread
-  and Starred as peer views beside the open thread by default. When the full row does
+  account and the thread list, whose navigation offers Inbox, Sent, Drafts, Scheduled,
+  Unread and Starred as peer views beside the open thread by default. When the full row does
   not fit its available width, it becomes a dropdown. Search and personal-label
   filtering remain in the list toolbar. A row is a whole conversation, shown by its
   latest message (sender, preview and time). In Sent (not a search from it) the

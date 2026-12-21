@@ -2170,7 +2170,7 @@ test('mail views collapse together and return after resizing without losing sele
   try {
     render(<MailShell />)
     await screen.findByRole('list', { name: 'Inbox' })
-    const names = ['Inbox', 'Sent', 'Drafts', 'Unread', 'Starred']
+    const names = ['Inbox', 'Sent', 'Drafts', 'Scheduled', 'Unread', 'Starred']
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(names)
     const resize = async () => {
       await act(async () => {

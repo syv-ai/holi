@@ -5,7 +5,7 @@ import { useMail } from '../renderer/mail/use-mail'
 
 vi.mock('@/plugin-api', () => ({ activeRemoteAtom: atom('owner/vault') }))
 vi.mock('../renderer/google-cap', () => ({
-  googleCap: { contacts: async () => [], sendAs: async () => [] },
+  googleCap: { contacts: async () => [], sendAs: async () => [], scheduled: async () => [] },
 }))
 vi.mock('../renderer/mail/use-mail-list', () => ({
   useMailList: () => ({

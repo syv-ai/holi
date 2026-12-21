@@ -19,6 +19,7 @@ vi.mock('../renderer/google-cap', () => ({
     mailLabelThreads: labelled,
     contacts: async () => [],
     sendAs: async () => [],
+    scheduled: async () => [],
     mailCounts: async () => ({ unread: 0, total: 0 }),
   },
 }))

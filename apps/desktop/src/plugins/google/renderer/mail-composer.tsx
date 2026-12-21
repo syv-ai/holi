@@ -54,6 +54,7 @@ import { renderMailMarkdown } from './mail-markdown'
 import { mailHtmlToMarkdown } from './mail-unmarkdown'
 import { sanitizeMailHtml } from './mail-html'
 import { describeSendFailure, type SendFailure } from './mail-send-failure'
+import { SendLaterDialog } from './send-later-dialog'
 import { useErrorToast } from './use-error-toast'
 import type { MailAddress } from './mail-types'
 import type { MailAttachment } from '../shared/types'
@@ -84,6 +85,7 @@ export interface MailComposerProps {
   sendAs?: string[]
   suggestions?: MailAddress[]
   onSent: (draft: { id: string | null }) => void
+  onScheduled?: () => void
   onDiscarded: () => void
   onClose: () => void
   onReconnect?: () => void
@@ -113,6 +115,7 @@ export function MailComposer({
   sendAs = [],
   suggestions = [],
   onSent,
+  onScheduled,
   onDiscarded,
   onClose,
   onReconnect,
@@ -513,6 +516,50 @@ export function MailComposer({
       if (mountedRef.current) setSending(false)
     }
   }, [onSent, payload, save, threadId, forwardOf, vault])
+
+  const [choosingTime, setChoosingTime] = useState(false)
+  const sendLater = useCallback(
+    async (sendAt: number): Promise<boolean> => {
+      if (
+        sendingRef.current ||
+        discardingRef.current ||
+        departingRef.current ||
+        loadingRef.current ||
+        selectingAttachmentsRef.current
+      )
+        return false
+      sendingRef.current = true
+      setSending(true)
+      setFailure(null)
+      setFailedOperation(null)
+      try {
+        if (draftRef.current === null) dirtyRef.current = true
+        if (dirtyRef.current) {
+          try {
+            await save()
+          } catch {
+            return false
+          }
+        }
+        if (accountSubRef.current === null || draftRef.current === null)
+          throw new Error('No Google account is connected to this vault.')
+        await googleCap.scheduleSend(vault(), {
+          expectedAccountSub: accountSubRef.current,
+          draftId: draftRef.current,
+          sendAt,
+        })
+        if (mountedRef.current) onScheduled?.()
+        return true
+      } catch (error: unknown) {
+        if (mountedRef.current) setFailure({ ...describeSendFailure(error), action: null })
+        return false
+      } finally {
+        sendingRef.current = false
+        if (mountedRef.current) setSending(false)
+      }
+    },
+    [onScheduled, save, vault],
+  )
 
   const attemptSend = (): void => {
     if (subject.trim() === '' && !confirmingSubject) {
@@ -1015,6 +1062,16 @@ export function MailComposer({
             Send
           </Button>
         )}
+        {onScheduled !== undefined && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canSend}
+            onClick={() => setChoosingTime(true)}
+          >
+            Send later
+          </Button>
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -1049,6 +1106,14 @@ export function MailComposer({
           </Button>,
           sendActionTarget,
         )}
+      {onScheduled !== undefined && (
+        <SendLaterDialog
+          open={choosingTime}
+          onOpenChange={setChoosingTime}
+          title="Send later"
+          onSchedule={sendLater}
+        />
+      )}
       {sendActionTarget != null && (
         <ConfirmDialog
           open={confirmingSubject}

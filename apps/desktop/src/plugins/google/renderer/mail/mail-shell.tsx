@@ -614,6 +614,10 @@ function MailAccountShell({
         sendAs={mail.sendAs}
         suggestions={mail.contacts}
         onSent={() => finishComposition(composition.identity, true)}
+        onScheduled={() => {
+          finishComposition(composition.identity, false)
+          mail.scheduled.reload()
+        }}
         onDiscarded={() => finishComposition(composition.identity, false)}
         onClose={() => finishComposition(composition.identity, false)}
         onReconnect={openConnections}
@@ -649,7 +653,7 @@ function MailAccountShell({
         })
       }}
       onCompose={() => startCompose()}
-      onOpenDraft={openDraft}
+      onOpenDraft={startCompose}
       onOpenConnections={openConnections}
       catchUp={catchUp}
       threadActions={threadActions}
