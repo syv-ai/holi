@@ -79,11 +79,13 @@ export function DateField({
   value,
   onSelect,
   disabled,
+  from,
 }: {
   id?: string
   value: string
   onSelect: (iso: string) => void
   disabled?: boolean
+  from?: Date
 }) {
   const selected = new Date(`${value}T00:00:00`)
   return (
@@ -105,6 +107,7 @@ export function DateField({
           selected={selected}
           defaultMonth={selected}
           weekStartsOn={WEEK_STARTS_ON}
+          disabled={from === undefined ? undefined : { before: from }}
           onSelect={(date: Date | undefined) => date && onSelect(localDate(date))}
         />
       </PopoverContent>

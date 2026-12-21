@@ -287,6 +287,44 @@ makes Gmail delete the draft as it sends, so "draft it" then "send it" ends with
 exactly one message. Take no body on stdin with `--draft`: the draft already has
 one.
 
+**To send a draft later, add `--at`.** Gmail's API cannot schedule, so Holi keeps
+the draft and sends it from this computer at that time:
+
+```sh
+holi google draft-read <draftId>         # its recipients, to repeat below
+holi google send --draft <draftId> --at 2026-12-22T08:00 --zone Europe/Copenhagen \
+  --to ada@syv.ai [--cc bo@syv.ai] [--bcc cy@syv.ai] [--replace]
+holi google scheduled                    # what is scheduled or held, with ids
+holi google cancel-scheduled <id>        # stops it and hands it to the user
+```
+
+`--at` is local wall time, `YYYY-MM-DDTHH:MM`, and `--zone` is this computer's
+IANA time zone (a refusal names the right one). A time the clocks skip or
+repeat on a daylight saving night is refused: pick another.
+Repeat every recipient of the draft: the user's approval shows the command, so
+it must name who gets the mail and when, and Holi refuses the command when the
+recipients or the zone do not match. Write every `send` as the examples
+here do: one `holi google send` command alone in its Bash call, each value
+written out, in single or double quotes where it has spaces. A composed send
+takes its body from a here-document with a quoted delimiter (`<<'EOF'`), never
+from a pipe. The command starts with the bare word `holi`, not a path to it. Nothing else may be in
+the call: no other command before or after it, no `cd … &&`, no variable,
+substitution, brace or wildcard, no backslash but one that ends a line to
+continue it, no `--json`, `--account`, `--vault` or `--body`, and no redirection
+but a trailing `2>&1`; a trailing `# comment` is fine. Written any other way, the approval cannot say whether the mail goes now
+or later, shows no time and recipients for a scheduled one, and tells the user
+it could not read the command. Nothing is sent when you run it. Tell the user the three limits:
+it goes out only while Holi is running and online on this computer; a time that
+is missed is held for them in Mail under Scheduled and never sent late; and
+editing the draft after scheduling holds it too, so change the draft first and
+schedule last.
+
+A draft that already has a time is refused unless you add `--replace`, which
+the approval then says. `cancel-scheduled` does not delete anything: the
+message stops, Holi tells the user, and they send it, give it a new time or
+remove it in Mail. You cannot send or reschedule a held message for them.
+`scheduled` and `cancel-scheduled` never ask.
+
 **Prefer `draft` unless the user asked you to send.** A draft reaches nobody,
 needs no confirmation, and leaves them one click from sending — so "write Ada a
 reply about the budget" means `draft`, and only "send it" means `send`. When you

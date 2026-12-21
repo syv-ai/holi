@@ -1,0 +1,732 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { rename } from 'node:fs/promises'
+import { join } from 'node:path'
+import { CapabilityError, jsonFileStore } from '../../../main/plugin-api'
+import { GoogleApiError, isUncertainGoogleWrite } from './api'
+import type { DraftBody } from './gmail'
+import {
+  localInstant,
+  localInstantProblem,
+  type ScheduledSend,
+  type ScheduledSendHold,
+  type ScheduledSendOutcome,
+} from '../shared/scheduled-send'
+
+const VERSION = 1
+/** @public */
+export const SEND_GRACE_MS = 5 * 60_000
+/** @public */
+export const UNCONFIRMED_SETTLE_MS = 60_000
+
+const HOLDS: readonly ScheduledSendHold[] = [
+  'missed',
+  'draft-changed',
+  'draft-gone',
+  'account-changed',
+  'unconfirmed',
+  'refused',
+  'cancelled-by-agent',
+]
+
+interface ScheduleFile {
+  version: 1
+  vaults: Record<string, ScheduledSend[]>
+}
+
+export class ScheduledSendNotDispatched extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ScheduledSendNotDispatched'
+  }
+}
+
+class UnreadableSchedule extends Error {
+  constructor(readonly newer: boolean) {
+    super('invalid Google scheduled sends')
+    this.name = 'UnreadableSchedule'
+  }
+}
+
+export interface ScheduledMailbox {
+  isCurrent(): boolean
+  readDraft(draftId: string): Promise<DraftBody>
+  sendDraft(draftId: string, ready: () => void): Promise<void>
+}
+
+export interface AgentConfirmation {
+  at: string
+  zone: string
+  to: readonly string[]
+  cc: readonly string[]
+  bcc: readonly string[]
+  replace: boolean
+}
+
+type ScheduleRequest = { connectionId: string; draftId: string } & (
+  { origin: 'ui'; sendAt: number } | { origin: 'agent'; confirmed: AgentConfirmation }
+)
+
+interface ScheduledSendsDeps {
+  userData: string
+  mailbox(remote: string, connectionId: string): Promise<ScheduledMailbox | null>
+  now?: () => number
+  zone?: () => string
+  log?: (message: string) => void
+}
+
+export interface ScheduledSends {
+  list(remote: string): Promise<ScheduledSend[]>
+  schedule(remote: string, request: ScheduleRequest): Promise<ScheduledSend>
+  reschedule(remote: string, id: string, sendAt: number): Promise<ScheduledSendOutcome>
+  cancel(remote: string, id: string, by: 'person' | 'agent'): Promise<ScheduledSend | null>
+  sendNow(remote: string, id: string): Promise<ScheduledSendOutcome>
+  runDue(remote: string, signal?: AbortSignal): Promise<void>
+  holdConnection(connectionId: string): Promise<void>
+  leaving<T>(
+    connectionId: string,
+    draftId: string,
+    how: 'send' | 'discard',
+    work: () => Promise<T>,
+    options?: { mayHaveGone?: boolean },
+  ): Promise<T>
+  announceHeld(remote: string): Promise<ScheduledSend[]>
+  onChange(listener: (remote: string) => void): () => void
+  onHeld(listener: (remote: string) => void): () => void
+  onLost(listener: () => void): () => void
+}
+
+function sendTiming(sendAt: number, now: number): 'early' | 'due' | 'missed' {
+  if (now < sendAt) return 'early'
+  return now - sendAt <= SEND_GRACE_MS ? 'due' : 'missed'
+}
+
+const addresses = (list: readonly { email: string }[]): string[] =>
+  list.map((address) => address.email.trim().toLowerCase()).sort()
+
+function draftFingerprint(draft: DraftBody): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        draft.threadId,
+        draft.from,
+        draft.replyTo,
+        addresses(draft.to),
+        addresses(draft.cc),
+        addresses(draft.bcc),
+        draft.subject,
+        draft.text,
+        draft.html,
+        draft.attachments.map((part) => [
+          part.filename,
+          part.mimeType,
+          part.disposition ?? null,
+          part.contentId ?? null,
+          createHash('sha256').update(part.data).digest('hex'),
+        ]),
+      ]),
+    )
+    .digest('hex')
+}
+
+function isEntry(value: unknown): value is ScheduledSend {
+  if (typeof value !== 'object' || value === null) return false
+  const entry = value as Record<string, unknown>
+  const strings = (list: unknown) =>
+    Array.isArray(list) && list.every((item) => typeof item === 'string')
+  return (
+    ['id', 'connectionId', 'draftId', 'fingerprint', 'timeZone', 'subject'].every(
+      (key) => typeof entry[key] === 'string',
+    ) &&
+    typeof entry.sendAt === 'number' &&
+    Number.isFinite(entry.sendAt) &&
+    typeof entry.createdAt === 'number' &&
+    strings(entry.to) &&
+    strings(entry.cc) &&
+    strings(entry.bcc) &&
+    (entry.origin === 'ui' || entry.origin === 'agent') &&
+    (entry.state === 'scheduled' ||
+      entry.state === 'sending' ||
+      (entry.state === 'held' && HOLDS.includes(entry.hold as ScheduledSendHold))) &&
+    (entry.detail === undefined || typeof entry.detail === 'string') &&
+    (entry.claimedAt === undefined || typeof entry.claimedAt === 'number') &&
+    (entry.announced === undefined || entry.announced === true)
+  )
+}
+
+function parse(raw: unknown, text: string | null): ScheduleFile {
+  if (raw === null && text === null) return { version: VERSION, vaults: {} }
+  const file = raw as { version?: unknown; vaults?: unknown } | null
+  if (typeof file?.version === 'number' && file.version > VERSION)
+    throw new UnreadableSchedule(true)
+  if (
+    typeof file !== 'object' ||
+    file === null ||
+    file.version !== VERSION ||
+    typeof file.vaults !== 'object' ||
+    file.vaults === null ||
+    !Object.values(file.vaults).every((list) => Array.isArray(list) && list.every(isEntry))
+  )
+    throw new UnreadableSchedule(false)
+  return file as ScheduleFile
+}
+
+const sameSet = (left: readonly string[], right: readonly string[]): boolean => {
+  const a = [...new Set(left.map((value) => value.trim().toLowerCase()))].sort()
+  const b = [...new Set(right.map((value) => value.trim().toLowerCase()))].sort()
+  return a.length === b.length && a.every((value, index) => value === b[index])
+}
+
+const RECONNECT = 'Reconnect the Google account this was scheduled from, then try again.'
+const SENDING = 'That message is being sent right now.'
+
+const describe = (error: unknown): string => {
+  if (!(error instanceof Error)) return 'unknown error'
+  const code = (error as { code?: unknown }).code
+  return typeof code === 'string' ? `${error.name} (${code})` : error.name
+}
+
+const NEWER =
+  'The scheduled messages on this computer were written by a newer Holi. Update Holi to see ' +
+  'them. Nothing is sent until then, and the drafts are still in Gmail.'
+const STUCK =
+  'Holi cannot read its list of scheduled messages on this computer, and could not set the ' +
+  'damaged file aside. Nothing is scheduled or sent from it until that folder can be written.'
+const NOT_SETTLED = 'Holi does not know yet whether this was sent. Wait a minute, then try again.'
+const SEND_MAY_REPEAT =
+  'This message was scheduled and may already have been sent. Check Sent first. To send it ' +
+  'anyway, use Send now under Scheduled in Mail.'
+const DRAFT_GONE = 'The draft is no longer in Gmail. It may already have been sent: check Sent.'
+const unreadable = (error: unknown): boolean =>
+  error instanceof CapabilityError && (error.message === NEWER || error.message === STUCK)
+
+const MAY_HAVE_GONE =
+  'This message may already have been sent, so it cannot be given a new time. Check Sent, ' +
+  'then send it now or remove it under Scheduled.'
+
+const sameEntry = (left: ScheduledSend, right: ScheduledSend): boolean =>
+  left.hold === right.hold &&
+  left.sendAt === right.sendAt &&
+  left.fingerprint === right.fingerprint &&
+  left.claimedAt === right.claimedAt
+
+export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
+  const now = deps.now ?? (() => Date.now())
+  const zone = deps.zone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone)
+  const log = deps.log ?? ((message: string) => console.warn(`[google scheduled send] ${message}`))
+  const file = join(deps.userData, 'google-scheduled-sends.json')
+  const store = jsonFileStore<ScheduleFile>(file, parse, { mode: 0o600 })
+  const listeners = new Set<(remote: string) => void>()
+  const heldListeners = new Set<(remote: string) => void>()
+  const lostListeners = new Set<() => void>()
+  const inFlight = new Map<string, symbol>()
+  const ticks = new Map<string, { pending: Promise<void>; rerun: boolean; signal?: AbortSignal }>()
+  let lostUntold = false
+  const refusalsLogged = new Set<string>()
+
+  async function recovering<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work()
+    } catch (error) {
+      if (!(error instanceof UnreadableSchedule)) throw error
+      if (error.newer) throw new CapabilityError('UNAVAILABLE', NEWER)
+      const setAside = await rename(file, `${file}.unreadable-${now()}`).then(
+        () => true,
+        () => false,
+      )
+      if (!setAside) throw new CapabilityError('UNAVAILABLE', STUCK)
+      log('the list of scheduled messages was unreadable and has been set aside')
+      if (lostListeners.size === 0) lostUntold = true
+      for (const listener of lostListeners) listener()
+      return work()
+    }
+  }
+
+  const entriesOf = async (remote: string): Promise<ScheduledSend[]> =>
+    (await recovering(() => store.read())).vaults[remote] ?? []
+
+  async function change(
+    remote: string,
+    edit: (entries: ScheduledSend[]) => ScheduledSend[] | null,
+  ): Promise<void> {
+    let wrote = false
+    await recovering(() =>
+      store.update((current) => {
+        wrote = false
+        const next = edit(current.vaults[remote] ?? [])
+        if (next === null) return current
+        wrote = true
+        const vaults = { ...current.vaults }
+        if (next.length === 0) delete vaults[remote]
+        else vaults[remote] = next
+        return { version: VERSION, vaults }
+      }),
+    )
+    if (wrote) {
+      for (const listener of listeners) listener(remote)
+    }
+  }
+
+  const toldHeld = (remote: string) => {
+    for (const listener of heldListeners) listener(remote)
+  }
+
+  const find = async (remote: string, id: string): Promise<ScheduledSend> => {
+    const entry = (await entriesOf(remote)).find((item) => item.id === id)
+    if (!entry) throw new CapabilityError('NOT_FOUND', 'That scheduled message is gone.')
+    return entry
+  }
+
+  async function move(
+    remote: string,
+    seen: ScheduledSend,
+    to: (entry: ScheduledSend) => ScheduledSend | null,
+    matched?: () => void,
+  ): Promise<ScheduledSend | null> {
+    let moved: ScheduledSend | null = null
+    await change(remote, (entries) => {
+      moved = null
+      const entry = entries.find((item) => item.id === seen.id)
+      if (!entry || !sameEntry(entry, seen)) return null
+      matched?.()
+      const next = to(entry)
+      moved = next ?? entry
+      return entries.flatMap((item) => (item.id !== seen.id ? [item] : next === null ? [] : [next]))
+    })
+    return moved
+  }
+
+  const held = (
+    entry: ScheduledSend,
+    hold: ScheduledSendHold,
+    told: 'told' | 'untold',
+    detail?: string,
+  ): ScheduledSend => {
+    const { detail: _detail, hold: _hold, announced: _announced, claimedAt, ...rest } = entry
+    return {
+      ...rest,
+      state: 'held',
+      hold,
+      ...(told === 'told' ? { announced: true as const } : {}),
+      ...(detail === undefined ? {} : { detail }),
+      ...(hold === 'unconfirmed' && claimedAt !== undefined ? { claimedAt } : {}),
+    }
+  }
+
+  const waiting = (entry: ScheduledSend, sendAt = entry.sendAt): ScheduledSend => {
+    const {
+      detail: _detail,
+      hold: _hold,
+      claimedAt: _claimedAt,
+      announced: _announced,
+      ...rest
+    } = entry
+    return { ...rest, state: 'scheduled', sendAt }
+  }
+
+  async function approvedDraft(
+    entry: ScheduledSend,
+    mailbox: ScheduledMailbox,
+  ): Promise<ScheduledSendHold | null> {
+    let draft: DraftBody
+    try {
+      draft = await mailbox.readDraft(entry.draftId)
+    } catch (error) {
+      if (error instanceof GoogleApiError && error.code === 'not-found') return 'draft-gone'
+      throw error
+    }
+    return draftFingerprint(draft) === entry.fingerprint ? null : 'draft-changed'
+  }
+
+  async function deliver(
+    remote: string,
+    seen: ScheduledSend,
+    options: { onTime: boolean; signal?: AbortSignal },
+  ): Promise<ScheduledSendOutcome> {
+    const told = options.onTime ? 'untold' : 'told'
+    const hold = async (
+      from: ScheduledSend,
+      reason: ScheduledSendHold,
+      detail?: string,
+    ): Promise<ScheduledSendOutcome> =>
+      (await move(remote, from, (current) => held(current, reason, told, detail))) === null
+        ? { outcome: 'unchanged' }
+        : { outcome: 'held', hold: reason }
+
+    const mailbox = await deps.mailbox(remote, seen.connectionId)
+    if (mailbox === null) {
+      if (!options.onTime) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+      return hold(seen, 'account-changed')
+    }
+    const problem = await approvedDraft(seen, mailbox)
+    if (problem !== null) return hold(seen, problem)
+    if (options.signal?.aborted) return { outcome: 'unchanged' }
+
+    const mark = Symbol(seen.id)
+    try {
+      const claimed = await move(
+        remote,
+        seen,
+        (current) => {
+          const { detail: _detail, hold: _hold, announced: _announced, ...rest } = current
+          return { ...rest, state: 'sending', claimedAt: now() }
+        },
+        () => inFlight.set(seen.id, mark),
+      )
+      if (claimed === null) return { outcome: 'unchanged' }
+      if (options.signal?.aborted) {
+        await move(remote, claimed, () => seen)
+        return { outcome: 'unchanged' }
+      }
+      let stopped: 'missed' | 'account-changed' | null = null
+      const ready = () => {
+        if (!mailbox.isCurrent()) stopped = 'account-changed'
+        else if (options.onTime && sendTiming(seen.sendAt, now()) === 'missed') stopped = 'missed'
+        if (stopped !== null) throw new ScheduledSendNotDispatched('It was stopped before it left.')
+      }
+      try {
+        await mailbox.sendDraft(seen.draftId, ready)
+      } catch (error) {
+        const reason = stopped as 'missed' | 'account-changed' | null
+        if (reason !== null && options.onTime) return await hold(claimed, reason)
+        if (error instanceof ScheduledSendNotDispatched) {
+          await move(remote, claimed, () => seen)
+          if (options.onTime) throw error
+          throw new CapabilityError(
+            'UNAVAILABLE',
+            reason === null ? `${error.message} Nothing was sent.` : RECONNECT,
+          )
+        }
+        return error instanceof GoogleApiError
+          ? await hold(claimed, 'refused', error.message)
+          : await hold(claimed, 'unconfirmed')
+      }
+      await move(remote, claimed, () => null)
+      return { outcome: 'sent' }
+    } finally {
+      if (inFlight.get(seen.id) === mark) inFlight.delete(seen.id)
+    }
+  }
+
+  async function sweep(remote: string, signal?: AbortSignal): Promise<void> {
+    let newlyHeld = false
+    try {
+      for (const entry of await entriesOf(remote)) {
+        if (signal?.aborted) break
+        if (entry.state === 'sending') {
+          if (inFlight.has(entry.id)) continue
+          if (await move(remote, entry, (current) => held(current, 'unconfirmed', 'untold')))
+            newlyHeld = true
+          continue
+        }
+        if (entry.state !== 'scheduled') continue
+        const timing = sendTiming(entry.sendAt, now())
+        if (timing === 'early') continue
+        if (timing === 'missed') {
+          if (await move(remote, entry, (current) => held(current, 'missed', 'untold')))
+            newlyHeld = true
+          continue
+        }
+        try {
+          const result = await deliver(remote, entry, { onTime: true, signal })
+          if (result.outcome === 'held') newlyHeld = true
+        } catch (error) {
+          log(`a scheduled message could not go out yet: ${describe(error)}`)
+        }
+      }
+    } finally {
+      if (newlyHeld) toldHeld(remote)
+    }
+  }
+
+  return {
+    async list(remote) {
+      return [...(await entriesOf(remote))].sort((a, b) => a.sendAt - b.sendAt)
+    },
+
+    async schedule(remote, request) {
+      const mailbox = await deps.mailbox(remote, request.connectionId)
+      if (mailbox === null) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+      let draft: DraftBody
+      try {
+        draft = await mailbox.readDraft(request.draftId)
+      } catch (error) {
+        if (error instanceof GoogleApiError && error.code === 'not-found')
+          throw new CapabilityError('NOT_FOUND', 'That draft is not in Gmail.')
+        throw error
+      }
+      const to = addresses(draft.to)
+      const cc = addresses(draft.cc)
+      const bcc = addresses(draft.bcc)
+      if (to.length + cc.length + bcc.length === 0)
+        throw new CapabilityError('BAD_REQUEST', 'That draft has no recipients.')
+      const timeZone = zone()
+      let sendAt: number
+      if (request.origin === 'agent') {
+        const { confirmed } = request
+        if (confirmed.zone !== timeZone)
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            `--zone must be this computer's time zone, ${timeZone}`,
+          )
+        if (
+          !sameSet(confirmed.to, to) ||
+          !sameSet(confirmed.cc, cc) ||
+          !sameSet(confirmed.bcc, bcc)
+        )
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            'the recipients in the command are not the recipients of the draft: ' +
+              `repeat them exactly (--to ${to.join(',') || 'none'}` +
+              (cc.length === 0 ? '' : ` --cc ${cc.join(',')}`) +
+              (bcc.length === 0 ? '' : ` --bcc ${bcc.join(',')}`) +
+              ')',
+          )
+        const local = localInstant(confirmed.at, timeZone)
+        if (!local.ok)
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            local.reason === 'format'
+              ? '--at must be YYYY-MM-DDTHH:MM, local time'
+              : localInstantProblem(local.reason, timeZone),
+          )
+        sendAt = local.instant
+      } else sendAt = request.sendAt
+      if (!Number.isFinite(sendAt) || sendAt <= now())
+        throw new CapabilityError('BAD_REQUEST', 'Choose a time in the future.')
+      if (!mailbox.isCurrent()) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+      const entry: ScheduledSend = {
+        id: randomUUID(),
+        connectionId: request.connectionId,
+        draftId: request.draftId,
+        fingerprint: draftFingerprint(draft),
+        sendAt,
+        timeZone,
+        to,
+        cc,
+        bcc,
+        subject: draft.subject,
+        origin: request.origin,
+        createdAt: now(),
+        state: 'scheduled',
+      }
+      await change(remote, (entries) => {
+        const same = (item: ScheduledSend) =>
+          item.connectionId === entry.connectionId && item.draftId === entry.draftId
+        const existing = entries.filter(same)
+        if (existing.some((item) => item.state === 'sending'))
+          throw new CapabilityError('CONFLICT', SENDING)
+        if (existing.some((item) => item.hold === 'unconfirmed'))
+          throw new CapabilityError('CONFLICT', MAY_HAVE_GONE)
+        if (request.origin === 'agent' && request.confirmed.replace !== existing.length > 0)
+          throw new CapabilityError(
+            'CONFLICT',
+            existing.length > 0
+              ? 'that draft already has a scheduled time: add --replace to replace it, ' +
+                  'so the approval says so'
+              : 'that draft has no scheduled time to replace: leave out --replace',
+          )
+        return [...entries.filter((item) => !same(item)), entry]
+      })
+      return entry
+    },
+
+    async reschedule(remote, id, sendAt) {
+      if (!Number.isFinite(sendAt) || sendAt <= now())
+        throw new CapabilityError('BAD_REQUEST', 'Choose a time in the future.')
+      const entry = await find(remote, id)
+      if (entry.state === 'sending') throw new CapabilityError('CONFLICT', SENDING)
+      if (entry.hold === 'unconfirmed') throw new CapabilityError('CONFLICT', MAY_HAVE_GONE)
+      const mailbox = await deps.mailbox(remote, entry.connectionId)
+      if (mailbox === null) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+      const problem = await approvedDraft(entry, mailbox)
+      if (!mailbox.isCurrent()) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+      const next = await move(remote, entry, (current) =>
+        problem !== null
+          ? held(current, problem, 'told')
+          : { ...waiting(current, sendAt), timeZone: zone() },
+      )
+      if (next === null) return { outcome: 'unchanged' }
+      return problem === null ? { outcome: 'scheduled' } : { outcome: 'held', hold: problem }
+    },
+
+    async cancel(remote, id, by) {
+      let kept: ScheduledSend | null = null
+      let newlyHeld = false
+      await change(remote, (entries) => {
+        kept = null
+        newlyHeld = false
+        const entry = entries.find((item) => item.id === id)
+        if (!entry) {
+          if (by === 'agent')
+            throw new CapabilityError('NOT_FOUND', 'no scheduled message has that id')
+          return null
+        }
+        if (entry.state === 'sending') throw new CapabilityError('CONFLICT', SENDING)
+        if (by === 'person') return entries.filter((item) => item.id !== id)
+        if (entry.state === 'held') {
+          kept = entry
+          return null
+        }
+        const next = held(entry, 'cancelled-by-agent', 'untold')
+        kept = next
+        newlyHeld = true
+        return entries.map((item) => (item.id === id ? next : item))
+      })
+      if (newlyHeld) toldHeld(remote)
+      return kept
+    },
+
+    async sendNow(remote, id) {
+      const entry = await find(remote, id)
+      if (entry.state === 'sending') throw new CapabilityError('CONFLICT', SENDING)
+      if (
+        entry.hold === 'unconfirmed' &&
+        now() - (entry.claimedAt ?? entry.sendAt) < UNCONFIRMED_SETTLE_MS
+      )
+        throw new CapabilityError('CONFLICT', NOT_SETTLED)
+      return deliver(remote, entry, { onTime: false })
+    },
+
+    runDue(remote, signal) {
+      const running = ticks.get(remote)
+      if (running) {
+        running.rerun = true
+        running.signal = signal
+        return running.pending
+      }
+      const tick: { pending: Promise<void>; rerun: boolean; signal?: AbortSignal } = {
+        pending: Promise.resolve(),
+        rerun: false,
+        signal,
+      }
+      tick.pending = (async () => {
+        do {
+          tick.rerun = false
+          try {
+            await sweep(remote, tick.signal)
+          } catch (error) {
+            if (!unreadable(error)) throw error
+            const { message } = error as Error
+            if (!refusalsLogged.has(message)) log(message)
+            refusalsLogged.add(message)
+          }
+        } while (tick.rerun && tick.signal?.aborted !== true)
+      })().finally(() => {
+        ticks.delete(remote)
+      })
+      ticks.set(remote, tick)
+      return tick.pending
+    },
+
+    async holdConnection(connectionId) {
+      const mine = (item: ScheduledSend) =>
+        item.connectionId === connectionId && item.state === 'scheduled'
+      const vaults = (await recovering(() => store.read())).vaults
+      for (const remote of Object.keys(vaults)) {
+        if (!vaults[remote]!.some(mine)) continue
+        let newlyHeld = false
+        await change(remote, (entries) => {
+          newlyHeld = entries.some(mine)
+          return newlyHeld
+            ? entries.map((item) => (mine(item) ? held(item, 'account-changed', 'untold') : item))
+            : null
+        })
+        if (newlyHeld) toldHeld(remote)
+      }
+    },
+
+    async leaving<T>(
+      connectionId: string,
+      draftId: string,
+      how: 'send' | 'discard',
+      work: () => Promise<T>,
+      options: { mayHaveGone?: boolean } = {},
+    ): Promise<T> {
+      const mine = (item: ScheduledSend) =>
+        item.connectionId === connectionId && item.draftId === draftId
+      const vaults = await recovering(() => store.read()).then(
+        (read) => read.vaults,
+        (error: unknown) => {
+          if (unreadable(error)) return null
+          throw error
+        },
+      )
+      if (vaults === null) return work()
+      const remote = Object.keys(vaults).find((key) => vaults[key]!.some(mine))
+      const seen = remote === undefined ? undefined : vaults[remote]!.find(mine)
+      if (remote === undefined || seen === undefined) return work()
+      if (seen.state === 'sending') throw new CapabilityError('CONFLICT', SENDING)
+      if (how === 'send' && seen.hold === 'unconfirmed') {
+        if (now() - (seen.claimedAt ?? seen.sendAt) < UNCONFIRMED_SETTLE_MS)
+          throw new CapabilityError('CONFLICT', NOT_SETTLED)
+        if (options.mayHaveGone !== true) throw new CapabilityError('CONFLICT', SEND_MAY_REPEAT)
+        const mailbox = await deps.mailbox(remote, connectionId)
+        if (mailbox === null) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+        if ((await approvedDraft(seen, mailbox)) === 'draft-gone') {
+          await move(remote, seen, (current) => held(current, 'draft-gone', 'told'))
+          throw new CapabilityError('CONFLICT', DRAFT_GONE)
+        }
+      }
+      const mark = Symbol(seen.id)
+      try {
+        const claimed = await move(
+          remote,
+          seen,
+          (current) => ({ ...current, state: 'sending', claimedAt: now() }),
+          () => inFlight.set(seen.id, mark),
+        )
+        if (claimed === null)
+          throw new CapabilityError(
+            'CONFLICT',
+            'The schedule of that draft changed just now. Try again.',
+          )
+        let result: T
+        try {
+          result = await work()
+        } catch (error) {
+          await move(remote, claimed, (current) =>
+            how === 'send' && isUncertainGoogleWrite(error)
+              ? held(current, 'unconfirmed', 'told')
+              : seen,
+          )
+          throw error
+        }
+        await move(remote, claimed, () => null)
+        return result
+      } finally {
+        if (inFlight.get(seen.id) === mark) inFlight.delete(seen.id)
+      }
+    },
+
+    async announceHeld(remote) {
+      const untold = (item: ScheduledSend) => item.state === 'held' && item.announced !== true
+      let found: ScheduledSend[] = []
+      await change(remote, (entries) => {
+        found = entries.filter(untold)
+        return found.length === 0
+          ? null
+          : entries.map((item) => (untold(item) ? { ...item, announced: true as const } : item))
+      })
+      return found
+    },
+
+    onChange(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+
+    onHeld(listener) {
+      heldListeners.add(listener)
+      return () => heldListeners.delete(listener)
+    },
+
+    onLost(listener) {
+      lostListeners.add(listener)
+      if (lostUntold) {
+        lostUntold = false
+        listener()
+      }
+      return () => lostListeners.delete(listener)
+    },
+  }
+}

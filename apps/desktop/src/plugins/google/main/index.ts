@@ -17,6 +17,13 @@ import { createCalendarReminderReceipts } from './calendar-reminder-receipts'
 import { migrateMailMarkers } from './markers'
 import { startMailLabelTasks } from './mail-label-tasks'
 import { startMailLabelClassifier } from './mail-label-classifier'
+import {
+  SCHEDULED_SEND_NOTICE_EVENT,
+  SCHEDULED_SENDS_EVENT,
+  type ScheduledSendNotice,
+} from '../shared/scheduled-send'
+
+const SCHEDULED_SEND_TICK_MS = 20_000
 
 export const googleMain: MainPlugin = {
   info: GOOGLE_INFO,
@@ -49,7 +56,7 @@ export const googleMain: MainPlugin = {
   },
   async activate(ctx) {
     const ownerPromise = getGoogleOwner(ctx.userData, ctx.credentials)
-    const { accounts, dataForSession, mailInvitations, mailAttention, mailLabels } =
+    const { accounts, dataForSession, mailInvitations, mailAttention, mailLabels, scheduledSends } =
       await ownerPromise
     for (const connection of accounts.list(ctx.remote)) {
       const legacy = accounts.legacyConnection(ctx.remote, connection.sub)
@@ -106,6 +113,7 @@ export const googleMain: MainPlugin = {
       getWindow: ctx.window,
       dataFor,
       dataForSession,
+      scheduledSends,
       mailAttention: attention,
       settings: {
         read: readSettings,
@@ -126,6 +134,41 @@ export const googleMain: MainPlugin = {
       },
       overrides: async () => (await readSettings(ctx.root)).calendars,
     })
+
+    const unsubscribeScheduled = scheduledSends.onChange((remote) => {
+      if (remote === ctx.remote && !ctx.activationSignal.aborted)
+        ctx.emit(ctx.remote, SCHEDULED_SENDS_EVENT, {})
+    })
+    const unsubscribeHeld = scheduledSends.onHeld((remote) => {
+      if (remote !== ctx.remote || ctx.activationSignal.aborted) return
+      const notice: ScheduledSendNotice = { kind: 'held' }
+      ctx.emit(ctx.remote, SCHEDULED_SEND_NOTICE_EVENT, notice)
+      ctx.notify({
+        title: 'A scheduled email was not sent',
+        body: 'Open Mail to send, reschedule or remove.',
+      })
+    })
+    const unsubscribeLost = scheduledSends.onLost(() => {
+      if (ctx.activationSignal.aborted) return
+      const notice: ScheduledSendNotice = { kind: 'lost' }
+      ctx.emit(ctx.remote, SCHEDULED_SEND_NOTICE_EVENT, notice)
+      ctx.notify({
+        title: 'Scheduled emails were lost',
+        body: 'Holi could not read its list of scheduled emails. Nothing was sent, and the drafts are still in Gmail Drafts. Schedule them again in Mail.',
+      })
+    })
+    const sendDue = () =>
+      scheduledSends
+        .runDue(ctx.remote, ctx.activationSignal)
+        .catch((error) => console.warn(`[google scheduled send] ${String(error)}`))
+    const scheduledTimer = setInterval(() => void sendDue(), SCHEDULED_SEND_TICK_MS)
+    void sendDue()
+    const stopScheduled = () => {
+      clearInterval(scheduledTimer)
+      unsubscribeScheduled()
+      unsubscribeHeld()
+      unsubscribeLost()
+    }
 
     let stopped = false
     const unsubscribeLabels = mailLabels.subscribe(() => {
@@ -151,6 +194,7 @@ export const googleMain: MainPlugin = {
       return Promise.all([projectionStopped, classifierStop.then((stop) => stop())])
     }
     const onAbort = () => {
+      stopScheduled()
       void stopTriggers()
       void stopLabels()
     }
@@ -161,6 +205,7 @@ export const googleMain: MainPlugin = {
       stopped = true
       ctx.activationSignal.removeEventListener('abort', onAbort)
       disposeGoogleCapabilities(capabilities)
+      stopScheduled()
       await Promise.all([stopTriggers(), stopLabels()])
       await localEventUploads.dispose()
       await attention.stop()

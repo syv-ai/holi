@@ -12,6 +12,12 @@ import {
 import { googleConnectedAtom } from './account'
 import { ConnectionsSection } from './connections-section'
 import { mailLabelsChanged } from './use-mail-labels'
+import {
+  announceHeldScheduled,
+  scheduledSendNotice,
+  scheduledSendsChanged,
+} from './mail/use-scheduled-sends'
+import { SCHEDULED_SEND_NOTICE_EVENT, SCHEDULED_SENDS_EVENT } from '../shared/scheduled-send'
 import { CalendarView } from './calendar/calendar-view'
 import { CalendarSettingsSection } from './calendar/calendar-settings-section'
 import { MailShell } from './mail/mail-shell'
@@ -24,6 +30,8 @@ export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp
   events: {
     'mail-labels-changed': mailLabelsChanged,
     [MAIL_ATTENTION_EVENT]: mailAttentionChanged,
+    [SCHEDULED_SENDS_EVENT]: scheduledSendsChanged,
+    [SCHEDULED_SEND_NOTICE_EVENT]: scheduledSendNotice,
     [OPEN_MAIL_EVENT]: ({ remote, payload }, store) => {
       if (
         typeof payload !== 'object' ||
@@ -53,7 +61,10 @@ export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp
       store.set(openCalendarEventAtom, { ...request, remote })
     },
   },
-  vault: (remote, store) => startMailAttention(remote, store),
+  vault: (remote, store) => {
+    announceHeldScheduled(remote, store)
+    return startMailAttention(remote, store)
+  },
   sidebarApps: [
     {
       id: 'mail',

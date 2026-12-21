@@ -8,6 +8,8 @@ import { createMailAttention, type MailAttention } from './mail-attention'
 import { createMailMarkerStore } from './markers'
 import { openGoogleCache } from './cache'
 import { accountApi } from './account-api'
+import { createScheduledSends, type ScheduledSends } from './scheduled-send'
+import { holdScheduledOnAccountChange, scheduledMailboxes } from './scheduled-mailbox'
 import type { GoogleSession } from './session'
 import type { GoogleAccountsManager } from './accounts'
 import type { SafeStorageLike } from './token-store'
@@ -18,6 +20,7 @@ export type GoogleOwner = {
   dataForSession: (session: GoogleSession) => GoogleData
   mailLabels: ReturnType<typeof createMailLabels>
   mailAttention: MailAttention
+  scheduledSends: ScheduledSends
 }
 const owners = new Map<string, Promise<GoogleOwner>>()
 
@@ -112,9 +115,17 @@ export async function getGoogleOwner(
           }
         }
       })
+      const scheduledSends = createScheduledSends({
+        userData,
+        mailbox: scheduledMailboxes({ accounts }),
+      })
+      holdScheduledOnAccountChange(accounts, scheduledSends, (message) =>
+        console.warn(`[google scheduled send] ${message}`),
+      )
       return {
         accounts,
         dataForSession,
+        scheduledSends,
         mailAttention,
         mailLabels,
         mailInvitations: createMailInvitationSession(createMailInvitationStore(userData)),
