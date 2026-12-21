@@ -1,6 +1,8 @@
 import { Editor } from '@tiptap/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { createDocumentExtensions } from '../document-extensions'
 
 let editor: Editor | null = null
@@ -16,7 +18,7 @@ function open(markdown: string) {
     content: markdown,
     contentType: 'markdown',
   })
-  return editor
+  return checkedEditor(editor)
 }
 
 describe('merge conflict markdown', () => {
@@ -32,16 +34,7 @@ describe('merge conflict markdown', () => {
       'mergeConflict',
     )
     instance.destroy()
-    editor = new Editor({
-      extensions: createDocumentExtensions({
-        folder: 'notes',
-        placeholder: '',
-        onOpenLink: () => undefined,
-      }),
-      content: instance.getMarkdown(),
-      contentType: 'markdown',
-    })
-    expect(editor.getMarkdown()).toBe(source)
+    expect(open(instance.getMarkdown()).getMarkdown()).toBe(source)
   })
 
   it('saves edited conflict text and leaves ordinary markdown unaffected', () => {
@@ -52,15 +45,6 @@ describe('merge conflict markdown', () => {
     expect(instance.getMarkdown()).toContain('edited')
     expect(instance.getMarkdown()).not.toContain('old')
     instance.destroy()
-    editor = new Editor({
-      extensions: createDocumentExtensions({
-        folder: 'notes',
-        placeholder: '',
-        onOpenLink: () => undefined,
-      }),
-      content: 'A **normal** paragraph.',
-      contentType: 'markdown',
-    })
-    expect(editor.getMarkdown()).toBe('A **normal** paragraph.')
+    expect(open('A **normal** paragraph.').getMarkdown()).toBe('A **normal** paragraph.')
   })
 })

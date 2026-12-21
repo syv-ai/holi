@@ -11,6 +11,8 @@ import { EditorView } from '@codemirror/view'
 import { atom, createStore, Provider } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import { flushAllBuffers, freezeBuffers } from '@/lib/buffer-registry'
 import * as agentService from '@/state/agent-service'
@@ -246,7 +248,9 @@ function openTask(text = '# Report\n') {
 
 async function editorBox(path = PATH) {
   const title = path.split('/').pop()!.replace(/\.md$/, '')
-  return await screen.findByRole('textbox', { name: `${title} document` })
+  const box = await screen.findByRole('textbox', { name: `${title} document` })
+  checkedEditor((box as WithEditor).editor)
+  return box
 }
 
 function deferred<T>() {
@@ -1823,9 +1827,7 @@ test('refreshes an open local Markdown document when its snapshot metadata chang
       <DocumentView path={path} onOpen={() => undefined} />
     </Provider>,
   )
-  const editor = (await screen.findByRole('textbox', {
-    name: 'Draft.local document',
-  })) as WithEditor
+  const editor = (await editorBox(path)) as WithEditor
   files.set(path, '# Draft\n\nUpdated externally\n')
   act(() =>
     store.set(snapshotAtom, {
@@ -1878,7 +1880,7 @@ test.each([false, true])(
         <DocumentView path={taskPath} onOpen={() => undefined} />
       </Provider>,
     )
-    const box = await screen.findByRole('textbox', { name: 'task.plan document' })
+    const box = await editorBox(taskPath)
     const editor = (box as WithEditor).editor
     act(() => {
       editor.commands.setTextSelection(textPos(editor, 'Original', 3))
@@ -1920,9 +1922,7 @@ test.each([false, true])(
         <DocumentView path={taskPath} onOpen={() => undefined} />
       </Provider>,
     )
-    const editor = (
-      (await screen.findByRole('textbox', { name: 'task.plan document' })) as WithEditor
-    ).editor
+    const editor = ((await editorBox(taskPath)) as WithEditor).editor
     act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local'))
     const read = deferred<string>()
     const reading = vi.fn(() => read.promise)
@@ -1965,9 +1965,7 @@ test('a read that fails while a dirty flush is waiting cannot publish stale meta
       <DocumentView path={taskPath} onOpen={() => undefined} />
     </Provider>,
   )
-  const editor = (
-    (await screen.findByRole('textbox', { name: 'task.plan document' })) as WithEditor
-  ).editor
+  const editor = ((await editorBox(taskPath)) as WithEditor).editor
   act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local'))
   let rejectRead!: (error: Error) => void
   const pending = new Promise<string>((_resolve, reject) => {
@@ -2003,9 +2001,7 @@ test('a failed metadata read blocks stale writes and the next flush retries it',
       <DocumentView path={taskPath} onOpen={() => undefined} />
     </Provider>,
   )
-  const editor = (
-    (await screen.findByRole('textbox', { name: 'task.plan document' })) as WithEditor
-  ).editor
+  const editor = ((await editorBox(taskPath)) as WithEditor).editor
   act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local'))
   files.set(taskPath, after)
   readOverride = vi.fn().mockRejectedValue(new Error('metadata unavailable'))

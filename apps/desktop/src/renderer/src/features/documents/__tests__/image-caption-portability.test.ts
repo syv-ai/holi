@@ -2,6 +2,8 @@ import { Editor } from '@tiptap/react'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { afterEach, expect, it } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { createDocumentExtensions } from '../document-extensions'
 import { displaySrc } from '../media-src'
 import { addImageCaption, removeCodeCaption } from '../rich-text/document-figure'
@@ -13,7 +15,7 @@ function open(source: string, folder = 'notes') {
     content: source,
     contentType: 'markdown',
   })
-  editors.push(editor)
+  editors.push(checkedEditor(editor))
   return editor
 }
 afterEach(() => editors.splice(0).forEach((editor) => editor.destroy()))

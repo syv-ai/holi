@@ -2,6 +2,8 @@ import { Editor } from '@tiptap/react'
 import { NodeSelection } from '@tiptap/pm/state'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { RichTextTable } from '@/features/documents/rich-text/rich-text-table'
 
 import { createDocumentExtensions } from '../document-extensions'
@@ -27,11 +29,11 @@ afterEach(() => {
   editor = null
 })
 
-function open(markdown: string): Editor {
+function load(markdown: string, folder = 'notes'): Editor {
   editor = new Editor({
     extensions: [
       ...createDocumentExtensions({
-        folder: 'notes',
+        folder,
         placeholder: '',
         onOpenLink: () => undefined,
       }),
@@ -41,6 +43,10 @@ function open(markdown: string): Editor {
     contentType: 'markdown',
   })
   return editor
+}
+
+function open(markdown: string, folder?: string): Editor {
+  return checkedEditor(load(markdown, folder))
 }
 
 const captioned =
@@ -1036,7 +1042,7 @@ const value = 1
     const nested = `> ${captioned.replace(/\n/g, '\n> ')}`
     const quoted = open(nested)
     expect(JSON.stringify(quoted.state.doc.toJSON())).not.toContain('documentFigure')
-    const listed = open(`- ${captioned.replace(/\n/g, '\n  ')}`)
+    const listed = load(`- ${captioned.replace(/\n/g, '\n  ')}`)
     expect(JSON.stringify(listed.state.doc.toJSON())).not.toContain('documentFigure')
 
     const valid =
@@ -1046,6 +1052,10 @@ const value = 1
     expect(
       recovered.state.doc.content.content.filter((node) => node.type.name === 'documentFigure'),
     ).toHaveLength(1)
+  })
+
+  it.fails('loads an envelope in a list item as a valid document (#1396)', () => {
+    load(`- ${captioned.replace(/\n/g, '\n  ')}`).state.doc.check()
   })
 
   it('authors Mermaid captions and does not turn malformed envelopes into figures', () => {
@@ -1189,15 +1199,7 @@ const value = 1
       '<!-- holi:figure -->\n\n![Photo](../assets/photo%20one.png "Title")\n\n<!-- holi:caption -->\n\nCaption\n\n<!-- /holi:figure -->',
     )
     const html = source.getHTML()
-    const target = new Editor({
-      extensions: createDocumentExtensions({
-        folder: 'notes/deep',
-        placeholder: '',
-        onOpenLink: () => undefined,
-      }),
-      content: '',
-      contentType: 'markdown',
-    })
+    const target = open('', 'notes/deep')
     const event = new Event('paste', { bubbles: true, cancelable: true })
     Object.defineProperty(event, 'clipboardData', {
       value: { getData: (type: string) => (type === 'text/html' ? html : '') },
@@ -1206,15 +1208,7 @@ const value = 1
     const markdown = target.getMarkdown()
     expect(markdown).toContain('![Photo](../../assets/photo%20one.png "Title")')
     expect(markdown).not.toContain('holi-vault:')
-    const reopened = new Editor({
-      extensions: createDocumentExtensions({
-        folder: 'notes/deep',
-        placeholder: '',
-        onOpenLink: () => undefined,
-      }),
-      content: markdown,
-      contentType: 'markdown',
-    })
+    const reopened = open(markdown, 'notes/deep')
     expect(reopened.state.doc.firstChild?.type.name).toBe('documentFigure')
     expect(reopened.state.doc.firstChild?.firstChild?.attrs.src).toBe(
       '../../assets/photo%20one.png',

@@ -1,6 +1,8 @@
 import { Editor } from '@tiptap/react'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { applyReload } from '../apply-reload'
 import { createDocumentExtensions } from '../document-extensions'
 import { configureRichTextVim, RichTextVim } from '../rich-text-vim'
@@ -23,7 +25,7 @@ function open(markdown: string, vim = false): Editor {
     content: markdown,
     contentType: 'markdown',
   })
-  editors.push(editor)
+  editors.push(checkedEditor(editor))
   if (vim) configureRichTextVim(editor.view, true, true, () => true)
   return editor
 }

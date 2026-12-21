@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 const renderMermaid = vi.hoisted(() => vi.fn())
 vi.mock('mermaid', () => ({
   default: {
@@ -32,7 +34,7 @@ function makeEditor(markdown: string, editable = true) {
     editable,
   })
   render(createElement(EditorContent, { editor }))
-  return editor
+  return checkedEditor(editor)
 }
 
 async function settle() {

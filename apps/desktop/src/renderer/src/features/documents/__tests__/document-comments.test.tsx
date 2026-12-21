@@ -2,6 +2,8 @@ import { anchorAt, type CommentThread } from '@holi/shared'
 import { Editor } from '@tiptap/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { RichTextTable } from '@/features/documents/rich-text/rich-text-table'
 
 import {
@@ -33,7 +35,7 @@ function open(body: string): Editor {
     content: body,
     contentType: 'markdown',
   })
-  return editor
+  return checkedEditor(editor)
 }
 
 function rangeOf(ed: Editor, words: string): { from: number; to: number } {

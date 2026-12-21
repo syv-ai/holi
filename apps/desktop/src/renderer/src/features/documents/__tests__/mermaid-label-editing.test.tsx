@@ -1,6 +1,8 @@
 import { Editor, EditorContent } from '@tiptap/react'
 import { act, fireEvent, render, screen, waitFor } from '@/test/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { checkedEditor } from '@/test/checked-editor'
 import { analyseMermaidLabels } from '@holi/shared'
 import { Provider, createStore } from 'jotai'
 import { activeRemoteAtom } from '@/state/vaults'
@@ -54,7 +56,7 @@ async function open(text = markdown, vim = false) {
     editorProps: { handleScrollToSelection: () => true },
     onUpdate: updates,
   })
-  editor = e
+  editor = checkedEditor(e)
   const view = render(
     <Provider store={store}>
       <EditorContent editor={e} />
