@@ -46,18 +46,22 @@ vault and never on the draft. One coordinator in the process-wide Google owner r
 it. A clock on the activated vault (every 20 seconds, and once at activation) sends what is due
 through that vault's own connection, one check at a time: a check that is still running when the
 next one is due is joined, never run beside. Nothing fires for a vault that is not the activated
-one: its times pass and are held when it is next opened. The schedule belongs to one machine;
+one: its times pass and are held when it is next opened. A hold is announced once, by a
+desktop notification, to the vault it belongs to: at once when that vault is the activated one,
+and otherwise when it is next activated, so a hold made while another vault was open (an account
+change holds across vaults) is not silent. The schedule belongs to one machine;
 another machine with the same vault and account knows nothing of it. Closing the last window
 quits Holi ([ADR 0038](0038-quit-on-last-window.md)) and nothing asks first, so mail scheduled
 for a time when Holi is not running is held as missed at the next start.
 
 **The missed-time rule.** A send is due from its time until five minutes after it, the tolerance
 calendar reminders already use, which covers the clock's interval and a wake from sleep. Past
-that it is held as missed and nothing is sent. The time is checked last, after the entry is
-claimed and immediately before the request is dispatched, so the latest a message can leave is
-the tolerance plus one request, which times out after 20 seconds. Anything that keeps the
-request from leaving this computer keeps the entry scheduled, and the next check tries again:
-Gmail cannot be read, the token cannot be refreshed, the claim cannot be written. An outage
+that it is held as missed and nothing is sent. The time and the account binding are checked
+last, after the entry is claimed and the token is fresh, as the request is handed to the network
+(`main/scheduled-mailbox.ts`), so the latest a message can leave is the tolerance plus that one
+request, which times out after 20 seconds. The same place records whether the request was
+written. Anything that keeps it from being written keeps the entry scheduled, and the next check
+tries again: Gmail cannot be read, the token cannot be refreshed, the claim cannot be written. An outage
 shorter than the tolerance therefore still sends and a longer one is held. A held entry is never
 sent by the clock again, only by the person: send now, reschedule, or remove.
 
@@ -83,8 +87,10 @@ same state, time and fingerprint. A reschedule or a cancel that lands while the 
 the draft therefore wins, and the clock sends nothing.
 
 A draft that is sent or discarded by hand, through any door of `google.send` or
-`google.discardDraft`, takes its schedule with it, so nothing is later held for a message that
-already went.
+`google.discardDraft`, goes through the same claim as the clock. While the clock is sending it,
+the send or discard by hand is refused; otherwise the entry is claimed first, so the clock stays
+off it, and success takes the schedule with it. A send by hand whose outcome is unknown leaves
+the entry held as unconfirmed, and any other failure puts the schedule back as it was.
 
 An account change holds everything scheduled on that connection, durably: disconnecting,
 removing, an expired grant, and a reconnect or relink all raise the accounts manager's change
@@ -96,13 +102,21 @@ draft's recipients repeated as `--to`, `--cc` and `--bcc` schedules instead of s
 under the `send` verb because every vault's gate already asks for `send`, including vaults whose
 shipped hook predates this; a new verb would not be gated there. The gate reads those options
 from the words the shell hands to Holi, quotes and escapes taken away, which are the words main
-parses. It shows a date, time, zone and recipients only when one plain `holi google send`
-carries them as literals and nothing else in the command does. A variable, a substitution, a
-pipe into the command, an option it does not know, or a second command with such options makes it
-say that it could not read the schedule and show none of it. Main refuses the command unless the
+parses. It shows a date, time, zone and recipients only when the whole command is exactly one
+plain `holi google send` with `--draft`, `--at`, `--zone`, the recipients and at most `--replace`,
+all literal. Anything else makes it say that it could not read the command, show none of it, and
+say that the command may send now as well as later: a second command or a function or alias
+definition beside it, a pipe, `&`, a redirection or here-document, a variable or substitution, a
+brace or glob character, an option it does not know, an option given twice, or a value that
+starts with a dash. A `send` without a visible `--at` whose words could still expand into one is
+not called a plain send either. The hook names which of these it decided on stderr
+(`schedule`, `unreadable`, `send`, `send-or-schedule`), which is what its tests read. Main refuses the command unless the
 recipients are the draft's and the zone is this machine's. Approval is given once, when
 scheduling; the fingerprint is what keeps it valid until the time. A draft that already has a
-time is refused unless the command carries `--replace`, which the gate's prompt states.
+time is refused unless the command carries `--replace`, which the gate's prompt states. Main
+treats `--at` as present whenever it is written: an empty or malformed time is refused, never
+read as a plain send, and so are `--zone` or `--replace` without `--at`. `send` refuses options
+it does not have.
 
 Provisionally, an agent's cancel never deletes. `holi google cancel-scheduled` turns the entry
 into a held one, cancelled by the agent, and raises the same notification as any other hold; the
@@ -120,14 +134,17 @@ So is an entry found as sending that no running check of this process claimed, w
 crash during the request leaves.
 
 An unconfirmed entry may already have been sent. The clock never sends it and it cannot be
-rescheduled: the person can remove it, or send it now after being told it may have gone. Send
+given a new time, by reschedule or by scheduling the draft again from the composer or the agent:
+the person can remove it, or send it now after being told it may have gone. Send
 now refuses for a minute after the claim, three times the request timeout, so the first request
 has ended one way or the other, and then reads the draft first. Gmail removes a sent draft, so a
 send that did go through is found as gone and is not sent twice.
 
-**A lost schedule.** A schedule file that cannot be read (damaged, or written by a version this
-one does not know) is set aside as `google-scheduled-sends.json.unreadable` and the schedule
-starts empty. Nothing is sent from it, and the person is told once that scheduled mail was lost.
+**A lost schedule.** A schedule file that cannot be read is set aside under a timestamped name
+(`google-scheduled-sends.json.unreadable-<time>`, each kept) and the schedule starts empty.
+Nothing is sent from it, and the person is told once that the schedule was lost and that the
+drafts are still in Gmail Drafts. A file written by a newer Holi is left exactly as it is:
+listing and scheduling are refused with words that say to update, and the clock sends nothing.
 
 ## Consequences
 
