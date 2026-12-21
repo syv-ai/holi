@@ -32,40 +32,59 @@ const CREDENTIALS_URL = 'https://console.cloud.google.com/apis/credentials'
 function clientLabel(client: ClientInfo): string {
   if (client.source === 'own') return `Your own client, ${client.id}.`
   if (client.source === 'environment') return 'The client in HOLI_GOOGLE_CLIENT_ID.'
-  return 'Holi’s client, which accepts syv.ai accounts only.'
+  return 'Holi’s client, which accepts syv.ai accounts only. Any other account needs your own client.'
 }
 
-export function OAuthClient({
-  beforeChange,
-  disabled = false,
-  visible = true,
-}: {
-  beforeChange: (change: () => Promise<void>) => Promise<string | null>
-  disabled?: boolean
-  visible?: boolean
-}): React.JSX.Element {
+interface OAuthClientRead {
+  client: ClientInfo | null
+  failed: boolean
+  reload: () => void
+}
+
+export function useOAuthClient(visible: boolean): OAuthClientRead {
   const remote = useAtomValue(activeRemoteAtom)
-  const [client, setClient] = useState<ClientInfo | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [read, setRead] = useState<{ remote: string; client: ClientInfo | null } | null>(null)
   const [version, setVersion] = useState(0)
-  const [open, setOpen] = useState(false)
-  const [id, setId] = useState('')
-  const [secret, setSecret] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (remote === null || !visible) return
     let live = true
-    setFailed(false)
+    setRead((held) => (held?.client === null ? null : held))
     googleCap.client(remote).then(
-      (next) => live && setClient(next),
-      () => live && setFailed(true),
+      (client) => live && setRead({ remote, client }),
+      () => live && setRead({ remote, client: null }),
     )
     return () => {
       live = false
     }
   }, [remote, version, visible])
+
+  const current = read !== null && read.remote === remote ? read : null
+  return {
+    client: current?.client ?? null,
+    failed: current !== null && current.client === null,
+    reload: () => setVersion((v) => v + 1),
+  }
+}
+
+export function OAuthClient({
+  client,
+  failed,
+  reload,
+  beforeChange,
+  disabled = false,
+  visible = true,
+}: OAuthClientRead & {
+  beforeChange: (change: () => Promise<void>) => Promise<string | null>
+  disabled?: boolean
+  visible?: boolean
+}): React.JSX.Element {
+  const remote = useAtomValue(activeRemoteAtom)
+  const [open, setOpen] = useState(false)
+  const [id, setId] = useState('')
+  const [secret, setSecret] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!visible) {
@@ -92,7 +111,7 @@ export function OAuthClient({
         return
       }
       close()
-      setVersion((v) => v + 1)
+      reload()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the client.')
     } finally {
@@ -121,7 +140,7 @@ export function OAuthClient({
       </ItemContent>
       <ItemActions>
         {failed ? (
-          <Button variant="outline" size="sm" onClick={() => setVersion((v) => v + 1)}>
+          <Button variant="outline" size="sm" onClick={reload}>
             Retry
           </Button>
         ) : (

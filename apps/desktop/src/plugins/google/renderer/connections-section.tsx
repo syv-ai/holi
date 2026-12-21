@@ -24,7 +24,7 @@ import {
 import { useSetAtom } from 'jotai'
 import { googleCap } from './google-cap'
 import { useGoogleAccount } from './account'
-import { OAuthClient } from './oauth-client'
+import { OAuthClient, useOAuthClient } from './oauth-client'
 import {
   useAlwaysAllowedSenders,
   useForgetImageSenders,
@@ -36,13 +36,16 @@ import { MailMarkersSettings } from './mail-markers-settings'
 import { MailLabelsSettings } from './mail-labels-settings'
 import { MailNotificationsSetting } from './mail-notifications-setting'
 
-type Phase = { kind: 'idle'; error?: string } | { kind: 'connecting' }
+type Outcome = 'denied' | 'timeout' | 'cancelled'
+type Phase = { kind: 'idle'; outcome?: Outcome; error?: string } | { kind: 'connecting' }
 
-const OUTCOME: Record<string, string> = {
+const OUTCOME: Record<Outcome, string> = {
   denied: 'You cancelled the Google consent.',
   timeout: 'The connection timed out. Try again.',
   cancelled: '',
 }
+
+const BLOCKED_HINT = 'If Google blocked the account, change the OAuth client.'
 
 export function ConnectionsSection({ visible = true }: { visible?: boolean }): React.JSX.Element {
   const {
@@ -59,6 +62,8 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
     refreshAndWait,
   } = useGoogleAccount()
   const remote = useAtomValue(activeRemoteAtom)
+  const oauthClient = useOAuthClient(visible)
+  const syvOnly = oauthClient.client?.source === 'shipped'
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [lifecycleError, setLifecycleError] = useState<string | null>(null)
   const [changingAccount, setChangingAccount] = useState(false)
@@ -103,7 +108,7 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
         refreshGoogle()
         setPhase({ kind: 'idle' })
       } else {
-        setPhase({ kind: 'idle', error: OUTCOME[result.kind] || undefined })
+        setPhase({ kind: 'idle', outcome: result.kind })
       }
     } catch (err) {
       if (!ownsAttempt()) return
@@ -157,7 +162,12 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
   }
 
   const connected = account != null
-  const busy = phase.kind === 'connecting' || loading || readError || changingAccount
+  const changing = loading || readError || changingAccount
+  const busy = phase.kind === 'connecting' || changing
+  const waited =
+    phase.kind === 'connecting' || (phase.kind === 'idle' && phase.outcome === 'timeout')
+  const failure =
+    phase.kind === 'idle' ? (phase.error ?? (phase.outcome && OUTCOME[phase.outcome])) : undefined
   const needsReconsent = connected && missingScopes.length > 0
   const scopeGaps = new Set(missingScopes.map((scope) => scope.split('/').at(-1)))
   const affectedFeatures = [
@@ -195,9 +205,14 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
                   'Read and triage your Gmail, read your Calendar. This vault only.'
                 )}
               </ItemDescription>
-              {phase.kind === 'idle' && phase.error !== undefined && (
+              {failure && (
                 <p role="alert" className="text-sm text-pretty text-destructive">
-                  {phase.error}
+                  {failure}
+                </p>
+              )}
+              {waited && syvOnly && (
+                <p role="note" className="type-label text-pretty">
+                  {BLOCKED_HINT}
                 </p>
               )}
             </ItemContent>
@@ -353,8 +368,9 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
           {}
           <OAuthClient
             key={remote}
+            {...oauthClient}
             beforeChange={(change) => changeAccount(change, false)}
-            disabled={busy}
+            disabled={changing}
             visible={visible}
           />
         </div>
