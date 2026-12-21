@@ -36,7 +36,7 @@ export function SendLaterDialog({
   title: string
   confirmLabel: string
   initial?: number
-  onSchedule: (sendAt: number) => Promise<boolean>
+  onSchedule: (sendAt: number) => Promise<string | null>
 }): React.JSX.Element {
   const dateId = useId()
   const timeId = useId()
@@ -76,8 +76,9 @@ export function SendLaterDialog({
     setProblem(null)
     setBusy(true)
     void onSchedule(local.instant)
-      .then((done) => {
-        if (done) onOpenChange(false)
+      .then((refusal) => {
+        if (refusal === null) onOpenChange(false)
+        else setProblem(refusal)
       })
       .finally(() => setBusy(false))
   }

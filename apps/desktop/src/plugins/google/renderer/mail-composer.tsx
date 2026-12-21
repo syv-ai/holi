@@ -61,6 +61,7 @@ import type { MailAttachment } from '../shared/types'
 import { googleCap } from './google-cap'
 
 const AUTOSAVE_IDLE_MS = 2000
+const NOT_SCHEDULED = 'That was not scheduled. Your draft is still here.'
 
 type SaveState = 'pristine' | 'dirty' | 'saving' | 'saved' | 'error'
 type FailedOperation = 'load' | 'save' | 'send' | 'discard'
@@ -521,7 +522,7 @@ export function MailComposer({
 
   const [choosingTime, setChoosingTime] = useState(false)
   const sendLater = useCallback(
-    async (sendAt: number): Promise<boolean> => {
+    async (sendAt: number): Promise<string | null> => {
       if (
         sendingRef.current ||
         discardingRef.current ||
@@ -529,7 +530,7 @@ export function MailComposer({
         loadingRef.current ||
         selectingAttachmentsRef.current
       )
-        return false
+        return NOT_SCHEDULED
       sendingRef.current = true
       setSending(true)
       setFailure(null)
@@ -540,7 +541,7 @@ export function MailComposer({
           try {
             await save()
           } catch {
-            return false
+            return 'Your draft could not be saved, so nothing was scheduled.'
           }
         }
         if (accountSubRef.current === null || draftRef.current === null)
@@ -551,19 +552,14 @@ export function MailComposer({
           sendAt,
         })
         if (mountedRef.current) onScheduled?.(sendAt)
-        return true
+        return null
       } catch (error: unknown) {
-        if (mountedRef.current) {
-          const described = describeSendFailure(error)
-          setFailure({
-            message:
-              error instanceof Error && error.message !== ''
-                ? described.message
-                : 'That was not scheduled. Your draft is still here.',
-            action: described.action === 'reconnect' ? 'reconnect' : null,
-          })
-        }
-        return false
+        const described = describeSendFailure(error)
+        const message =
+          error instanceof Error && error.message !== '' ? described.message : NOT_SCHEDULED
+        if (mountedRef.current && described.action === 'reconnect')
+          setFailure({ message, action: 'reconnect' })
+        return message
       } finally {
         sendingRef.current = false
         if (mountedRef.current) setSending(false)

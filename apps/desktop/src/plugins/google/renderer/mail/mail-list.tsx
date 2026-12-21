@@ -606,23 +606,27 @@ export function MailList({
   })
 
   const { scheduled } = mail
-  const settle = (work: Promise<ScheduledSendOutcome | void>, done: string) =>
+  const settle = (
+    work: Promise<ScheduledSendOutcome | void>,
+    done: string,
+  ): Promise<string | null> =>
     work.then(
       (result) => {
         if (result?.outcome === 'held') toast.warning(holdCopy(result.hold))
         else if (result?.outcome === 'unchanged')
           toast('That message had already changed, so nothing was done.')
         else toast.success(done)
-        return true
+        return null
       },
-      (error: unknown) => {
-        mail.reportError(explainWriteFailure(error))
-        return false
-      },
+      (error: unknown) => explainWriteFailure(error),
     )
+  const reported = (work: Promise<string | null>) =>
+    void work.then((refusal) => {
+      if (refusal !== null) mail.reportError(refusal)
+    })
 
   const sendNow = (entry: ScheduledSend) =>
-    void settle(scheduled.sendNow(entry.id), 'Message sent.')
+    reported(settle(scheduled.sendNow(entry.id), 'Message sent.'))
 
   const body = (() => {
     if (mail.showsScheduled) {
@@ -672,9 +676,11 @@ export function MailList({
               }}
               onReschedule={() => setReschedule({ remote: mail.remote, entry })}
               onCancel={() =>
-                void settle(
-                  scheduled.cancel(entry.id),
-                  mayHaveGone(entry) ? 'Removed from Scheduled.' : 'Schedule cancelled.',
+                reported(
+                  settle(
+                    scheduled.cancel(entry.id),
+                    mayHaveGone(entry) ? 'Removed from Scheduled.' : 'Schedule cancelled.',
+                  ),
                 )
               }
             />
@@ -1064,7 +1070,7 @@ export function MailList({
         initial={rescheduling?.sendAt}
         onSchedule={(sendAt) =>
           rescheduling === null
-            ? Promise.resolve(false)
+            ? Promise.resolve(null)
             : settle(
                 scheduled.reschedule(rescheduling.id, sendAt),
                 `Rescheduled to send ${sendTime(sendAt, clock)}.`,

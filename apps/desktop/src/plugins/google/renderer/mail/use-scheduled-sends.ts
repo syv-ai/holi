@@ -16,17 +16,19 @@ export const scheduledSendsChanged: PluginEventHandler = ({ remote }) => {
   window.dispatchEvent(new CustomEvent(CHANGED, { detail: { remote } }))
 }
 
-export const scheduledReviewAtom = atom<string | null>(null)
+export const scheduledReviewAtom = atom<{ remote: string; connectionId: string } | null>(null)
 
 export const scheduledSendNotice: PluginEventHandler = ({ remote, payload }, store) => {
   const notice = payload as Partial<ScheduledSendNotice> | null
   if (notice?.kind === 'lost') {
     toast.error(
-      'Holi could not read its list of scheduled messages, so it is empty now. Nothing was sent. Schedule them again.',
+      'Holi could not read its list of scheduled messages, so it is empty now. Nothing was sent, and the drafts are still in Gmail Drafts. Schedule them again.',
     )
     return
   }
   if (notice?.kind !== 'held' || typeof notice.count !== 'number') return
+  const { connectionId } = notice
+  if (typeof connectionId !== 'string') return
   toast.warning(
     notice.count === 1
       ? 'A scheduled message was not sent.'
@@ -35,7 +37,7 @@ export const scheduledSendNotice: PluginEventHandler = ({ remote, payload }, sto
       action: {
         label: 'Review',
         onClick: () => {
-          store.set(scheduledReviewAtom, remote)
+          store.set(scheduledReviewAtom, { remote, connectionId })
           store.set(openTabAtom, { kind: 'app', id: 'mail' })
         },
       },
