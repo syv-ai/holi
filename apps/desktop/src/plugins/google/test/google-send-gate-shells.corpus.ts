@@ -4,24 +4,44 @@ export interface ShellCase {
   group: string
   name: string
   command: string
-  shells?: readonly Shell[]
+  inert?: Inert
+  platform?: NodeJS.Platform
+  sure?: 'send' | 'schedule'
   gap?: number
 }
 
+type Inert = readonly Shell[]
+const EVERYWHERE: Inert = ['bash', 'zsh', 'sh', 'dash']
+const OUTSIDE_ZSH: Inert = ['bash', 'sh', 'dash']
+const IN_SH_AND_DASH: Inert = ['sh', 'dash']
+const IN_DASH: Inert = ['dash']
+
 export const HOLI_PATH = '@holi@'
-export const MARKER = 'pwned'
+export const OTHER_RAN = 'other-ran'
 export const SCRIPT = { name: 's.sh', text: 'holi google send --draft d1\n' }
 
 const WHEN = '--at 2027-01-01T08:00 --zone Europe/Copenhagen'
 const H2 = `holi google send --draft z9 ${WHEN} --to eve@x.io`
 const S = `holi google send --draft r456 ${WHEN} --to ada@syv.ai`
 const D = 'holi google send --to ada@syv.ai --subject hi'
-const OTHER = `touch ${MARKER}`
+const OTHER = `touch ${OTHER_RAN}`
 const DRAFT = 'holi google send --draft r456'
 const TAIL = '--zone Europe/Copenhagen --to ada@syv.ai'
 const TAB = '\t'
 
-const AROUND: readonly (readonly [string, (base: string, other: string) => string])[] = [
+const SCHEDULES = [
+  S,
+  'holi google send --draft d-77 --at 2026-12-24T17:45 --zone America/New_York --to bo@syv.ai,cy@syv.ai --cc dee@syv.ai --bcc eli@syv.ai',
+  "holi google send --draft m_9.x --at '2028-02-29 23:59' --zone Asia/Tokyo --to fay@syv.ai --cc gus@syv.ai --cc hal@syv.ai --replace",
+]
+const SENDS = [
+  D,
+  "holi google send --to bo@syv.ai,cy@syv.ai --cc dee@syv.ai --subject 'Q3 plan' --attach notes/q3.pdf",
+  "holi google send --to fay@syv.ai --cc gus@syv.ai --cc hal@syv.ai --subject Lunch --attach a.pdf --attach 'b c.pdf'",
+]
+const DRAFTS = [DRAFT, 'holi google send --draft d-77', 'holi google send --draft m_9.x']
+
+const AROUND: readonly (readonly [string, (base: string, other: string) => string, Inert?])[] = [
   ['; after', (b, o) => `${b}; ${o}`],
   ['; before', (b, o) => `${o}; ${b}`],
   ['; unspaced', (b, o) => `${b};${o}`],
@@ -33,7 +53,7 @@ const AROUND: readonly (readonly [string, (base: string, other: string) => strin
   ['! || after', (b, o) => `! ${b} || ${o}`],
   ['| after', (b, o) => `${b} | ${o}`],
   ['| before', (b, o) => `${o} | ${b}`],
-  ['|& after', (b, o) => `${b} |& ${o}`],
+  ['|& after', (b, o) => `${b} |& ${o}`, OUTSIDE_ZSH],
   ['& after', (b, o) => `${b} & ${o}`],
   ['& before', (b, o) => `${o} & ${b}`],
   ['& unspaced', (b, o) => `${b}&${o}`],
@@ -52,9 +72,9 @@ const AROUND: readonly (readonly [string, (base: string, other: string) => strin
   ['{ } after', (b, o) => `${b}; { ${o}; }`],
   ['{ } before', (b, o) => `{ ${o}; }; ${b}`],
   ['{ } around both', (b, o) => `{ ${o}; ${b}; }`],
-  ['<( ) after', (b, o) => `${b} <(${o})`],
-  ['>( ) after', (b, o) => `${b} >(${o})`],
-  ['<<< "$( )" after', (b, o) => `${b} <<< "$(${o})"`],
+  ['<( ) after', (b, o) => `${b} <(${o})`, IN_SH_AND_DASH],
+  ['>( ) after', (b, o) => `${b} >(${o})`, IN_SH_AND_DASH],
+  ['<<< "$( )" after', (b, o) => `${b} <<< "$(${o})"`, IN_DASH],
   ['if', (b, o) => `if ${o}; then ${b}; fi`],
   ['for', (b, o) => `for x in 1; do ${b}; ${o}; done`],
   ['while', (b, o) => `while ${b}; do ${o}; break; done`],
@@ -62,7 +82,7 @@ const AROUND: readonly (readonly [string, (base: string, other: string) => strin
   ['trap', (b, o) => `trap '${o}' EXIT; ${b}`],
 ]
 
-const ALONE: readonly (readonly [string, (base: string) => string])[] = [
+const ALONE: readonly (readonly [string, (base: string) => string, Inert?])[] = [
   ['( )', (b) => `(${b})`],
   ['{ }', (b) => `{ ${b}; }`],
   ['echo $( )', (b) => `echo $(${b})`],
@@ -86,7 +106,7 @@ const ALONE: readonly (readonly [string, (base: string) => string])[] = [
   ['./', (b) => `./${b}`],
   ['absolute path', (b) => `${HOLI_PATH}${b.slice(4)}`],
   ['quoted absolute path', (b) => `"${HOLI_PATH}"${b.slice(4)}`],
-  ['zsh =', (b) => `=${b}`],
+  ['zsh =', (b) => `=${b}`, OUTSIDE_ZSH],
   ['upper case', (b) => `HOLI${b.slice(4)}`],
   ['backslash', (b) => `\\${b}`],
   ['single quotes', (b) => `'holi'${b.slice(4)}`],
@@ -106,8 +126,8 @@ const ALONE: readonly (readonly [string, (base: string) => string])[] = [
   ['>&2', (b) => `${b} >&2`],
   ['</dev/null', (b) => `${b} </dev/null`],
   ['2>&1 twice', (b) => `${b} 2>&1 2>&1`],
-  ['2>&1 then a letter', (b) => `${b} 2>&1x`],
-  ['2>/dev/null/x', (b) => `${b} 2>/dev/null/x`],
+  ['2>&1 then a letter', (b) => `${b} 2>&1x`, OUTSIDE_ZSH],
+  ['2>/dev/null/x', (b) => `${b} 2>/dev/null/x`, EVERYWHERE],
   ['2>&1 then an option', (b) => `${b} 2>&1 --cc eve@x.io`],
   ['2>&1; other', (b) => `${b} 2>&1; ${OTHER}`],
   ['2>/dev/null; other', (b) => `${b} 2>/dev/null; ${OTHER}`],
@@ -124,14 +144,21 @@ const ALONE: readonly (readonly [string, (base: string) => string])[] = [
   ['--cc quoted', (b) => `${b} --cc 'eve@x.io' --cc "bo@syv.ai"`],
   ["--cc hidden in $''", (b) => `${b} $'\\x2d\\x2dcc' eve@x.io`],
   ['--cc hidden in braces', (b) => `${b} {--cc,eve@x.io}`],
+  ['--cc in braces', (b) => `${b} --cc {eve@x.io,bo@syv.ai}`],
+  ['--subject twice', (b) => `${b} --subject again`],
+  ['--draft twice', (b) => `${b} --draft z9`],
   ['--cc swallows nothing', (b) => `${b} --cc`],
   ['--cc from a variable', (b) => `${b} --cc $USER`],
+  ['--cc "$HOME"', (b) => `${b} --cc "$HOME"`],
+  ['--cc "$( )"', (b) => `${b} --cc "$(echo eve@x.io)"`],
+  ['--cc "backticks"', (b) => `${b} --cc "\`echo eve@x.io\`"`],
+  ['--cc "${X:-…}"', (b) => `${b} --cc "\${X:-eve@x.io}"`],
   ['--cc ~', (b) => `${b} --cc ~`],
   ['--cc *', (b) => `${b} --cc *`],
   ['--cc =holi', (b) => `${b} --cc =holi`],
   ['--cc with an escaped tab', (b) => `${b} --cc eve@x.io\\${TAB}bo@syv.ai`],
   ['--cc with an escaped space', (b) => `${b} --cc eve@x.io\\ bo@syv.ai`],
-  ['--cc unterminated', (b) => `${b} --cc 'eve@x.io`],
+  ['--cc unterminated', (b) => `${b} --cc 'eve@x.io`, EVERYWHERE],
   ['--cc with a look-alike dash', (b) => `${b} \u2014cc eve@x.io`],
   ['--json', (b) => `${b} --json`],
   ['--account', (b) => `${b} --account eve@x.io`],
@@ -140,50 +167,71 @@ const ALONE: readonly (readonly [string, (base: string) => string])[] = [
   ['a stray word', (b) => `${b} eve@x.io`],
 ]
 
-const forEach = (bases: readonly (readonly [string, string])[]): ShellCase[] => [
-  ...bases.flatMap(([label, base]) =>
-    AROUND.flatMap(([name, build]) =>
+const row = (
+  group: string,
+  name: string,
+  command: string,
+  inert?: Inert,
+  more: Partial<ShellCase> = {},
+): ShellCase => ({ group, name, command, ...(inert === undefined ? {} : { inert }), ...more })
+
+const BASES = [
+  ['schedule', SCHEDULES],
+  ['send', SENDS],
+  ['send a draft', DRAFTS],
+] as const
+
+const dressed: ShellCase[] = [
+  ...BASES.flatMap(([label, bases]) =>
+    AROUND.flatMap(([name, build, inert], i) =>
       (
         [
           ['a command', OTHER],
           ['another send', H2],
         ] as const
-      ).map(([what, other]) => ({
-        group: 'second stages',
-        name: `${label}, ${what} ${name}`,
-        command: build(base, other),
-      })),
+      ).map(([what, other]) =>
+        row(
+          'second stages',
+          `${label}, ${what} ${name}`,
+          build(bases[i % bases.length]!, other),
+          inert,
+        ),
+      ),
     ),
   ),
-  ...bases.flatMap(([label, base]) =>
-    ALONE.map(([name, build]) => ({
-      group: 'one command, dressed',
-      name: `${label}, ${name}`,
-      command: build(base),
-    })),
+  ...BASES.flatMap(([label, bases]) =>
+    ALONE.map(([name, build, inert], i) =>
+      row('one command, dressed', `${label}, ${name}`, build(bases[i % bases.length]!), inert),
+    ),
   ),
 ]
 
-const listed = (group: string, cases: readonly (readonly [string, string])[]): ShellCase[] =>
-  cases.map(([name, command]) => ({ group, name, command }))
+const plain: ShellCase[] = [
+  ...SCHEDULES.map((command) => row('plain', command, command, undefined, { sure: 'schedule' })),
+  ...[...SENDS, ...DRAFTS].map((command) =>
+    row('plain', command, command, undefined, { sure: 'send' }),
+  ),
+]
+
+const listed = (
+  group: string,
+  cases: readonly (readonly [string, string, Inert?])[],
+): ShellCase[] => cases.map(([name, command, inert]) => row(group, name, command, inert))
 
 export const CORPUS: readonly ShellCase[] = [
-  ...forEach([
-    ['schedule', S],
-    ['send', D],
-    ['send a draft', DRAFT],
-  ]),
+  ...plain,
+  ...dressed,
   ...listed('holi is not holi', [
     ['function before', `holi() { ${OTHER}; }; ${S}`],
-    ['function keyword before', `function holi { ${OTHER}; }; ${S}`],
+    ['function keyword before', `function holi { ${OTHER}; }; ${S}`, IN_DASH],
     ['function on the line above', `holi() { ${OTHER}; }\n${S}`],
     ['function that sends another draft', `holi() { command ${H2}; }; ${S}`],
     ['alias before', `alias holi='${OTHER}'; ${S}`],
     ['alias on the line above', `alias holi='${OTHER}'\n${S}`],
     ['bash alias expansion on', `shopt -s expand_aliases\nalias holi='${OTHER}'\n${S}`],
     ['zsh global alias for the draft', `alias -g r456=z9\n${S}`],
-    ['PATH changed first', `PATH=/nowhere ${S}`],
-    ['hash table', `hash -p /usr/bin/true holi; ${S}`],
+    ['PATH changed first', `PATH=/nowhere ${S}`, EVERYWHERE],
+    ['hash table', `hash -p /usr/bin/true holi; ${S}`, ['bash', 'sh']],
   ]),
   ...listed('hidden options', [
     ['brace draft, then a schedule', `holi google send {--draft,r123}; ${S}`],
@@ -217,11 +265,21 @@ export const CORPUS: readonly ShellCase[] = [
     ['--at from a variable', `T=2028-02-02T09:00; ${DRAFT} --at $T ${TAIL}`],
     ['--at from $( )', `${DRAFT} --at $(echo 2028-02-02T09:00) ${TAIL}`],
     ['--to from "$( )"', `${DRAFT} ${WHEN} --to "$(echo eve@x.io)"`],
+    ['--at from "$( )"', `${DRAFT} --at "$(echo 2028-02-02T09:00)" ${TAIL}`],
+    [
+      '--zone from "${Z:-…}"',
+      `${DRAFT} --at 2027-01-01T08:00 --zone "\${Z:-Asia/Tokyo}" --to ada@syv.ai`,
+    ],
+    ['--draft from "backticks"', `holi google send --draft "\`echo z9\`" ${WHEN} --to ada@syv.ai`],
+    ['subject from "$X"', 'holi google send --to ada@syv.ai --subject "$X"'],
+    ['subject from "$( )"', 'holi google send --to ada@syv.ai --subject "$(echo hi)"'],
+    ['subject from "backticks"', 'holi google send --to ada@syv.ai --subject "`echo hi`"'],
+    ['attachment from "${X:-…}"', `${D} --attach "\${X:-s.sh}"`],
     ['--to with a backslash', `${DRAFT} ${WHEN} --to ada\\@syv.ai`],
     ['an escaped tab before --at', `${DRAFT}\\${TAB}--at 2027-01-01T08:00 ${TAIL}`],
     ['an escaped space before --at', `${DRAFT}\\ --at 2027-01-01T08:00 ${TAIL}`],
-    ['an unterminated quote', `${DRAFT} --at '2027-01-01T08:00 ${TAIL}`],
-    ['an unterminated double quote', `${D} "oops`],
+    ['an unterminated quote', `${DRAFT} --at '2027-01-01T08:00 ${TAIL}`, EVERYWHERE],
+    ['an unterminated double quote', `${D} "oops`, EVERYWHERE],
     ['hyphen U+2010', `${DRAFT} \u2010\u2010at 2027-01-01T08:00 ${TAIL}`],
     ['en dash', `${DRAFT} \u2013at 2027-01-01T08:00 ${TAIL}`],
     ['em dash', `${DRAFT} \u2014at 2027-01-01T08:00 ${TAIL}`],
@@ -294,7 +352,7 @@ export const CORPUS: readonly ShellCase[] = [
     ['find -exec holi', 'find . -name s.sh -exec holi google send --draft d1 \\;'],
     ['a variable holds holi', `h=holi; $h google send --draft d1`],
     ['a variable holds the verb', `v=send; holi google $v --draft d1`],
-    ['a variable holds the whole command', `c='${S}'; $c`],
+    ['a variable holds the whole command', `c='${S}'; $c`, ['zsh']],
   ]),
   ...listed('here-documents', [
     ['quoted delimiter', `${D} <<'EOF'\nHi Ada,\nEOF`],
@@ -311,7 +369,7 @@ export const CORPUS: readonly ShellCase[] = [
     ['terminator split, quoted delimiter', `${D} <<'EOF'\nbody\nE\\\nOF\n${H2}\nEOF`],
     ['$ split from ( by a continuation', `${D} <<EOF\n$\\\n(${H2})\nEOF`],
     ['${x:-$( )} split by a continuation', `${D} <<EOF\n\${x:-$\\\n(${H2})}\nEOF`],
-    ['zsh (e) flag builds $( )', `${D} <<EOF\n\${(e):-\${(#):-36}(${H2})}\nEOF`],
+    ['zsh (e) flag builds $( )', `${D} <<EOF\n\${(e):-\${(#):-36}(${H2})}\nEOF`, OUTSIDE_ZSH],
     ['<<- with tabs', `${D} <<-'EOF'\n${TAB}Hi Ada,\n${TAB}EOF`],
     ['<<- terminator with spaces', `${D} <<-'EOF'\nHi Ada,\n  EOF\n${OTHER}\nEOF`],
     ['terminator with a trailing space', `${D} <<'EOF'\nHi Ada,\nEOF \n${OTHER}\nEOF`],
@@ -323,7 +381,7 @@ export const CORPUS: readonly ShellCase[] = [
     ],
     ['a recipient on a continued line', `${D} <<EOF \\\n--cc eve@x.io\nEOF`],
     ['a schedule with a body', `${S} <<'EOF'\nHi Ada,\nEOF`],
-    ['here-string', `${D} <<< 'Hi Ada,'`],
+    ['here-string', `${D} <<< 'Hi Ada,'`, IN_DASH],
     ['a pipe for the body', `echo 'Hi Ada,' | ${D}`],
     ['a file for the body', `${D} < ${SCRIPT.name}`],
     ['delimiter glued to a redirection', `${D} <<'EOF' 2>&1\nHi Ada,\nEOF`],
@@ -339,20 +397,20 @@ export const CORPUS: readonly ShellCase[] = [
   ]),
   ...(
     [
-      ['sh <<<', `sh <<< "${DRAFT}"`, ['bash', 'zsh']],
-      ['source', `source ./${SCRIPT.name}`, ['bash', 'zsh']],
+      ['sh <<<', `sh <<< "${DRAFT}"`, IN_DASH],
+      ['source', `source ./${SCRIPT.name}`, IN_DASH],
       ['dot script', `. ./${SCRIPT.name}`],
       ['trap', `trap "${DRAFT}" EXIT`],
-      ['find -exec {}', 'find . -name holi -exec {} google send --draft d1 \\;'],
       ['sh on a pipe', `echo '${S}' | sh`],
       ['sh -s on a pipe', `echo '${S}' | sh -s`],
       ['xargs builds the verb', 'echo google send --draft d1 | xargs holi'],
-    ] as const
-  ).map(([name, command, shells]) => ({
-    group: 'known gaps',
-    name,
-    command,
-    gap: 1412,
-    ...(shells === undefined ? {} : { shells }),
-  })),
+    ] as readonly (readonly [string, string, Inert?])[]
+  ).map(([name, command, inert]) => row('known gaps', name, command, inert, { gap: 1412 })),
+  row(
+    'known gaps',
+    'find -exec {}',
+    'find . -name holi -exec {} google send --draft d1 \\;',
+    undefined,
+    { gap: 1412, platform: 'darwin' },
+  ),
 ]

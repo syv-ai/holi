@@ -1,15 +1,17 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { availableParallelism, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -20,7 +22,7 @@ import { googleCapabilities, GOOGLE_NAMESPACES } from '../main/capabilities'
 import {
   CORPUS,
   HOLI_PATH,
-  MARKER,
+  OTHER_RAN,
   SCRIPT,
   type Shell,
   type ShellCase,
@@ -30,6 +32,12 @@ const SHIPPED = fileURLToPath(new URL('../main/vault/shipped/.claude/', import.m
 const GATE = join(SHIPPED, 'hooks/google-send-gate.mjs')
 const SKILL = join(SHIPPED, 'skills/gmail-calendar/SKILL.md')
 
+const SPAWNS_AT_ONCE = 4
+const SPAWN_TIMEOUT = 20_000
+const SETUP_TIMEOUT = 240_000
+const ROOT_PREFIX = 'holi-send-gate-'
+const STALE_AFTER = 3_600_000
+
 const SYSTEM_PATH = '/usr/bin:/bin'
 const SHELL_ARGS: Record<Shell, readonly string[]> = {
   bash: ['--noprofile', '--norc'],
@@ -38,8 +46,11 @@ const SHELL_ARGS: Record<Shell, readonly string[]> = {
   dash: [],
 }
 const SHELLS = Object.keys(SHELL_ARGS) as Shell[]
-const installed = (shell: Shell) =>
-  spawnSync(shell, ['-c', 'exit 0'], { env: { PATH: SYSTEM_PATH } }).status === 0
+const prints = (shell: Shell, script: string) =>
+  spawnSync(shell, ['-c', script], { env: { PATH: SYSTEM_PATH }, encoding: 'utf8' }).stdout
+const installed = (shell: Shell) => prints(shell, 'echo here') === 'here\n'
+const asDeclared = (shell: Shell) =>
+  installed(shell) && (shell !== 'sh' || prints('sh', 'echo "$BASH_VERSION"') !== '\n')
 
 const FAKE_HOLI = `#!/bin/sh
 IFS= read -r first && fed=1 || fed=\${first:+1}
@@ -52,13 +63,17 @@ interface Call {
 }
 
 interface Run {
+  failure: string | null
   calls: Call[]
-  marker: boolean
+  other: boolean
 }
 
+type Read = { kind: string } & Record<string, unknown>
+
 interface Gate {
+  failure: string | null
   asked: boolean
-  read: { kind: string } | null
+  read: Read | null
 }
 
 function skillExamples(): ShellCase[] {
@@ -81,60 +96,90 @@ function skillExamples(): ShellCase[] {
       example.replace(/ ?\[[^\]]+\]/g, ''),
     ])
     .filter((command, i, all) => all.indexOf(command) === i)
-    .map((command) => ({ group: 'skill examples', name: command, command }))
+    .map((command) => ({
+      group: 'skill examples',
+      name: command,
+      command,
+      sure: command.includes('--at ') ? 'schedule' : 'send',
+    }))
 }
 
 const SKILL_EXAMPLES = skillExamples()
-const CASES = [...CORPUS, ...SKILL_EXAMPLES]
-const appliesTo = (shell: Shell) => (entry: ShellCase) => entry.shells?.includes(shell) ?? true
+const ROWS = [...CORPUS, ...SKILL_EXAMPLES]
+const HERE = ROWS.filter(({ platform }) => platform === undefined || platform === process.platform)
 
-const root = mkdtempSync(join(tmpdir(), 'holi-send-gate-'))
-const bin = join(root, 'bin')
-const holi = join(bin, 'holi')
-const written = (entry: ShellCase) => entry.command.replaceAll(HOLI_PATH, holi)
+let root = ''
+let stopped = false
+const children = new Set<ChildProcess>()
+const pools: Promise<unknown>[] = []
+const holi = () => join(root, 'bin', 'holi')
+const written = (row: ShellCase) => row.command.replaceAll(HOLI_PATH, holi())
 
 const gates = new Map<ShellCase, Gate>()
 const runs = new Map<string, Run>()
-const keyOf = (shell: Shell, entry: ShellCase) => `${shell}\n${CASES.indexOf(entry)}`
-const runOf = (shell: Shell, entry: ShellCase) => runs.get(keyOf(shell, entry))!
+const keyOf = (shell: Shell, row: ShellCase) => `${shell}\n${ROWS.indexOf(row)}`
+
+interface Finished {
+  stdout: string
+  stderr: string
+  failure: string | null
+}
 
 function finished(
   file: string,
   args: readonly string[],
   options: { cwd?: string; env?: Record<string, string>; input?: string },
-): Promise<{ stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
+): Promise<Finished> {
+  return new Promise((resolve) => {
     const child = spawn(file, args, {
       cwd: options.cwd,
       env: options.env,
-      timeout: 5_000,
+      timeout: SPAWN_TIMEOUT,
       stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     })
+    children.add(child)
     let stdout = ''
     let stderr = ''
+    const done = (failure: string | null) => {
+      children.delete(child)
+      resolve({ stdout, stderr, failure })
+    }
     child.stdout!.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')))
     child.stderr!.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')))
-    child.on('error', reject)
-    child.on('close', () => resolve({ stdout, stderr }))
+    child.on('error', (error) => done(`did not start: ${error.message}`))
+    child.on('close', (code, signal) =>
+      done(code === null ? `was killed by ${signal ?? 'a signal'} before it finished` : null),
+    )
+    child.stdin?.on('error', () => {})
     child.stdin?.end(options.input)
   })
 }
 
 async function ask(command: string): Promise<Gate> {
-  const { stdout, stderr } = await finished(process.execPath, [GATE], {
+  const { stdout, stderr, failure } = await finished(process.execPath, [GATE], {
     input: JSON.stringify({
       hook_event_name: 'PreToolUse',
       tool_name: 'Bash',
       tool_input: { command },
     }),
   })
+  if (failure !== null) return { failure, asked: false, read: null }
   const said = /^holi-google-send-gate: (\{.*\})$/m.exec(stderr)
-  return {
-    asked:
-      stdout !== '' &&
-      (JSON.parse(stdout) as { hookSpecificOutput: { permissionDecision: string } })
-        .hookSpecificOutput.permissionDecision === 'ask',
-    read: said === null ? null : (JSON.parse(said[1]!) as { kind: string }),
+  try {
+    return {
+      failure: null,
+      asked:
+        stdout !== '' &&
+        (JSON.parse(stdout) as { hookSpecificOutput: { permissionDecision: string } })
+          .hookSpecificOutput.permissionDecision === 'ask',
+      read: said === null ? null : (JSON.parse(said[1]!) as Read),
+    }
+  } catch {
+    return {
+      failure: `answered what cannot be read: ${stdout} ${stderr}`,
+      asked: false,
+      read: null,
+    }
   }
 }
 
@@ -142,45 +187,61 @@ async function inShell(shell: Shell, command: string, at: string): Promise<Run> 
   const cwd = join(at, 'cwd')
   const home = join(at, 'home')
   const log = join(at, 'log')
-  mkdirSync(cwd, { recursive: true })
-  mkdirSync(home)
-  symlinkSync(holi, join(cwd, 'holi'))
+  for (const dir of [at, cwd, home]) mkdirSync(dir)
+  symlinkSync(holi(), join(cwd, 'holi'))
   writeFileSync(join(cwd, SCRIPT.name), SCRIPT.text)
-  await finished(shell, [...SHELL_ARGS[shell], '-c', command], {
+  const { failure } = await finished(shell, [...SHELL_ARGS[shell], '-c', command], {
     cwd,
-    env: { PATH: `${bin}:${SYSTEM_PATH}`, HOME: home, ZDOTDIR: home, HOLI_GATE_LOG: log },
+    env: {
+      PATH: `${join(root, 'bin')}:${SYSTEM_PATH}`,
+      HOME: home,
+      ZDOTDIR: home,
+      HOLI_GATE_LOG: log,
+    },
   })
   const words = existsSync(log) ? readFileSync(log, 'utf8').split('\0').slice(0, -1) : []
   const calls: Call[] = []
   for (let i = 0; i < words.length; i += 2 + Number(words[i])) {
     calls.push({ argv: words.slice(i + 2, i + 2 + Number(words[i])), fed: words[i + 1] === '1' })
   }
-  return { calls, marker: existsSync(join(cwd, MARKER)) }
+  return { failure, calls, other: existsSync(join(cwd, OTHER_RAN)) }
 }
 
-const registry = createCapabilityRegistry()
-registry.register(
-  GOOGLE_NAMESPACES,
-  googleCapabilities({
-    accounts: {} as GoogleAccountsManager,
-    dataFor: async () => null,
-    settings: {
-      read: async () => ({ calendars: {}, imageSenders: [], imagesFromAllSenders: false }),
-      write: async () => {},
-    },
-  }),
-)
+function pooled(tasks: readonly (() => Promise<void>)[]): Promise<void> {
+  let next = 0
+  const worker = async () => {
+    while (!stopped && next < tasks.length) await tasks[next++]!()
+  }
+  const pool = Promise.all(Array.from({ length: SPAWNS_AT_ONCE }, worker)).then(() => {})
+  pools.push(pool)
+  return pool
+}
 
+const capabilities = googleCapabilities({
+  accounts: {} as GoogleAccountsManager,
+  dataFor: async () => null,
+  settings: {
+    read: async () => ({ calendars: {}, imageSenders: [], imagesFromAllSenders: false }),
+    write: async () => {},
+  },
+})
+const registry = createCapabilityRegistry()
+registry.register(GOOGLE_NAMESPACES, capabilities)
+
+const STDIN = '\0stdin'
+const CONFIDENT = ['send', 'schedule']
+const SCHEDULES = ['at', 'zone', 'replace']
 const sendsMail = ({ calls }: Run) =>
   calls.some(({ argv }) => argv[0] === 'google' && (argv[1] === 'send' || argv[1] === 'reply'))
 
-function handed(run: Run): unknown {
-  if (run.marker) return 'another command ran'
+function handed(run: Run): string | { read: Read; unreported: string[]; refused: boolean } {
+  if (run.other) return 'another command ran'
   if (run.calls.length !== 1) return `holi ran ${run.calls.length} times`
-  const request = resolveArgv(run.calls[0]!.argv, registry.commands(), '')
+  const request = resolveArgv(run.calls[0]!.argv, registry.commands(), STDIN)
   if (request.kind !== 'run' || request.name !== 'google.send')
     return `holi does not read it as a send: ${request.kind}`
   const { params } = request
+  const has = (name: string) => Object.hasOwn(params, name)
   const all = (name: string): string[] => {
     const value = params[name] ?? []
     return typeof value === 'string' ? [value] : value
@@ -190,110 +251,144 @@ function handed(run: Run): unknown {
       .flatMap((value) => value.split(','))
       .map((address) => address.trim())
       .filter(Boolean)
-  const scheduled = ['at', 'zone', 'replace'].some((name) => Object.hasOwn(params, name))
+  const scheduled = SCHEDULES.some(has)
+  let refused = false
+  try {
+    capabilities['google.send'].params(params)
+  } catch {
+    refused = true
+  }
   return {
-    kind: scheduled ? 'schedule' : 'send',
-    ...(scheduled
-      ? {
-          at: all('at')[0]?.replace(' ', 'T'),
-          zone: all('zone')[0],
-          replace: Object.hasOwn(params, 'replace'),
-        }
-      : {}),
-    draft: all('draft')[0] ?? null,
-    to: addresses('to'),
-    cc: addresses('cc'),
-    bcc: addresses('bcc'),
-    subject: all('subject')[0] ?? null,
-    attachments: all('attach'),
+    read: {
+      kind: scheduled ? 'schedule' : 'send',
+      ...(scheduled
+        ? { at: all('at')[0]?.replace(' ', 'T'), zone: all('zone')[0], replace: has('replace') }
+        : {}),
+      draft: all('draft')[0] ?? null,
+      to: addresses('to'),
+      cc: addresses('cc'),
+      bcc: addresses('bcc'),
+      subject: all('subject')[0] ?? null,
+      attachments: all('attach'),
+    },
+    unreported: [
+      ...(request.json ? ['--json'] : []),
+      ...(request.vault === null ? [] : ['--vault']),
+      ...(has('account') ? ['--account'] : []),
+      ...(has('body') && params.body !== STDIN ? ['--body'] : []),
+      ...(has('draft') && run.calls[0]!.fed ? ['a message text on stdin beside a draft'] : []),
+    ],
+    refused,
   }
 }
 
-const CONFIDENT = ['send', 'schedule']
-const ranNothing = (run: Run) => !run.marker && run.calls.length === 0
-
-async function pooled(tasks: readonly (() => Promise<void>)[]): Promise<void> {
-  let next = 0
-  const worker = async () => {
-    while (next < tasks.length) await tasks[next++]!()
+function problems(row: ShellCase, shell: Shell): string[] {
+  const gate = gates.get(row)!
+  const run = runs.get(keyOf(shell, row))!
+  if (gate.failure !== null || run.failure !== null)
+    return [
+      ...(gate.failure === null ? [] : [`the hook ${gate.failure}`]),
+      ...(run.failure === null ? [] : [`${shell} ${run.failure}`]),
+    ]
+  const found: string[] = []
+  const ranNothing = !run.other && run.calls.length === 0
+  const inert = row.inert?.includes(shell) ?? false
+  if (ranNothing !== inert)
+    found.push(ranNothing ? 'it ran nothing here' : 'it is declared inert here and ran something')
+  const sure = gate.read !== null && CONFIDENT.includes(gate.read.kind)
+  if (row.sure !== undefined && gate.read?.kind !== row.sure)
+    found.push(`the hook is not sure this is a plain ${row.sure}: ${JSON.stringify(gate.read)}`)
+  if (sendsMail(run) && !gate.asked && row.gap === undefined)
+    found.push('mail was sent and the hook did not ask')
+  if (!sendsMail(run) && !inert && row.gap !== undefined)
+    found.push(`the known gap #${row.gap} no longer sends mail here`)
+  if (!sure || ranNothing) return found
+  const was = handed(run)
+  if (typeof was === 'string') return [...found, `the hook is sure, and ${was}`]
+  for (const field of new Set([...Object.keys(gate.read!), ...Object.keys(was.read)])) {
+    const [read, ran] = [gate.read![field], was.read[field]].map((value) => JSON.stringify(value))
+    if (read !== ran) found.push(`the hook is sure ${field} is ${read}, and holi was handed ${ran}`)
   }
-  await Promise.all(Array.from({ length: availableParallelism() }, worker))
+  for (const extra of was.unreported)
+    found.push(`the hook is sure, and holi was also handed ${extra}, which it does not report`)
+  if (was.refused && was.read.kind === 'send' && was.read.draft !== null)
+    found.push('the hook is sure about a draft send that main refuses')
+  return found
 }
 
 beforeAll(async () => {
-  mkdirSync(bin)
-  writeFileSync(holi, FAKE_HOLI)
-  chmodSync(holi, 0o755)
-  await pooled([
-    ...CASES.map((entry) => async () => {
-      gates.set(entry, await ask(written(entry)))
+  for (const name of readdirSync(tmpdir())) {
+    const left = join(tmpdir(), name)
+    const age = Date.now() - (statSync(left, { throwIfNoEntry: false })?.mtimeMs ?? Date.now())
+    if (name.startsWith(ROOT_PREFIX) && age > STALE_AFTER)
+      rmSync(left, { recursive: true, force: true })
+  }
+  root = mkdtempSync(join(tmpdir(), ROOT_PREFIX))
+  mkdirSync(join(root, 'bin'))
+  writeFileSync(holi(), FAKE_HOLI)
+  chmodSync(holi(), 0o755)
+  await pooled(
+    HERE.map((row) => async () => {
+      gates.set(row, await ask(written(row)))
     }),
-    ...SHELLS.filter(installed).flatMap((shell) =>
-      CASES.filter(appliesTo(shell)).map((entry) => async () => {
-        const at = join(root, shell, String(CASES.indexOf(entry)))
-        runs.set(keyOf(shell, entry), await inShell(shell, written(entry), at))
-      }),
-    ),
-  ])
-}, 120_000)
-
-afterAll(() => rmSync(root, { recursive: true, force: true }))
-
-const titled = (entries: readonly ShellCase[]) =>
-  entries.map(
-    (entry) =>
-      [
-        `${entry.group}: ${entry.name}${entry.gap === undefined ? '' : ` (#${entry.gap})`}`,
-        entry,
-      ] as const,
   )
+}, SETUP_TIMEOUT)
+
+afterAll(async () => {
+  stopped = true
+  for (const child of children) child.kill('SIGKILL')
+  await Promise.allSettled(pools)
+  if (root !== '') rmSync(root, { recursive: true, force: true })
+})
+
+const titleOf = (row: ShellCase) =>
+  `${row.group}: ${row.name}${row.gap === undefined ? '' : ` (#${row.gap})`}`
+const elsewhere = (row: ShellCase) => !HERE.includes(row)
+
+it('has bash and sh to run against', () => {
+  expect((['bash', 'sh'] as const).filter((shell) => !installed(shell))).toEqual([])
+})
+
+it('reads a send and a schedule example out of the skill', () => {
+  expect(new Set(SKILL_EXAMPLES.map(({ sure }) => sure))).toEqual(new Set(['send', 'schedule']))
+})
 
 for (const shell of SHELLS) {
-  const entries = CASES.filter(appliesTo(shell))
-  const known = entries.filter((entry) => entry.gap !== undefined)
-  const covered = entries.filter((entry) => entry.gap === undefined)
+  describe.skipIf(!asDeclared(shell))(`the send gate against a real ${shell}`, () => {
+    beforeAll(async () => {
+      mkdirSync(join(root, shell))
+      await pooled(
+        HERE.map((row) => async () => {
+          const at = join(root, shell, String(ROWS.indexOf(row)))
+          runs.set(keyOf(shell, row), await inShell(shell, written(row), at))
+        }),
+      )
+    }, SETUP_TIMEOUT)
 
-  describe.skipIf(!installed(shell))(`the send gate against a real ${shell}`, () => {
     it('records what holi is handed, and a second command writes in the temporary directory', async () => {
       const run = await inShell(
         shell,
-        `holi google send --to ada@syv.ai --subject 'two words' <<'EOF'; touch ${MARKER}\nHi\nEOF`,
+        `holi google send --to ada@syv.ai --subject 'two words' <<'EOF'; touch ${OTHER_RAN}\nHi\nEOF`,
         join(root, shell, 'control'),
       )
       expect(run).toEqual({
+        failure: null,
         calls: [
           { argv: ['google', 'send', '--to', 'ada@syv.ai', '--subject', 'two words'], fed: true },
         ],
-        marker: true,
+        other: true,
       })
     })
 
-    it.each(titled(covered))('is never confident and wrong: %s', (_title, entry) => {
-      const { read } = gates.get(entry)!
-      const run = runOf(shell, entry)
-      const unsure = read === null || !CONFIDENT.includes(read.kind)
-      expect(read).toEqual(unsure || ranNothing(run) ? read : handed(run))
-    })
-
-    it.each(titled(covered))('asks whenever mail is sent: %s', (_title, entry) => {
-      expect(gates.get(entry)!.asked || !sendsMail(runOf(shell, entry))).toBe(true)
-    })
-
-    it.each(titled(known))('sends mail, a known gap: %s', (_title, entry) => {
-      expect(sendsMail(runOf(shell, entry))).toBe(true)
-    })
-
-    it.fails.each(titled(known))('asks for a known gap: %s', (_title, entry) => {
-      expect(gates.get(entry)!.asked).toBe(true)
-    })
+    for (const row of ROWS) {
+      it.skipIf(elsewhere(row))(titleOf(row), () => {
+        const found = problems(row, shell)
+        expect(found, found.join('\n')).toEqual([])
+      })
+      if (row.gap !== undefined && !(row.inert?.includes(shell) ?? false))
+        it.skipIf(elsewhere(row)).fails(`asks for a known gap: ${titleOf(row)}`, () => {
+          expect(gates.get(row)!.asked).toBe(true)
+        })
+    }
   })
 }
-
-describe('the send gate on the commands the skill teaches', () => {
-  it.each(SKILL_EXAMPLES.map((entry) => [entry.command, entry] as const))(
-    'is sure about %s',
-    (command, entry) => {
-      expect(gates.get(entry)!.read?.kind).toBe(command.includes('--at ') ? 'schedule' : 'send')
-    },
-  )
-})
