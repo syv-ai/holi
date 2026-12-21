@@ -22,7 +22,25 @@ function roundTrip(markdown: string): string {
     content: markdown,
     contentType: 'markdown',
   })
+  editor.state.doc.check()
   return editor.getMarkdown()
+}
+
+function listItems(): string[] {
+  const items: string[] = []
+  editor!.state.doc.descendants((node) => {
+    if (node.type.name !== 'listItem' && node.type.name !== 'taskItem') return
+    const children: string[] = []
+    node.forEach((child) =>
+      children.push(
+        child.type.name === 'paragraph' || child.isText
+          ? `${child.type.name}:${child.textContent}`
+          : child.type.name,
+      ),
+    )
+    items.push(`${node.type.name}(${children.join(' ')})`)
+  })
+  return items
 }
 
 describe('splitDocument', () => {
@@ -62,6 +80,17 @@ describe('markdown round trip', () => {
     })
   }
 
+  it('parses a standalone image after a nested ordered-list code fence without nesting it in a paragraph', () => {
+    const source = '- **a**\n  1. b\n     ```\n     c\n     ```\n\n     ![alt](x.png)'
+    const saved = roundTrip(source)
+    expect(listItems()).toEqual([
+      'listItem(paragraph:a orderedList)',
+      'listItem(paragraph:b codeBlock image)',
+    ])
+    expect(saved).toContain('**a**')
+    expect(saved).toContain('![alt](x.png)')
+  })
+
   it('keeps merge-conflict alternatives inside a fenced block with its language', () => {
     const source =
       'Before.\n\n```md\n<<<<<<< local\nlocal version\n=======\nincoming version\n>>>>>>> incoming\n```\n\nAfter.'
@@ -77,6 +106,61 @@ describe('markdown round trip', () => {
     expect(roundTrip('| Name | Role |\n| --- | --- |\n| Ada | Lead |').trim()).toBe(
       '| Name | Role |\n| ---- | ---- |\n| Ada  | Lead |',
     )
+  })
+
+  it.each([
+    [
+      'a second paragraph in a task under a bullet',
+      '- a\n  - [ ] t1\n\n    second',
+      ['listItem(paragraph:a taskList)', 'taskItem(paragraph:t1 paragraph:second)'],
+    ],
+    [
+      'three paragraphs in a task under a bullet',
+      '- a\n  - [ ] t1\n\n    second\n\n    third',
+      ['listItem(paragraph:a taskList)', 'taskItem(paragraph:t1 paragraph:second paragraph:third)'],
+    ],
+    [
+      'a line continuing a bullet after its task',
+      '- a\n  - [ ] t1\ncont',
+      ['listItem(paragraph:a taskList paragraph:cont)', 'taskItem(paragraph:t1)'],
+    ],
+    [
+      'text after a code fence in a bullet',
+      '- a\n  ```\n  c\n  ```\n  tail',
+      ['listItem(paragraph:a codeBlock paragraph:tail)'],
+    ],
+    [
+      'a bullet paragraph after a task with two paragraphs',
+      '- a\n  - [ ] t1\n\n    second\n\n  tail',
+      ['listItem(paragraph:a taskList paragraph:tail)', 'taskItem(paragraph:t1 paragraph:second)'],
+    ],
+    [
+      'marks in a line continuing a bullet',
+      '- a\n  - [ ] t1\n\n  **bold** tail',
+      ['listItem(paragraph:a taskList paragraph:bold tail)', 'taskItem(paragraph:t1)'],
+    ],
+    [
+      'a second paragraph in an ordered item under a bullet',
+      '- a\n  1. b\n\n     second',
+      ['listItem(paragraph:a orderedList)', 'listItem(paragraph:b paragraph:second)'],
+    ],
+    [
+      'marks in a second paragraph in an ordered item under a bullet',
+      '- a\n  1. b\n\n     **bold** tail',
+      ['listItem(paragraph:a orderedList)', 'listItem(paragraph:b paragraph:bold tail)'],
+    ],
+    ['text under an ordered marker alone on its line', '1.\n   foo', ['listItem(paragraph:foo)']],
+    [
+      'an image after a code fence in a bullet',
+      '- a\n  ```\n  c\n  ```\n  ![alt](x.png)',
+      ['listItem(paragraph:a codeBlock image)'],
+    ],
+  ])('keeps %s as blocks across save and reload', (_name, markdown, items) => {
+    const saved = roundTrip(markdown)
+    expect(listItems()).toEqual(items)
+    editor!.destroy()
+    expect(roundTrip(saved)).toBe(saved)
+    expect(listItems()).toEqual(items)
   })
 
   it('renders footnote definitions as formatted notes while preserving their markdown', () => {

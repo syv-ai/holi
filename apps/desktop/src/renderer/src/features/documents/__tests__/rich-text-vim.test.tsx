@@ -9,6 +9,7 @@ import { configureRichTextVim, RichTextVim } from '../rich-text-vim'
 import { WikiLink } from '../wiki-link'
 import { TaskList } from '@tiptap/extension-list'
 import { RichTextTaskItem } from '../rich-text/rich-text-task-item'
+import { RichTextText } from '../rich-text/rich-text-text'
 import { createDocumentExtensions } from '../document-extensions'
 import { DocumentMarkdown } from '../markdown'
 
@@ -2073,7 +2074,8 @@ describe('rich-text Vim extension', () => {
       ]) {
         const ed = new Editor({
           extensions: [
-            StarterKit,
+            StarterKit.configure({ text: false }),
+            RichTextText,
             TaskList,
             RichTextTaskItem.configure({ nested: true }),
             DocumentMarkdown,

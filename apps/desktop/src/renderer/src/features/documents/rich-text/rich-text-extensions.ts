@@ -7,6 +7,7 @@ import { StarterKit } from '@tiptap/starter-kit'
 
 import { RichTextHighlight } from './rich-text-highlight'
 import { RichTextTaskItem } from './rich-text-task-item'
+import { RichTextText } from './rich-text-text'
 import { RichTextActivity } from './rich-text-activity'
 import { editorActivity } from '@/hooks/use-editor-activity'
 
@@ -87,7 +88,9 @@ export function createRichTextExtensions({ placeholder }: RichTextExtensionOptio
       heading: { levels: [1, 2, 3] },
       link: { openOnClick: false, defaultProtocol: 'https' },
       codeBlock: false,
+      text: false,
     }),
+    RichTextText,
     TaskList,
     RichTextTaskItem.configure({ nested: true }),
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
