@@ -65,7 +65,41 @@ const attachmentsOf = (command) => {
   return paths.length ? ` It attaches: ${paths.join(', ')}.` : ''
 }
 
+function scheduleOf(command) {
+  const options = [...command.matchAll(/--(at|zone|to|cc|bcc)[= ]+(?:"([^"]+)"|'([^']+)'|(\S+))/g)]
+    .map((m) => [m[1], m[2] ?? m[3] ?? m[4]])
+  const all = (name) => options.filter(([key]) => key === name).map(([, value]) => value)
+  const when = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/.exec(all('at')[0] ?? '')
+  const zone = all('zone')[0]
+  const audience = [['To', 'to'], ['Cc', 'cc'], ['Bcc', 'bcc']]
+    .filter(([, name]) => all(name).length > 0)
+    .map(([label, name]) => `${label}: ${all(name).join(', ')}`)
+  const day = when && new Date(Date.UTC(Number(when[1]), Number(when[2]) - 1, Number(when[3])))
+  if (!when || !zone || audience.length === 0 || Number.isNaN(day.getTime())) {
+    return (
+      'This schedules a draft to be sent later from your account. Holi could not read the ' +
+      'time, the time zone or the recipients out of this command, so check it before allowing.'
+    )
+  }
+  const date = day.toLocaleDateString('en-GB', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+  return (
+    `This schedules a draft to be sent from your account on ${date} at ${when[4]}:${when[5]}, ` +
+    `${zone} time. ${audience.join('. ')}. Holi refuses it unless these are the ` +
+    "draft's recipients and this computer's time zone. It goes out only while Holi is running " +
+    'and online on this computer: a missed time is held for you and never sent late, and a ' +
+    'draft that changes before then is held too. You can cancel it in Mail, under Scheduled, ' +
+    'until it goes out. Holi asks every time, even if you have allowed this command before.'
+  )
+}
+
 const MAIL_PROMPT = (command, _next, verb) =>
+  verb === 'send' && /--at\b/.test(command) ? scheduleOf(command) :
   `This sends mail from your account. ${audienceOf(command, verb)}${attachmentsOf(command)} ` +
   'It cannot be recalled, so Holi asks every time — even if you have allowed ' +
   'this command before. The message text is on stdin and is not shown here.'

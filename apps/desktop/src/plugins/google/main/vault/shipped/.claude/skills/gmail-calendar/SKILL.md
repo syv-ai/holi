@@ -287,6 +287,28 @@ makes Gmail delete the draft as it sends, so "draft it" then "send it" ends with
 exactly one message. Take no body on stdin with `--draft`: the draft already has
 one.
 
+**To send a draft later, add `--at`.** Gmail's API cannot schedule, so Holi keeps
+the draft and sends it from this computer at that time:
+
+```sh
+holi google draft-read <draftId>         # its recipients, to repeat below
+holi google send --draft <draftId> --at 2026-12-22T08:00 --zone Europe/Copenhagen \
+  --to ada@syv.ai [--cc bo@syv.ai] [--bcc cy@syv.ai]
+holi google scheduled                    # what is scheduled or held, with ids
+holi google cancel-scheduled <id>        # the draft stays in Gmail
+```
+
+`--at` is local wall time, `YYYY-MM-DDTHH:MM`, and `--zone` is this computer's
+IANA time zone (a refusal names the right one).
+Repeat every recipient of the draft: the user's approval shows the command, so
+it must name who gets the mail and when, and Holi refuses the command when the
+recipients or the zone do not match. Nothing is sent when you run it. Tell the
+user the three limits: it goes out only while Holi is running and online on
+this computer; a time that is missed is held for them in Mail under Scheduled
+and never sent late; and editing the draft after scheduling holds it too, so
+change the draft first and schedule last. To move a time, cancel and schedule
+again. `scheduled` and `cancel-scheduled` never ask.
+
 **Prefer `draft` unless the user asked you to send.** A draft reaches nobody,
 needs no confirmation, and leaves them one click from sending — so "write Ada a
 reply about the budget" means `draft`, and only "send it" means `send`. When you

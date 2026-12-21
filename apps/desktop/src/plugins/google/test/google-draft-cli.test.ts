@@ -11,6 +11,7 @@ import {
 import { noCoreServices } from '../../../main/capabilities/services'
 import type { GoogleAccountsManager } from '../main/accounts'
 import { googleCapabilities, GOOGLE_NAMESPACES } from '../main/capabilities'
+import type { ScheduledSends } from '../main/scheduled-send'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -28,7 +29,7 @@ const context = (
   core: noCoreServices(),
 })
 
-function rig() {
+function rig(scheduledSends?: ScheduledSends) {
   const calls: { remote: string; url: string; method: string; body?: unknown }[] = []
   const sessionFor = async (remote: string) => ({
     accountSub: 'account:' + remote,
@@ -153,6 +154,7 @@ function rig() {
     googleCapabilities({
       accounts,
       dataFor: async () => null,
+      ...(scheduledSends === undefined ? {} : { scheduledSends }),
       settings: {
         read: async () => ({ calendars: {}, imageSenders: [], imagesFromAllSenders: false }),
         write: async () => {},
@@ -357,6 +359,50 @@ describe('google draft CLI', () => {
     await expect(
       run('vault/one', ['send', '--draft', 'existing', '--to', 'other@example.test']),
     ).rejects.toThrow(/alternatives/i)
+    expect(calls).toEqual([])
+  })
+
+  it('schedules a draft with --at instead of sending it', async () => {
+    const schedule = vi.fn(async () => ({
+      id: 's1',
+      draftId: 'r1',
+      sendAt: Date.UTC(2026, 11, 22, 7),
+      timeZone: 'Europe/Copenhagen',
+      to: ['ada@syv.ai', 'bo@syv.ai'],
+      cc: [],
+      bcc: ['cy@syv.ai'],
+      subject: 'Plan',
+      state: 'scheduled',
+    }))
+    const { calls, run } = rig({ schedule } as unknown as ScheduledSends)
+    const argv = ['send', '--draft', 'r1', '--at', '2026-12-22T08:00']
+    await expect(run('vault/one', argv)).rejects.toThrow(/--zone/)
+    await expect(run('vault/one', ['send', '--at', '2026-12-22T08:00'], 'body')).rejects.toThrow(
+      /--draft/,
+    )
+    expect(schedule).not.toHaveBeenCalled()
+
+    await run('vault/one', [
+      ...argv,
+      '--zone',
+      'Europe/Copenhagen',
+      '--to',
+      'ada@syv.ai,bo@syv.ai',
+      '--bcc',
+      'cy@syv.ai',
+    ])
+    expect(schedule).toHaveBeenCalledWith('vault/one', {
+      connectionId: 'account:vault/one',
+      draftId: 'r1',
+      origin: 'agent',
+      confirmed: {
+        at: '2026-12-22T08:00',
+        zone: 'Europe/Copenhagen',
+        to: ['ada@syv.ai', 'bo@syv.ai'],
+        cc: [],
+        bcc: ['cy@syv.ai'],
+      },
+    })
     expect(calls).toEqual([])
   })
 })

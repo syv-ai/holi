@@ -57,6 +57,8 @@ import { assertCalendarAccess, fenceAnswer, planApiCall } from './passthrough'
 import { listContacts } from './people'
 import { GoogleReconnectRequiredError } from './session'
 import { meetingParams, type MeetingCreation } from './meeting-creation'
+import type { AgentConfirmation, ScheduledSends } from './scheduled-send'
+import type { ScheduledSend } from '../shared/scheduled-send'
 import { cleanSearchSnippet } from './mail-text'
 import { fenceEvents, fenceThread, fenceThreads } from './untrusted'
 import { isMailMarker, validateBatch, validateThreadId, type MarkerValue } from './markers'
@@ -142,6 +144,7 @@ export interface GoogleCapabilityDeps {
   getWindow?: () => Electron.BrowserWindow | null
   dataFor(remote: string): Promise<GoogleData | null>
   dataForSession?(session: GoogleSession): GoogleData
+  scheduledSends?: ScheduledSends
   settings: GoogleSettingsStore
   mailAttention?: {
     snapshot(): MailAttentionSnapshot
@@ -611,11 +614,42 @@ async function withAttachments(
 
 function sendParams(
   raw: unknown,
-): ComposeWrite & { attach?: string[]; expectedAccountSub?: string } {
+): ComposeWrite & { attach?: string[]; expectedAccountSub?: string; later?: AgentConfirmation } {
   const p = paramsObject(raw)
   if (p.mail !== undefined) return composeParams(raw)
   const draft = optionalStringParam(p, 'draft')
   const expectedAccountSub = expectedAccountParam(p)
+  const at = optionalStringParam(p, 'at')
+  if (at !== undefined) {
+    if (draft === undefined)
+      throw new CapabilityError('BAD_REQUEST', '--at schedules a draft: give --draft <id>')
+    if (p.attach !== undefined)
+      throw new CapabilityError('BAD_REQUEST', '--draft and --attach are alternatives')
+    const zone = optionalStringParam(p, 'zone')
+    if (zone === undefined)
+      throw new CapabilityError(
+        'BAD_REQUEST',
+        "--at needs --zone <IANA time zone>, this computer's, so the approval shows it",
+      )
+    const listed = (key: string): string[] => {
+      const value = p[key]
+      if (value === undefined) return []
+      const values = typeof value === 'string' ? [value] : value
+      if (!Array.isArray(values) || !values.every((entry) => typeof entry === 'string'))
+        throw new CapabilityError('BAD_REQUEST', `${key} must be addresses`)
+      return (values as string[]).flatMap((entry) =>
+        entry
+          .split(',')
+          .map((address) => address.trim())
+          .filter(Boolean),
+      )
+    }
+    return {
+      draftId: draft,
+      mail: { to: [], subject: '', body: '' },
+      later: { at, zone, to: listed('to'), cc: listed('cc'), bcc: listed('bcc') },
+    }
+  }
   if (draft !== undefined) {
     if (p.to !== undefined) {
       throw new CapabilityError('BAD_REQUEST', '--draft and --to are alternatives')
@@ -674,6 +708,46 @@ function inviteAnswer(p: Record<string, unknown>): InviteAnswer {
 }
 
 const ok = { ok: true as const }
+
+function instantParam(p: Record<string, unknown>, key: string): number {
+  const value = p[key]
+  if (typeof value !== 'number' || !Number.isFinite(value))
+    throw new CapabilityError('BAD_REQUEST', `${key} must be a time`)
+  return value
+}
+
+function connectionOf(session: GoogleSession): string {
+  const connectionId = session.accountSub
+  if (connectionId === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
+  return connectionId
+}
+
+const fenceScheduled = (entry: ScheduledSend): ScheduledSend => ({
+  ...entry,
+  subject: fenceMailText(entry.subject),
+  ...(entry.detail === undefined ? {} : { detail: fenceMailText(entry.detail) }),
+})
+
+function scheduledLine(entry: ScheduledSend): string {
+  const when = new Intl.DateTimeFormat('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: entry.timeZone,
+  }).format(entry.sendAt)
+  const state =
+    entry.state === 'held'
+      ? `held (${entry.hold}), not sent`
+      : entry.state === 'sending'
+        ? 'sending now'
+        : 'scheduled'
+  const people = [...entry.to, ...entry.cc, ...entry.bcc].join(', ')
+  return `${state}: ${when} ${entry.timeZone}, draft ${entry.draftId}, to ${people}, ${entry.subject}`
+}
 
 function accountsText(value: GoogleAccountsOverview): string {
   const lines = [`this vault (${value.remote}): ${value.state}`]
@@ -816,6 +890,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         return result
       },
     })
+  }
+
+  const scheduling = (): ScheduledSends => {
+    if (!deps.scheduledSends)
+      throw new CapabilityError('UNAVAILABLE', 'scheduled sending is unavailable')
+    return deps.scheduledSends
   }
 
   const accountOf = async (ctx: CapabilityContext, expectedAccountSub?: string) => {
@@ -1985,11 +2065,109 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         many: ['attach', 'cc', 'bcc'],
       },
       params: sendParams,
-      run: async (ctx, { attach, expectedAccountSub, ...input }) => {
+      run: async (
+        ctx,
+        { attach, expectedAccountSub, later, ...input },
+      ): Promise<{ id: string | null; scheduled?: ScheduledSend }> => {
+        if (later !== undefined) {
+          const scoped = cliRequests.get(ctx)
+          if (!scoped) throw new CapabilityError('BAD_REQUEST', '--at is only available to the CLI')
+          const scheduled = await google(() =>
+            scheduling().schedule(ctx.remote, {
+              connectionId: connectionOf(scoped.binding.session),
+              draftId: input.draftId!,
+              origin: 'agent',
+              confirmed: later,
+            }),
+          )
+          return { id: null, scheduled }
+        }
         const { data } = await accountOf(ctx, expectedAccountSub)
         const mail = await withAttachments(ctx, input.mail, attach ?? [])
         return google(() => data.sendMail({ ...input, mail }))
       },
+      cliValue: (result) =>
+        result.scheduled === undefined
+          ? result
+          : { ...result, scheduled: fenceScheduled(result.scheduled) },
+      text: (result) =>
+        result.scheduled === undefined
+          ? JSON.stringify(result, null, 2)
+          : `scheduled, not sent yet: ${scheduledLine(result.scheduled)}\n` +
+            'Holi sends it then only while it is running and online on this computer. ' +
+            'A missed time is held for the person, never sent late.',
+    }),
+
+    'google.scheduled': cap({
+      doors: ['ui', 'cli'],
+      cli: { args: [], summary: 'list the drafts scheduled to send later from this computer' },
+      params: accountParams,
+      run: async (ctx, { expectedAccountSub }) => {
+        const all = await scheduling().list(ctx.remote)
+        return expectedAccountSub === undefined
+          ? all
+          : all.filter((entry) => entry.connectionId === expectedAccountSub)
+      },
+      cliValue: (entries) => entries.map(fenceScheduled),
+      text: (entries) =>
+        entries.length === 0
+          ? 'nothing is scheduled'
+          : entries.map((entry) => `${entry.id}  ${scheduledLine(entry)}`).join('\n'),
+    }),
+
+    'google.cancel-scheduled': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['id'],
+        summary: 'cancel a scheduled send (the draft stays in Gmail); ids from `scheduled`',
+      },
+      params: (raw) => idParams(paramsObject(raw)),
+      run: async (ctx, { id }) => {
+        await scheduling().cancel(ctx.remote, id)
+        return ok
+      },
+    }),
+
+    'google.scheduleSend': cap({
+      doors: ['ui'],
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const expectedAccountSub = expectedAccountParam(p)
+        if (expectedAccountSub === undefined)
+          throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
+        return {
+          expectedAccountSub,
+          draftId: stringParam(p, 'draftId'),
+          sendAt: instantParam(p, 'sendAt'),
+        }
+      },
+      run: async (ctx, { expectedAccountSub, draftId, sendAt }) => {
+        const { session } = await accountOf(ctx, expectedAccountSub)
+        return google(() =>
+          scheduling().schedule(ctx.remote, {
+            connectionId: connectionOf(session),
+            draftId,
+            origin: 'ui',
+            sendAt,
+          }),
+        )
+      },
+    }),
+
+    'google.rescheduleSend': cap({
+      doors: ['ui'],
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { ...idParams(p), sendAt: instantParam(p, 'sendAt') }
+      },
+      run: async (ctx, { id, sendAt }) =>
+        google(() => scheduling().reschedule(ctx.remote, id, sendAt)),
+    }),
+
+    'google.sendScheduledNow': cap({
+      doors: ['ui'],
+      params: (raw) => idParams(paramsObject(raw)),
+      run: async (ctx, { id }) => google(() => scheduling().sendNow(ctx.remote, id)),
     }),
 
     'google.reply': accountCap({

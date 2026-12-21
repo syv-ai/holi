@@ -574,3 +574,36 @@ describe('the claude.ai Gmail connector', () => {
     }
   })
 })
+
+describe('scheduling a draft', () => {
+  const reasonOf = async (command: string) =>
+    (await decide(bash(command))).hookSpecificOutput?.permissionDecisionReason ?? ''
+
+  it('asks with the recipients and the exact local date, time and time zone', async () => {
+    const decision = await decide(
+      bash(
+        'holi google send --draft r1 --at 2026-12-22T08:00 --zone Europe/Copenhagen --to ada@syv.ai --cc bo@syv.ai',
+      ),
+    )
+    expect(decisionOf(decision)).toBe('ask')
+    const reason = decision.hookSpecificOutput?.permissionDecisionReason ?? ''
+    for (const shown of [
+      'Tuesday',
+      '22 December 2026',
+      '08:00',
+      'Europe/Copenhagen',
+      'To: ada@syv.ai',
+      'Cc: bo@syv.ai',
+    ])
+      expect(reason).toContain(shown)
+  })
+
+  it('says so when the time or the recipients cannot be read', async () => {
+    expect(await reasonOf('holi google send --draft r1 --at tomorrow --to ada@syv.ai')).toContain(
+      'could not read',
+    )
+    expect(
+      await reasonOf('holi google send --draft r1 --at 2026-12-22T08:00 --zone Europe/Copenhagen'),
+    ).toContain('could not read')
+  })
+})

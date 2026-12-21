@@ -632,7 +632,8 @@ boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
 - `userData` holds the GitHub and Google tokens (encrypted with Electron `safeStorage`),
   the vault registry (which repos are added and where), each vault's agent config
-  directory, the Google cache, which schedules this machine runs (and their run log), the
+  directory, the Google cache, the mail scheduled to send from this machine, which schedules
+  this machine runs (and their run log), the
   browser's page zoom and the `holi` CLIs. It is a machine fact: a second laptop starts empty.
 - Demo mode (`main/demo-mode.ts`, for `pnpm demo`'s recordings) is the one other
   profile: an unpackaged Holi started with `HOLI_DEMO_PROFILE=<dir>` uses `<dir>` as

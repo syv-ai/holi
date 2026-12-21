@@ -8,6 +8,9 @@ import { createMailAttention, type MailAttention } from './mail-attention'
 import { createMailMarkerStore } from './markers'
 import { openGoogleCache } from './cache'
 import { accountApi } from './account-api'
+import { GoogleApi } from './api'
+import { readDraft } from './gmail'
+import { createScheduledSends, type ScheduledSends } from './scheduled-send'
 import type { GoogleSession } from './session'
 import type { GoogleAccountsManager } from './accounts'
 import type { SafeStorageLike } from './token-store'
@@ -18,6 +21,7 @@ export type GoogleOwner = {
   dataForSession: (session: GoogleSession) => GoogleData
   mailLabels: ReturnType<typeof createMailLabels>
   mailAttention: MailAttention
+  scheduledSends: ScheduledSends
 }
 const owners = new Map<string, Promise<GoogleOwner>>()
 
@@ -112,9 +116,34 @@ export async function getGoogleOwner(
           }
         }
       })
+      const scheduledSends = createScheduledSends({
+        userData,
+        mailbox: async (remote, connectionId) => {
+          const binding = await accounts.bindingFor(remote, connectionId)
+          if (binding === null || binding.session.accountSub !== connectionId) return null
+          const { session } = binding
+          return {
+            isCurrent: binding.isCurrent,
+            readDraft: (draftId) =>
+              readDraft(new GoogleApi({ accessToken: () => session.getAccessToken() }), draftId),
+            sendDraft: async (draftId) => {
+              if (!binding.isCurrent())
+                throw new Error('that Google account is no longer connected')
+              await dataForSession(session).sendMail({
+                draftId,
+                mail: { to: [], subject: '', body: '' },
+              })
+            },
+          }
+        },
+      })
+      accounts.onChange(async (connectionId) => {
+        if (connectionId !== null) await scheduledSends.holdConnection(connectionId)
+      })
       return {
         accounts,
         dataForSession,
+        scheduledSends,
         mailAttention,
         mailLabels,
         mailInvitations: createMailInvitationSession(createMailInvitationStore(userData)),
