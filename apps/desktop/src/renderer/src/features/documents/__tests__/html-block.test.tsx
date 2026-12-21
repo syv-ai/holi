@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { EditorActivityContext, useDocumentActivity } from '@/hooks/use-editor-activity'
 import { afterEach, describe, expect, it } from 'vitest'
+
+import { checkedEditor } from '@/test/checked-editor'
 import { createDocumentExtensions } from '../document-extensions'
 
 let editor: Editor | null = null
@@ -19,7 +21,7 @@ function open(markdown: string, contentType: 'markdown' | 'html' = 'markdown') {
     content: markdown,
     contentType,
   })
-  return editor
+  return checkedEditor(editor)
 }
 
 function DocumentEditor({ instance, displayed = true }: { instance: Editor; displayed?: boolean }) {

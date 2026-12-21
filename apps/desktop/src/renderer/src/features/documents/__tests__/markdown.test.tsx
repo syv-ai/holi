@@ -1,6 +1,8 @@
 import { Editor } from '@tiptap/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { RichTextTable } from '@/features/documents/rich-text/rich-text-table'
 
 import { createDocumentExtensions } from '../document-extensions'
@@ -22,8 +24,7 @@ function roundTrip(markdown: string): string {
     content: markdown,
     contentType: 'markdown',
   })
-  editor.state.doc.check()
-  return editor.getMarkdown()
+  return checkedEditor(editor).getMarkdown()
 }
 
 function listItems(): string[] {

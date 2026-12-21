@@ -6,6 +6,8 @@ import { createStore, Provider } from 'jotai'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { createDocumentExtensions } from '../document-extensions'
 import { colorSchemeAtom } from '@/state/color-scheme'
 import { snapshotAtom } from '@/state/vaults'
@@ -50,7 +52,7 @@ function mount(markdown: string, editable = true) {
     editorProps: { handleScrollToSelection: () => true },
   })
   view = render(createElement(Provider, { store }, createElement(EditorContent, { editor })))
-  return editor
+  return checkedEditor(editor)
 }
 
 describe('rendered media inspection through the document editor', () => {

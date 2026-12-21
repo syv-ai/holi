@@ -6,6 +6,8 @@ import { closeHistory } from '@tiptap/pm/history'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+
+import { checkedEditor } from '@/test/checked-editor'
 import {
   analyseMermaidLabels,
   emptyVaultSnapshot,
@@ -260,7 +262,9 @@ async function editor(path = ONE) {
       (host(path).querySelector('.tiptap') as HTMLElement & { editor: Editor })?.editor,
     ).toBeTruthy(),
   )
-  return (host(path).querySelector('.tiptap') as HTMLElement & { editor: Editor }).editor
+  return checkedEditor(
+    (host(path).querySelector('.tiptap') as HTMLElement & { editor: Editor }).editor,
+  )
 }
 function select(store: ReturnType<typeof createStore>, path: string) {
   act(() => store.set(shellWorkspaceAtom, (ws) => selectEntry(ws, path)))

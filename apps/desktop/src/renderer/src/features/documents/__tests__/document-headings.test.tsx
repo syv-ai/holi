@@ -1,6 +1,8 @@
 import { Editor } from '@tiptap/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { createDocumentExtensions } from '../document-extensions'
 import { headingAtCaret, landOnHeading } from '../document-headings'
 
@@ -21,7 +23,7 @@ function open(): Editor {
     content: BODY,
     contentType: 'markdown',
   })
-  return editor
+  return checkedEditor(editor)
 }
 
 const text = (ed: Editor) => HEAD + ed.getMarkdown()

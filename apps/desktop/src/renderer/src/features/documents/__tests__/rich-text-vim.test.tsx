@@ -3,6 +3,8 @@ import StarterKit from '@tiptap/starter-kit'
 import { TableKit } from '@tiptap/extension-table'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { checkedEditor } from '@/test/checked-editor'
 import { MultiCursor, extraSelections } from '../multi-cursor'
 
 import { configureRichTextVim, RichTextVim } from '../rich-text-vim'
@@ -23,7 +25,7 @@ afterEach(() => {
 })
 
 function own(ed: Editor) {
-  editor = ed
+  editor = checkedEditor(ed)
   editors.add(ed)
   return ed
 }
