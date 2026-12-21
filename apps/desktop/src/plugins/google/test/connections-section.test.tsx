@@ -461,6 +461,35 @@ describe('ConnectionsSection', () => {
 })
 
 describe('the OAuth client', () => {
+  it.each([
+    { source: 'shipped', hinted: 1 },
+    { source: 'own', hinted: 0 },
+    { source: 'environment', hinted: 0 },
+  ])(
+    'hints at the own client around a connect Google never answered: $source',
+    async ({ source, hinted }) => {
+      const user = userEvent.setup()
+      let readClient!: (value: { id: string; source: string }) => void
+      client.mockReturnValue(new Promise((resolve) => (readClient = resolve)))
+      status.mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
+      let settle!: (result: { kind: string }) => void
+      awaitConnect.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)))
+      await render()
+
+      await user.click(await screen.findByRole('button', { name: 'Connect' }))
+      await screen.findByRole('button', { name: 'Connecting…' })
+      expect(screen.queryAllByRole('note')).toHaveLength(0)
+
+      await act(async () => readClient({ id: 'holi.apps.googleusercontent.com', source }))
+      expect(screen.queryAllByRole('note')).toHaveLength(hinted)
+      expect(document.querySelector('[data-oauth-client]')!.querySelector('button')).toBeEnabled()
+
+      await act(async () => settle({ kind: 'timeout' }))
+      await screen.findByRole('alert')
+      expect(screen.queryAllByRole('note')).toHaveLength(hinted)
+    },
+  )
+
   it('changes the future-connect client without disconnecting existing accounts', async () => {
     const user = userEvent.setup()
     status.mockResolvedValue(
