@@ -1,6 +1,6 @@
-import { useAtom } from 'jotai'
+import { useAtom, useAtomValue } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
-import { useCallback } from 'react'
+import { useCallback, useEffect } from 'react'
 
 type PanelLayout = Record<string, number>
 
@@ -33,6 +33,13 @@ export const vimCodeEditingAtom = atomWithStorage<boolean>(
   },
   { getOnInit: true },
 )
+
+export function useVimKeyRepeat(): void {
+  const vim = useAtomValue(vimCodeEditingAtom)
+  useEffect(() => {
+    window.holi?.setVimKeyRepeat(vim)
+  }, [vim])
+}
 
 export interface PanelLayoutBinding {
   defaultLayout: PanelLayout | undefined
