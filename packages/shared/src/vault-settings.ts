@@ -727,7 +727,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
     key: 'newFilesStartLocal',
     label: 'New files start local',
     explanation:
-      'A document you create in Holi, or a file you drop into the file tree, gets .local. in its name and stays on this machine until you share it from its menu there. Only this machine’s file answers it: a vault cannot turn it on for its members.',
+      'A document you create in Holi, or a file you drop into the file tree, gets .local. in its name and stays on this machine until you share it from its menu there. The agent is asked to name the files it creates the same way, and it may not. Only this machine’s file answers it: a vault cannot turn it on for its members.',
     type: { kind: 'boolean' },
     default: false,
     target: 'local',
