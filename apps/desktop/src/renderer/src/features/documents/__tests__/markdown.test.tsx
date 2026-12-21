@@ -80,15 +80,63 @@ describe('markdown round trip', () => {
     })
   }
 
-  it('parses a standalone image after a nested ordered-list code fence without nesting it in a paragraph', () => {
+  it.each([
+    ['a continuation line', '1. a\n   b'],
+    ['three paragraphs', '1. a\n\n   b\n\n   c\n2. d'],
+    ['a continuation line under a two-digit marker', '10. a\n    b'],
+    ['three paragraphs under a two-digit marker', '10. a\n\n    b\n\n    c'],
+    ['a continuation line in a nested item', '1. a\n   1. x\n      y'],
+    ['a paragraph after a code block', '1. a\n   ```ts\n   code\n   ```\n\n   after'],
+    ['a paragraph after a nested list', '1. a\n\n   b\n   - one\n   - two\n\n   c'],
+    ['a continuation line in a bullet item', '- a\n  b'],
+    ['a hard break', '1. a  \n   b'],
+    ['a continuation line inside a quote', '> 1. a\n>    b'],
+    ['three paragraphs inside a quote', '> 1. a\n>\n>    b\n>\n>    c'],
+    ['three paragraphs in a task item', '- [ ] a\n\n  b\n\n  c'],
+  ])('saves a list item with %s unchanged, however often', (_, markdown) => {
+    const saved = roundTrip(markdown)
+    expect(saved).toBe(markdown)
+    editor?.destroy()
+    expect(roundTrip(saved)).toBe(saved)
+  })
+
+  it.each([
+    [
+      'three paragraphs in a nested ordered item',
+      '1. a\n   1. x\n\n      y\n\n      z',
+      '1. a\n   1. x\n   \n      y\n   \n      z',
+    ],
+    [
+      'a second paragraph in a task under an ordered item',
+      '1. a\n   - [ ] t1\n\n     second',
+      '1. a\n   - [ ] t1\n   \n     second',
+    ],
+    [
+      'text after a code fence in an ordered item under a bullet',
+      '- a\n  1. b\n     ```\n     c\n     ```\n     tail',
+      '- a\n  1. b\n     ```\n     c\n     ```\n  \n     tail',
+    ],
+    ['a continuation line under a parenthesis marker', '1) a\n   b', '1. a\n   b'],
+    ['a continuation line at the margin', '1. a\nb', '1. a\n   b'],
+  ])('settles %s after one save', (_, markdown, settled) => {
+    const saved = roundTrip(markdown)
+    expect(saved).toBe(settled)
+    editor?.destroy()
+    expect(roundTrip(saved)).toBe(saved)
+  })
+
+  it('preserves a standalone image after a nested ordered-list code fence across saves', () => {
     const source = '- **a**\n  1. b\n     ```\n     c\n     ```\n\n     ![alt](x.png)'
-    const saved = roundTrip(source)
-    expect(listItems()).toEqual([
-      'listItem(paragraph:a orderedList)',
-      'listItem(paragraph:b codeBlock image)',
-    ])
-    expect(saved).toContain('**a**')
-    expect(saved).toContain('![alt](x.png)')
+    let saved = source
+    for (let cycle = 0; cycle < 3; cycle++) {
+      saved = roundTrip(saved)
+      expect(listItems()).toEqual([
+        'listItem(paragraph:a orderedList)',
+        'listItem(paragraph:b codeBlock image)',
+      ])
+      expect(saved).toContain('**a**')
+      expect(saved).toContain('![alt](x.png)')
+    }
   })
 
   it('keeps merge-conflict alternatives inside a fenced block with its language', () => {
@@ -154,6 +202,11 @@ describe('markdown round trip', () => {
       'an image after a code fence in a bullet',
       '- a\n  ```\n  c\n  ```\n  ![alt](x.png)',
       ['listItem(paragraph:a codeBlock image)'],
+    ],
+    [
+      'an image after a code fence in an ordered item under a bullet',
+      '- **a**\n  1. b\n     ```\n     c\n     ```\n\n     ![alt](x.png)',
+      ['listItem(paragraph:a orderedList)', 'listItem(paragraph:b codeBlock image)'],
     ],
   ])('keeps %s as blocks across save and reload', (_name, markdown, items) => {
     const saved = roundTrip(markdown)
