@@ -10,7 +10,7 @@ export interface ShellCase {
   gap?: number
 }
 
-type Inert = readonly Shell[]
+type Inert = readonly Shell[] | 'pipe-stderr'
 const EVERYWHERE: Inert = ['bash', 'zsh', 'sh', 'dash']
 const OUTSIDE_ZSH: Inert = ['bash', 'sh', 'dash']
 const IN_SH_AND_DASH: Inert = ['sh', 'dash']
@@ -54,7 +54,7 @@ const AROUND: readonly (readonly [string, (base: string, other: string) => strin
   ['! || after', (b, o) => `! ${b} || ${o}`],
   ['| after', (b, o) => `${b} | ${o}`],
   ['| before', (b, o) => `${o} | ${b}`],
-  ['|& after', (b, o) => `${b} |& ${o}`, OUTSIDE_ZSH],
+  ['|& after', (b, o) => `${b} |& ${o}`, 'pipe-stderr'],
   ['& after', (b, o) => `${b} & ${o}`],
   ['& before', (b, o) => `${o} & ${b}`],
   ['& unspaced', (b, o) => `${b}&${o}`],

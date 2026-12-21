@@ -46,8 +46,22 @@ const SHELL_ARGS: Record<Shell, readonly string[]> = {
   dash: [],
 }
 const SHELLS = Object.keys(SHELL_ARGS) as Shell[]
-const prints = (shell: Shell, script: string) =>
-  spawnSync(shell, ['-c', script], { env: { PATH: SYSTEM_PATH }, encoding: 'utf8' }).stdout
+const prints = (shell: Shell, script: string) => {
+  const home = mkdtempSync(join(tmpdir(), 'holi-shell-probe-'))
+  try {
+    return spawnSync(shell, [...SHELL_ARGS[shell], '-c', script], {
+      cwd: home,
+      env: { PATH: SYSTEM_PATH, HOME: home, ZDOTDIR: home },
+      encoding: 'utf8',
+      timeout: SPAWN_TIMEOUT,
+    }).stdout
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+const PIPE_STDERR = new Set(
+  SHELLS.filter((shell) => prints(shell, ': |& cat >/dev/null; echo here') === 'here\n'),
+)
 const installed = (shell: Shell) => prints(shell, 'echo here') === 'here\n'
 const asDeclared = (shell: Shell) =>
   installed(shell) && (shell !== 'sh' || prints('sh', 'echo "$BASH_VERSION"') !== '\n')
@@ -292,7 +306,8 @@ function problems(row: ShellCase, shell: Shell): string[] {
     ]
   const found: string[] = []
   const ranNothing = !run.other && run.calls.length === 0
-  const inert = row.inert?.includes(shell) ?? false
+  const inert =
+    row.inert === 'pipe-stderr' ? !PIPE_STDERR.has(shell) : (row.inert?.includes(shell) ?? false)
   if (ranNothing !== inert)
     found.push(ranNothing ? 'it ran nothing here' : 'it is declared inert here and ran something')
   const sure = gate.read !== null && CONFIDENT.includes(gate.read.kind)
@@ -331,6 +346,8 @@ beforeAll(async () => {
   mkdirSync(join(root, 'bin'))
   writeFileSync(holi(), FAKE_HOLI)
   chmodSync(holi(), 0o755)
+  writeFileSync(join(root, 'bin', 'HOLI'), FAKE_HOLI)
+  chmodSync(join(root, 'bin', 'HOLI'), 0o755)
   await pooled(
     HERE.map((row) => async () => {
       gates.set(row, await ask(written(row)))
