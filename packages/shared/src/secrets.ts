@@ -21,11 +21,17 @@ interface ValueRule {
 
 const PLACEHOLDER = /^(?:[~.]{0,2}\/|[A-Za-z]:\\|<|\$\{|\$\(|\{\{|=|>)/
 const OPENING = /^[([*_`]+/
-const CLOSING = /[)\]*_`.,;~]+$/
+const CLOSING = ')]*_`.,;~'
+
+function withoutClosing(value: string, closing = CLOSING): string {
+  let end = value.length
+  while (end > 0 && closing.includes(value[end - 1]!)) end--
+  return value.slice(0, end)
+}
 
 function looksLikeCredential(value: string): boolean {
   if (/[:=]$/.test(value)) return false
-  const core = value.replace(/[)\]*_`.,;:!?~]+$/, '')
+  const core = withoutClosing(value, `${CLOSING}:!?`)
   if (core.length < 6) return false
   if (/^[\p{L}'’-]+$/u.test(core)) return core.length >= 16
   if (/^[\d.,:%/+-]+$/.test(core)) return false
@@ -41,10 +47,10 @@ function valueSpan(text: string, match: RegExpExecArray, rule: ValueRule): Span 
   const from = OPENING.exec(match.groups!['secret']!)?.[0].length ?? 0
   const seen = text.slice(start + from, shown)
   if (PLACEHOLDER.test(seen)) return undefined
-  if (rule.loose(match) && !looksLikeCredential(seen.replace(CLOSING, ''))) return undefined
+  if (rule.loose(match) && !looksLikeCredential(withoutClosing(seen))) return undefined
   rule.rest.lastIndex = shown
   const end = shown + (rule.rest.exec(text)?.[0].length ?? 0)
-  return [start + from, start + from + text.slice(start + from, end).replace(CLOSING, '').length]
+  return [start + from, start + from + withoutClosing(text.slice(start + from, end)).length]
 }
 
 const SECRET_SHAPES: Readonly<Record<string, RegExp>> = {
@@ -96,6 +102,12 @@ const VALUE_RULES: Readonly<Record<string, ValueRule>> = {
       groups!['assigned'] === undefined || groups!['lead'] !== '' || groups!['gap'] !== '',
   },
 }
+
+/** @public */
+export const SECRET_PATTERNS: readonly RegExp[] = [
+  ...Object.values(SECRET_SHAPES),
+  ...Object.values(VALUE_RULES).map((rule) => rule.pattern),
+]
 
 const wholeSpan = (match: RegExpExecArray): Span =>
   match.indices!.groups?.['secret'] ?? match.indices![0]!

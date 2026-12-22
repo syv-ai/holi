@@ -136,7 +136,11 @@ of hex), so it is matched only by its name.
 
 **Every pattern is bounded**, so the time on hostile text grows with its length: an open-ended run
 is the last part of its pattern, and every part before it has an upper length. A bare value is read
-512 characters ahead to judge it and taken to its end only once it is to be replaced. The bounds
+512 characters ahead to judge it and taken to its end only once it is to be replaced. A test walks
+the pattern list and holds that rule; no test measures time. Measured once on this change, over 78
+hostile texts built to make each pattern scan and fail: `redactSecrets` took 1.1 s in all at
+100,000 characters each and 2.2 s at 200,000, `scrubSecrets` 1.4 s and 2.8 s, and the slowest
+single text took 0.5 s at 200,000. The bounds
 have an edge. A JSON web token whose header or payload is over 4096 characters is left whole, and
 so are a key block over 16384 characters and a URL password over 4096. A quoted value over 8192 is
 read as a bare one, to the next whitespace. The list before redacted the first two; without a bound a text of many `BEGIN` lines or `eyJ`

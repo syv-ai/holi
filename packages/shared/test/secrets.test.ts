@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { redactAddedLines, redactSecrets } from '../src/holi-memory'
-import { replaceSecrets } from '../src/secrets'
+import { replaceSecrets, SECRET_PATTERNS } from '../src/secrets'
 
 const GONE = '<gone>'
 const gone = (text: string): string => replaceSecrets(text, () => GONE)
@@ -143,34 +143,15 @@ describe('the secret detector', () => {
     expect(gone(`token: ${token}`)).toBe(`token: ${GONE}`)
   })
 
-  it('takes time in proportion to the length of hostile text', () => {
-    const seeds = [
-      pem('BEGIN'),
-      'eyJ' + 'a'.repeat(11) + '-',
-      'eyJ-',
-      `${'eyJ-'.repeat(1000)}.${'eyJ-'.repeat(1000)}. `,
-      'token ' + ' '.repeat(40),
-      'token=<',
-      'token=token=',
-      'pwd: a1b2c3d',
-      '?token=a1b2c3&',
-      'a://b:c',
-      'password="\\"',
-      `pwd=" pwd=' ${'x '.repeat(4000)}`,
-      'a.a-',
-      'SG.' + 'a'.repeat(17) + '-',
-    ]
-    const spent = (length: number): number => {
-      const texts = seeds.map((seed) => fill(seed, length))
-      const runs = [1, 2, 3].map(() => {
-        const started = performance.now()
-        for (const text of texts) gone(text)
-        return performance.now() - started
-      })
-      return Math.min(...runs)
+  it('repeats without an upper length only in the last part of a pattern', () => {
+    const open = /[*+]|\{\d+,\}/g
+    for (const { source } of SECRET_PATTERNS) {
+      const parts = source.replace(/\\./g, 'x').replace(/\[[^\]]*\]/g, 'x')
+      for (const match of parts.matchAll(open)) {
+        expect(parts.slice(match.index + match[0].length), source).toMatch(/^\)*$/)
+      }
     }
-    expect(spent(200_000) / spent(100_000)).toBeLessThan(3)
-  }, 120_000)
+  })
 })
 
 describe('redacting a Holi memory', () => {
