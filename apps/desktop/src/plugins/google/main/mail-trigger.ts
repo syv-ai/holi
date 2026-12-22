@@ -115,11 +115,11 @@ export function createMailTrigger({
             candidate.matched = true
           else if (page.nextPageToken) candidate.token = page.nextPageToken
           else candidateIndex++
-          if (candidate.matched) {
-            if (!(await current())) return
-            happened({ id: candidate.id, threadId: candidate.threadId, from: candidate.from! })
-            candidateIndex++
-          }
+        }
+        if (candidate.matched) {
+          if (!(await current())) return
+          happened({ id: candidate.id, threadId: candidate.threadId, from: candidate.from! })
+          candidateIndex++
         }
         continue
       }
