@@ -1472,7 +1472,7 @@ describe('a job in the vault', () => {
         'Edit(tilbud/**)',
         'Write(./arkiv/**)',
         'Read(kunder/**)',
-        'Bash(holi holis report:*)',
+        'Bash(holi holis report proposal:*)',
       ],
     })
     if (!started.ok) throw new Error(started.message)

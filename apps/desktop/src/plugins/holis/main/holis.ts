@@ -45,7 +45,7 @@ const RUNS_KEPT = 20
 export const JOBS_KEPT = 200
 const REPORT_MAX = 2_000
 
-const REPORT_RULE = 'Bash(holi holis report:*)'
+const reportRule = (id: string): string => `Bash(holi holis report ${id}:*)`
 
 interface RunReport {
   text: string
@@ -203,7 +203,13 @@ export interface Holis {
   list(vault: HolisVault): Promise<HoliSummary[]>
   approve(vault: HolisVault, ref: string, seen: string): Promise<HoliSummary>
   send(vault: HolisVault, ref: string, path: string): Promise<{ sessionId: string }>
-  report(vault: HolisVault, ref: string, text: string, needsYou: boolean): Promise<HoliRun>
+  report(
+    vault: HolisVault,
+    ref: string,
+    job: string | null,
+    text: string,
+    needsYou: boolean,
+  ): Promise<HoliRun>
   create(vault: HolisVault, draft?: Partial<HoliDraft>): Promise<HoliSummary>
   update(vault: HolisVault, ref: string, edits: HoliEdits): Promise<HoliSummary>
   remove(vault: HolisVault, ref: string): Promise<void>
@@ -425,6 +431,19 @@ export function createHolis(deps: HolisDeps): Holis {
     return found[0]!
   }
 
+  const callerOf = async (
+    remote: string,
+    job: string,
+  ): Promise<{ retired: boolean; owners: string[] }> => {
+    const states = Object.entries(await stateOf(remote))
+    return {
+      retired: states.some(([, state]) => state.retired?.includes(job) === true),
+      owners: states
+        .filter(([, state]) => state.jobs?.includes(job) === true)
+        .map(([path]) => holiIdOf(path)),
+    }
+  }
+
   const reading = <T>(
     vault: HolisVault,
     ref: string,
@@ -445,16 +464,14 @@ export function createHolis(deps: HolisDeps): Holis {
     admit(async () => {
       const holi = await holiOf(vault, ref)
       if (job !== null) {
-        const states = Object.entries(await stateOf(vault.remote))
-        if (states.some(([, state]) => state.retired?.includes(job) === true)) {
+        const caller = await callerOf(vault.remote, job)
+        if (caller.retired) {
           throw new CapabilityError(
             'FORBIDDEN',
             `This run's Holi has been removed: it does not write ${holi.id}'s memory.`,
           )
         }
-        const owners = states
-          .filter(([, state]) => state.jobs?.includes(job) === true)
-          .map(([path]) => holiIdOf(path))
+        const { owners } = caller
         if (owners.length > 0 && !owners.includes(holi.id)) {
           throw new CapabilityError(
             'FORBIDDEN',
@@ -606,7 +623,7 @@ export function createHolis(deps: HolisDeps): Holis {
           ...(model === undefined ? {} : { model }),
           ...(provider === 'pi'
             ? {}
-            : { allow: [...def.allow, ...holiMemoryRules(def.id), REPORT_RULE] }),
+            : { allow: [...def.allow, ...holiMemoryRules(def.id), reportRule(def.id)] }),
           system,
         })
         if (
@@ -693,14 +710,45 @@ export function createHolis(deps: HolisDeps): Holis {
       return res
     },
 
-    async report(vault, ref, text, needsYou) {
+    async report(vault, ref, job, text, needsYou) {
       const lease = deps.presentationLease?.() ?? (() => true)
       const clean = text.trim().slice(0, REPORT_MAX)
       if (clean === '') throw new CapabilityError('BAD_REQUEST', 'Say what came of the run.')
       const entry = find(await readHolis(vault.root), ref)
-      const run = (await stateOf(vault.remote))[entry.path]?.runs[0]
+      const id = holiIdOf(entry.path)
+      if (job === null) {
+        if ((await deps.provider(vault.root)) === 'claude') {
+          throw new CapabilityError(
+            'FORBIDDEN',
+            `Only a run of the Holi ${id} reports for it, and this call names no run.`,
+          )
+        }
+      } else {
+        const caller = await callerOf(vault.remote, job)
+        if (caller.retired) {
+          throw new CapabilityError(
+            'FORBIDDEN',
+            `This run's Holi has been removed: it has no run of ${id} to report on.`,
+          )
+        }
+        if (!caller.owners.includes(id)) {
+          throw new CapabilityError(
+            'FORBIDDEN',
+            caller.owners.length > 0
+              ? `This run is the Holi ${caller.owners[0]}: it reports its own runs, not ${id}'s.`
+              : `Only a run of the Holi ${id} reports for it, and this session is not one.`,
+          )
+        }
+      }
+      const runs = (await stateOf(vault.remote))[entry.path]?.runs ?? []
+      const run = job === null ? runs[0] : runs.find((r) => r.jobId === job)
       if (run === undefined) {
-        throw new CapabilityError('BAD_REQUEST', `${holiIdOf(entry.path)} has no run to report on.`)
+        throw job === null
+          ? new CapabilityError('BAD_REQUEST', `${id} has no run to report on.`)
+          : new CapabilityError(
+              'UNAVAILABLE',
+              `This run is not in ${id}'s history, so there is nothing to report on.`,
+            )
       }
       const report: RunReport = { text: clean, at: now().toISOString(), needsYou }
       assertActive()
@@ -710,11 +758,8 @@ export function createHolis(deps: HolisDeps): Holis {
       }))
       changed(vault.remote)
       if (needsYou) {
-        const name = entry.parsed.ok ? entry.parsed.def.name : holiIdOf(entry.path)
-        deps.needsYou?.(
-          { remote: vault.remote, id: holiIdOf(entry.path), name, text: clean },
-          lease,
-        )
+        const name = entry.parsed.ok ? entry.parsed.def.name : id
+        deps.needsYou?.({ remote: vault.remote, id, name, text: clean }, lease)
       }
       return { ...run, report }
     },
