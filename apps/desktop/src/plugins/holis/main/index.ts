@@ -3,9 +3,7 @@ import { jsonFileStore, readVaultSettings, type MainPlugin } from '../../../main
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
 import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
-import { createHolis, parseHolisFile, type NeedsYou } from './holis'
-
-type Launched = { ok: true; sessionId: string } | { ok: false; message: string }
+import { createHolis, parseHolisFile, type Launched, type NeedsYou } from './holis'
 
 export const holisMain: MainPlugin = {
   info: HOLIS_INFO,
