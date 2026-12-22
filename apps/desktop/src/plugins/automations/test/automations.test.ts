@@ -11,7 +11,6 @@ import { createJobs } from '../../agent/main/host/jobs'
 import { scheduleCapabilities } from '../main/capabilities'
 import {
   createScheduler,
-  ON_TIME_GRACE_MS,
   parseSchedulesFile,
   RUNS_KEPT,
   type HoliContext,
@@ -53,6 +52,7 @@ let emitted: string[]
 let lastTurn: number | null
 let workLog: string[]
 let ownedAccounts: Set<string>
+let powerChange: ((state: 'suspend' | 'resume') => void) | null
 
 const vault = () => ({ remote: REMOTE, root })
 
@@ -101,6 +101,12 @@ function make(
       },
     },
     lastTurnAt: async () => lastTurn,
+    onPowerChange(listener) {
+      powerChange = listener
+      return () => {
+        if (powerChange === listener) powerChange = null
+      }
+    },
     workLog: async (_root, _at, text) => {
       workLog.push(text)
     },
@@ -138,6 +144,7 @@ beforeEach(async () => {
   lastTurn = null
   workLog = []
   ownedAccounts = new Set(['a', 'b'])
+  powerChange = null
   scheduler = make()
   scheduler.attach(vault())
 })
@@ -572,6 +579,7 @@ describe('running on schedule', () => {
   })
 
   describe('a moment found a little after its time', () => {
+    const ON_TIME_GRACE_MS = 60_000
     const nine = new Date(2026, 9, 9, 9, 0)
     const after = (from: Date, ms: number) => new Date(from.getTime() + ms)
     const digestRuns = async () =>
@@ -596,11 +604,54 @@ describe('running on schedule', () => {
       expect((await digestRuns())[0]).toMatchObject({ outcome: 'started' })
     })
 
-    it('runs a moment the vault was opened just after', async () => {
+    it('skips a moment missed before the vault was opened', async () => {
       await enableDigest('none')
       scheduler.detach()
-      clock = after(nine, ON_TIME_GRACE_MS / 2)
+      clock = after(nine, 20_000)
       scheduler.attach(vault())
+      await scheduler.tick()
+      expect(launched).toHaveLength(0)
+    })
+
+    it('does not launch from a schedule read that finishes after suspension', async () => {
+      await scheduler.dispose()
+      let release!: () => void
+      let blocked = false
+      scheduler = make(undefined, {
+        provider: async () => {
+          if (blocked) await new Promise<void>((resolve) => (release = resolve))
+          return selectedProvider
+        },
+      })
+      scheduler.attach(vault())
+      await enableDigest('none')
+      blocked = true
+      clock = after(nine, 20_000)
+      const ticking = scheduler.tick()
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+      powerChange?.('suspend')
+      release()
+      await ticking
+      expect(launched).toHaveLength(0)
+    })
+
+    it('skips an occurrence spanned by a short suspension and runs a later awake one', async () => {
+      await writeSchedule('digest.local.md', `cron: '0,5 9 * * *'\ncatch-up: none`)
+      await scheduler.enable(vault(), 'digest')
+      clock = after(nine, 30_000)
+      powerChange?.('suspend')
+      clock = after(nine, 90_000)
+      powerChange?.('resume')
+      await scheduler.tick()
+      expect(launched).toHaveLength(0)
+      clock = after(nine, 300_000)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+    })
+
+    it.each(['none', '0m'])('runs a %s moment found 59,999ms late', async (catchUp) => {
+      await enableDigest(catchUp)
+      clock = after(nine, 59_999)
       await scheduler.tick()
       expect(launched).toHaveLength(1)
     })
@@ -626,8 +677,6 @@ describe('running on schedule', () => {
         name: 'Assistant',
         provider: 'claude',
         approval: '{"instructions":"Be brief."}',
-        allow: [],
-        system: '<soul>Be brief.</soul>',
       }
       holis['assistant'] = assistant
       await enableDigest('10m', '\nholi: assistant')

@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { jsonFileStore, readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { AUTOMATIONS_INFO } from '../info'
 import { automationsSeed } from './seed'
+import { onAutomationPowerChange } from './electron'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
 import {
   createScheduler,
@@ -76,6 +77,7 @@ export const automationsMain: MainPlugin = {
           (await ctx.call('holis.run', { holi: id, ...args })) as Launched,
       },
       tell: (event) => ctx.events.emit(event),
+      onPowerChange: onAutomationPowerChange,
       lastTurnAt: async (jobId) => {
         const turns = (await ctx.call('agent.turns', {})) as { at: string; sessionId?: string }[]
         const turn = Array.isArray(turns) ? turns.find((t) => t.sessionId === jobId) : undefined
