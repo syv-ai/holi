@@ -681,6 +681,33 @@ describe('running on schedule', () => {
       expect(launched).toHaveLength(2)
     })
 
+    it('keeps a late run late after its clock is edited and its history is reloaded', async () => {
+      await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+      await scheduler.enable(vault(), 'inbox')
+      clock = secondsAfter(at(10, 36), 59)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      idleAll()
+      await writeSchedule('inbox.local.md', 'cron: "*/5 * * * *"')
+      await scheduler.enable(vault(), 'inbox')
+      await scheduler.dispose()
+      scheduler = make()
+      scheduler.attach(vault())
+      clock = at(10, 40)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      expect((await inboxRuns())[0]).toMatchObject({
+        at: at(10, 40).toISOString(),
+        trigger: 'schedule',
+        outcome: 'skipped',
+      })
+      expect((await inboxRuns())[1]).toMatchObject({
+        at: secondsAfter(at(10, 36), 59).toISOString(),
+        scheduledAt: at(10, 30).toISOString(),
+        outcome: 'started',
+      })
+    })
+
     it('skips the moment that follows a run made up for a missed one', async () => {
       await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
       await scheduler.enable(vault(), 'inbox')

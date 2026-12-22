@@ -102,6 +102,7 @@ export interface RunRecord {
   message?: string
   cause?: string
   finishedAt?: string
+  scheduledAt?: string
   kept?: true
 }
 
@@ -278,16 +279,16 @@ const sessionOf = (
 ): SessionSummary | undefined =>
   run?.jobId === undefined ? undefined : sessions.find((s) => s.id === run.jobId)
 
-const startOf = (def: ScheduleDef, trigger: RunTrigger, at: Date): RunStart => ({
+const startOf = (trigger: RunTrigger, at: Date, moment: number | null): RunStart => ({
   at: at.getTime(),
-  moment: trigger === 'schedule' ? onTimeMoment(def.when, at) : null,
+  moment: trigger === 'schedule' ? moment : null,
 })
 
 function refusalOf(
   def: ScheduleDef,
   previous: RunRecord | undefined,
   sessions: readonly SessionSummary[],
-  start: { trigger: RunTrigger; at: Date; floored: boolean },
+  start: { trigger: RunTrigger; at: Date; due: Date; floored: boolean },
 ): string | null {
   if (previous === undefined) return null
   const prior = sessionOf(previous, sessions)
@@ -295,8 +296,15 @@ function refusalOf(
     return prior.state === 'needs-you'
       ? 'The previous run is waiting on you.'
       : 'The previous run is still working.'
-  const before = startOf(def, previous.trigger, new Date(previous.at))
-  return start.floored && startsTooSoon(before, startOf(def, start.trigger, start.at))
+  const previousAt = new Date(previous.at)
+  const previousMoment = Object.hasOwn(previous, 'scheduledAt')
+    ? typeof previous.scheduledAt === 'string'
+      ? Date.parse(previous.scheduledAt)
+      : null
+    : onTimeMoment(def.when, previousAt)
+  const before = startOf(previous.trigger, previousAt, previousMoment)
+  return start.floored &&
+    startsTooSoon(before, startOf(start.trigger, start.at, start.due.getTime()))
     ? `The previous run started less than ${MIN_SCHEDULE_GAP_MINUTES} minutes ago.`
     : null
 }
@@ -647,7 +655,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const previous = latestStarted(state?.runs ?? [])
     let record: RunRecord
     const prior = sessionOf(previous, deps.sessions.sessions())
-    const refused = refusalOf(def, previous, deps.sessions.sessions(), { trigger, at, floored })
+    const refused = refusalOf(def, previous, deps.sessions.sessions(), {
+      trigger,
+      at,
+      due,
+      floored,
+    })
     if (refused !== null) {
       record = { at: due.toISOString(), trigger, outcome: 'skipped', message: refused }
       if (held !== undefined) return record
@@ -688,7 +701,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           outcome: 'skipped',
           message: 'Missed by more than its catch-up window.',
         }
-        await changeState(vault.remote, entry.path, (s) => ({ ...s, lastRun: launchAt.toISOString(), runs: addRun(s.runs, skipped) }), admittedNow)
+        await changeState(
+          vault.remote,
+          entry.path,
+          (s) => ({ ...s, lastRun: launchAt.toISOString(), runs: addRun(s.runs, skipped) }),
+          admittedNow,
+        )
         changed(vault.remote)
         return skipped
       }
@@ -728,7 +746,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         }
       }
       record = res.ok
-        ? { at: at.toISOString(), trigger, outcome: 'started', jobId: res.sessionId }
+        ? {
+            at: at.toISOString(),
+            trigger,
+            outcome: 'started',
+            jobId: res.sessionId,
+            ...(trigger === 'schedule' ? { scheduledAt: due.toISOString() } : {}),
+          }
         : { at: at.toISOString(), trigger, outcome: 'failed', message: res.message }
       if (cause !== undefined) record.cause = cause
       if (res.ok) {
