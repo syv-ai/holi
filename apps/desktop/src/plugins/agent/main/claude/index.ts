@@ -63,7 +63,6 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
     seed: claudeSeed,
     capabilities: {
       documentContext: true,
-      unattendedRun: { commands: true },
       jobs: {
         command(run) {
           const configDir = configs.get(run.root)
@@ -72,6 +71,7 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
         },
         event: readClaudeJobEvent,
       },
+      vaultRun: { holiCommands: true },
       background: {
         cli: createClaudeCli({ resolveBin }),
         parseListing,

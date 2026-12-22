@@ -15,6 +15,10 @@ export interface HabitSummary {
 
 export const HOLIS_READY = false
 
+export interface VaultRun {
+  holiCommands: boolean
+}
+
 export interface PickableHoli {
   id: string
   name: string
