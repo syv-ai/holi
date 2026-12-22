@@ -399,6 +399,152 @@ describe('account-scoped trigger baselines', () => {
   })
 })
 
+describe('what a mail trigger takes for new on a query longer than its page', () => {
+  const at = (id: string, minute: number, messageCount = 1): MailThreadSummary => ({
+    ...thread(id),
+    messageCount,
+    date: new Date(Date.UTC(2026, 10, 13, 12, minute)).toISOString(),
+  })
+  const [t50, t40, t30, t20, t10] = [50, 40, 30, 20, 10].map((m) => at(`t${m}`, m)) as [
+    MailThreadSummary,
+    MailThreadSummary,
+    MailThreadSummary,
+    MailThreadSummary,
+    MailThreadSummary,
+  ]
+  const [n90, n80, n70, n60] = [90, 80, 70, 60].map((m) => at(`n${m}`, m)) as [
+    MailThreadSummary,
+    MailThreadSummary,
+    MailThreadSummary,
+    MailThreadSummary,
+  ]
+  type Look = {
+    rows?: MailThreadSummary[]
+    more?: boolean
+    unreadable?: MailThreadSummary[]
+    fires: MailThreadSummary[]
+  }
+  const more = (rows: MailThreadSummary[], fires: MailThreadSummary[] = []): Look => ({
+    rows,
+    more: true,
+    fires,
+  })
+  const whole = (rows: MailThreadSummary[], fires: MailThreadSummary[] = []): Look => ({
+    rows,
+    fires,
+  })
+  const failed: Look = { fires: [] }
+  const baseline = more([t50, t40, t30])
+  const burst = more([n90, n80, n70], [n90, n80, n70])
+
+  it.each<[string, Look[]]>([
+    [
+      'fires a thread that a burst pushed under the page before it was shown',
+      [baseline, burst, more([n80, n70, n60], [n60]), more([n70, n60, t50], [t50])],
+    ],
+    [
+      'fires a known thread whose new mail a burst pushed under the page',
+      [baseline, burst, more([n80, n70, at('t40', 55, 2)], [t40])],
+    ],
+    [
+      'does not take a thread that changed for the page carrying on',
+      [
+        baseline,
+        more([at('t40', 95, 2), n90, n80], [t40, n90, n80]),
+        more([at('t40', 95, 2), n80, n70], [n70]),
+        more([at('t40', 95, 2), n70, n60], [n60]),
+      ],
+    ],
+    [
+      'fires what failed looks let slip under the page',
+      [baseline, failed, failed, burst, more([n70, n60, t50], [n60, t50])],
+    ],
+    [
+      'stays quiet again for threads shown since a burst',
+      [baseline, burst, more([at('m95', 95), n90, n80], [at('m95', 95)]), more([n90, n80, n70])],
+    ],
+    [
+      'stays quiet for threads the page came back down to after a burst',
+      [
+        baseline,
+        burst,
+        more([n70, t50, t40], [t50, t40]),
+        more([at('p95', 95), n70, t50], [at('p95', 95)]),
+        more([n70, t50, t40]),
+      ],
+    ],
+    [
+      'stays quiet for a thread as old as the oldest one shown',
+      [more([t50, t40, at('a', 30)]), more([t40, at('a', 30), at('b', 30)])],
+    ],
+    [
+      'fires a thread newer than the oldest one shown',
+      [baseline, more([t50, t40, at('x', 35)], [at('x', 35)])],
+    ],
+    [
+      'follows the page up, so a thread it left behind stays quiet',
+      [baseline, more([n70, n60, t50], [n70, n60]), more([n60, t50, t40])],
+    ],
+    [
+      'keeps what it knew through a look that could read no thread',
+      [
+        baseline,
+        { rows: [], more: true, unreadable: [t50, t40, t30], fires: [] },
+        more([t40, t30, t20]),
+      ],
+    ],
+    [
+      'fires a thread newer than a floor an unreadable thread was under',
+      [
+        baseline,
+        { rows: [t50, t40], more: true, unreadable: [t30], fires: [] },
+        more([t50, t40, at('x', 35)], [at('x', 35)]),
+      ],
+    ],
+    [
+      'knows the whole query once the page ends it',
+      [baseline, whole([t20, t10]), whole([t20, t10, at('old', 5)], [at('old', 5)])],
+    ],
+    [
+      'stays quiet for a thread from under the floor at the look that first ends the query',
+      [baseline, whole([t50, t40, at('under', 25)])],
+    ],
+  ])('%s', async (_name, looks) => {
+    vi.useFakeTimers()
+    const r = rig()
+    const threads = vi.fn<GoogleData['threads']>()
+    const data = { threads } as unknown as GoogleData
+    const stop = startGoogleTriggers(r.ctx, {
+      bind: async () => ({ data, isCurrent: async () => true }),
+      overrides: async () => ({}),
+      pollMs: 100,
+      log: () => {},
+    })
+    try {
+      const fired: string[][] = []
+      for (const [index, look] of looks.entries()) {
+        if (look.rows === undefined) threads.mockRejectedValue(new Error('offline'))
+        else
+          threads.mockResolvedValue({
+            threads: look.rows,
+            nextPageToken: look.more ? 'more' : null,
+            syncedAt: '2026-11-13T13:00:00Z',
+            ...(look.unreadable ? { unreadableThreadIds: look.unreadable.map((t) => t.id) } : {}),
+          })
+        const from = r.emitted.length
+        if (index === 0) r.announce()
+        await vi.advanceTimersByTimeAsync(index === 0 ? 1 : 100)
+        fired.push(
+          r.emitted.slice(from).map((event) => (event.type === 'happened' ? event.id : '')),
+        )
+      }
+      expect(fired).toEqual(looks.map((look) => look.fires.map((t) => t.id)))
+    } finally {
+      await stop()
+    }
+  })
+})
+
 describe('watch leases and independent account progress', () => {
   const interest = (accounts: string[], calendar: string[] = []): TriggerInterest => ({
     task: false,

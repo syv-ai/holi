@@ -23,8 +23,32 @@ type Watch = {
   query?: string
   running: boolean
   data?: GoogleData
-  seen?: { versions: Map<string, string | null>; floor?: number }
+  seen?: { versions: Map<string, string | null>; reach: Reach }
   published: boolean
+}
+
+type Reach = { floor: number; gap?: { above: number; below: number } }
+
+function surfaced(reach: Reach, time: number): boolean {
+  const { floor, gap } = reach
+  return time <= floor && !(gap !== undefined && time > gap.above && time < gap.below)
+}
+
+function reachAfter(
+  prior: Reach | undefined,
+  page: { oldest: number; more: boolean; continues: boolean },
+): Reach {
+  const { oldest } = page
+  if (!page.more) return { floor: -Infinity }
+  if (prior === undefined) return { floor: oldest }
+  if (oldest === Infinity) return prior
+  if (!page.continues && oldest > prior.floor)
+    return { floor: oldest, gap: { above: prior.gap?.above ?? prior.floor, below: oldest } }
+  if (prior.gap === undefined) return { floor: oldest }
+  return {
+    floor: oldest,
+    gap: { above: prior.gap.above, below: Math.min(prior.gap.below, oldest) },
+  }
 }
 
 export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Disposer {
@@ -101,18 +125,21 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
     )
     if (!(await current())) return
     const before = watch.seen?.versions
-    const floor = watch.seen?.floor
+    const reach = watch.seen?.reach
     const after = new Map<string, string | null>()
-    const times: number[] = []
+    const unreadable = page.unreadableThreadIds ?? []
+    let oldest = Infinity
+    let unchanged = false
     for (const thread of page.threads) {
       const version = thread.messageCount + ':' + thread.date
       const previous = before?.get(thread.id)
       const time = Date.parse(thread.date)
-      if (!Number.isNaN(time)) times.push(time)
+      if (time < oldest) oldest = time
+      if (previous === version) unchanged = true
       after.set(thread.id, version)
       if (before === undefined || previous === null || previous === version || thread.answered)
         continue
-      if (previous === undefined && floor !== undefined && time <= floor) continue
+      if (previous === undefined && reach !== undefined && surfaced(reach, time)) continue
       if (!owned(watch)) return
       ctx.events.emit({
         type: 'happened',
@@ -126,14 +153,18 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
       })
     }
     const missing = new Set(page.notFoundThreadIds)
-    for (const id of page.unreadableThreadIds ?? []) {
+    for (const id of unreadable) {
       const version = before === undefined ? null : before.get(id)
       if (version !== undefined && !after.has(id) && !missing.has(id)) after.set(id, version)
     }
     if (!owned(watch)) return
     watch.seen = {
       versions: after,
-      floor: page.nextPageToken ? (times.length ? Math.min(...times) : floor) : undefined,
+      reach: reachAfter(reach, {
+        oldest,
+        more: !!page.nextPageToken,
+        continues: unchanged && unreadable.length === 0,
+      }),
     }
   }
   function quiet(): void {
