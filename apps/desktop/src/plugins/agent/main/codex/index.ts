@@ -328,6 +328,7 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
       documentContext: true,
       turns: { routes: registerCodexRoutes },
       fenced: 'sandbox',
+      unattendedRun: { commands: false },
       jobs: {
         command(run) {
           const path = bin()

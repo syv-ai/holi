@@ -26,6 +26,7 @@ import {
   hasBackground,
   hasJobs,
   isProviderId,
+  unattendedRunOf,
   type AgentProvider,
   type ProviderId,
 } from '../provider'
@@ -298,6 +299,15 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             p.custom !== true,
           resumePicker: !hasBackground(p) && (p.refuses?.({ resume: 'pick' }) ?? null) === null,
         })),
+    }),
+
+    'agent.unattended': cap({
+      doors: ['ui'],
+      params: (raw) => ({ provider: providerParam(paramsObject(raw)) }),
+      run: async (_ctx, { provider }): Promise<{ commands: boolean }> => {
+        const wanted = provider ?? (await deps.defaultProvider())
+        return unattendedRunOf(deps.providers().find((p) => p.id === wanted))
+      },
     }),
 
     'agent.terminals': cap({

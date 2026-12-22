@@ -25,6 +25,8 @@ export const holisMain: MainPlugin = {
     const holis = createHolis({
       store: holisStore(ctx.userData, ctx.log),
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
+      commands: async (provider) =>
+        ((await ctx.call('agent.unattended', { provider })) as { commands: boolean }).commands,
       launch: async ({ provider, allow, ...args }) =>
         (await (provider === 'codex'
           ? ctx.call('agent.job', {

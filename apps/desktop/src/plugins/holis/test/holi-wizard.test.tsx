@@ -30,6 +30,7 @@ const made: HoliSummary = {
   color: '#a5a1ff',
   status: 'new',
   provider: 'claude',
+  commands: true,
   accepts: ['kunder/**/*.md'],
   allow: ['Edit(tilbud/**)'],
   soul: 'Write proposals.',

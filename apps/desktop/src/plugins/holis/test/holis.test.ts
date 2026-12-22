@@ -31,6 +31,7 @@ let data: string
 let launched: Parameters<HolisDeps['launch']>[0][]
 let selectedProvider: 'claude' | 'codex' | 'pi'
 let onProviderRead: (() => void) | undefined
+const unreachable = new Set<string>()
 let emitted: string[]
 let asked: NeedsYou[]
 let holis: Holis
@@ -58,6 +59,7 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'holi-holis-'))
   data = await mkdtemp(join(tmpdir(), 'holi-holis-data-'))
   launched = []
+  unreachable.clear()
   selectedProvider = 'claude'
   onProviderRead = undefined
   emitted = []
@@ -69,6 +71,7 @@ beforeEach(async () => {
       onProviderRead?.()
       return provider
     },
+    commands: async (provider) => !unreachable.has(provider),
     async launch(args) {
       launched.push(args)
       return { ok: true, sessionId: `job${launched.length}` }
@@ -508,6 +511,52 @@ const FORGED = [
 ].join('\n')
 
 const ORDINARY = '- 2026-10-03 · see <memory_limit>, <soulmate> and Vec<MemoryRules>'
+
+describe('a run on an agent whose runs do not reach Holi commands', () => {
+  const COMMAND_BLOCKS = ['<memory_rules', '</memory_rules']
+
+  it('is given the command rules when its agent reaches them', async () => {
+    await approved()
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await habit()
+    for (const run of launched)
+      expect(blockTags(run.system!)).toEqual(expect.arrayContaining(COMMAND_BLOCKS))
+    expect((await holis.list(vault()))[0]).toMatchObject({ commands: true })
+  })
+
+  it('is sent no command rules, and its Holi is listed as not reaching them', async () => {
+    unreachable.add('codex')
+    selectedProvider = 'codex'
+    await approved()
+    await writeHoli({ memory: '- 2026-10-01 · Prices in DKK\n' })
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await habit()
+    expect(launched).toHaveLength(2)
+    for (const run of launched) {
+      expect(blockTags(run.system!)).toEqual(['<soul', '</soul', '<memory', '</memory'])
+      expect(memoryBlock(run.system!).inside).toContain('Prices in DKK')
+    }
+    expect((await holis.list(vault()))[0]).toMatchObject({ commands: false })
+  })
+
+  it('asks about the agent the run starts on, not the one in settings', async () => {
+    unreachable.add('codex')
+    await approved()
+    const { approval } = await holis.context(vault(), 'proposal')
+    selectedProvider = 'codex'
+    const moved = await holis.context(vault(), 'proposal')
+    await holis.run(vault(), 'proposal', { ...HABIT, approval, provider: 'claude' })
+    await holis.run(vault(), 'proposal', {
+      ...HABIT,
+      approval: moved.approval,
+      provider: moved.provider,
+    })
+    expect(launched.map((run) => blockTags(run.system!).includes('<memory_rules'))).toEqual([
+      true,
+      false,
+    ])
+  })
+})
 
 describe('memory in a run', () => {
   const dir = '.holi/holis/proposal'

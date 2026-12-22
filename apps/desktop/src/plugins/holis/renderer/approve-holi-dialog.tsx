@@ -78,6 +78,8 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
                 <>
                   It asks you before anything its rules do not allow. Its memory is notes its runs
                   keep, and is not part of what you approve.
+                  {!holi.commands &&
+                    " On this machine's agent a run cannot reach Holi: it reads its memory without adding to it, and it does not report back."}
                 </>
               )}
             </p>

@@ -31,6 +31,7 @@ const holi = (over: Partial<HoliSummary>): HoliSummary => ({
   name: 'X',
   status: 'approved',
   provider: 'claude',
+  commands: true,
   accepts: [],
   allow: [],
   soul: 'Do it.',

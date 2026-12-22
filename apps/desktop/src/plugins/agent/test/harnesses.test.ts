@@ -740,6 +740,19 @@ describe('provider selection', () => {
     expect(started).toEqual(['claude'])
   })
 
+  it('answers whether a run nobody watches reaches Holi commands from what its agent declares', async () => {
+    const reaching = {
+      ...claude,
+      capabilities: { ...claude.capabilities, unattendedRun: { commands: true } },
+    } as AgentProvider
+    const { table } = caps([reaching, codexProvider(), custom])
+    const entry = table['agent.unattended']
+    expect(await entry.run(ctx, entry.params({ provider: 'claude' }))).toEqual({ commands: true })
+    expect(await entry.run(ctx, entry.params({ provider: 'codex' }))).toEqual({ commands: false })
+    expect(await entry.run(ctx, entry.params({}))).toEqual({ commands: false })
+    expect(await entry.run(ctx, { provider: 'removed' as never })).toEqual({ commands: false })
+  })
+
   it('refuses unattended work on a harness that was added, saying why', async () => {
     const { table } = caps([claude, custom])
     const entry = table['agent.job']

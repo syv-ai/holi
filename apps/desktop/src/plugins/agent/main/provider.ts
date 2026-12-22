@@ -111,6 +111,7 @@ interface ProviderCapabilities {
   fenced?: 'sandbox' | 'folder'
   turns?: { routes(server: RouteServer, deps: TurnRouteDeps): () => void }
   documentContext?: boolean
+  unattendedRun?: { commands: boolean }
   status?: {
     contextPercent(status: unknown): number | null
     model(status: unknown): string | null
@@ -156,3 +157,7 @@ export type JobsProvider = AgentProvider & {
 }
 
 export const hasJobs = (p: AgentProvider): p is JobsProvider => p.capabilities.jobs !== undefined
+
+export const unattendedRunOf = (p: AgentProvider | undefined): { commands: boolean } => ({
+  commands: p?.capabilities.unattendedRun?.commands === true,
+})
