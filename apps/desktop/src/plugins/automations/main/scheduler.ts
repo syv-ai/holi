@@ -383,6 +383,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     { jobId: string; from: number; turnEnd: number | undefined; checks: number }
   >()
 
+  const knownSessions = (): readonly SessionSummary[] | null => {
+    const sessions = deps.sessions.sessions()
+    if (sessions === null) void deps.sessions.refresh().catch(() => {})
+    return sessions
+  }
+
   const stateOf = async (remote: string): Promise<Record<string, ScheduleState>> =>
     (await deps.store.read())[remote] ?? {}
 
@@ -544,7 +550,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         outcome: 'skipped',
         message: 'Schedule was cancelled.',
       }
-    const sessions = deps.sessions.sessions()
+    const sessions = knownSessions()
     if (sessions === null)
       throw new CapabilityError(
         'UNAVAILABLE',
@@ -819,12 +825,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const admittedGenerations = new Map(generations)
     const [entries, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
     if (!valid(epoch) || attached !== vault) return
-    if (deps.sessions.sessions() === null) {
-      await deps.sessions.refresh().catch(() => {})
-      if (!valid(epoch) || attached !== vault) return
-      if (deps.sessions.sessions() === null)
-        log('the agent has not listed its sessions: nothing starts or closes until it does')
-    }
+    if (knownSessions() === null)
+      log('the agent has not listed its sessions: nothing starts or closes until it does')
     const at = now()
     await closeMissed(vault, state, at).catch((err: unknown) =>
       log(`closing missed runs failed: ${String(err)}`),

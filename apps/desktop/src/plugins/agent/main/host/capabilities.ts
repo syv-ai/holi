@@ -52,6 +52,8 @@ export interface AgentCapabilitiesDeps {
     AgentSessions,
     | 'ensure'
     | 'sessions'
+    | 'listed'
+    | 'refresh'
     | 'past'
     | 'open'
     | 'start'
@@ -208,6 +210,12 @@ function relPath(path: string): VaultRelPath {
 
 export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
   const live = (ctx: CapabilityContext): boolean => deps.liveRemote() === ctx.remote
+  const everySession = (): SessionSummary[] => [
+    ...deps.sessions.sessions(),
+    ...(deps.pi?.sessions() ?? []),
+    ...deps.own.sessions(),
+    ...deps.jobs.sessions(),
+  ]
   const isBackground = (id: ProviderId | undefined): boolean => {
     if (id === undefined) return true
     const p = deps.providers().find((x) => x.id === id)
@@ -258,14 +266,20 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       run: async (ctx): Promise<SessionSummary[]> => {
         if (!live(ctx)) return []
         await deps.sessions.ensure()
-        return [
-          ...deps.sessions.sessions(),
-          ...(deps.pi?.sessions() ?? []),
-          ...deps.own.sessions(),
-          ...deps.jobs.sessions(),
-        ]
+        return everySession()
       },
       text: (sessions) => sessions.map((s) => `${s.state}\t${s.name}`).join('\n'),
+    }),
+
+    'agent.listedSessions': cap({
+      doors: ['ui'],
+      params: noParams,
+      run: async (ctx): Promise<SessionSummary[] | null> => {
+        if (!live(ctx)) return null
+        await deps.sessions.ensure()
+        if (!deps.sessions.listed()) await deps.sessions.refresh()
+        return deps.sessions.listed() ? everySession() : null
+      },
     }),
 
     'agent.history': cap({

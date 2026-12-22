@@ -230,6 +230,8 @@ async function setup(
     sessions: background ?? {
       ensure: claudeAccess,
       sessions: claudeAccess,
+      listed: claudeAccess,
+      refresh: claudeAccess,
       past: claudeAccess,
       start: claudeAccess,
       open: claudeAccess,

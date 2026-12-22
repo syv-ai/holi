@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { jsonFileStore, readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { AUTOMATIONS_INFO } from '../info'
+import { createLiveSessions } from './live-sessions'
 import { automationsSeed } from './seed'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
 import {
@@ -21,17 +22,17 @@ export const automationsMain: MainPlugin = {
     const drainStarted = new Promise<void>((resolve) => {
       beginDrain = resolve
     })
-    let live: SessionSummary[] | null = null
+    let stopped = false
+    const live = createLiveSessions({
+      read: () => ctx.call('agent.listedSessions', {}),
+      stopped: () => stopped || ctx.activationSignal.aborted,
+    })
     ctx.hear('agent', 'sessions', (list) => {
       if (!Array.isArray(list)) return
       const sessions = list as SessionSummary[]
-      if (live !== null) live = sessions
+      live.hear(sessions)
       scheduler.sessionsChanged(sessions)
     })
-    const readSessions = async (): Promise<void> => {
-      const list = await ctx.call('agent.sessions', {}).catch(() => null)
-      if (!ctx.activationSignal.aborted && Array.isArray(list)) live ??= list as SessionSummary[]
-    }
     const scheduler = createScheduler({
       activationSignal: ctx.activationSignal,
       store: jsonFileStore(join(ctx.userData, 'schedules.json'), parseSchedulesFile),
@@ -57,8 +58,8 @@ export const automationsMain: MainPlugin = {
                 provider,
                 ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
               }))) as { ok: true; sessionId: string } | { ok: false; message: string },
-        sessions: () => live,
-        refresh: readSessions,
+        sessions: live.current,
+        refresh: live.refresh,
         stop: async (id) => {
           if (ctx.activationSignal.aborted && !draining) await drainStarted
           return (await ctx.call('agent.stop', { id })) as Result
@@ -83,15 +84,15 @@ export const automationsMain: MainPlugin = {
     ctx.register(SCHEDULE_NAMESPACES, scheduleCapabilities({ scheduler }))
     const unevents = ctx.events.on((event) => scheduler.hear(event))
     const unscan = ctx.onSnapshot((snapshot) => scheduler.snapshot(snapshot))
-    const initialSessions = readSessions()
+    void live.refresh()
     scheduler.attach({ remote: ctx.remote, root: ctx.root })
     return async () => {
       draining = true
+      stopped = true
       beginDrain()
       unevents()
       unscan()
-      const [result] = await Promise.allSettled([scheduler.dispose(), initialSessions])
-      if (result.status === 'rejected') throw result.reason
+      await scheduler.dispose()
     }
   },
 }

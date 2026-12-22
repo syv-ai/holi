@@ -449,29 +449,45 @@ describe('running on schedule', () => {
       sessions: () => (listed ? live : null),
       async refresh() {
         reads++
+        await Promise.resolve()
         if (!listingWorks) throw new Error('agent unavailable')
         listed = true
       },
     })
     scheduler.attach(vault())
-    const open = async () => (await scheduler.list(vault()))[0]!.runs
+    const runs = async () => (await scheduler.list(vault()))[0]!.runs
 
     clock = at(11, 0)
     await scheduler.tick()
+    expect(reads).toBe(1)
     await scheduler.turnEnded('job1', 0)
     await expect(scheduler.run(vault(), 'inbox')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
-    expect(reads).toBe(1)
     expect(launched).toHaveLength(1)
     expect(stopped).toEqual([])
-    expect(await open()).toEqual([expect.objectContaining({ jobId: 'job1', outcome: 'started' })])
-    expect((await open())[0]!.finishedAt).toBeUndefined()
+    expect(await runs()).toEqual([expect.objectContaining({ jobId: 'job1', outcome: 'started' })])
+    expect((await runs())[0]!.finishedAt).toBeUndefined()
 
     listingWorks = true
     await scheduler.tick()
-    expect(reads).toBe(2)
+    await scheduler.tick()
     expect(launched).toHaveLength(1)
     expect(stopped).toEqual([])
-    expect((await open()).map((r) => r.outcome)).toEqual(['skipped', 'started'])
+    expect((await runs()).map((r) => r.outcome)).toEqual(['skipped', 'started'])
+  })
+
+  it('does not wait on a session listing that never answers', async () => {
+    await scheduler.dispose()
+    scheduler = make({ sessions: () => null, refresh: () => new Promise<void>(() => {}) })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    clock = at(10, 30)
+    await scheduler.tick()
+    await scheduler.tick()
+    expect(launched).toEqual([])
+    await scheduler.dispose()
+    scheduler = make()
+    expect((await scheduler.list(vault()))[0]!.runs).toEqual([])
   })
 
   it('stops an idle previous run first, unless someone has a window on it', async () => {
@@ -556,6 +572,41 @@ describe('running on events', () => {
     expect(launched[1]!.prompt).not.toContain('own-after-edit.md')
     const [entry] = await scheduler.list(vault())
     expect(entry!.runs.filter((r) => r.outcome === 'skipped')).toEqual([])
+  })
+})
+
+describe('events heard before the agent has listed its sessions', () => {
+  it('wait as one batch and start one run, with what caused it, once the list is known', async () => {
+    let listed = false
+    await scheduler.dispose()
+    scheduler = make({ sessions: () => (listed ? live : null), refresh: async () => {} })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@acme.com'\n    account: a")
+    await scheduler.enable(vault(), 'inbox')
+    for (const id of ['t1', 't2']) {
+      scheduler.hear({
+        type: 'happened',
+        source: 'mail',
+        kind: 'new',
+        id,
+        version: '1',
+        query: 'from:@acme.com',
+        account: 'a',
+        from: 'ada@acme.com',
+      })
+    }
+    clock = at(10, 10)
+    await scheduler.tick()
+    clock = at(10, 11)
+    await scheduler.tick()
+    expect(launched).toEqual([])
+
+    listed = true
+    clock = at(10, 12)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    expect(launched[0]!.prompt).toContain('mail thread "t1" on "a"')
+    expect(launched[0]!.prompt).toContain('mail thread "t2" on "a"')
   })
 })
 

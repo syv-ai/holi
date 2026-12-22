@@ -126,6 +126,8 @@ async function setup() {
     sessions: {
       ensure: async () => {},
       sessions: () => [],
+      listed: () => true,
+      refresh: async () => {},
       past: () => [],
       start: unexpected,
       open: unexpected,

@@ -531,6 +531,19 @@ describe('agent sessions', () => {
     ])
   })
 
+  it('counts its sessions as listed only once a listing has succeeded', async () => {
+    const t = setup([row('aaaaaaaa')])
+    t.cli.list.mockResolvedValueOnce(null as unknown as string)
+    await t.attach()
+
+    expect(t.sessions.listed()).toBe(false)
+    expect(t.sessions.sessions()).toEqual([])
+
+    await t.sessions.refresh()
+    expect(t.sessions.listed()).toBe(true)
+    expect(t.sessions.sessions().map((s) => s.id)).toEqual(['aaaaaaaa'])
+  })
+
   it('tells the stopped sessions apart, for History', async () => {
     const t = setup([row('aaaaaaaa'), row('bbbbbbbb', { pid: undefined, status: undefined })])
     await t.attach()

@@ -216,6 +216,44 @@ describe('retained asynchronous launches', () => {
   })
 })
 
+it('starts no automation run until the agent has listed its sessions', async () => {
+  let agent: { publish(name: string, payload: unknown): void } | undefined
+  let listingFails = true
+  adapters.run.mockImplementation(async (_bin, args) => {
+    if (args.includes('--bg')) return 'backgrounded · abc12345 · Inbox'
+    if (args[0] === 'agents' && listingFails) throw new Error('listing timed out')
+    return '[]'
+  })
+  const { enter, call } = await rig(undefined, undefined, true, {
+    context: (ctx) => {
+      agent = ctx
+    },
+  })
+  await enter(A)
+  const saved = (await call(A, 'schedules.save', {
+    draft: { name: 'Inbox', crons: ['0 * * * *'], prompt: 'Read notes.' },
+  })) as { path: string; fingerprint: string }
+  await call(A, 'schedules.enable', { schedule: saved.path, fingerprint: saved.fingerprint })
+  const launches = () => adapters.run.mock.calls.filter(([, args]) => args.includes('--bg'))
+
+  expect(await call(A, 'agent.sessions')).toEqual([])
+  expect(await call(A, 'agent.listedSessions')).toBeNull()
+  await expect(call(A, 'schedules.run', { schedule: saved.path })).rejects.toThrow()
+  agent!.publish('sessions', [])
+  await expect(call(A, 'schedules.run', { schedule: saved.path })).rejects.toThrow()
+  expect(launches()).toEqual([])
+  expect(await call(A, 'schedules.list')).toMatchObject([{ status: 'on', runs: [] }])
+
+  listingFails = false
+  await vi.waitFor(async () =>
+    expect(await call(A, 'schedules.run', { schedule: saved.path })).toMatchObject({
+      outcome: 'started',
+      jobId: 'abc12345',
+    }),
+  )
+  expect(launches()).toHaveLength(1)
+})
+
 it('waits for disposer authority on a dependent-only disable and leaves populated sibling inboxes intact', async () => {
   const { enter, call, machineCall, roots, reconcileSettings } = await rig(
     undefined,
