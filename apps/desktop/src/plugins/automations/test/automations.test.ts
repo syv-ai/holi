@@ -179,6 +179,62 @@ const runNowThrough = (door: Door, schedule: string) =>
   )
 
 describe('approval', () => {
+  it.each(['unchanged', 'enable another', 'disable another'])(
+    'retains held mail across account lookup failures and %s approval',
+    async (operation) => {
+      let unavailable = false
+      await scheduler.dispose()
+      scheduler = make(undefined, {
+        async googleAccounts() {
+          if (unavailable) throw new Error('Temporary account lookup failure')
+          return ownedAccounts
+        },
+      })
+      scheduler.attach(vault())
+      await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
+      await writeSchedule('other.local.md', "cron: '0 * * * *'")
+      await scheduler.enable(vault(), 'inbox')
+      if (operation === 'disable another') await scheduler.enable(vault(), 'other')
+      await scheduler.run(vault(), 'inbox', 'ui')
+      clock = at(10, 10)
+      scheduler.hear({
+        type: 'happened',
+        source: 'mail',
+        kind: 'new',
+        account: 'a',
+        id: 'original-held-message',
+        version: '1',
+        query: 'from:@example.com',
+        from: 'sender@example.com',
+      })
+      clock = at(10, 11)
+      await scheduler.tick()
+      const before = (await scheduler.list(vault())).find((row) => row.slug === 'inbox')!
+      unavailable = true
+      await scheduler.tick()
+      if (operation === 'enable another') await scheduler.enable(vault(), 'other')
+      if (operation === 'disable another') await scheduler.disable(vault(), 'other')
+      idleAll()
+      await scheduler.turnEnded('job1', 0)
+      for (let check = 0; check < 3; check++) {
+        clock = secondsAfter(clock, 30)
+        await scheduler.tick()
+      }
+      expect(launched).toHaveLength(1)
+      const unconfirmed = (await scheduler.list(vault())).find((row) => row.slug === 'inbox')!
+      expect(unconfirmed.runs).toMatchObject([
+        { ...before.runs[0], finishedAt: expect.any(String) },
+      ])
+      expect(unconfirmed.lastRun).toBe(before.lastRun)
+      unavailable = false
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+      expect(launched[1]!.prompt).toContain('original-held-message')
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+    },
+  )
+
   it('discards held causes on an account edit and rejects removed connections until reapproved', async () => {
     await writeSchedule('inbox.local.md', 'on:\n  - calendar: 0\n    account: a')
     await scheduler.enable(vault(), 'inbox')
