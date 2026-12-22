@@ -392,7 +392,9 @@ process, `src/main/plugin-api.ts` and `@/plugin-api`, plus the renderer's
 that, and `test/plugin-boundary.test.ts` holds main. Work a plugin does at a time on this
 machine (automations, scheduled send, task reminders) runs on the one clock that module
 offers, `startMachineClock` ([ADR 0048](adr/0048-one-machine-clock.md)); what each does
-on a check is its own. A plugin's renderer reaches its
+on a check is its own. An automation's start, whatever asks for it, is refused within five
+minutes of its previous start, except Run now in the app
+([ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md)). A plugin's renderer reaches its
 main side only through capabilities that open the `ui` door: the `cap.run` mutation,
 called through `capClient<typeof table>(namespace)`, which offers just those verbs with
 their types read from the table (params cross as JSON, results by structured clone).
