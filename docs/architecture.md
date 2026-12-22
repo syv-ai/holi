@@ -395,7 +395,10 @@ offers, `startMachineClock` ([ADR 0048](adr/0048-one-machine-clock.md)); what ea
 on a check is its own. One rule decides whether an automation may start: it refuses most
 starts that come less than five clock minutes after the previous one, and
 [ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md) lists what it holds and
-what it lets through. A plugin's renderer reaches its main side only through capabilities
+what it lets through. A batch of events and a one-off `at` time come once, so a start of
+theirs that is refused waits for the next check instead of being skipped, and a batch whose
+launch failed is tried again
+([ADR 0061](adr/0061-what-comes-once-waits-for-its-start.md)). A plugin's renderer reaches its main side only through capabilities
 that open the `ui` door: the `cap.run` mutation,
 called through `capClient<typeof table>(namespace)`, which offers just those verbs with
 their types read from the table (params cross as JSON, results by structured clone).

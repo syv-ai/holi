@@ -88,6 +88,7 @@ const CLOSE_POLLS = 15
 const MISSED_STOP_MS = 60_000
 const SETTLE_CHECKS = 4
 const TURN_ENDS_KEPT = 200
+const LATEST_DUE_SPAN_MS = 60 * 60_000
 
 type RunTrigger = 'schedule' | 'manual' | 'event'
 
@@ -278,20 +279,34 @@ const startOf = (def: ScheduleDef, trigger: RunTrigger, at: Date): RunStart => (
   moment: trigger === 'schedule' ? onTimeMoment(def.when, at) : null,
 })
 
+const latestTried = (runs: readonly RunRecord[], trigger: RunTrigger): RunRecord | undefined =>
+  runs.find(
+    (r) =>
+      r.outcome === 'started' ||
+      (trigger === 'event' &&
+        r.trigger === 'event' &&
+        r.outcome === 'failed' &&
+        r.jobId === undefined),
+  )
+
+const askedAgain = (def: ScheduleDef, trigger: RunTrigger): boolean =>
+  trigger === 'event' || (trigger === 'schedule' && def.when?.kind === 'at')
+
 function refusalOf(
   def: ScheduleDef,
-  previous: RunRecord | undefined,
+  runs: readonly RunRecord[],
   sessions: readonly SessionSummary[],
   start: { trigger: RunTrigger; at: Date; floored: boolean },
 ): string | null {
-  if (previous === undefined) return null
-  const prior = sessionOf(previous, sessions)
+  const prior = sessionOf(latestStarted(runs), sessions)
   if (prior !== undefined && prior.state !== 'idle')
     return prior.state === 'needs-you'
       ? 'The previous run is waiting on you.'
       : 'The previous run is still working.'
-  const before = startOf(def, previous.trigger, new Date(previous.at))
-  return start.floored && startsTooSoon(before, startOf(def, start.trigger, start.at))
+  const tried = latestTried(runs, start.trigger)
+  if (tried === undefined || !start.floored) return null
+  const before = startOf(def, tried.trigger, new Date(tried.at))
+  return startsTooSoon(before, startOf(def, start.trigger, start.at))
     ? `The previous run started less than ${MIN_SCHEDULE_GAP_MINUTES} minutes ago.`
     : null
 }
@@ -318,15 +333,17 @@ function addRunMergingRepeatedSkip(runs: readonly RunRecord[], record: RunRecord
 }
 
 function latestDue(when: ScheduleWhen, since: Date, now: Date): Date | null {
-  let last: Date | null = null
-  let from = since
-  for (let i = 0; i < 5_000; i++) {
-    const due = dueRun(when, from, now)
-    if (due === null) break
-    last = due
-    from = due
+  for (let span = LATEST_DUE_SPAN_MS; ; span *= 2) {
+    const start = Math.max(since.getTime(), now.getTime() - span)
+    let last: Date | null = null
+    let from = new Date(start)
+    for (;;) {
+      const due = dueRun(when, from, now)
+      if (due === null || due.getTime() <= from.getTime()) break
+      last = from = due
+    }
+    if (last !== null || !(start > since.getTime())) return last
   }
-  return last
 }
 
 async function readSchedules(root: string): Promise<FileEntry[]> {
@@ -635,10 +652,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const previous = latestStarted(state?.runs ?? [])
     let record: RunRecord
     const prior = sessionOf(previous, deps.sessions.sessions())
-    const refused = refusalOf(def, previous, deps.sessions.sessions(), { trigger, at, floored })
+    const refused = refusalOf(def, state?.runs ?? [], deps.sessions.sessions(), {
+      trigger,
+      at,
+      floored,
+    })
     if (refused !== null) {
       record = { at: due.toISOString(), trigger, outcome: 'skipped', message: refused }
-      if (held !== undefined) return record
+      if (askedAgain(def, trigger)) return record
     } else {
       if (prior !== undefined && !(await deps.sessions.watched(prior.id))) {
         if (!admittedNow())
@@ -1004,35 +1025,36 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         },
         at.getTime(),
       )
-      if (Object.keys(moved).length > 0) {
-        const iso = Object.fromEntries(
-          Object.entries(moved)
-            .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
-            .map(([k, v]) => [k, new Date(v).toISOString()]),
-        )
-        await changeState(vault.remote, entry.path, (x) => ({
-          ...x,
-          momentsSince: { ...x.momentsSince, ...iso },
-        }))
+      if (router.due(entry.path, at.getTime()) && !firing.has(entry.path)) {
+        firing.add(entry.path)
+        const generation = admittedGenerations.get(entry.path) ?? 0
+        const held = (): Batch => router.batch(entry.path)
+        try {
+          const record = await fire(
+            vault,
+            entry,
+            { trigger: 'event', floored: true, due: at, held },
+            epoch,
+            generation,
+          )
+          if (record.outcome === 'started') router.started(entry.path)
+        } catch (err) {
+          log(`${entry.path}: run failed: ${String(err)}`)
+        } finally {
+          firing.delete(entry.path)
+        }
+        if (attached !== vault || !valid(epoch)) return
       }
-
-      if (!router.due(entry.path, at.getTime()) || firing.has(entry.path)) continue
-      firing.add(entry.path)
-      const generation = admittedGenerations.get(entry.path) ?? 0
-      const held = (): Batch => router.take(entry.path)
-      try {
-        await fire(
-          vault,
-          entry,
-          { trigger: 'event', floored: true, due: at, held },
-          epoch,
-          generation,
-        )
-      } catch (err) {
-        log(`${entry.path}: run failed: ${String(err)}`)
-      } finally {
-        firing.delete(entry.path)
-      }
+      if (router.holds(entry.path) || Object.keys(moved).length === 0) continue
+      const iso = Object.fromEntries(
+        Object.entries(moved)
+          .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
+          .map(([k, v]) => [k, new Date(v).toISOString()]),
+      )
+      await changeState(vault.remote, entry.path, (x) => ({
+        ...x,
+        momentsSince: { ...x.momentsSince, ...iso },
+      }))
     }
   }
 

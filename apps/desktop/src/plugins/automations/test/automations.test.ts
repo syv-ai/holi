@@ -731,6 +731,29 @@ describe('running on schedule', () => {
     )
   })
 
+  it('judges a long absence by its newest moment', async () => {
+    const DAYS_AWAY = 20
+    clock = new Date(2026, 6, 1, 10, 1)
+    await writeSchedule('often.local.md', "cron: '*/5 * * * *'\ncatch-up: 30m")
+    await scheduler.enable(vault(), 'often')
+    clock = new Date(2026, 6, 1 + DAYS_AWAY, 10, 1)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+  })
+
+  it('runs a one-off time once the run in its way is done', async () => {
+    await writeSchedule('once.local.md', "at: '2026-10-08T10:30'")
+    await scheduler.enable(vault(), 'once')
+    await scheduler.run(vault(), 'once', 'ui')
+    clock = at(10, 30)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    idleAll()
+    clock = at(10, 31)
+    await scheduler.tick()
+    expect(launched).toHaveLength(2)
+  })
+
   it('stops an idle previous run first, unless someone has a window on it', async () => {
     await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
     await scheduler.enable(vault(), 'inbox')
@@ -903,6 +926,22 @@ describe('events that arrive inside the shortest time between two runs', () => {
     expect(followUp).toMatchObject({ trigger: 'event', outcome: 'started' })
     expect(launched.at(-1)!.prompt).toContain('"t1"')
   })
+  it('keep a launch that failed for the next try, once the shortest time has passed', async () => {
+    await writeSchedule('inbox.local.md', MAIL)
+    await scheduler.enable(vault(), 'inbox')
+    mail('kept')
+    launchFails = 'no agent'
+    clock = at(10, 2)
+    await scheduler.tick()
+    clock = minutesAfter(at(10, 2), INSIDE_THE_GAP)
+    await scheduler.tick()
+    expect((await runsOf('inbox')).map((r) => r.outcome)).toEqual(['failed'])
+    launchFails = null
+    clock = minutesAfter(at(10, 2), MIN_SCHEDULE_GAP_MINUTES)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    expect(launched[0]!.prompt).toContain('"kept"')
+  })
 })
 
 describe('a batch of events and the start it is taken for', () => {
@@ -986,7 +1025,10 @@ describe('a batch of events and the start it is taken for', () => {
       idleAll()
       clock = minutesAfter(clock, MIN_SCHEDULE_GAP_MINUTES)
       await scheduler.tick()
-      expect(launched.filter((run) => run.prompt.includes(`"${id}"`))).toHaveLength(1)
+      const left = launched.filter(
+        (run, i) => run.prompt.includes(`"${id}"`) && !stopped.includes(`job${i + 1}`),
+      )
+      expect(left).toHaveLength(1)
       clock = minutesAfter(clock, MIN_SCHEDULE_GAP_MINUTES)
     }
   })
@@ -1651,4 +1693,30 @@ it('persists independent calendar watermarks and does not repeat either account 
   publish()
   await scheduler.tick()
   expect(launched).toHaveLength(1)
+})
+
+it('finds a moment again after a restart that came before its run', async () => {
+  await writeSchedule('calendar.local.md', 'on:\n  - calendar: 0\n    account: a')
+  await scheduler.enable(vault(), 'calendar')
+  const publish = () =>
+    scheduler.hear({
+      type: 'upcoming',
+      source: 'calendar',
+      account: 'a',
+      moments: [{ id: 'standup', kind: 'starts', account: 'a', at: at(10, 2).toISOString() }],
+    })
+  clock = at(10, 2)
+  publish()
+  await scheduler.tick()
+  expect(launched).toHaveLength(0)
+  await scheduler.dispose()
+  scheduler = make()
+  scheduler.attach(vault())
+  clock = at(10, 4)
+  publish()
+  await scheduler.tick()
+  clock = at(10, 5)
+  await scheduler.tick()
+  expect(launched).toHaveLength(1)
+  expect(launched[0]!.prompt).toContain('"standup"')
 })
