@@ -10,7 +10,8 @@ import { testCredentials } from '../../../../test/helpers/credentials'
 
 vi.mock('../../../main/plugin-api', async () => {
   const { readVaultStatuses } = await import('../../../main/vault/statuses')
-  return { installedInfos: () => [], readVaultStatuses }
+  const { startMachineClock } = await import('../../../main/machine-clock')
+  return { installedInfos: () => [], readVaultStatuses, startMachineClock }
 })
 
 let root: string
