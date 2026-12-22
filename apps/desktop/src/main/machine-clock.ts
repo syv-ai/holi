@@ -2,17 +2,21 @@ export interface MachineClock {
   stop(): Promise<void>
 }
 
-export interface MachineClockOptions {
+interface MachineClockOptions {
   everyMs: number
   firstAfterMs?: number
   check: () => Promise<void>
 }
 
 export function startMachineClock(options: MachineClockOptions): MachineClock {
-  const running = new Set<Promise<void>>()
+  let running = 0
+  const waiting: (() => void)[] = []
   const run = (): void => {
-    const pending = options.check().finally(() => running.delete(pending))
-    running.add(pending)
+    running++
+    void (async () => options.check())().finally(() => {
+      running--
+      if (running === 0) for (const settled of waiting.splice(0)) settled()
+    })
   }
   let first: ReturnType<typeof setTimeout> | null = null
   if (options.firstAfterMs === undefined) run()
@@ -29,7 +33,7 @@ export function startMachineClock(options: MachineClockOptions): MachineClock {
       if (first !== null) clearTimeout(first)
       timer = null
       first = null
-      while (running.size > 0) await Promise.allSettled([...running])
+      if (running > 0) await new Promise<void>((resolve) => waiting.push(resolve))
     },
   }
 }

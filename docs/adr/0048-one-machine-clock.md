@@ -15,8 +15,9 @@ time it reads then, never a timer per due item, so a laptop that slept does not 
 a stale timer. That shape was written three times and could drift apart.
 
 What each loop does on a check differs on purpose. Automations collapse missed moments
-into one run, scheduled send holds a missed time and never sends late, and reminders
-have their own tolerance.
+into one run. Scheduled send holds a time it missed by more than its grace and never
+sends late. Reminders fire whatever has come due and has not been delivered, however
+late, behind a record of what was delivered.
 
 ## Options considered
 
@@ -34,11 +35,10 @@ have their own tolerance.
   afterwards (in its coordinator, which also orders checks after recovery), and
   reminders do neither. A time source was a candidate too, but each loop reads time in
   its own form (a `Date`, a local date and time as text, milliseconds) and also outside
-  its checks. Noticing system resume was not considered for the clock: only scheduled
-  send does it, as part of its recovery.
-- One interval for all three: the intervals carry meaning of their own (scheduled send's
-  20 seconds is also its lateness tolerance), and nothing says they are meant to be
-  equal.
+  its checks. Noticing system resume was not considered for the clock: of the three,
+  only scheduled send does it, as part of its recovery.
+- One interval for all three: each loop has its own constant (30, 20 and 60 seconds), and
+  nothing in the code or the docs says they are meant to be equal.
 
 ## Decision
 
@@ -48,23 +48,30 @@ one clock. It has no Electron dependency. It owns what all three loops share:
 - A check every `everyMs`, on one `setInterval`.
 - A first check: at start, or `firstAfterMs` later when that is given.
 - `stop()`, which starts no further check, the delayed first one included, and resolves
-  when every check the clock started has settled.
+  when every check the clock started has settled. A check counts from the moment the
+  clock calls it. `stop()` has no timeout, so it is as slow as the slowest check, and a
+  check must never await it: it would wait on itself. A check may call it without
+  awaiting.
 
-It takes the check as a function and knows nothing about what is due. Each loop keeps its
-own interval, its own time source, its own rule for a check that is still running and
-its own missed-time policy. A check handles its own failures; the clock does not catch
-them.
+It takes the check as a function and knows nothing about what is due. It starts a check
+on every interval whether or not the last one has finished, so checks may overlap:
+joining or skipping is each loop's own rule. Each loop also keeps its own interval, its
+own time source and its own missed-time policy. A check handles its own failures; the
+clock does not catch them.
 
 Automations, scheduled send and task reminders run on it. Their intervals and first
 checks are what they were.
 
 ## Consequences
 
-The periodic shape is written and tested once, and a new loop of this kind starts from
+The periodic shape is written once, and its rules (the interval, the first check at
+start or after a delay, and what `stop()` does) are tested in
+`apps/desktop/test/machine-clock.test.ts`. A new loop of this kind starts from
 `startMachineClock`. The clock is small: joining and time sources stay per loop, so a
 rule about those still has to be made in each. If a second loop comes to share one of
 those rules, it can move into the clock then.
 
-Other periodic loops are not on it: Google's calendar reminders, mail attention, mail
-labels and triggers, the updater and the vault's pull and heal timers. They poll for
-changes or were not part of this decision, and can move when someone touches them.
+Other loops on a `setInterval` are not on it, among them Google's calendar reminders,
+mail attention, mail label tasks, mail label classifier and triggers, the agent's memory
+sweep, the updater and the vault's pull and heal timers. They were not part of this
+decision and can move when someone touches them.
