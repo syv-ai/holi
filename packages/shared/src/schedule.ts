@@ -10,8 +10,9 @@ import {
 import { parseDateTime } from './dates'
 import { splitFrontmatter } from './frontmatter'
 import { normalizeText } from './normalize-md'
-import { SCHEDULES_SURFACE_DIR } from './path-safety'
+import { SCHEDULES_SURFACE_DIR, vaultRelPath } from './path-safety'
 import { describeTriggers, parseTriggers, triggerYaml, type Trigger } from './triggers'
+import { isWholeIdentifier } from './untrusted'
 
 export const SCHEDULES_DIR = SCHEDULES_SURFACE_DIR
 
@@ -37,6 +38,14 @@ export function isScheduleFilePath(path: string): boolean {
   if (!path.startsWith(`${SCHEDULES_DIR}/`)) return false
   const rest = path.slice(SCHEDULES_DIR.length + 1)
   return !rest.includes('/') && rest.endsWith('.local.md') && rest !== '.local.md'
+}
+
+function isNameableSchedulePath(path: string): boolean {
+  try {
+    return vaultRelPath(path) === path && isWholeIdentifier(path)
+  } catch {
+    return false
+  }
 }
 
 export function scheduleSlug(path: string): string {
@@ -76,6 +85,13 @@ function localStamp(stamp: string): Date | null {
 }
 
 export function parseScheduleFile(text: string, path: string): ScheduleParse {
+  if (!isNameableSchedulePath(path)) {
+    return {
+      ok: false,
+      error:
+        'its file name is too long, or holds a backslash, a line break or a character that does not show: rename the file',
+    }
+  }
   let yaml: string | null
   let body: string
   try {

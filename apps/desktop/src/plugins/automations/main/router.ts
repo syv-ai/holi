@@ -4,6 +4,7 @@ import {
   isLocalOnlyPath,
   MIN_SCHEDULE_GAP_MINUTES,
   momentFireAt,
+  quoteIdentifier as quote,
   triggerHears,
   type Moment,
   type Trigger,
@@ -18,7 +19,6 @@ const LATE_MS = 24 * 60 * 60_000
 /** @public */
 export const STALE_MS = 12 * 60_000
 const NAMED = 5
-const ID_MAX = 100
 const LINE_MAX = 800
 const FIRED_MAX = 2_000
 const ADDRESS = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/
@@ -237,11 +237,6 @@ export function createTriggerRouter(): TriggerRouter {
       for (const key of floors.keys()) if (!keeps(key)) floors.delete(key)
     },
   }
-}
-
-function quote(id: string): string {
-  const bare = id.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').trim()
-  return JSON.stringify(bare.length > ID_MAX ? `${bare.slice(0, ID_MAX - 1)}…` : bare)
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')

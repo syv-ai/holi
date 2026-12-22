@@ -380,6 +380,11 @@ and actionable (`src/main/bridge/`):
   Google's reads use it to fence text other people wrote (`fenceUntrusted`), so a mail
   reaches the agent's context as data, not instructions, while an app gets the result as
   it is.
+- **A name in an automation's prompt is a quoted identifier.** The scheduler writes the
+  schedule's path and what triggered a run into the first turn through `quoteIdentifier`
+  (`packages/shared/src/untrusted.ts`), and a schedule file whose name that rule would
+  alter lists as invalid. See
+  [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-identifier.md).
 
 ### Plugins
 
