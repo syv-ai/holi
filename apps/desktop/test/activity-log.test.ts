@@ -149,6 +149,13 @@ describe('scrubSecrets', () => {
     expect(scrubSecrets(line)).toBe(line)
   })
 
+  it('scrubs a password in a URL with a long valid scheme', () => {
+    const scheme = `a${'b'.repeat(40)}`
+    expect(scrubSecrets(`${scheme}://user:private@example.com/path`)).toBe(
+      `${scheme}://***@example.com/path`,
+    )
+  })
+
   it('leaves ordinary text, a plain URL and an email alone', () => {
     const text = 'Pushed 2 commits to https://github.com/o/r; ask billy@example.com'
     expect(scrubSecrets(text)).toBe(text)

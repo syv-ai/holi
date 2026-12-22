@@ -46,14 +46,17 @@ export function redactSecrets(text: string): string {
 }
 
 export function redactAddedLines(text: string, before: string): string {
-  const old = new Set(before.split('\n'))
+  const old = new Map<string, number>()
+  for (const line of before.split('\n')) old.set(line, (old.get(line) ?? 0) + 1)
   const ends: number[] = []
   const onDisk: boolean[] = []
   let at = 0
   for (const line of text.split('\n')) {
     at += line.length + 1
     ends.push(at)
-    onDisk.push(old.has(line))
+    const occurrences = old.get(line) ?? 0
+    onDisk.push(occurrences > 0)
+    if (occurrences > 0) old.set(line, occurrences - 1)
   }
   const lineOf = (offset: number): number => {
     let low = 0

@@ -46,7 +46,7 @@ function valueSpan(text: string, match: RegExpExecArray, rule: ValueRule): Span 
   const [start, shown] = groups['secret']!
   const from = OPENING.exec(match.groups!['secret']!)?.[0].length ?? 0
   const seen = text.slice(start + from, shown)
-  if (PLACEHOLDER.test(seen)) return undefined
+  if (PLACEHOLDER.test(seen) || /^[{[]/.test(seen)) return undefined
   if (rule.loose(match) && !looksLikeCredential(withoutClosing(seen))) return undefined
   rule.rest.lastIndex = shown
   const end = shown + (rule.rest.exec(text)?.[0].length ?? 0)
@@ -82,7 +82,7 @@ const SECRET_SHAPES: Readonly<Record<string, RegExp>> = {
   bearerToken: /\b[Bb]earer[ \t]{1,8}(?<secret>[A-Za-z0-9._~+/=-]{20,})/dg,
   basicAuthorization:
     /\bAuthorization["']?[ \t]{0,8}[:=][ \t]{0,8}["']?Basic[ \t]{1,8}(?<secret>[A-Za-z0-9+/_=-]{8,})/dgi,
-  urlPassword: /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/@:]{0,256}:(?<secret>[^\s/@]{1,4096})@/dgi,
+  urlPassword: /\b[a-z][a-z0-9+.-]{0,1024}:\/\/[^\s/@:]{0,256}:(?<secret>[^\s/@]{1,4096})@/dgi,
 }
 
 const VALUE_RULES: Readonly<Record<string, ValueRule>> = {
@@ -102,12 +102,6 @@ const VALUE_RULES: Readonly<Record<string, ValueRule>> = {
       groups!['assigned'] === undefined || groups!['lead'] !== '' || groups!['gap'] !== '',
   },
 }
-
-/** @public */
-export const SECRET_PATTERNS: readonly RegExp[] = [
-  ...Object.values(SECRET_SHAPES),
-  ...Object.values(VALUE_RULES).map((rule) => rule.pattern),
-]
 
 const wholeSpan = (match: RegExpExecArray): Span =>
   match.indices!.groups?.['secret'] ?? match.indices![0]!
