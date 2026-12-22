@@ -2,7 +2,7 @@ import { readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { AUTOMATIONS_INFO } from '../info'
 import { automationsSeed } from './seed'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
-import { createScheduler, type HoliContext, type SessionSummary } from './scheduler'
+import { createScheduler, type HoliContext, type Launched, type SessionSummary } from './scheduler'
 import { schedulesStore } from './store'
 
 type Result = { ok: true } | { ok: false; message: string }
@@ -48,7 +48,7 @@ export const automationsMain: MainPlugin = {
                 ...args,
                 provider,
                 ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
-              }))) as { ok: true; sessionId: string } | { ok: false; message: string },
+              }))) as Launched,
         sessions: () => live,
         stop: async (id) => {
           if (ctx.activationSignal.aborted && !draining) await drainStarted
@@ -63,7 +63,12 @@ export const automationsMain: MainPlugin = {
           }),
       },
       emit: ctx.emit,
-      holi: async (_vault, id) => (await ctx.call('holis.context', { holi: id })) as HoliContext,
+      holi: {
+        context: async (_vault, id) =>
+          (await ctx.call('holis.context', { holi: id })) as HoliContext,
+        launch: async (_vault, id, args) =>
+          (await ctx.call('holis.run', { holi: id, ...args })) as Launched,
+      },
       tell: (event) => ctx.events.emit(event),
       lastTurnAt: async (jobId) => {
         const turns = (await ctx.call('agent.turns', {})) as { at: string; sessionId?: string }[]

@@ -2,10 +2,8 @@ import { readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
 import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
-import { createHolis, type NeedsYou } from './holis'
+import { createHolis, type Launched, type NeedsYou } from './holis'
 import { holisStore } from './store'
-
-type Launched = { ok: true; sessionId: string } | { ok: false; message: string }
 
 export const holisMain: MainPlugin = {
   info: HOLIS_INFO,
