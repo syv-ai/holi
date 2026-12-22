@@ -15,6 +15,7 @@ import { dirname, join, relative } from 'node:path'
 import {
   RUN_WRITE_TOOLS,
   isHiddenPath,
+  isHoliRunRule,
   isSharedContentPath,
   vaultRelPath,
   type VaultRelPath,
@@ -136,12 +137,6 @@ const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
 
 const RULE = /^([A-Za-z]+)(?:\((.*)\))?$/
 
-const HOLI_RUN_RULES = new Set(
-  ['remember', 'revise', 'forget', 'recall', 'search', 'report'].map(
-    (verb) => `Bash(holi holis ${verb}:*)`,
-  ),
-)
-
 /** @public */
 export function vaultSandbox(
   allow: readonly string[],
@@ -153,7 +148,7 @@ export function vaultSandbox(
     const tool = m?.[1] ?? ''
     const arg = m?.[2]?.trim()
     if (READ_TOOLS.has(tool)) continue
-    if (HOLI_RUN_RULES.has(rule)) continue
+    if (isHoliRunRule(rule)) continue
     if (tool === 'Bash' && arg !== undefined && /^holi(\s|:|$)/.test(arg)) {
       return {
         ok: false,

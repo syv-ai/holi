@@ -108,8 +108,8 @@ Every other tool is taken as written.
 - `Edit(.github/**)` and any other hidden path: no rule for it; the run asks.
 - A bare `Bash`: name the command, `Bash(git log:*)`.
 
-The `/journal.md` and `**/` forms are ones Codex's own reader refuses at launch, as it did before
-this change.
+The `Edit(/journal.md)` and `Edit(**/journal.md)` forms are ones Codex's own reader refuses at
+launch, as it did before this change.
 
 **Instruction files elsewhere.** `AGENT_INSTRUCTION_NAMES` is also the list `isSharedContentPath`
 reads, and it gained `AGENTS.override.md` and `CLAUDE.local.md` here. So in any folder and letter
@@ -138,7 +138,7 @@ begin with a folder, names a hidden path or names an instruction file outright. 
 keeps a run off those files, and it does not stop:
 
 - **A folder grant covers everything under the folder.** `Edit(tilbud/**)` matches
-  `tilbud/AGENTS.md`, `tilbud/CLAUDE.md`, `tilbud/.claude/settings.json` and `tilbud/.mcp.json`. So
+  `<vault>/tilbud/AGENTS.md`, `<vault>/tilbud/CLAUDE.md`, `<vault>/tilbud/.claude/settings.json` and `<vault>/tilbud/.mcp.json`. So
   do `Edit(tilbud/*/settings.json)` and `Edit(tilbud/?claude/**)`.
 - **The `**/` shape matches in hidden folders too.** `Edit(**/settings.json)` reaches
   `.claude/settings.json`, `Edit(**/SKILL.md)` a skill, `Edit(**/task.*.md)` a file under
