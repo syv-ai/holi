@@ -9,6 +9,7 @@ const BEHIND_MS = 3_600_000
 const THREADS = 25
 const INTEREST_MS = 3 * 60_000
 const REMEMBERED = 5000
+const NO_FLOOR = -Infinity
 
 export interface GoogleTriggerDeps {
   bind(account: string): Promise<{ data: GoogleData; isCurrent(): Promise<boolean> } | null>
@@ -35,7 +36,7 @@ function oldestOf(threads: readonly { date: string }[]): number {
     const time = Date.parse(thread.date)
     if (time < oldest) oldest = time
   }
-  return oldest === Infinity ? -Infinity : oldest
+  return oldest === Infinity ? NO_FLOOR : oldest
 }
 
 export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Disposer {
@@ -112,7 +113,7 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
     )
     if (!(await current())) return
     const before = watch.seen?.versions
-    const floor = watch.seen?.floor ?? (page.nextPageToken ? oldestOf(page.threads) : -Infinity)
+    const floor = watch.seen?.floor ?? (page.nextPageToken ? oldestOf(page.threads) : NO_FLOOR)
     const after = new Map(before)
     for (const thread of page.threads) {
       const version = thread.messageCount + ':' + thread.date

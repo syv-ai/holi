@@ -533,6 +533,14 @@ describe('what a mail trigger takes for new', () => {
       [baseline, more([t(50), t(40), at('x', 35)], ['x'])],
     ],
     [
+      'fires a thread without a readable date that it has not read',
+      [baseline, more([undated('n'), t(50), t(40)], ['n'])],
+    ],
+    [
+      'takes the floor from the dated threads of the first page',
+      [more([t(50), t(40), undated('u')]), more([t(50), t(40), at('x', 20)])],
+    ],
+    [
       'keeps the first floor when the page moves up',
       [
         baseline,

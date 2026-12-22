@@ -38,7 +38,10 @@ thread that was already in the query at the start, under the first page.
   the fault deserved.
 - Memory and the baseline floor together, the floor never moved.
 - List the query's thread ids at the baseline (ids alone, up to 500 a call) and remember them.
-  Extra calls and a second bound, for the threads the baseline floor already covers.
+  It would know the threads under the first page by id, so it would need neither the order of
+  the list, nor the dates, nor a rule for equal times, for as far as the listing goes. Turned
+  down for the extra calls at every baseline and a second bound beyond which the same question
+  returns.
 - Ask Gmail what was added: `users.history.list`. The mail readers already use it
   (`mail-sync.ts` reads every record type, labels added included; `mail-attention.ts` keeps a
   cursor in memory and asks for `messageAdded`), and `findQueryMatches` in `mail-sync.ts`
@@ -56,7 +59,7 @@ Memory and the baseline floor.
 
 The source remembers, per query and connection, the version (message count and latest-message
 time) of every thread it has read, for as long as the watch lives, up to 5000 threads. Beyond
-that it forgets the thread that was on a page longest ago.
+that it forgets the thread it read longest ago.
 
 At the baseline look it also takes a floor: the latest-message time of the oldest thread it
 could read on that page, when the page came with a `nextPageToken`. The time is the summary's
@@ -67,15 +70,17 @@ thread on it could be read or dated.
 After the baseline, a thread on the page fires when its version is not the one remembered for
 it. A thread the source does not remember fires too, unless its latest message is no newer than
 the floor: then it is taken to have been under the first page at the start and is remembered
-without an event. The comparison is "no newer than", so a thread dated exactly as the floor is
-quiet. That errs towards silence for a thread that enters the query with that exact time, and
-away from an event for a thread that sat just under the first page with the same time as its
-oldest.
+without an event. The comparison is "no newer than", so a thread never read and dated exactly
+as the floor is quiet. That keeps a thread quiet that sat just under the first page with the
+same time as its oldest, which bulk mail stamped in one second produces. Its cost is named
+under the assumption about dates below.
 
-A thread that could not be read is not remembered and is judged when it is first read. The one
-exception is the baseline look, as before: a thread unreadable there is marked, and is quiet
-when it becomes readable. The mark lasts while the thread is still listed and unreadable; once
-the thread is off the page it is a thread never read. A look that fails changes nothing.
+A look that cannot read a thread changes nothing for it: what was remembered of it stays, so a
+known thread is quiet when it is readable again unchanged, and a thread never read is judged
+when it is first read. The one exception is the baseline look, as before: a thread unreadable
+there is marked, and is quiet when it becomes readable. The mark lasts while the thread is still
+listed and unreadable; once the thread is off the page it is a thread never read. A look that
+fails changes nothing.
 
 The memory and the floor go where the page memory went before: a new binding, a lost
 connection, a watch nobody listens for, interest that lapsed. No call is added and no history
@@ -88,14 +93,17 @@ cursor is read or moved. The router's one hour dedupe stays as it is.
 - New mail fires once for its thread, whether the thread is remembered or not, when it is first
   read on the page, also after a burst pushed it under the page or a look could not read it.
   The person's own message still does not fire.
-- **Open for the owner.** A thread the source has read that leaves the query and comes back
-  unchanged (a mail marked unread again, a label put back) no longer fires; it did before. It
-  fires when it comes back with a new message. A thread never read and dated above the floor
-  still fires on entering the query. This reads the trigger as "when mail arrives"; the choice
-  is provisional until the owner confirms it.
-- A thread never read that enters a long query with a latest message at or under the floor (a
-  label put on mail older than the baseline page's oldest thread) does not fire on entering. It
-  fires at its next change.
+- **Open for the owner.** Two events the source told before are gone. A thread the source has
+  read that leaves the query and comes back unchanged (a mail marked unread again, a label put
+  back) no longer fires; it fires when it comes back with a new message. And a thread never read
+  that enters a long query with a latest message at or under the floor (a snoozed mail coming
+  back, one moved out of spam, a label put on mail older than the baseline page's oldest thread)
+  does not fire on entering; it fires at its next change. A thread never read and dated above
+  the floor still fires on entering the query. This reads the trigger as "when mail arrives";
+  the choice is provisional until the owner confirms it. If returning threads should fire, the
+  cheap part is a query that fits one page: without a token a thread missing from the page has
+  left the query and can be forgotten, about three lines. With more than a page the source
+  cannot tell "left the query" from "pushed off the page".
 - The floor outlives the page it came from: when the query later ends on the page, a thread
   from under the floor is still quiet.
 - Without a floor (the baseline page ended the query, or nothing on it could be read) every
@@ -103,8 +111,14 @@ cursor is read or moved. The router's one hour dedupe stays as it is.
   remembered from then on.
 - A thread forgotten for the bound is a thread never read when it returns: it fires once if it
   is dated above the floor and is quiet otherwise.
-- New mail that arrives in a thread marked unreadable at the baseline, before the thread is
-  first read, is quiet. That was so before this change.
+- A thread unreadable at the baseline that gets new mail before it is first read never fires
+  for that mail. Before, it was as quiet at the first read, and fired late if the thread then
+  happened to leave the page and return, through the repeat this change removes. It is rare (18
+  looks in 157,500 generated sequences); matching the old behaviour would need a third piece of
+  state.
+- A thread that is listed but unreadable is not counted as read at that look. With about 5000
+  other threads read in between it can be forgotten while still listed, and then fires when it
+  is readable, if it is dated above the floor.
 - Mail that arrived while Holi was closed still does not fire; the first look is the baseline.
 
 The rule rests on these, none of which Gmail's API reference promises:
@@ -113,9 +127,13 @@ The rule rests on these, none of which Gmail's API reference promises:
   so every thread it did not show is no newer than the floor. The reference does not document
   the order. Where it fails, a thread that was under the page but dated above the floor fires
   once when it surfaces. Order is assumed at no other look.
-- A new mail is dated later than the baseline floor. The reference says imported mail can take
-  `internalDate` from its `Date` header. Such a mail in a thread never read is quiet when it is
-  dated at or under the floor; in a remembered thread it fires, because the version changed.
+- A new mail is dated later than the baseline floor. A new mail in a thread never read is quiet
+  when it is dated at or under the floor; in a remembered thread it fires, because the version
+  changed. Three ways it can be dated so. The reference says imported mail can take
+  `internalDate` from its `Date` header. Mail Google accepted earlier and delivered late
+  (released from quarantine) may keep the earlier time; that is unverified. And equal times:
+  when the first look lands in the middle of a burst and its whole page shares one time, the
+  rest of the burst is dated exactly as the floor and stays quiet, where it fired before.
 - `threads.get` returns a thread's messages oldest first, which is how `date` picks the last
   one. If it does not, a remembered thread still fires on new mail (its count changed), and a
   thread never read can read as older than it is and be quiet under the floor.
@@ -126,5 +144,6 @@ The rule rests on these, none of which Gmail's API reference promises:
   ends the query, a floor is kept that was not needed, and a thread never read that enters
   under it is quiet. If a longer query comes without a token, there is no floor.
 
-Every failure towards silence above concerns a thread the source has never read and that is
-dated at or under the baseline floor. A thread it remembers fires on any change of version.
+Every failure towards silence in this list concerns a thread the source has never read and that
+is dated at or under the baseline floor. A thread it remembers fires on any change of version,
+unless the latest message is the person's own.
