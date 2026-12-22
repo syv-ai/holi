@@ -11,6 +11,7 @@ import {
   isScheduleFilePath,
   MIN_SCHEDULE_GAP_MINUTES,
   nextRun,
+  onTimeMoment,
   parseScheduleFile,
   scheduleApprovalText,
   scheduleFileText,
@@ -20,6 +21,7 @@ import {
   triggerAccountError,
   type ScheduleDef,
   type ScheduleDraft,
+  type RunStart,
   type ScheduleWhen,
   type Trigger,
   type VaultEvent,
@@ -28,6 +30,7 @@ import {
 import {
   CapabilityError,
   startMachineClock,
+  type Door,
   type JsonFileStore,
   type MachineClock,
 } from '../../../main/plugin-api'
@@ -220,7 +223,7 @@ export interface Scheduler {
   list(vault: SchedulerVault): Promise<ScheduleSummary[]>
   enable(vault: SchedulerVault, ref: string, seen?: string): Promise<ScheduleSummary>
   disable(vault: SchedulerVault, ref: string): Promise<ScheduleSummary>
-  run(vault: SchedulerVault, ref: string): Promise<RunRecord>
+  run(vault: SchedulerVault, ref: string, door?: Door): Promise<RunRecord>
   save(vault: SchedulerVault, draft: ScheduleDraft, path?: string): Promise<ScheduleSummary>
   remove(vault: SchedulerVault, ref: string): Promise<void>
   tick(): Promise<void>
@@ -262,6 +265,35 @@ const errorOf = (entry: FileEntry): string | null =>
 
 const latestStarted = (runs: readonly RunRecord[]): RunRecord | undefined =>
   runs.find((r) => r.outcome === 'started')
+
+const sessionOf = (
+  run: RunRecord | undefined,
+  sessions: readonly SessionSummary[],
+): SessionSummary | undefined =>
+  run?.jobId === undefined ? undefined : sessions.find((s) => s.id === run.jobId)
+
+const startOf = (def: ScheduleDef, trigger: RunTrigger, at: Date): RunStart => ({
+  at: at.getTime(),
+  moment: trigger === 'schedule' ? onTimeMoment(def.when, at) : null,
+})
+
+function refusalOf(
+  def: ScheduleDef,
+  previous: RunRecord | undefined,
+  sessions: readonly SessionSummary[],
+  start: { trigger: RunTrigger; at: Date; floored: boolean },
+): string | null {
+  if (previous === undefined) return null
+  const prior = sessionOf(previous, sessions)
+  if (prior !== undefined && prior.state !== 'idle')
+    return prior.state === 'needs-you'
+      ? 'The previous run is waiting on you.'
+      : 'The previous run is still working.'
+  const before = startOf(def, previous.trigger, new Date(previous.at))
+  return start.floored && startsTooSoon(before, startOf(def, start.trigger, start.at))
+    ? `The previous run started less than ${MIN_SCHEDULE_GAP_MINUTES} minutes ago.`
+    : null
+}
 
 function keepRuns(runs: readonly RunRecord[]): RunRecord[] {
   const kept = runs.slice(0, RUNS_KEPT)
@@ -562,6 +594,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     cause: string | undefined,
     epoch: number,
     generation: number,
+    floored: boolean,
   ): Promise<RunRecord> {
     const admittedNow = (): boolean =>
       valid(epoch) && (generations.get(entry.path) ?? 0) === generation
@@ -589,27 +622,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
     const previous = latestStarted(state?.runs ?? [])
     let record: RunRecord
-    const prior =
-      previous?.jobId === undefined
-        ? undefined
-        : deps.sessions.sessions().find((s) => s.id === previous.jobId)
-    if (prior !== undefined && prior.state !== 'idle') {
-      record = {
-        at: due.toISOString(),
-        trigger,
-        outcome: 'skipped',
-        message:
-          prior.state === 'needs-you'
-            ? 'The previous run is waiting on you.'
-            : 'The previous run is still working.',
-      }
-    } else if (previous !== undefined && startsTooSoon(Date.parse(previous.at), at.getTime())) {
-      record = {
-        at: due.toISOString(),
-        trigger,
-        outcome: 'skipped',
-        message: `The previous run started less than ${MIN_SCHEDULE_GAP_MINUTES} minutes ago.`,
-      }
+    const prior = sessionOf(previous, deps.sessions.sessions())
+    const refused = refusalOf(def, previous, deps.sessions.sessions(), { trigger, at, floored })
+    if (refused !== null) {
+      record = { at: due.toISOString(), trigger, outcome: 'skipped', message: refused }
     } else {
       if (prior !== undefined && !(await deps.sessions.watched(prior.id))) {
         if (!admittedNow())
@@ -684,7 +700,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         entry.path,
         (s) => ({
           ...s,
-          lastRun: at.toISOString(),
+          ...(trigger === 'manual' && record.outcome !== 'started'
+            ? {}
+            : { lastRun: at.toISOString() }),
           runs: addRunMergingRepeatedSkip(s.runs, record),
         }),
         admittedNow,
@@ -921,6 +939,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           undefined,
           epoch,
           admittedGenerations.get(entry.path) ?? 0,
+          true,
         )
       } catch (err) {
         log(`${entry.path}: run failed: ${String(err)}`)
@@ -986,22 +1005,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         }))
       }
 
-      const batch = router.due(
-        entry.path,
-        at.getTime(),
-        started === undefined ? null : Date.parse(started.at),
-      )
+      const latest = latestStarted((await stateOf(vault.remote))[entry.path]?.runs ?? [])
+      if (attached !== vault || !valid(epoch)) return
+      const batch = router.due(entry.path, at.getTime())
       if (batch === null || firing.has(entry.path)) continue
-      const prior =
-        started?.jobId === undefined
-          ? undefined
-          : deps.sessions.sessions().find((x) => x.id === started.jobId)
-      if (prior !== undefined && prior.state !== 'idle') continue
+      const ask = { trigger: 'event' as const, at, floored: true }
+      if (refusalOf(entry.parsed.def, latest, deps.sessions.sessions(), ask) !== null) continue
       router.take(entry.path)
       firing.add(entry.path)
       const generation = admittedGenerations.get(entry.path) ?? 0
       try {
-        await fire(vault, entry, 'event', at, describeBatch(batch), epoch, generation)
+        await fire(vault, entry, 'event', at, describeBatch(batch), epoch, generation, true)
       } catch (err) {
         log(`${entry.path}: run failed: ${String(err)}`)
       } finally {
@@ -1156,7 +1170,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return one(vault, entry.path)
     },
 
-    async run(vault, ref) {
+    async run(vault, ref, door) {
       const epoch = activation
       const admittedGenerations = new Map(generations)
       if (attached?.remote !== vault.remote || !valid(epoch)) {
@@ -1198,7 +1212,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       firing.add(entry.path)
       try {
         return await track(
-          fire(vault, entry as ValidEntry, 'manual', now(), undefined, epoch, generation),
+          fire(
+            vault,
+            entry as ValidEntry,
+            'manual',
+            now(),
+            undefined,
+            epoch,
+            generation,
+            door !== 'ui',
+          ),
         )
       } finally {
         firing.delete(entry.path)

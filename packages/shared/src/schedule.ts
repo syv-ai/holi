@@ -17,10 +17,22 @@ export const SCHEDULES_DIR = SCHEDULES_SURFACE_DIR
 
 export const MIN_SCHEDULE_GAP_MINUTES = 5
 
+export const ON_TIME_START_MINUTES = 2
+
+export interface RunStart {
+  at: number
+  moment: number | null
+}
+
 const clockMinute = (ms: number): number => Math.floor(ms / 60_000)
 
-export function startsTooSoon(previousStart: number, now: number): boolean {
-  return Math.abs(clockMinute(now) - clockMinute(previousStart)) < MIN_SCHEDULE_GAP_MINUTES
+const closerThanTheGap = (a: number, b: number): boolean =>
+  Math.abs(clockMinute(b) - clockMinute(a)) < MIN_SCHEDULE_GAP_MINUTES
+
+export function startsTooSoon(previous: RunStart, next: RunStart): boolean {
+  return previous.moment !== null && next.moment !== null
+    ? closerThanTheGap(previous.moment, next.moment)
+    : closerThanTheGap(previous.at, next.at)
 }
 
 export type ScheduleWhen =
@@ -246,6 +258,19 @@ export function dueRun(when: ScheduleWhen, since: Date, now: Date): Date | null 
 export function nextRun(when: ScheduleWhen, now: Date): Date | null {
   if (when.kind === 'at') return when.local.getTime() > now.getTime() ? when.local : null
   return nextOfCrons(when.crons, now)
+}
+
+export function onTimeMoment(when: ScheduleWhen | undefined, start: Date): number | null {
+  if (when === undefined || Number.isNaN(start.getTime())) return null
+  let from = new Date((clockMinute(start.getTime()) - ON_TIME_START_MINUTES) * 60_000)
+  let found: number | null = null
+  for (let i = 0; i < ON_TIME_START_MINUTES; i++) {
+    const due = dueRun(when, from, start)
+    if (due === null) break
+    found = due.getTime()
+    from = due
+  }
+  return found
 }
 
 export type ScheduleTrigger =

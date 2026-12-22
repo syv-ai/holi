@@ -1,4 +1,4 @@
-# 0057: An automation starts at most once in five minutes, whatever starts it
+# 0057: An automation starts at most once in five minutes, unless its person asks
 
 - Status: Proposed
 - Date: 2026-12-22
@@ -11,7 +11,7 @@ it:
 
 - The parser (`parseScheduleFile`) refuses a `cron` line whose own times of day are closer than
   the floor. It looks at one line at a time.
-- The trigger router (`due`) holds a batch of events until the floor has passed since the
+- The trigger router (`due`) held a batch of events until the floor had passed since the
   automation's previous start.
 
 The check that starts runs on a clock had no floor at all, and neither did Run now. So an
@@ -33,6 +33,9 @@ already skipped, with a record in Run history
 ([ADR 0050](0050-an-automations-previous-run-stays-in-its-history.md)). The floor only matters
 once that run has gone idle.
 
+A run's record holds when the run started, what started it (a clock moment, an event or Run now)
+and how it went. It does not hold the clock moment a run was started for.
+
 ## Options considered
 
 - Where the rule is enforced: when the file is parsed, or when a run is about to start. A parser
@@ -45,51 +48,81 @@ once that run has gone idle.
   09:02 is a fine automation. The exact check was left out. It adds nothing the run-time rule
   does not hold, and it turns a file that runs today, a little less often than written, into one
   that does not run at all until someone edits it.
-- Skip the moment or run it later. Running it once the floor has passed loses nothing, but a
-  moment held for minutes is then judged late by its `catch-up` window and skipped with that
-  reason, and nothing in Run history says why a run was late. Skipping is what a moment behind a
+- Skip the moment or run it later. Running it later loses no run. It was not chosen, for three
+  reasons. A held moment is a new state: the check consumes a moment when it looks at it, so
+  holding one needs somewhere to keep it, in `schedules.json` or in memory that a restart loses.
+  An automation written for every five minutes whose runs are pushed back never gets its times
+  back: each held run holds the next. And an automation with a `catch-up` window shorter than the
+  wait would have its held moment judged late and skipped with that reason. An automation without
+  a window, which is the default, would simply run late. Skipping is what a moment behind a
   working run already gets, and it leaves a record.
-- Measure the gap in milliseconds or in clock minutes. The check runs every 30 seconds, so a
-  moment is found some seconds after its time. Counted in milliseconds, an automation written for
-  exactly every five minutes would lose a run each time one check was a second quicker than the
-  one before. A `cron` line names minutes, so the gap is counted in minutes.
-- Run now: let it through, or hold it to the floor. Letting it through suits a person trying an
-  automation out. But `schedules.run` is also open to the `holi` command, which an agent can be
-  allowed to call, so main cannot take a Run now as a person's wish. One rule without an exemption
-  was chosen.
-- Whether a run a person started counts for the moments after it. It does: the question is when
+- From where the gap is measured. From the previous start to now is the plain reading, and it
+  costs an automation written for exactly every five minutes a run whenever the run before it
+  started late: in a simulated day with checks up to two minutes late, 62 of 288 moments were
+  skipped, and behind five other automations that each take eight seconds to launch, 35 of 72.
+  The parser already keeps the times of one `cron` line a floor apart, so two clock runs that
+  each started on time are measured from moment to moment.
+- How a clock run's moment is known. The record does not hold it and no field is added. It is
+  read back from the automation's times: the latest of them less than two clock minutes before
+  the start (`ON_TIME_START_MINUTES`). A run that started later than that after every one of its
+  times was made up for a missed moment and counts from its start.
+- Milliseconds or clock minutes. The check runs every 30 seconds, so a moment is found some
+  seconds after its time. A `cron` line names minutes, so gaps are counted in whole minutes.
+- Run now: let it through, or hold it to the floor. Every capability is told which door it was
+  called through. Through the app (`ui`) it is the person's own act, the way cancelling a
+  scheduled send is, and trying an automation twice in a row is what the button is for. Through
+  the `holi` command it can be an agent that was allowed to call it, so that door is held.
+- Whether a run a person started counts for the starts after it. It does: the question is when
   the automation last started, not who asked.
 - Events: skip them like a moment, or keep holding them. A batch of events is not a time on a
-  clock, and dropping it would lose the files or mail it names. It stays held and starts at the
-  first check after the floor.
+  clock, and dropping it would lose the files or mail it names. It stays held.
+- Put a batch back when the start it was taken for is refused after all. Not built. A batch put
+  back must not bring back events that an approval change discarded, must merge with events heard
+  since, and must tell a refusal from a cancelled start. The check and the take were made to see
+  the same state instead.
 
 ## Decision
 
-A run of an automation does not start within the floor of that automation's previous start,
-whatever caused either of them: a `cron` or `at` moment, a run made up for a missed moment, an
-event, or Run now. The previous start is the latest started record in the automation's history
-(`latestStarted`), so a start that failed to launch does not count, and neither does a run whose
-session failed.
+An automation does not start within the floor of its previous start. That holds for a `cron` or
+`at` moment, a run made up for a missed moment, an event, and Run now through the `holi` command.
+Run now in the app is the person's own act and is not held by the floor. It is still refused
+while the previous run is working or waiting on the person. A run it starts counts as the
+previous start for whatever comes next.
 
-The rule is one function, `startsTooSoon(previousStart, now)`, beside the constant in
-`packages/shared/src/schedule.ts`. It compares the two times as whole clock minutes: 09:00:29 and
-09:05:01 are five minutes apart. The gap counts either way round, so after a clock set back a
-previous start five minutes or more ahead of the clock holds nothing.
+The previous start is the latest started record in the automation's history (`latestStarted`),
+so a start that failed to launch does not count, and neither does a run whose session failed.
 
-It is enforced in one place, `fire` in `automations/main/scheduler.ts`, which every start goes
-through. `fire` checks it after the check for a previous run that is working or waiting on the
-person, and before it stops an idle previous session, so a refused start stops nothing.
+The gap is measured in one of two ways (`startsTooSoon` in `packages/shared/src/schedule.ts`,
+beside the two constants):
 
-The trigger router asks the same function, to keep a batch of events held, not to enforce the
-floor: a batch handed to `fire` too soon would be dropped.
+- Both runs are clock runs that started on time: from the previous run's moment to this one's.
+- Anything else, which is an event, a Run now or a run made up for a missed moment on either
+  side: from the previous start to now.
+
+A clock run started on time when one of the automation's times is less than two clock minutes
+before its start (`onTimeMoment`). Both gaps are counted in whole clock minutes, either way
+round, so after a clock set back a previous start five minutes or more ahead of the clock holds
+nothing.
+
+One function in `automations/main/scheduler.ts`, `refusalOf`, answers whether an automation may
+start now, and why not: the previous run is working, it is waiting on the person, or the floor.
+`fire`, which every start goes through, asks it before it stops an idle previous session, so a
+refused start stops nothing. The check for events asks the same function before it takes a batch
+from the trigger router, with the automation's state read again right then. The router no longer
+holds any part of the rule. A batch that may not start stays held and is asked about again at
+every check.
 
 The parser's check of one `cron` line stays as it was, as early feedback.
 
-A refused start is recorded the way a moment behind a working run is: a skipped record in Run
-history, dated at the moment (for Run now, at the time it was asked), with the trigger and a line
-saying the previous run started less than five minutes ago. Repeats of it merge into one record,
-as ADR 0050 describes. Run now returns that record, and `holi schedules run` prints it as skipped
-with the same line. Nothing is added to `schedules.json`.
+A refused clock moment is recorded the way a moment behind a working run is: a skipped record in
+Run history, dated at the moment, with a line saying the previous run started less than five
+minutes ago. Repeats of it merge into one record, as ADR 0050 describes. A refused
+`holi schedules run` is recorded the same way, dated when it was asked, and the command prints
+`skipped:` and that line. Nothing is added to `schedules.json`.
+
+A Run now that starts nothing, for the floor or for a previous run in the way, leaves the
+automation's `lastRun` alone. `lastRun` is where the next check looks for moments from, and a
+refusal that moved it made a clock moment just before it disappear without a record.
 
 ## Consequences
 
@@ -103,12 +136,28 @@ Runs an automation loses to the floor:
 - The moment after a run made up for a missed one, when the two starts are less than five minutes
   apart: woken at 09:07 with `*/10`, the 09:00 moment runs at 09:07 and the 09:10 moment is
   skipped.
-- For an automation written for exactly every five minutes, the moment after any run that started
-  a clock minute or more late.
-- A Run now less than five minutes after the previous start, which includes trying an automation
-  twice in a row. The person waits, or reads the record.
+- For an automation written for exactly every five minutes, the moment after a run that started
+  two clock minutes or more after its time. Sleep does that, and so does a check that is that
+  slow or that many launches ahead of it in one check.
+- A `holi schedules run` less than five minutes after the previous start.
 
-A gap can be up to 59 seconds short of five minutes, because whole minutes are compared.
+Two clock runs can start as little as three minutes apart: one at 09:01:59 for 09:00 and the
+next at 09:05:00. A gap measured from a start can be up to 59 seconds short of five minutes,
+because whole minutes are compared.
+
+A batch of events starts at the first check after the floor that finds the automation free. A
+clock moment that comes due first takes the start, and the batch waits another floor. Beside a
+`cron` for every five minutes the clock takes every start and the events never get one, as
+before this decision.
+
+A batch can still be taken and then refused in one case: the previous run's session leaves idle,
+because someone typed into it, between the check's question and `fire`'s. Those events are
+dropped, as they were before this decision. Nothing else changes between the two questions: a Run
+now cannot start an automation whose start is under way, and the state is read again before the
+first.
+
+In the app, Run now shows nothing when it is refused for a previous run in the way: the button
+goes busy and comes back, and the reason is the skipped record in Run history.
 
 A previous run that failed does not hold the next one, so an automation whose session fails each
 time can still start once a minute from a list of times a minute apart.
