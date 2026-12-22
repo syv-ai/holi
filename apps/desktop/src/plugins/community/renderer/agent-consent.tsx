@@ -89,7 +89,7 @@ export function AgentConsent({
               {approvalError}
             </p>
           )}
-          {token !== undefined && (
+          {token !== undefined && token !== '' && (
             <p className="break-all font-mono text-muted-foreground">Approval reference: {token}</p>
           )}
           {error !== null && (

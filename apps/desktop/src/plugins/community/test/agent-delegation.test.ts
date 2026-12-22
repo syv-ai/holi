@@ -20,7 +20,10 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-function setup(userData: string, options: { provider?: () => Promise<string> } = {}) {
+function setup(
+  userData: string,
+  options: { provider?: () => Promise<string>; allow?: string[] } = {},
+) {
   const routes = new Map<string, PrivateRouteHandler>()
   const disposed: string[] = []
   const launches: {
@@ -32,7 +35,12 @@ function setup(userData: string, options: { provider?: () => Promise<string> } =
     userData,
     root: '/vault',
     remote: 'owner/repo',
-    snapshot: async (id) => ({ source: { id }, manifest: {}, pin: {}, allow: ['read'] }),
+    snapshot: async (id) => ({
+      source: { id },
+      manifest: {},
+      pin: {},
+      allow: options.allow ?? ['read'],
+    }),
     provider: options.provider ?? (async () => 'claude'),
     launch: async (owner, input) => {
       launches.push({ owner, input })
@@ -138,6 +146,38 @@ describe('community agent delegation', () => {
       await delegation.close()
     },
   )
+
+  it.each([
+    ['claude', 'Edit'],
+    ['claude', 'Bash'],
+    ['claude', 'Edit(.claude/**)'],
+    ['claude', 'Read,Edit'],
+    ['codex', 'Edit(AGENTS.md)'],
+    ['pi', 'Write'],
+  ])('refuses approval, a route and a run on %s for the rule %s', async (provider, rule) => {
+    const { delegation, routes, launches } = setup(await directory(), {
+      provider: async () => provider,
+      allow: ['Read', rule],
+    })
+    const pending = await delegation.approval('plugin')
+    expect(pending).toMatchObject({ approved: false, provider, error: expect.any(String) })
+    await expect(delegation.grant('plugin', pending.token)).rejects.toThrow()
+    expect((await delegation.approval('plugin')).approved).toBe(false)
+    expect((await delegation.environment('plugin')).env).toEqual({})
+    expect(routes.size).toBe(0)
+    expect(launches).toHaveLength(0)
+    await delegation.close()
+  })
+
+  it('starts a run with the rules as the shared check read them', async () => {
+    const { delegation, routeCall, launches } = setup(await directory(), {
+      allow: [' Edit(notes/**) ', 'Bash(git log:*)'],
+    })
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    expect((await routeCall('plugin', { method: 'start', prompt: 'do work' })).status).toBe(200)
+    expect(launches[0]?.input.allow).toEqual(['Edit(notes/**)', 'Bash(git log:*)'])
+    await delegation.close()
+  })
 
   it('does not let revoke race a pending approval into a new grant', async () => {
     const provider = deferred<string>()

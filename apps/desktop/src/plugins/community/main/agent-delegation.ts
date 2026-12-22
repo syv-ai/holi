@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { readAllowList } from '@holi/shared'
 import { jsonFileStore, type PrivateRouteHandler } from '../../../main/plugin-api'
 import { createCommunityAgentRuns } from './agent-runs'
 
@@ -80,10 +81,12 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
   const generations = new Map<string, number>()
   const generationFor = (id: string) => generations.get(id) ?? 0
   const invalidate = (id: string) => generations.set(id, generationFor(id) + 1)
-  const fingerprint = async (id: string) => {
+  const inspect = async (id: string) => {
     const snap = await deps.snapshot(id)
     if (!snap) return null
     const provider = await deps.provider(deps.root)
+    const rules = readAllowList(snap.allow)
+    if (!rules.ok) return { refused: rules.error, provider }
     return {
       value: createHash('sha256')
         .update(
@@ -99,8 +102,12 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
         )
         .digest('hex'),
       provider,
-      allow: snap.allow,
+      allow: rules.allow,
     }
+  }
+  const fingerprint = async (id: string) => {
+    const current = await inspect(id)
+    return current === null || 'refused' in current ? null : current
   }
   const runs = createCommunityAgentRuns({
     validate: async (owner) => {
@@ -177,9 +184,12 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     const generation = generationFor(id)
     if (closed)
       return { provider: '', token: '', approved: false, error: 'Plugin is not authorized to run.' }
-    const current = await fingerprint(id)
+    const inspected = await inspect(id)
     if (closed || generation !== generationFor(id))
       return { provider: '', token: '', approved: false, error: 'Plugin is not authorized to run.' }
+    if (inspected !== null && 'refused' in inspected)
+      return { provider: inspected.provider, token: '', approved: false, error: inspected.refused }
+    const current = inspected
     const stored = (await file.read())[keyFor(id)]
     if (closed || generation !== generationFor(id))
       return { provider: '', token: '', approved: false, error: 'Plugin is not authorized to run.' }

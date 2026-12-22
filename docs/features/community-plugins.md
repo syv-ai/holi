@@ -325,6 +325,13 @@ too; installation consent never implies delegation consent. Native permission pr
 Claude Code receives these allow rules, Codex receives its existing job permission rules, and Pi
 does not enforce these declarations as tool restrictions; its approval dialog says so.
 
+The rules are read by the check a Holi's and a schedule's `allow` gets (`readAllowList`,
+[ADR 0051](../adr/0051-one-shared-check-for-allow-rules.md)): a write rule begins with a folder's
+name, as `Edit(notes/**)`, and a shell rule names its command, as `Bash(git log:*)`. A plugin with
+a rule the check refuses still installs and runs, but cannot be approved: the dialog shows the
+reason, its serve process gets no agent route and none of its runs start, whatever the provider.
+See [ADR 0063](../adr/0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md).
+
 A machine-private grant in `userData/plugin-agent-consent.json` is bound to the vault, installation,
 manifest and pin snapshot, declaration and configured provider. A changed identity requires approval
 again. Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
