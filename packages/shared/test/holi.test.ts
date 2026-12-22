@@ -5,7 +5,6 @@ import {
   HOLI_MASCOTS,
   HOLI_MASCOT_LABELS,
   holiMascotOf,
-  holiRuleError,
   LEGACY_HOLI_MASCOTS,
   holiAccepts,
   holiApprovalText,
@@ -21,6 +20,7 @@ import {
   type HoliDef,
 } from '../src/holi'
 import { isAgentSurfacePath } from '../src/path-safety'
+import { runRuleError } from '../src/run-rules'
 
 const PROPOSAL = `# Proposal turns a customer note into a PDF.
 name: Proposal
@@ -152,11 +152,11 @@ describe('Holi files', () => {
   })
 
   it('says why one rule is refused before anything is written', () => {
-    expect(holiRuleError('Edit(**)')).toMatch(/write anywhere/)
-    expect(holiRuleError('Write')).toMatch(/write anywhere/)
-    expect(holiRuleError('  ')).toMatch(/one permission rule/)
-    expect(holiRuleError('Edit(tilbud/**)')).toBeNull()
-    expect(holiRuleError('Bash(holi google read:*)')).toBeNull()
+    expect(runRuleError('Edit(**)')).toMatch(/write anywhere/)
+    expect(runRuleError('Write')).toMatch(/write anywhere/)
+    expect(runRuleError('  ')).toMatch(/one permission rule/)
+    expect(runRuleError('Edit(tilbud/**)')).toBeNull()
+    expect(runRuleError('Bash(holi google read:*)')).toBeNull()
   })
 
   it('names paths and ids', () => {

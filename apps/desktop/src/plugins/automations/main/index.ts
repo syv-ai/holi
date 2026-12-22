@@ -1,5 +1,10 @@
 import { join } from 'node:path'
-import { jsonFileStore, readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
+import {
+  jsonFileStore,
+  launchUnattendedRun,
+  readVaultSettings,
+  type MainPlugin,
+} from '../../../main/plugin-api'
 import { AUTOMATIONS_INFO } from '../info'
 import { automationsSeed } from './seed'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
@@ -42,18 +47,7 @@ export const automationsMain: MainPlugin = {
           : null
       },
       sessions: {
-        launch: async ({ provider, allow, ...args }) =>
-          (await (provider === 'codex'
-            ? ctx.call('agent.job', {
-                ...args,
-                provider,
-                ...(allow === undefined ? {} : { allow }),
-              })
-            : ctx.call('agent.launch', {
-                ...args,
-                provider,
-                ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
-              }))) as { ok: true; sessionId: string } | { ok: false; message: string },
+        launch: (run) => launchUnattendedRun((name, params) => ctx.call(name, params), run),
         sessions: () => live,
         stop: async (id) => {
           if (ctx.activationSignal.aborted && !draining) await drainStarted

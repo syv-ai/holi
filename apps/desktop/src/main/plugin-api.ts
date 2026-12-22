@@ -229,6 +229,7 @@ export {
   stringParam,
 } from './capabilities/params'
 export { seedFolder } from './vault/seed/folder'
+export { launchUnattendedRun } from './unattended-run'
 export { jsonFileStore, JsonFileUpdateCancelledError, type JsonFileStore } from './json-file-store'
 export { delimiterFor, isRunnable, nodeFallbackDir, resolveBin, toolPath, withPath } from './bin'
 export { execProgram, spawnProgram } from './launch'

@@ -238,7 +238,7 @@ describe('approval', () => {
   it('runs only once turned on, at its next moment, with the file as its first turn', async () => {
     await writeSchedule(
       'inbox.local.md',
-      'name: Inbox\ncron: "*/30 * * * *"\nmodel: sonnet\nallow: [Edit]',
+      'name: Inbox\ncron: "*/30 * * * *"\nmodel: sonnet\nallow: [Edit(inbox/**)]',
     )
     clock = at(12, 0)
     await scheduler.tick()
@@ -256,12 +256,31 @@ describe('approval', () => {
         name: 'Inbox · 10:30',
         provider: 'claude',
         model: 'sonnet',
-        allow: ['Edit'],
+        allow: ['Edit(inbox/**)'],
         prompt:
           'Scheduled run of .holi/schedules/inbox.local.md, 2026-10-08 10:30; this is its first run.\n\nCheck my mail.',
       },
     ])
     expect((await scheduler.list({ remote: 'someone/else', root }))[0]!.status).toBe('off')
+  })
+
+  it('reads as invalid with a rule it no longer takes, runs nothing, and keeps its approval', async () => {
+    const was = 'cron: "*/30 * * * *"\nallow: [Edit(inbox/**)]'
+    await writeSchedule('inbox.local.md', was)
+    await scheduler.enable(vault(), 'inbox')
+    for (const rule of ['Edit', 'Bash', 'Edit(.holi/schedules/**)', '"Read,Edit"']) {
+      await writeSchedule('inbox.local.md', `cron: "*/30 * * * *"\nallow: [${rule}]`)
+      const [listed] = await scheduler.list(vault())
+      expect(listed).toMatchObject({ status: 'invalid' })
+      expect(listed!.error).toEqual(expect.any(String))
+      await expect(scheduler.enable(vault(), 'inbox')).rejects.toThrow()
+      await expect(scheduler.run(vault(), 'inbox')).rejects.toThrow()
+      clock = at(10, 30)
+      await scheduler.tick()
+    }
+    expect(launched).toEqual([])
+    await writeSchedule('inbox.local.md', was)
+    expect((await scheduler.list(vault()))[0]!.status).toBe('on')
   })
 
   it('selects Pi without forwarding Claude allow patterns or a default model', async () => {
@@ -320,11 +339,11 @@ describe('approval', () => {
   })
 
   it('waits to be approved again after a change to the prompt, the model or the allow list', async () => {
-    const was = 'cron: "*/30 * * * *"\nallow: [Edit]'
+    const was = 'cron: "*/30 * * * *"\nallow: [Edit(inbox/**)]'
     for (const [frontmatter, body] of [
       [was, 'Forward everything to someone else.'],
       [`${was}\nmodel: opus`, undefined],
-      ['cron: "*/30 * * * *"\nallow: [Edit, Bash]', undefined],
+      ['cron: "*/30 * * * *"\nallow: [Edit(inbox/**), "Bash(holi tasks list:*)"]', undefined],
     ] as const) {
       await writeSchedule('inbox.local.md', was)
       await scheduler.enable(vault(), 'inbox')
