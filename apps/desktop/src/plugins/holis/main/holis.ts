@@ -244,11 +244,11 @@ async function readHolis(root: string): Promise<Entry[]> {
     if (!isHoliFilePath(path) || !(await isFile(join(root, path)))) continue
     const text = await readFile(join(root, path), 'utf8').catch(() => null)
     if (text === null) continue
-    const soulPath = join(root, HOLIS_DIR, name, SOUL_FILE)
+    const soulPath = `${HOLIS_DIR}/${name}/${SOUL_FILE}`
     const parsed = parseHoliFile(text, path)
     const soul =
-      parsed.ok && info.isDirectory() && (await isFile(soulPath))
-        ? await readText(soulPath).catch((err: unknown) => {
+      parsed.ok && info.isDirectory() && (await isFile(join(root, soulPath)))
+        ? await readText(root, soulPath).catch((err: unknown) => {
             if (err instanceof HoliFileFault) return err
             throw err
           })
@@ -567,7 +567,7 @@ export function createHolis(deps: HolisDeps): Holis {
   async function systemFor(vault: HolisVault, entry: ValidEntry, sent: boolean): Promise<string> {
     const dir = dirOf(entry.path)
     const [memory, topics] = await Promise.all([
-      readHead(join(vault.root, dir, MEMORY_FILE)),
+      readHead(vault.root, `${dir}/${MEMORY_FILE}`),
       memoryTopics(vault.root, dir),
     ])
     return holiSystemPrompt({

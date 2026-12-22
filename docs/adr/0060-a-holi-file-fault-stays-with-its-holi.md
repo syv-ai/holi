@@ -65,9 +65,15 @@ For how a full archive gets its dated name:
   word.
 - A hard link and then an unlink. It fails on a name that exists, but not every file system a
   vault can sit on has hard links.
-- An exclusive copy (`COPYFILE_EXCL`) and then a delete. It fails on a name that exists on every
-  platform Holi runs on. It is not one step: a stop between the two leaves the archive under both
-  names.
+- An exclusive create: `copyFile` with `COPYFILE_EXCL` for a file that is not read, `writeFile`
+  with the `wx` flag for text. Both fail on a name that exists.
+
+For a `remember` that fails part of the way:
+
+- Write as it goes and leave the rest to the next call. A refusal that comes after the archive
+  was written repeats the write at every retry, and a set-aside that copies and then deletes
+  leaves another copy each time the delete fails.
+- Decide every refusal first, never delete, and make each step safe to repeat.
 
 For whether a run may write a dated archive:
 
@@ -96,52 +102,82 @@ For what a refusal names:
 
 For how the reader learns the vault-relative path:
 
-- Take the vault root and the path as two arguments. It is the plain form, and it changes every
-  line that reads a memory file, which an open change to the same commands also rewrites.
-- Take the absolute path as before and cut it at the Holis folder. Every file the reader opens
-  lies under `.holi/holis/`, and no name below that folder can hold a path separator.
+- Take the absolute path and cut it at the Holis folder. It works out, from a string, a path the
+  caller already holds.
+- Take the vault root and the vault-relative path, as `write` does.
+
+For how the reader opens a file:
+
+- `lstat` and then read. A link or a named pipe swapped in between is followed or waited on.
+- One open that refuses a link and does not wait, then `fstat` on what was opened.
+
+For the code of the refusal:
+
+- `BAD_REQUEST`. The CLI adds the command's usage line to it, and nothing about the arguments
+  was wrong.
+- `UNAVAILABLE`, as the Google and browser plugins code a read that failed.
 
 ## Decision
 
-**One refusal, `HoliFileFault`.** It is a `CapabilityError` with code `BAD_REQUEST` that carries
+**One refusal, `HoliFileFault`.** It is a `CapabilityError` with code `UNAVAILABLE` that carries
 the file's vault-relative `path` and a `kind`: `too-large` (a file over `FILE_MAX` was asked for),
-`unreadable` (the file could not be opened or read) or `full` (a write would pass `FILE_MAX`). Its
-message is the path and one sentence for the kind, and its `next` is a step for the kind, so the
-CLI does not print the bad-request default about arguments. In the message each path segment is
+`unreadable` (the file could not be opened or read), `full` (a write would pass `FILE_MAX`) or
+`unwritable` (a write, or a step of setting an archive aside, failed). Its message is the path and
+one sentence for the kind, and its `next` is a step for the kind. The CLI prints its usage line
+only under `BAD_REQUEST`, so none follows these. In the message each path segment is
 percent-encoded, as file names shown to a run are
 ([ADR 0049](0049-holi-memory-reaches-a-run-as-notes.md)), so a file name cannot put a line break or
 a tag into it. `readText` and `readHead` throw it for a read and `write` for a write. Because it is
 already the refusal, the memory commands, `holis.files`, `holis.save`, a send and an automation's
 run pass it on as it is.
 
-`readText` and `readHead` take an absolute path. They find the vault-relative one by cutting at the
-last `/.holi/holis/`; a path without it is named by its last segment only.
+**The readers take the vault root and the vault-relative path**, and open the file once, read
+only, with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them. They then ask the open
+handle what it is and read only a regular file, at most `FILE_MAX` bytes and one byte more. A
+missing file, a folder, a link and a named pipe read as empty, which is what main did for them.
+`readHead` answers the first `FILE_MAX` bytes and whether there were more; `readText` is
+`readHead` that refuses with kind `too-large` when there were.
 
 **A Holi whose `SOUL.md` cannot be read is listed as invalid.** `readHolis` reads the soul of a
 Holi whose `holi.yaml` parses. When that read faults, the Holi's entry gets a failed parse whose
 error is the fault's message, and keeps the fault. The list shows status `invalid` and the message
 in `HoliSummary.error`. The calls that need a valid Holi (approve, send, run, context) throw the
-kept fault, so they name `SOUL.md` and not `holi.yaml`. Every other Holi lists and runs as before.
+kept fault, so they name `SOUL.md` and not `holi.yaml`. A `holi.yaml` that does not parse keeps
+its own reason, and its soul is not read. Every other Holi lists and runs as before.
 
-**No memory command writes a file over `FILE_MAX`.** `write` refuses with kind `full` before it
-writes, so `remember --topic` and `revise` leave a topic note as it was when the new text would
-not fit.
+**`write` refuses text over `FILE_MAX`.** It refuses with kind `full` before it writes, so
+`remember --topic` and `revise` leave a topic note as it was when the new text would not fit.
 
-**A full archive becomes a dated note, and a large move is spread over several.** Before
-`remember` archives, `roomInArchive` reads `memory/archive.md` and, while the archive with all the
-lines still to move would pass `FILE_MAX`, writes as many of those lines into it as fit, copies it
-to `memory/archive-<date>.md` (`-2`, `-3` and so on when that name exists) with an exclusive copy,
-deletes `archive.md` and goes on with the rest. What it returns fits a new `archive.md`, and
-`remember` writes that as before. An archive that is already over the limit, by hand or by a
-merge, is set aside as it is without being read. A small archive is filled before it is set aside.
+**`remember` decides its refusals before its first write.** With the lines to move known, it
+refuses with kind `full` for `MEMORY.md` when what stays would not fit, and `archiveMoved` refuses
+with kind `full` for `memory/archive.md` when one of the lines would not fit an empty archive.
+Nothing has been written at either point.
 
-**A dated archive is read only to the commands.** `remember`, `revise` and `forget` refuse a
-`--topic` that names `archive-<date>` or `archive-<date>-<n>`, in any case. `search` reads these
-files, the prompt lists them with the topic notes, and `recall` prints them.
+**A full archive is kept under a dated name, and a large move is spread over several.**
+`archiveMoved` first drops the lines that `archive.md` or one of today's dated archives already
+holds in their archived form, which is what makes a retry safe. It then sorts the rest into
+groups (`archiveGroups`): the first takes every line that still fits `archive.md` as it is, each
+later one fills an empty archive. With one group, the lines are added to `archive.md` and that is
+all. With more:
 
-**A run starts on the head of its memory.** `systemFor` reads `MEMORY.md` with `readHead`: one
-open that reads at most `FILE_MAX` bytes and one byte more, which tells it the file is longer. The
-prompt holds what `loadedMemory` keeps of the first `FILE_MAX` bytes. When the file is longer, the
+1. the first group, when it has lines, is written into `archive.md`;
+2. `archive.md` is copied to `memory/archive-<date>.md` (`-2`, `-3` and so on when that name is
+   taken) with an exclusive copy, unless one of today's dated archives already has the same bytes;
+3. every group but the last is created as a dated archive of its own, exclusively;
+4. the last group replaces `archive.md` in one atomic write.
+
+Nothing is deleted on the way: the old `archive.md` is replaced only by step 4, after its copy
+exists. An `archive.md` that is already over the limit, by hand or by a merge, is not read: its
+first group is empty and step 2 copies it as it is. The names are built and recognised in one
+place, `memoryArchiveAside` and `memoryArchiveAsideDate` in `packages/shared/src/holi-memory.ts`.
+
+**A dated archive is read only to the commands.** `remember`, `revise` and `forget` refuse, with
+`BAD_REQUEST`, a `--topic` that `memoryArchiveAsideDate` recognises: `archive-<date>` or
+`archive-<date>-<n>`, in any case. `search` reads these files, the prompt lists them with the
+topic notes, and `recall` prints them.
+
+**A run starts on the head of its memory.** `systemFor` reads `MEMORY.md` with `readHead`, and the
+prompt holds what `loadedMemory` keeps of that. When the file is longer than `FILE_MAX`, the
 prompt's note says that `MEMORY.md` is larger than Holi reads, that only its start is loaded and
 that the commands refuse the file until a person shortens it, in place of the count of lines that
 did not load.
@@ -157,22 +193,38 @@ of its prompt, one for every 256 KB archived. Nothing merges or prunes them.
 
 A person's own topic note named like a dated archive can no longer be written with the commands.
 
-A stop between the copy and the delete leaves the same lines in `archive.md` and in a dated note.
-Nothing removes the copy.
+`remember` reports the number of lines that left `MEMORY.md`, whichever archives hold them.
 
-`remember` reports the number of lines it moved, whichever archives they went to.
+A refusal of these kinds reaches the renderer as a failed precondition, which is what
+`UNAVAILABLE` maps to, where the too-large one was a bad request before.
 
 Known limits:
 
+- The copy of an `archive.md` that was already over the limit is a dated archive over the limit.
+  It is the one file over `FILE_MAX` these commands create. `recall` of it and every `search` of
+  that Holi refuse and name it until a person splits it.
+- A retry is safe on the same day only. The lines are recognised by their archived form, which
+  ends in the date, and only today's dated archives are looked at. A `remember` that failed
+  yesterday after it archived archives those lines again today.
+- A stop of the process in the middle of an exclusive create leaves a dated archive with part of
+  its text. The next call does not recognise the cut line and archives it again, and a part copy
+  of `archive.md` is not recognised as its copy, so another is made.
+- The exclusive copy and the exclusive create were tried on macOS only. Node documents both flags
+  for every platform it runs on.
+- Where Node has no `O_NOFOLLOW`, which is expected on Windows and was not tried there, a link in
+  a Holi's folder is followed and its target read, where main read it as empty.
 - `remember`, `revise`, `forget`, `recall` and `search` refuse a `MEMORY.md` or a topic note over
   the limit and name it, and so do `holis.files` and `holis.save` for `SOUL.md` and `MEMORY.md`.
   Only a person can shorten such a file, in the vault. The Holi's Soul and Memory tabs show that
   the files could not be read, without the reason, since the renderer drops the refusal's text.
 - A topic note has no archive of its own: once it is full, `remember --topic` refuses with kind
   `full` and the fact has to go under another topic.
-- An archive that was over the limit when it was set aside is a dated note over the limit:
-  `recall` of it and every `search` of that Holi refuse and name it until a person splits it.
-- A single line that does not fit an empty archive is not moved: `remember` refuses with kind
-  `full` for `memory/archive.md`.
+- A `MEMORY.md` with a dated line that fits no archive refuses every `remember` that has to move
+  that line, until a person shortens it.
 - A `holi.yaml` that cannot be opened is still left out of the list, as before.
 - `holis.save` keeps its own refusal for a text over the limit, ahead of the one in `write`.
+- Redaction of memory writes (the open change that adds `redactAddedLines`) has to reach the moved
+  lines before `archiveMoved` gets them. `archiveMoved` measures the lines it is given and writes
+  them with `write`, so lines redacted afterwards would be written to the dated archives in
+  plain, and a mark longer than its secret would make a group that was measured to fit refuse.
+  The same goes for what stays in `MEMORY.md`, which is measured before it is written.

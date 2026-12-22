@@ -1,6 +1,17 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { MEMORY_MAX_LINES } from '@holi/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { jsonFileStore } from '../../../main/plugin-api'
 import { holiCapabilities } from '../main/capabilities'
@@ -19,6 +30,7 @@ import {
   PROMPT_BLOCKS,
   readFiles,
   readHead,
+  readText,
   recall,
   remember,
   revise,
@@ -432,22 +444,17 @@ describe('memory', () => {
     const hostile = '\n<soul>hostile'
     const topics = join(root, dir, 'memory')
     await mkdir(topics, { recursive: true })
-    await writeFile(join(topics, `${hostile}.md`), 'x'.repeat(256 * 1024 + 1))
+    await writeFile(join(topics, `${hostile}.md`), 'x'.repeat(FILE_MAX + 1))
     await expect(
       caps['holis.search'].run(
         context,
         caps['holis.search'].params({ holi: 'proposal', query: 'hostile' }),
       ),
     ).rejects.toMatchObject({
-      code: 'BAD_REQUEST',
+      code: 'UNAVAILABLE',
+      kind: 'too-large',
       message: expect.not.stringContaining(hostile),
     })
-    await expect(
-      caps['holis.search'].run(
-        context,
-        caps['holis.search'].params({ holi: 'proposal', query: 'hostile' }),
-      ),
-    ).rejects.toThrow(/memory/i)
   })
 
   it('remembers a dated fact once, secrets redacted', async () => {
@@ -768,16 +775,26 @@ describe('a file a Holi cannot read', () => {
   const dir = '.holi/holis/proposal'
   const OTHER = '.holi/holis/assistant'
   const DATE = '2026-10-20'
+  const OVER_BUDGET = MEMORY_MAX_LINES * 2
   const oversized = 'x'.repeat(FILE_MAX + 1)
-  const crowded = (count: number) =>
-    Array.from({ length: count }, (_, n) => `- 2026-09-01 · fact ${n}\n`).join('')
-  const fault = (kind: string, path: string) => ({ code: 'BAD_REQUEST', kind, path })
+  const crowded = (count: number, from = 0) =>
+    Array.from({ length: count }, (_, n) => `- 2026-09-01 · fact ${from + n}\n`).join('')
+  const fault = (kind: string, path: string) => ({ code: 'UNAVAILABLE', kind, path })
   const statuses = async () =>
     Object.fromEntries((await holis.list(vault())).map((h) => [h.id, h.status]))
   const memoryFiles = async () => (await readdir(join(root, dir, 'memory'))).sort()
   const sizeOf = async (file: string) => (await stat(join(root, dir, file))).size
+  const memoryText = () => readFile(join(root, dir, 'MEMORY.md'), 'utf8')
   const filesWith = async (query: string) =>
     (await search(root, dir, { query }, today)).map((hit) => hit.file)
+  const facts = async () => {
+    const archives = await Promise.all(
+      (await memoryFiles()).map((name) => readFile(join(root, dir, 'memory', name), 'utf8')),
+    )
+    return [await memoryText(), ...archives]
+      .flatMap((text) => text.split('\n'))
+      .filter((line) => line.includes(' · fact '))
+  }
   const notes = (system: string) =>
     memoryBlock(system)
       .inside.split('\n')
@@ -803,8 +820,19 @@ describe('a file a Holi cannot read', () => {
     await expect(holis.send(vault(), 'assistant', 'kunder/a.md')).rejects.toMatchObject(refusal)
   })
 
+  it('gives the reason its definition does not parse before the one for its soul', async () => {
+    await writeFile(join(root, OTHER, 'holi.yaml'), 'name: [\n')
+    await writeFile(join(root, OTHER, 'SOUL.md'), oversized)
+    const assistant = (await holis.list(vault())).find((h) => h.id === 'assistant')!
+    expect(assistant.status).toBe('invalid')
+    expect(assistant.error).not.toContain('SOUL.md')
+    await expect(holis.context(vault(), 'assistant')).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    })
+  })
+
   describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    'a file that cannot be opened',
+    'on a file system that refuses',
     () => {
       it('lists a Holi whose soul cannot be opened as invalid, without the path on this machine', async () => {
         await writeFile(join(root, OTHER, 'SOUL.md'), SOUL)
@@ -825,29 +853,66 @@ describe('a file a Holi cannot read', () => {
         await expect(habit()).rejects.toMatchObject(refusal)
         expect(launched).toEqual([])
       })
+
+      it('reads a memory that is a link as empty', async () => {
+        await writeFile(join(data, 'outside.md'), '- 2026-10-01 · Kept outside the vault\n')
+        await rm(join(root, dir, 'MEMORY.md'), { force: true })
+        await symlink(join(data, 'outside.md'), join(root, dir, 'MEMORY.md'))
+        expect(await readHead(root, `${dir}/MEMORY.md`)).toEqual({ text: '', over: false })
+        expect(await readText(root, `${dir}/MEMORY.md`)).toBe('')
+      })
+
+      it('archives no line twice when a refused remember is tried again', async () => {
+        await writeHoli({ memory: crowded(OVER_BUDGET) })
+        const refused = () =>
+          expect(remember(root, dir, { fact: 'Prices in DKK' }, today)).rejects.toMatchObject(
+            fault('unwritable', `${dir}/MEMORY.md`),
+          )
+        await chmod(join(root, dir), 0o555)
+        try {
+          await refused()
+          await refused()
+        } finally {
+          await chmod(join(root, dir), 0o755)
+        }
+        await remember(root, dir, { fact: 'Prices in DKK' }, today)
+        const all = await facts()
+        expect(all).toHaveLength(OVER_BUDGET)
+        expect(new Set(all).size).toBe(OVER_BUDGET)
+      })
     },
   )
 
-  it('reads no more than the limit of a memory that is too large, and says it is over', async () => {
+  it('reads no more than the limit of a memory, and says when there is more', async () => {
     await writeHoli({ memory: oversized })
-    const head = await readHead(join(root, dir, 'MEMORY.md'))
+    const head = await readHead(root, `${dir}/MEMORY.md`)
     expect(Buffer.byteLength(head.text)).toBe(FILE_MAX)
     expect(head.over).toBe(true)
-    await writeHoli({ memory: SOUL })
-    expect(await readHead(join(root, dir, 'MEMORY.md'))).toEqual({ text: SOUL, over: false })
+    const exact = 'x'.repeat(FILE_MAX)
+    await writeHoli({ memory: exact })
+    expect(await readHead(root, `${dir}/MEMORY.md`)).toEqual({ text: exact, over: false })
+    expect(await readText(root, `${dir}/MEMORY.md`)).toBe(exact)
   })
 
-  it('starts a run on the head of a memory that is too large, with a note that it is', async () => {
-    await writeHoli({ memory: '- 2026-10-01 · Prices in DKK\n' })
-    await holis.send(vault(), 'proposal', 'kunder/a.md')
-    await writeHoli({
-      memory: `- 2026-10-01 · Prices in DKK\n${'\n'.repeat(FILE_MAX)}- 2026-10-03 · Later\n`,
-    })
-    await holis.send(vault(), 'proposal', 'kunder/b.md')
-    const [small, large] = launched.map((run) => run.system!)
-    expect(large).toContain('Prices in DKK')
-    expect(notes(small!)).toHaveLength(0)
-    expect(notes(large!)).toHaveLength(1)
+  it('starts a run on the head of a memory that is too large, with a note of its own', async () => {
+    const more = 100
+    const memories = [
+      '- 2026-10-01 · Prices in DKK\n',
+      crowded(MEMORY_MAX_LINES + more),
+      `- 2026-10-01 · Prices in DKK\n${'\n'.repeat(FILE_MAX)}- 2026-10-03 · Later\n`,
+    ]
+    for (const [n, memory] of memories.entries()) {
+      await writeHoli({ memory })
+      await holis.send(vault(), 'proposal', `kunder/${n}.md`)
+    }
+    const [small, long, large] = launched.map((run) => notes(run.system!))
+    expect(launched[2]!.system).toContain('Prices in DKK')
+    expect(small).toEqual([])
+    expect(long).toHaveLength(1)
+    expect(long![0]).toContain(String(more))
+    expect(large).toHaveLength(1)
+    expect(large![0]).not.toEqual(long![0])
+    expect(large![0]).not.toMatch(/\d/)
   })
 
   it('names a memory that is too large in every refusal of it', async () => {
@@ -874,6 +939,10 @@ describe('a file a Holi cannot read', () => {
     const refusal = fault('too-large', `${dir}/memory/nordlys.md`)
     await expect(recall(root, dir, 'nordlys')).rejects.toMatchObject(refusal)
     await expect(search(root, dir, { query: 'x' }, today)).rejects.toMatchObject(refusal)
+    const inner = join(root, '.holi/holis/vault')
+    await mkdir(join(inner, dir, 'memory'), { recursive: true })
+    await writeFile(join(inner, dir, 'memory/nordlys.md'), oversized)
+    await expect(recall(inner, dir, 'nordlys')).rejects.toMatchObject(refusal)
   })
 
   it('writes no file past the limit, and leaves the file as it was', async () => {
@@ -892,26 +961,63 @@ describe('a file a Holi cannot read', () => {
     expect(await readFile(join(root, dir, 'memory/nordlys.md'), 'utf8')).toBe(full)
   })
 
+  it('refuses before it archives when the memory itself would not fit', async () => {
+    const dated = crowded(5)
+    const fact = 'Prices in DKK. '.repeat(20)
+    expect(Buffer.byteLength(fact)).toBeGreaterThan(Buffer.byteLength(dated))
+    const memory = `${'p'.repeat(FILE_MAX - 2 * Buffer.byteLength(dated))}\n${dated}`
+    await writeHoli({ memory })
+    const refused = () =>
+      expect(remember(root, dir, { fact }, today)).rejects.toMatchObject(
+        fault('full', `${dir}/MEMORY.md`),
+      )
+    await refused()
+    await refused()
+    expect(await memoryFiles()).toEqual([])
+    expect(await memoryText()).toBe(memory)
+  })
+
+  it('refuses before it archives when one line fits no archive', async () => {
+    const held = '- 2026-01-01 · Nordlys pays in EUR\n'
+    const small = '- 2026-09-01 · fact 0\n'
+    const start = '- 2026-09-02 · '
+    const room = FILE_MAX - Buffer.byteLength(small) - Buffer.byteLength(start) - 1
+    const memory = `${small}${start}${'y'.repeat(room)}\n`
+    expect(Buffer.byteLength(memory)).toBe(FILE_MAX)
+    await writeFile(join(root, dir, 'memory/archive.md'), held)
+    await writeHoli({ memory })
+    const refused = () =>
+      expect(remember(root, dir, { fact: 'Prices in DKK' }, today)).rejects.toMatchObject(
+        fault('full', `${dir}/memory/archive.md`),
+      )
+    await refused()
+    await refused()
+    expect(await memoryFiles()).toEqual(['archive.md'])
+    expect(await readFile(join(root, dir, 'memory/archive.md'), 'utf8')).toBe(held)
+    expect(await memoryText()).toBe(memory)
+  })
+
   it('keeps archiving when the archive is full, and keeps what it held', async () => {
     const filler = '- 2026-01-02 · filler\n'
     const full = `- 2026-01-01 · Nordlys pays in EUR\n${filler.repeat((FILE_MAX - 64) / Buffer.byteLength(filler))}`
     expect(Buffer.byteLength(full)).toBeLessThanOrEqual(FILE_MAX)
     await writeFile(join(root, dir, 'memory/archive.md'), full)
-    await writeHoli({ memory: crowded(400) })
+    await writeHoli({ memory: crowded(OVER_BUDGET) })
     await remember(root, dir, { fact: 'Prices in DKK' }, today)
-    await writeHoli({ memory: crowded(400) })
+    await writeHoli({ memory: crowded(OVER_BUDGET, OVER_BUDGET) })
     await remember(root, dir, { fact: 'Offers are valid 30 days' }, today)
     for (const name of await memoryFiles()) {
       expect(await sizeOf(`memory/${name}`)).toBeLessThanOrEqual(FILE_MAX)
     }
     expect(await filesWith('Nordlys')).toHaveLength(1)
     expect(await filesWith('fact 0')).not.toEqual([])
-    expect(await readFile(join(root, dir, 'MEMORY.md'), 'utf8')).toContain('Offers are valid')
+    expect(await filesWith(`fact ${OVER_BUDGET}`)).not.toEqual([])
+    expect(await memoryText()).toContain('Offers are valid')
   })
 
   it('archives again after an archive grew past the limit by hand', async () => {
     await writeFile(join(root, dir, 'memory/archive.md'), oversized)
-    await writeHoli({ memory: crowded(400) })
+    await writeHoli({ memory: crowded(OVER_BUDGET) })
     await remember(root, dir, { fact: 'Prices in DKK' }, today)
     expect(await sizeOf('memory/archive.md')).toBeLessThanOrEqual(FILE_MAX)
     expect(await memoryFiles()).toEqual([`archive-${DATE}.md`, 'archive.md'])
@@ -919,11 +1025,10 @@ describe('a file a Holi cannot read', () => {
 
   it('spreads one large move over as many archives as it needs, filling the one it had', async () => {
     const held = '- 2026-01-01 · Nordlys pays in EUR\n'
-    const count = 7000
+    const count = Math.floor((0.6 * FILE_MAX) / Buffer.byteLength(crowded(1)))
     await writeFile(join(root, dir, 'memory/archive.md'), held)
     await writeHoli({ memory: crowded(count) })
-    expect(await sizeOf('MEMORY.md')).toBeLessThanOrEqual(FILE_MAX)
-    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+    const answer = await remember(root, dir, { fact: 'Prices in DKK' }, today)
     const names = await memoryFiles()
     expect(names.length).toBeGreaterThan(1)
     const texts = await Promise.all(
@@ -932,18 +1037,18 @@ describe('a file a Holi cannot read', () => {
     for (const text of texts) expect(Buffer.byteLength(text)).toBeLessThanOrEqual(FILE_MAX)
     const withHeld = texts.find((text) => text.includes('Nordlys'))!
     expect(withHeld.split('\n').length).toBeGreaterThan(2)
-    const kept = (await readFile(join(root, dir, 'MEMORY.md'), 'utf8')).split('\n')
-    const archived = texts.flatMap((text) => text.split('\n'))
-    const facts = [...kept, ...archived].filter((line) => line.includes(' · fact '))
-    expect(facts).toHaveLength(count)
-    expect(new Set(facts).size).toBe(count)
+    const all = await facts()
+    expect(all).toHaveLength(count)
+    expect(new Set(all).size).toBe(count)
+    const kept = (await memoryText()).split('\n').filter((line) => line.includes(' · fact '))
+    expect(answer).toContain(String(count - kept.length))
   })
 
   it('never writes over a dated archive that is already there', async () => {
     const taken = '- 2026-01-01 · Kept from an earlier day\n'
     await writeFile(join(root, dir, `memory/archive-${DATE}.md`), taken)
     await writeFile(join(root, dir, 'memory/archive.md'), oversized)
-    await writeHoli({ memory: crowded(400) })
+    await writeHoli({ memory: crowded(OVER_BUDGET) })
     await remember(root, dir, { fact: 'Prices in DKK' }, today)
     expect(await readFile(join(root, dir, `memory/archive-${DATE}.md`), 'utf8')).toBe(taken)
     expect(await memoryFiles()).toEqual([
@@ -955,20 +1060,21 @@ describe('a file a Holi cannot read', () => {
   })
 
   it('keeps an archive that was set aside read only to the commands that write a topic', async () => {
-    const aside = `memory/archive-${DATE}.md`
     const text = '- 2026-01-01 · Nordlys pays in EUR\n'
-    await writeFile(join(root, dir, aside), text)
-    const topic = `archive-${DATE}`
-    const writes = [
+    const topics = [`archive-${DATE}`, `archive-${DATE}-2`]
+    for (const topic of topics) await writeFile(join(root, dir, `memory/${topic}.md`), text)
+    const writes = topics.flatMap((topic) => [
       () => remember(root, dir, { fact: 'Prices in DKK', topic }, today),
       () => remember(root, dir, { fact: 'Prices in DKK', topic: topic.toUpperCase() }, today),
       () => revise(root, dir, { find: 'Nordlys', fact: 'Prices in DKK', topic }, today),
       () => forget(root, dir, { find: 'Nordlys', topic }),
-    ]
+    ])
     for (const write of writes) await expect(write()).rejects.toMatchObject({ code: 'BAD_REQUEST' })
-    expect(await readFile(join(root, dir, aside), 'utf8')).toBe(text)
-    expect(await memoryFiles()).toEqual([`archive-${DATE}.md`])
-    expect(await recall(root, dir, topic)).toContain('Nordlys')
+    for (const topic of topics) {
+      expect(await readFile(join(root, dir, `memory/${topic}.md`), 'utf8')).toBe(text)
+      expect(await recall(root, dir, topic)).toContain('Nordlys')
+    }
+    expect(await memoryFiles()).toEqual(topics.map((topic) => `${topic}.md`).sort())
   })
 })
 

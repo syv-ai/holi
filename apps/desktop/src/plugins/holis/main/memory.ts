@@ -1,17 +1,19 @@
 import { createHash } from 'node:crypto'
-import { constants } from 'node:fs'
-import { copyFile, lstat, mkdir, open, readdir, readFile, rm } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { constants, createReadStream } from 'node:fs'
+import { copyFile, mkdir, open, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
   addMemoryEntry,
   defuseTags,
   fenceId,
+  archivedMemoryLine,
   archiveMemoryEntries,
   fitMemoryBudget,
-  HOLIS_DIR,
   MEMORY_ARCHIVE,
   MEMORY_FILE,
   MEMORY_TOPICS_DIR,
+  memoryArchiveAside,
+  memoryArchiveAsideDate,
   memoryDate,
   memoryEntry,
   removeMemoryEntry,
@@ -28,7 +30,7 @@ import { CapabilityError, writeAtomic } from '../../../main/plugin-api'
 /** @public */
 export const FILE_MAX = 256 * 1024
 
-type HoliFileFaultKind = 'too-large' | 'unreadable' | 'full'
+type HoliFileFaultKind = 'too-large' | 'unreadable' | 'full' | 'unwritable'
 
 const FAULTS: Record<HoliFileFaultKind, { says: string; next: string }> = {
   'too-large': {
@@ -43,6 +45,10 @@ const FAULTS: Record<HoliFileFaultKind, { says: string; next: string }> = {
     says: `has no room for this: a file holds ${FILE_MAX / 1024} KB`,
     next: 'put it in another topic note, or tell the person to shorten the file in the vault',
   },
+  unwritable: {
+    says: 'could not be written',
+    next: 'tell the person that Holi cannot write this file; do not retry',
+  },
 }
 
 const shownFile = (file: string): string => file.split('/').map(encodeURIComponent).join('/')
@@ -52,14 +58,8 @@ export class HoliFileFault extends CapabilityError {
     readonly path: string,
     readonly kind: HoliFileFaultKind,
   ) {
-    super('BAD_REQUEST', `${shownFile(path)} ${FAULTS[kind].says}.`, FAULTS[kind].next)
+    super('UNAVAILABLE', `${shownFile(path)} ${FAULTS[kind].says}.`, FAULTS[kind].next)
   }
-}
-
-function vaultPath(abs: string): string {
-  const path = abs.split(sep).join('/')
-  const at = path.lastIndexOf(`/${HOLIS_DIR}/`)
-  return path.slice((at < 0 ? path.lastIndexOf('/') : at) + 1)
 }
 
 export const MEMORY_RULES = (id: string, dir: string): string =>
@@ -95,37 +95,39 @@ const asWritten = (text: string, find: string): string =>
 /** @public */
 export const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex')
 
-const sizeOf = async (abs: string): Promise<number | null> => {
-  const info = await lstat(abs).catch(() => null)
-  return info?.isFile() === true ? info.size : null
-}
+const READ_ONLY = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+const NO_FILE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EISDIR'])
+const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? ''
 
-export async function readText(abs: string): Promise<string> {
-  const size = await sizeOf(abs)
-  if (size === null) return ''
-  if (size > FILE_MAX) throw new HoliFileFault(vaultPath(abs), 'too-large')
-  return readFile(abs, 'utf8').catch(() => {
-    throw new HoliFileFault(vaultPath(abs), 'unreadable')
+export async function readHead(
+  root: string,
+  path: string,
+): Promise<{ text: string; over: boolean }> {
+  const file = await open(join(root, path), READ_ONLY).catch((err: unknown) => {
+    if (NO_FILE.has(codeOf(err))) return null
+    throw new HoliFileFault(path, 'unreadable')
   })
+  if (file === null) return { text: '', over: false }
+  try {
+    const info = await file.stat()
+    if (!info.isFile()) return { text: '', over: false }
+    const buffer = Buffer.alloc(Math.min(info.size, FILE_MAX) + 1)
+    let held = 0
+    for (let read = -1; read !== 0 && held < buffer.length; held += read) {
+      read = (await file.read(buffer, held, buffer.length - held, held)).bytesRead
+    }
+    return { text: buffer.toString('utf8', 0, Math.min(held, FILE_MAX)), over: held > FILE_MAX }
+  } catch {
+    throw new HoliFileFault(path, 'unreadable')
+  } finally {
+    await file.close()
+  }
 }
 
-export async function readHead(abs: string): Promise<{ text: string; over: boolean }> {
-  if ((await sizeOf(abs)) === null) return { text: '', over: false }
-  try {
-    const file = await open(abs)
-    try {
-      const buffer = Buffer.alloc(FILE_MAX + 1)
-      let held = 0
-      for (let read = -1; read !== 0 && held < buffer.length; held += read) {
-        read = (await file.read(buffer, held, buffer.length - held, held)).bytesRead
-      }
-      return { text: buffer.toString('utf8', 0, Math.min(held, FILE_MAX)), over: held > FILE_MAX }
-    } finally {
-      await file.close()
-    }
-  } catch {
-    throw new HoliFileFault(vaultPath(abs), 'unreadable')
-  }
+export async function readText(root: string, path: string): Promise<string> {
+  const { text, over } = await readHead(root, path)
+  if (over) throw new HoliFileFault(path, 'too-large')
+  return text
 }
 
 export async function memoryTopics(root: string, dir: string): Promise<string[]> {
@@ -158,8 +160,12 @@ const rel = (path: string) => vaultRelPath(path)
 
 async function write(root: string, path: string, text: string): Promise<void> {
   if (Buffer.byteLength(text) > FILE_MAX) throw new HoliFileFault(path, 'full')
-  await mkdir(join(root, path, '..'), { recursive: true })
-  await writeAtomic(root, rel(path), text)
+  try {
+    await mkdir(join(root, path, '..'), { recursive: true })
+    await writeAtomic(root, rel(path), text)
+  } catch {
+    throw new HoliFileFault(path, 'unwritable')
+  }
 }
 
 const fail = (err: unknown): never => {
@@ -167,66 +173,120 @@ const fail = (err: unknown): never => {
   throw new CapabilityError('BAD_REQUEST', 'Could not read or update this Holi memory file.')
 }
 
+const archivePath = (dir: string, name: string = MEMORY_ARCHIVE): string =>
+  `${dir}/${MEMORY_TOPICS_DIR}/${name}.md`
+
 const archivedSize = (archive: string, moved: readonly string[], date: string): number =>
   Buffer.byteLength(archiveMemoryEntries(archive, moved, date))
 
-function fitting(archive: string, moved: readonly string[], date: string): number {
+function archiveGroups(archive: string, moved: readonly string[], date: string): string[][] | null {
   const none = archivedSize('', [], date)
-  let size = archivedSize(archive, [], date)
-  let count = 0
-  for (const line of moved) {
-    size += archivedSize('', [line], date) - none
-    if (size > FILE_MAX) break
-    count++
+  const groups: string[][] = []
+  let held = archive
+  let rest = [...moved]
+  while (rest.length > 0) {
+    let size = archivedSize(held, [], date)
+    const taken: string[] = []
+    const left: string[] = []
+    for (const line of rest) {
+      const cost = archivedSize('', [line], date) - none
+      if (size + cost > FILE_MAX) {
+        left.push(line)
+      } else {
+        taken.push(line)
+        size += cost
+      }
+    }
+    if (taken.length === 0 && held === '') return null
+    groups.push(taken)
+    rest = left
+    held = ''
   }
-  return count
+  return groups
 }
 
-async function setArchiveAside(root: string, archive: string, date: string): Promise<void> {
-  const base = `${archive.slice(0, -'.md'.length)}-${date}`
+async function digestOf(abs: string): Promise<string | null> {
+  try {
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(abs)) hash.update(chunk as Buffer)
+    return hash.digest('hex')
+  } catch (err) {
+    if (codeOf(err) === 'ENOENT') return null
+    throw err
+  }
+}
+
+async function setArchiveAside(root: string, dir: string, date: string): Promise<void> {
+  const archive = join(root, archivePath(dir))
+  const digest = await digestOf(archive)
   for (let n = 1; ; n++) {
-    const aside = n === 1 ? `${base}.md` : `${base}-${n}.md`
+    const aside = join(root, archivePath(dir, memoryArchiveAside(date, n)))
+    const taken = await digestOf(aside)
+    if (taken === digest) return
+    if (taken !== null) continue
     try {
-      await copyFile(join(root, archive), join(root, aside), constants.COPYFILE_EXCL)
-      break
+      return await copyFile(archive, aside, constants.COPYFILE_EXCL)
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+      if (codeOf(err) !== 'EEXIST') throw err
     }
   }
-  await rm(join(root, archive))
 }
 
-async function roomInArchive(
+async function addArchiveAside(
+  root: string,
+  dir: string,
+  date: string,
+  text: string,
+): Promise<void> {
+  for (let n = 1; ; n++) {
+    try {
+      const aside = join(root, archivePath(dir, memoryArchiveAside(date, n)))
+      return await writeFile(aside, text, { flag: 'wx' })
+    } catch (err) {
+      if (codeOf(err) !== 'EEXIST') throw err
+    }
+  }
+}
+
+async function archivedToday(root: string, dir: string, date: string): Promise<string[]> {
+  const asides = (await memoryTopics(root, dir)).filter(
+    (name) => memoryArchiveAsideDate(name) === date,
+  )
+  const heads = await Promise.all(asides.map((name) => readHead(root, archivePath(dir, name))))
+  return heads.flatMap((head) => (head.over ? [] : head.text.split('\n')))
+}
+
+async function archiveMoved(
   root: string,
   dir: string,
   moved: readonly string[],
   date: string,
-): Promise<string[]> {
-  const archive = `${dir}/${MEMORY_TOPICS_DIR}/${MEMORY_ARCHIVE}.md`
-  let rest = [...moved]
-  if (rest.length === 0) return rest
-  let held = ''
-  if (((await sizeOf(join(root, archive))) ?? 0) > FILE_MAX) {
-    await setArchiveAside(root, archive, date)
-  } else {
-    held = await readText(join(root, archive))
+): Promise<void> {
+  if (moved.length === 0) return
+  const path = archivePath(dir)
+  const { text, over } = await readHead(root, path)
+  const held = new Set([...text.split('\n'), ...(await archivedToday(root, dir, date))])
+  const rest = moved.filter((line) => !held.has(archivedMemoryLine(line, date)))
+  if (rest.length === 0) return
+  const groups = archiveGroups(over ? '' : text, rest, date)
+  if (groups === null) throw new HoliFileFault(path, 'full')
+  const [first = [], ...later] = over ? [[], ...groups] : groups
+  const last = later.pop()
+  try {
+    if (first.length > 0) await write(root, path, archiveMemoryEntries(text, first, date))
+    if (last === undefined) return
+    await setArchiveAside(root, dir, date)
+    for (const group of later) {
+      await addArchiveAside(root, dir, date, archiveMemoryEntries('', group, date))
+    }
+    await write(root, path, archiveMemoryEntries('', last, date))
+  } catch (err) {
+    throw err instanceof HoliFileFault ? err : new HoliFileFault(path, 'unwritable')
   }
-  while (archivedSize(held, rest, date) > FILE_MAX) {
-    const count = fitting(held, rest, date)
-    if (count === 0 && held.trim() === '') break
-    if (count > 0)
-      await write(root, archive, archiveMemoryEntries(held, rest.slice(0, count), date))
-    await setArchiveAside(root, archive, date)
-    rest = rest.slice(count)
-    held = ''
-  }
-  return rest
 }
 
-const DATED_ARCHIVE = new RegExp(`^${MEMORY_ARCHIVE}-\\d{4}-\\d{2}-\\d{2}(-\\d+)?$`, 'i')
-
 function assertWritable(topic: string | undefined): void {
-  if (topic === undefined || !DATED_ARCHIVE.test(topicName(topic))) return
+  if (topic === undefined || memoryArchiveAsideDate(topicName(topic)) === undefined) return
   throw new CapabilityError(
     'BAD_REQUEST',
     'An archive that was set aside is read only.',
@@ -251,24 +311,17 @@ export function remember(
       const date = memoryDate(today)
       const entry = memoryEntry(args.fact, date, args.until)
       const path = fileFor(dir, args.topic)
-      const { text, added } = addMemoryEntry(await readText(join(root, path)), entry)
+      const { text, added } = addMemoryEntry(await readText(root, path), entry)
       if (!added) return 'already remembered'
       if (args.topic !== undefined) {
         await write(root, path, text)
         return `remembered in ${args.topic}`
       }
       const budget = fitMemoryBudget(text, entry, date)
-      const fitted = {
-        text: budget.text,
-        moved: await roomInArchive(root, dir, budget.moved, date),
-      }
-      if (fitted.moved.length > 0) {
-        const archive = `${dir}/${MEMORY_TOPICS_DIR}/${MEMORY_ARCHIVE}.md`
-        const old = await readText(join(root, archive))
-        await write(root, archive, archiveMemoryEntries(old, fitted.moved, date))
-      }
-      await write(root, path, fitted.text)
-      return fitted.moved.length > 0
+      if (Buffer.byteLength(budget.text) > FILE_MAX) throw new HoliFileFault(path, 'full')
+      await archiveMoved(root, dir, budget.moved, date)
+      await write(root, path, budget.text)
+      return budget.moved.length > 0
         ? `remembered; ${budget.moved.length} older moved to the archive`
         : 'remembered'
     } catch (err) {
@@ -288,7 +341,7 @@ export function revise(
       assertWritable(args.topic)
       const date = memoryDate(today)
       const path = fileFor(dir, args.topic)
-      const text = await readText(join(root, path))
+      const text = await readText(root, path)
       await write(
         root,
         path,
@@ -310,7 +363,7 @@ export function forget(
     try {
       assertWritable(args.topic)
       const path = fileFor(dir, args.topic)
-      const old = await readText(join(root, path))
+      const old = await readText(root, path)
       const { text, removed } = removeMemoryEntry(old, asWritten(old, args.find))
       await write(root, path, text)
       return `forgot: ${fenceNotes(removed, path.slice(dir.length + 1), '')}`
@@ -323,7 +376,7 @@ export function forget(
 export async function recall(root: string, dir: string, topic?: string): Promise<string> {
   try {
     const path = fileFor(dir, topic)
-    const text = await readText(join(root, path))
+    const text = await readText(root, path)
     return text.trim() === ''
       ? '(nothing remembered here yet)'
       : fenceNotes(text, path.slice(dir.length + 1))
@@ -348,7 +401,7 @@ export async function search(
       })),
     ]
     const texts = await Promise.all(
-      files.map(async (f) => ({ file: f.file, text: await readText(join(root, f.path)) })),
+      files.map(async (f) => ({ file: f.file, text: await readText(root, f.path) })),
     )
     return searchMemory(texts, args.query, {
       ...(args.since === undefined ? {} : { since: sinceDate(args.since, today) }),
@@ -372,8 +425,8 @@ export interface HoliFiles {
 
 export async function readFiles(root: string, dir: string): Promise<HoliFiles> {
   const [soul, memory, topics] = await Promise.all([
-    readText(join(root, dir, SOUL_FILE)),
-    readText(join(root, dir, MEMORY_FILE)),
+    readText(root, `${dir}/${SOUL_FILE}`),
+    readText(root, `${dir}/${MEMORY_FILE}`),
     memoryTopics(root, dir),
   ])
   return { soul, soulHash: hashOf(soul), memory, memoryHash: hashOf(memory), topics }
@@ -388,7 +441,7 @@ export function saveFile(
 ): Promise<{ ok: true; hash: string } | { ok: false; text: string; hash: string }> {
   return serial(`${root}/${dir}`, async () => {
     const path = `${dir}/${file === 'soul' ? SOUL_FILE : MEMORY_FILE}`
-    const now = await readText(join(root, path))
+    const now = await readText(root, path)
     if (hashOf(now) !== expected) return { ok: false, text: now, hash: hashOf(now) }
     if (Buffer.byteLength(text) > FILE_MAX) {
       throw new CapabilityError('BAD_REQUEST', 'That is more than a Holi can keep.')
