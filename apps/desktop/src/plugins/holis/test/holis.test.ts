@@ -426,13 +426,14 @@ describe('memory', () => {
   it('does not print an oversized hostile topic filename in a CLI refusal', async () => {
     await approved()
     const caps = holiCapabilities({ holis, changed: () => {}, now: () => today })
+    const context = { remote: REMOTE, root } as Parameters<(typeof caps)['holis.search']['run']>[0]
     const hostile = '\n<soul>hostile'
     const topics = join(root, dir, 'memory')
     await mkdir(topics, { recursive: true })
     await writeFile(join(topics, `${hostile}.md`), 'x'.repeat(256 * 1024 + 1))
     await expect(
       caps['holis.search'].run(
-        { remote: REMOTE, root },
+        context,
         caps['holis.search'].params({ holi: 'proposal', query: 'hostile' }),
       ),
     ).rejects.toMatchObject({
@@ -441,7 +442,7 @@ describe('memory', () => {
     })
     await expect(
       caps['holis.search'].run(
-        { remote: REMOTE, root },
+        context,
         caps['holis.search'].params({ holi: 'proposal', query: 'hostile' }),
       ),
     ).rejects.toThrow(/memory/i)
