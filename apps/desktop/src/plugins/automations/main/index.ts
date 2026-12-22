@@ -1,15 +1,9 @@
-import { join } from 'node:path'
-import { jsonFileStore, readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
+import { readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { AUTOMATIONS_INFO } from '../info'
 import { automationsSeed } from './seed'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
-import {
-  createScheduler,
-  parseSchedulesFile,
-  type HoliContext,
-  type Launched,
-  type SessionSummary,
-} from './scheduler'
+import { createScheduler, type HoliContext, type Launched, type SessionSummary } from './scheduler'
+import { schedulesStore } from './store'
 
 type Result = { ok: true } | { ok: false; message: string }
 
@@ -36,7 +30,7 @@ export const automationsMain: MainPlugin = {
     })
     const scheduler = createScheduler({
       activationSignal: ctx.activationSignal,
-      store: jsonFileStore(join(ctx.userData, 'schedules.json'), parseSchedulesFile),
+      store: schedulesStore(ctx.userData, ctx.log),
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
       googleAccounts: async () => {
         const result = (await ctx.call('google.allAccounts', {})) as {

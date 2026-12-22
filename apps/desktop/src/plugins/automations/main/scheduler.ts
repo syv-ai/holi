@@ -1298,6 +1298,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     async remove(vault, ref) {
       const epoch = activation
       const entry = find(await readSchedules(vault.root), ref)
+      await deps.store.read()
       assertActive(epoch)
       generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
       await rm(join(vault.root, entry.path), { force: true })
