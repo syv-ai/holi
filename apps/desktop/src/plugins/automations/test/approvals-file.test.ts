@@ -33,6 +33,7 @@ beforeEach(async () => {
   scheduler = createScheduler({
     store: schedulesStore(data, (level, _message, detail) => logged.push({ level, detail })),
     provider: async () => 'claude',
+    onPowerChange: () => () => {},
     sessions: {
       launch: async () => ({ ok: true, sessionId: 'job1' }),
       sessions: () => [],
