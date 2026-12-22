@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fenceUntrusted } from '../src/untrusted'
+import { defuseTags, fenceUntrusted } from '../src/untrusted'
 
 const tags = (s: string) => s.match(/<\s*\/?\s*untrusted\b[^>]*>/gi) ?? []
 
@@ -53,5 +53,31 @@ describe('fenceUntrusted', () => {
 
   it('leaves an empty text empty', () => {
     expect(fenceUntrusted('', 'calendar')).toBe('')
+  })
+})
+
+describe('defuseTags', () => {
+  const tagsOf = (s: string) => s.match(/<\s*\/?\s*(?:memory|a\.b)(?:\s[^<>]*)?\/?>/gi) ?? []
+
+  it('defuses an opening or closing tag of the name, however it is spaced or cased', () => {
+    const forged = ['<memory>', '</memory>', '< / MEMORY id="1" >', '<memory/>', 'x</memory>']
+    for (const tag of forged) expect(tagsOf(defuseTags(tag, ['memory']))).toEqual([])
+    expect(tagsOf(defuseTags('trailing </memory', ['memory']) + '>')).toEqual([])
+  })
+
+  it('leaves text that only starts like the name as it was', () => {
+    const ordinary = [
+      'keep the cache < memory size',
+      '<memory_limit>',
+      '<memories>',
+      'Vec<MemoryRules>',
+      'a < b and memory > c',
+    ]
+    for (const text of ordinary) expect(defuseTags(text, ['memory'])).toBe(text)
+  })
+
+  it('reads a name as text, not as a pattern', () => {
+    expect(defuseTags('<aXb>', ['a.b'])).toBe('<aXb>')
+    expect(tagsOf(defuseTags('<a.b>', ['a.b']))).toEqual([])
   })
 })

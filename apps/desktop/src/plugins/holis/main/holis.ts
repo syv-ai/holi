@@ -6,6 +6,7 @@ import {
   defuseTags,
   editHoliText,
   fenceId,
+  holiMemoryRules,
   HOLI_COLOURS,
   HOLI_FILE,
   HOLI_MASCOTS,
@@ -30,10 +31,11 @@ import {
   type HoliParse,
 } from '@holi/shared'
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
-import { MEMORY_RULES, memoryTopics, readText } from './memory'
+import { isTopicName, MEMORY_RULES, memoryTopics, PROMPT_BLOCKS, readText } from './memory'
 
 const RUNS_KEPT = 20
-const JOBS_KEPT = 200
+/** @public */
+export const JOBS_KEPT = 200
 const REPORT_MAX = 2_000
 
 const REPORT_RULE = 'Bash(holi holis report:*)'
@@ -56,8 +58,6 @@ interface HoliState {
   runs: HoliRun[]
   jobs?: string[]
 }
-
-export type FileAccess = { kind: 'read' } | { kind: 'write'; job: string | null }
 
 export type HolisFile = Record<string, Record<string, HoliState>>
 
@@ -91,9 +91,18 @@ export interface HoliContext {
   provider: AgentProviderId
   approval: string
   model?: string
-  allow: string[]
-  system: string
 }
+
+export interface HoliRunArgs {
+  approval: string
+  provider: AgentProviderId
+  name: string
+  prompt: string
+  model?: string
+  allow: readonly string[]
+}
+
+type Launched = { ok: true; sessionId: string } | { ok: false; message: string }
 
 export function parseHolisFile(raw: unknown): HolisFile {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
@@ -171,13 +180,14 @@ export interface HoliEdits {
 
 export interface Holis {
   stop(): Promise<void>
-  withFiles<T>(
+  reading<T>(vault: HolisVault, ref: string, work: (dir: string) => Promise<T>): Promise<T>
+  writing<T>(
     vault: HolisVault,
     ref: string,
-    access: FileAccess,
+    job: string | null,
     work: (dir: string) => Promise<T>,
   ): Promise<T>
-  started(vault: HolisVault, ref: string, jobId: string): Promise<void>
+  run(vault: HolisVault, ref: string, args: HoliRunArgs): Promise<Launched>
   list(vault: HolisVault): Promise<HoliSummary[]>
   approve(vault: HolisVault, ref: string, seen: string): Promise<HoliSummary>
   send(vault: HolisVault, ref: string, path: string): Promise<{ sessionId: string }>
@@ -258,8 +268,6 @@ function valid(entry: Entry): ValidEntry {
   return entry as ValidEntry
 }
 
-const PROMPT_BLOCKS = ['soul', 'memory_rules', 'memory']
-
 function holiSystemPrompt(args: {
   def: HoliDef
   dir: string
@@ -315,9 +323,6 @@ function holiSystemPrompt(args: {
 
 const jobsWith = (jobs: readonly string[] | undefined, jobId: string): string[] =>
   [jobId, ...(jobs ?? []).filter((j) => j !== jobId)].slice(0, JOBS_KEPT)
-
-const memoryRules = (id: string): string[] =>
-  ['remember', 'revise', 'forget', 'recall', 'search'].map((v) => `Bash(holi holis ${v} ${id}:*)`)
 
 function sendPrompt(path: string): string {
   return `Work on ${path}.`
@@ -390,18 +395,32 @@ export function createHolis(deps: HolisDeps): Holis {
 
   const changed = (remote: string): void => deps.emit(remote, 'holis', null)
 
-  const withFiles = <T>(
+  const holiOf = async (vault: HolisVault, ref: string): Promise<HoliSummary> => {
+    const found = (await list(vault)).filter((h) => h.id === ref || h.path === ref)
+    if (found.length !== 1) throw new CapabilityError('NOT_FOUND', `No Holi ${ref}`)
+    return found[0]!
+  }
+
+  const reading = <T>(
     vault: HolisVault,
     ref: string,
-    access: FileAccess,
     work: (dir: string) => Promise<T>,
   ): Promise<T> =>
     admit(async () => {
-      const found = (await list(vault)).filter((h) => h.id === ref || h.path === ref)
-      if (found.length !== 1) throw new CapabilityError('NOT_FOUND', `No Holi ${ref}`)
-      const holi = found[0]!
-      if (access.kind === 'write' && access.job !== null) {
-        const job = access.job
+      const holi = await holiOf(vault, ref)
+      assertActive()
+      return work(holi.dir)
+    })
+
+  const writing = <T>(
+    vault: HolisVault,
+    ref: string,
+    job: string | null,
+    work: (dir: string) => Promise<T>,
+  ): Promise<T> =>
+    admit(async () => {
+      const holi = await holiOf(vault, ref)
+      if (job !== null) {
         const owners = Object.entries(await stateOf(vault.remote))
           .filter(([, state]) => state.jobs?.includes(job) === true)
           .map(([path]) => path)
@@ -502,14 +521,18 @@ export function createHolis(deps: HolisDeps): Holis {
       dir,
       soul: soulOf(entry),
       memory,
-      topics,
+      topics: topics.filter(isTopicName),
       sent,
     })
   }
 
+  const approvalOf = (entry: ValidEntry, provider: AgentProviderId): string =>
+    `${holiApprovalText(entry.parsed.def, soulOf(entry))}\nprovider:${provider}${provider === 'pi' ? "\nPi runs with the user's normal filesystem permissions, not a document sandbox." : ''}`
+
   const api: Holis = {
     stop,
-    withFiles,
+    reading,
+    writing,
     list,
 
     async approve(vault, ref, seen) {
@@ -551,7 +574,7 @@ export function createHolis(deps: HolisDeps): Holis {
           ...(model === undefined ? {} : { model }),
           ...(provider === 'pi'
             ? {}
-            : { allow: [...def.allow, ...memoryRules(def.id), REPORT_RULE] }),
+            : { allow: [...def.allow, ...holiMemoryRules(def.id), REPORT_RULE] }),
           system,
         })
         if (stopping || deps.activationSignal?.aborted) {
@@ -577,10 +600,39 @@ export function createHolis(deps: HolisDeps): Holis {
       }
     },
 
-    async started(vault, ref, jobId) {
-      const entry = find(await readHolis(vault.root), ref)
+    async run(vault, ref, args) {
+      const entry = valid(find(await readHolis(vault.root), ref))
+      const def = entry.parsed.def
+      if (approvalOf(entry, args.provider) !== args.approval) {
+        return { ok: false, message: `${def.name} changed since this was approved.` }
+      }
+      const system = await systemFor(vault, entry, false)
       assertActive()
-      await changeState(vault.remote, entry.path, (s) => ({ ...s, jobs: jobsWith(s.jobs, jobId) }))
+      const res = await deps.launch({
+        name: args.name,
+        prompt: args.prompt,
+        provider: args.provider,
+        ...(args.model === undefined ? {} : { model: args.model }),
+        ...(args.provider === 'pi'
+          ? {}
+          : { allow: [...new Set([...args.allow, ...def.allow, ...holiMemoryRules(def.id)])] }),
+        system,
+      })
+      if (stopping || deps.activationSignal?.aborted) {
+        if (res.ok) await cleanup(vault, res.sessionId)
+        throw unavailable()
+      }
+      if (!res.ok) return res
+      try {
+        await changeState(vault.remote, entry.path, (s) => ({
+          ...s,
+          jobs: jobsWith(s.jobs, res.sessionId),
+        }))
+      } catch (error) {
+        await cleanup(vault, res.sessionId)
+        throw error
+      }
+      return res
     },
 
     async report(vault, ref, text, needsYou) {
@@ -669,8 +721,12 @@ export function createHolis(deps: HolisDeps): Holis {
       assertActive()
       await rm(join(vault.root, target), { recursive: true, force: true })
       await deps.store.update((file) => {
-        const { [entry.path]: _gone, ...rest } = file[vault.remote] ?? {}
-        return { ...file, [vault.remote]: rest }
+        const { [entry.path]: gone, ...rest } = file[vault.remote] ?? {}
+        const jobs = gone?.jobs ?? []
+        return {
+          ...file,
+          [vault.remote]: jobs.length === 0 ? rest : { ...rest, [entry.path]: { runs: [], jobs } },
+        }
       })
       changed(vault.remote)
     },
@@ -683,10 +739,8 @@ export function createHolis(deps: HolisDeps): Holis {
         id: def.id,
         name: def.name,
         provider,
-        approval: `${holiApprovalText(def, soulOf(entry))}\nprovider:${provider}${provider === 'pi' ? "\nPi runs with the user's normal filesystem permissions, not a document sandbox." : ''}`,
+        approval: approvalOf(entry, provider),
         ...(def.model === undefined ? {} : { model: def.model }),
-        allow: [...def.allow, ...memoryRules(def.id)],
-        system: await systemFor(vault, entry, false),
       }
     },
   }
@@ -695,7 +749,7 @@ export function createHolis(deps: HolisDeps): Holis {
     list: (vault) => admit(() => api.list(vault)),
     approve: (...args) => admit(() => api.approve(...args)),
     send: (...args) => admit(() => api.send(...args)),
-    started: (...args) => admit(() => api.started(...args)),
+    run: (...args) => admit(() => api.run(...args)),
     report: (...args) => admit(() => api.report(...args)),
     create: (...args) => admit(() => api.create(...args)),
     update: (...args) => admit(() => api.update(...args)),

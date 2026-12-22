@@ -46,8 +46,24 @@ export interface HoliContext {
   provider: AgentProviderId
   approval: string
   model?: string
-  allow: string[]
-  system: string
+}
+
+type Launched = { ok: true; sessionId: string } | { ok: false; message: string }
+
+interface HoliRuns {
+  context(vault: SchedulerVault, id: string): Promise<HoliContext | { error: string }>
+  launch(
+    vault: SchedulerVault,
+    id: string,
+    args: {
+      approval: string
+      provider: AgentProviderId
+      name: string
+      prompt: string
+      model?: string
+      allow: readonly string[]
+    },
+  ): Promise<Launched>
 }
 
 const TICK_MS = 30_000
@@ -178,8 +194,7 @@ export interface SchedulerDeps {
   }
   lastTurnAt?: (jobId: string) => Promise<number | null>
   emit(remote: string, name: string, payload: unknown): void
-  holi?(vault: SchedulerVault, id: string): Promise<HoliContext | { error: string }>
-  holiStarted?(vault: SchedulerVault, id: string, jobId: string): Promise<void>
+  holi?: HoliRuns
   workLog?: (root: string, at: Date, text: string) => Promise<void>
   tell?: (event: VaultEvent) => void
   now?: () => Date
@@ -427,7 +442,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         const holi =
           deps.holi === undefined
             ? { error: 'Holis are off in this vault.' }
-            : await deps.holi(vault, id).catch((err: unknown) => ({
+            : await deps.holi.context(vault, id).catch((err: unknown) => ({
                 error: err instanceof Error ? err.message : String(err),
               }))
         return {
@@ -566,28 +581,37 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           }
         if (!stopped.ok) throw new Error(stopped.message)
       }
-      const holi = entry.holi !== undefined && 'system' in entry.holi ? entry.holi : undefined
+      const holi = entry.holi !== undefined && 'approval' in entry.holi ? entry.holi : undefined
       const { provider } = entry
       const requestedModel = def.model ?? holi?.model
       const model = provider === 'pi' && !requestedModel?.includes('/') ? undefined : requestedModel
       if (!(await stillApproved().catch(() => false)) || !admittedNow())
         return { at: at.toISOString(), trigger, outcome: 'skipped' }
-      const res = await deps.sessions.launch({
-        name: `${def.name} · ${clock(at)}`,
-        prompt: runPrompt(
-          def,
-          entry.path,
-          at,
-          previous === undefined ? null : new Date(previous.at),
-          cause,
-        ),
-        provider,
-        ...(model === undefined ? {} : { model }),
-        ...(provider === 'pi'
-          ? {}
-          : { allow: [...new Set([...def.allow, ...(holi?.allow ?? [])])] }),
-        ...(holi === undefined ? {} : { system: holi.system }),
-      })
+      const name = `${def.name} · ${clock(at)}`
+      const prompt = runPrompt(
+        def,
+        entry.path,
+        at,
+        previous === undefined ? null : new Date(previous.at),
+        cause,
+      )
+      const res =
+        holi === undefined || deps.holi === undefined
+          ? await deps.sessions.launch({
+              name,
+              prompt,
+              provider,
+              ...(model === undefined ? {} : { model }),
+              ...(provider === 'pi' ? {} : { allow: [...new Set(def.allow)] }),
+            })
+          : await deps.holi.launch(vault, holi.id, {
+              approval: holi.approval,
+              provider,
+              name,
+              prompt,
+              ...(model === undefined ? {} : { model }),
+              allow: def.allow,
+            })
       if (!(await stillApproved().catch(() => false)) || !admittedNow()) {
         if (res.ok) await stopLate(res.sessionId)
         return {
@@ -597,23 +621,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           message: 'Schedule was cancelled.',
         }
       }
-      let started = res
-      if (res.ok && holi !== undefined && deps.holiStarted !== undefined) {
-        try {
-          await deps.holiStarted(vault, holi.id, res.sessionId)
-        } catch (err) {
-          await stopLate(res.sessionId)
-          started = {
-            ok: false,
-            message: `The run could not be marked as ${holi.name}'s, so it was stopped: ${err instanceof Error ? err.message : String(err)}`,
-          }
-        }
-      }
-      record = started.ok
-        ? { at: at.toISOString(), trigger, outcome: 'started', jobId: started.sessionId }
-        : { at: at.toISOString(), trigger, outcome: 'failed', message: started.message }
+      record = res.ok
+        ? { at: at.toISOString(), trigger, outcome: 'started', jobId: res.sessionId }
+        : { at: at.toISOString(), trigger, outcome: 'failed', message: res.message }
       if (cause !== undefined) record.cause = cause
-      if (started.ok) {
+      if (res.ok) {
         if (settling.delete(entry.path)) router.settle(entry.path, null, at.getTime())
         router.running(entry.path, true)
       }

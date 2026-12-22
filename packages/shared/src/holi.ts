@@ -86,7 +86,18 @@ export interface HoliDef {
 
 export type HoliParse = { ok: true; def: HoliDef } | { ok: false; error: string }
 
-const ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
+const HOLI_ID = '[a-z0-9][a-z0-9-]{0,47}'
+const ID_RE = new RegExp(`^${HOLI_ID}$`)
+
+const MEMORY_VERBS = ['remember', 'revise', 'forget', 'recall', 'search']
+const RUN_RULE = new RegExp(
+  `^Bash\\(holi holis (?:${[...MEMORY_VERBS, 'report'].join('|')})(?: ${HOLI_ID})?:\\*\\)$`,
+)
+
+export const holiMemoryRules = (id: string): string[] =>
+  MEMORY_VERBS.map((verb) => `Bash(holi holis ${verb} ${id}:*)`)
+
+export const isHoliRunRule = (rule: string): boolean => RUN_RULE.test(rule)
 const MODEL_RE = /^[A-Za-z0-9][\w.:[\]-]*(?:\/[A-Za-z0-9][\w.:[\]-]*)?$/
 const COLOR_RE = /^#[0-9a-f]{6}$/i
 

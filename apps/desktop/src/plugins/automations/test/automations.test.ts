@@ -34,8 +34,10 @@ let launched: {
   system?: string
 }[]
 let holis: Record<string, HoliContext>
-let holiRuns: { id: string; jobId: string }[]
-let holiRunFault: Error | null
+let holiLaunched: {
+  id: string
+  args: Parameters<NonNullable<SchedulerDeps['holi']>['launch']>[2]
+}[]
 let live: SessionSummary[]
 let stopped: string[]
 let watched: Set<string>
@@ -83,14 +85,16 @@ function make(
       ...sessions,
     },
     emit: (_remote, name) => emitted.push(name),
-    holi: async (_vault, id) => {
-      const context = holis[id]
-      afterHoliRead?.()
-      return context ?? { error: `No Holi ${id}` }
-    },
-    holiStarted: async (_vault, id, jobId) => {
-      if (holiRunFault !== null) throw holiRunFault
-      holiRuns.push({ id, jobId })
+    holi: {
+      context: async (_vault, id) => {
+        const context = holis[id]
+        afterHoliRead?.()
+        return context ?? { error: `No Holi ${id}` }
+      },
+      launch: async (_vault, id, args) => {
+        holiLaunched.push({ id, args })
+        return { ok: true, sessionId: `holi${holiLaunched.length}` }
+      },
     },
     lastTurnAt: async () => lastTurn,
     workLog: async (_root, _at, text) => {
@@ -119,8 +123,7 @@ beforeEach(async () => {
   holis = {}
   live = []
   stopped = []
-  holiRuns = []
-  holiRunFault = null
+  holiLaunched = []
   watched = new Set()
   launchFails = null
   selectedProvider = 'claude'
@@ -768,38 +771,22 @@ describe('automations a Holi carries out', () => {
     provider: 'claude',
     approval: '{"instructions":"Be brief."}',
     model: 'opus',
-    allow: ['Bash(holi holis remember assistant:*)'],
-    system: '<soul>Be brief.</soul>',
   }
 
-  it("runs with the Holi's soul, model and rules, and asks again when its soul changes", async () => {
+  it('hands the run to the Holi with its approval and model, and asks again when its soul changes', async () => {
     holis['assistant'] = HOLI
     await writeSchedule('digest.local.md', "cron: '0 * * * *'\nholi: assistant")
     const [s] = await scheduler.list(vault())
     expect(s).toMatchObject({ holi: 'assistant', holiName: 'Assistant', crons: ['0 * * * *'] })
     await scheduler.enable(vault(), 'digest', s!.fingerprint!)
     await scheduler.run(vault(), 'digest')
-    expect(launched[0]).toMatchObject({ model: 'opus', system: '<soul>Be brief.</soul>' })
-    expect(launched[0]!.allow).toContain('Bash(holi holis remember assistant:*)')
-    expect(holiRuns).toEqual([{ id: 'assistant', jobId: 'job1' }])
+    expect(holiLaunched).toMatchObject([
+      { id: 'assistant', args: { model: 'opus', approval: HOLI.approval, provider: 'claude' } },
+    ])
+    expect(launched).toEqual([])
+    expect((await scheduler.list(vault()))[0]!.runs[0]).toMatchObject({ jobId: 'holi1' })
     holis['assistant'] = { ...HOLI, approval: '{"instructions":"Send mail."}' }
     expect((await scheduler.list(vault()))[0]!.status).toBe('changed')
-  })
-
-  it("stops a run it could not mark as the Holi's, and marks none for an automation without one", async () => {
-    holis['assistant'] = HOLI
-    await writeSchedule('digest.local.md', "cron: '0 * * * *'\nholi: assistant")
-    await writeSchedule('plain.local.md', "cron: '0 * * * *'")
-    await scheduler.enable(vault(), 'digest')
-    await scheduler.enable(vault(), 'plain')
-    await scheduler.run(vault(), 'plain')
-    expect(holiRuns).toEqual([])
-    holiRunFault = new Error('store is read-only')
-    await scheduler.run(vault(), 'digest')
-    expect(stopped).toEqual(['job2'])
-    const digest = (await scheduler.list(vault())).find((s) => s.holi === 'assistant')!
-    expect(digest.runs[0]).toMatchObject({ outcome: 'failed' })
-    expect(digest.runs[0]!.jobId).toBeUndefined()
   })
 
   it('launches with the provider returned by Holi approval even if settings change afterward', async () => {
@@ -812,7 +799,7 @@ describe('automations a Holi carries out', () => {
     }
 
     await scheduler.run(vault(), 'digest')
-    expect(launched[0]!.provider).toBe('claude')
+    expect(holiLaunched[0]!.args.provider).toBe('claude')
   })
 
   it('cannot run a Holi that is gone', async () => {

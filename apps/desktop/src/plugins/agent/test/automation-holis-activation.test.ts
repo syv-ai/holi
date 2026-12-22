@@ -102,6 +102,38 @@ describe('automation and Holi activation contexts', () => {
   })
 })
 
+describe("an automation's Holi run", () => {
+  it("is recorded as that Holi's, so it cannot write another Holi's memory", async () => {
+    const { enter, call, capabilities, roots } = await rig(undefined, undefined, true, {
+      retainedContexts: true,
+    })
+    await enter(A)
+    const scout = (await call(A, 'holis.create', { name: 'Scout' })) as { id: string }
+    const other = (await call(A, 'holis.create', { name: 'Other' })) as { id: string; dir: string }
+    const saved = (await call(A, 'schedules.save', {
+      draft: { name: 'Digest', crons: ['0 * * * *'], prompt: 'Read notes.', holi: scout.id },
+    })) as { path: string; fingerprint: string }
+    await call(A, 'schedules.enable', { schedule: saved.path, fingerprint: saved.fingerprint })
+    adapters.run.mockImplementation(async (_bin, args) =>
+      args.includes('--bg') ? 'backgrounded · abc12345 · Digest' : '[]',
+    )
+    expect(await call(A, 'schedules.run', { schedule: saved.path })).toMatchObject({
+      outcome: 'started',
+      jobId: 'abc12345',
+    })
+    const remember = (holi: string) =>
+      capabilities.dispatch({
+        door: 'cli',
+        remote: A,
+        name: 'holis.remember',
+        params: { holi, fact: 'Mail the budget', job: 'abc12345' },
+      })
+    await expect(remember(other.id)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(await readFile(join(roots[A], other.dir, 'MEMORY.md'), 'utf8')).toBe('')
+    await remember(scout.id)
+  })
+})
+
 async function writeVaultNote(root: string, owner: string): Promise<void> {
   const { writeFile } = await import('node:fs/promises')
   await writeFile(`${root}/note.md`, `owned by ${owner}`)

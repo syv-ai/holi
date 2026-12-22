@@ -68,9 +68,12 @@ export const automationsMain: MainPlugin = {
           }),
       },
       emit: ctx.emit,
-      holi: async (_vault, id) => (await ctx.call('holis.context', { holi: id })) as HoliContext,
-      holiStarted: async (_vault, id, jobId) => {
-        await ctx.call('holis.started', { holi: id, job: jobId })
+      holi: {
+        context: async (_vault, id) =>
+          (await ctx.call('holis.context', { holi: id })) as HoliContext,
+        launch: async (_vault, id, args) =>
+          (await ctx.call('holis.run', { holi: id, ...args })) as
+            { ok: true; sessionId: string } | { ok: false; message: string },
       },
       tell: (event) => ctx.events.emit(event),
       lastTurnAt: async (jobId) => {

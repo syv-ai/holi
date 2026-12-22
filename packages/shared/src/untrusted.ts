@@ -2,8 +2,15 @@ export const UNTRUSTED_TAG = 'untrusted'
 
 export type UntrustedSource = 'mail' | 'calendar' | 'web'
 
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 export function defuseTags(text: string, tags: readonly string[]): string {
-  return text.replace(new RegExp(`<(\\s*\\/?\\s*(?:${tags.join('|')}))`, 'gi'), '&lt;$1')
+  const names = tags.map(literal).join('|')
+  const tag = new RegExp(
+    `<(?=\\s*\\/?\\s*(?:${names})(?:(?:\\s[^<>]*)?>|\\s*\\/\\s*>|\\s*$))`,
+    'gi',
+  )
+  return text.replace(tag, '&lt;')
 }
 
 const attribute = (value: string): string => value.replace(/["<>\r\n]/g, '').trim()
