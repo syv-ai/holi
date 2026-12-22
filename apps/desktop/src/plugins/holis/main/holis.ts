@@ -216,6 +216,7 @@ interface Entry {
   path: string
   parsed: HoliParse
   soulText: string | null
+  fault?: HoliFileFault
 }
 
 type ValidEntry = Entry & { parsed: { ok: true; def: HoliDef } }
@@ -244,17 +245,19 @@ async function readHolis(root: string): Promise<Entry[]> {
     const text = await readFile(join(root, path), 'utf8').catch(() => null)
     if (text === null) continue
     const soulPath = join(root, HOLIS_DIR, name, SOUL_FILE)
-    let parsed = parseHoliFile(text, path)
-    let soulText: string | null = null
-    if (info.isDirectory() && (await isFile(soulPath))) {
-      try {
-        soulText = await readText(soulPath)
-      } catch (err) {
-        if (!(err instanceof HoliFileFault)) throw err
-        if (parsed.ok) parsed = { ok: false, error: `${SOUL_FILE} ${err.reason}` }
-      }
-    }
-    out.push({ path, parsed, soulText })
+    const parsed = parseHoliFile(text, path)
+    const soul =
+      parsed.ok && info.isDirectory() && (await isFile(soulPath))
+        ? await readText(soulPath).catch((err: unknown) => {
+            if (err instanceof HoliFileFault) return err
+            throw err
+          })
+        : null
+    out.push(
+      soul instanceof HoliFileFault
+        ? { path, parsed: { ok: false, error: soul.message }, soulText: null, fault: soul }
+        : { path, parsed, soulText: soul },
+    )
   }
   return out
 }
@@ -284,10 +287,23 @@ function find(entries: readonly Entry[], ref: string): Entry {
 }
 
 function valid(entry: Entry): ValidEntry {
+  if (entry.fault !== undefined) throw entry.fault
   if (!entry.parsed.ok) {
     throw new CapabilityError('BAD_REQUEST', `${entry.path} does not parse: ${entry.parsed.error}`)
   }
   return entry as ValidEntry
+}
+
+function unloaded(dropped: number, over: boolean): string[] {
+  if (over) {
+    return [
+      "[MEMORY.md is larger than Holi reads. Only its start is loaded, and Holi's commands refuse the file until a person shortens it.]",
+    ]
+  }
+  if (dropped === 0) return []
+  return [
+    `[${dropped} more line${dropped === 1 ? '' : 's'} in MEMORY.md did not load; move older detail into topic notes.]`,
+  ]
 }
 
 function holiSystemPrompt(args: {
@@ -295,6 +311,7 @@ function holiSystemPrompt(args: {
   dir: string
   soul: string
   memory: string
+  over: boolean
   topics: readonly string[]
   sent: boolean
 }): string {
@@ -306,11 +323,7 @@ function holiSystemPrompt(args: {
     loaded.trim() === ''
       ? '(Empty. Nothing has been remembered yet.)'
       : defuseTags(loaded.trim(), PROMPT_BLOCKS),
-    ...(dropped > 0
-      ? [
-          `[${dropped} more line${dropped === 1 ? '' : 's'} in MEMORY.md did not load; move older detail into topic notes.]`,
-        ]
-      : []),
+    ...unloaded(dropped, args.over),
     ...(args.topics.length > 0
       ? [
           `Topic notes, read on demand with \`holi holis recall ${def.id} <topic>\`: ${args.topics.join(', ')}`,
@@ -561,7 +574,8 @@ export function createHolis(deps: HolisDeps): Holis {
       def: entry.parsed.def,
       dir,
       soul: soulOf(entry),
-      memory,
+      memory: memory.text,
+      over: memory.over,
       topics: topics.filter(isTopicName),
       sent,
     })
