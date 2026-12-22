@@ -41,9 +41,6 @@ beforeEach(async () => {
       onTurnEnd: () => () => {},
     },
     emit: () => {},
-    holi: async () => {
-      throw new Error('no Holi in this vault')
-    },
     tell: () => {},
     lastTurnAt: async () => null,
   })
