@@ -15,6 +15,7 @@ import { createMeetingCreation } from './meeting-creation'
 import { createPermissionReceipts } from './permission-receipts'
 import { createLocalEventUploads } from './local-event-uploads'
 import { startGoogleTriggers } from './triggers'
+import { accountApi } from './account-api'
 
 import { getGoogleOwner } from './owner'
 import { startCalendarReminders } from './calendar-reminders'
@@ -137,7 +138,11 @@ export const googleMain: MainPlugin = {
         const binding = await accounts.bindingFor(ctx.remote, connectionId)
         if (!binding) return null
         const data = dataForSession(binding.session)
-        return { data, isCurrent: async () => binding.isCurrent() }
+        return {
+          data,
+          api: accountApi(binding.session.accountSub!, (sub) => accounts.sessionForSub(sub))(),
+          isCurrent: async () => binding.isCurrent(),
+        }
       },
       overrides: async () => (await readSettings(ctx.root)).calendars,
     })
