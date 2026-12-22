@@ -590,11 +590,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     vault: SchedulerVault,
     entry: ValidEntry,
     trigger: RunTrigger,
+    floored: boolean,
     due: Date,
     cause: string | undefined,
     epoch: number,
     generation: number,
-    floored: boolean,
   ): Promise<RunRecord> {
     const admittedNow = (): boolean =>
       valid(epoch) && (generations.get(entry.path) ?? 0) === generation
@@ -935,11 +935,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           vault,
           entry as ValidEntry,
           'schedule',
+          true,
           late,
           undefined,
           epoch,
           admittedGenerations.get(entry.path) ?? 0,
-          true,
         )
       } catch (err) {
         log(`${entry.path}: run failed: ${String(err)}`)
@@ -1015,7 +1015,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       firing.add(entry.path)
       const generation = admittedGenerations.get(entry.path) ?? 0
       try {
-        await fire(vault, entry, 'event', at, describeBatch(batch), epoch, generation, true)
+        await fire(vault, entry, 'event', true, at, describeBatch(batch), epoch, generation)
       } catch (err) {
         log(`${entry.path}: run failed: ${String(err)}`)
       } finally {
@@ -1216,11 +1216,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
             vault,
             entry as ValidEntry,
             'manual',
+            door !== 'ui',
             now(),
             undefined,
             epoch,
             generation,
-            door !== 'ui',
           ),
         )
       } finally {
