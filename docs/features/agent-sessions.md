@@ -107,7 +107,7 @@ on `provider` or else this machine's `agentProvider`, and one of two bounds.
   scratch folder but can read the disk. When the turn completed and the process exited 0, Holi
   copies back only the regular files it wrote inside the write scope that are the vault's shared
   content (`isSharedContentPath`: nothing hidden, local, secret, machine state, on the agent
-  surface, or an `AGENTS.md`/`CLAUDE.md` at any depth), each checked as a vault path and read with
+  surface, or an instruction file at any depth: `AGENTS.md`, `CLAUDE.md`, `AGENTS.override.md`, `CLAUDE.local.md`), each checked as a vault path and read with
   no symlink followed, any `app.yaml` last. What it left out the job's message names. More than
   200 files or 20 MB copies nothing and fails. A failure copies nothing. The scratch folder is
   deleted either way. A fenced session (below) copies back the same way at each turn's end. **A

@@ -13,6 +13,7 @@ import {
 } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import {
+  RUN_WRITE_TOOLS,
   isHiddenPath,
   isHoliRunRule,
   isSharedContentPath,
@@ -131,7 +132,7 @@ export function inWriteScope(rel: string, write: readonly string[]): boolean {
   )
 }
 
-const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const WRITE_TOOLS = new Set(RUN_WRITE_TOOLS)
 const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
 
 const RULE = /^([A-Za-z]+)(?:\((.*)\))?$/

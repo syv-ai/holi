@@ -123,6 +123,36 @@ describe('approval', () => {
     expect((await holis.list(vault()))[0]!.status).toBe('approved')
   })
 
+  it('reads as invalid with a rule it no longer takes, starts nothing, and keeps its approval', async () => {
+    await approved()
+    const rule = 'Edit(.claude/**)'
+    await writeHoli({ yaml: PROPOSAL.replace('Edit(tilbud/**)', `'${rule}'`) })
+    const [listed] = await holis.list(vault())
+    expect(listed).toMatchObject({ status: 'invalid' })
+    expect(listed!.error).toEqual(expect.any(String))
+    await expect(holis.send(vault(), 'proposal', 'kunder/a.md')).rejects.toThrow()
+    await expect(holis.context(vault(), 'proposal')).rejects.toThrow()
+    expect(launched).toEqual([])
+    await writeHoli({ yaml: PROPOSAL })
+    expect((await holis.list(vault()))[0]!.status).toBe('approved')
+  })
+
+  it('makes no Holi with a rule that writes anywhere', async () => {
+    const rule = 'Edit(/**)'
+    await expect(holis.create(vault(), { name: 'Wide', allow: [rule] })).rejects.toThrow()
+    expect(await holis.list(vault())).toEqual([])
+  })
+
+  it('keeps a Holi as it was when an edit brings a rule that writes anywhere', async () => {
+    await approved()
+    const rule = 'Bash(*)'
+    await expect(holis.update(vault(), 'proposal', { allow: [rule] })).rejects.toThrow()
+    expect((await holis.list(vault()))[0]).toMatchObject({
+      status: 'approved',
+      allow: ['Edit(tilbud/**)'],
+    })
+  })
+
   it('approves only what the dialog showed, not a soul written since', async () => {
     await writeHoli({ yaml: PROPOSAL, soul: SOUL })
     const shown = (await holis.list(vault()))[0]!.fingerprint!
