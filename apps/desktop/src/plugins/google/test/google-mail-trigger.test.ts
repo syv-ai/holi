@@ -71,6 +71,55 @@ describe('createMailTrigger', () => {
     expect(arrivals).toEqual([{ id: 'm1', threadId: 't1', from: 'ada@example.com' }])
   })
 
+  it('resumes query paging beyond one hundred pages within bounded polls', async () => {
+    let profileReads = 0
+    let historyReads = 0
+    let threadReads = 0
+    const api = fixture((url) => {
+      if (url.pathname === `${base}/profile`) {
+        profileReads++
+        return { historyId: '10' }
+      }
+      if (url.pathname === `${base}/history`) {
+        historyReads++
+        return historyReads === 1
+          ? {
+              history: [{ messagesAdded: [{ message: { id: 'm1', threadId: 't1' } }] }],
+              historyId: '11',
+            }
+          : { historyId: '11' }
+      }
+      if (url.pathname === `${base}/messages/m1`)
+        return {
+          id: 'm1',
+          threadId: 't1',
+          labelIds: ['INBOX'],
+          payload: { headers: [{ name: 'From', value: 'Ada <ada@example.com>' }] },
+        }
+      if (url.pathname === `${base}/threads`) {
+        threadReads++
+        const token = url.searchParams.get('pageToken')
+        return threadReads === 101
+          ? { threads: [{ id: 't1' }] }
+          : { nextPageToken: String(Number(token ?? 0) + 1) }
+      }
+      throw new Error(`unexpected request ${url}`)
+    })
+    const arrivals: unknown[] = []
+    const trigger = createMailTrigger({
+      api,
+      query: 'is:unread',
+      pageBudget: 2,
+      current: async () => true,
+      happened: (x) => arrivals.push(x),
+      log: () => {},
+    })
+    for (let i = 0; i < 110; i++) await trigger.poll()
+    expect(arrivals).toEqual([{ id: 'm1', threadId: 't1', from: 'ada@example.com' }])
+    expect(profileReads).toBe(1)
+    expect(threadReads).toBe(101)
+  })
+
   it('holds an expired history cursor without taking a new baseline', async () => {
     let profiles = 0
     const messages: string[] = []
