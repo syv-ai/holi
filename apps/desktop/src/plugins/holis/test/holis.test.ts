@@ -511,6 +511,24 @@ describe('memory', () => {
       expect(archive).not.toContain(value(1))
     })
 
+    it('refuses a save whose redaction would exceed the memory file limit', async () => {
+      await approved()
+      const existing = '- readable memory\n'
+      await writeHoli({ memory: existing })
+      const opened = await readFiles(root, dir)
+      const fact = 'A'.repeat(16)
+      const payload = `password: ${fact}\n`.repeat(9000)
+      expect(Buffer.byteLength(payload)).toBeLessThan(256 * 1024)
+      await expect(
+        calls()('holis.save', {
+          file: 'memory',
+          text: payload,
+          expected: opened.memoryHash,
+        }),
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+      expect(await memory()).toBe(existing)
+    })
+
     it('redacts what the page saves and answers the hash of the file', async () => {
       const begin = '-----BEGIN ' + 'PRIVATE KEY-----'
       const end = '-----END ' + 'PRIVATE KEY-----'

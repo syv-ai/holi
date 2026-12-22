@@ -1,4 +1,4 @@
-import { replaceSecrets } from '@holi/shared'
+import { replaceSecrets, replaceUrlUserinfo } from '@holi/shared'
 
 export type ActivityChannel = 'git' | 'sync' | 'agent' | 'plugins' | 'app'
 
@@ -39,8 +39,7 @@ const ACTIVITY_CAPACITY = 2000
 const MAX_DETAIL = 4000
 
 function scrubLogRules(text: string): string {
-  return text
-    .replace(/([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, '$1***@')
+  return replaceUrlUserinfo(text, () => '***')
     .replace(
       /([?&](?:access_token|refresh_token|client_secret|api_key|token|code)=)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^&#\s]+)/gi,
       '$1***',

@@ -144,6 +144,14 @@ describe('the secret detector', () => {
     expect(gone(text)).toBe(text)
   })
 
+  it('redacts passwords after a long valid URL scheme', () => {
+    const scheme = `a${'1'.repeat(2048)}`
+    const password = fake(24)
+    expect(gone(`${scheme}://user:${password}@example.com/path`)).toBe(
+      `${scheme}://user:${GONE}@example.com/path`,
+    )
+  })
+
   it('replaces a secret once when two patterns find it', () => {
     const token = 'gh' + 'p_' + fake(36)
     expect(gone(`token: ${token}`)).toBe(`token: ${GONE}`)
