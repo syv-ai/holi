@@ -38,6 +38,7 @@ import {
   createTriggerRouter,
   describeBatch,
   fileEvents,
+  type Batch,
   type MomentSource,
   type RoutedSchedule,
 } from './router'
@@ -589,13 +590,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   async function fire(
     vault: SchedulerVault,
     entry: ValidEntry,
-    trigger: RunTrigger,
-    floored: boolean,
-    due: Date,
-    cause: string | undefined,
+    start: { trigger: RunTrigger; floored: boolean; due: Date; held?: () => Batch | null },
     epoch: number,
     generation: number,
   ): Promise<RunRecord> {
+    const { trigger, floored, due, held } = start
     const admittedNow = (): boolean =>
       valid(epoch) && (generations.get(entry.path) ?? 0) === generation
     const def = entry.parsed.def
@@ -626,6 +625,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const refused = refusalOf(def, previous, deps.sessions.sessions(), { trigger, at, floored })
     if (refused !== null) {
       record = { at: due.toISOString(), trigger, outcome: 'skipped', message: refused }
+      if (held !== undefined) return record
     } else {
       if (prior !== undefined && !(await deps.sessions.watched(prior.id))) {
         if (!admittedNow())
@@ -651,6 +651,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const model = provider === 'pi' && !requestedModel?.includes('/') ? undefined : requestedModel
       if (!(await stillApproved().catch(() => false)) || !admittedNow())
         return { at: at.toISOString(), trigger, outcome: 'skipped' }
+      const batch = held?.()
+      if (batch === null)
+        return {
+          at: at.toISOString(),
+          trigger,
+          outcome: 'skipped',
+          message: 'Schedule was cancelled.',
+        }
+      const cause = batch === undefined ? undefined : describeBatch(batch)
       const name = `${def.name} · ${clock(at)}`
       const prompt = runPrompt(
         def,
@@ -700,9 +709,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         entry.path,
         (s) => ({
           ...s,
-          ...(trigger === 'manual' && record.outcome !== 'started'
-            ? {}
-            : { lastRun: at.toISOString() }),
+          ...(trigger === 'schedule' || record.outcome === 'started'
+            ? { lastRun: at.toISOString() }
+            : {}),
           runs: addRunMergingRepeatedSkip(s.runs, record),
         }),
         admittedNow,
@@ -934,10 +943,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         await fire(
           vault,
           entry as ValidEntry,
-          'schedule',
-          true,
-          late,
-          undefined,
+          { trigger: 'schedule', floored: true, due: late },
           epoch,
           admittedGenerations.get(entry.path) ?? 0,
         )
@@ -1007,15 +1013,20 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
       const latest = latestStarted((await stateOf(vault.remote))[entry.path]?.runs ?? [])
       if (attached !== vault || !valid(epoch)) return
-      const batch = router.due(entry.path, at.getTime())
-      if (batch === null || firing.has(entry.path)) continue
+      if (router.due(entry.path, at.getTime()) === null || firing.has(entry.path)) continue
       const ask = { trigger: 'event' as const, at, floored: true }
       if (refusalOf(entry.parsed.def, latest, deps.sessions.sessions(), ask) !== null) continue
-      router.take(entry.path)
       firing.add(entry.path)
       const generation = admittedGenerations.get(entry.path) ?? 0
+      const held = (): Batch | null => router.take(entry.path)
       try {
-        await fire(vault, entry, 'event', true, at, describeBatch(batch), epoch, generation)
+        await fire(
+          vault,
+          entry,
+          { trigger: 'event', floored: true, due: at, held },
+          epoch,
+          generation,
+        )
       } catch (err) {
         log(`${entry.path}: run failed: ${String(err)}`)
       } finally {
@@ -1215,10 +1226,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           fire(
             vault,
             entry as ValidEntry,
-            'manual',
-            door !== 'ui',
-            now(),
-            undefined,
+            { trigger: 'manual', floored: door !== 'ui', due: now() },
             epoch,
             generation,
           ),

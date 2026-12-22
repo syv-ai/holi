@@ -57,7 +57,7 @@ export interface TriggerRouter {
   running(path: string, working: boolean): void
   settle(path: string, span: { from: number; to: number } | null, now: number): number
   due(path: string, now: number): Batch | null
-  take(path: string): void
+  take(path: string): Batch | null
   reset(path: string): void
   keep(paths: ReadonlySet<string>): void
 }
@@ -210,7 +210,9 @@ export function createTriggerRouter(): TriggerRouter {
     },
 
     take(path) {
+      const batch = held.get(path)
       held.delete(path)
+      return batch === undefined ? null : { causes: [...batch.causes.values()] }
     },
 
     reset(path) {
