@@ -157,8 +157,11 @@ test('scrolling away and back retires captured hints without incoming output', a
       (target) => target.label === 'https://example.test/scroll',
     )
   }
-  await waitFor(() => expect(discover()).toHaveLength(1))
-  const target = discover()[0]!
+  const target = await waitFor(() => {
+    const targets = discover()
+    expect(targets).toHaveLength(1)
+    return targets[0]!
+  })
   const initialViewport = terminal.buffer.active.viewportY
   const initialInputs = structuredClone(fixture.send.mock.calls)
   const viewport = ui.container.querySelector('.xterm-viewport')!
@@ -174,9 +177,13 @@ test('scrolling away and back retires captured hints without incoming output', a
   })
   await waitFor(() => expect(terminal.buffer.active.viewportY).toBe(initialViewport))
   expect(activateHostHint(target)).toBe(false)
-  await waitFor(() => expect(discover()).toHaveLength(1))
+  const freshTarget = await waitFor(() => {
+    const targets = discover()
+    expect(targets).toHaveLength(1)
+    return targets[0]!
+  })
   expect(activateHostHint(target)).toBe(false)
-  expect(activateHostHint(discover()[0]!)).toBe(true)
+  expect(activateHostHint(freshTarget)).toBe(true)
   expect(fixture.openExternal).toHaveBeenCalledExactlyOnceWith('https://example.test/scroll')
   expect(fixture.send.mock.calls).toEqual(initialInputs)
 })
@@ -506,14 +513,20 @@ test.each(['pi', 'codex', 'claude', 'unknown'] as const)(
       )
     }
     if (provider === 'pi' || provider === 'codex' || provider === 'claude') {
-      await waitFor(() => expect(discover()).toHaveLength(1))
-      const target = discover()[0]!
+      const target = await waitFor(() => {
+        const targets = discover()
+        expect(targets).toHaveLength(1)
+        return targets[0]!
+      })
       expect(activateHostHint(target)).toBe(true)
       expect(fixture.openExternal).toHaveBeenCalledWith('https://example.test/pi-link')
       act(() => receivePtyData({ id: 'hint-terminal', data: ' queued' }))
       expect(activateHostHint(target)).toBe(false)
-      await waitFor(() => expect(discover()).toHaveLength(1))
-      const next = discover()[0]!
+      const next = await waitFor(() => {
+        const targets = discover()
+        expect(targets).toHaveLength(1)
+        return targets[0]!
+      })
       act(() => {
         store.set(agentTerminalsAtom, [])
         store.set(agentTerminalsAtom, [
