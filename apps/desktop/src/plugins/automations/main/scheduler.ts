@@ -51,10 +51,28 @@ export interface HoliContext {
   provider: AgentProviderId
   approval: string
   model?: string
-  allow: string[]
-  system: string
 }
 
+export type Launched = { ok: true; sessionId: string } | { ok: false; message: string }
+
+/** @public */
+export interface HoliRuns {
+  context(vault: SchedulerVault, id: string): Promise<HoliContext | { error: string }>
+  launch(
+    vault: SchedulerVault,
+    id: string,
+    args: {
+      approval: string
+      provider: AgentProviderId
+      name: string
+      prompt: string
+      model?: string
+      allow: readonly string[]
+    },
+  ): Promise<Launched>
+}
+
+const HOLIS_OFF = 'Holis are off in this vault.'
 const TICK_MS = 30_000
 const FIRST_TICK_MS = 5_000
 /** @public */
@@ -178,7 +196,7 @@ export interface SchedulerDeps {
       model?: string
       allow?: readonly string[]
       system?: string
-    }): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>
+    }): Promise<Launched>
     sessions(): SessionSummary[]
     stop(id: string): Promise<{ ok: true } | { ok: false; message: string }>
     watched(id: string): boolean | Promise<boolean>
@@ -186,7 +204,7 @@ export interface SchedulerDeps {
   }
   lastTurnAt?: (jobId: string) => Promise<number | null>
   emit(remote: string, name: string, payload: unknown): void
-  holi?(vault: SchedulerVault, id: string): Promise<HoliContext | { error: string }>
+  holi?: HoliRuns
   workLog?: (root: string, at: Date, text: string) => Promise<void>
   tell?: (event: VaultEvent) => void
   now?: () => Date
@@ -382,6 +400,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       )
     return track(work())
   }
+  const launchAs = async (...args: Parameters<HoliRuns['launch']>): Promise<Launched> => {
+    if (deps.holi === undefined) return { ok: false, message: HOLIS_OFF }
+    try {
+      return await deps.holi.launch(...args)
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err) }
+    }
+  }
   const stopLate = async (id: string): Promise<void> => {
     try {
       const result = await deps.sessions.stop(id)
@@ -456,8 +482,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         if (id === undefined) return { ...e, provider: await deps.provider(vault.root) }
         const holi =
           deps.holi === undefined
-            ? { error: 'Holis are off in this vault.' }
-            : await deps.holi(vault, id).catch((err: unknown) => ({
+            ? { error: HOLIS_OFF }
+            : await deps.holi.context(vault, id).catch((err: unknown) => ({
                 error: err instanceof Error ? err.message : String(err),
               }))
         return {
@@ -596,28 +622,37 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           }
         if (!stopped.ok) throw new Error(stopped.message)
       }
-      const holi = entry.holi !== undefined && 'system' in entry.holi ? entry.holi : undefined
+      const holi = entry.holi !== undefined && 'approval' in entry.holi ? entry.holi : undefined
       const { provider } = entry
       const requestedModel = def.model ?? holi?.model
       const model = provider === 'pi' && !requestedModel?.includes('/') ? undefined : requestedModel
       if (!(await stillApproved().catch(() => false)) || !admittedNow())
         return { at: at.toISOString(), trigger, outcome: 'skipped' }
-      const res = await deps.sessions.launch({
-        name: `${def.name} · ${clock(at)}`,
-        prompt: runPrompt(
-          def,
-          entry.path,
-          at,
-          previous === undefined ? null : new Date(previous.at),
-          cause,
-        ),
-        provider,
-        ...(model === undefined ? {} : { model }),
-        ...(provider === 'pi'
-          ? {}
-          : { allow: [...new Set([...def.allow, ...(holi?.allow ?? [])])] }),
-        ...(holi === undefined ? {} : { system: holi.system }),
-      })
+      const name = `${def.name} · ${clock(at)}`
+      const prompt = runPrompt(
+        def,
+        entry.path,
+        at,
+        previous === undefined ? null : new Date(previous.at),
+        cause,
+      )
+      const res =
+        holi === undefined
+          ? await deps.sessions.launch({
+              name,
+              prompt,
+              provider,
+              ...(model === undefined ? {} : { model }),
+              ...(provider === 'pi' ? {} : { allow: [...new Set(def.allow)] }),
+            })
+          : await launchAs(vault, holi.id, {
+              approval: holi.approval,
+              provider,
+              name,
+              prompt,
+              ...(model === undefined ? {} : { model }),
+              allow: def.allow,
+            })
       if (!(await stillApproved().catch(() => false)) || !admittedNow()) {
         if (res.ok) await stopLate(res.sessionId)
         return {
