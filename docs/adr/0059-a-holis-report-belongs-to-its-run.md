@@ -110,7 +110,7 @@ Known limits, the first three shared with ADR 0049:
   Holi arriving the same way at that path takes its jobs and its runs, and an old run can report
   on its own old record.
 - Jobs are matched by the Holi's id and runs are read by its path. When a one-file Holi
-  `solo.yaml` becomes the folder `solo/holi.yaml`, an old run is still known as the Holi's and
+  `.holi/holis/solo.yaml` becomes the folder `.holi/holis/solo/holi.yaml`, an old run is still known as the Holi's and
   keeps writing its memory, but its record stays under the old path, so its report is answered
   `UNAVAILABLE`.
 - A run recorded before Holis kept a Holi's jobs, which came with ADR 0049, has a record but no
