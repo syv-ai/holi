@@ -111,7 +111,13 @@ describe("an automation's Holi run", () => {
     const scout = (await call(A, 'holis.create', { name: 'Scout' })) as { id: string }
     const other = (await call(A, 'holis.create', { name: 'Other' })) as { id: string; dir: string }
     const saved = (await call(A, 'schedules.save', {
-      draft: { name: 'Digest', crons: ['0 * * * *'], prompt: 'Read notes.', holi: scout.id },
+      draft: {
+        name: 'Digest',
+        crons: ['0 * * * *'],
+        prompt: 'Read the digest notes.',
+        allow: ['Read(digest/**)'],
+        holi: scout.id,
+      },
     })) as { path: string; fingerprint: string }
     await call(A, 'schedules.enable', { schedule: saved.path, fingerprint: saved.fingerprint })
     adapters.run.mockImplementation(async (_bin, args) =>
@@ -121,6 +127,19 @@ describe("an automation's Holi run", () => {
       outcome: 'started',
       jobId: 'abc12345',
     })
+    const started = adapters.run.mock.calls
+      .filter(([, args]) => args.includes('--bg'))
+      .map(([, args]) => args.join('\n'))
+    expect(started).toHaveLength(1)
+    for (const part of [
+      'Digest',
+      'Read the digest notes.',
+      'Read(digest/**)',
+      `holi holis remember ${scout.id}`,
+      `\`${scout.id}\``,
+    ]) {
+      expect(started[0]).toContain(part)
+    }
     const remember = (holi: string) =>
       capabilities.dispatch({
         door: 'cli',

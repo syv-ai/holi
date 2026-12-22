@@ -7,6 +7,7 @@ import {
   createScheduler,
   parseSchedulesFile,
   type HoliContext,
+  type Launched,
   type SessionSummary,
 } from './scheduler'
 
@@ -53,7 +54,7 @@ export const automationsMain: MainPlugin = {
                 ...args,
                 provider,
                 ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
-              }))) as { ok: true; sessionId: string } | { ok: false; message: string },
+              }))) as Launched,
         sessions: () => live,
         stop: async (id) => {
           if (ctx.activationSignal.aborted && !draining) await drainStarted
@@ -72,8 +73,7 @@ export const automationsMain: MainPlugin = {
         context: async (_vault, id) =>
           (await ctx.call('holis.context', { holi: id })) as HoliContext,
         launch: async (_vault, id, args) =>
-          (await ctx.call('holis.run', { holi: id, ...args })) as
-            { ok: true; sessionId: string } | { ok: false; message: string },
+          (await ctx.call('holis.run', { holi: id, ...args })) as Launched,
       },
       tell: (event) => ctx.events.emit(event),
       lastTurnAt: async (jobId) => {

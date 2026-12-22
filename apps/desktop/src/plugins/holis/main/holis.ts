@@ -57,6 +57,7 @@ interface HoliState {
   approved?: string
   runs: HoliRun[]
   jobs?: string[]
+  retired?: string[]
 }
 
 export type HolisFile = Record<string, Record<string, HoliState>>
@@ -102,7 +103,7 @@ export interface HoliRunArgs {
   allow: readonly string[]
 }
 
-type Launched = { ok: true; sessionId: string } | { ok: false; message: string }
+export type Launched = { ok: true; sessionId: string } | { ok: false; message: string }
 
 export function parseHolisFile(raw: unknown): HolisFile {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
@@ -123,13 +124,17 @@ export function parseHolisFile(raw: unknown): HolisFile {
               typeof (r as HoliRun).path === 'string',
           )
         : []
-      const jobs = Array.isArray(v['jobs'])
-        ? (v['jobs'] as unknown[]).filter((j): j is string => typeof j === 'string')
-        : []
+      const ids = (key: 'jobs' | 'retired'): string[] =>
+        Array.isArray(v[key])
+          ? (v[key] as unknown[]).filter((j): j is string => typeof j === 'string')
+          : []
+      const jobs = ids('jobs')
+      const retired = ids('retired')
       holis[path] = {
         ...(typeof v['approved'] === 'string' ? { approved: v['approved'] } : {}),
         runs,
         ...(jobs.length === 0 ? {} : { jobs }),
+        ...(retired.length === 0 ? {} : { retired }),
       }
     }
     out[remote] = holis
@@ -159,7 +164,7 @@ export interface HolisDeps {
     model?: string
     allow?: readonly string[]
     system?: string
-  }): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>
+  }): Promise<Launched>
   cleanupLaunch?(vault: HolisVault, sessionId: string): Promise<void>
   emit(remote: string, name: string, payload: unknown): void
   needsYou?(n: NeedsYou, lease: () => boolean): void
@@ -421,13 +426,20 @@ export function createHolis(deps: HolisDeps): Holis {
     admit(async () => {
       const holi = await holiOf(vault, ref)
       if (job !== null) {
-        const owners = Object.entries(await stateOf(vault.remote))
-          .filter(([, state]) => state.jobs?.includes(job) === true)
-          .map(([path]) => path)
-        if (owners.length > 0 && !owners.includes(holi.path)) {
+        const states = Object.entries(await stateOf(vault.remote))
+        if (states.some(([, state]) => state.retired?.includes(job) === true)) {
           throw new CapabilityError(
             'FORBIDDEN',
-            `This run is the Holi ${holiIdOf(owners[0]!)}: it keeps its own memory, not ${holi.id}'s.`,
+            `This run's Holi has been removed: it does not write ${holi.id}'s memory.`,
+          )
+        }
+        const owners = states
+          .filter(([, state]) => state.jobs?.includes(job) === true)
+          .map(([path]) => holiIdOf(path))
+        if (owners.length > 0 && !owners.includes(holi.id)) {
+          throw new CapabilityError(
+            'FORBIDDEN',
+            `This run is the Holi ${owners[0]}: it keeps its own memory, not ${holi.id}'s.`,
           )
         }
       }
@@ -604,7 +616,7 @@ export function createHolis(deps: HolisDeps): Holis {
       const entry = valid(find(await readHolis(vault.root), ref))
       const def = entry.parsed.def
       if (approvalOf(entry, args.provider) !== args.approval) {
-        return { ok: false, message: `${def.name} changed since this was approved.` }
+        return { ok: false, message: `The Holi ${def.id} changed since this was approved.` }
       }
       const system = await systemFor(vault, entry, false)
       assertActive()
@@ -629,8 +641,17 @@ export function createHolis(deps: HolisDeps): Holis {
           jobs: jobsWith(s.jobs, res.sessionId),
         }))
       } catch (error) {
-        await cleanup(vault, res.sessionId)
-        throw error
+        const why = error instanceof Error ? error.message : String(error)
+        const stopped = await cleanup(vault, res.sessionId).then(
+          () => true,
+          () => false,
+        )
+        return {
+          ok: false,
+          message: stopped
+            ? `The run could not be recorded as the Holi ${def.id}'s, so it was stopped: ${why}`
+            : `The run could not be recorded as the Holi ${def.id}'s and could not be stopped; session ${res.sessionId} is still running: ${why}`,
+        }
       }
       return res
     },
@@ -722,10 +743,11 @@ export function createHolis(deps: HolisDeps): Holis {
       await rm(join(vault.root, target), { recursive: true, force: true })
       await deps.store.update((file) => {
         const { [entry.path]: gone, ...rest } = file[vault.remote] ?? {}
-        const jobs = gone?.jobs ?? []
+        const retired = [...(gone?.jobs ?? []), ...(gone?.retired ?? [])].slice(0, JOBS_KEPT)
         return {
           ...file,
-          [vault.remote]: jobs.length === 0 ? rest : { ...rest, [entry.path]: { runs: [], jobs } },
+          [vault.remote]:
+            retired.length === 0 ? rest : { ...rest, [entry.path]: { runs: [], retired } },
         }
       })
       changed(vault.remote)

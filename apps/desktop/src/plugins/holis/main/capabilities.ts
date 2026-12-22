@@ -117,7 +117,7 @@ function runParam(raw: unknown): { holi: string; args: HoliRunArgs } {
   }
 }
 
-const hitLine = (h: MemoryHit): string => h.line
+const hitLine = (h: MemoryHit): string => `${h.file}\t${h.line}`
 
 export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
   const now = deps.now ?? (() => new Date())

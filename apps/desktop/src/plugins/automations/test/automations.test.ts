@@ -34,6 +34,7 @@ let launched: {
   system?: string
 }[]
 let holis: Record<string, HoliContext>
+let holiLaunchFault: Error | null
 let holiLaunched: {
   id: string
   args: Parameters<NonNullable<SchedulerDeps['holi']>['launch']>[2]
@@ -92,6 +93,7 @@ function make(
         return context ?? { error: `No Holi ${id}` }
       },
       launch: async (_vault, id, args) => {
+        if (holiLaunchFault !== null) throw holiLaunchFault
         holiLaunched.push({ id, args })
         return { ok: true, sessionId: `holi${holiLaunched.length}` }
       },
@@ -124,6 +126,7 @@ beforeEach(async () => {
   live = []
   stopped = []
   holiLaunched = []
+  holiLaunchFault = null
   watched = new Set()
   launchFails = null
   selectedProvider = 'claude'
@@ -775,18 +778,48 @@ describe('automations a Holi carries out', () => {
 
   it('hands the run to the Holi with its approval and model, and asks again when its soul changes', async () => {
     holis['assistant'] = HOLI
-    await writeSchedule('digest.local.md', "cron: '0 * * * *'\nholi: assistant")
-    const [s] = await scheduler.list(vault())
+    await writeSchedule('plain.local.md', "cron: '0 * * * *'\nallow:\n  - Read")
+    await writeSchedule('digest.local.md', "cron: '0 * * * *'\nholi: assistant\nallow:\n  - Read")
+    const s = (await scheduler.list(vault())).find((entry) => entry.holi === 'assistant')
     expect(s).toMatchObject({ holi: 'assistant', holiName: 'Assistant', crons: ['0 * * * *'] })
     await scheduler.enable(vault(), 'digest', s!.fingerprint!)
+    await scheduler.enable(vault(), 'plain')
+    await scheduler.run(vault(), 'plain')
     await scheduler.run(vault(), 'digest')
+    expect(launched).toHaveLength(1)
+    const plain = launched[0]!
     expect(holiLaunched).toMatchObject([
-      { id: 'assistant', args: { model: 'opus', approval: HOLI.approval, provider: 'claude' } },
+      {
+        id: 'assistant',
+        args: {
+          model: 'opus',
+          approval: HOLI.approval,
+          provider: 'claude',
+          allow: plain.allow,
+          name: plain.name.replace('plain', 'digest'),
+          prompt: plain.prompt.replaceAll('plain', 'digest'),
+        },
+      },
     ])
-    expect(launched).toEqual([])
-    expect((await scheduler.list(vault()))[0]!.runs[0]).toMatchObject({ jobId: 'holi1' })
+    const digest = async () =>
+      (await scheduler.list(vault())).find((entry) => entry.holi === 'assistant')!
+    expect((await digest()).runs[0]).toMatchObject({ jobId: 'holi1' })
     holis['assistant'] = { ...HOLI, approval: '{"instructions":"Send mail."}' }
-    expect((await scheduler.list(vault()))[0]!.status).toBe('changed')
+    expect((await digest()).status).toBe('changed')
+  })
+
+  it('records a Holi run that threw as failed, with what it said, and starts no session of its own', async () => {
+    holis['assistant'] = HOLI
+    await writeSchedule('digest.local.md', "cron: '0 * * * *'\nholi: assistant")
+    await scheduler.enable(vault(), 'digest')
+    holiLaunchFault = new Error('session abc12345 is still running')
+    const record = await scheduler.run(vault(), 'digest')
+    expect(record).toMatchObject({ outcome: 'failed', message: holiLaunchFault.message })
+    expect(launched).toEqual([])
+    const [listed] = await scheduler.list(vault())
+    expect(listed!.runs[0]).toMatchObject({ outcome: 'failed' })
+    expect(listed!.lastRun).toBeDefined()
+    expect(workLog.join('\n')).toContain(holiLaunchFault.message)
   })
 
   it('launches with the provider returned by Holi approval even if settings change afterward', async () => {

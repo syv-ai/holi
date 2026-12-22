@@ -6,10 +6,7 @@ const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\
 
 export function defuseTags(text: string, tags: readonly string[]): string {
   const names = tags.map(literal).join('|')
-  const tag = new RegExp(
-    `<(?=\\s*\\/?\\s*(?:${names})(?:(?:\\s[^<>]*)?>|\\s*\\/\\s*>|\\s*$))`,
-    'gi',
-  )
+  const tag = new RegExp(`<(?=\\s*(?:\\/\\s*)?(?:${names})(?![\\w-]))`, 'gi')
   return text.replace(tag, '&lt;')
 }
 

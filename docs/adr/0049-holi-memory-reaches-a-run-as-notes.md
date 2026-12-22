@@ -53,36 +53,49 @@ For how main learns that an automation's run is a Holi's:
 
 ## Decision
 
-**Memory text is fenced wherever it reaches a run.** `fenceId` and `defuseTags` in
-`packages/shared/src/untrusted.ts` are the two parts of `fenceUntrusted`, now exported. A memory
-block is `<memory id="…">` to `</memory id="…">` with an id drawn for that block, and inside it a
-tag named `soul`, `memory_rules` or `memory` has its `<` written as `&lt;`. Three places build one:
+**Memory text is fenced wherever these commands and the prompt hand it to a run.** `fenceId` and
+`defuseTags` in `packages/shared/src/untrusted.ts` are the two parts of `fenceUntrusted`, now
+exported. A memory block is `<memory id="…">` to `</memory id="…">` with an id drawn for that
+block, and inside it the `<` of a tag named `soul`, `memory_rules` or `memory` is written `&lt;`.
+Four places build one:
 
 - `holiSystemPrompt`, around the loaded `MEMORY.md` and Holi's own lines about it.
-- `recall`, around the file it prints (`fenceNotes`), with the file's name as an attribute.
-- `search`, around each line it finds, so a line picked out of `--json` still carries its marking.
-  Its text output is those blocks alone.
+- `recall`, around the file it prints.
+- `search`, around each line it finds, on one line, so a line picked out of `--json` still carries
+  its marking.
+- `forget`, around the line it removed and prints back.
 
 A closing tag in the text therefore cannot be the block's: it is defused, and a lookalike spelling
-does not carry an id no earlier run could have read. The prompt tells the run so. The person's
-terminal sees the same fenced output from `recall` and `search`, as it does from the Google
-commands; the Holi's page reads the files through `holis.files`, unfenced. Nothing changes at write
-time, and `MEMORY.md` keeps what was typed.
+does not carry an id no earlier run could have read. The prompt says so of its own block, and the
+memory rules in the prompt say that what the commands print back is notes between `memory` tags.
+The person's terminal sees the same fenced output, as it does from the Google commands; the Holi's
+page reads the files through `holis.files`, unfenced. Nothing changes at write time, and
+`MEMORY.md` keeps what was typed.
 
-**What counts as a tag.** `defuseTags` matches `<`, an optional `/`, one of the names in any case,
-and then either `>`, whitespace and anything up to the next `>`, `/>`, or the end of the text.
-Whitespace may surround the `/`. `<memory_limit>`, `<soulmate>`, `Vec<MemoryRules>` and
-`cache < memory size` are left alone. `List<Memory>` is a tag of that name and is defused, and so
-is `a < memory and b > c`, where a `>` follows later. `fenceUntrusted` uses the same function, so
-its match narrowed the same way: `<untrustedly>` is no longer rewritten.
+**What counts as a tag.** `defuseTags` matches `<`, any whitespace, an optional `/` and whitespace,
+and one of the names in any case, when the next character is not a letter, digit, underscore or
+dash. What follows the name does not matter, so no attribute, missing `>` or odd character lets a
+tag through. `<memory_limit>`, `<memory-map>`, `<soulmate>` and `Vec<MemoryRules>` are left alone;
+`List<Memory>` and `cache < memory size` are defused. The names are escaped, and the pattern has one
+way to read a run of whitespace, so its time grows with the length of the text. `fenceUntrusted`
+uses the same function. Against what it did before, it no longer rewrites a longer name that starts
+with `untrusted` (`<untrustedly>`, `<untrusted_x>`, `<untrusted-x>`) and rewrites everything else
+it did.
+
+**File names are shown encoded.** A name from `memory/` reaches a run in a block's `file` attribute
+and in `search`'s `file` field and first column. Each path segment is percent-encoded
+(`encodeURIComponent`), so `memory/nordlys.md` reads as it is and a name holding a space, `<`, `"`,
+a line break or a letter outside ASCII reads as its bytes. Two different names never read the
+same.
 
 **The prompt lists only the topic notes the commands can name.** `holiSystemPrompt` is given the
 topics `topicName` accepts (letters, digits, spaces, dots, underscores and dashes), which are the
 ones `recall --topic` can read. A file in `memory/` named otherwise, by hand, stays out of the
-prompt, where its name would be text nobody approved. It is still listed by `holis.files` for the
-Holi's page and still read by `search`, whose block carries its name with everything but letters,
-digits, spaces, dots, underscores, slashes and dashes removed. `recall` cannot read it; that is
-unchanged.
+prompt. It is still listed by `holis.files` for the Holi's page and still read by `search`.
+`recall` cannot read it; that is unchanged.
+
+**`revise` and `forget` find a line by what the run was shown.** When the text to find matches no
+line as typed, it is tried once more with `&lt;` read as `<`.
 
 **The soul is left as it is.** It is the approved text and already the instructions; a soul that
 closes its own block gains nothing it did not have, and what it says is what the person was shown.
@@ -94,13 +107,24 @@ agent plugin's `vaultSandbox` recognises these rules, and the report rule, as on
 both read the id grammar from the one definition.
 
 **Holis starts every run of a Holi and records its job.** A send does it in `Holis.send`. An
-automation's run goes through `Holis.run` (`holis.run`, UI door, so a run cannot call it): it
-checks the approval text the scheduler turned the automation on with against the Holi as it is now,
-builds the system prompt, adds the Holi's rules and its memory rules to the automation's own,
-launches, and records the job, stopping the run if the record cannot be written. `holis.context`
-answers the Holi's name, agent, approval text and model, and no longer the system prompt or rules,
-so the scheduler has nothing to launch a Holi's run with except `Holis.run`. Its dependency is one
-object, `HoliRuns`, with `context` and `launch` both required.
+automation's run goes through `Holis.run` (`holis.run`, UI door, so a run cannot call it). It
+compares the approval text the caller sends with the Holi's text as its files are now, for the
+agent the caller names, and starts nothing when they differ. It then builds the system prompt, adds
+the Holi's rules and its memory rules to the caller's own (none of them on Pi), launches on that
+agent, and records the job. When the record cannot be written it stops the run and answers a
+failure; when the stop fails too, the failure names the session that is still running.
+
+`Holis.run` does not look at whether this machine approved the Holi. For an automation that stays
+the scheduler's: turning the automation on records a fingerprint that includes the Holi's approval
+text, and the scheduler runs only an automation whose fingerprint still matches. The UI door could
+already start a session with any prompt, system prompt and rules through `agent.launch`, so
+`holis.run` gives the renderer nothing it lacked.
+
+`holis.context` answers the Holi's id, name, agent, approval text and model, and no longer the
+system prompt or rules, so the scheduler has nothing to launch a Holi's run with except
+`Holis.run`. Its dependency is one object, `HoliRuns`, with `context` and `launch` both required. A
+launch that throws is recorded as a failed run with what it said, like one that answers a failure,
+so the moment is used up and the next check does not try again.
 
 **Main refuses a known run that writes another Holi's memory.** `holis.remember`, `revise` and
 `forget` take the calling session's job through the CLI door's `job` binding (`CliSpec.job`, as the
@@ -114,15 +138,19 @@ required. Its callers:
 `Holis.reading` is the other way to a Holi's files and takes no job: `holis.files`, `holis.recall`
 and `holis.search`.
 
-For a job that is not null, `writing` looks it up among the jobs recorded for the vault's Holis
-(`jobs` in `userData/holis.json`, the `JOBS_KEPT` latest per Holi). A job recorded for one Holi that
-writes another's memory is refused with `FORBIDDEN` before the memory is read. Removing a Holi drops
-its approval and runs but keeps its recorded jobs, so a run still going after its Holi is gone stays
-a known run and is refused the same way.
+For a job that is not null, `writing` looks it up in `userData/holis.json`, where each Holi file's
+entry holds `jobs`, the `JOBS_KEPT` latest it was started with. Memory belongs to a Holi's id, which
+is what names its folder, so a job is the run of the Holi whose id its entry's path gives: a
+one-file Holi turned into a folder keeps its runs. A job recorded for another id is refused with
+`FORBIDDEN` before the memory is read.
 
-A null job (the person's terminal, anything that is not a Claude Code job) and a job recorded for no
-Holi (a plain agent session, an automation without a Holi) are not refused. Holi gives neither the
-memory rules.
+Removing a Holi drops its approval and runs and moves its jobs to `retired` on the same entry, at
+most `JOBS_KEPT` of them. A retired job is refused every memory write. A new Holi made later with
+the same id starts with no jobs of its own, so the old run cannot write the new one's memory.
+
+A null job (the person's terminal, anything that is not a Claude Code job) and a job recorded
+nowhere (a plain agent session, an automation without a Holi) are not refused. Holi gives neither
+the memory rules.
 
 **Reads are not scoped in main.** A Holi's memory is committed vault content that a run's own file
 tools can open, so refusing `recall` for another Holi would protect nothing. What it prints is
@@ -131,10 +159,15 @@ fenced whoever asks.
 ## Consequences
 
 A remembered line that spells one of the three tags reaches a run with `&lt;` in place of the tag's
-`<`. To `revise` or `forget` such a line the run quotes other words of it.
+`<`, and so does ordinary text such as `cache < memory size`.
 
-`search` no longer prints the file name as a column before each line; it is the block's `file`
-attribute. `--json` keeps `file` and `line`, with `line` fenced.
+Format changes for anything that reads the commands' output:
+
+- `recall` prints the file between a `<memory …>` line and a `</memory …>` line.
+- `search` still prints `file<TAB>line`, one line a hit. The line is wrapped in its block, and a
+  file name with anything but ASCII letters, digits and `-_.!~*'()` in it is percent-encoded.
+  `--json` carries the same two values.
+- `forget` prints `forgot: ` and the removed line in its block.
 
 Known limits:
 
@@ -145,7 +178,10 @@ Known limits:
   id has not been checked against a live session, and neither has whether a rule for `proposal`
   also matches `proposal-2`. Main refuses both when it knows the run.
 - Main does not know a run in the moment between its start and its job being recorded, a run
-  resumed into a new job, or a run older than the `JOBS_KEPT` jobs kept for its Holi.
+  resumed into a new job, or a run older than the `JOBS_KEPT` jobs kept for its Holi or for a
+  removed one.
+- A Holi deleted by hand or by a pull, not through Holi, keeps its entry and its jobs. Its runs stay
+  known as that id's, and a Holi made later with that id takes them as its own.
 - On Pi neither half applies. Holi sends a Pi run no allow rules, and the Pi run's environment
   carries no `$CLAUDE_JOB_DIR`, so its `holi` commands name no job. A Pi run of one Holi can write
   another Holi's memory. This change does not alter Pi.
