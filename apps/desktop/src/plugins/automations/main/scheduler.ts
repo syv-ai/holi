@@ -566,7 +566,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     cause: string | undefined,
     epoch: number,
     generation: number,
-    scheduled?: { continuity: number; awakeSince: number },
+    scheduled?: { continuity: number },
   ): Promise<RunRecord> {
     const launchOwned = (): boolean =>
       valid(epoch) && (generations.get(entry.path) ?? 0) === generation
@@ -638,8 +638,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const launchAt = now()
       if (
         scheduled !== undefined &&
-        launchAt.getTime() - due.getTime() >
-          Math.max((def.catchUpMinutes ?? 0) * 60_000, ON_TIME_GRACE_MS)
+        def.catchUpMinutes !== undefined &&
+        launchAt.getTime() - due.getTime() > Math.max(def.catchUpMinutes * 60_000, ON_TIME_GRACE_MS)
       ) {
         const skipped: RunRecord = {
           at: due.toISOString(),
@@ -924,8 +924,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (!continuouslyAwake() || attached !== vault) return
       const late = latestDue(when, since, at) ?? due
       if (
-        ((def.catchUpMinutes === undefined || def.catchUpMinutes === 0) &&
-          late.getTime() < admittedAwakeSince) ||
+        (def.catchUpMinutes === 0 && late.getTime() < admittedAwakeSince) ||
         (def.catchUpMinutes !== undefined &&
           at.getTime() - late.getTime() > Math.max(def.catchUpMinutes * 60_000, ON_TIME_GRACE_MS))
       ) {
@@ -953,7 +952,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           undefined,
           epoch,
           admittedGenerations.get(entry.path) ?? 0,
-          { continuity: admittedContinuity, awakeSince: admittedAwakeSince },
+          { continuity: admittedContinuity },
         )
       } catch (err) {
         log(`${entry.path}: run failed: ${String(err)}`)
