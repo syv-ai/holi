@@ -13,6 +13,7 @@ import {
   createScheduler,
   parseSchedulesFile,
   RUNS_KEPT,
+  WATCH_GAP_MS,
   type HoliContext,
   type Scheduler,
   type SchedulerDeps,
@@ -946,6 +947,83 @@ describe('automations a Holi carries out', () => {
     clock = new Date(2026, 9, 10, 9, 10)
     await scheduler.tick()
     expect(launched).toHaveLength(1)
+  })
+
+  describe('a schedule that does not catch up', () => {
+    const NINE = "cron: '0 9 * * *'\ncatch-up: none"
+    const nine = new Date(2026, 9, 9, 9, 0)
+    const after = (from: Date, ms: number) => new Date(from.getTime() + ms)
+    const digestRuns = async () =>
+      (await scheduler.list(vault())).find((entry) => entry.slug === 'digest')!.runs
+
+    const enableDigest = async () => {
+      await writeSchedule('digest.local.md', NINE)
+      await scheduler.enable(vault(), 'digest')
+    }
+
+    const checkUntil = async (from: Date, to: Date) => {
+      for (let t = from; t.getTime() <= to.getTime(); t = after(t, WATCH_GAP_MS / 2)) {
+        clock = t
+        await scheduler.tick()
+      }
+    }
+
+    it('runs a moment that comes due between two checks', async () => {
+      await enableDigest()
+      await checkUntil(after(nine, -WATCH_GAP_MS - 1_000), after(nine, WATCH_GAP_MS))
+      expect(launched).toHaveLength(1)
+      expect((await digestRuns())[0]).toMatchObject({ outcome: 'started' })
+    })
+
+    it('runs a moment that comes due between the vault opening and its first check', async () => {
+      await enableDigest()
+      clock = after(nine, -1_000)
+      scheduler.attach(vault())
+      clock = after(nine, 1_000)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+    })
+
+    it('runs a moment that comes due while a slow check is still going', async () => {
+      const slow = after(nine, 5 * WATCH_GAP_MS)
+      await scheduler.dispose()
+      scheduler = make({
+        async launch(args) {
+          launched.push(args)
+          clock = slow
+          return { ok: true, sessionId: `job${launched.length}` }
+        },
+      })
+      scheduler.attach(vault())
+      await writeSchedule('before.local.md', "cron: '59 8 * * *'")
+      await scheduler.enable(vault(), 'before')
+      await enableDigest()
+      clock = after(nine, -1_000)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      clock = after(slow, 1_000)
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+    })
+
+    it('skips a moment that passed while nothing was checking', async () => {
+      await enableDigest()
+      await checkUntil(after(nine, -2 * WATCH_GAP_MS), after(nine, -1_000))
+      clock = after(nine, WATCH_GAP_MS)
+      await scheduler.tick()
+      expect(launched).toEqual([])
+      expect((await digestRuns())[0]).toMatchObject({ outcome: 'skipped', at: nine.toISOString() })
+    })
+
+    it('skips a moment that passed before the vault was opened', async () => {
+      await enableDigest()
+      scheduler.detach()
+      clock = after(nine, 1_000)
+      scheduler.attach(vault())
+      await scheduler.tick()
+      expect(launched).toEqual([])
+      expect((await digestRuns())[0]).toMatchObject({ outcome: 'skipped' })
+    })
   })
 
   it('writes a new automation from the editor, and edits one in place', async () => {
