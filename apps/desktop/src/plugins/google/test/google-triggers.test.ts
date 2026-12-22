@@ -110,9 +110,7 @@ describe('account-scoped trigger baselines', () => {
       await vi.advanceTimersByTimeAsync(100)
       setPage([newer, arrival])
       await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted.slice(2)).toEqual([
-        expect.objectContaining({ id: arrival.id, source: 'mail' }),
-      ])
+      expect(r.emitted).toHaveLength(2)
     } finally {
       stop()
     }
@@ -399,117 +397,195 @@ describe('account-scoped trigger baselines', () => {
   })
 })
 
-describe('what a mail trigger takes for new on a query longer than its page', () => {
+describe('what a mail trigger takes for new', () => {
   const at = (id: string, minute: number, messageCount = 1): MailThreadSummary => ({
     ...thread(id),
     messageCount,
     date: new Date(Date.UTC(2026, 10, 13, 12, minute)).toISOString(),
   })
-  const [t50, t40, t30, t20, t10] = [50, 40, 30, 20, 10].map((m) => at(`t${m}`, m)) as [
-    MailThreadSummary,
-    MailThreadSummary,
-    MailThreadSummary,
-    MailThreadSummary,
-    MailThreadSummary,
-  ]
-  const [n90, n80, n70, n60] = [90, 80, 70, 60].map((m) => at(`n${m}`, m)) as [
-    MailThreadSummary,
-    MailThreadSummary,
-    MailThreadSummary,
-    MailThreadSummary,
-  ]
+  const undated = (id: string): MailThreadSummary => ({ ...thread(id), date: '' })
+  const t = (minute: number) => at(`t${minute}`, minute)
+  const n = (minute: number) => at(`n${minute}`, minute)
   type Look = {
     rows?: MailThreadSummary[]
     more?: boolean
-    unreadable?: MailThreadSummary[]
-    fires: MailThreadSummary[]
+    unreadable?: string[]
+    fires: string[]
   }
-  const more = (rows: MailThreadSummary[], fires: MailThreadSummary[] = []): Look => ({
+  const more = (rows: MailThreadSummary[], fires: string[] = [], unreadable?: string[]): Look => ({
     rows,
     more: true,
     fires,
+    unreadable,
   })
-  const whole = (rows: MailThreadSummary[], fires: MailThreadSummary[] = []): Look => ({
+  const whole = (rows: MailThreadSummary[], fires: string[] = [], unreadable?: string[]): Look => ({
     rows,
     fires,
+    unreadable,
   })
   const failed: Look = { fires: [] }
-  const baseline = more([t50, t40, t30])
-  const burst = more([n90, n80, n70], [n90, n80, n70])
+  const baseline = more([t(50), t(40), t(30)])
+  const burst = more([n(90), n(80), n(70)], ['n90', 'n80', 'n70'])
 
-  it.each<[string, Look[]]>([
+  it.each<[string, Look[], number?]>([
     [
-      'fires a thread that a burst pushed under the page before it was shown',
-      [baseline, burst, more([n80, n70, n60], [n60]), more([n70, n60, t50], [t50])],
+      'fires a thread a burst pushed under the page, and not the old page when it returns',
+      [baseline, burst, more([n(80), n(70), n(60)], ['n60']), more([n(70), n(60), t(50)])],
     ],
     [
       'fires a known thread whose new mail a burst pushed under the page',
-      [baseline, burst, more([n80, n70, at('t40', 55, 2)], [t40])],
+      [baseline, burst, more([n(80), n(70), at('t40', 55, 2)], ['t40'])],
     ],
     [
-      'does not take a thread that changed for the page carrying on',
+      'fires what a changed thread and a burst pushed under the page',
       [
         baseline,
-        more([at('t40', 95, 2), n90, n80], [t40, n90, n80]),
-        more([at('t40', 95, 2), n80, n70], [n70]),
-        more([at('t40', 95, 2), n70, n60], [n60]),
+        more([at('t40', 95, 2), n(90), n(80)], ['t40', 'n90', 'n80']),
+        more([at('t40', 95, 2), n(80), n(70)], ['n70']),
+        more([at('t40', 95, 2), n(70), n(60)], ['n60']),
       ],
     ],
     [
       'fires what failed looks let slip under the page',
-      [baseline, failed, failed, burst, more([n70, n60, t50], [n60, t50])],
+      [baseline, failed, failed, burst, more([n(70), n(60), t(50)], ['n60'])],
     ],
     [
-      'stays quiet again for threads shown since a burst',
-      [baseline, burst, more([at('m95', 95), n90, n80], [at('m95', 95)]), more([n90, n80, n70])],
-    ],
-    [
-      'stays quiet for threads the page came back down to after a burst',
+      'fires a thread two bursts kept under the page',
       [
         baseline,
         burst,
-        more([n70, t50, t40], [t50, t40]),
-        more([at('p95', 95), n70, t50], [at('p95', 95)]),
-        more([n70, t50, t40]),
+        more([at('m130', 130), at('m120', 120), at('m110', 110)], ['m130', 'm120', 'm110']),
+        more([n(80), n(70), at('h', 60)], ['h']),
       ],
     ],
     [
-      'stays quiet for a thread as old as the oldest one shown',
-      [more([t50, t40, at('a', 30)]), more([t40, at('a', 30), at('b', 30)])],
+      'fires a thread that shares its time with the oldest one on a later page',
+      [baseline, burst, more([n(80), n(70), at('h', 70)], ['h'])],
     ],
     [
-      'fires a thread newer than the oldest one shown',
-      [baseline, more([t50, t40, at('x', 35)], [at('x', 35)])],
+      'fires new mail that could not be read when it came and was then pushed under the page',
+      [
+        baseline,
+        more([n(60), t(50)], ['n60'], ['u']),
+        more([n(80), n(70), n(60)], ['n80', 'n70']),
+        more([n(70), n(60), at('u', 55)], ['u']),
+      ],
     ],
     [
-      'follows the page up, so a thread it left behind stays quiet',
-      [baseline, more([n70, n60, t50], [n70, n60]), more([n60, t50, t40])],
+      'fires a known thread whose new mail could not be read when it came',
+      [
+        baseline,
+        more([n(60), t(50)], ['n60'], ['t40']),
+        more([n(80), n(70), n(60)], ['n80', 'n70']),
+        more([n(70), n(60), at('t40', 55, 2)], ['t40']),
+      ],
+    ],
+    [
+      'fires a thread first read after the page stopped ending the query',
+      [
+        whole([]),
+        whole([at('a', 43)], ['a'], ['b']),
+        more([at('d', 46), at('c', 45), at('a', 43)], ['d', 'c']),
+        whole([at('d', 46), at('c', 45), at('b', 42)], ['b']),
+      ],
+    ],
+    [
+      'takes no floor from a first look that could read no thread',
+      [
+        more([], [], ['t50', 't40', 't30']),
+        more([n(60), t(50), t(40)], ['n60']),
+        more([n(60), t(50), at('x', 20)], ['x']),
+      ],
+    ],
+    [
+      'takes no floor from a first look without a readable date',
+      [
+        more([undated('a'), undated('b'), undated('c')]),
+        more([n(60), undated('a'), at('x', 20)], ['n60', 'x']),
+      ],
+    ],
+    [
+      'takes no floor from a first look that ends the query',
+      [whole([t(20), t(10)]), whole([t(20), t(10), at('old', 5)], ['old'])],
+    ],
+    [
+      'stays quiet for threads from under the first page, after a burst too',
+      [baseline, burst, more([t(40), t(30), t(20)]), more([t(30), t(20), t(10)])],
+    ],
+    [
+      'fires a known thread on a change that leaves it under the floor',
+      [baseline, more([t(50), t(40), at('t30', 30, 2)], ['t30'])],
+    ],
+    [
+      'remembers a thread from under the first page, so a change to it fires',
+      [baseline, more([t(40), t(30), t(20)]), more([t(40), t(30), at('t20', 20, 2)], ['t20'])],
+    ],
+    [
+      'forgets that a thread was unreadable at the first look once it is off the page',
+      [whole([], [], ['a']), whole([]), whole([at('a', 44, 2)], ['a'])],
+    ],
+    [
+      'stays quiet for a thread as old as the oldest one on the first page',
+      [more([t(50), t(40), at('a', 30)]), more([t(40), at('a', 30), at('b', 30)])],
+    ],
+    [
+      'fires a thread newer than the oldest one on the first page',
+      [baseline, more([t(50), t(40), at('x', 35)], ['x'])],
+    ],
+    [
+      'keeps the first floor when the page moves up',
+      [
+        baseline,
+        more([n(70), n(60), t(50)], ['n70', 'n60']),
+        more([n(60), t(50), t(40)]),
+        more([n(60), t(50), at('x', 45)], ['x']),
+      ],
+    ],
+    [
+      'keeps the first floor when the page moves down',
+      [baseline, more([t(40), t(30), t(20)]), more([t(40), t(30), at('y', 25)])],
+    ],
+    [
+      'keeps the first floor once the page ends the query',
+      [
+        baseline,
+        whole([t(50), t(40), at('under', 25)]),
+        whole([t(50), at('under', 25), at('late', 20)]),
+      ],
     ],
     [
       'keeps what it knew through a look that could read no thread',
+      [baseline, more([], [], ['t50', 't40', 't30']), more([t(40), t(30), t(20)])],
+    ],
+    [
+      'fires a thread that left the query only when it returns with new mail',
       [
-        baseline,
-        { rows: [], more: true, unreadable: [t50, t40, t30], fires: [] },
-        more([t40, t30, t20]),
+        whole([t(50), t(40)]),
+        whole([t(50)]),
+        whole([t(50), t(40)]),
+        whole([t(50)]),
+        whole([at('t40', 60, 2), t(50)], ['t40']),
       ],
     ],
     [
-      'fires a thread newer than a floor an unreadable thread was under',
+      'forgets the thread seen longest ago beyond what it may remember',
       [
-        baseline,
-        { rows: [t50, t40], more: true, unreadable: [t30], fires: [] },
-        more([t50, t40, at('x', 35)], [at('x', 35)]),
+        whole([t(50), t(40), t(30)]),
+        whole([n(90), n(80), n(70)], ['n90', 'n80', 'n70']),
+        whole([n(90), t(40), t(30)], ['t40']),
       ],
+      4,
     ],
     [
-      'knows the whole query once the page ends it',
-      [baseline, whole([t20, t10]), whole([t20, t10, at('old', 5)], [at('old', 5)])],
+      'counts a thread as seen each time it is on the page',
+      [
+        whole([t(50), t(40), t(30)]),
+        whole([n(70), n(60), t(50)], ['n70', 'n60']),
+        whole([n(70), n(60), t(50)]),
+      ],
+      4,
     ],
-    [
-      'stays quiet for a thread from under the floor at the look that first ends the query',
-      [baseline, whole([t50, t40, at('under', 25)])],
-    ],
-  ])('%s', async (_name, looks) => {
+  ])('%s', async (_name, looks, remembered) => {
     vi.useFakeTimers()
     const r = rig()
     const threads = vi.fn<GoogleData['threads']>()
@@ -518,6 +594,7 @@ describe('what a mail trigger takes for new on a query longer than its page', ()
       bind: async () => ({ data, isCurrent: async () => true }),
       overrides: async () => ({}),
       pollMs: 100,
+      remembered,
       log: () => {},
     })
     try {
@@ -529,7 +606,7 @@ describe('what a mail trigger takes for new on a query longer than its page', ()
             threads: look.rows,
             nextPageToken: look.more ? 'more' : null,
             syncedAt: '2026-11-13T13:00:00Z',
-            ...(look.unreadable ? { unreadableThreadIds: look.unreadable.map((t) => t.id) } : {}),
+            ...(look.unreadable ? { unreadableThreadIds: look.unreadable } : {}),
           })
         const from = r.emitted.length
         if (index === 0) r.announce()
@@ -538,7 +615,7 @@ describe('what a mail trigger takes for new on a query longer than its page', ()
           r.emitted.slice(from).map((event) => (event.type === 'happened' ? event.id : '')),
         )
       }
-      expect(fired).toEqual(looks.map((look) => look.fires.map((t) => t.id)))
+      expect(fired).toEqual(looks.map((look) => look.fires))
     } finally {
       await stop()
     }
