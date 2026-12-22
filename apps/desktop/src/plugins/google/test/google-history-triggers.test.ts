@@ -37,8 +37,9 @@ describe('Google mail history triggers', () => {
   it('emits added messages and keeps its cursor across a refreshed binding guard', async () => {
     vi.useFakeTimers()
     const r = rig()
-    let guard = async () => true
-    let historyCalls = 0
+    const data = {} as never
+    let revision = 0
+    let head = 101
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -46,19 +47,17 @@ describe('Google mail history triggers', () => {
         if (url.pathname.endsWith('/profile'))
           return Response.json({ historyId: '100', emailAddress: 'owner@example.test' })
         if (url.pathname.endsWith('/history')) {
-          historyCalls++
-          const added =
-            historyCalls === 1
-              ? [{ id: 'message-1', threadId: 'thread-1' }]
-              : historyCalls === 2
-                ? [{ id: 'message-2', threadId: 'thread-2' }]
-                : []
-          const response = Response.json({
-            historyId: String(100 + historyCalls),
-            history: added.length ? [{ messagesAdded: added.map((message) => ({ message })) }] : [],
+          const cursor = Number(url.searchParams.get('startHistoryId'))
+          const added = [
+            { at: 101, id: 'message-1', threadId: 'thread-1' },
+            { at: 102, id: 'message-2', threadId: 'thread-2' },
+          ]
+            .filter((message) => message.at > cursor && message.at <= head)
+            .map(({ id, threadId }) => ({ message: { id, threadId } }))
+          return Response.json({
+            historyId: String(head),
+            history: added.length ? [{ messagesAdded: added }] : [],
           })
-          if (historyCalls === 1) guard = async () => false
-          return response
         }
         if (url.pathname.endsWith('/messages/message-1'))
           return Response.json({
@@ -76,23 +75,20 @@ describe('Google mail history triggers', () => {
           })
         if (url.pathname.endsWith('/threads'))
           return Response.json({
-            threads: [
-              {
-                id:
-                  url.searchParams.get('q') === 'in:inbox'
-                    ? historyCalls === 1
-                      ? 'thread-1'
-                      : 'thread-2'
-                    : '',
-              },
-            ],
+            threads:
+              url.searchParams.get('q') === 'in:inbox'
+                ? [{ id: 'thread-1' }, { id: 'thread-2' }]
+                : [],
           })
         throw new Error('unexpected Google request')
       }),
     )
     const api = new GoogleApi({ accessToken: async () => 'offline-fixture-token' })
     const stop = startGoogleTriggers(r.ctx, {
-      bind: async () => ({ data: {} as never, api, isCurrent: () => guard() }),
+      bind: async () => {
+        const captured = revision
+        return { data, api, isCurrent: async () => captured === revision }
+      },
       overrides: async () => ({}),
       pollMs: 100,
     })
@@ -102,7 +98,8 @@ describe('Google mail history triggers', () => {
       expect(r.emitted).toEqual([
         expect.objectContaining({ source: 'mail', id: 'thread-1', version: 'message-1' }),
       ])
-      guard = async () => true
+      revision++
+      head = 102
       r.announce()
       await vi.advanceTimersByTimeAsync(100)
       expect(r.emitted).toEqual([

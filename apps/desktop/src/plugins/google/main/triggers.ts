@@ -8,7 +8,6 @@ import { type Moment, type TriggerInterest } from '@holi/shared'
 const POLL_MS = 5 * 60_000
 const AHEAD_MS = 25 * 3_600_000
 const BEHIND_MS = 3_600_000
-const THREADS = 25
 const INTEREST_MS = 3 * 60_000
 
 export interface GoogleTriggerDeps {
@@ -104,10 +103,14 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
       return
     }
     if (watch.detector === undefined) {
-      watch.detector = createMailTrigger({
+      const detector = createMailTrigger({
         api: binding.api,
         query: watch.query,
-        current: () => watch.currentCheck?.() ?? Promise.resolve(false),
+        current: async () => {
+          if (!owned(watch) || watch.detector !== detector || !watch.currentCheck) return false
+          const live = await watch.currentCheck()
+          return live && owned(watch) && watch.detector === detector
+        },
         happened: (arrival) => {
           if (!owned(watch)) return
           ctx.events.emit({
@@ -123,6 +126,7 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
         },
         log,
       })
+      watch.detector = detector
     }
     await watch.detector.poll()
   }

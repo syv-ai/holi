@@ -136,15 +136,19 @@ export const googleMain: MainPlugin = {
     const stopTriggers = startGoogleTriggers(ctx, {
       bind: async (connectionId) => {
         const binding = await accounts.bindingFor(ctx.remote, connectionId)
-        if (!binding) return null
-        const data = dataForSession(binding.session)
+        if (!binding || binding.session.accountSub === null) return null
+        const session = binding.session
+        const data = dataForSession(session)
         return {
           data,
-          api: accountApi(binding.session.accountSub!, (sub) => accounts.sessionForSub(sub))(),
+          api: accountApi(binding.session.accountSub, (sub) =>
+            accounts.sessionForSub(sub) === session ? session : null,
+          )(),
           isCurrent: async () => binding.isCurrent(),
         }
       },
       overrides: async () => (await readSettings(ctx.root)).calendars,
+      log: (message) => ctx.log('error', message),
     })
 
     const unsubscribeScheduled = scheduledSends.onChange((remote) => {
