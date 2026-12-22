@@ -117,13 +117,13 @@ start now, and why not: the previous run is working, it is waiting on the person
 `fire`, which every start goes through, asks it before it stops an idle previous session, so a
 refused start stops nothing. The router no longer holds any part of the rule.
 
-A batch of events is asked about twice. The check asks first, with the automation's state read
-again right then, and leaves a batch that may not start where it is, without a record. `fire`
-asks again, later and with a fresh read, and takes the batch from the trigger router
-(`take`, which hands it over) only after that answer, the stop of an idle previous session and
-the approval check have all passed, right before it launches. An event start that `fire` refuses
-changes nothing: no record, no `lastRun`, and the batch stays held with whatever was heard
-since. It is asked about again at every check.
+A batch of events is asked about in that one place too. The check only asks the trigger router
+whether a batch is due and hands the start to `fire`. `fire` asks `refusalOf` with a fresh read of
+the automation's state, and takes the batch from the router (`take`, which hands it over) only
+after that answer, the stop of an idle previous session and the approval check have all passed,
+right before it launches. An event start that `fire` refuses changes nothing: no record, no
+`lastRun`, and the batch stays held with whatever was heard since. It is asked about again at
+every check.
 
 The parser's check of one `cron` line stays as it was, as early feedback.
 
@@ -133,11 +133,16 @@ minutes ago. Repeats of it merge into one record, as ADR 0050 describes. A refus
 `holi schedules run` is recorded the same way, dated when it was asked, and the command prints
 `skipped:` and that line. Nothing is added to `schedules.json`.
 
-`lastRun` is where the next check looks for moments from. A clock moment the check looked at
+`lastRun` is where the next check looks for moments from. A clock moment that left a record
 moves it, whether the moment ran, failed to launch or was refused, so a refused moment is skipped
-and not run later. A Run now or an event start moves it only when a run started. One that was
-refused or failed to launch leaves it alone: moving it made a clock moment just before it
-disappear without a record.
+and not run later. A launch that threw is a failed launch like any other. A Run now or an event
+start moves it only when a run started. One that was refused or failed to launch leaves it alone:
+moving it made a clock moment just before it disappear without a record.
+
+A start that stops before it launches for another reason writes nothing, whatever asked for it:
+the automation was turned off or changed meanwhile, the idle previous session could not be
+stopped, or the approval could not be confirmed. A clock moment that ends this way does not move
+`lastRun` and is asked about again at the next check.
 
 ## Consequences
 
@@ -176,15 +181,24 @@ Starts that are closer than five minutes all the same:
 
 A batch of events starts at the first check after the floor that finds the automation free. A
 clock moment that comes due first takes the start, and the batch waits another floor. Beside a
-`cron` for every five minutes the clock takes every start and the events never get one, as
-before this decision.
+`cron` for every five minutes, whichever starts first keeps the starts. After a clock run, each
+later moment comes due before the batch may start, so the events never get a start, as before
+this decision. After an event run, each clock moment falls inside the floor and is skipped, for
+as long as a new batch is waiting each time the floor has passed.
 
-A refusal no longer loses a batch: whatever changes between the check's question and `fire`'s,
-a previous session that went back to work or a Run now that finished in between, the batch is
-still held. A batch is lost only with a start that got as far as launching. A launch that failed
-leaves a failed record that names the events. A start cancelled while it launched, by turning
-the automation off or changing its approval, discards them as that change does anyway, and so
-does a started run whose record could not be written.
+A refusal does not lose a batch, and neither does a previous session that could not be stopped
+or an approval that could not be confirmed: the batch is taken after all three. A batch is lost
+only with a start that got as far as launching. A launch that failed leaves a failed record that
+names the events. A start cancelled while it launched, by turning the automation off or changing
+its approval, discards them as that change does anyway. So does a start whose approval could not
+be read again after the launch, and a started run whose record could not be written.
+
+Nothing bounds how long a batch is held or how large it grows while the automation stays on and
+its start keeps being refused. The run that finally starts names the first few events and counts
+the rest.
+
+An idle previous session that refuses to stop is asked to stop again at every check, for a clock
+moment and for a batch alike, and Run history shows nothing of it.
 
 In the app, Run now shows nothing when it is refused for a previous run in the way: the button
 goes busy and comes back, and the reason is the skipped record in Run history.
