@@ -1,3 +1,5 @@
+import { replaceSecrets } from '@holi/shared'
+
 export type ActivityChannel = 'git' | 'sync' | 'agent' | 'plugins' | 'app'
 
 export type ActivityLevel = 'info' | 'warn' | 'error'
@@ -36,32 +38,15 @@ const ACTIVITY_CAPACITY = 2000
 
 const MAX_DETAIL = 4000
 
+const LOG_ONLY: readonly RegExp[] = [
+  /([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@]{1,1024}(?=@)/gi,
+  /([?&]code=)[^&#\s]+/gi,
+  /\b((?:bearer|token|basic)\s)\s{0,8}[A-Za-z0-9._~+/=-]{16,}/gi,
+]
+
 export function scrubSecrets(text: string): string {
-  return text
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, '$1***@')
-    .replace(
-      /([?&](?:access_token|refresh_token|client_secret|api_key|token|code)=)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^&#\s]+)/gi,
-      '$1***',
-    )
-    .replace(
-      /(["']?(?:access_token|refresh_token|client_secret|api_key)["']?\s*:\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/gi,
-      '$1"***"',
-    )
-    .replace(/\bya29\.[A-Za-z0-9._~-]+/g, '***')
-    .replace(/\b1\/\/[A-Za-z0-9._~-]{8,}/g, '***')
-    .replace(/\b(gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '***')
-    .replace(/\b(bearer|token|basic)\s+[A-Za-z0-9._~+/=-]{16,}/gi, '$1 ***')
-    .replace(
-      /\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY)[A-Z0-9_]*)\s*=\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s]+)/gi,
-      (match, key: string, value: string, offset: number, input: string) => {
-        const query = input[offset - 1] === '?' || input[offset - 1] === '&'
-        const scrubbedQuery =
-          query &&
-          /^(?:access_token|refresh_token|client_secret|api_key|token)$/i.test(key) &&
-          /^\*{3}(?:[&#]|$)/.test(value)
-        return scrubbedQuery ? match : `${key}=***`
-      },
-    )
+  const scrubbed = LOG_ONLY.reduce((out, pattern) => out.replace(pattern, '$1***'), text)
+  return replaceSecrets(scrubbed, () => '***')
 }
 
 export function createActivityLog(

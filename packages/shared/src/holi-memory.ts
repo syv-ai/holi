@@ -3,6 +3,8 @@
  * apps/desktop/src/plugins/holis/NOTICE.md).
  */
 
+import { replaceSecrets } from './secrets'
+
 export const MEMORY_MAX_LINES = 200
 export const MEMORY_MAX_BYTES = 24 * 1024
 
@@ -20,22 +22,38 @@ export function memoryDate(now = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
-const SECRETS: RegExp[] = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/g,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
-  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
-  /\b(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi,
-]
+const REDACTED = /(«redacted \d{1,9} chars»)/
 
 export function redactSecrets(text: string): string {
-  return SECRETS.reduce(
-    (out, pattern) => out.replace(pattern, (match) => `«redacted ${match.length} chars»`),
-    text,
-  )
+  return text
+    .split(REDACTED)
+    .map((part, index) =>
+      index % 2 === 1
+        ? part
+        : replaceSecrets(part, (secret) => `«redacted ${secret.length} chars»`),
+    )
+    .join('')
+}
+
+export function redactAddedLines(text: string, before: string): string {
+  const kept = new Set(before.split('\n'))
+  const out: string[] = []
+  let added: string[] = []
+  const flush = (): void => {
+    if (added.length === 0) return
+    out.push(redactSecrets(added.join('\n')))
+    added = []
+  }
+  for (const line of text.split('\n')) {
+    if (kept.has(line)) {
+      flush()
+      out.push(line)
+    } else {
+      added.push(line)
+    }
+  }
+  flush()
+  return out.join('\n')
 }
 
 export function memoryEntry(fact: string, date: string, until?: string): string {

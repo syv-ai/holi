@@ -458,6 +458,50 @@ describe('memory', () => {
     expect(text).toContain('«redacted')
   })
 
+  it('redacts a credential on every way into its memory', async () => {
+    const secret = (n: number): string => 'sk_' + 'live_' + String(n).repeat(24)
+    const kept = `- 2026-10-01 · old ${secret(0)}`
+    await approved()
+    await writeHoli({ memory: `${kept}\n` })
+    const caps = holiCapabilities({ holis, changed: () => {}, now: () => today })
+    const context = { remote: REMOTE, root } as Parameters<(typeof caps)['holis.save']['run']>[0]
+    const call = <K extends 'holis.remember' | 'holis.revise' | 'holis.forget' | 'holis.save'>(
+      name: K,
+      params: Record<string, string>,
+    ): Promise<unknown> =>
+      (caps[name].run as (ctx: typeof context, params: unknown) => Promise<unknown>)(
+        context,
+        caps[name].params({ holi: 'proposal', ...params }),
+      )
+    const memory = (): Promise<string> => readFile(join(root, dir, 'MEMORY.md'), 'utf8')
+
+    await call('holis.remember', { fact: `Stripe is ${secret(1)}` })
+    await call('holis.remember', { fact: `Nordlys uses ${secret(2)}`, topic: 'nordlys' })
+    await call('holis.remember', { fact: 'Prices in DKK' })
+    await call('holis.revise', { find: 'Prices in DKK', fact: `Prices via ${secret(3)}` })
+    const opened = await readFiles(root, dir)
+    await call('holis.save', {
+      file: 'memory',
+      text: `${opened.memory}- typed ${secret(4)}\n`,
+      expected: opened.memoryHash,
+    })
+    await call('holis.remember', { fact: 'Offers are valid 30 days' })
+    await call('holis.forget', { find: 'Offers are valid' })
+
+    const written = `${await memory()}${await readFile(join(root, dir, 'memory/nordlys.md'), 'utf8')}`
+    for (const n of [1, 2, 3, 4]) expect(written).not.toContain(secret(n))
+    expect(written).toContain(kept)
+    expect((await readFiles(root, dir)).memoryHash).toBe(hashOf(await memory()))
+  })
+
+  it('saves the soul as it was typed', async () => {
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL })
+    const text = `${SOUL}Never print ${'sk_' + 'live_' + 'x'.repeat(24)}.\n`
+    const res = await saveFile(root, dir, 'soul', text, hashOf(SOUL))
+    expect(res.ok).toBe(true)
+    expect(await readFile(join(root, dir, 'SOUL.md'), 'utf8')).toBe(text)
+  })
+
   it('refuses a page save over what a run wrote since', async () => {
     await writeHoli({ yaml: PROPOSAL, soul: SOUL, memory: '' })
     const opened = await readFiles(root, dir)
