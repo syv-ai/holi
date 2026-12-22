@@ -56,8 +56,8 @@ export interface TriggerRouter {
   ): Partial<Record<MomentSource, number>>
   running(path: string, working: boolean): void
   settle(path: string, span: { from: number; to: number } | null, now: number): number
-  due(path: string, now: number): Batch | null
-  take(path: string): Batch | null
+  due(path: string, now: number): boolean
+  take(path: string): Batch
   reset(path: string): void
   keep(paths: ReadonlySet<string>): void
 }
@@ -205,14 +205,13 @@ export function createTriggerRouter(): TriggerRouter {
 
     due(path, now) {
       const batch = held.get(path)
-      if (batch === undefined || now - batch.first < BATCH_MS) return null
-      return { causes: [...batch.causes.values()] }
+      return batch !== undefined && now - batch.first >= BATCH_MS
     },
 
     take(path) {
       const batch = held.get(path)
       held.delete(path)
-      return batch === undefined ? null : { causes: [...batch.causes.values()] }
+      return { causes: [...(batch?.causes.values() ?? [])] }
     },
 
     reset(path) {

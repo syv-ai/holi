@@ -433,12 +433,25 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       )
     return track(work())
   }
+  const failedLaunch = (err: unknown): Launched => ({
+    ok: false,
+    message: err instanceof Error ? err.message : String(err),
+  })
   const launchAs = async (...args: Parameters<HoliRuns['launch']>): Promise<Launched> => {
     if (deps.holi === undefined) return { ok: false, message: HOLIS_OFF }
     try {
       return await deps.holi.launch(...args)
     } catch (err) {
-      return { ok: false, message: err instanceof Error ? err.message : String(err) }
+      return failedLaunch(err)
+    }
+  }
+  const launchAgent = async (
+    ...args: Parameters<SchedulerDeps['sessions']['launch']>
+  ): Promise<Launched> => {
+    try {
+      return await deps.sessions.launch(...args)
+    } catch (err) {
+      return failedLaunch(err)
     }
   }
   const stopLate = async (id: string): Promise<void> => {
@@ -590,7 +603,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   async function fire(
     vault: SchedulerVault,
     entry: ValidEntry,
-    start: { trigger: RunTrigger; floored: boolean; due: Date; held?: () => Batch | null },
+    start: { trigger: RunTrigger; floored: boolean; due: Date; held?: () => Batch },
     epoch: number,
     generation: number,
   ): Promise<RunRecord> {
@@ -651,15 +664,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const model = provider === 'pi' && !requestedModel?.includes('/') ? undefined : requestedModel
       if (!(await stillApproved().catch(() => false)) || !admittedNow())
         return { at: at.toISOString(), trigger, outcome: 'skipped' }
-      const batch = held?.()
-      if (batch === null)
-        return {
-          at: at.toISOString(),
-          trigger,
-          outcome: 'skipped',
-          message: 'Schedule was cancelled.',
-        }
-      const cause = batch === undefined ? undefined : describeBatch(batch)
+      const cause = held === undefined ? undefined : describeBatch(held())
       const name = `${def.name} · ${clock(at)}`
       const prompt = runPrompt(
         def,
@@ -670,7 +675,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       )
       const res =
         holi === undefined
-          ? await deps.sessions.launch({
+          ? await launchAgent({
               name,
               prompt,
               provider,
@@ -1011,14 +1016,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         }))
       }
 
-      const latest = latestStarted((await stateOf(vault.remote))[entry.path]?.runs ?? [])
-      if (attached !== vault || !valid(epoch)) return
-      if (router.due(entry.path, at.getTime()) === null || firing.has(entry.path)) continue
-      const ask = { trigger: 'event' as const, at, floored: true }
-      if (refusalOf(entry.parsed.def, latest, deps.sessions.sessions(), ask) !== null) continue
+      if (!router.due(entry.path, at.getTime()) || firing.has(entry.path)) continue
       firing.add(entry.path)
       const generation = admittedGenerations.get(entry.path) ?? 0
-      const held = (): Batch | null => router.take(entry.path)
+      const held = (): Batch => router.take(entry.path)
       try {
         await fire(
           vault,

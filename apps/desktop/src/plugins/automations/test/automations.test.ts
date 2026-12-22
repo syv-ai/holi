@@ -905,7 +905,7 @@ describe('events that arrive inside the shortest time between two runs', () => {
   })
 })
 
-describe('a batch of events whose start is refused after the check asked', () => {
+describe('a batch of events and the start it is taken for', () => {
   const MAIL = "on:\n  - mail: 'from:@acme.com'\n    account: a"
   const mail = (id: string) =>
     scheduler.hear({
@@ -957,6 +957,7 @@ describe('a batch of events whose start is refused after the check asked', () =>
       },
     ],
     ['a Run now from the app starts it', () => runNowThrough('ui', 'inbox').catch(() => null)],
+    ['its state cannot be read', () => Promise.reject(new Error('unreadable'))],
   ])('keeps the batch and starts once when %s during any read of the check', async (_, lands) => {
     await writeSchedule('inbox.local.md', MAIL)
     await scheduler.enable(vault(), 'inbox')
@@ -988,6 +989,61 @@ describe('a batch of events whose start is refused after the check asked', () =>
       expect(launched.filter((run) => run.prompt.includes(`"${id}"`))).toHaveLength(1)
       clock = minutesAfter(clock, MIN_SCHEDULE_GAP_MINUTES)
     }
+  })
+
+  it('keeps the batch when the idle previous run cannot be stopped', async () => {
+    let refusing = false
+    await scheduler.dispose()
+    scheduler = make({
+      async stop(id) {
+        if (refusing) return { ok: false, message: 'busy' }
+        live = live.filter((s) => s.id !== id)
+        return { ok: true }
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', MAIL)
+    await scheduler.enable(vault(), 'inbox')
+    mail('first')
+    clock = at(10, 2)
+    await scheduler.tick()
+    idleAll()
+    mail('kept')
+    refusing = true
+    clock = minutesAfter(clock, MIN_SCHEDULE_GAP_MINUTES)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    refusing = false
+    clock = minutesAfter(clock, 1)
+    await scheduler.tick()
+    expect(launched).toHaveLength(2)
+    expect(launched[1]!.prompt).toContain('"kept"')
+  })
+
+  it('records a launch that threw as a failed start, with its events, and asks no moment twice', async () => {
+    let attempts = 0
+    await scheduler.dispose()
+    scheduler = make({
+      async launch() {
+        attempts++
+        throw new Error('no agent')
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', `cron: '0 11 * * *'\n${MAIL}`)
+    await scheduler.enable(vault(), 'inbox')
+    mail('named')
+    clock = at(11, 0)
+    await scheduler.tick()
+    clock = secondsAfter(at(11, 0), 30)
+    await scheduler.tick()
+    expect(attempts).toBe(2)
+    const [entry] = await scheduler.list(vault())
+    expect(entry!.runs.map((r) => [r.trigger, r.outcome])).toEqual([
+      ['event', 'failed'],
+      ['schedule', 'failed'],
+    ])
+    expect(entry!.runs[0]!.cause).toContain('"named"')
   })
 
   it('keeps the moment an event start that failed to launch came after', async () => {
