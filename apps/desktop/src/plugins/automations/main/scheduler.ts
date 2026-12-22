@@ -171,7 +171,8 @@ export interface SchedulerDeps {
       allow?: readonly string[]
       system?: string
     }): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>
-    sessions(): SessionSummary[]
+    sessions(): readonly SessionSummary[] | null
+    refresh(): Promise<void>
     stop(id: string): Promise<{ ok: true } | { ok: false; message: string }>
     watched(id: string): boolean | Promise<boolean>
     onTurnEnd(listener: (id: string, pending: number | null) => void): () => void
@@ -233,6 +234,19 @@ const errorOf = (entry: FileEntry): string | null =>
       : entry.holi !== undefined && 'error' in entry.holi
         ? entry.holi.error
         : null
+
+function keepRuns(runs: readonly RunRecord[]): RunRecord[] {
+  const kept = runs.slice(0, RUNS_KEPT)
+  const latest = runs.find((r) => r.outcome === 'started')
+  return latest === undefined || kept.includes(latest) ? kept : [...kept, latest]
+}
+
+const repeatsSkip = (head: RunRecord | undefined, record: RunRecord): boolean =>
+  head !== undefined &&
+  record.outcome === 'skipped' &&
+  head.outcome === 'skipped' &&
+  head.trigger === record.trigger &&
+  head.message === record.message
 
 function latestDue(when: ScheduleWhen, since: Date, now: Date): Date | null {
   let last: Date | null = null
@@ -486,7 +500,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function list(vault: SchedulerVault): Promise<ScheduleSummary[]> {
     const [entries, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
-    const live = attached?.remote === vault.remote ? deps.sessions.sessions() : []
+    const live = attached?.remote === vault.remote ? (deps.sessions.sessions() ?? []) : []
     const at = now()
     return entries.map((e) => summarise(e, state[e.path], live, at))
   }
@@ -530,12 +544,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         outcome: 'skipped',
         message: 'Schedule was cancelled.',
       }
+    const sessions = deps.sessions.sessions()
+    if (sessions === null)
+      throw new CapabilityError(
+        'UNAVAILABLE',
+        'The agent has not listed its sessions yet. Try again in a moment.',
+      )
     const previous = state?.runs.find((r) => r.outcome === 'started')
     let record: RunRecord
     const prior =
-      previous?.jobId === undefined
-        ? undefined
-        : deps.sessions.sessions().find((s) => s.id === previous.jobId)
+      previous?.jobId === undefined ? undefined : sessions.find((s) => s.id === previous.jobId)
     if (prior !== undefined && prior.state !== 'idle') {
       record = {
         at: due.toISOString(),
@@ -612,7 +630,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         (s) => ({
           ...s,
           lastRun: at.toISOString(),
-          runs: [record, ...s.runs].slice(0, RUNS_KEPT),
+          runs: keepRuns([record, ...(repeatsSkip(s.runs[0], record) ? s.runs.slice(1) : s.runs)]),
         }),
         admittedNow,
       )
@@ -738,7 +756,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     try {
       for (let i = 0; i < CLOSE_POLLS; i++) {
         if (attached !== vault || !valid(epoch)) return
-        const session = deps.sessions.sessions().find((s) => s.id === jobId)
+        const sessions = deps.sessions.sessions()
+        if (sessions === null) return
+        const session = sessions.find((s) => s.id === jobId)
         if (session?.outcome === 'failed' || session?.outcome === 'aborted') {
           return await failRun(vault, path, jobId, session.error ?? `Pi session ${session.outcome}`)
         }
@@ -776,6 +796,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     at: Date,
   ): Promise<void> {
     const live = deps.sessions.sessions()
+    if (live === null) return
     for (const s of Object.values(state)) {
       for (const run of s.runs) {
         if (run.jobId === undefined || run.outcome !== 'started' || run.finishedAt !== undefined) {
@@ -798,6 +819,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const admittedGenerations = new Map(generations)
     const [entries, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
     if (!valid(epoch) || attached !== vault) return
+    if (deps.sessions.sessions() === null) {
+      await deps.sessions.refresh().catch(() => {})
+      if (!valid(epoch) || attached !== vault) return
+      if (deps.sessions.sessions() === null)
+        log('the agent has not listed its sessions: nothing starts or closes until it does')
+    }
     const at = now()
     await closeMissed(vault, state, at).catch((err: unknown) =>
       log(`closing missed runs failed: ${String(err)}`),
@@ -833,11 +860,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         await changeState(vault.remote, entry.path, (s) => ({
           ...s,
           lastRun: at.toISOString(),
-          runs: [record, ...s.runs].slice(0, RUNS_KEPT),
+          runs: keepRuns([record, ...s.runs]),
         }))
         changed(vault.remote)
         continue
       }
+      if (deps.sessions.sessions() === null) continue
       firing.add(entry.path)
       try {
         await fire(
@@ -920,10 +948,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         started === undefined ? null : Date.parse(started.at),
       )
       if (batch === null || firing.has(entry.path)) continue
+      const sessions = deps.sessions.sessions()
+      if (sessions === null) continue
       const prior =
-        started?.jobId === undefined
-          ? undefined
-          : deps.sessions.sessions().find((x) => x.id === started.jobId)
+        started?.jobId === undefined ? undefined : sessions.find((x) => x.id === started.jobId)
       if (prior !== undefined && prior.state !== 'idle') continue
       router.take(entry.path)
       firing.add(entry.path)

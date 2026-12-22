@@ -66,6 +66,7 @@ function make(
         return { ok: true, sessionId: id }
       },
       sessions: () => live,
+      async refresh() {},
       async stop(id) {
         stopped.push(id)
         live = live.filter((s) => s.id !== id)
@@ -398,6 +399,79 @@ describe('running on schedule', () => {
     expect(launched).toHaveLength(1)
     const [entry] = await scheduler.list(vault())
     expect(entry!.runs[0]).toMatchObject({ outcome: 'skipped', message: /waiting on you/ })
+  })
+
+  it('holds one run through more missed moments than the history keeps', async () => {
+    await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    clock = at(10, 30)
+    await scheduler.tick()
+    live[0]!.state = 'needs-you'
+    for (let moment = 1; moment <= 25; moment++) {
+      clock = new Date(at(10, 30).getTime() + moment * 30 * 60_000)
+      await scheduler.tick()
+    }
+    expect(launched).toHaveLength(1)
+    const [entry] = await scheduler.list(vault())
+    expect(entry!.live).toEqual({ id: 'job1', state: 'needs-you' })
+    expect(entry!.runs.map((r) => r.outcome)).toEqual(['skipped', 'started'])
+  })
+
+  it('keeps the latest started run when other records fill the history', async () => {
+    await writeSchedule('digest.local.md', "cron: '0 9 * * *'\ncatch-up: 30m")
+    await scheduler.enable(vault(), 'digest')
+    clock = at(9, 0, 9)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    for (let day = 10; day <= 34; day++) {
+      clock = at(12, 0, day)
+      await scheduler.tick()
+    }
+    clock = at(9, 0, 35)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    const [entry] = await scheduler.list(vault())
+    expect(entry!.runs.filter((r) => r.outcome === 'started').map((r) => r.jobId)).toEqual(['job1'])
+  })
+
+  it('concludes nothing about a run until the agent has listed its sessions', async () => {
+    await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    clock = at(10, 30)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    await scheduler.dispose()
+
+    let listed = false
+    let listingWorks = false
+    let reads = 0
+    scheduler = make({
+      sessions: () => (listed ? live : null),
+      async refresh() {
+        reads++
+        if (!listingWorks) throw new Error('agent unavailable')
+        listed = true
+      },
+    })
+    scheduler.attach(vault())
+    const open = async () => (await scheduler.list(vault()))[0]!.runs
+
+    clock = at(11, 0)
+    await scheduler.tick()
+    await scheduler.turnEnded('job1', 0)
+    await expect(scheduler.run(vault(), 'inbox')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    expect(reads).toBe(1)
+    expect(launched).toHaveLength(1)
+    expect(stopped).toEqual([])
+    expect(await open()).toEqual([expect.objectContaining({ jobId: 'job1', outcome: 'started' })])
+    expect((await open())[0]!.finishedAt).toBeUndefined()
+
+    listingWorks = true
+    await scheduler.tick()
+    expect(reads).toBe(2)
+    expect(launched).toHaveLength(1)
+    expect(stopped).toEqual([])
+    expect((await open()).map((r) => r.outcome)).toEqual(['skipped', 'started'])
   })
 
   it('stops an idle previous run first, unless someone has a window on it', async () => {

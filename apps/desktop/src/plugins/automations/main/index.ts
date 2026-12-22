@@ -21,14 +21,17 @@ export const automationsMain: MainPlugin = {
     const drainStarted = new Promise<void>((resolve) => {
       beginDrain = resolve
     })
-    let live: SessionSummary[] = []
-    let receivedSessions = false
+    let live: SessionSummary[] | null = null
     ctx.hear('agent', 'sessions', (list) => {
       if (!Array.isArray(list)) return
-      receivedSessions = true
-      live = list as SessionSummary[]
-      scheduler.sessionsChanged(live)
+      const sessions = list as SessionSummary[]
+      if (live !== null) live = sessions
+      scheduler.sessionsChanged(sessions)
     })
+    const readSessions = async (): Promise<void> => {
+      const list = await ctx.call('agent.sessions', {}).catch(() => null)
+      if (!ctx.activationSignal.aborted && Array.isArray(list)) live ??= list as SessionSummary[]
+    }
     const scheduler = createScheduler({
       activationSignal: ctx.activationSignal,
       store: jsonFileStore(join(ctx.userData, 'schedules.json'), parseSchedulesFile),
@@ -55,6 +58,7 @@ export const automationsMain: MainPlugin = {
                 ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
               }))) as { ok: true; sessionId: string } | { ok: false; message: string },
         sessions: () => live,
+        refresh: readSessions,
         stop: async (id) => {
           if (ctx.activationSignal.aborted && !draining) await drainStarted
           return (await ctx.call('agent.stop', { id })) as Result
@@ -79,13 +83,7 @@ export const automationsMain: MainPlugin = {
     ctx.register(SCHEDULE_NAMESPACES, scheduleCapabilities({ scheduler }))
     const unevents = ctx.events.on((event) => scheduler.hear(event))
     const unscan = ctx.onSnapshot((snapshot) => scheduler.snapshot(snapshot))
-    const initialSessions = ctx
-      .call('agent.sessions', {})
-      .then((list) => {
-        if (!ctx.activationSignal.aborted && Array.isArray(list) && !receivedSessions)
-          live = list as SessionSummary[]
-      })
-      .catch(() => {})
+    const initialSessions = readSessions()
     scheduler.attach({ remote: ctx.remote, root: ctx.root })
     return async () => {
       draining = true
