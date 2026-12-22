@@ -3,9 +3,12 @@ import { join } from 'node:path'
 import { A, B, rig, adapters, deferred } from './activation-fixture'
 
 import { describe, expect, it, vi } from 'vitest'
-import { RUN_DENY_RULES } from '@holi/shared'
+import { runAskRules } from '@holi/shared'
 
-const DENIED = RUN_DENY_RULES.map((rule) => `--disallowedTools=${rule}`)
+function asked(args: readonly string[]): unknown {
+  const at = args.indexOf('--settings')
+  return at === -1 ? undefined : JSON.parse(args[at + 1]!).permissions.ask
+}
 
 describe('automation and Holi activation contexts', () => {
   it('keeps real capability dispatch scoped to the selected vault and denies CLI approval', async () => {
@@ -67,7 +70,7 @@ describe('automation and Holi activation contexts', () => {
     expect(sentB).toEqual({ sessionId: 'abc12345' })
     const holiRuns = adapters.run.mock.calls.filter(([, args]) => args.includes('--bg'))
     expect(holiRuns).toHaveLength(2)
-    for (const [, args] of holiRuns) expect(args).toEqual(expect.arrayContaining(DENIED))
+    for (const [, args, options] of holiRuns) expect(asked(args)).toEqual(runAskRules(options.cwd))
 
     await writeVaultNote(roots[A], 'A')
     await writeVaultNote(roots[B], 'B')
@@ -158,7 +161,9 @@ describe('retained asynchronous launches', () => {
     expect(await running).toMatchObject({ outcome: 'skipped' })
     const scheduledRuns = adapters.run.mock.calls.filter(([, args]) => args.includes('--bg'))
     expect(scheduledRuns).toHaveLength(2)
-    for (const [, args] of scheduledRuns) expect(args).toEqual(expect.arrayContaining(DENIED))
+    for (const [, args, options] of scheduledRuns) {
+      expect(asked(args)).toEqual(runAskRules(options.cwd))
+    }
     expect(await call(A, 'schedules.list')).toMatchObject([{ status: 'off', runs: [] }])
     expect(await call(B, 'schedules.list')).toMatchObject([
       { status: 'on', runs: [{ jobId: 'abc12345' }] },

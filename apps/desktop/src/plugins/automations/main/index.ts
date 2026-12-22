@@ -1,3 +1,4 @@
+import { agentRun } from '@holi/shared'
 import { join } from 'node:path'
 import { jsonFileStore, readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { AUTOMATIONS_INFO } from '../info'
@@ -44,18 +45,24 @@ export const automationsMain: MainPlugin = {
       sessions: {
         launch: async ({ provider, allow, ...args }) =>
           (await (provider === 'codex'
-            ? ctx.call('agent.job', {
-                ...args,
-                unattended: true,
-                provider,
-                ...(allow === undefined ? {} : { allow }),
-              })
-            : ctx.call('agent.launch', {
-                ...args,
-                unattended: true,
-                provider,
-                ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
-              }))) as { ok: true; sessionId: string } | { ok: false; message: string },
+            ? ctx.call(
+                'agent.job',
+                agentRun({
+                  ...args,
+                  unattended: true,
+                  provider,
+                  ...(allow === undefined ? {} : { allow }),
+                }),
+              )
+            : ctx.call(
+                'agent.launch',
+                agentRun({
+                  ...args,
+                  unattended: true,
+                  provider,
+                  ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
+                }),
+              ))) as { ok: true; sessionId: string } | { ok: false; message: string },
         sessions: () => live,
         stop: async (id) => {
           if (ctx.activationSignal.aborted && !draining) await drainStarted

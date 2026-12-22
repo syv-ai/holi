@@ -1,6 +1,6 @@
 /// <reference types="electron-vite/node" />
 import { join } from 'node:path'
-import { communityPluginsSignature } from '@holi/shared'
+import { communityPluginsSignature, agentRun } from '@holi/shared'
 import {
   installedInfos,
   readVaultSettings,
@@ -71,13 +71,16 @@ export const communityMain: MainPlugin = {
       },
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
       launch: async (_owner, { provider, allow, ...args }) =>
-        (await ctx.call(provider === 'codex' ? 'agent.job' : 'agent.launch', {
-          ...args,
-          name: `[community:${_owner.split('\0')[2]}] ${args.name}`,
-          provider,
-          unattended: true,
-          ...(provider === 'claude' || provider === 'codex' ? { allow } : {}),
-        })) as Awaited<ReturnType<AgentDelegationDeps['launch']>>,
+        (await ctx.call(
+          provider === 'codex' ? 'agent.job' : 'agent.launch',
+          agentRun({
+            ...args,
+            name: `[community:${_owner.split('\0')[2]}] ${args.name}`,
+            provider,
+            unattended: true,
+            ...(provider === 'claude' || provider === 'codex' ? { allow } : {}),
+          }),
+        )) as Awaited<ReturnType<AgentDelegationDeps['launch']>>,
       stop: async (_owner, id) => {
         if (ctx.activationSignal.aborted && !draining) await drainStarted
         return (await ctx.call('agent.stop', { id })) as Awaited<

@@ -265,6 +265,7 @@ describe('sending a task', () => {
     expect(value).toMatchObject({ sessionId: BUILD, card: { status: 'building' } })
     const args = r.agent.launch.mock.calls.at(-1)![0]
     expect(args.name).toBe('Build · Export to CSV')
+    expect(args.unattended).toBe(true)
     expect(args.prompt).toContain('How the person wants it done')
     expect(args.prompt).toContain('Use the existing export menu; no new dependencies.')
     expect(args.prompt).toContain('## What was said from 0:00 to 0:10')

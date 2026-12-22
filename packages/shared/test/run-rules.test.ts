@@ -1,12 +1,34 @@
 import { describe, expect, it } from 'vitest'
 import { parseHoliFile } from '../src/holi'
 import { AGENT_SURFACE_DIRS, AGENT_SURFACE_FILES, MACHINE_STATE_DIR } from '../src/path-safety'
-import { RUN_DENY_RULES, runRuleError } from '../src/run-rules'
+import { runAskRules, runRuleError } from '../src/run-rules'
 import { parseScheduleFile } from '../src/schedule'
 
 const refused = (rule: string): boolean => runRuleError(rule) !== null
-const pathOf = (rule: string): string => rule.slice('Edit('.length, -1).replace(/\/\*\*$/, '')
-const denied = RUN_DENY_RULES.map(pathOf)
+
+const ROOT = '/Users/ada/vault'
+const MUST_ASK_FILES = [
+  'AGENTS.md',
+  'CLAUDE.md',
+  'MEMORY.md',
+  'USER.local.md',
+  'CLAUDE.local.md',
+  'AGENTS.override.md',
+  '.mcp.json',
+]
+const MUST_ASK_DIRS = [
+  '.claude',
+  '.holi/memory',
+  '.holi/schedules',
+  '.holi/holis',
+  '.holi/state',
+  '.holi/settings',
+  '.codex',
+  '.pi',
+  '.agents',
+  '.git',
+]
+const MUST_ASK = [...MUST_ASK_FILES, ...MUST_ASK_DIRS]
 
 describe('runRuleError', () => {
   it('takes one rule per item', () => {
@@ -17,6 +39,10 @@ describe('runRuleError', () => {
       'Read(a),Edit(b)',
       'Read(a) Edit(tilbud/**)',
       'Bash(echo ")" Edit "(")',
+      'Bash(echo $(true) Bash x)',
+      'Bash(echo $(date) Edit x)',
+      'Bash(echo $(date),Edit)',
+      'mcp__*__read',
       'Edit(tilbud/**',
       'Edit)tilbud(',
       '(tilbud/**)',
@@ -32,6 +58,7 @@ describe('runRuleError', () => {
       'WebFetch(domain:example.com)',
       'mcp__files__read',
       'mcp__files__*',
+      'mcp__github__get_*',
       'mcp__files',
       'Bash(holi google read:*)',
       'Bash(git log *)',
@@ -53,10 +80,8 @@ describe('runRuleError', () => {
       'Edit(**/*.md)',
       'Edit(*.md)',
       'Edit(!tilbud/**)',
-      'Edit(A*)',
-      'Edit(a*)',
-      'Edit(**/a*)',
-      'Edit(**/s*/**)',
+      'Edit(?/**)',
+      'Monitor',
     ]) {
       expect(refused(rule), rule).toBe(true)
     }
@@ -64,10 +89,14 @@ describe('runRuleError', () => {
       'Edit(tilbud/**)',
       'Edit(/tilbud/**)',
       'Edit(./tilbud/**/*.md)',
-      'Edit(tilbud/a*)',
+      'Edit(tilbud/b*)',
+      'Edit(tilbud/*.md)',
       'Edit(**/task.*.md)',
+      'Edit(**/kladde-*.md)',
+      'Edit(./Finance (2024)/**)',
       'Edit(journal.md)',
       'Write(Æbler/**)',
+      'MultiEdit(tilbud/**)',
     ]) {
       expect(refused(rule), rule).toBe(false)
     }
@@ -82,21 +111,20 @@ describe('runRuleError', () => {
       'Edit(tilbud/../../other/**)',
       'Edit(tilbud\\..\\.claude/**)',
       'Edit(tilbud\\noter/**)',
-      'Edit((a))',
     ]) {
       expect(refused(rule), rule).toBe(true)
     }
   })
 
-  it('refuses a write rule that names what the deny list protects, in any segment', () => {
-    for (const path of denied) {
-      const name = path.replace(/^\//, '')
+  it('refuses a write rule that names what a run must ask for, in any segment', () => {
+    for (const name of MUST_ASK) {
       for (const spec of [name, `/${name}`, `${name}/**`, name.toUpperCase(), `**/${name}/**`]) {
         expect(refused(`Edit(${spec})`), spec).toBe(true)
       }
       const leaf = name.split('/').at(-1)!
       expect(refused(`Edit(**/${leaf})`), leaf).toBe(true)
-      expect(refused(`Edit(**/${leaf}/**)`), leaf).toBe(true)
+      expect(refused(`Edit(**/${leaf.slice(0, -1)}?/**)`), leaf).toBe(true)
+      expect(refused(`Edit(**/${leaf.slice(0, 2)}*)`), leaf).toBe(true)
     }
     for (const rule of [
       'Edit(tilbud/AGENTS.md)',
@@ -104,15 +132,24 @@ describe('runRuleError', () => {
       'Edit(.github/workflows/**)',
       'Edit(.*/**)',
       'Edit(tilbud/.env)',
+      'Edit(AGENTS.*)',
+      'Edit(tilbud/a*)',
+      'Edit(A*)',
+      'Edit(**/a*)',
+      'Edit(?claude/settings.json)',
+      'Edit(*/memor?/a.md)',
+      'Edit(**/s*/**)',
+      'Edit(kunde-*/settings/**)',
     ]) {
       expect(refused(rule), rule).toBe(true)
     }
     expect(refused('Edit(noter/memory/**)')).toBe(false)
     expect(refused('Edit(noter/settings/**)')).toBe(false)
+    expect(refused('Edit(noter/s*/**)')).toBe(false)
   })
 
   it('refuses a shell rule that names no command', () => {
-    for (const tool of ['Bash', 'PowerShell', 'bash']) {
+    for (const tool of ['Bash', 'PowerShell', 'bash', 'Monitor']) {
       for (const spec of ['', '()', '(*)', '( * )', '(:*)', '(* --version)', '(*:*)']) {
         expect(refused(`${tool}${spec}`), `${tool}${spec}`).toBe(true)
       }
@@ -146,24 +183,39 @@ describe('runRuleError', () => {
   })
 })
 
-describe('RUN_DENY_RULES', () => {
-  it('is one Edit rule a path, covering the whole agent surface and this machine’s state', () => {
-    expect(RUN_DENY_RULES.every((rule) => /^Edit\([^()]+\)$/.test(rule))).toBe(true)
-    expect(new Set(denied).size).toBe(RUN_DENY_RULES.length)
-    for (const dir of [...AGENT_SURFACE_FILES, ...AGENT_SURFACE_DIRS, MACHINE_STATE_DIR]) {
-      expect(denied.map((path) => path.replace(/^\//, ''))).toContain(dir)
+describe('runAskRules', () => {
+  const rules = runAskRules(ROOT)
+  const specs = rules.map((rule) => rule.slice('Edit('.length, -1))
+
+  it('is Edit rules alone, since Edit rules cover every built-in tool that edits a file', () => {
+    expect(rules.every((rule) => /^Edit\(.+\)$/.test(rule))).toBe(true)
+  })
+
+  it('asks for each protected file and folder, floating by its name and anchored at the vault', () => {
+    for (const file of MUST_ASK_FILES) {
+      expect(specs, file).toContain(`/${ROOT}/${file}`)
+      if (!file.includes('/')) expect(specs, file).toContain(file)
+    }
+    for (const dir of MUST_ASK_DIRS) {
+      expect(specs, dir).toContain(`/${ROOT}/${dir}/**`)
+      expect(specs, dir).toContain(`${dir}/**`)
+    }
+    expect(specs).toHaveLength(2 * MUST_ASK.length)
+  })
+
+  it('covers the app-wide agent surface and this machine’s state', () => {
+    for (const path of [...AGENT_SURFACE_FILES, ...AGENT_SURFACE_DIRS, MACHINE_STATE_DIR]) {
+      expect(MUST_ASK, path).toContain(path)
     }
   })
 
-  it('floats a single name to any depth and anchors a longer path at the vault root', () => {
-    for (const rule of RUN_DENY_RULES) {
-      const path = pathOf(rule)
-      const deep = path.replace(/^\//, '').includes('/')
-      expect(path.startsWith('/'), rule).toBe(deep)
-      expect(path.startsWith('//'), rule).toBe(false)
-      expect(/[*?[\]{}!\\~]/.test(path), rule).toBe(false)
+  it('leaves out the anchored forms for a root it cannot spell as an absolute pattern', () => {
+    for (const root of ['C:\\Users\\ada\\vault', '/Users/ada/va*lt', '/Users/ada/[vault]']) {
+      expect(runAskRules(root)).toEqual(rules.slice(0, MUST_ASK.length))
     }
-    expect(denied.some((path) => path.startsWith('/'))).toBe(true)
-    expect(denied.some((path) => !path.startsWith('/'))).toBe(true)
+  })
+
+  it('holds no rule a run may allow', () => {
+    for (const rule of rules.slice(0, MUST_ASK.length)) expect(refused(rule), rule).toBe(true)
   })
 })

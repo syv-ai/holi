@@ -717,6 +717,15 @@ describe('agent.job', () => {
     expect(() => params({ ...request, scope: ASK.scope })).toThrow(/empty scope/)
   })
 
+  it('starts nothing for a caller that does not say whether anyone is watching', async () => {
+    const { launch, start, params } = table([claude, codex])
+    const { unattended: _unattended, ...silent } = ASK
+    expect(() => params(silent)).toThrow()
+    expect(() => params({ ...silent, unattended: 'no' })).toThrow()
+    expect(launch).not.toHaveBeenCalled()
+    expect(start).not.toHaveBeenCalled()
+  })
+
   it('runs on Codex as a job, never on Claude Code', async () => {
     const { run, launch, start } = table([claude, codex])
     const { model: _model, ...ask } = ASK

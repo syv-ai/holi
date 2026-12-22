@@ -1,4 +1,4 @@
-import { RUN_DENY_RULES } from '@holi/shared'
+import { runAskRules } from '@holi/shared'
 import {
   CapabilityError,
   UnconfirmedOwnedProgramError,
@@ -882,11 +882,8 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         prompt,
         ...(model === undefined ? {} : { model }),
         ...(allow === undefined ? {} : { allow: [...allow] }),
-        ...(unattended
-          ? { deny: [...(deny ?? []), ...RUN_DENY_RULES] }
-          : deny === undefined
-            ? {}
-            : { deny: [...deny] }),
+        ...(deny === undefined ? {} : { deny: [...deny] }),
+        ...(unattended ? { ask: runAskRules(c.root) } : {}),
         ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
         ...(mcpConfig === undefined ? {} : { mcpConfig }),
       }

@@ -66,7 +66,7 @@ describe('resolveMergeConflicts', () => {
     ).resolves.toBe('resolved')
     expect(call).toHaveBeenCalledWith(
       provider === 'pi' ? 'agent.launch' : 'agent.job',
-      expect.objectContaining({ provider, tools: 'none' }),
+      expect.objectContaining({ provider, tools: 'none', unattended: true }),
     )
   })
 

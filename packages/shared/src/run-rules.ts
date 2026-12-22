@@ -1,12 +1,13 @@
 import { AGENT_SURFACE_DIRS, AGENT_SURFACE_FILES, MACHINE_STATE_DIR } from './path-safety'
 
 const WRITE_TOOLS = new Set(['edit', 'write', 'multiedit', 'notebookedit'])
-const SHELL_TOOLS = new Set(['bash', 'powershell'])
+const SHELL_TOOLS = new Set(['bash', 'powershell', 'monitor'])
 
 const TOOL_NAME = /^[A-Za-z_][\w.-]*$/
-const MCP_SERVER_TOOLS = /^mcp__[\w.-]+?__\*$/
+const MCP_TOOL_GLOB = /^mcp__[A-Za-z0-9.-]+(?:_[A-Za-z0-9.-]+)*__[\w.*-]+$/
 const GLOB = /[*?[\]{}]/
-const NAMED = /^[^*?[\]{}!.]+(?:$|\.)/
+const NAMED = /^[^*?[\]{}!.]/
+const PLAIN_ROOT = /^\/[^*?[\]{}\\]*$/
 
 const RUN_PROTECTED_FILES: readonly string[] = [
   ...AGENT_SURFACE_FILES,
@@ -25,33 +26,52 @@ const RUN_PROTECTED_DIRS: readonly string[] = [
   '.git',
 ]
 
-const anchored = (path: string): string => (path.includes('/') ? `/${path}` : path)
-
-export const RUN_DENY_RULES: readonly string[] = [
-  ...RUN_PROTECTED_FILES.map((file) => `Edit(${anchored(file)})`),
-  ...RUN_PROTECTED_DIRS.map((dir) => `Edit(${anchored(dir)}/**)`),
+const PROTECTED = [
+  ...RUN_PROTECTED_FILES.map((path) => ({ path, dir: false })),
+  ...RUN_PROTECTED_DIRS.map((path) => ({ path, dir: true })),
 ]
 
-const PROTECTED_PATHS = [...RUN_PROTECTED_FILES, ...RUN_PROTECTED_DIRS].map((path) =>
-  path.toLowerCase().split('/'),
-)
-const FLOATING_NAMES = new Set(PROTECTED_PATHS.filter((p) => p.length === 1).map((p) => p[0]!))
-const INNER_NAMES = new Set(PROTECTED_PATHS.flatMap((p) => p.slice(1)))
+export function runAskRules(root: string): string[] {
+  const spec = ({ path, dir }: { path: string; dir: boolean }): string =>
+    dir ? `${path}/**` : path
+  const base = PLAIN_ROOT.test(root) ? `/${root.replace(/\/+$/, '')}` : null
+  return [
+    ...PROTECTED.map((entry) => `Edit(${spec(entry)})`),
+    ...(base === null ? [] : PROTECTED.map((entry) => `Edit(${base}/${spec(entry)})`)),
+  ]
+}
+
+export function agentRun<T extends { unattended: boolean }>(params: T): T {
+  return params
+}
+
+const PROTECTED_PATHS = PROTECTED.map(({ path }) => path.toLowerCase().split('/'))
+const FLOATING_NAMES = PROTECTED_PATHS.filter((p) => p.length === 1).map((p) => p[0]!)
+const INNER_NAMES = [...new Set(PROTECTED_PATHS.flatMap((p) => p.slice(1)))]
+
+function segmentMatcher(segment: string): RegExp {
+  const body = segment
+    .replace(/\[[^\]]*\]|\{[^}]*\}/g, '*')
+    .replace(/[.+^$()|\\[\]{}]/g, '\\$&')
+    .replace(/\*+/g, '.*')
+    .replace(/\?/g, '.')
+  return new RegExp(`^${body}$`)
+}
+
+const reaches = (segment: string, names: readonly string[]): boolean => {
+  if (segment.startsWith('*')) return false
+  const matcher = segmentMatcher(segment)
+  return names.some((name) => matcher.test(name))
+}
 
 function ruleParts(rule: string): { tool: string; spec?: string } | null {
   const open = rule.indexOf('(')
   if (open === -1) {
-    return TOOL_NAME.test(rule) || MCP_SERVER_TOOLS.test(rule) ? { tool: rule } : null
+    return TOOL_NAME.test(rule) || MCP_TOOL_GLOB.test(rule) ? { tool: rule } : null
   }
   const tool = rule.slice(0, open)
   if (!TOOL_NAME.test(tool) || !rule.endsWith(')')) return null
-  let depth = 0
-  for (let i = open; i < rule.length; i++) {
-    const c = rule[i]!
-    if (c === '(') depth++
-    else if (c === ')') depth--
-    else if (depth <= 0 && /[\s,]/.test(c)) return null
-  }
+  if (/[\s,]/.test(rule.slice(rule.indexOf(')')))) return null
   return { tool, spec: rule.slice(open + 1, -1).trim() }
 }
 
@@ -59,8 +79,8 @@ function writeRuleError(rule: string, spec: string | undefined): string | null {
   const example = '`Edit(tilbud/**)`'
   const anywhere = `\`${rule}\` lets a run write anywhere, its own instructions included. Name the folders it writes: ${example}.`
   if (spec === undefined || spec === '') return anywhere
-  if (/[\\()]/.test(spec)) {
-    return `\`${rule}\` is not a path Holi can read. Write it with \`/\` between folders and no parentheses: ${example}.`
+  if (spec.includes('\\')) {
+    return `\`${rule}\` is not a path Holi can read. Write it with \`/\` between folders: ${example}.`
   }
   const path = spec.replace(/^\.?\//, '')
   const segments = path
@@ -75,8 +95,8 @@ function writeRuleError(rule: string, spec: string | undefined): string | null {
     segments.some(
       (segment) =>
         segment.startsWith('.') ||
-        FLOATING_NAMES.has(segment) ||
-        (!led && INNER_NAMES.has(segment)),
+        reaches(segment, FLOATING_NAMES) ||
+        (!led && reaches(segment, INNER_NAMES)),
     )
   ) {
     return `\`${rule}\` names a hidden folder or a file that tells later runs what to do (\`AGENTS.md\`, \`.claude/\`, \`.holi/\`). Name a folder of documents: ${example}.`

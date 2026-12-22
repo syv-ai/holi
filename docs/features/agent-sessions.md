@@ -420,9 +420,11 @@ appended system prompt and an MCP config; the UI door alone),
 Jobs above),
 `agent.scoped` (the same, as a session the person can watch; Fenced sessions above),
 `agent.providers` (the agents a session can run, and which are installed), and the session verbs.
-`agent.launch` and `agent.job` refuse a caller that does not state `unattended`, true or false: a
-run nobody started by hand is denied the files that tell later runs what to do when it runs on
-Claude Code ([ADR 0051](../adr/0051-unattended-runs-cannot-write-the-agent-surface.md)).
+`agent.launch` and `agent.job` refuse a caller that does not state `unattended`, true or false. A
+run is unattended when it works without a person at its terminal, or at the document it edits, to
+read what it is about to do, whoever started it. On Claude Code such a run asks before it writes
+the files that tell later runs what to do, whatever its `allow` rules say
+([ADR 0051](../adr/0051-unattended-runs-ask-before-writing-the-agent-surface.md)).
 The turn bracket's outside driver is the agent's own
 sessions Holi runs: the listing never names their ids, so its reconcile forgets only the turns of
 its own sessions.

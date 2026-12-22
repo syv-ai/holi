@@ -1,3 +1,4 @@
+import { agentRun } from '@holi/shared'
 import { join } from 'node:path'
 import {
   jsonFileStore,
@@ -54,7 +55,7 @@ export const transcribeMain: MainPlugin = {
       folders: () => folders,
       emit: (name, payload) => ctx.emit(ctx.remote, name, payload),
       agent: {
-        launch: async (args) => (await ctx.call('agent.launch', args)) as Launched,
+        launch: async (args) => (await ctx.call('agent.launch', agentRun(args))) as Launched,
         start: async (args) => (await ctx.call('agent.start', args)) as Launched,
         message: (session, text) => ctx.call('agent.message', { session, text }),
         reply: async (session) =>

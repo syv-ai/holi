@@ -1,4 +1,4 @@
-import { type AgentProviderId, type VaultSnapshot } from '@holi/shared'
+import { type AgentProviderId, type VaultSnapshot, agentRun } from '@holi/shared'
 import { atom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useCallback, useEffect, useRef } from 'react'
 
@@ -263,27 +263,27 @@ export function useDocumentAgent(path: string, focused = true) {
             remote,
             path,
             capabilityName: 'agent.job',
-            params: {
+            params: agentRun({
               provider,
               name: `${name}: ${label}`,
               prompt,
               unattended: false,
               system: SYSTEM,
               scope: { read: [path], write: [path] },
-            },
+            }),
           }
         : {
             remote,
             path,
             capabilityName: 'agent.launch',
-            params: {
+            params: agentRun({
               name: `${name}: ${label}`,
               prompt,
               provider,
               unattended: false,
               ...(provider === 'claude' ? { model: AGENT_MODEL, allow } : {}),
               system: SYSTEM,
-            },
+            }),
           },
     )
     return store.get(documentRunsAtom)[path]?.status !== 'failed'

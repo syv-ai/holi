@@ -1,3 +1,4 @@
+import { agentRun } from '@holi/shared'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AgentProviderId } from '@holi/shared'
 import type { PluginCtx } from '../../../main/plugin-api'
@@ -72,15 +73,21 @@ export async function runMailLabelAgent({
   async function execute(): Promise<string> {
     workSignal.throwIfAborted()
     launching = true
-    const pending = ctx.call(provider === 'pi' ? 'agent.launch' : 'agent.job', {
-      provider,
-      name: 'Mail labels',
-      unattended: false,
-      prompt,
-      ...(provider === 'pi'
-        ? { tools: 'none' }
-        : { scope: { read: [], write: [] }, ...(provider === 'claude' ? { tools: 'none' } : {}) }),
-    })
+    const pending = ctx.call(
+      provider === 'pi' ? 'agent.launch' : 'agent.job',
+      agentRun({
+        provider,
+        name: 'Mail labels',
+        unattended: true,
+        prompt,
+        ...(provider === 'pi'
+          ? { tools: 'none' }
+          : {
+              scope: { read: [], write: [] },
+              ...(provider === 'claude' ? { tools: 'none' } : {}),
+            }),
+      }),
+    )
     let started: Record<string, unknown>
     try {
       started = record(await until(pending, workSignal))

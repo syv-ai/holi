@@ -1,3 +1,4 @@
+import { agentRun } from '@holi/shared'
 import { join } from 'node:path'
 import { jsonFileStore, readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
@@ -29,18 +30,24 @@ export const holisMain: MainPlugin = {
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
       launch: async ({ provider, allow, ...args }) =>
         (await (provider === 'codex'
-          ? ctx.call('agent.job', {
-              ...args,
-              unattended: true,
-              provider,
-              ...(allow === undefined ? {} : { allow }),
-            })
-          : ctx.call('agent.launch', {
-              ...args,
-              unattended: true,
-              provider,
-              ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
-            }))) as Launched,
+          ? ctx.call(
+              'agent.job',
+              agentRun({
+                ...args,
+                unattended: true,
+                provider,
+                ...(allow === undefined ? {} : { allow }),
+              }),
+            )
+          : ctx.call(
+              'agent.launch',
+              agentRun({
+                ...args,
+                unattended: true,
+                provider,
+                ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
+              }),
+            ))) as Launched,
       emit: ctx.emit,
       needsYou: notify,
       presentationLease: ctx.presentationLease,

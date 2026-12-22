@@ -48,6 +48,7 @@ it.each(['claude', 'pi', 'codex'])(
       provider === 'pi' ? 'agent.launch' : 'agent.job',
       expect.objectContaining({
         provider,
+        unattended: true,
         ...(provider === 'pi' ? { tools: 'none' } : { scope: { read: [], write: [] } }),
         ...(provider === 'claude' ? { tools: 'none' } : {}),
       }),

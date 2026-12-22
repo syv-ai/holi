@@ -160,6 +160,7 @@ interface StartBgOptions {
   model?: string
   allow?: readonly string[]
   deny?: readonly string[]
+  ask?: readonly string[]
   appendSystemPrompt?: string
   mcpConfig?: string
 }
@@ -417,7 +418,10 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
     stop: (target, id) => action(target, ['stop', id]),
     respawn: (target, id) => action(target, ['respawn', id]),
     rm: (target, id) => action(target, ['rm', id]),
-    startBg(target, { name, prompt, model, allow = [], deny = [], appendSystemPrompt, mcpConfig }) {
+    startBg(
+      target,
+      { name, prompt, model, allow = [], deny = [], ask = [], appendSystemPrompt, mcpConfig },
+    ) {
       const label = sessionName(name)
       return start(target, [
         '--bg',
@@ -426,6 +430,7 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
         ...(mcpConfig === undefined ? [] : [`--mcp-config=${mcpConfig}`]),
         ...allow.map((rule) => `--allowedTools=${rule}`),
         ...deny.map((rule) => `--disallowedTools=${rule}`),
+        ...(ask.length === 0 ? [] : ['--settings', JSON.stringify({ permissions: { ask } })]),
         ...(label === null
           ? allow.length > 0 || deny.length > 0
             ? ['--name', 'Scheduled run']

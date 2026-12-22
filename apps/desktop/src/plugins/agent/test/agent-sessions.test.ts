@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream'
 import { setImmediate as tick } from 'node:timers/promises'
 import { ownedJobLease } from '../../../main/owned-process-broker'
 import { describe, expect, it, vi } from 'vitest'
-import { RUN_DENY_RULES } from '@holi/shared'
+import { runAskRules } from '@holi/shared'
 import { fakeClaudeCommand } from './fake-claude-command'
 import { UnconfirmedOwnedProgramError, type execProgram } from '../../../main/plugin-api'
 import { createClaudeCli, type ClaudeCli } from '../main/claude/cli'
@@ -1037,18 +1037,17 @@ describe('launched sessions', () => {
     expect(sessions.sessions()).toEqual([expect.objectContaining({ id: 'launch00' })])
   })
 
-  it('deny an unattended run the agent surface, on top of what its caller denies', async () => {
+  it('make an unattended run ask before it writes what later runs read, whatever it allows', async () => {
     const { sessions, cli, attach } = setup()
     await attach()
     const run = { name: 'Tidy', prompt: 'tidy the inbox', allow: ['Edit(inbox/**)'] }
     await sessions.launch({ ...run, unattended: true, deny: ['WebFetch'] })
-    await sessions.launch({ ...run, unattended: true })
-    await sessions.launch({ ...run, unattended: false })
-    const denied = cli.startBg.mock.calls.map(([, options]) => options.deny)
-    expect(denied[0]).toEqual(['WebFetch', ...RUN_DENY_RULES])
-    expect(denied[1]).toEqual([...RUN_DENY_RULES])
-    expect(denied[2]).toBeUndefined()
-    expect(RUN_DENY_RULES.length).toBeGreaterThan(0)
+    await sessions.launch({ ...run, unattended: false, deny: ['WebFetch'] })
+    const [asked, free] = cli.startBg.mock.calls.map(([, options]) => options)
+    expect(asked).toMatchObject({ allow: run.allow, deny: ['WebFetch'], ask: runAskRules(ROOT) })
+    expect(asked!.ask).toContain('Edit(.claude/**)')
+    expect(free).toMatchObject({ allow: run.allow, deny: ['WebFetch'] })
+    expect(free).not.toHaveProperty('ask')
   })
 
   it('latches an unidentifiable late creation receipt as a sticky drain failure', async () => {

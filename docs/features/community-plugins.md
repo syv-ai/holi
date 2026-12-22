@@ -321,7 +321,10 @@ and `chart-no-axes-combined`. The label is one non-empty line, at most 80 charac
 `agent.allow` declares the static rules a plugin requests for its background runs. It grants
 nothing by itself. Settings asks separately to let the plugin choose prompts, spend agent usage
 and send vault data to the configured provider. This approval is required for development folders
-too; installation consent never implies delegation consent. Native permission prompts remain.
+too; installation consent never implies delegation consent. Native permission prompts remain, and
+on Claude Code a delegated run asks before it writes the files that tell later runs what to do,
+whatever its allow rules say
+([ADR 0051](../adr/0051-unattended-runs-ask-before-writing-the-agent-surface.md)).
 Claude Code receives these allow rules, Codex receives its existing job permission rules, and Pi
 does not enforce these declarations as tool restrictions; its approval dialog says so.
 
