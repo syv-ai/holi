@@ -1054,6 +1054,134 @@ describe('running on schedule', () => {
   })
 })
 
+describe('final launch admission', () => {
+  it.each([
+    { prerequisite: 'watched', resumed: 'working' },
+    { prerequisite: 'watched', resumed: 'needs-you' },
+    { prerequisite: 'approval', resumed: 'working' },
+    { prerequisite: 'approval', resumed: 'needs-you' },
+  ] as const)(
+    'keeps held mail when the prior run becomes $resumed during $prerequisite',
+    async ({ prerequisite, resumed }) => {
+      let armed = false
+      let approving = false
+      let entered!: () => void
+      let release!: () => void
+      const waiting = new Promise<void>((resolve) => (entered = resolve))
+      const blocked = new Promise<void>((resolve) => (release = resolve))
+      cleanupReleases.push(() => release())
+      await scheduler.dispose()
+      scheduler = make(
+        {
+          async watched() {
+            if (armed) {
+              if (prerequisite === 'watched') {
+                entered()
+                await blocked
+                return false
+              }
+              approving = true
+            }
+            return true
+          },
+        },
+        {
+          async googleAccounts() {
+            if (approving) {
+              entered()
+              await blocked
+            }
+            return ownedAccounts
+          },
+        },
+      )
+      scheduler.attach(vault())
+      await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
+      await scheduler.enable(vault(), 'inbox')
+      await scheduler.run(vault(), 'inbox', 'ui')
+      idleAll()
+      await scheduler.turnEnded('job1', 0)
+      const before = (await scheduler.list(vault()))[0]!
+      clock = at(10, 10)
+      scheduler.hear({
+        type: 'happened',
+        source: 'mail',
+        kind: 'new',
+        account: 'a',
+        id: 'held-message',
+        version: '1',
+        query: 'from:@example.com',
+        from: 'sender@example.com',
+      })
+      clock = at(10, 11)
+      armed = true
+      const checking = scheduler.tick()
+      await waiting
+      live[0]!.state = resumed
+      release()
+      await checking
+      expect(stopped).toEqual([])
+      expect(launched).toHaveLength(1)
+      const refused = (await scheduler.list(vault()))[0]!
+      expect(refused.runs).toEqual(before.runs)
+      expect(refused.lastRun).toBe(before.lastRun)
+      armed = false
+      approving = false
+      idleAll()
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+      expect(launched[1]!.prompt).toContain('held-message')
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+    },
+  )
+
+  it('records the fresh start after waiting and spaces later runs from that admission', async () => {
+    let delay = false
+    let entered!: () => void
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => (entered = resolve))
+    const blocked = new Promise<void>((resolve) => (release = resolve))
+    cleanupReleases.push(() => release())
+    await scheduler.dispose()
+    scheduler = make({
+      async watched() {
+        if (delay) {
+          entered()
+          await blocked
+        }
+        return true
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', 'cron: "*/5 * * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    await scheduler.run(vault(), 'inbox', 'ui')
+    idleAll()
+    await scheduler.turnEnded('job1', 0)
+    clock = at(10, 10)
+    delay = true
+    const checking = scheduler.tick()
+    await waiting
+    clock = at(10, 13)
+    release()
+    await checking
+    const summary = (await scheduler.list(vault()))[0]!
+    expect(summary.runs[0]).toMatchObject({
+      at: at(10, 13).toISOString(),
+      scheduledAt: at(10, 10).toISOString(),
+      outcome: 'started',
+    })
+    expect(summary.lastRun).toBe(at(10, 13).toISOString())
+    expect(launched[1]!.name).toContain('10:13')
+    idleAll()
+    clock = at(10, 15)
+    await scheduler.tick()
+    expect(launched).toHaveLength(2)
+    expect((await scheduler.list(vault()))[0]!.runs[0]!.outcome).toBe('skipped')
+  })
+})
+
 describe('running on events', () => {
   const scan = (...paths: string[]) => ({
     ...emptyVaultSnapshot(),
