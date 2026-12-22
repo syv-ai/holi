@@ -48,7 +48,8 @@ let workLog: string[]
 let ownedAccounts: Set<string>
 let heard: boolean
 let claudeListed: boolean
-let refresh: () => Promise<void>
+let asks: number
+let inventory: () => Promise<{ list: SessionSummary[]; claudeListed: boolean } | null>
 
 const vault = () => ({ remote: REMOTE, root })
 
@@ -68,8 +69,7 @@ function make(
         live.push({ id, name: args.name, state: 'working' })
         return { ok: true, sessionId: id }
       },
-      sessions: () => (heard ? { list: live, claudeListed } : null),
-      refresh: () => refresh(),
+      inventory: () => inventory(),
       async stop(id) {
         stopped.push(id)
         live = live.filter((s) => s.id !== id)
@@ -98,7 +98,6 @@ function make(
     tickMs: 1_000_000_000,
     firstTickMs: 1_000_000_000,
     closePollMs: sessions ? 20 : 0,
-    listingWaitMs: 0,
     log: () => {},
   }
   return createScheduler({ ...deps, ...overrides })
@@ -129,7 +128,11 @@ beforeEach(async () => {
   ownedAccounts = new Set(['a', 'b'])
   heard = true
   claudeListed = true
-  refresh = async () => {}
+  asks = 0
+  inventory = async () => {
+    asks++
+    return heard ? { list: live, claudeListed } : null
+  }
   scheduler = make()
   scheduler.attach(vault())
 })
@@ -420,7 +423,6 @@ describe('running on schedule', () => {
     }
     expect(launched).toHaveLength(1)
     const [entry] = await scheduler.list(vault())
-    expect(entry!.live).toEqual({ id: 'job1', state: 'needs-you' })
     expect(entry!.runs.map((r) => r.outcome)).toEqual(['skipped', 'started'])
   })
 
@@ -460,16 +462,10 @@ describe('running on schedule', () => {
     await restart()
     live = []
     claudeListed = false
-    let asked = 0
-    refresh = async () => {
-      asked++
-    }
 
     clock = at(11, 0)
     await scheduler.tick()
-    await scheduler.turnEnded('job1', 0)
     await expect(scheduler.run(vault(), 'inbox')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
-    expect(asked).toBeGreaterThan(0)
     expect(launched).toHaveLength(1)
     expect(stopped).toEqual([])
     expect(await runs()).toEqual([expect.objectContaining({ jobId: 'job1', outcome: 'started' })])
@@ -485,6 +481,76 @@ describe('running on schedule', () => {
     await scheduler.tick()
     expect(launched).toHaveLength(2)
     expect((await runs()).map((r) => r.outcome)).toEqual(['started', 'started'])
+  })
+
+  it('closes a run at its turn end when the list cannot say whether it is live', async () => {
+    await startOne()
+    await restart()
+    live = []
+    claudeListed = false
+    await scheduler.turnEnded('job1', 0)
+    expect(stopped).toEqual(['job1'])
+    expect((await runs())[0]!.finishedAt).toBeDefined()
+    clock = at(11, 0)
+    await scheduler.tick()
+    expect(launched).toHaveLength(2)
+  })
+
+  it('asks the agent once in a tick, and not at all with no run to judge', async () => {
+    await writeSchedule('first.local.md', 'cron: "*/30 * * * *"')
+    await writeSchedule('second.local.md', 'cron: "*/30 * * * *"')
+    await scheduler.enable(vault(), 'first')
+    await scheduler.enable(vault(), 'second')
+    clock = at(10, 30)
+    await scheduler.tick()
+    expect(launched).toHaveLength(2)
+    expect(asks).toBe(0)
+    live = []
+    claudeListed = false
+    clock = at(11, 0)
+    await scheduler.tick()
+    expect(asks).toBe(1)
+    expect(launched).toHaveLength(2)
+  })
+
+  it('starts after a finished run without asking, and holds on a run left open for someone', async () => {
+    await startOne()
+    live[0]!.state = 'idle'
+    watched.add('job1')
+    await scheduler.turnEnded('job1', 0)
+    expect((await runs())[0]).toMatchObject({ kept: true, finishedAt: expect.any(String) })
+    live[0]!.state = 'working'
+    const [session] = live
+    await restart()
+    live = []
+    claudeListed = false
+    clock = at(11, 0)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+
+    live = [session!]
+    clock = at(11, 30)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    expect((await runs())[0]).toMatchObject({ outcome: 'skipped' })
+
+    session!.state = 'idle'
+    watched.delete('job1')
+    clock = at(12, 0)
+    await scheduler.tick()
+    expect(stopped).toEqual(['job1'])
+    expect(launched).toHaveLength(2)
+    live[0]!.state = 'idle'
+    await scheduler.turnEnded('job2', 0)
+    expect((await runs())[0]!.kept).toBeUndefined()
+
+    live = []
+    heard = false
+    asks = 0
+    clock = at(12, 30)
+    await scheduler.tick()
+    expect(launched).toHaveLength(3)
+    expect(asks).toBe(0)
   })
 
   it('reads a run with no recorded agent as a Claude run', async () => {
@@ -558,16 +624,68 @@ describe('running on schedule', () => {
     expect((await runs()).map((r) => r.outcome)).toEqual(['started', 'started'])
   })
 
-  it('does not hold a tick or its disposal on a listing that never answers', async () => {
+  describe('a daily moment with a ten minute catch-up window', () => {
+    const daily = async () => {
+      await writeSchedule('inbox.local.md', 'cron: "0 9 * * *"\ncatch-up: 10m')
+      clock = at(8, 0, 9)
+      await scheduler.enable(vault(), 'inbox')
+      clock = at(9, 0, 9)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      await restart()
+      live = []
+      claudeListed = false
+    }
+    const missed = async () => {
+      expect(launched).toHaveLength(1)
+      expect((await runs())[0]).toMatchObject({ outcome: 'skipped', trigger: 'schedule' })
+    }
+
+    it('is still missed after a Run now that could not be judged', async () => {
+      await daily()
+      clock = at(8, 0, 10)
+      await expect(scheduler.run(vault(), 'inbox')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      clock = at(15, 0, 10)
+      claudeListed = true
+      await scheduler.tick()
+      await missed()
+    })
+
+    it('is still missed when the automation was turned off and on after a moment waited', async () => {
+      await daily()
+      clock = at(9, 0, 10)
+      await scheduler.tick()
+      await scheduler.disable(vault(), 'inbox')
+      clock = at(9, 1, 10)
+      await scheduler.enable(vault(), 'inbox')
+      clock = at(15, 0, 11)
+      claudeListed = true
+      await scheduler.tick()
+      await missed()
+    })
+
+    it('is still missed when it is a later moment than the one that waited', async () => {
+      await daily()
+      clock = at(9, 0, 10)
+      await scheduler.tick()
+      clock = at(15, 0, 12)
+      claudeListed = true
+      await scheduler.tick()
+      await missed()
+    })
+  })
+
+  it('finishes a tick that is waiting on the agent when the scheduler is disposed', async () => {
     await startOne()
     await restart()
     live = []
-    claudeListed = false
-    refresh = () => new Promise<void>(() => {})
+    inventory = () => new Promise(() => {})
     clock = at(11, 0)
-    await scheduler.tick()
-    await scheduler.tick()
+    const tick = scheduler.tick()
+    await scheduler.dispose()
+    await tick
     expect(launched).toHaveLength(1)
+    inventory = async () => ({ list: live, claudeListed: false })
     await restart()
     expect((await runs())[0]!.finishedAt).toBeUndefined()
   })
@@ -692,6 +810,41 @@ describe('events heard while a run is not known to be live or gone', () => {
     expect(launched).toHaveLength(2)
     expect(launched[1]!.prompt).toContain('mail thread "t1" on "a"')
     expect(launched[1]!.prompt).toContain('mail thread "t2" on "a"')
+  })
+})
+
+describe('a file added while a run is not known to be live or gone', () => {
+  it('starts a run once the run is found gone', async () => {
+    const scan = (files: Record<string, Date>) => ({
+      ...emptyVaultSnapshot(),
+      files: Object.entries(files).map(([path, d]) => ({ path, updatedAt: d.toISOString() })),
+    })
+    await writeSchedule('inbox.local.md', 'on:\n  - file: inbox/**')
+    await scheduler.enable(vault(), 'inbox')
+    scheduler.snapshot(scan({}))
+    scheduler.snapshot(scan({ 'inbox/a.pdf': at(10, 1) }))
+    clock = at(10, 2)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    await scheduler.dispose()
+    scheduler = make()
+    scheduler.attach(vault())
+    live = []
+    claudeListed = false
+    clock = at(10, 10)
+    scheduler.snapshot(scan({ 'inbox/a.pdf': at(10, 1) }))
+    await scheduler.tick()
+    clock = at(10, 11)
+    scheduler.snapshot(scan({ 'inbox/a.pdf': at(10, 1), 'inbox/offer.pdf': at(10, 11) }))
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    claudeListed = true
+    for (const minute of [12, 13, 14, 15]) {
+      clock = at(10, minute)
+      await scheduler.tick()
+    }
+    expect(launched).toHaveLength(2)
+    expect(launched[1]!.prompt).toContain('inbox/offer.pdf')
   })
 })
 
@@ -873,7 +1026,7 @@ describe('closing a run when it is done', () => {
               },
             },
           }),
-        sessions() {
+        async inventory() {
           const rows = jobs.sessions()
           if (endEmitted) observe(rows)
           return { list: rows, claudeListed: true }
@@ -1104,7 +1257,7 @@ describe('activation cancellation', () => {
     let watching = false
     scheduler = make(
       {
-        sessions: () => {
+        inventory: async () => {
           if (watching) entered()
           return { list: live, claudeListed: true }
         },

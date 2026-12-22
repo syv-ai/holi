@@ -544,6 +544,15 @@ describe('agent sessions', () => {
     expect(t.sessions.sessions().map((s) => s.id)).toEqual(['aaaaaaaa'])
   })
 
+  it('no longer counts its sessions as listed once its activation has ended', async () => {
+    const activation = new AbortController()
+    const t = setup([row('aaaaaaaa')], undefined, ROOT, activation.signal)
+    await t.attach()
+    expect(t.sessions.listed()).toBe(true)
+    activation.abort()
+    expect(t.sessions.listed()).toBe(false)
+  })
+
   it('tells the stopped sessions apart, for History', async () => {
     const t = setup([row('aaaaaaaa'), row('bbbbbbbb', { pid: undefined, status: undefined })])
     await t.attach()

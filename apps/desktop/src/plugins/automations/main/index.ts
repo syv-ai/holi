@@ -1,7 +1,6 @@
 import { join } from 'node:path'
 import { jsonFileStore, readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { AUTOMATIONS_INFO } from '../info'
-import { createLiveSessions } from './live-sessions'
 import { automationsSeed } from './seed'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
 import {
@@ -22,12 +21,9 @@ export const automationsMain: MainPlugin = {
     const drainStarted = new Promise<void>((resolve) => {
       beginDrain = resolve
     })
-    const live = createLiveSessions({ read: () => ctx.call('agent.inventory', {}) })
     ctx.hear('agent', 'sessions', (list) => {
       if (!Array.isArray(list)) return
-      const sessions = list as SessionSummary[]
-      live.hear(sessions)
-      scheduler.sessionsChanged(sessions)
+      scheduler.sessionsChanged(list as SessionSummary[])
     })
     const scheduler = createScheduler({
       activationSignal: ctx.activationSignal,
@@ -54,8 +50,18 @@ export const automationsMain: MainPlugin = {
                 provider,
                 ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
               }))) as { ok: true; sessionId: string } | { ok: false; message: string },
-        sessions: live.current,
-        refresh: live.refresh,
+        inventory: async () => {
+          const answer = (await ctx.call('agent.inventory', {}).catch(() => null)) as {
+            sessions?: unknown
+            backgroundListed?: unknown
+          } | null
+          return Array.isArray(answer?.sessions)
+            ? {
+                list: answer.sessions as SessionSummary[],
+                claudeListed: answer.backgroundListed === true,
+              }
+            : null
+        },
         stop: async (id) => {
           if (ctx.activationSignal.aborted && !draining) await drainStarted
           return (await ctx.call('agent.stop', { id })) as Result
@@ -80,7 +86,6 @@ export const automationsMain: MainPlugin = {
     ctx.register(SCHEDULE_NAMESPACES, scheduleCapabilities({ scheduler }))
     const unevents = ctx.events.on((event) => scheduler.hear(event))
     const unscan = ctx.onSnapshot((snapshot) => scheduler.snapshot(snapshot))
-    void live.refresh()
     scheduler.attach({ remote: ctx.remote, root: ctx.root })
     return async () => {
       draining = true

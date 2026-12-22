@@ -560,10 +560,12 @@ never parsed), by each turn hook, and by a vault opening. The one timer is a sec
 after an `idle` one, because a quiet session makes no watcher edge: a turn ends only when two
 consecutive reads say idle. A failed read answers nothing, and the bracket still reports `working`.
 `agent.sessions` answers with the rows Holi has. Until a read of Claude Code's background sessions
-has been applied for the open vault, those sessions are missing from it. `agent.inventory` gives the
-same list with `backgroundListed`: false until such a read has been applied, true when Claude Code is
-not installed, and asked while it is false it tries the read again. Automations judge a Claude run's
-absence by it ([ADR 0050](../adr/0050-an-automation-run-is-judged-only-on-a-known-session-list.md)).
+has been applied for the open vault, those sessions are missing from it. `agent.inventory` answers
+those rows as they are when asked, with `backgroundListed`: false until such a read has been
+applied, in which case it tries the read first, and true when Claude Code's command is not found.
+Unlike `agent.sessions` it does not activate the session host, and for a vault that is not the open
+one it answers `null`, not an empty list. Automations judge a Claude run's absence by it
+([ADR 0050](../adr/0050-an-automation-run-is-judged-only-on-a-known-session-list.md)).
 A session going into `needs-you` puts one entry in the [agent inbox](agent-inbox.md), and a banner
 while Holi is out of sight, which opens it: on the edge into the state, read off this listing.
 Banners are at least 30 seconds apart, so several sessions waiting at once show one banner and the

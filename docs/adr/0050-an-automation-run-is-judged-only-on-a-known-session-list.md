@@ -40,14 +40,19 @@ agent, the merge agent, the transcriber and `holi agent sessions`.
   Claude's listing never succeeds.
 - How the scheduler knows whose run it judges: from the job id, or from the record. Pi
   and Claude ids look alike.
+- A record with no agent on it, from before this change: read as a Claude run, or by
+  the rule of the machine's default agent today. The default may have changed since the
+  run started, and reading a live Claude session by Pi's rule calls it gone.
 - How the agent says what its list is complete for: `agent.sessions` rejecting or
   changing shape, or a second capability beside it.
+- Where the scheduler gets the list: a copy it keeps from the agent's events and
+  answers, or the agent, asked when a run is judged. A copy can disagree with the agent.
 - A run whose standing is unknown: treated as gone, recorded as a skipped moment, or
   waited out. A skipped record moves the schedule's last-run time, so the moment would
   be lost instead of running once the answer is known.
-- Claude Code not installed: unknown for ever, or a Claude list that is known to be
-  empty.
-- Whether a start waits for the read it asks for, and for how long.
+- How a held run is released when the listing never works: only by the listing, or
+  also by the session's own turn end.
+- Claude Code not found: unknown for ever, or a Claude list that is known to be empty.
 
 ## Decision
 
@@ -59,48 +64,43 @@ A moment skipped because the previous run is working or waiting replaces the rec
 the head of the history when that record is the same skip (same trigger, same message).
 Its time is the newest skipped moment.
 
-**The rule.** A started record carries the `provider` that ran it. For the run a
-decision depends on:
+**The rule.** A started record carries the `provider` that ran it. The run a decision
+depends on is the schedule's latest started record, and one function judges it:
 
-- a session with its id in the agent's list is live, whoever listed it;
-- a Pi or Codex run that is not in the list is gone;
-- a Claude run that is not in the list is gone only once Claude's background sessions
-  have been listed for the open vault. A record without a `provider`, written before
-  this change, is read as a Claude run: a Pi or Codex run does not survive the restart
-  that installs the change;
-- before automations have received any list from the agent, every run is unknown;
-- a schedule whose latest started record is finished, or that has none, has nothing to
-  judge and starts.
+- no such record, or one Holi finished and did not leave open: gone, without asking the
+  agent. A run left open because someone had a window on it (`kept`) is still judged;
+- a session with its id in the agent's answer is live, whoever listed it;
+- with no answer from the agent, the run is unknown;
+- a Pi or Codex run that is not in the answer is gone;
+- a Claude run that is not in the answer is gone only once Claude's background sessions
+  have been listed for the open vault. A record without a `provider` is read as a
+  Claude run, whatever the machine's default agent is now.
 
 **The agent says what its list is complete for.** `agent.inventory` (the `ui` door
-only) answers the same list as `agent.sessions` with `backgroundListed`: whether a read
-of Claude's background sessions has been applied for the open vault. Asked while it is
-false, it tries the read first. `agent.sessions` is unchanged.
+only) answers the agent's rows with `backgroundListed`: whether a read of Claude's
+background sessions has been applied for the open vault. Asked while it is false, it
+tries the read first. `agent.sessions` is unchanged.
 
-Provisional, for the owner to confirm: when Claude Code is not installed (its command is
-not found), `backgroundListed` is true. Holi can neither list nor stop a session there,
-and otherwise a record from before the change would hold its schedule for ever. A read
-that fails for any other reason leaves it false.
-
-**Automations.** Automations keep the last list the agent published or answered
-(`main/live-sessions.ts`): every `sessions` event replaces it, an `agent.inventory`
-answer fills it only when no list has arrived yet, and `backgroundListed`, once true,
-stays true for the activation.
+**Automations ask when they judge.** The scheduler keeps no copy of the list. A tick
+asks `agent.inventory` at most once, the first time a run in it needs judging, and uses
+that answer for every schedule in the tick; it asks again only after its missed-Stop
+check acted on a run. Run now asks for itself, and so does each look of the close poll
+after a turn end. An ask ends when the agent answers or the scheduler detaches. The
+agent's `sessions` event carries nothing the scheduler keeps: it is only how a session
+reported as failed or aborted is recorded as failed, which the event itself names.
 
 While a run is unknown:
 
-- starting a run on that schedule asks the agent again and waits up to five seconds for
-  the answer. Still unknown, it refuses, in the one function every start goes through:
-  nothing is launched or stopped and no run record is written. A due cron moment stays
-  due and Run now is answered with `UNAVAILABLE`. An event batch is not taken and stays
-  waiting;
-- a cron moment that waited this way is not judged against its catch-up window when the
-  answer comes: Holi was open for it;
-- closing the run concludes nothing: a turn end and the missed-Stop check leave its
-  record as it is, and the missed-Stop check asks the agent again.
-
-A session the agent reports as failed or aborted is recorded as failed whatever is
-known: the event itself names that session.
+- nothing starts on that schedule, in a tick or by Run now, and nothing is launched,
+  stopped or recorded for it. Run now is answered with `UNAVAILABLE`. A due cron moment
+  stays due. An event batch is not taken and stays waiting, file events included: they
+  are batched like the others, not set aside as the run's own;
+- a cron moment that waited this way is remembered by its due time and is not judged
+  against its catch-up window when the answer comes: Holi was open for it. Only that moment is exempt, and Run now never sets it;
+- the missed-Stop check leaves the run's record as it is;
+- a turn end with nothing pending closes it all the same, as an idle run is closed: left
+  to the person when they have a window on it, stopped otherwise. The event names the
+  session, so nothing is inferred from an absence.
 
 ## Consequences
 
@@ -114,20 +114,34 @@ moment starts a second run beside it, once, and the first session stays open unt
 person closes it. Matching live sessions to a schedule by name was rejected: a name is
 not an identity.
 
-Known limit, also true before this change: `backgroundListed` says a read has been
-applied, not that one has been applied since the run started. When the first read
-succeeds and later ones fail, a Claude run started after the last good read is missing
-from the list and is read as gone: it is marked finished and the next moment starts
-another. Closing this needs the agent to say which read its answer comes from.
-
 Run history shows one skipped record for a run that is held up for as long as the skip
 repeats with the same trigger and message, so it no longer says how many moments were
 skipped.
 
-A Claude automation whose run is open while Claude's listing keeps failing does not run
-again, and that run is not closed, until a read succeeds. Each tick then asks the agent
-again, which runs `claude agents`. Nothing in the interface says so; the schedule
-logs one line when it starts waiting. Pi and Codex automations, and schedules with no
-open run, are not held.
+A file a run writes while its standing is unknown is batched as an event, so that run
+can be followed by one it caused itself.
 
-A start that has to ask waits up to five seconds, in a tick or in Run now.
+A tick asks the agent only while some run is open, and an ask runs `claude agents` only
+while Claude's sessions are not listed.
+
+### Open points for the owner
+
+- **Claude Code not found.** `backgroundListed` is true when Claude Code's command does
+  not resolve at the moment of asking: the `HOLI_CLAUDE_BIN` override, the login PATH
+  captured at startup, the process PATH and the fallback folders. It is a lookup, not a
+  fact about the machine. Where it is wrong (the file is being replaced by an update,
+  say), a working Claude run is read as gone and its record finished, and a second run
+  can start once the command resolves again; while it does not resolve Holi cannot
+  launch Claude either. The alternative leaves a record from before this change holding
+  its schedule for ever on a machine without Claude Code.
+- **A list that was read once and is stale** (issue #1446, also true before this
+  change). `backgroundListed` says a read has been applied, not that one has been
+  applied since the run started. When the first read succeeds and later ones fail, a
+  Claude run started after the last good read is missing from the answer and is read as
+  gone: it is marked finished and the next moment starts another. Closing this needs the
+  agent to say which read its answer comes from.
+- **A held automation.** A Claude run that is open, is not listed because every read
+  fails, and never reports a turn end holds its schedule: no later moment runs and Run
+  now is refused, with one log line when a moment starts waiting. A record without a
+  `provider` on a machine whose default agent is Pi or Codex is held the same way.
+  Nothing in the interface shows a held automation.

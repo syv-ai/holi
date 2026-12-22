@@ -281,8 +281,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       params: noParams,
       run: async (ctx): Promise<SessionInventory | null> => {
         if (!live(ctx)) return null
-        const background = deps.providers().find(hasBackground)
-        if (background === undefined || !background.installed())
+        if (!deps.providers().some((p) => hasBackground(p) && p.installed()))
           return { sessions: everySession(), backgroundListed: true }
         if (!deps.sessions.listed()) await deps.sessions.refresh()
         return { sessions: everySession(), backgroundListed: deps.sessions.listed() }

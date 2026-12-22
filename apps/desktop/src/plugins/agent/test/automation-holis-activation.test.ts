@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { A, B, rig, adapters, deferred } from './activation-fixture'
 import { PRESETS } from '../main/harness/record'
@@ -218,9 +218,8 @@ describe('retained asynchronous launches', () => {
 })
 
 describe('one live run per automation, through the real agent', () => {
-  const inbox = async (
-    call: (remote: typeof A, name: string, params?: unknown) => Promise<unknown>,
-  ) => {
+  type Call = (remote: typeof A, name: string, params?: unknown) => Promise<unknown>
+  const inbox = async (call: Call) => {
     const saved = (await call(A, 'schedules.save', {
       draft: { name: 'Inbox', crons: ['0 * * * *'], prompt: 'Read notes.' },
     })) as { path: string; fingerprint: string }
@@ -228,20 +227,17 @@ describe('one live run per automation, through the real agent', () => {
     return saved.path
   }
   const launches = () => adapters.run.mock.calls.filter(([, args]) => args.includes('--bg'))
+  const history = async (call: Call) =>
+    ((await call(A, 'schedules.list')) as { runs: Record<string, unknown>[] }[])[0]!.runs
 
-  it('starts nothing on top of a Claude run it cannot list, and trusts a session it is told of', async () => {
-    let agent: { publish(name: string, payload: unknown): void } | undefined
+  it('starts nothing on top of a Claude run it cannot list, and starts again once it can', async () => {
     let listingFails = false
     adapters.run.mockImplementation(async (_bin, args) => {
       if (args.includes('--bg')) return 'backgrounded · abc12345 · Inbox'
       if (args[0] === 'agents' && listingFails) throw new Error('listing timed out')
       return '[]'
     })
-    const { enter, call, registry, stopRemote } = await rig(undefined, undefined, true, {
-      context: (ctx) => {
-        agent = ctx
-      },
-    })
+    const { enter, call, registry, stopRemote } = await rig(undefined, undefined, true)
     await enter(A)
     const schedule = await inbox(call)
     expect(await call(A, 'schedules.run', { schedule })).toMatchObject({
@@ -260,25 +256,35 @@ describe('one live run per automation, through the real agent', () => {
     expect(registry.names('ui', A)).toContain('agent.inventory')
     await expect(call(A, 'schedules.run', { schedule })).rejects.toThrow()
     expect(launches()).toHaveLength(1)
-    expect(await call(A, 'schedules.list')).toMatchObject([
-      { runs: [{ jobId: 'abc12345', outcome: 'started' }] },
-    ])
-    expect(
-      ((await call(A, 'schedules.list')) as { runs: { finishedAt?: string }[] }[])[0]!.runs[0]!
-        .finishedAt,
-    ).toBeUndefined()
+    expect(await history(call)).toMatchObject([{ jobId: 'abc12345', outcome: 'started' }])
+    expect((await history(call))[0]!['finishedAt']).toBeUndefined()
 
-    agent!.publish('sessions', [{ id: 'abc12345', name: 'Inbox', state: 'needs-you' }])
-    expect(await call(A, 'schedules.list')).toMatchObject([
-      { live: { id: 'abc12345', state: 'needs-you' } },
-    ])
-    expect(await call(A, 'schedules.run', { schedule })).toMatchObject({ outcome: 'skipped' })
-    expect(launches()).toHaveLength(1)
-
-    agent!.publish('sessions', [])
     listingFails = false
     expect(await call(A, 'schedules.run', { schedule })).toMatchObject({ outcome: 'started' })
     expect(launches()).toHaveLength(2)
+  })
+
+  it('records a run as failed when the agent publishes its session as failed', async () => {
+    let agent: { publish(name: string, payload: unknown): void } | undefined
+    adapters.run.mockImplementation(async (_bin, args) =>
+      args.includes('--bg') ? 'backgrounded · abc12345 · Inbox' : '[]',
+    )
+    const { enter, call } = await rig(undefined, undefined, true, {
+      context: (ctx) => {
+        agent = ctx
+      },
+    })
+    await enter(A)
+    const schedule = await inbox(call)
+    await call(A, 'schedules.run', { schedule })
+    agent!.publish('sessions', [
+      { id: 'abc12345', name: 'Inbox', state: 'idle', outcome: 'failed', error: 'worker crashed' },
+    ])
+    await vi.waitFor(async () =>
+      expect(await history(call)).toMatchObject([
+        { jobId: 'abc12345', outcome: 'failed', finishedAt: expect.any(String) },
+      ]),
+    )
   })
 
   it('starts a first run while Claude’s listing fails, as nothing is there to judge', async () => {
@@ -300,8 +306,8 @@ describe('one live run per automation, through the real agent', () => {
     const schedule = await inbox(call)
     expect(await call(A, 'agent.inventory')).toMatchObject({ backgroundListed: true })
     await expect(call(A, 'schedules.run', { schedule })).rejects.toThrow()
-    expect(await call(A, 'schedules.list')).toMatchObject([
-      { runs: [{ trigger: 'manual', outcome: 'failed', message: expect.any(String) }] },
+    expect(await history(call)).toMatchObject([
+      { trigger: 'manual', outcome: 'failed', message: expect.any(String) },
     ])
     expect(launches()).toEqual([])
   })
@@ -311,32 +317,51 @@ describe('one live run per automation, through the real agent', () => {
       (['not installed', 'listing fails'] as const).map((claude) => ({ provider, claude })),
     ),
   )(
-    'lets a $provider automation reach its own agent, and record its reason, when Claude Code is $claude',
+    'holds a $provider automation to one run by its own list when Claude Code is $claude',
     async ({ provider, claude }) => {
       if (claude === 'not installed') adapters.claudeBin = null
       adapters.run.mockImplementation(async (_bin, args) => {
         if (args[0] === 'agents') throw new Error('listing timed out')
         return '[]'
       })
-      const { enter, call, roots } = await rig(undefined, undefined, true)
+      const { enter, call, roots, userData, stopRemote } = await rig(undefined, undefined, true)
       await writeFile(
         join(roots[A], '.holi/settings/app.local.yaml'),
         `agentProvider: ${provider}\n`,
       )
+      const standIn = join(userData, 'stand-in-agent')
+      await writeFile(standIn, '#!/bin/sh\nexec sleep 45\n')
+      await chmod(standIn, 0o755)
+      await mkdir(join(userData, 'synthetic-codex'), { recursive: true })
+      await writeFile(join(userData, 'synthetic-codex', 'auth.json'), '{}')
       await enter(A)
       await call(A, 'agent.harnessSave', {
         harness: {
           ...PRESETS.find((item) => item.id === provider)!,
-          command: { bin: join(roots[A], 'no-such-agent'), args: [] },
+          command: { bin: standIn, args: [] },
+          ...(provider === 'codex'
+            ? { env: { CODEX_HOME: join(userData, 'synthetic-codex') } }
+            : {}),
         },
       })
       const schedule = await inbox(call)
-      await expect(call(A, 'schedules.run', { schedule })).rejects.toThrow()
-      expect(await call(A, 'schedules.list')).toMatchObject([
-        { runs: [{ trigger: 'manual', outcome: 'failed', message: expect.any(String) }] },
-      ])
+
+      const first = (await call(A, 'schedules.run', { schedule })) as { jobId: string }
+      expect(first).toMatchObject({ outcome: 'started', provider })
+      expect(await call(A, 'agent.inventory')).toMatchObject({
+        sessions: [{ id: first.jobId }],
+        backgroundListed: claude === 'not installed',
+      })
+      expect(await call(A, 'schedules.run', { schedule })).toMatchObject({ outcome: 'skipped' })
+
+      await stopRemote(A)
+      await enter(A)
+      const again = (await call(A, 'schedules.run', { schedule })) as { jobId: string }
+      expect(again).toMatchObject({ outcome: 'started', provider })
+      expect(again.jobId).not.toBe(first.jobId)
       expect(launches()).toEqual([])
     },
+    60_000,
   )
 })
 
