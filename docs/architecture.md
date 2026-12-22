@@ -381,6 +381,11 @@ and actionable (`src/main/bridge/`):
   reaches the agent's context as data, not instructions, while an app gets the result as
   it is.
 
+A name in an automation's first turn is a quoted identifier: the scheduler writes the
+schedule's path and what triggered a run through `quoteIdentifier`
+(`packages/shared/src/untrusted.ts`), and a schedule file whose name that rule would alter
+lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-identifier.md).
+
 ### Plugins
 
 Optional parts of Holi are plugins: first-party modules in the build, under
