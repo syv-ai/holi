@@ -297,11 +297,14 @@ function refusalOf(
       ? 'The previous run is waiting on you.'
       : 'The previous run is still working.'
   const previousAt = new Date(previous.at)
-  const previousMoment = Object.hasOwn(previous, 'scheduledAt')
-    ? typeof previous.scheduledAt === 'string'
-      ? Date.parse(previous.scheduledAt)
-      : null
-    : onTimeMoment(def.when, previousAt)
+  let previousMoment: number | null = null
+  if (Object.hasOwn(previous, 'scheduledAt')) {
+    const parsed = typeof previous.scheduledAt === 'string' ? Date.parse(previous.scheduledAt) : NaN
+    if (Number.isFinite(parsed) && new Date(parsed).toISOString() === previous.scheduledAt)
+      previousMoment = parsed
+  } else {
+    previousMoment = onTimeMoment(def.when, previousAt)
+  }
   const before = startOf(previous.trigger, previousAt, previousMoment)
   return start.floored &&
     startsTooSoon(before, startOf(start.trigger, start.at, start.due.getTime()))
