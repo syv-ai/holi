@@ -1,69 +1,66 @@
-# 0054: A moment found within a grace of its time is on time
+# 0054: An awake check may run a moment slightly after its time
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-22
 
 ## Context
 
-An automation's `catch-up` says how late a missed moment may still start: `none`, or a time such
-as `30m`. The scheduler checks every 30 seconds, so every moment is found a little after it came
-due. The check compared that lateness with the window, and with `catch-up: none` the window is
-zero: any lateness was over it and the automation never ran
-([#1433](https://github.com/syv-ai/holi/issues/1433)). `0m` and `'0'` are the same window. The
-smallest other window the grammar has, `1m`, already ran a moment found half a minute late.
+An automation chooses its own missed-run policy: `none`, a window such as `30m`, or
+unlimited catch-up when the setting is omitted. The scheduler checks every 30 seconds.
+Comparing every delay with a zero window made `none` skip ordinary scheduled work
+([#1433](https://github.com/syv-ai/holi/issues/1433)).
 
-Scheduled Gmail send answers the same question for its own checks:
-[ADR 0046](0046-machine-local-scheduled-send.md) lets an ordinary check send up to a grace after
-the time (`SEND_GRACE_MS`) and holds anything later as missed.
+A polling delay is not permission to catch up after opening a vault or waking the
+computer. With `none`, a moment missed in either case must be skipped, even when it
+is discovered only 20 seconds late. `0m` and `'0'` express the same policy.
 
 ## Options considered
 
-- Have the scheduler remember, in memory, since when it has been checking without a break, and
-  hold only moments older than that to their window. This was built and dropped. A moment that
-  came due while Holi was checking was no longer held to any window, so a `10m` automation whose
-  Holi could not be read for two hours started two hours late, and so did one whose previous
-  session could not be stopped, or whose time was edited to one already past. It also had blind
-  spots that each needed explaining: a sleep shorter than its gap, a sleep in the middle of a
-  check, and a clock set forward.
-- Ask the operating system about sleep and wake. It answers for sleep only, not for a closed
-  vault or a check that could not start the run.
-- Floor the window at a grace. No state, and every window keeps its meaning: later than the
-  window is skipped, whatever the reason the run could not start sooner.
-- How long the grace is: one check interval is exceeded by an ordinary late timer, so it is two.
-- Whether the grace is one constant shared with scheduled send. The two plugins do not import
-  each other, they check at different intervals, and sending mail late costs more than starting a
-  prompt late, so send allows one of its intervals and automations two of theirs.
+- Keep a strict zero window. Ordinary timer delay prevents otherwise timely runs.
+- Floor every window at one minute. Simple, but also runs moments missed before
+  startup or during sleep, contrary to the selected policy.
+- Infer continuous activity from the gaps between checks. A short sleep, or sleep
+  during an awaited check, can be indistinguishable from normal processing delay.
+- Track attachment and operating-system power events, while retaining a bounded
+  polling tolerance. This distinguishes missed work without granting an unlimited
+  allowance to a slow check or an unavailable dependency.
 
 ## Decision
 
-A moment found at most `ON_TIME_GRACE_MS` after its time is on time and runs, whatever its
-`catch-up`. The grace is two check intervals, one minute. `catch-up` governs anything later, as
-it did: the window used is the larger of the window and the grace, and a moment later than that
-is recorded as skipped. A moment found exactly one grace late still runs.
+For `none`, an occurrence is eligible only within the current uninterrupted awake
+attachment and at most one minute after its scheduled instant, inclusive. Attachment
+starts the interval immediately, so work due before the first delayed check can run.
+Suspension ends that interval; resume starts a new one. Earlier occurrences are
+recorded as skipped rather than replayed.
 
-The scheduler does not ask why a moment is late. A vault opened 20 seconds after a `none` moment
-runs it, and so does a laptop that wakes under a minute after one. By the letter of "missed"
-those were missed. Running them under a minute late is the accepted cost of a rule with no state.
+Positive catch-up windows retain their inclusive bounds across startup and resume.
+An omitted window remains unlimited. When several occurrences are due, the scheduler
+considers the latest one and coalesces missed work as before.
 
-When several moments came due, the latest of them is the one judged, as before.
+The automations plugin lazily loads Electron power monitoring during activation and
+injects suspend/resume notifications into its plain-Node scheduler. Its attached
+lifetime owns the subscription. Continuity and activation guards retire stale
+callbacks and checks across suspension, replacement and disposal. A suspended check
+does not consume occurrences. Eligibility and fresh time are checked again after
+awaited prerequisites, immediately before admitting a scheduled launch.
 
-This is the choice ADR 0046 made for scheduled send. The two graces are the same notion, each
-plugin's own constant sized to its own check interval. They are not one shared value.
+The shared machine clock remains a timer, not the owner of missed-run policy
+([ADR 0048](0048-one-machine-clock.md)). Gmail scheduled-send policy is unchanged
+([ADR 0046](0046-machine-local-scheduled-send.md)); the plugins do not share a grace
+constant or recovery policy.
 
 ## Consequences
 
-`catch-up: none` runs a moment found up to a minute late and never one found later. Windows of
-`1m` and up behave as they did.
+A `none` automation can run slightly late during ordinary awake polling, but opening
+the vault or waking within the same minute does not authorize a missed occurrence.
+A processing delay longer than the allowance still skips it. Positive windows must
+also remain valid when prerequisites finish; unlimited catch-up has no lateness cap.
 
-A `none` moment that comes due inside a check lasting more than a minute is skipped. So is one
-found late because the clock was set forward, because the Holi or a Google connection could not
-be read for a while, or because every check failed for some minutes. A `10m` moment the checks
-saw but could not start within ten minutes is skipped, as before.
+Already admitted launches and existing sessions are not cancelled solely because
+the machine suspends. Their existing ownership and late-launch cleanup rules remain
+in force. Manual runs and event-trigger policy do not gain a catch-up setting.
 
-A person sees a skip in the automation's Run history: the record written for a moment missed by
-more than its catch-up window, dated at the moment. That record and when it is written are
-unchanged, except that a zero window now writes it only after the grace.
-
-The comparison is between instants, so a daylight saving change does not make a moment look late
-or on time. Which local times a cron line names on those days is the cron rule's business and is
+The power distinction depends on Electron receiving operating-system notifications.
+Fixture tests verify handling and adapter cleanup, not physical sleep delivery.
+Comparisons use instants; cron interpretation across daylight-saving changes is
 unchanged.

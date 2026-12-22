@@ -640,11 +640,21 @@ describe('running on schedule', () => {
       await scheduler.enable(vault(), 'digest')
       clock = after(nine, 30_000)
       powerChange?.('suspend')
-      clock = after(nine, 90_000)
+      clock = after(nine, 80_000)
       powerChange?.('resume')
       await scheduler.tick()
       expect(launched).toHaveLength(0)
       clock = after(nine, 300_000)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+    })
+
+    it('runs an unlimited moment missed before the vault was opened', async () => {
+      await writeSchedule('digest.local.md', "cron: '0 9 * * *'")
+      await scheduler.enable(vault(), 'digest')
+      scheduler.detach()
+      clock = after(nine, 61_000)
+      scheduler.attach(vault())
       await scheduler.tick()
       expect(launched).toHaveLength(1)
     })
@@ -669,6 +679,43 @@ describe('running on schedule', () => {
       await scheduler.tick()
       expect(launched).toEqual([])
       expect((await digestRuns())[0]).toMatchObject({ outcome: 'skipped', at: nine.toISOString() })
+    })
+
+    it('skips none after its grace expires before prerequisite admission', async () => {
+      const assistant: HoliContext = {
+        id: 'assistant',
+        name: 'Assistant',
+        provider: 'claude',
+        approval: '{"instructions":"Be brief."}',
+      }
+      holis['assistant'] = assistant
+      await enableDigest('none', '\nholi: assistant')
+      delete holis['assistant']
+      await checkEveryHalfGrace(after(nine, -1_000), after(nine, 60_001))
+      holis['assistant'] = assistant
+      clock = after(nine, 61_000)
+      await scheduler.tick()
+      expect(holiLaunched).toEqual([])
+      expect((await digestRuns())[0]).toMatchObject({ outcome: 'skipped' })
+    })
+
+    it('starts an unlimited moment after a prerequisite is delayed over a minute', async () => {
+      const assistant: HoliContext = {
+        id: 'assistant',
+        name: 'Assistant',
+        provider: 'claude',
+        approval: '{"instructions":"Be brief."}',
+      }
+      holis['assistant'] = assistant
+      await writeSchedule('digest.local.md', "cron: '0 9 * * *'\nholi: assistant")
+      await scheduler.enable(vault(), 'digest')
+      delete holis['assistant']
+      await checkEveryHalfGrace(after(nine, -1_000), after(nine, 60_001))
+      expect(holiLaunched).toEqual([])
+      holis['assistant'] = assistant
+      clock = after(nine, 61_000)
+      await scheduler.tick()
+      expect(holiLaunched).toHaveLength(1)
     })
 
     it('skips a moment the checks saw but could not start until its window had passed', async () => {
