@@ -108,6 +108,7 @@ const ORDINARY: [string, string][] = [
   ['a URL with a path', 'See https://syv.ai/customers/nordlys?tab=offers#prices'],
   ['a URL with a port', 'Status is at https://syv.ai:8443/status'],
   ['a URL with a user and no password', 'Clone ssh://git@github.com/syv-ai/holi.git'],
+  ['a URL with an empty password', 'See https://user:@example.com/path'],
   ['an email address', 'Write to ada@syv.ai'],
   ['1// in a date', 'Delivered 21//12, ratio 1//2'],
   ['SG. starting a sentence', 'SG. Ada confirmed the Singapore office opens in May.'],

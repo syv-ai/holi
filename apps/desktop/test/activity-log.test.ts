@@ -149,6 +149,12 @@ describe('scrubSecrets', () => {
     expect(scrubSecrets(line)).toBe(line)
   })
 
+  it.each(['?', '#'])('preserves legacy URL credential scrubbing before %s', (separator) => {
+    expect(scrubSecrets(`https://user:private${separator}part@example.com/path`)).toBe(
+      'https://***@example.com/path',
+    )
+  })
+
   it('scrubs complete userinfo in URLs with long valid schemes', () => {
     const scheme = `a${'1'.repeat(2048)}`
     expect(scrubSecrets(`${scheme}://user:private@example.com/path`)).toBe(

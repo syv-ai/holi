@@ -117,7 +117,7 @@ function urlUserinfoSpans(text: string): Span[] {
     if (schemeStart === delimiter || !/[A-Za-z]/.test(text[schemeStart]!)) continue
     if (schemeStart > 0 && /[\w+.-]/.test(text[schemeStart - 1]!)) continue
     let authorityEnd = delimiter + 3
-    while (authorityEnd < text.length && !/[\s/?#]/.test(text[authorityEnd]!)) authorityEnd++
+    while (authorityEnd < text.length && !/[\s/]/.test(text[authorityEnd]!)) authorityEnd++
     const authority = text.slice(delimiter + 3, authorityEnd)
     const at = authority.lastIndexOf('@')
     if (at <= 0) continue
@@ -142,7 +142,7 @@ export function replaceUrlUserinfo(
 function secretSpans(text: string): Span[] {
   const spans: Span[] = urlUserinfoSpans(text).flatMap(([start, end]) => {
     const separator = text.indexOf(':', start)
-    return separator >= 0 && separator < end ? [[separator + 1, end] as Span] : []
+    return separator >= 0 && separator + 1 < end ? [[separator + 1, end] as Span] : []
   })
   for (const pattern of Object.values(SECRET_SHAPES)) {
     for (const match of text.matchAll(pattern)) spans.push(wholeSpan(match))
