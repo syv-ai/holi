@@ -57,7 +57,8 @@ export interface HoliContext {
 
 const TICK_MS = 30_000
 const FIRST_TICK_MS = 5_000
-const RUNS_KEPT = 20
+/** @public */
+export const RUNS_KEPT = 20
 const CLOSE_POLL_MS = 2_000
 const CLOSE_POLLS = 15
 const MISSED_STOP_MS = 60_000
@@ -238,6 +239,30 @@ const errorOf = (entry: FileEntry): string | null =>
       : entry.holi !== undefined && 'error' in entry.holi
         ? entry.holi.error
         : null
+
+const latestStarted = (runs: readonly RunRecord[]): RunRecord | undefined =>
+  runs.find((r) => r.outcome === 'started')
+
+function keepRuns(runs: readonly RunRecord[]): RunRecord[] {
+  const kept = runs.slice(0, RUNS_KEPT)
+  const pinned = latestStarted(runs)
+  return pinned === undefined || kept.includes(pinned) ? kept : [...kept.slice(0, -1), pinned]
+}
+
+const repeatsSkip = (head: RunRecord | undefined, record: RunRecord): boolean =>
+  head !== undefined &&
+  record.outcome === 'skipped' &&
+  head.outcome === 'skipped' &&
+  head.trigger === record.trigger &&
+  head.message === record.message
+
+const addRun = (runs: readonly RunRecord[], record: RunRecord): RunRecord[] =>
+  keepRuns([record, ...runs])
+
+function addRunMergingRepeatedSkip(runs: readonly RunRecord[], record: RunRecord): RunRecord[] {
+  const [head, ...rest] = runs
+  return addRun(repeatsSkip(head, record) ? rest : runs, record)
+}
 
 function latestDue(when: ScheduleWhen, since: Date, now: Date): Date | null {
   let last: Date | null = null
@@ -534,7 +559,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         outcome: 'skipped',
         message: 'Schedule was cancelled.',
       }
-    const previous = state?.runs.find((r) => r.outcome === 'started')
+    const previous = latestStarted(state?.runs ?? [])
     let record: RunRecord
     const prior =
       previous?.jobId === undefined
@@ -616,7 +641,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         (s) => ({
           ...s,
           lastRun: at.toISOString(),
-          runs: [record, ...s.runs].slice(0, RUNS_KEPT),
+          runs: addRunMergingRepeatedSkip(s.runs, record),
         }),
         admittedNow,
       )
@@ -837,7 +862,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         await changeState(vault.remote, entry.path, (s) => ({
           ...s,
           lastRun: at.toISOString(),
-          runs: [record, ...s.runs].slice(0, RUNS_KEPT),
+          runs: addRun(s.runs, record),
         }))
         changed(vault.remote)
         continue
@@ -848,7 +873,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           vault,
           entry as ValidEntry,
           'schedule',
-          due,
+          late,
           undefined,
           epoch,
           admittedGenerations.get(entry.path) ?? 0,
@@ -895,8 +920,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (attached !== vault || !valid(epoch)) return
       const s = state[entry.path]
       const start = s?.approvedAt ?? at.toISOString()
-      const latest = s?.runs.find((r) => r.outcome === 'started')
-      router.running(entry.path, latest !== undefined && latest.finishedAt === undefined)
+      const started = latestStarted(s?.runs ?? [])
+      router.running(entry.path, started !== undefined && started.finishedAt === undefined)
       const moved = router.sweep(
         { path: entry.path, on: entry.parsed.def.on },
         {
@@ -917,7 +942,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         }))
       }
 
-      const started = s?.runs.find((r) => r.outcome === 'started')
       const batch = router.due(
         entry.path,
         at.getTime(),
