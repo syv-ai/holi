@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { buildPiEnv } from './env'
+import { vaultSkills } from './skills'
 import type { SessionSummary } from '../claude/listing'
 import type { CallerOwnership } from '../host/ownership'
 import type { ManagedTurn } from '../host/turn-coordinator'
@@ -430,7 +431,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
         },
         ...(args.model === undefined ? {} : { model: args.model }),
         ...(args.system === undefined ? {} : { system: args.system }),
-        ...(args.noTools === true ? { noTools: true } : {}),
+        ...(args.noTools === true ? { noTools: true } : { skills: vaultSkills(cwd) }),
         ...(deps.spawn ? { spawn: deps.spawn } : {}),
       })
     } catch (error) {

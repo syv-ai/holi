@@ -58,7 +58,7 @@ export async function archiveDone(
 
   if (moves.length === 0) return { changed: [], notes: [] }
 
-  const { rewritten, comments } = await moveNotes(root, moves)
+  const { rewritten, comments } = await moveNotes(root, moves, { share: false })
 
   notes.push(
     `archive-done: moved ${moves.length} task(s) finished more than ${thresholdDays} days ago ` +

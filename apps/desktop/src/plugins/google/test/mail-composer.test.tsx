@@ -1024,6 +1024,41 @@ describe('operation-specific retries', () => {
 })
 
 describe('sending', () => {
+  it('requires explicit duplicate-risk confirmation before retrying an uncertain draft', async () => {
+    const user = setup()
+    draftQuery.mockResolvedValue({
+      draftId: 'd-uncertain',
+      threadId: null,
+      to: [{ name: 'Bo', email: 'bo@example.com' }],
+      cc: [],
+      bcc: [],
+      subject: 'Recovery draft',
+      markdown: 'Please review.',
+      html: null,
+      foreign: false,
+    })
+    await mount({ intent: { kind: 'new' }, draftId: 'd-uncertain', mayHaveGone: true })
+    await screen.findByDisplayValue('Recovery draft')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
+
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    const confirmation = await screen.findByRole('alertdialog', { name: /already.*sent/i })
+    expect(confirmation).toHaveTextContent(/duplicate|twice/i)
+    expect(send).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Go back' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(subjectField()).toHaveValue('Recovery draft')
+    expect(send).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await user.click(await screen.findByRole('button', { name: 'Send now' }))
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ draftId: 'd-uncertain', mayHaveGone: true }),
+      ),
+    )
+  })
+
   it('refuses to send with no recipients, and says why', async () => {
     await mount({ intent: { kind: 'new' } })
 

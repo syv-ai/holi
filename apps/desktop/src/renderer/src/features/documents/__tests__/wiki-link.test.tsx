@@ -1,6 +1,8 @@
 import { Editor } from '@tiptap/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { createDocumentExtensions } from '../document-extensions'
 
 let editor: Editor | null = null
@@ -16,7 +18,7 @@ function empty(): Editor {
     content: '',
     contentType: 'markdown',
   })
-  return editor
+  return checkedEditor(editor)
 }
 
 function type(editor: Editor, text: string) {

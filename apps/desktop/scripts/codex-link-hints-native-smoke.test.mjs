@@ -1,0 +1,889 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  validateAccountTransitionReceipts,
+  validateActiveResponseInterruptionReceipts,
+  validatePointerActivationReceipts,
+  validateVaultNavigationReceipts,
+} from './codex-link-hints-native-smoke-receipts.mjs'
+
+const makeReceipt = (path, theme) => ({
+  path,
+  theme,
+  action: 'account-a-b-a-fresh-activation',
+  status: 'pass',
+  stages: ['initial-a', 'rejected-b', 'rejected-restored-a', 'fresh-activation'].map(
+    (stage, index) => ({
+      stage,
+      account: [
+        'isolated-native-fixture',
+        'other',
+        'isolated-native-fixture',
+        'isolated-native-fixture',
+      ][index],
+      renderedAccount: [
+        'isolated-native-fixture',
+        'other',
+        'isolated-native-fixture',
+        'isolated-native-fixture',
+      ][index],
+      sessionId: 'p0123456789ab',
+      terminalId: 'terminal-1',
+      native: { pid: 123, ppid: 1, pgid: 123, start: 'start', command: 'codex', alive: true },
+      opened: index === 3 ? ['https://example.invalid/fixture'] : [],
+      writesBefore: [],
+      writes: [],
+    }),
+  ),
+})
+const matrix = () =>
+  ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => makeReceipt(path, theme)),
+  )
+
+test('accepts complete account transition evidence for the surface and theme matrix', () => {
+  const receipts = matrix()
+  assert.equal(validateAccountTransitionReceipts(receipts), receipts)
+})
+
+const pointerMatrix = () =>
+  ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => {
+      const native = { pid: 123, ppid: 1, pgid: 123, start: 'start', command: 'codex', alive: true }
+      const displayed = {
+        path,
+        theme,
+        terminalId: 'terminal-1',
+        account: 'isolated-native-fixture',
+        remote: 'fixture/codex-links',
+        provider: 'codex',
+        sessionId: 'p0123456789ab',
+        launchedFor: 'p0123456789ab',
+      }
+      return {
+        ...displayed,
+        action: 'terminal-pointer-activation',
+        status: 'pass',
+        native,
+        activations: ['none', 'meta'].map((modifier) => {
+          const pointer = {
+            trusted: true,
+            button: 0,
+            metaKey: modifier === 'meta',
+            ctrlKey: false,
+            shiftKey: false,
+            altKey: false,
+            x: 120,
+            y: 80,
+            terminalId: 'terminal-1',
+          }
+          return {
+            ...pointer,
+            modifier,
+            bounds: { left: 20, top: 40, right: 500, bottom: 300 },
+            target: { x: 120, y: 80, token: 'native-url' },
+            nativeBefore: structuredClone(native),
+            nativeAfter: structuredClone(native),
+            displayedBefore: structuredClone(displayed),
+            displayedAfter: structuredClone(displayed),
+            observations: [{ ...pointer }],
+            observationsBefore: [],
+            opened: modifier === 'meta' ? ['https://example.invalid/fixture'] : [],
+            callbackCount: modifier === 'meta' ? 1 : 0,
+            writesBefore: [{ id: 'terminal-1', data: 'earlier native input' }],
+            writes: [{ id: 'terminal-1', data: 'earlier native input' }],
+          }
+        }),
+      }
+    }),
+  )
+
+test('accepts passive and Cmd-click receipts across the displayed surface matrix', () => {
+  const receipts = pointerMatrix()
+  assert.equal(validatePointerActivationReceipts(receipts), receipts)
+})
+
+test('rejects incomplete or unsafe pointer activation evidence', () => {
+  const invalid = [
+    (r) => r.splice(0, 1),
+    (r) => r.push(structuredClone(r[0])),
+    (r) => (r[0].activations[0].trusted = false),
+    (r) => (r[0].activations[1].modifier = 'shift'),
+    (r) => (r[0].activations[0].button = 2),
+    (r) => (r[0].activations[1].x = -1),
+    (r) => (r[0].activations[1].callbackCount = 0),
+    (r) => (r[0].activations[1].callbackCount = 2),
+    (r) => (r[0].activations[1].opened = []),
+    (r) => (r[0].activations[0].opened = ['https://example.invalid/fixture']),
+    (r) => (r[0].activations[0].writes = [{ id: 'terminal-1', data: 'leak' }]),
+    (r) => (r[1].native.pid = 124),
+    (r) => (r[0].native.alive = false),
+    (r) => delete r[0].activations[0].bounds,
+    (r) => (r[0].activations[0].bounds.right = NaN),
+    (r) => (r[0].activations[0].bounds.right = 20),
+    (r) => (r[0].activations[0].y = 301),
+    (r) => (r[0].activations[0].target.x = 130),
+    (r) => (r[0].activations[0].terminalId = 'another-terminal'),
+    (r) => (r[0].activations[0].displayedAfter.remote = 'another/vault'),
+    (r) => (r[0].activations[0].displayedBefore.account = 'another-account'),
+    (r) => r[0].activations[0].nativeAfter.pid++,
+    (r) => {
+      r[0].activations[0].nativeBefore.pid++
+      r[0].activations[0].nativeAfter.pid++
+    },
+    (r) => (r[0].activations[0].observations = []),
+    (r) => (r[0].activations[0].observations[0].trusted = false),
+    (r) => r[0].activations[0].observations.push({ ...r[0].activations[0].observations[0] }),
+    (r) => (r[0].activations[0].writesBefore = r[0].activations[0].writes = [null]),
+    (r) => (r[0].activations[1].metaKey = false),
+    (r) => (r[0].activations[0].ctrlKey = true),
+    (r) => (r[0].activations[1].opened = ['https://wrong.invalid']),
+    (r) => r[0].activations[1].opened.push('https://example.invalid/fixture'),
+  ]
+  for (const mutate of invalid) {
+    const receipts = pointerMatrix()
+    mutate(receipts)
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  }
+})
+
+test('rejects missing stages, changed ownership, writes, account, or URL evidence', () => {
+  const invalid = [
+    (r) => {
+      r.stages.pop()
+    },
+    (r) => {
+      r.stages[1].sessionId = 'different'
+    },
+    (r) => {
+      r.stages[1].terminalId = 'different'
+    },
+    (r) => {
+      r.stages[1].native.pid = 124
+    },
+    (r) => {
+      r.stages[1].renderedAccount = 'isolated-native-fixture'
+    },
+    (r) => {
+      r.stages[1].writes = [{ id: 'terminal-1', data: 'leak' }]
+    },
+    (r) => {
+      r.stages[3].opened = []
+    },
+    (r) => {
+      r.stages[3].opened.push('https://unexpected.invalid')
+    },
+  ]
+  for (const mutate of invalid) {
+    const receipts = matrix()
+    mutate(receipts[0])
+    assert.throws(() => validateAccountTransitionReceipts(receipts))
+  }
+  assert.throws(() => validateAccountTransitionReceipts(matrix().slice(1)))
+})
+
+const interruptionReceipt = (path, theme) => {
+  const owner = {
+    account: 'isolated-native-fixture',
+    remote: 'fixture/codex-links',
+    provider: 'codex',
+    sessionId: 'session',
+    terminalId: 'terminal',
+  }
+  const native = { pid: 123, ppid: 1, pgid: 123, start: 'start-123', command: 'codex', alive: true }
+  const launch = { pid: 123, contextIndex: 0, argv: ['codex', '--fixture'] }
+  const baseline = [{ id: 'terminal', data: 'prompt' }]
+  const interruptedWrites = [...baseline, { id: 'terminal', data: '\u001b' }]
+  const stage = (stream, requestCount, writes, recognized) => ({
+    owner: structuredClone(owner),
+    native: structuredClone(native),
+    launch: structuredClone(launch),
+    launchCount: 1,
+    stream: { ...stream, requestIndex: stream.ordinal === 1 ? 1 : 3, threadId: 'native-thread' },
+    turnRequestCount: requestCount,
+    requestCount: requestCount + 1,
+    requests: [
+      { index: 1, source: 'user', threadId: 'native-thread' },
+      { index: 2, source: 'thread_title', threadId: 'title-thread' },
+      ...(requestCount === 2 ? [{ index: 3, source: 'user', threadId: 'native-thread' }] : []),
+    ],
+    opened: [],
+    writes,
+    recognized,
+  })
+  return {
+    path,
+    theme,
+    held: stage({ ordinal: 1, started: true, closed: false, completed: false }, 1, baseline, [
+      'Held-open synthetic response.',
+    ]),
+    interrupted: stage(
+      { ordinal: 1, started: true, closed: true, completed: false },
+      1,
+      interruptedWrites,
+      ['interrupted'],
+    ),
+    recovery: {
+      ...stage(
+        { ordinal: 2, started: true, closed: true, completed: true },
+        2,
+        [...interruptedWrites, { id: 'terminal', data: `Recovery ${path}-${theme}\r` }],
+        ['https://example.invalid/fixture', 'Allow this tool? Yes No. command example'],
+      ),
+      prompt: `Recovery ${path}-${theme}`,
+      receivedPrompt: `Recovery ${path}-${theme}`,
+    },
+    escape: {
+      key: 'Escape',
+      code: 'Escape',
+      trusted: true,
+      modifiers: { alt: false, ctrl: false, meta: false, shift: false },
+      target: 'terminal',
+      terminalId: 'terminal',
+    },
+  }
+}
+
+const interruptionMatrix = () =>
+  ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => interruptionReceipt(path, theme)),
+  )
+
+test('accepts complete active-response interruption and recovery matrix', () => {
+  const receipts = interruptionMatrix()
+  assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+})
+
+test('rejects interruption evidence that could mistake completion or stale recovery for success', () => {
+  const cases = [
+    (r) => {
+      r.interrupted.stream.threadId = 'different-thread'
+    },
+    (r) => {
+      r.recovery.stream.requestIndex = 2
+    },
+    (r) => {
+      r.held.requests[1].source = 'user'
+    },
+    (r) => {
+      r.interrupted.requests[0].threadId = 'replacement-thread'
+    },
+    (r) => {
+      r.held.requestCount = 1
+    },
+    (r) => {
+      r.recovery.requests = []
+    },
+    (r) => {
+      r.interrupted.stream.closed = false
+    },
+    (r) => {
+      r.interrupted.turnRequestCount = 2
+    },
+    (r) => {
+      r.recovery.stream.ordinal = 1
+    },
+    (r) => {
+      r.held.recognized = ['stale ready screen']
+    },
+    (r) => {
+      r.recovery.writes = structuredClone(r.interrupted.writes)
+    },
+    (r) => {
+      r.recovery.writes.at(-1).data = 'wrong prompt\r'
+    },
+    (r) => {
+      r.escape.code = 'KeyF'
+    },
+    (r) => {
+      delete r.held.native.start
+    },
+    (r) => {
+      r.held.stream.closed = true
+      r.held.stream.completed = true
+    },
+    (r) => {
+      r.interrupted.stream.completed = true
+    },
+    (r) => {
+      r.escape = undefined
+    },
+    (r) => {
+      r.escape.trusted = false
+    },
+    (r) => {
+      r.escape.terminalId = 'other'
+    },
+    (r) => {
+      r.escape.modifiers.ctrl = true
+    },
+    (r) => {
+      r.interrupted.writes[1].data = 'ESC'
+    },
+    (r) => {
+      r.recovery.receivedPrompt = `${r.recovery.prompt} stale`
+    },
+    (r) => {
+      r.recovery.receivedPrompt = `prefix ${r.recovery.prompt}`
+    },
+    (r) => {
+      r.recovery.stream.completed = false
+    },
+    (r) => {
+      r.recovery.recognized = ['']
+    },
+    (r) => {
+      r.held.owner.account = 'other'
+    },
+    (r) => {
+      r.interrupted.owner.remote = 'other/repo'
+    },
+    (r) => {
+      r.recovery.owner.provider = 'claude'
+    },
+    (r) => {
+      r.recovery.owner.sessionId = 'other-session'
+    },
+    (r) => {
+      r.recovery.owner.terminalId = 'other-terminal'
+    },
+    (r) => {
+      r.recovery.native.pid = 124
+      r.recovery.launch.pid = 124
+    },
+    (r) => {
+      r.recovery.native.start = 'reused-pid'
+    },
+    (r) => {
+      r.recovery.launch.argv = ['other']
+    },
+    (r) => {
+      r.recovery.launchCount = 2
+    },
+    (r) => {
+      r.interrupted.opened = ['https://example.invalid']
+    },
+    (r) => {
+      r.recovery.writes.push({ id: 'other', data: '\u001b' })
+    },
+  ]
+  for (const change of cases) {
+    const receipts = interruptionMatrix()
+    change(receipts[0])
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  }
+  const complete = interruptionMatrix()
+  assert.throws(() => validateActiveResponseInterruptionReceipts(complete.slice(1)))
+  assert.throws(() => validateActiveResponseInterruptionReceipts([...complete, complete[0]]))
+})
+
+test('preserves earlier link openings while refusing new interruption openings', () => {
+  const receipts = interruptionMatrix()
+  for (const receipt of receipts) {
+    for (const name of ['held', 'interrupted', 'recovery'])
+      receipt[name].opened = ['https://example.invalid/fixture']
+  }
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+  receipts[0].recovery.opened.push('https://example.invalid/fixture')
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+test('recognizes painted reply text despite native URL punctuation misrecognition', () => {
+  const receipts = interruptionMatrix()
+  receipts[0].recovery.recognized = [
+    'https:L/example.invalid/fixture',
+    'Allow this tool? Yes No. command example',
+  ]
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+test('recognizes painted reply text spanning native OCR lines', () => {
+  const receipts = interruptionMatrix()
+  receipts[0].recovery.recognized = ['Allow this tool? Yes No.', 'command example']
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+const navigationEvidence = () => {
+  const owners = ['fixture/codex-links', 'fixture/codex-links-other'].map((remote, index) => ({
+    remote,
+    sessionId: index === 0 ? 'pabcdef012345' : 'p123456abcdef',
+    terminalId: `codex-12345678-1234-4234-8234-123456789ab${index}`,
+    registered: true,
+    physicalIds: [
+      {
+        remote,
+        sessionId: index === 0 ? 'pabcdef012345' : 'p123456abcdef',
+        terminalId: `codex-12345678-1234-4234-8234-123456789ab${index}`,
+        generation: `generation-${index}`,
+        nativePid: 123 + index,
+        receipt: null,
+      },
+    ],
+    native: {
+      pid: 123 + index,
+      ppid: 1,
+      pgid: 123 + index,
+      start: `start-${index}`,
+      command: 'codex',
+      alive: true,
+    },
+    writes: [],
+    ready: true,
+  }))
+  const receipts = ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => ({
+      path,
+      theme,
+      action: 'vault-a-b-a-fresh-activation',
+      status: 'pass',
+      stages: [
+        'initial-a',
+        'rejected-b',
+        'rejected-restored-a',
+        'rejected-after-fresh-discovery',
+        'fresh-activation',
+      ].map((stage, index) => {
+        const owner = owners[index === 1 ? 1 : 0]
+        return {
+          stage,
+          owners: structuredClone(owners),
+          presentation: {
+            epoch: 10 + Math.min(index, 2),
+            remote: owner.remote,
+            sessionId: owner.sessionId,
+            terminalId: owner.terminalId,
+            account: 'isolated-native-fixture',
+            path,
+            theme,
+            visible: true,
+          },
+          mainPresentation: {
+            epoch: 20 + Math.min(index, 2),
+            remote: owner.remote,
+            sessionId: owner.sessionId,
+            terminalId: owner.terminalId,
+            live: true,
+          },
+          displayedTerminalId: owner.terminalId,
+          selectedSessionId: owner.sessionId,
+          staleAccepted: index === 0 ? null : false,
+          freshDiscovered: index >= 3,
+          freshUrl: index >= 3 ? 'https://example.invalid/fixture' : null,
+          opened: index === 4 ? ['https://example.invalid/fixture'] : [],
+          writesBefore: [],
+          writes: [],
+        }
+      }),
+    })),
+  )
+  for (const receipt of receipts) {
+    const a = owners[0]
+    const binding = (epoch, attachmentEpoch) => ({
+      remote: a.remote,
+      sessionId: a.sessionId,
+      terminalId: a.terminalId,
+      epoch,
+      leaseId: `presentation-${epoch}`,
+      attachmentEpoch,
+      live: true,
+    })
+    const capturedOwner = {
+      remote: a.remote,
+      sessionId: a.sessionId,
+      terminalId: a.terminalId,
+      physicalIds: structuredClone(a.physicalIds),
+      epoch: 20,
+      leaseId: 'presentation-20',
+      attachmentEpoch: 3,
+    }
+    receipt.delayedAttachment = {
+      id: 'held-20',
+      ...capturedOwner,
+      captured: { order: 4, at: 104 },
+      released: { order: 11, at: 111 },
+      disposed: { order: 12, at: 112 },
+      leaseLiveAtCapture: true,
+      releaseReason: 'restored',
+      leaseLiveAtRelease: false,
+      staleRefused: true,
+      detached: true,
+      currentBefore: binding(22, 2),
+      currentAfter: binding(22, 2),
+    }
+    receipt.recovery = {
+      before: {
+        binding: binding(22, 2),
+        token: '8:1:1:1:2:https://example.invalid/fixture',
+        revision: 8,
+        nativeBytes: 100,
+        deliveryOrder: 8,
+      },
+      probe: {
+        ...binding(22, 2),
+        order: 13,
+        at: 113,
+        input: 'f',
+        applied: true,
+        outputBefore: 100,
+        deliveryBefore: 8,
+        provenance: 'owned-native-editor-redraw',
+      },
+      after: {
+        binding: binding(22, 2),
+        token: '10:1:1:1:2:https://example.invalid/fixture',
+        revision: 10,
+        nativeBytes: 120,
+        deliveryOrder: 14,
+      },
+      deliveries: [{ ...binding(22, 2), order: 14, bytes: 20, nativeBytes: 120 }],
+      rendererDeliveries: [
+        {
+          order: 14,
+          remote: a.remote,
+          terminalId: a.terminalId,
+          displayedTerminalId: a.terminalId,
+          selectedSessionId: a.sessionId,
+          rendererEpoch: 12,
+          bytes: 20,
+          beforeToken: '8:1:1:1:2:https://example.invalid/fixture',
+          invalidatedDuringDispatch: true,
+          afterToken: '10:1:1:1:2:https://example.invalid/fixture',
+        },
+      ],
+    }
+    for (const [index, stage] of receipt.stages.entries()) {
+      stage.mainPresentation.leaseId = `presentation-${stage.mainPresentation.epoch}`
+      stage.mainPresentation.attachmentEpoch = 2
+      stage.commit = {
+        order: index === 0 ? 1 : index === 1 ? 5 : 8,
+        at: index === 0 ? 101 : index === 1 ? 105 : 108,
+        rendererEpoch: stage.presentation.epoch,
+        ...stage.mainPresentation,
+      }
+      const actionOrder = [2, 6, 9, 15, 17][index]
+      stage.actionBefore = {
+        ...stage.mainPresentation,
+        order: actionOrder,
+        at: 100 + actionOrder,
+        writes: [],
+      }
+      stage.actionAfter = {
+        ...stage.mainPresentation,
+        order: actionOrder + 1,
+        at: 101 + actionOrder,
+        writes: [],
+      }
+      stage.ownersBefore = structuredClone(stage.owners)
+      stage.navigationWrites = []
+      stage.protocolReplays = []
+    }
+  }
+  for (const [receiptIndex, receipt] of receipts.entries()) {
+    const advance = (value) => {
+      if (!value || typeof value !== 'object') return
+      for (const [key, field] of Object.entries(value)) {
+        if (
+          ['order', 'at', 'deliveryOrder', 'deliveryBefore'].includes(key) &&
+          typeof field === 'number'
+        )
+          value[key] += receiptIndex * 20
+        else if (['epoch', 'rendererEpoch'].includes(key) && typeof field === 'number')
+          value[key] += receiptIndex * 3
+        else if (key === 'leaseId')
+          value[key] = `presentation-${Number(field.split('-')[1]) + receiptIndex * 3}`
+        else advance(field)
+      }
+    }
+    advance(receipt)
+    receipt.delayedAttachment.id = `held-${receipt.delayedAttachment.epoch}`
+  }
+  return {
+    receipts,
+    writesAtAdmission: [],
+    cleanup: {
+      electronClosed: true,
+      bridgeClosed: true,
+      listenersAbsent: true,
+      rootRemoved: true,
+      owners: owners.map(({ remote, sessionId, terminalId, physicalIds }) => ({
+        remote,
+        sessionId,
+        terminalId,
+        physicalIds,
+        drained: true,
+        processesAbsent: true,
+        groupAbsent: true,
+        profileRemoved: true,
+      })),
+    },
+  }
+}
+
+test('admits retained native vault navigation only with committed intermediate owners and complete cleanup', () => {
+  const evidence = navigationEvidence()
+  assert.equal(validateVaultNavigationReceipts(evidence), evidence)
+})
+
+test('rejects navigation that skips B or restores a different physical owner or stale authority', () => {
+  const mutations = [
+    (e) => e.receipts.pop(),
+    (e) => e.receipts.push(structuredClone(e.receipts[0])),
+    (e) => e.receipts[0].stages.splice(1, 1),
+    (e) =>
+      (e.receipts[0].stages[1].presentation.epoch = e.receipts[0].stages[0].presentation.epoch),
+    (e) =>
+      (e.receipts[0].stages[2].presentation.epoch = e.receipts[0].stages[0].presentation.epoch),
+    (e) => (e.receipts[0].stages[1].mainPresentation.remote = 'fixture/codex-links'),
+    (e) =>
+      (e.receipts[0].stages[1].displayedTerminalId = e.receipts[0].stages[0].displayedTerminalId),
+    (e) => (e.receipts[0].stages[1].selectedSessionId = e.receipts[0].stages[0].selectedSessionId),
+    (e) => e.receipts[0].stages[1].owners.reverse(),
+    (e) => {
+      const owners = e.receipts[0].stages[1].owners
+      ;[owners[0].physicalIds, owners[1].physicalIds] = [
+        owners[1].physicalIds,
+        owners[0].physicalIds,
+      ]
+    },
+    (e) => e.receipts[0].stages[2].owners[0].physicalIds[0].nativePid++,
+    (e) => (e.receipts[0].stages[1].owners[0].registered = false),
+    (e) => (e.receipts[0].stages[1].owners[1].ready = false),
+    (e) => (e.receipts[0].stages[3].staleAccepted = true),
+    (e) => (e.receipts[0].stages[4].staleAccepted = true),
+    (e) => (e.receipts[0].stages[3].freshDiscovered = false),
+    (e) => e.receipts[0].stages[4].opened.push('https://example.invalid/fixture'),
+    (e) => e.receipts[0].stages[1].opened.push('https://example.invalid/fixture'),
+    (e) => (e.receipts[0].stages[4].freshUrl = 'https://wrong.invalid'),
+    (e) => e.receipts[0].stages[2].writes.push({ id: 'terminal', data: 'leak' }),
+    (e) => e.receipts[0].stages[2].owners[1].writes.push({ id: 'terminal', data: 'leak' }),
+    (e) => (e.receipts[1].stages[0].owners[0].native.start = 'reused-pid'),
+    (e) => delete e.cleanup,
+    (e) => e.cleanup.owners.pop(),
+    (e) => (e.cleanup.owners[0].drained = false),
+    (e) => (e.cleanup.owners[1].processesAbsent = false),
+    (e) => (e.cleanup.owners[0].groupAbsent = false),
+    (e) => (e.cleanup.owners[1].profileRemoved = false),
+    (e) => (e.cleanup.owners[1].physicalIds[0].generation = 'replacement'),
+    (e) => (e.cleanup.listenersAbsent = false),
+    (e) => (e.cleanup.rootRemoved = false),
+    (e) => (e.cleanup.electronClosed = false),
+    (e) => (e.cleanup.bridgeClosed = false),
+  ]
+  for (const mutate of mutations) {
+    const evidence = navigationEvidence()
+    mutate(evidence)
+    assert.throws(() => validateVaultNavigationReceipts(evidence))
+  }
+})
+
+test('existing receipts accept actual random session identities rather than a legacy fixture constant', () => {
+  const accounts = matrix()
+  for (const receipt of accounts)
+    for (const stage of receipt.stages) stage.sessionId = 'pabcdef012345'
+  assert.doesNotThrow(() => validateAccountTransitionReceipts(accounts))
+  const pointers = pointerMatrix()
+  for (const receipt of pointers) {
+    receipt.sessionId = 'pabcdef012345'
+    for (const activation of receipt.activations)
+      for (const displayed of [activation.displayedBefore, activation.displayedAfter]) {
+        displayed.sessionId = receipt.sessionId
+        displayed.launchedFor = receipt.sessionId
+      }
+  }
+  assert.doesNotThrow(() => validatePointerActivationReceipts(pointers))
+})
+
+const navigationCancellation = () => {
+  const evidence = navigationEvidence()
+  evidence.cancelled = true
+  evidence.owners = structuredClone(evidence.receipts[0].stages[0].owners)
+  evidence.readiness = evidence.receipts[0].stages.slice(0, 2).map((stage) => ({
+    ready: true,
+    presentation: stage.presentation,
+    mainPresentation: stage.mainPresentation,
+    displayedTerminalId: stage.displayedTerminalId,
+    selectedSessionId: stage.selectedSessionId,
+  }))
+  evidence.receipts = []
+  return evidence
+}
+
+test('admits native-ready cancellation only after both exact owners were committed and fully drained', () => {
+  const evidence = navigationCancellation()
+  assert.equal(validateVaultNavigationReceipts(evidence), evidence)
+  for (const mutate of [
+    (e) => e.readiness.pop(),
+    (e) => (e.readiness[1].ready = false),
+    (e) => (e.readiness[1].presentation.remote = 'fixture/codex-links'),
+    (e) => (e.readiness[1].presentation.epoch = e.readiness[0].presentation.epoch),
+    (e) => (e.readiness[1].mainPresentation.live = false),
+    (e) => (e.owners[0].ready = false),
+    (e) => (e.cleanup.owners[1].drained = false),
+    (e) => (e.cleanup.rootRemoved = false),
+  ]) {
+    const incomplete = navigationCancellation()
+    mutate(incomplete)
+    assert.throws(() => validateVaultNavigationReceipts(incomplete))
+  }
+})
+
+test('requires held old-a native completion after committed b and restored a with renderer output recovery', () => {
+  for (const mutate of [
+    (r) => delete r.delayedAttachment,
+    (r) => (r.delayedAttachment.terminalId = r.stages[1].displayedTerminalId),
+    (r) => (r.delayedAttachment.physicalIds[0].generation = 'substituted'),
+    (r) => (r.delayedAttachment.leaseId = 'presentation-22'),
+    (r) => (r.delayedAttachment.epoch = 22),
+    (r) => (r.delayedAttachment.captured.order = r.stages[1].commit.order),
+    (r) => (r.delayedAttachment.released.order = r.stages[2].commit.order),
+    (r) => (r.delayedAttachment.released.at = 99),
+    (r) => (r.delayedAttachment.disposed.order = r.delayedAttachment.released.order),
+    (r) => (r.delayedAttachment.leaseLiveAtCapture = false),
+    (r) => (r.delayedAttachment.leaseLiveAtRelease = true),
+    (r) => (r.delayedAttachment.staleRefused = false),
+    (r) => (r.delayedAttachment.detached = false),
+    (r) => r.delayedAttachment.currentAfter.attachmentEpoch++,
+    (r) => delete r.recovery,
+    (r) => (r.recovery.probe.provenance = 'synthetic'),
+    (r) => (r.recovery.probe.terminalId = r.stages[1].displayedTerminalId),
+    (r) => (r.recovery.probe.applied = false),
+    (r) => (r.recovery.probe.order = r.delayedAttachment.released.order),
+    (r) => (r.recovery.after.revision = r.recovery.before.revision),
+    (r) => (r.recovery.after.token = r.recovery.before.token),
+    (r) => (r.recovery.after.nativeBytes = r.recovery.before.nativeBytes),
+    (r) => r.recovery.after.binding.attachmentEpoch++,
+    (r) => (r.recovery.deliveries = []),
+    (r) => delete r.recovery.rendererDeliveries,
+    (r) => (r.recovery.rendererDeliveries = []),
+    (r) => r.recovery.rendererDeliveries[0].order--,
+    (r) => r.recovery.rendererDeliveries[0].rendererEpoch--,
+    (r) => r.recovery.rendererDeliveries[0].bytes++,
+    (r) => (r.recovery.rendererDeliveries[0].displayedTerminalId = r.stages[1].displayedTerminalId),
+    (r) => (r.recovery.rendererDeliveries[0].invalidatedDuringDispatch = false),
+    (r) =>
+      (r.recovery.rendererDeliveries[0].afterToken = r.recovery.rendererDeliveries[0].beforeToken),
+    (r) => (r.recovery.rendererDeliveries[0].beforeToken = null),
+    (r) => (r.recovery.deliveries[0].epoch = 20),
+    (r) => (r.recovery.deliveries[0].order = r.recovery.probe.order),
+    (r) => delete r.stages[1].ownersBefore,
+    (r) => delete r.stages[1].actionBefore,
+    (r) => (r.stages[1].actionBefore.order = r.stages[1].commit.order),
+    (r) => (r.stages[1].actionAfter.order = r.stages[1].actionBefore.order),
+    (r) => (r.stages[1].actionBefore.terminalId = r.stages[0].displayedTerminalId),
+    (r) => r.stages[1].actionAfter.writes.push({ id: 'hidden-b', data: 'leak' }),
+    (r) => r.stages[2].ownersBefore[1].writes.push({ id: 'hidden-b', data: 'leak' }),
+  ]) {
+    const evidence = navigationEvidence()
+    mutate(evidence.receipts[0])
+    assert.throws(() => validateVaultNavigationReceipts(evidence))
+  }
+})
+
+test('accepts evidenced native remount replies but rejects arbitrary text and wrong-owner protocol writes', () => {
+  const evidence = navigationEvidence()
+  const receipt = evidence.receipts[0]
+  const stage = receipt.stages[1]
+  const owner = stage.owners[1]
+  const replay = {
+    remote: owner.remote,
+    sessionId: owner.sessionId,
+    terminalId: owner.terminalId,
+    epoch: stage.mainPresentation.epoch,
+    attachmentEpoch: 2,
+    leaseId: `presentation-${stage.mainPresentation.epoch}`,
+    live: true,
+    outputBytes: 100,
+    focusMode: '\x1b[?1004h',
+    queries: [{ query: '\x1b[6n', reply: '\x1b[1;1R' }],
+  }
+  stage.protocolReplays = [replay]
+  const writes = ['\x1b[O', '\x1b[1;1R'].map((data, index) => ({
+    id: owner.terminalId,
+    remote: owner.remote,
+    sessionId: owner.sessionId,
+    presentationEpoch: replay.epoch,
+    applied: true,
+    data,
+    protocol: {
+      replay: 0,
+      kind: index === 0 ? 'focus-out' : 'cursor-position',
+      queryIndex: index === 0 ? null : 0,
+    },
+  }))
+  stage.navigationWrites = structuredClone(writes)
+  for (const following of receipt.stages.slice(1)) {
+    following.writesBefore = structuredClone(writes)
+    following.writes = structuredClone(writes)
+    following.actionBefore.writes = structuredClone(writes)
+    following.actionAfter.writes = structuredClone(writes)
+    following.ownersBefore[1].writes = structuredClone(writes)
+    following.owners[1].writes = structuredClone(writes)
+    following.protocolReplays = [replay]
+  }
+  for (const later of evidence.receipts.slice(1)) {
+    for (const following of later.stages) {
+      following.writesBefore = structuredClone(writes)
+      following.writes = structuredClone(writes)
+      following.actionBefore.writes = structuredClone(writes)
+      following.actionAfter.writes = structuredClone(writes)
+      following.ownersBefore[1].writes = structuredClone(writes)
+      following.owners[1].writes = structuredClone(writes)
+      following.protocolReplays = [replay]
+    }
+  }
+  assert.doesNotThrow(() => validateVaultNavigationReceipts(evidence))
+  for (const mutate of [
+    (e) => (e.receipts[0].stages[1].protocolReplays = []),
+    (e) => (e.receipts[0].stages[1].protocolReplays[0].focusMode = '\x1b[?1004l'),
+    (e) => (e.receipts[0].stages[1].protocolReplays[0].queries = []),
+    (e) => (e.receipts[0].stages[1].protocolReplays[0].live = false),
+    (e) => (e.receipts[0].stages[1].protocolReplays[0].leaseId = 'presentation-20'),
+    (e) =>
+      (e.receipts[0].stages[1].protocolReplays[0].terminalId =
+        e.receipts[0].stages[0].displayedTerminalId),
+    (e) => (e.receipts[0].stages[1].navigationWrites[0].data = 'arbitrary text'),
+    (e) => (e.receipts[0].stages[1].navigationWrites[1].data = '\x1b[9;9R'),
+    (e) => e.receipts[0].stages[1].navigationWrites[0].presentationEpoch--,
+    (e) =>
+      (e.receipts[0].stages[1].navigationWrites[0].id =
+        e.receipts[0].stages[0].displayedTerminalId),
+  ]) {
+    const invalid = structuredClone(evidence)
+    mutate(invalid)
+    assert.throws(() => validateVaultNavigationReceipts(invalid))
+  }
+})
+
+test('preserves earlier acceptance inputs as an immutable prefix without classifying them as navigation', () => {
+  const evidence = navigationEvidence()
+  const history = [
+    {
+      id: 'previous-terminal',
+      data: 'native acceptance input',
+      sessionId: 'previous-session',
+      remote: 'fixture/codex-links',
+      presentationEpoch: 1,
+      applied: true,
+      protocol: null,
+    },
+  ]
+  evidence.writesAtAdmission = structuredClone(history)
+  for (const receipt of evidence.receipts) {
+    for (const stage of receipt.stages) {
+      stage.writesBefore = structuredClone(history)
+      stage.writes = structuredClone(history)
+      stage.actionBefore.writes = structuredClone(history)
+      stage.actionAfter.writes = structuredClone(history)
+    }
+  }
+  assert.doesNotThrow(() => validateVaultNavigationReceipts(evidence))
+  for (const mutate of [
+    (e) => delete e.writesAtAdmission,
+    (e) => (e.receipts[0].stages[1].writesBefore[0].data = 'changed history'),
+    (e) => (e.writesAtAdmission[0].sessionId = e.receipts[0].stages[0].owners[0].sessionId),
+  ]) {
+    const invalid = structuredClone(evidence)
+    mutate(invalid)
+    assert.throws(() => validateVaultNavigationReceipts(invalid))
+  }
+})

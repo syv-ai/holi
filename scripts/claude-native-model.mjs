@@ -77,6 +77,14 @@ export function startModelServer({
       }
       requests.push({ method: request.method, url: request.url, body })
       const lastMessage = body.messages.at(-1)
+      const lastText =
+        typeof lastMessage?.content === 'string'
+          ? lastMessage.content
+          : lastMessage?.content?.at(-1)?.type === 'text'
+            ? lastMessage.content.at(-1).text
+            : undefined
+      const scrollFixture =
+        lastMessage?.role === 'user' && lastText === 'f show synthetic scroll fixture'
       const matchingToolResult =
         responseScenario === 'bash-tool-use' &&
         toolUseState === 'pending' &&
@@ -159,9 +167,15 @@ export function startModelServer({
               ? 'Fixture tool completed.'
               : holdFirstResponse && !firstResponseHeld
                 ? 'Synthetic response underway.'
-                : responseScenario === 'native-link-hint'
-                  ? 'Fixture response. https://example.invalid/holi-1169-recovery http://example.invalid/holi-1169-recovery\nQuoted inert text: “Permission denied; approval required.” The fixture-command-name is plain prose, not a control.'
-                  : 'Fixture response.',
+                : scrollFixture
+                  ? Array.from(
+                      { length: 160 },
+                      (_, index) => 'HOLI_SCROLL_ROW_' + String(index + 1).padStart(3, '0'),
+                    ).join('\n') +
+                    '\nhttp://example.invalid/holi-1169-recovery\nhttps://example.invalid/holi-1169-recovery'
+                  : responseScenario === 'native-link-hint'
+                    ? 'Fixture response. https://example.invalid/holi-1169-recovery http://example.invalid/holi-1169-recovery\nQuoted inert text: “Permission denied; approval required.” The fixture-command-name is plain prose, not a control.'
+                    : 'Fixture response.',
           },
         })
         anthropicEvent(response, 'content_block_stop', { type: 'content_block_stop', index: 0 })

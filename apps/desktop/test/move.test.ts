@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -25,6 +25,19 @@ async function vault(files: Record<string, string>): Promise<string> {
 const read = (root: string, rel: string) => readFile(join(root, rel), 'utf8')
 
 describe('moveNotes', () => {
+  it('requires sharing consent when a destination alias resolves outside the local path', async () => {
+    const root = await vault({ 'secret.local.md': 'secret' })
+    await mkdir(join(root, 'shared'), { recursive: true })
+    await symlink(join(root, 'shared'), join(root, 'alias.local.d'))
+
+    await expect(
+      moveNotes(root, [{ from: 'secret.local.md', to: 'alias.local.d/secret.md' }], {
+        share: false,
+      }),
+    ).rejects.toThrow('would share it: confirm first')
+    expect(await read(root, 'secret.local.md')).toBe('secret')
+  })
+
   it('runs beside a delete that holds a note linking to it, and both finish', async () => {
     const root = await vault({ 'c.md': 'see [[z.md]]', 'z.md': 'Z' })
     let open!: () => void
@@ -32,7 +45,7 @@ describe('moveNotes', () => {
     const holder = withFileLock((await exactPath(root, 'c.md'))!, () => gate)
     const removal = withFileLocks(root, ['c.md', 'z.md'].map(vaultRelPath), async () => {})
     await new Promise((r) => setTimeout(r, 20))
-    const move = moveNotes(root, [{ from: 'z.md', to: 'x/z.md' }])
+    const move = moveNotes(root, [{ from: 'z.md', to: 'x/z.md' }], { share: false })
     await new Promise((r) => setTimeout(r, 50))
     open()
     const stuck = new Promise((r) => setTimeout(() => r('stuck'), 2000))
@@ -44,8 +57,8 @@ describe('moveNotes', () => {
   it('runs beside another move of a note it links to, and both finish', async () => {
     const root = await vault({ 'a.md': 'see [[c.md]]', 'c.md': 'see [[a.md]]' })
     const both = Promise.all([
-      moveNotes(root, [{ from: 'a.md', to: 'x/a.md' }]),
-      moveNotes(root, [{ from: 'c.md', to: 'x/c.md' }]),
+      moveNotes(root, [{ from: 'a.md', to: 'x/a.md' }], { share: false }),
+      moveNotes(root, [{ from: 'c.md', to: 'x/c.md' }], { share: false }),
     ])
     const stuck = new Promise((r) => setTimeout(() => r('stuck'), 2000))
     expect(await Promise.race([both.then(() => 'done'), stuck])).toBe('done')
@@ -61,10 +74,14 @@ describe('moveNotes', () => {
       await key('m/transcript.md'),
       () => new Promise<void>((r) => (release = r)),
     )
-    const move = moveNotes(root, [
-      { from: 'm/minutes.md', to: 'n/minutes.md' },
-      { from: 'm/transcript.md', to: 'n/transcript.md' },
-    ])
+    const move = moveNotes(
+      root,
+      [
+        { from: 'm/minutes.md', to: 'n/minutes.md' },
+        { from: 'm/transcript.md', to: 'n/transcript.md' },
+      ],
+      { share: false },
+    )
     await new Promise((r) => setTimeout(r, 50))
     const write = withFileLock(await key('m/minutes.md'), async () => {
       if ((await readFile(join(root, 'm/transcript.md'), 'utf8').catch(() => null)) === null) return
@@ -82,7 +99,9 @@ describe('moveNotes', () => {
     let release!: () => void
     const held = withFileLock(key, () => new Promise<void>((r) => (release = r)))
     let moved = false
-    const move = moveNotes(root, [{ from: 'old.md', to: 'sub/new.md' }]).then(() => (moved = true))
+    const move = moveNotes(root, [{ from: 'old.md', to: 'sub/new.md' }], { share: false }).then(
+      () => (moved = true),
+    )
     await new Promise((r) => setTimeout(r, 50))
     expect(moved).toBe(false)
     release()
@@ -96,7 +115,9 @@ describe('moveNotes', () => {
       'old.md': 'body',
       'ref.md': 'see [[old.md]] and [[old.md|Alias]]',
     })
-    const { rewritten } = await moveNotes(root, [{ from: 'old.md', to: 'sub/new.md' }])
+    const { rewritten } = await moveNotes(root, [{ from: 'old.md', to: 'sub/new.md' }], {
+      share: false,
+    })
     expect(rewritten).toEqual([{ path: 'ref.md', count: 2 }])
     await expect(read(root, 'old.md')).rejects.toThrow()
     expect(await read(root, 'sub/new.md')).toBe('body')
@@ -114,7 +135,7 @@ describe('moveNotes', () => {
     })
     await writeFile(join(root, SCRATCHPAD_PATH), bytes)
 
-    const result = await moveNotes(root, [{ from: 'old.md', to: 'new.md' }])
+    const result = await moveNotes(root, [{ from: 'old.md', to: 'new.md' }], { share: false })
     expect(result.rewritten).toEqual([
       { path: 'new.md', count: 1 },
       { path: 'ref.md', count: 1 },
@@ -126,12 +147,16 @@ describe('moveNotes', () => {
       0x80, 0xff, 0x5b, 0x5b, 0x6e, 0x65, 0x77, 0x2e, 0x6d, 0x64, 0x5d, 0x5d,
     ])
     await writeFile(join(root, 'incoming.md'), intoScratchpad)
-    const into = await moveNotes(root, [{ from: 'incoming.md', to: SCRATCHPAD_PATH }])
+    const into = await moveNotes(root, [{ from: 'incoming.md', to: SCRATCHPAD_PATH }], {
+      share: false,
+    })
     expect(into.rewritten).toEqual([])
     expect(await readFile(join(root, SCRATCHPAD_PATH))).toEqual(intoScratchpad)
 
     const outBytes = await readFile(join(root, SCRATCHPAD_PATH))
-    const out = await moveNotes(root, [{ from: SCRATCHPAD_PATH, to: 'personal.md' }])
+    const out = await moveNotes(root, [{ from: SCRATCHPAD_PATH, to: 'personal.md' }], {
+      share: true,
+    })
     expect(out.rewritten).toEqual([{ path: 'new.md', count: 1 }])
     expect(await readFile(join(root, 'personal.md'))).toEqual(outBytes)
   })
@@ -146,10 +171,14 @@ describe('moveNotes', () => {
     })
     await writeFile(join(root, SCRATCHPAD_PATH), bytes)
 
-    const result = await moveNotes(root, [
-      { from: 'a.md', to: 'b.md' },
-      { from: 'b.md', to: 'c.md' },
-    ])
+    const result = await moveNotes(
+      root,
+      [
+        { from: 'a.md', to: 'b.md' },
+        { from: 'b.md', to: 'c.md' },
+      ],
+      { share: false },
+    )
     expect(result.rewritten).toEqual([{ path: 'ordinary.md', count: 2 }])
     expect(await readFile(join(root, SCRATCHPAD_PATH))).toEqual(bytes)
     expect(await read(root, 'ordinary.md')).toBe('[[b.md]] and [[c.md]]')
@@ -161,10 +190,14 @@ describe('moveNotes', () => {
       'projects/b.md': 'B',
       'index.md': '[[projects/a.md]] and [[projects/b.md]]',
     })
-    await moveNotes(root, [
-      { from: 'projects/a.md', to: 'work/a.md' },
-      { from: 'projects/b.md', to: 'work/b.md' },
-    ])
+    await moveNotes(
+      root,
+      [
+        { from: 'projects/a.md', to: 'work/a.md' },
+        { from: 'projects/b.md', to: 'work/b.md' },
+      ],
+      { share: false },
+    )
     expect(await read(root, 'work/a.md')).toBe('A')
     expect(await read(root, 'work/b.md')).toBe('B')
     expect(await read(root, 'index.md')).toBe('[[work/a.md]] and [[work/b.md]]')
@@ -175,10 +208,14 @@ describe('moveNotes', () => {
       'a.md': 'A',
       'b.md': 'see [[a.md]]',
     })
-    await moveNotes(root, [
-      { from: 'a.md', to: 'x/a.md' },
-      { from: 'b.md', to: 'x/b.md' },
-    ])
+    await moveNotes(
+      root,
+      [
+        { from: 'a.md', to: 'x/a.md' },
+        { from: 'b.md', to: 'x/b.md' },
+      ],
+      { share: false },
+    )
     expect(await read(root, 'x/b.md')).toBe('see [[x/a.md]]')
   })
 
@@ -188,10 +225,14 @@ describe('moveNotes', () => {
       'b.md': 'B',
       'keep.md': 'to a: [[a.md]]  to b: [[b.md]]',
     })
-    await moveNotes(root, [
-      { from: 'a.md', to: 'b.md' },
-      { from: 'b.md', to: 'c.md' },
-    ])
+    await moveNotes(
+      root,
+      [
+        { from: 'a.md', to: 'b.md' },
+        { from: 'b.md', to: 'c.md' },
+      ],
+      { share: false },
+    )
     expect(await read(root, 'b.md')).toBe('A')
     expect(await read(root, 'c.md')).toBe('B')
     expect(await read(root, 'keep.md')).toBe('to a: [[b.md]]  to b: [[c.md]]')
@@ -203,10 +244,14 @@ describe('moveNotes', () => {
       'notes/app.js': 'export const x = 1\n',
     })
 
-    await moveNotes(root, [
-      { from: 'notes/logo.svg', to: 'assets/logo.svg' },
-      { from: 'notes/app.js', to: 'assets/app.js' },
-    ])
+    await moveNotes(
+      root,
+      [
+        { from: 'notes/logo.svg', to: 'assets/logo.svg' },
+        { from: 'notes/app.js', to: 'assets/app.js' },
+      ],
+      { share: false },
+    )
 
     expect(await read(root, 'assets/logo.svg')).toBe('<svg/>')
     expect(await read(root, 'assets/app.js')).toBe('export const x = 1\n')
@@ -220,7 +265,7 @@ describe('moveNotes', () => {
     await mkdir(join(root, 'notes'), { recursive: true })
     await writeFile(join(root, 'notes/pic.png'), bytes)
 
-    await moveNotes(root, [{ from: 'notes/pic.png', to: 'assets/pic.png' }])
+    await moveNotes(root, [{ from: 'notes/pic.png', to: 'assets/pic.png' }], { share: false })
 
     expect(Buffer.compare(await readFile(join(root, 'assets/pic.png')), bytes)).toBe(0)
   })
@@ -231,7 +276,11 @@ describe('moveNotes', () => {
       'ref.md': 'see [[notes/logo.svg]]',
     })
 
-    const { rewritten } = await moveNotes(root, [{ from: 'notes/logo.svg', to: 'assets/logo.svg' }])
+    const { rewritten } = await moveNotes(
+      root,
+      [{ from: 'notes/logo.svg', to: 'assets/logo.svg' }],
+      { share: false },
+    )
 
     expect(await read(root, 'ref.md')).toBe('see [[assets/logo.svg]]')
     expect(rewritten).toEqual([{ path: 'ref.md', count: 1 }])
@@ -242,7 +291,9 @@ describe('moveNotes', () => {
       'projects/a.md': 'A',
       '.holi/comments/projects/a.md.json': '{"threads":{}}\n',
     })
-    const { comments } = await moveNotes(root, [{ from: 'projects/a.md', to: 'done/a.md' }])
+    const { comments } = await moveNotes(root, [{ from: 'projects/a.md', to: 'done/a.md' }], {
+      share: false,
+    })
     expect(comments).toEqual(['.holi/comments/projects/a.md.json', '.holi/comments/done/a.md.json'])
     expect(await read(root, '.holi/comments/done/a.md.json')).toBe('{"threads":{}}\n')
     await expect(read(root, '.holi/comments/projects/a.md.json')).rejects.toThrow()

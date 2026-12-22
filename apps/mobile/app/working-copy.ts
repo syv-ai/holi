@@ -50,6 +50,28 @@ type WorkingCopyMerge = {
   baseOID: string
 }
 
+type RetainedMergeConflict = {
+  base: { path: VaultRelPath; oid: string; mode: 0o100644 | 0o100755 } | null
+  ours: { path: VaultRelPath; oid: string; mode: 0o100644 | 0o100755 } | null
+  theirs: { path: VaultRelPath; oid: string; mode: 0o100644 | 0o100755 } | null
+}
+
+export type RetainedMergeInspection = WorkingCopyMerge & {
+  remote: string
+  branch: string
+  nativeId: string
+  conflicts: RetainedMergeConflict[]
+  cleanEntries: MergeResultEntries
+  acknowledged: boolean
+  acknowledgmentId: string | null
+  acknowledgedEntries: MergeResultEntries | null
+}
+
+export type RetainedMergeSide = 'base' | 'ours' | 'theirs'
+export type RetainedMergeSideRead =
+  | { present: false; bytes: null; mode: null; oid: null }
+  | { present: true; bytes: Uint8Array; mode: 0o100644 | 0o100755; oid: string }
+
 export type MergeResultEntries = Readonly<
   Record<string, { oid: string; mode: 0o100644 | 0o100755 }>
 >
@@ -135,12 +157,161 @@ function captureMergeResult(entries: MergeResultEntries): MergeResultEntries {
     throw new Error('Invalid merge result inventory')
   const captured = Object.entries(entries).map(([path, entry]) => {
     const { oid, mode } = entry ?? {}
-    if (!exactMatch(oid, mergeOID, 40) || (mode !== 0o100644 && mode !== 0o100755))
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      Object.keys(entry).length !== 2 ||
+      !Object.hasOwn(entry, 'oid') ||
+      !Object.hasOwn(entry, 'mode') ||
+      !exactMatch(oid, mergeOID, 40) ||
+      (mode !== 0o100644 && mode !== 0o100755)
+    )
       throw new Error('Invalid merge result entry')
     return [path, Object.freeze({ oid, mode })] as const
   })
   authorizeMobileGitTree(captured.map(([path]) => ({ path, kind: 'file' })))
   return Object.freeze(Object.fromEntries(captured))
+}
+
+function decodeBase64(value: string): Uint8Array {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0
+  const bytes = new Uint8Array((value.length / 4) * 3 - padding)
+  let output = 0
+  for (let index = 0; index < value.length; index += 4) {
+    const a = alphabet.indexOf(value.charAt(index))
+    const b = alphabet.indexOf(value.charAt(index + 1))
+    const c = value.charAt(index + 2) === '=' ? 0 : alphabet.indexOf(value.charAt(index + 2))
+    const d = value.charAt(index + 3) === '=' ? 0 : alphabet.indexOf(value.charAt(index + 3))
+    const bits = (a << 18) | (b << 12) | (c << 6) | d
+    if (output < bytes.length) bytes[output++] = (bits >>> 16) & 255
+    if (output < bytes.length) bytes[output++] = (bits >>> 8) & 255
+    if (output < bytes.length) bytes[output++] = bits & 255
+  }
+  return bytes
+}
+
+function parseRetainedMergeInspection(
+  value: unknown,
+  identity: ManagedWorkingCopyIdentity,
+  expectedMergeId: string,
+): RetainedMergeInspection {
+  const invalid = () => new Error('Invalid native retained merge inspection')
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid()
+  const record = value as Record<string, unknown>
+  const expectedKeys = [
+    'id',
+    'remote',
+    'branch',
+    'nativeId',
+    'headOID',
+    'incomingOID',
+    'baseOID',
+    'conflicts',
+    'cleanEntries',
+    'acknowledged',
+    'acknowledgmentId',
+    'acknowledgedEntries',
+  ]
+  if (
+    Object.keys(record).length !== expectedKeys.length ||
+    !expectedKeys.every((key) => Object.hasOwn(record, key)) ||
+    record.id !== expectedMergeId ||
+    record.remote !== identity.remote ||
+    record.branch !== identity.branch ||
+    record.nativeId !== identity.nativeId ||
+    !exactMatch(record.headOID, mergeOID, 40) ||
+    !exactMatch(record.incomingOID, mergeOID, 40) ||
+    !exactMatch(record.baseOID, mergeOID, 40) ||
+    !Array.isArray(record.conflicts) ||
+    record.conflicts.length === 0 ||
+    !record.cleanEntries ||
+    typeof record.cleanEntries !== 'object' ||
+    Array.isArray(record.cleanEntries) ||
+    typeof record.acknowledged !== 'boolean' ||
+    !(record.acknowledgmentId === null || exactMatch(record.acknowledgmentId, mergeUUID, 36)) ||
+    !(
+      record.acknowledgedEntries === null ||
+      (typeof record.acknowledgedEntries === 'object' && !Array.isArray(record.acknowledgedEntries))
+    ) ||
+    record.acknowledged !== (record.acknowledgmentId !== null) ||
+    record.acknowledged !== (record.acknowledgedEntries !== null)
+  )
+    throw invalid()
+  const parseEntries = (entries: unknown): MergeResultEntries => {
+    const result = entries as Record<string, unknown>
+    const parsed = Object.fromEntries(
+      Object.entries(result).map(([path, entry]) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw invalid()
+        const candidate = entry as Record<string, unknown>
+        if (
+          Object.keys(candidate).length !== 2 ||
+          !Object.hasOwn(candidate, 'oid') ||
+          !Object.hasOwn(candidate, 'mode') ||
+          !safePath(path) ||
+          !exactMatch(candidate.oid, mergeOID, 40) ||
+          (candidate.mode !== 0o100644 && candidate.mode !== 0o100755)
+        )
+          throw invalid()
+        return [path, { oid: candidate.oid, mode: candidate.mode }]
+      }),
+    ) as Record<string, { oid: string; mode: 0o100644 | 0o100755 }>
+    authorizeMobileGitTree(Object.keys(parsed).map((path) => ({ path, kind: 'file' })))
+    return Object.freeze(parsed)
+  }
+  const seen = new Set<string>()
+  const conflicts = record.conflicts.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw invalid()
+    const sides = item as Record<string, unknown>
+    if (
+      Object.keys(sides).length !== 3 ||
+      !['base', 'ours', 'theirs'].every((side) => Object.hasOwn(sides, side)) ||
+      !Object.values(sides).some((entry) => entry !== null)
+    )
+      throw invalid()
+    const parsed: RetainedMergeConflict = { base: null, ours: null, theirs: null }
+    for (const side of ['base', 'ours', 'theirs'] as const) {
+      const entry = sides[side]
+      if (entry === null) continue
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw invalid()
+      const candidate = entry as Record<string, unknown>
+      if (
+        Object.keys(candidate).length !== 3 ||
+        !Object.hasOwn(candidate, 'path') ||
+        !Object.hasOwn(candidate, 'oid') ||
+        !Object.hasOwn(candidate, 'mode') ||
+        !safePath(candidate.path as string) ||
+        !exactMatch(candidate.oid, mergeOID, 40) ||
+        (candidate.mode !== 0o100644 && candidate.mode !== 0o100755) ||
+        seen.has(`${side}:${candidate.path}`)
+      )
+        throw invalid()
+      seen.add(`${side}:${candidate.path}`)
+      parsed[side] = {
+        path: candidate.path as VaultRelPath,
+        oid: candidate.oid,
+        mode: candidate.mode,
+      }
+    }
+    return parsed
+  })
+  const cleanEntries = parseEntries(record.cleanEntries)
+  const acknowledgedEntries =
+    record.acknowledgedEntries === null ? null : parseEntries(record.acknowledgedEntries)
+  return {
+    id: expectedMergeId,
+    headOID: record.headOID as string,
+    incomingOID: record.incomingOID as string,
+    baseOID: record.baseOID as string,
+    remote: identity.remote,
+    branch: identity.branch,
+    nativeId: identity.nativeId,
+    conflicts,
+    cleanEntries,
+    acknowledged: record.acknowledged,
+    acknowledgmentId: record.acknowledgmentId as string | null,
+    acknowledgedEntries,
+  }
 }
 
 export type WorkingCopyStatus = {
@@ -207,6 +378,19 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     acknowledgmentId: string,
     metadata: WorkingCopyCommitMetadata,
   ): Promise<MergeCompletion | WorkingCopyRefusal>
+  inspectMerge(root: string): Promise<unknown>
+  readMergeSide(
+    root: string,
+    identity: ManagedWorkingCopyIdentity,
+    mergeId: string,
+    path: string,
+    side: RetainedMergeSide,
+  ): Promise<unknown>
+  captureMergeResult(
+    root: string,
+    identity: ManagedWorkingCopyIdentity,
+    mergeId: string,
+  ): Promise<unknown>
   abortMerge(
     root: string,
     identity: ManagedWorkingCopyIdentity,
@@ -579,6 +763,89 @@ export function createManagedWorkingCopy(
             refusal: { code: 'rejected', message: 'Invalid native merge completion' },
           })
         }
+      })
+    },
+    async inspectMerge(): Promise<RetainedMergeInspection | null> {
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        const identity = await native.binding(root)
+        assertIdentity(identity)
+        const status = await native.mergeStatus(root)
+        if (!status) return null
+        if (!exactMatch(status.id, mergeUUID, 36))
+          throw new Error('Invalid native retained merge inspection')
+        return parseRetainedMergeInspection(await native.inspectMerge(root), identity, status.id)
+      })
+    },
+    async readMergeSide(
+      mergeId: string,
+      path: string,
+      side: RetainedMergeSide,
+    ): Promise<RetainedMergeSideRead> {
+      if (
+        !exactMatch(mergeId, mergeUUID, 36) ||
+        !safePath(path) ||
+        !['base', 'ours', 'theirs'].includes(side)
+      )
+        throw new Error('Invalid retained merge side request')
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        const identity = await native.binding(root)
+        assertIdentity(identity)
+        const status = await native.mergeStatus(root)
+        if (!status || status.id !== mergeId) throw new Error('The requested merge is not active')
+        const value = await native.readMergeSide(root, identity, mergeId, path, side)
+        if (!value || typeof value !== 'object' || Array.isArray(value))
+          throw new Error('Invalid native retained merge side')
+        const result = value as Record<string, unknown>
+        if (
+          result.present === false &&
+          result.bytes === null &&
+          result.mode === null &&
+          result.oid === undefined &&
+          Object.keys(result).length === 3
+        )
+          return { present: false, bytes: null, mode: null, oid: null }
+        if (
+          Object.keys(result).length !== 4 ||
+          result.present !== true ||
+          typeof result.bytes !== 'string' ||
+          (result.mode !== 0o100644 && result.mode !== 0o100755) ||
+          !exactMatch(result.oid, mergeOID, 40) ||
+          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(result.bytes)
+        )
+          throw new Error('Invalid native retained merge side')
+        if (result.bytes.length > 4 * Math.ceil((128 * 1024 * 1024) / 3))
+          throw new Error('Invalid native retained merge side')
+        return {
+          present: true,
+          bytes: decodeBase64(result.bytes),
+          mode: result.mode,
+          oid: result.oid,
+        }
+      })
+    },
+    async captureMergeResult(mergeId: string): Promise<MergeResultEntries> {
+      if (!exactMatch(mergeId, mergeUUID, 36)) throw new Error('Invalid merge identity')
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        const identity = await native.binding(root)
+        assertIdentity(identity)
+        const status = await native.mergeStatus(root)
+        if (!status || status.id !== mergeId) throw new Error('The requested merge is not active')
+        const captured = await native.captureMergeResult(root, identity, mergeId)
+        if (!captured || typeof captured !== 'object' || Array.isArray(captured))
+          throw new Error('Invalid native merge result capture')
+        const result = captured as Record<string, unknown>
+        if (
+          Object.keys(result).length !== 2 ||
+          result.mergeId !== mergeId ||
+          !result.entries ||
+          typeof result.entries !== 'object' ||
+          Array.isArray(result.entries)
+        )
+          throw new Error('Invalid native merge result capture')
+        return captureMergeResult(result.entries as MergeResultEntries)
       })
     },
     async abortMerge(mergeId: string) {

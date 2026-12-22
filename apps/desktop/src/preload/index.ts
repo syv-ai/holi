@@ -128,6 +128,7 @@ contextBridge.exposeInMainWorld('holi', {
   setAppearance: (scheme: 'light' | 'dark' | 'system') =>
     ipcRenderer.send('holi:appearance', scheme),
   setDockIcon: (pngDataUrl: string) => ipcRenderer.send('holi:dockIcon', pngDataUrl),
+  setVimKeyRepeat: (vim: boolean) => ipcRenderer.send('holi:vimKeyRepeat', vim),
   showSaveDialog: (input: {
     remote: string
     path: string

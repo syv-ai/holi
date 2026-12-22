@@ -1,12 +1,17 @@
 import { execFile } from 'node:child_process'
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { SETTINGS_LOCAL_FILE } from '@holi/shared'
 import { serializeDemoSession, serializeDemoVaults } from './profile-state.mjs'
+import { writeGoogleProfile } from './google'
+import { ADA_GOOGLE, type DemoAccount } from './google-fixtures'
 
 const exec = promisify(execFile)
 
 const DEMO_REMOTE = 'syv-demo/garden'
+
+export const GOOGLE_BY_VAULT: Record<string, DemoAccount> = { [DEMO_REMOTE]: ADA_GOOGLE }
 
 type Author = readonly [name: string, email: string]
 const ADA: Author = ['Ada Holm', 'ada@syv.ai']
@@ -85,6 +90,9 @@ export async function buildProfile(
   await git(clone, ['commit', '--quiet', '-m', 'Customers, projects and Holis'], ADA, env)
   await git(clone, ['push', '--quiet', '-u', 'origin', 'main'], ADA, env)
   await git(clone, ['remote', 'set-head', 'origin', '--auto'], ADA, env)
+  const settings = join(clone, SETTINGS_LOCAL_FILE)
+  await mkdir(dirname(settings), { recursive: true })
+  await writeFile(settings, 'colorScheme: dark\n')
 
   const entry = {
     remote: DEMO_REMOTE,
@@ -94,5 +102,6 @@ export async function buildProfile(
   }
   await writeFile(join(profile, 'vaults.json'), serializeDemoVaults([entry]))
   await writeFile(join(profile, 'github-auth.json'), serializeDemoSession())
+  await writeGoogleProfile(profile, GOOGLE_BY_VAULT)
   return { profile, vaults }
 }

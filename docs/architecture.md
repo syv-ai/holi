@@ -77,7 +77,16 @@ only if the live result and index still match. A fresh complete declaration can 
 settled consent through the same witnessed index publication, invalidating the old
 receipt without changing premerge evidence or overwriting newer staging. The
 acknowledged state stays settled, preserves ordinary commit holds and remains safely
-abortable. `completeMerge(id, acknowledgmentId, metadata)` revalidates that consent and
+abortable. The checked managed interface also exposes `inspectMerge()`,
+`readMergeSide(id, path, side)` and `captureMergeResult(id)`. Inspection is scoped to the
+retained identity and reports conflict stages, clean entries and acknowledgment evidence;
+side reads address only recorded base/ours/theirs stages and preserve binary bytes while
+keeping a missing stage distinct from an empty blob. Capture returns the complete current
+path/blob/mode inventory for later review only; it neither acknowledges nor publishes it.
+These operations remain under canonical-root serialization and managed identity checks,
+with native root, recovery and authorization authority. See
+[retained merge inspection](adr/0039-managed-retained-merge-inspection.md).
+`completeMerge(id, acknowledgmentId, metadata)` revalidates that consent and
 uses `HoliGitCommit` to publish an offline commit with ordered parents [ours, theirs].
 Completion progress belongs to the same retained journal, not a competing commit
 transaction. Before-ref recovery abandons only completion preparation, retaining the
@@ -101,7 +110,11 @@ are native pages above the current browser page, so Back returns to the same pag
 replacing vault identity resets browser navigation. A cancelled iOS edge swipe leaves
 the current page and its pending note read intact. Committed departure cancels the read,
 and a vault switch disposes the old browser. Collections refresh their metadata on return
-without replacing their lists.
+without replacing their lists. The note page offers explicit on-device summaries of the
+unsaved body and explanations of a selected passage. Explanation captures the current
+native selection and unsaved editor body at invocation, validates their match, and sends
+only the selected text as data. Both use the shared bounded one-shot request lifetime and
+never persist or mutate notes.
 Existing-note body drafts are owned by an app-lifetime registry keyed by canonical remote,
 branch and path, not by a browser page. A versioned machine-local settings record retains
 the original Markdown projection basis, expected source and revision, projected saved
@@ -154,8 +167,13 @@ newer work remains pending. Clean projection records are not replayed, and unres
 settings, publication or relocation state refuses the operation. Offline operations
 never access credentials or network; publication uses the existing bounded non-fast-
 forward recovery and stops at retained conflicts without acknowledgment or completion.
-Nothing runs automatically. See [ADR 0032](adr/0032-mobile-note-draft-checkpoints.md)
-and [ADR 0037](adr/0037-mobile-note-draft-publication.md).
+`sync(metadata, { signal })` holds the same queue across checkpoint, fetch, integration,
+managed publication and a final working-copy status observation. It stops before push
+when integration reports a retained merge. Its outcome applies only to the fetched
+history and confirmed publication; newer drafts or working-copy changes remain pending,
+and it does not claim permanent remote freshness. Nothing runs automatically. See
+[ADR 0032](adr/0032-mobile-note-draft-checkpoints.md) and
+[ADR 0037](adr/0037-mobile-note-draft-publication.md).
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether
@@ -585,7 +603,10 @@ vault's committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's
 configuration. Codex, Pi and custom harnesses use their ordinary provider configuration.
 Each agent retains its native permission prompts. The agent uses its native tools plus one
 small Holi CLI (`holi`) that talks to main. Holi pauses sync while a turn runs and reviews
-a turn as the commit range it produced.
+a turn as the commit range it produced. The production Codex fixture transport treats
+bounded tool declarations as metadata and returns only fixed synthetic text; it does not
+execute declarations. Its process/profile containment remains the execution security
+boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
 ## 6. The pillars
 
@@ -611,12 +632,17 @@ a turn as the commit range it produced.
 
 - `userData` holds the GitHub and Google tokens (encrypted with Electron `safeStorage`),
   the vault registry (which repos are added and where), each vault's agent config
-  directory, the Google cache, which schedules this machine runs (and their run log) and
-  the `holi` CLIs. It is a machine fact: a second laptop starts empty.
+  directory, the Google cache, the mail scheduled to send from this machine, which schedules
+  this machine runs (and their run log), the
+  browser's page zoom and the `holi` CLIs. It is a machine fact: a second laptop starts empty.
 - Demo mode (`main/demo-mode.ts`, for `pnpm demo`'s recordings) is the one other
   profile: an unpackaged Holi started with `HOLI_DEMO_PROFILE=<dir>` uses `<dir>` as
   `userData`, signs in from a plaintext session file there and answers every GitHub call
-  as if offline. A packaged build ignores the variable.
+  as if offline. Plugins get a plaintext credential store in their context
+  (`ctx.credentials`, `safeStorage` otherwise), so a demo never reads the keychain. Main's Google requests go to the local stand-in named by
+  `HOLI_DEMO_GOOGLE` (`scripts/demo/google.ts`, seeded mail and calendar) and the
+  renderer's are cancelled ([decision 0041](adr/0041-offline-google-in-demo-mode.md)). A
+  packaged build ignores the variables.
 - Per vault, `.holi/settings/app.local.yaml` and `plugins.local.yaml` hold machine-local
   settings (the first also the reminder watermark); `app.yaml` and `plugins.yaml` hold
   the shared ones.
@@ -730,12 +756,22 @@ a turn as the commit range it produced.
 electron-vite. `pnpm --filter @holi/desktop package:mac` packages it with
 electron-builder (`apps/desktop/electron-builder.yml`); `.github/workflows/release.yml`
 publishes stable and dev releases and offers a manual artifact-only preview. CI also
-contains path-gated portable mobile checks, but no dedicated native runtime checks.
+contains path-gated portable mobile checks; mobile has no dedicated native runtime checks.
 The installed app updates itself from published feeds ([updates](features/updates.md)).
 There is no Docker, database or compose file.
 
-The repository has four workflow files: CI, Release, Pages deployment and pull-request
-author assignment. CI runs structural rules and tests on pull requests and main pushes;
+Workflows cover CI, Release, Pages deployment, pull-request author assignment and
+native agent acceptance. The native job workflows run `pnpm smoke:production-app` with
+`--scenario codex-job-banner` or `--scenario claude-print-job` on hosted Linux workers
+with owned desktops and verified descendant containment. Two synthetic vaults use
+bounded loopback-only Responses or Messages completions to verify actual job
+identity, retained Inbox targets and banner non-attachment. Claude setup obtains
+native workspace and synthetic-key consent before production configuration; a
+held-generation cancellation run verifies drainage without completion. Receipts and
+actual application captures are uploaded as workflow artifacts. Ordinary native PTY
+scenarios continue to refuse all model generations.
+
+CI runs structural rules and tests on pull requests and main pushes;
 [renderer](renderer.md#rules) lists who owns each rule. The rationale for isolation,
 sequential watcher tests and explicit tooling entries is
 [ADR 0015](adr/0015-hermetic-verification.md).

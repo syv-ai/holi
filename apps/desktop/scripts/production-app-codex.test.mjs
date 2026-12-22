@@ -134,7 +134,14 @@ test('production Codex config is trust-free, read-only and points at the fixture
   assert.equal(response.status, 503)
   await response.text()
   assert.deepEqual(codex.requests, [
-    { method: 'GET', path: '/v1/models', bytes: 0, completion: 'complete' },
+    {
+      method: 'GET',
+      path: '/v1/models',
+      bytes: 0,
+      completion: 'complete',
+      admitted: false,
+      responseId: null,
+    },
   ])
 })
 
@@ -188,7 +195,14 @@ test('logs generation at headers without storing secrets, including interrupted 
   )
   while (codex.requests.length === 0) await sleep(10, undefined, { signal })
   assert.deepEqual(codex.requests, [
-    { method: 'POST', path: '/v1/responses', bytes: 0, completion: 'incomplete' },
+    {
+      method: 'POST',
+      path: '/v1/responses',
+      bytes: 0,
+      completion: 'incomplete',
+      admitted: false,
+      responseId: null,
+    },
   ])
   const interruptedClose = once(interrupted, 'close', { signal })
   interrupted.destroy()
@@ -203,8 +217,22 @@ test('logs generation at headers without storing secrets, including interrupted 
   oversized.write(Buffer.alloc(131072, 'x'))
   await oversizedClose
   assert.deepEqual(codex.requests, [
-    { method: 'POST', path: '/v1/responses', bytes: 0, completion: 'incomplete' },
-    { method: 'POST', path: '/v1/responses', bytes: 65536, completion: 'oversized' },
+    {
+      method: 'POST',
+      path: '/v1/responses',
+      bytes: 0,
+      completion: 'incomplete',
+      admitted: false,
+      responseId: null,
+    },
+    {
+      method: 'POST',
+      path: '/v1/responses',
+      bytes: 65536,
+      completion: 'oversized',
+      admitted: false,
+      responseId: null,
+    },
   ])
 })
 

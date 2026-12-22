@@ -52,6 +52,9 @@ describe('managed working copy transport', () => {
       completeMerge: async () => {
         throw new Error('No active merge')
       },
+      inspectMerge: async () => null,
+      readMergeSide: async () => ({ present: false, bytes: null, mode: null, oid: null }),
+      captureMergeResult: async () => ({ mergeId: '', entries: {} }),
       abortMerge: async () => {},
       commit: async () => ({
         outcome: 'unchanged',
@@ -66,6 +69,121 @@ describe('managed working copy transport', () => {
     }
     return { native, calls }
   }
+
+  it('inspects retained evidence and captures inventory without acknowledging it', async () => {
+    const mergeId = '12345678-1234-1234-1234-123456789abc'
+    const native = transport({
+      mergeStatus: async () => ({
+        id: mergeId,
+        headOID: 'a'.repeat(40),
+        incomingOID: 'b'.repeat(40),
+        baseOID: 'c'.repeat(40),
+      }),
+      inspectMerge: async () => ({
+        id: mergeId,
+        remote: vault.remote,
+        branch: vault.branch,
+        nativeId: 'checkout-1',
+        headOID: 'a'.repeat(40),
+        incomingOID: 'b'.repeat(40),
+        baseOID: 'c'.repeat(40),
+        conflicts: [
+          {
+            base: null,
+            ours: { path: 'image.bin', oid: 'd'.repeat(40), mode: 0o100644 },
+            theirs: null,
+          },
+        ],
+        cleanEntries: Object.fromEntries([
+          ['clean.md', { oid: 'e'.repeat(40), mode: 0o100755 }],
+          ['__proto__', { oid: 'f'.repeat(40), mode: 0o100644 }],
+        ]),
+        acknowledged: true,
+        acknowledgmentId: '22345678-1234-1234-1234-123456789abc',
+        acknowledgedEntries: Object.fromEntries([
+          ['__proto__', { oid: '0'.repeat(40), mode: 0o100755 }],
+        ]),
+      }),
+      readMergeSide: async (_root, _identity, _mergeId, path) =>
+        path === 'missing.bin'
+          ? { present: false, bytes: null, mode: null }
+          : path === 'empty.bin'
+            ? { present: true, bytes: '', mode: 0o100644, oid: '0'.repeat(40) }
+            : { present: true, bytes: 'AAEC/w==', mode: 0o100644, oid: 'd'.repeat(40) },
+      captureMergeResult: async () => ({
+        mergeId,
+        entries: { 'image.bin': { oid: 'f'.repeat(40), mode: 0o100755 } },
+      }),
+      acknowledgeMerge: async () => {
+        throw new Error('must not acknowledge')
+      },
+    }).native
+    const copy = createManagedWorkingCopy(native, vault)
+    const inspection = await copy.inspectMerge()
+    expect(inspection?.conflicts[0].base).toBeNull()
+    expect(inspection?.cleanEntries['clean.md'].mode).toBe(0o100755)
+    expect(Object.keys(inspection?.cleanEntries ?? {})).toEqual(['clean.md', '__proto__'])
+    expect(Object.hasOwn(inspection?.cleanEntries ?? {}, '__proto__')).toBe(true)
+    expect(Object.keys(inspection?.acknowledgedEntries ?? {})).toEqual(['__proto__'])
+    expect(Object.hasOwn(inspection?.acknowledgedEntries ?? {}, '__proto__')).toBe(true)
+    await expect(copy.readMergeSide(mergeId, 'image.bin', 'ours')).resolves.toMatchObject({
+      present: true,
+      bytes: new Uint8Array([0, 1, 2, 255]),
+    })
+    await expect(copy.readMergeSide(mergeId, 'empty.bin', 'base')).resolves.toEqual({
+      present: true,
+      bytes: new Uint8Array(),
+      mode: 0o100644,
+      oid: '0'.repeat(40),
+    })
+    await expect(copy.readMergeSide(mergeId, 'missing.bin', 'theirs')).resolves.toEqual({
+      present: false,
+      bytes: null,
+      mode: null,
+      oid: null,
+    })
+    await expect(copy.captureMergeResult(mergeId)).resolves.toEqual({
+      'image.bin': { oid: 'f'.repeat(40), mode: 0o100755 },
+    })
+  })
+
+  it('refuses stale identity bindings and malformed retained side payloads', async () => {
+    const mergeId = '12345678-1234-1234-1234-123456789abc'
+    const status = {
+      id: mergeId,
+      headOID: 'a'.repeat(40),
+      incomingOID: 'b'.repeat(40),
+      baseOID: 'c'.repeat(40),
+    }
+    const badBinding = transport({
+      mergeStatus: async () => status,
+      inspectMerge: async () => ({
+        id: mergeId,
+        remote: 'other/repo',
+        branch: 'main',
+        nativeId: 'checkout-1',
+      }),
+    }).native
+    await expect(createManagedWorkingCopy(badBinding, vault).inspectMerge()).rejects.toThrow()
+    const malformedSide = transport({
+      mergeStatus: async () => status,
+      readMergeSide: async () => ({
+        present: true,
+        bytes: 'not-base64',
+        mode: 0o100644,
+        oid: 'd'.repeat(40),
+      }),
+    }).native
+    await expect(
+      createManagedWorkingCopy(malformedSide, vault).readMergeSide(mergeId, 'file.md', 'ours'),
+    ).rejects.toThrow()
+    const staleMerge = transport({
+      mergeStatus: async () => ({ ...status, id: '22345678-1234-1234-1234-123456789abc' }),
+    }).native
+    await expect(
+      createManagedWorkingCopy(staleMerge, vault).readMergeSide(mergeId, 'file.md', 'ours'),
+    ).rejects.toThrow('The requested merge is not active')
+  })
 
   it.each(['fetch', 'fetchAndIntegrate', 'publish'] as const)(
     'starts no %s transport for a cancelled request',

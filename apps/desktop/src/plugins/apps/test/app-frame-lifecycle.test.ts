@@ -14,6 +14,7 @@ import { serveScheme } from '../../../main/plugin-host/schemes'
 import type { PluginCtx } from '../../../main/plugin-api'
 import { appsMain } from '../main'
 import { leasedAppHost } from '../shared/bundle'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 const REMOTE_A = 'ada/a'
 const REMOTE_B = 'ada/b'
@@ -114,6 +115,7 @@ describe('app frame activation lifetime', () => {
       registry,
       appFrames,
       userData: join(rootA, 'user-data'),
+      credentials: testCredentials,
       coreSeeds: [],
       active: () => active,
       rootFor: async (remote) => (remote === REMOTE_A ? rootA : remote === REMOTE_B ? rootB : null),

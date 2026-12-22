@@ -1,6 +1,7 @@
 import type { InviteAnswer, RsvpStatus } from './calendar'
 import type {
   findInvitationCalendarCopy,
+  InvitationCalendarEvent,
   InvitationLinks,
   InvitationNavigation,
 } from './mail-invitation-calendar'
@@ -20,6 +21,7 @@ export type InvitationCardSource = {
     VerifiedCopy,
     keyof InvitationLinks | 'title' | 'start' | 'end' | 'allDay' | 'location' | 'supersedesMail'
   > | null
+  calendarEvent?: InvitationCalendarEvent | null
 }
 
 type MailInvitation = Details & {
@@ -33,6 +35,8 @@ type MailInvitation = Details & {
   sentResponseStatus: InviteAnswer | null
   canRespond: boolean
   responsePending: boolean
+  changedSinceMail: boolean
+  calendarEvent: InvitationCalendarEvent | null
 }
 
 type ResponsePresentation = {
@@ -52,6 +56,7 @@ export function projectMailInvitation({
   bindingRevision,
   joinOnly,
   calendar,
+  calendarEvent,
   response,
   navigation,
 }: InvitationCardSource & {
@@ -63,7 +68,10 @@ export function projectMailInvitation({
   const htmlLink = verifiedLinks?.htmlLink ?? calendar?.htmlLink
   return {
     ...details,
-    title: calendar?.title?.trim() || details.title,
+    title:
+      (calendar?.supersedesMail
+        ? calendar.title?.trim()
+        : calendar?.title?.trim() || details.title) || '(no title)',
     start: calendar?.start ?? details.start,
     end: calendar?.end ?? details.end,
     allDay: calendar?.start ? calendar.allDay : details.allDay,
@@ -116,5 +124,7 @@ export function projectMailInvitation({
     sentResponseStatus: response.sentStatus,
     canRespond: response.canRespond,
     responsePending: response.pending,
+    changedSinceMail: calendar?.supersedesMail === true && !response.cancelled,
+    calendarEvent: response.canRespond || response.cancelled ? null : (calendarEvent ?? null),
   }
 }

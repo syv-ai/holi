@@ -156,10 +156,17 @@ pnpm demo attach <pr> <video> [--caption "…"]     # posts it on that PR, shrun
 Specs are throwaway and live outside the repository (default `<tmp>/holi-demos`); start from
 `apps/desktop/scripts/demo/example.demo.ts`. A spec imports `{ test, expect }` from `holi-demo`,
 whose `page` is the built app signed in as Ada Holm on a fresh seeded vault (`seed-demo.mjs`,
-with a second member's commits), and each `test.step` title is the on-screen caption. Videos land
+with a second member's commits), and each `test.step` title is the on-screen caption. Videos are
+always in the dark theme. Crop each video to the area your change affects: call
+`await crop(locator)` (also from `holi-demo`) before the first step, and the video shows that
+element with a margin and a band under it for the captions. Without `crop` it shows the whole
+1280x800 window. A video starts at the first step, so put setup before it. Videos land
 in `<specs dir>/output/<test>/video.webm`, which every run clears. The app runs in demo mode
 (`docs/architecture.md`, State outside the repo): offline to GitHub, on a throwaway profile, never
-yours. Google mail and calendar are not seeded yet. It needs the system `ffmpeg`.
+yours. Google is connected for the demo vault against a local stand-in with seeded mail and
+a calendar (`scripts/demo/google-fixtures.ts`, where a message or an event is added); open
+them with `openView(page, 'Mail')` and `openView(page, 'Calendar')`, and pick a mail folder with
+`openMailbox(page, 'Sent')`. It needs the system `ffmpeg`.
 
 ## Desktop renderer
 

@@ -6,15 +6,64 @@ Every note is a `.md` file, edited in ReUI's rich-text editor (Tiptap) on the do
 
 A `.md` file opens in ReUI's rich-text editor (`rich-text-editor-2`, Tiptap) rather than CodeMirror: `features/documents/`, the editor itself in `features/documents/rich-text/`. The file is still the source of truth.
 
-- **Markdown in, markdown out.** Only the body passes through the editor. The frontmatter block is kept byte for byte beside it and put back on save (`markdown.ts`); it is drawn and edited above the text, never in it ([frontmatter](frontmatter.md)). The body round-trips through `@tiptap/markdown` and each extension's own rules, plus three the block lacks (`document-extensions.ts`): `[[wiki links]]` as chips written back as typed (otherwise the serializer escapes the brackets), made a chip too as a typed link's `]]` lands or when one is pasted (`wiki-link.ts`'s input and paste rules), since text left as `[[…]]` would be saved escaped, images whose path stays as written and loads through `holi-vault://`, and raw HTML blocks kept verbatim. Eligible standalone HTML blocks (including inline CSS and SVG) can be previewed as static, sanitized islands; Source edits the original HTML in the document buffer. Fenced HTML remains code, while reference definitions, malformed figure envelopes, conflict-structured content and the agent marker remain opaque/source-only. The preview has no scripts, external resources or navigation; see [decision 0034](../adr/0034-static-html-blocks.md). Text alignment is left out: markdown cannot say it. A file's formatting is normalised the first time it is edited here (a table's divider row padded to its columns), never on open alone.
+- **Markdown in, markdown out.** Only the body passes through the editor. The frontmatter block is kept byte for byte beside it and put back on save (`markdown.ts`); it is drawn and edited above the text, never in it ([frontmatter](frontmatter.md)). The body round-trips through `@tiptap/markdown` and each extension's own rules, plus three the block lacks (`document-extensions.ts`): `[[wiki links]]` as chips written back as typed (otherwise the serializer escapes the brackets), made a chip too as a typed link's `]]` lands or when one is pasted (`wiki-link.ts`'s input and paste rules), since text left as `[[…]]` would be saved escaped, images whose path stays as written and loads through `holi-vault://`, and raw HTML blocks kept verbatim. Eligible standalone HTML blocks (including inline CSS and SVG) can be previewed as static, sanitized islands; Source edits the original HTML in the document buffer. Fenced HTML remains code, while reference definitions, malformed figure envelopes, conflict-structured content and the agent marker remain opaque/source-only. The preview has no scripts, external resources or navigation; see [decision 0034](../adr/0034-static-html-blocks.md). Text alignment is left out: markdown cannot say it. A file's formatting is normalised the first time it is edited here (a table's divider row padded to its columns), never on open alone. Two patches correct Tiptap's list handling until its releases do (`patches/@tiptap__extension-list@3.32.0.patch`, `patches/@tiptap__core@3.32.0.patch`). Its ordered list read an item's loose text as blocks and wrapped the result in a paragraph, which put a paragraph inside a paragraph once Holi reads such text as one (not fixed upstream). Its ordered-list tokenizer strips one column too few from an item's indented lines, so a continuation line or a third paragraph kept a leading space that each save indented again (fixed by [tiptap#8405](https://github.com/ueberdosis/tiptap/pull/8405), merged but in no release yet: that line of the extension-list patch goes when a release has it). Its list item serializer wrote a paragraph's continuation lines at the margin instead of under the item's text (not changed upstream; the core patch and the rest of the extension-list patch carry it).
 - **Saving and outside changes.** Typing saves after a pause. Incoming changes merge with pending local note edits; unresolved overlaps remain in the same note with conflict markers.
 - **Keys.** "/" opens the block menu in insert mode; in Vim normal mode it opens
   document search, whose incremental match is confirmed with Enter. `n` and `N` step
-  through the matches in either direction, wrapping, and `p` keeps its paste meaning. ⌘B
+  through the matches in either direction, wrapping, and `p` keeps its paste meaning. Vim's
+  line commands (`j`, `k`, `dd`, `cc`, `yy`, `o`, `V` and counts) work on the file's lines.
+  Each source line of a paragraph is its own line, and so is each line after a hard break or
+  in a code block; `dj` on the last line or `dk` on the first does nothing. Every command
+  that acts on a range of lines (`dd`, `cc`, `yy`, `d`, `c` or `y` with `j` or `k`, and `d`,
+  `c`, `y`, `x` and `p` in visual line mode) takes the same lines and gives the same answer
+  (`rich-text-vim-lines.ts`); `x` in visual mode is `d`. A range that starts or ends partway
+  through a block is cut at the line break there, so `dj` or `Vjd` across two paragraphs
+  takes only the lines it covers, and blocks it covers whole go with it. In a list a range
+  takes only the lines it covers, and an item goes whole when all its lines are covered. A
+  parent item's line stands for its subtree: a range that ends on that line, when the rest of
+  the item is nested lists, covers the item with all its nested items, so `dd`, `Vd` and `yy`
+  on a parent take it with its subtree and `Vp` on it replaces the item and its subtree. A
+  range that goes on from a parent line into only some of its nested lines is refused by `d`,
+  `x` and `p` ("does not fit in this list" or "does not fit at this position"), and nothing
+  changes; `c` there empties the parent line and the nested lines it covers, unless one of
+  those is itself a parent line whose nested items the range does not all cover, which `c`
+  refuses too. A range may
+  cross list items but not table cells. When what is left of the last block would join the first, the
+  two must be the same kind of block (type, heading level and code language) in the same
+  place: two headings of
+  different levels, code blocks in different languages, or a paragraph followed by a quote
+  are refused, while a quote's paragraph takes the lines of a plain paragraph after it, as
+  Markdown's lazy continuation does, and the cut items of one list join into the first.
+  `c` leaves one empty line, so a first block it covers whole stays as an empty block of
+  its kind. A yank never joins anything and is refused only where its range crosses a table
+  cell. A list put next to a list of the same kind joins it, as Markdown reads the two, by
+  `p` and visual `p` alike, and a counted put of a list is one list. A yanked item or a
+  yanked whole list put by `p` or `P` on a list item's line goes into that item's list as
+  siblings, before it or after it and its nested items, as items of that list (a bullet
+  item put in a numbered list is numbered); a plain item and a task item do not mix, so that
+  put is refused. A yanked whole quote put by `p` or `P` on a line that sits directly
+  in a quote puts what the quote holds at that line's depth, so a quote never lands inside
+  a copy of itself; on a list item's line, in a quote or not, it puts each of the quote's
+  lines as a paragraph in that item; anywhere else it puts the quote. A visual `p` of it
+  takes its lines where the range starts or ends partway through a block, and puts it at
+  the depth of the lines it covers when they all sit in one quote. A
+  visual `p` puts the register's lines where the covered lines were: after the kept lines of
+  the first block, else before
+  those of the last block, else in the first block; a register block that would join a
+  block of another kind is refused. `o` in a wrapped paragraph and a `p` of yanked lines add a
+  source line, or a hard break in a paragraph that already uses them or in a table cell; a
+  `p` of yanked lines on a heading adds a paragraph after it, since a Markdown heading
+  holds one line, and on a task item's line it makes each of that item's lines a paragraph
+  and adds the yanked lines as paragraphs among them, since a saved task item keeps no
+  second source line. ⌘B
   is always the editor's, bold where bold applies, so it never reaches the shell's
   sidebar toggle. ⌘K opens the link field in the format bubble. ⇧⌥↓ duplicates the
   caret's block (VS Code's copy line down; the block menu's Duplicate says so), since ⌘D
   selects occurrences.
+- **Held keys in Vim mode (macOS).** With Vim mode on, a held key repeats and the accent
+  popup is off everywhere in Holi, including while typing in insert mode, in terminals and
+  in browser pages. Only a packaged Holi does this. Turning Vim mode
+  on or off changes this at Holi's next launch ([decision 0040](../adr/0040-vim-mode-turns-off-press-and-hold.md)).
 - **Find (⌘F, Ctrl+F elsewhere).** ⌘F anywhere in a document's view, the text or its header, opens that view's own find bar at the top right of the page, so each view of a split has its own; the shell's table has no ⌘F and the menu binds none. The engine is `prosemirror-search` (`document-find.ts`), the sibling of CodeMirror's search: it holds the query and paints every match on document positions, so a match in a link, a mark or a list item maps exactly. The bar (`document-find-bar.tsx`) is a small Card of installed parts: the query field (seeded from the selection when it is one line) with the count ("3 of 12", "No results") and the Match case, Whole word and Regular expression toggles inside it, then previous, next and close. Typing selects the first match from where the caret was and scrolls to it; Enter or ⌘G steps forward, ⇧Enter or ⇧⌘G back (also from the text while the bar is open), wrapping. Escape, in the bar or the text, closes it and gives the editor focus with the match selected; ⌘F in the bar selects its field. The arrow at its start opens Replace, with Replace (Enter) and Replace all (⌘Enter); a locked page has no replace. Every match is tinted `--find-match`, the selected one `--find-match-current`, both mixed from `--warning` in `index.css`.
 - **Next occurrence (⌘D, Ctrl+D elsewhere).** With a caret ⌘D selects the word under it; with a selection each press adds the next occurrence of its text, wrapping, as VS Code does. A word picked from a caret matches whole words only; a selection you made matches anywhere, case-sensitively. ProseMirror has one selection, so the newest occurrence is the editor's own (scrolled to) and the earlier ones are ranges `multi-cursor.ts` keeps and draws (the blurred selection's tint, a 1px caret). Typing, Backspace, Delete, ← → and a one-line paste edit every one at once, as one undo step; a caret at its block's edge does not join blocks. Anything else, Enter, Tab, ↑ ↓, a click, a composition, lets the others go and acts on the newest alone, so a block key never acts on a place it cannot see; Escape collapses to it. The format bubble stays away while there are several, since its marks would reach only one; Space types a space at each rather than asking the agent.
 - **The agent.** Space on an empty top-level line (or "/" Ask AI) opens a prompt there; sending it writes a `<!-- holi:agent -->` line where it was asked, saves, and starts a run on this machine's agent (`document-agent.ts`): on Claude Code a background session on Sonnet 5.5 through the agent plugin's `agent.launch`, allowed to read and edit that one file and nothing else; on Codex a job through `agent.job` fenced to that file, which is copied into its scratch folder and back ([agent sessions](agent-sessions.md), Jobs); on Pi a run through `agent.launch` with the person's own permissions, the one file named but not enforced. The format bubble's Ask AI rewrites a selection the same way (improve, fix spelling and grammar, simplify, shorten, or the person's own instruction, typed in a prompt that keeps the passage selected when it opened and changes nothing if closed); its **Start chat**, under those rewrites, instead starts a new session of the machine's default agent beside the document, in split view, with the passage and the document's path in its input as context, unsent, for the person to ask about (the agent's slot `start`, as an app card's Ask about this app does). While a write or a rewrite runs the page is locked: the editor is read-only and nothing in the view can be pressed. A pill at its foot says what the run is doing, read off the session's state (starting, writing, waiting for you in Agents, done), with Stop. A run that ends without removing its marker has it removed.

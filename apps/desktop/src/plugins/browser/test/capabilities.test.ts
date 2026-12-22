@@ -51,6 +51,7 @@ function fakePages(ids: string[] = []) {
     scroll: vi.fn(async (id) => ({ ...open.get(id)!, atEnd: true })),
     screenshot: vi.fn(async () => new Uint8Array([137, 80, 78, 71])),
     still: vi.fn(async () => 'data:image/jpeg;base64,AAAA'),
+    zoom: vi.fn(() => 1),
   }
   const registry = createCapabilityRegistry()
   registry.register(BROWSER_NAMESPACES, browserCapabilities(pages))
@@ -127,6 +128,18 @@ describe('opening', () => {
       expect(await refusal(cli('browser.open', { url }))).toMatchObject({ code: 'BAD_REQUEST' })
     }
     expect(pages.open).not.toHaveBeenCalled()
+  })
+})
+
+describe('zoom', () => {
+  it('steps the zoom, and refuses any other step', async () => {
+    const { pages, ui } = fakePages()
+    await ui('browser.zoom', { step: 'in' })
+    expect(pages.zoom).toHaveBeenCalledWith('in')
+    expect(await refusal(ui('browser.zoom', { step: 'bigger' }))).toMatchObject({
+      code: 'BAD_REQUEST',
+    })
+    expect(pages.zoom).toHaveBeenCalledTimes(1)
   })
 })
 

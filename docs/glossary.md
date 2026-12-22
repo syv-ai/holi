@@ -189,7 +189,10 @@ body, its name the page's title as a file name. The page itself is never stored;
 
 Any file with `.local.` in its name, or anything under a folder with `.local.` in its name, and
 any secret file: `.env`, `.env.<x>`, `.secrets` or `.secrets.<x>`, in any folder.
-Machine-local: shown under _show hidden files_, never synced. The path is the whole rule.
+Machine-local: shown under _show hidden files_, never synced. The path is the whole rule. A
+file whose own name carries the marker is shared by the rename that takes it out (Share with the
+vault, in the [file tree](features/file-tree.md)), and a person can have their new files start
+local.
 
 ### Secret file
 

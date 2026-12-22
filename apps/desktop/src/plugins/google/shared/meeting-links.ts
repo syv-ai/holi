@@ -47,6 +47,11 @@ export function providerConferenceUrl(value: unknown): string | null {
   return recognized ? url.href : null
 }
 
+export function teamsShortMeetingUrl(value: unknown): boolean {
+  const url = recognizedHttps(value)
+  return url?.hostname === 'teams.microsoft.com' && /^\/meet\/\d+\/?$/.test(url.pathname)
+}
+
 export function conferenceUrlIn(text: string | null | undefined): string | null {
   for (const [, candidate] of text?.matchAll(/(?:^|[\s"'<>=([{])(https:\/\/[^\s"'<>]+)/gi) ?? []) {
     const link = providerConferenceUrl(

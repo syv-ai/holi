@@ -1,0 +1,97 @@
+import { runVaultNavigation } from './codex-link-hints-native-smoke-navigation.mjs'
+import { validateVaultNavigationReceipts } from './codex-link-hints-native-smoke-receipts.mjs'
+
+const remotes = ['native-fixture/pi-links', 'native-fixture/pi-links-other']
+const ready = (context) => {
+  const native = context?.snapshot?.native
+  const owners = native?.filter((item) => item.hostSession === context.sessionId)
+  const probes = native?.filter((item) => !item.hostSession)
+  return Boolean(
+    context?.registered === true &&
+    owners?.length === 1 &&
+    probes?.length === 1 &&
+    probes[0].receipt?.drained === true &&
+    !probes[0].failure &&
+    !owners[0].receipt &&
+    !owners[0].failure &&
+    context.snapshot.trustObservations.denied === true &&
+    context.snapshot.trustObservations.launches.length === 1 &&
+    !context.snapshot.trustObservations.launches[0].error &&
+    context.modelRequests.length > 0 &&
+    context.modelStreams.length > 0 &&
+    context.modelStreams.every((stream) => stream.completed && stream.closed) &&
+    context.output.includes('https://example.invalid/fixture'),
+  )
+}
+const ownerEvidence = (context) => ({
+  pi: {
+    conversationId: context.sessions.find((session) => session.id === context.sessionId)
+      ?.conversationId,
+    trustDenied: context.snapshot.trustObservations.denied,
+    modelCompleted: context.modelStreams.every((stream) => stream.completed && stream.closed),
+    containment: context.snapshot.native
+      .filter((item) => !item.hostSession)
+      .map((item) => ({
+        nativePid: item.nativePid,
+        stateDirectory: item.stateDirectory,
+        receipt: item.receipt,
+        failure: item.failure ?? null,
+      })),
+  },
+})
+const adapter = {
+  remotes,
+  provider: 'pi',
+  settleQuietMs: 600,
+  ready,
+  ownerEvidence,
+  state: 'piHintFixtureState',
+  remember: 'piHintRemember',
+  activateRemembered: 'piHintActivateRemembered',
+  validTerminal: (id) =>
+    /^pi-[0-9a-f]{12}:codex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      id,
+    ),
+  validPhysical: (owner) => {
+    const physical = owner.physicalIds[0]
+    const probe = owner.pi?.containment?.[0]
+    return Boolean(
+      typeof physical.stateDirectory === 'string' &&
+      physical.stateDirectory.startsWith('/') &&
+      physical.stateDirectory.endsWith('/pty-state-1') &&
+      Array.isArray(physical.argv) &&
+      physical.argv.includes('--model') &&
+      physical.argv[physical.argv.indexOf('--model') + 1] === 'openai/fixture-model' &&
+      physical.argv.includes('--session-id') &&
+      physical.argv[physical.argv.indexOf('--session-id') + 1] === owner.pi?.conversationId &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        owner.pi?.conversationId,
+      ) &&
+      physical.failure === null &&
+      owner.pi?.trustDenied === true &&
+      owner.pi.modelCompleted === true &&
+      owner.pi.containment.length === 1 &&
+      Number.isSafeInteger(probe?.nativePid) &&
+      probe.nativePid > 1 &&
+      probe.nativePid !== physical.nativePid &&
+      probe.receipt?.drained === true &&
+      probe.failure === null &&
+      probe.stateDirectory === physical.stateDirectory.replace('/pty-state-1', '/probe-state-1'),
+    )
+  },
+  validPresentation: (presentation, main, path) =>
+    presentation.provider === 'pi' &&
+    presentation.caller === path &&
+    main.leaseId === `presentation-${main.epoch}`,
+  validWrite: (write, replay) =>
+    write.leaseId === replay.leaseId && write.attachmentEpoch === replay.attachmentEpoch,
+  identity: (owner) => ({ pi: owner.pi }),
+}
+
+export function runPiVaultNavigation(options) {
+  return runVaultNavigation({ ...options, adapter })
+}
+
+export function validatePiVaultNavigationReceipts(evidence) {
+  return validateVaultNavigationReceipts(evidence, adapter)
+}

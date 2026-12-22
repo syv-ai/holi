@@ -2,6 +2,8 @@ import { Editor } from '@tiptap/react'
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { bindEditorActivity, useDocumentActivity } from '@/hooks/use-editor-activity'
 import type { EditorActivity } from '@/hooks/use-editor-activity'
 import type { SlashCommand } from '@/plugin-api/types'
@@ -28,7 +30,7 @@ function open(): { ed: Editor; range: { from: number; to: number } } {
     content: 'Total: /sum\n',
     contentType: 'markdown',
   })
-  editor = ed
+  editor = checkedEditor(ed)
   activityHook = renderHook(() => useDocumentActivity(true, true))
   bindEditorActivity(ed, activityHook.result.current)
   let from = -1

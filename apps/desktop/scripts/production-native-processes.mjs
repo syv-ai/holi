@@ -44,7 +44,8 @@ export async function listNativeProcesses(
     if (path !== executable && path !== `${executable} (deleted)`) return null
     const identity = { pid, ...before, executable: path }
     delete identity.state
-    const command = (await readFile(`${directory}/cmdline`, 'utf8')).split('\0').filter(Boolean)
+    const command = (await readFile(`${directory}/cmdline`, 'utf8')).split('\0')
+    if (command.at(-1) === '') command.pop()
     if (script && (command[0] !== executable || command[1] !== script)) return null
     if (binding) {
       const env = await readFile(`${directory}/environ`, 'utf8')
@@ -64,7 +65,7 @@ export async function listNativeProcesses(
       if (config && identity[configVariable] !== config) return null
       identity.networkNamespace = await readlink(`${directory}/ns/net`)
       identity.stdin = await readlink(`${directory}/fd/0`)
-      identity.args = command.slice(2)
+      identity.args = command.slice(1)
       const sessionIndex = identity.args.indexOf('--session-id')
       identity.conversation = sessionIndex >= 0 ? identity.args[sessionIndex + 1] : undefined
     }

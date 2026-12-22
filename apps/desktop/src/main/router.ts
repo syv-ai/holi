@@ -51,6 +51,7 @@ import type { createSubscriptionDisplayOwners } from './vault/subscription-displ
 import { fileCards, type FileCard } from './vault/file-cards'
 import { copyNotes } from './vault/copy'
 import { importFiles } from './vault/import-files'
+import { createDocument } from './vault/new-files'
 import { exportFiles } from './vault/export-files'
 import { moveNotes } from './vault/move'
 import { getOrCreateDaily, sweepDaily } from './vault/daily'
@@ -75,7 +76,6 @@ import type { TerminalInfo, TerminalOpened, Terminals } from './terminal/termina
 import { ensureClone } from './vault/clone'
 import {
   absPathFor,
-  carryFolder,
   lockPath,
   pruneEmptiedFolder,
   removeDocFile,
@@ -85,6 +85,7 @@ import {
 } from './vault/vault-files'
 import { vaultReadme } from './vault/readme'
 import { renameNote } from './vault/rename'
+import { UnconfirmedShareError } from './vault/share-guard'
 import {
   addReply,
   addThread,
@@ -275,12 +276,25 @@ function movesInput(raw: unknown): {
   remote: string
   moves: { from: string; to: string }[]
   folders: { from: string; to: string }[]
+  share?: true
 } {
   const folders = (raw as Record<string, unknown>).folders
   return {
     ...fields({ remote: 'string' })(raw),
+    ...((raw as Record<string, unknown>).share === true ? { share: true as const } : {}),
     moves: pairsOf(raw, 'moves'),
     folders: folders === undefined ? [] : pairsOf(raw, 'folders'),
+  }
+}
+
+async function sharingConfirmed<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (error) {
+    if (error instanceof UnconfirmedShareError) {
+      throw new TRPCError({ code: 'PRECONDITION_FAILED', message: error.message })
+    }
+    throw error
   }
 }
 
@@ -1495,17 +1509,11 @@ export function createRouter(deps: RouterDeps) {
         return { ok: true as const }
       }),
 
-    create: vaultMutation
-      .input(fields({ remote: 'string', path: 'string', text: 'string?' }))
-      .mutation(async ({ input }) => {
+    createDocument: vaultMutation
+      .input(fields({ remote: 'string', folder: 'string' }))
+      .mutation(async ({ input }): Promise<{ path: string } | { refused: string }> => {
         const root = await rootFor(input.remote)
-        const rel = safe(input.path)
-        if (await exists(root, rel)) {
-          throw new TRPCError({ code: 'CONFLICT', message: `already exists: ${rel}` })
-        }
-        mdxDiagnostics.invalidatePath(input.remote, rel)
-        await writeAtomic(root, rel, input.text ?? '')
-        return { path: rel }
+        return createDocument(root, input.folder === '' ? '' : safe(input.folder))
       }),
 
     delete: vaultMutation
@@ -1543,7 +1551,15 @@ export function createRouter(deps: RouterDeps) {
       }),
 
     rename: vaultMutation
-      .input(fields({ remote: 'string', from: 'string', to: 'string', localLinksOnly: 'boolean?' }))
+      .input(
+        fields({
+          remote: 'string',
+          from: 'string',
+          to: 'string',
+          localLinksOnly: 'boolean?',
+          share: 'boolean?',
+        }),
+      )
       .mutation(async ({ input }): Promise<{ rewritten: { path: string; count: number }[] }> => {
         const root = await rootFor(input.remote)
         const from = safe(input.from)
@@ -1553,10 +1569,12 @@ export function createRouter(deps: RouterDeps) {
         }
         mdxDiagnostics.invalidatePath(input.remote, from)
         mdxDiagnostics.invalidatePath(input.remote, to)
-        const result = await renameNote(root, from, to, {
-          localLinksOnly: input.localLinksOnly === true,
-        })
-        return result
+        return sharingConfirmed(() =>
+          renameNote(root, from, to, {
+            share: input.share === true,
+            localLinksOnly: input.localLinksOnly === true,
+          }),
+        )
       }),
 
     move: vaultMutation
@@ -1583,8 +1601,12 @@ export function createRouter(deps: RouterDeps) {
           mdxDiagnostics.invalidatePath(input.remote, safe(folder.from))
           mdxDiagnostics.invalidatePath(input.remote, safe(folder.to))
         }
-        const { rewritten } = await moveNotes(root, input.moves)
-        for (const f of input.folders) await carryFolder(root, safe(f.from), safe(f.to))
+        const { rewritten } = await sharingConfirmed(() =>
+          moveNotes(root, input.moves, {
+            share: input.share === true,
+            folders: input.folders.map((f) => ({ from: safe(f.from), to: safe(f.to) })),
+          }),
+        )
         return { rewritten }
       }),
 
@@ -1956,16 +1978,16 @@ export function createRouter(deps: RouterDeps) {
       .mutation(async ({ input }) => {
         const known = installedInfos()
         const transforms = knownTransforms(known)
-        const parse = (json: string | null) => {
-          const app = parseSettingsPatch(json, transforms)
+        const parse = (json: string | null, target: 'committed' | 'local') => {
+          const app = parseSettingsPatch(json, transforms, target)
           const plugins = parsePluginSettingsPatch(json, known)
           return {
             patch: { ...app.patch, ...plugins.patch },
             warnings: [...app.warnings, ...plugins.warnings],
           }
         }
-        const committed = parse(input.committedJson ?? null)
-        const local = parse(input.localJson ?? null)
+        const committed = parse(input.committedJson ?? null, 'committed')
+        const local = parse(input.localJson ?? null, 'local')
         const root = await rootFor(input.remote)
         await writeVaultSettings(root, { committed: committed.patch, local: local.patch })
         if ('plugins' in committed.patch || 'plugins' in local.patch) {

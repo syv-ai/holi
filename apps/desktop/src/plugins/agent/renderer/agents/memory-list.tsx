@@ -53,7 +53,10 @@ export function MemoryList(): React.JSX.Element {
   const [attempt, setAttempt] = useState(0)
 
   const files = useMemo(
-    () => (snapshot?.docs ?? []).filter((doc) => isMemoryPath(doc.path)),
+    () =>
+      [...(snapshot?.docs ?? []), ...(snapshot?.files ?? [])].filter((file) =>
+        isMemoryPath(file.path),
+      ),
     [snapshot],
   )
   const stamp = files.map((doc) => `${doc.path}@${doc.updatedAt}`).join('\n')

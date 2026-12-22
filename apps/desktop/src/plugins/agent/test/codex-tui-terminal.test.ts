@@ -44,6 +44,19 @@ afterEach(async () => {
 const args = { remote: 'a/b', cwd: '/vault', command: null, notInstalled: '', lease: () => true }
 
 describe('Codex TUI terminal adapter', () => {
+  it('uses distinct terminal identities across native fixture owners', async () => {
+    const first = createCodexTuiTerminals({ launch: async () => fakeHandle().handle })
+    const second = createCodexTuiTerminals({ launch: async () => fakeHandle().handle })
+    adapters.push(first, second)
+    const firstSession = first.open(args)
+    const secondSession = second.open(args)
+    if (!firstSession.ok || !secondSession.ok) throw new Error('Fixture terminal refused')
+
+    expect(firstSession.id).not.toBe(secondSession.id)
+    await first.close(firstSession.id)
+    await second.close(secondSession.id)
+  })
+
   it('includes newly received native output in a snapshot before its presentation tick', async () => {
     const fake = fakeHandle()
     const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })

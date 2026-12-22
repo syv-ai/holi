@@ -8,8 +8,11 @@ import { createMailAttention, type MailAttention } from './mail-attention'
 import { createMailMarkerStore } from './markers'
 import { openGoogleCache } from './cache'
 import { accountApi } from './account-api'
+import { createScheduledSends, type ScheduledSends } from './scheduled-send'
+import { holdScheduledOnAccountChange, scheduledMailboxes } from './scheduled-mailbox'
 import type { GoogleSession } from './session'
 import type { GoogleAccountsManager } from './accounts'
+import type { SafeStorageLike } from './token-store'
 
 export type GoogleOwner = {
   accounts: GoogleAccountsManager
@@ -17,15 +20,21 @@ export type GoogleOwner = {
   dataForSession: (session: GoogleSession) => GoogleData
   mailLabels: ReturnType<typeof createMailLabels>
   mailAttention: MailAttention
+  scheduledSends: ScheduledSends
+  recoverMissed(remote: string): Promise<void>
+  onPowerResume(remote: string): () => void
 }
 const owners = new Map<string, Promise<GoogleOwner>>()
 
-export async function getGoogleOwner(userData: string): Promise<GoogleOwner> {
+export async function getGoogleOwner(
+  userData: string,
+  credentials: SafeStorageLike,
+): Promise<GoogleOwner> {
   let ownerPromise = owners.get(userData)
   if (ownerPromise === undefined) {
     ownerPromise = (async () => {
-      const { createGoogleAccountsManager } = await import('./electron')
-      const accounts = await createGoogleAccountsManager(userData)
+      const { createGoogleAccountsManager, onGooglePowerResume } = await import('./electron')
+      const accounts = await createGoogleAccountsManager(userData, credentials)
       const mailLabels = createMailLabels(userData)
       const classifierState = createMailLabelClassifierState(userData)
       const bySub = new Map<string, { data: GoogleData; session: GoogleSession }>()
@@ -108,9 +117,30 @@ export async function getGoogleOwner(userData: string): Promise<GoogleOwner> {
           }
         }
       })
+      const scheduledSends = createScheduledSends({
+        userData,
+        mailbox: scheduledMailboxes({ accounts }),
+      })
+      holdScheduledOnAccountChange(accounts, scheduledSends, (message) =>
+        console.warn(`[google scheduled send] ${message}`),
+      )
+      const activeRemotes = new Set<string>()
+      onGooglePowerResume(() => {
+        for (const remote of activeRemotes) {
+          void scheduledSends
+            .recoverMissed(remote)
+            .catch((error) => console.warn(`[google scheduled send] ${String(error)}`))
+        }
+      })
       return {
         accounts,
         dataForSession,
+        scheduledSends,
+        recoverMissed: (remote) => scheduledSends.recoverMissed(remote),
+        onPowerResume(remote) {
+          activeRemotes.add(remote)
+          return () => activeRemotes.delete(remote)
+        },
         mailAttention,
         mailLabels,
         mailInvitations: createMailInvitationSession(createMailInvitationStore(userData)),

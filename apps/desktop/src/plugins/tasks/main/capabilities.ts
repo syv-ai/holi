@@ -27,7 +27,9 @@ import {
   pathParams,
   readableOrNull,
   removeDocFile,
+  refuseUnconfirmedShare,
   renameNote,
+  UnconfirmedShareError,
   stringParam,
   lockPath,
   typedVaultPath,
@@ -145,6 +147,7 @@ export interface MoveTaskInput {
   folder: string
   status?: string
   order?: number
+  share?: boolean
 }
 
 export const taskCapabilities = (deps: TaskCapabilitiesDeps) => {
@@ -329,6 +332,7 @@ export const taskCapabilities = (deps: TaskCapabilitiesDeps) => {
         const status = optionalString(p, 'status')
         if (status !== undefined) input.status = status
         if (p.order !== undefined) input.order = p.order as number
+        if (p.share === true) input.share = true
         return input
       },
       run: async (ctx, input): Promise<Task> => {
@@ -348,6 +352,14 @@ export const taskCapabilities = (deps: TaskCapabilitiesDeps) => {
         ) {
           throw new CapabilityError('CONFLICT', `already exists: ${to}`)
         }
+        const share = input.share === true
+        if (to !== from) {
+          await refuseUnconfirmedShare(ctx.root, share, [{ from, to }]).catch((error: unknown) => {
+            throw error instanceof UnconfirmedShareError
+              ? new CapabilityError('FORBIDDEN', error.message)
+              : error
+          })
+        }
         if (hasPatch) {
           await withFileLock(await lockPath(ctx.root, from), async () => {
             const next = await patched(
@@ -358,7 +370,7 @@ export const taskCapabilities = (deps: TaskCapabilitiesDeps) => {
             await writeAtomic(ctx.root, from, serializeTaskFile(next))
           })
         }
-        if (to !== from) await renameNote(ctx.root, from, to)
+        if (to !== from) await renameNote(ctx.root, from, to, { share })
         return readTask(ctx.root, to)
       },
     }),

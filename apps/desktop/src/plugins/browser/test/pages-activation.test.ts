@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +11,7 @@ import { browserMain } from '../main/index'
 import { presentation } from './hint-presentation'
 import type { FrameAddress } from '../main/frame-addressing'
 import type { PageHintEvent } from '../shared/page'
+import { testCredentials } from '../../../../test/helpers/credentials'
 
 const childWorldFixture = vi.hoisted(() => {
   let live = true
@@ -105,6 +106,7 @@ vi.mock('electron', () => {
       reload: vi.fn(),
       stop: vi.fn(),
       loadURL: vi.fn(async () => {}),
+      setZoomFactor: vi.fn(),
       executeJavaScriptInIsolatedWorld: vi.fn(
         async (_world: number, scripts: { code: string }[]) => {
           const code = scripts.at(-1)?.code ?? ''
@@ -200,6 +202,7 @@ const win = () => {
     },
     webContents: Object.assign(new EventEmitter(), {
       focus: vi.fn(),
+      setZoomFactor: vi.fn(),
       getZoomFactor: () => native.shellZoom,
     }),
   } as any
@@ -842,7 +845,7 @@ describe('browser page activation', () => {
     pages.dispose()
   })
 
-  it('cancels a navigation stopped during cookie preflight and permits a later navigation', async () => {
+  it('starts loading a new tab without waiting for cookie banner registration', async () => {
     const { createPages } = await import('../main/pages')
     const pages = createPages({
       window: () => null,
@@ -851,16 +854,11 @@ describe('browser page activation', () => {
       key: () => {},
       reveal: () => {},
     })
-    let release!: () => void
-    native.commandGate = new Promise<void>((resolve) => (release = resolve))
+    native.commandGate = new Promise<void>(() => {})
     try {
-      const opening = pages.open({ id: 'stopped', url: 'https://example.com/stop', reveal: false })
-      pages.stop('stopped')
-      release()
-      await opening
-      expect(native.views[0].webContents.loadURL).not.toHaveBeenCalled()
-      await pages.navigate('stopped', 'https://example.com/later')
-      expect(native.views[0].webContents.loadURL).toHaveBeenCalledWith('https://example.com/later')
+      void pages.open({ id: 'fresh', url: 'https://example.com/fresh', reveal: false })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(native.views[0].webContents.loadURL).toHaveBeenCalledWith('https://example.com/fresh')
     } finally {
       native.commandGate = null
       pages.dispose()
@@ -885,7 +883,6 @@ describe('browser page activation', () => {
       const id = pages.list()[1]!.id
       const read = pages.read(id)
       await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(native.views[1].webContents.loadURL).not.toHaveBeenCalled()
       release()
       await expect(read).resolves.toMatchObject({
         url: 'https://example.com/new',
@@ -959,8 +956,9 @@ afterEach(async () => {
   for (const dispose of disposers.splice(0)) await dispose()
 })
 
-async function hostRig() {
+async function hostRig(before?: (root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'holi-browser-host-'))
+  await before?.(root)
   const roots = { A: join(root, 'a'), B: join(root, 'b') }
   for (const dir of Object.values(roots)) {
     await mkdir(join(dir, '.holi/settings'), { recursive: true })
@@ -975,6 +973,7 @@ async function hostRig() {
     plugins: [browserMain],
     registry,
     userData: root,
+    credentials: testCredentials,
     coreSeeds: [],
     active: () => null,
     rootFor: async (remote) => {
@@ -1067,7 +1066,7 @@ async function hostRig() {
     }
   }
   const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
-  return { host, window, sent, call, place, block, tick, listeners }
+  return { host, window, sent, call, place, block, tick, listeners, root }
 }
 
 const box = { x: 0, y: 0, width: 100, height: 100 }
@@ -1211,6 +1210,80 @@ describe('production browser activation and host event queues', () => {
         .defaultPrevented,
     ).toBe(false)
     expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+  })
+
+  it('zooms every browser page from a page, remembered for later tabs, and not Holi', async () => {
+    const h = await hostRig()
+    await h.call('A', 'open', { reopen: 'same', shown: true })
+    await h.call('B', 'open', { reopen: 'other' })
+    await h.tick()
+    h.place('A', box)
+    await h.tick()
+    const [page, otherVault] = native.views
+
+    const zoomIn = page.webContents.emit('before-input-event', {
+      ...command,
+      key: '=',
+      code: 'Equal',
+    })
+    await h.tick()
+    expect(zoomIn.defaultPrevented).toBe(true)
+    expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+    expect(h.window.webContents.focus).not.toHaveBeenCalled()
+    expect(h.window.webContents.setZoomFactor).not.toHaveBeenCalled()
+    expect(page.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+    expect(otherVault.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+
+    await h.call('A', 'open', { reopen: 'later' })
+    const later = native.views[2]
+    later.webContents.emit('did-navigate')
+    expect(later.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+
+    await vi.waitFor(async () =>
+      expect(JSON.parse(await readFile(join(h.root, 'browser-zoom.json'), 'utf8'))).toEqual({
+        factor: 1.1,
+      }),
+    )
+  })
+
+  it('reads zoom keys by their place on the keyboard, as Chromium does', async () => {
+    const h = await hostRig()
+    await h.call('A', 'open', { reopen: 'same', shown: true })
+    await h.tick()
+    h.place('A', box)
+    await h.tick()
+    const page = native.views[0].webContents
+    let factor = 1
+    page.getZoomFactor = () => factor
+    page.setZoomFactor = vi.fn((next: number) => {
+      factor = next
+    })
+    const press = (key: string, code: string) =>
+      page.emit('before-input-event', { ...command, key, code }).defaultPrevented
+    expect(press('+', 'Minus')).toBe(true)
+    expect(page.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+    expect(press(')', 'Minus')).toBe(true)
+    expect(page.setZoomFactor).toHaveBeenLastCalledWith(1)
+    expect(press('-', 'Digit6')).toBe(true)
+    expect(page.setZoomFactor).toHaveBeenLastCalledWith(0.9)
+    expect(press('à', 'Digit0')).toBe(true)
+    expect(page.setZoomFactor).toHaveBeenLastCalledWith(1)
+    expect(press('+', 'NumpadAdd')).toBe(true)
+    expect(page.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+    await vi.waitFor(async () =>
+      expect(JSON.parse(await readFile(join(h.root, 'browser-zoom.json'), 'utf8'))).toEqual({
+        factor: 1.1,
+      }),
+    )
+  })
+
+  it('opens the first page at the zoom saved on this machine', async () => {
+    const h = await hostRig((root) =>
+      writeFile(join(root, 'browser-zoom.json'), JSON.stringify({ factor: 1.5 })),
+    )
+    await h.call('A', 'open', { reopen: 'same' })
+    native.views[0].webContents.emit('did-navigate')
+    expect(native.views[0].webContents.setZoomFactor).toHaveBeenCalledWith(1.5)
   })
 
   it('leaves plain command-W to the native menu and routes modified command-W', async () => {

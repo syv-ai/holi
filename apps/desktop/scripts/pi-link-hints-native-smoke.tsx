@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Provider, createStore } from 'jotai'
+import { Provider, createStore, useAtomValue } from 'jotai'
 import { HostHintLayer } from '../src/renderer/src/features/shell/host-hint-layer'
 import { useShortcutDispatcher } from '../src/renderer/src/hooks/use-shortcuts'
 import { Button } from '../src/renderer/src/components/ui/button'
@@ -23,6 +23,38 @@ const remote = 'native-fixture/pi-links'
 const id = 'native-pi-hint-session'
 const terminalId = 'native-pi-hint-terminal'
 const hintEvents: unknown[] = []
+const pointerObservations: Array<{
+  trusted: boolean
+  button: number
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  x: number
+  y: number
+  terminalId: string | null
+}> = []
+document.addEventListener(
+  'pointerdown',
+  (event) => {
+    const target = event.target
+    const terminal =
+      target instanceof Element ? target.closest<HTMLElement>('[data-session-terminal]') : null
+    if (!terminal) return
+    pointerObservations.push({
+      trusted: event.isTrusted,
+      button: event.button,
+      metaKey: event.metaKey,
+      ctrlKey: event.ctrlKey,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+      x: event.clientX,
+      y: event.clientY,
+      terminalId: terminal.getAttribute('data-session-terminal'),
+    })
+  },
+  true,
+)
 function recordHintEvent(kind: string, event?: Event) {
   const pane = document.querySelector<HTMLElement>('[data-pane]')
   hintEvents.push({
@@ -80,7 +112,11 @@ type Controls = {
     x: target.x,
     y: target.y,
   })),
+  pointerObservations,
 })
+;(
+  window as unknown as { piHintObservePointer: () => typeof pointerObservations }
+).piHintObservePointer = () => pointerObservations.splice(0)
 function Fixture() {
   const [path, setPath] = useState<'surface' | 'agents'>('surface')
   const [visible, setVisible] = useState(true)
@@ -107,9 +143,15 @@ function Fixture() {
     if (value.vim !== undefined) store.set(vimCodeEditingAtom, value.vim)
     if (value.theme !== undefined) document.documentElement.dataset.theme = value.theme
   }
+  const renderedAccount = useAtomValue(sessionAtom)
   return (
     <TooltipProvider>
-      <div className="flex h-screen flex-col" data-pane="primary" data-pane-focused="true">
+      <div
+        className="flex h-screen flex-col"
+        data-pane="primary"
+        data-pane-focused="true"
+        data-fixture-account={renderedAccount?.login ?? ''}
+      >
         <div className="flex shrink-0 items-center gap-2 px-4 py-2">
           <Button id="host-focus" variant="quiet">
             Native Pi link acceptance

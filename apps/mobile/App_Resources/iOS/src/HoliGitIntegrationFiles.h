@@ -29,4 +29,7 @@ FOUNDATION_EXPORT BOOL HGIVerifyAcknowledgedInversePermissions(NSDictionary *sta
 FOUNDATION_EXPORT NSDictionary * _Nullable HGICaptureResolutionFiles(HoliGitIntegrationJournal *journal,
     NSDictionary *entries, NSSet *witnessPaths, NSDictionary * _Nullable expected, NSInteger (^policy)(NSString *), git_repository * _Nullable repo, NSError **error);
 
+FOUNDATION_EXPORT NSDictionary * _Nullable HGIDiscoverResolutionFiles(HoliGitIntegrationJournal *journal,
+    NSInteger (^policy)(NSString *), BOOL (^authorize)(NSDictionary *, NSError **), NSError **error);
+
 NS_ASSUME_NONNULL_END

@@ -4,6 +4,7 @@ import { googleMain } from '../main'
 const createGoogleAccountsManager = vi.fn()
 vi.mock('../main/electron', () => ({
   createGoogleAccountsManager: (...args: unknown[]) => createGoogleAccountsManager(...args),
+  onGooglePowerResume: () => () => {},
   openGoogleExternal: vi.fn(),
 }))
 vi.mock('../../../main/plugin-api', async (importOriginal) => {

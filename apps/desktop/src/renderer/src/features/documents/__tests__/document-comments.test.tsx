@@ -2,6 +2,8 @@ import { anchorAt, type CommentThread } from '@holi/shared'
 import { Editor } from '@tiptap/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { RichTextTable } from '@/features/documents/rich-text/rich-text-table'
 
 import {
@@ -33,7 +35,7 @@ function open(body: string): Editor {
     content: body,
     contentType: 'markdown',
   })
-  return editor
+  return checkedEditor(editor)
 }
 
 function rangeOf(ed: Editor, words: string): { from: number; to: number } {
@@ -385,7 +387,7 @@ describe('Vim changes in structured lists', () => {
     },
   )
 
-  it('removes the counted following list item without moving untouched thread anchors', () => {
+  it('removes the counted following line without moving untouched thread anchors', () => {
     const ed = open('- first\n\n  second\n\n  - nested\n- next\n- stay\n')
     const markdown = ed.getMarkdown()
     const ranges = placeThreads(
@@ -406,17 +408,17 @@ describe('Vim changes in structured lists', () => {
     for (const character of 'omega') ed.view.dispatch(ed.state.tr.insertText(character))
 
     expect(ed.state.doc.textContent).toContain('firstomega')
-    expect(ed.state.doc.textContent).toContain('nested')
-    expect(ed.state.doc.textContent).not.toContain('next')
+    expect(ed.state.doc.textContent).not.toContain('nested')
+    expect(ed.state.doc.textContent).toContain('next')
     expect(ed.state.doc.textContent).toContain('stay')
     expect(threadsAt(ed.state, rangeOf(ed, 'first').from)).toEqual(['first'])
-    expect(threadsAt(ed.state, rangeOf(ed, 'nested').from)).toEqual(['nested'])
+    expect(threadsAt(ed.state, rangeOf(ed, 'next').from)).toEqual(['next'])
     expect(threadsAt(ed.state, rangeOf(ed, 'omega').from)).toEqual(['second'])
     expect(threadsAt(ed.state, rangeOf(ed, 'stay').from)).toEqual(['stay'])
     expect(ed.commands.undo()).toBe(true)
-    expect(ed.state.doc.textContent).toContain('next')
+    expect(ed.state.doc.textContent).toContain('nested')
     expect(ed.commands.redo()).toBe(true)
-    expect(ed.state.doc.textContent).not.toContain('next')
+    expect(ed.state.doc.textContent).not.toContain('nested')
   })
 })
 

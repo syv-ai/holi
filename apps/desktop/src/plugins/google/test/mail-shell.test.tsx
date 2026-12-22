@@ -9,6 +9,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { atom, createStore, getDefaultStore, Provider } from 'jotai'
 import { activeRemoteAtom, saveBeforeClosing, sessionAtom } from '@/plugin-api'
 import { refreshGoogleAtom } from '../renderer/account'
+import { mailVisibleAtom, scheduledReviewAtom } from '../renderer/mail/use-scheduled-sends'
+import { SCHEDULED_SEND_NOTICE_EVENT } from '../shared/scheduled-send'
 import { MailShell } from '../renderer/mail/mail-shell'
 import { CalendarView } from '../renderer/calendar/calendar-view'
 import { googleRenderer } from '../renderer'
@@ -73,7 +75,13 @@ vi.mock('@/plugin-api', async (importOriginal) => {
 })
 
 const openVaultMock = vi.fn()
+const scheduledMock = vi.fn((_params: unknown) => [] as unknown[])
+const cancelScheduledMock = vi.fn(async (_params: unknown) => undefined)
+const announceHeldMock = vi.fn(async () => null as { count: number; connectionId: string } | null)
 const google: Record<string, (params: unknown, remote: string) => unknown> = {
+  scheduled: (p) => scheduledMock(p),
+  'cancel-scheduled': (p) => cancelScheduledMock(p),
+  announceHeldScheduled: () => announceHeldMock(),
   status: async (p) => {
     const result = (await statusMock(p)) as Awaited<ReturnType<typeof googleCap.status>>
     connectedAccountSubs = result.accounts.map(({ sub }) => sub)
@@ -200,6 +208,7 @@ vi.mock('sonner', async (original) => {
         return sonner.toast.dismiss(id)
       },
       error: sonner.toast.error,
+      success: sonner.toast.success,
       info: sonner.toast.info,
       warning: sonner.toast.warning,
     }),
@@ -312,6 +321,7 @@ beforeEach(async () => {
     return this.dataset.slot === 'scroll-area-viewport' ? 112 : 0
   })
   openVaultMock.mockReset().mockResolvedValue(emptyVaultSnapshot())
+  scheduledMock.mockReset().mockReturnValue([])
 
   searchMock.mockReset().mockResolvedValue(page([summary()]))
   listDetailsMock.mockReset().mockResolvedValue([])
@@ -648,6 +658,131 @@ test('a failed composer save blocks an account notification without losing the d
   expect(await screen.findByRole('textbox', { name: 'Subject' })).toHaveValue('keep this draft')
   expect(screen.getByRole('button', { name: 'Google account ada@syv.ai' })).toBeVisible()
   expect(screen.queryByText('Origin account message')).not.toBeInTheDocument()
+})
+
+test('asks main what is held when the vault starts and when main signals a new hold', async () => {
+  const store = createStore()
+  announceHeldMock.mockClear()
+  announceHeldMock.mockResolvedValueOnce({ count: 1, connectionId: 'b' })
+
+  const stop = googleRenderer.vault!('syv-ai/vault', store)
+  await waitFor(() => expect(announceHeldMock).toHaveBeenCalledTimes(1))
+
+  googleRenderer.events![SCHEDULED_SEND_NOTICE_EVENT]!(
+    { remote: 'syv-ai/vault', payload: { kind: 'held' } },
+    store,
+  )
+  await waitFor(() => expect(announceHeldMock).toHaveBeenCalledTimes(2))
+  if (typeof stop === 'function') stop()
+})
+
+test('reviewing a held scheduled message opens Scheduled on the account it belongs to', async () => {
+  scheduledMock.mockImplementation((params) => {
+    const { expectedAccountSub } = params as { expectedAccountSub?: string }
+    if (expectedAccountSub !== undefined && expectedAccountSub !== 'b') return []
+    return [
+      {
+        id: 'held-home',
+        connectionId: 'b',
+        draftId: 'draft-home',
+        fingerprint: 'approved-home-draft',
+        sendAt: Date.now() - 60_000,
+        timeZone: 'Europe/Copenhagen',
+        to: ['bo@example.test'],
+        cc: [],
+        bcc: [],
+        subject: 'Held note for home',
+        origin: 'ui',
+        createdAt: Date.now() - 120_000,
+        state: 'held',
+        hold: 'missed',
+      },
+    ]
+  })
+  statusMock.mockResolvedValue({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  render(
+    <Provider store={store}>
+      <MailShell />
+    </Provider>,
+  )
+  await screen.findByRole('list', { name: 'Inbox' })
+  scheduledMock.mockClear()
+
+  await act(async () => {
+    store.set(scheduledReviewAtom, { remote: 'syv-ai/vault', connectionId: 'b' })
+  })
+
+  expect(await screen.findByRole('button', { name: 'Google account ada@home.test' })).toBeVisible()
+  const scheduled = await screen.findByRole('list', { name: 'Scheduled' })
+  expect(within(scheduled).getByText('Held note for home')).toBeVisible()
+})
+
+test('a held schedule remains reviewable and removable after its Google account disconnects', async () => {
+  const user = userEvent.setup()
+  statusMock.mockResolvedValue({
+    account: null,
+    currentSub: null,
+    defaultSub: null,
+    accounts: [],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  scheduledMock.mockReturnValue([
+    {
+      id: 'held-offline',
+      connectionId: 'old-account',
+      draftId: 'draft-offline',
+      fingerprint: 'approved-draft',
+      sendAt: Date.now() - 60_000,
+      timeZone: 'Europe/Copenhagen',
+      to: ['bo@example.test'],
+      cc: [],
+      bcc: [],
+      subject: 'Offline held message',
+      origin: 'ui',
+      createdAt: Date.now() - 120_000,
+      state: 'held',
+      hold: 'missed',
+    },
+  ])
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  const stop = googleRenderer.vault!('syv-ai/vault', store)
+  await waitFor(() => expect(store.get(mailVisibleAtom)).toBe(true))
+  render(
+    <Provider store={store}>
+      <MailShell />
+    </Provider>,
+  )
+  await waitFor(() => expect(screen.getByText('Not connected')).toBeVisible())
+  await act(async () => {
+    store.set(scheduledReviewAtom, { remote: 'syv-ai/vault', connectionId: 'old-account' })
+  })
+
+  const scheduled = await screen.findByRole('list', { name: 'Scheduled' })
+  expect(within(scheduled).getByText('Offline held message')).toBeVisible()
+  await user.click(within(scheduled).getByRole('button', { name: /Actions for the message/ }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Cancel schedule' }))
+  await waitFor(() => expect(cancelScheduledMock).toHaveBeenCalledWith({ id: 'held-offline' }))
+  expect(sendMock).not.toHaveBeenCalled()
+  expect(searchMock).not.toHaveBeenCalled()
+  if (typeof stop === 'function') stop()
 })
 
 test('a calendar notification preserves a retained Mail composer when its draft cannot save', async () => {
@@ -1110,6 +1245,8 @@ const invitation: Invitation = {
   canRespond: true,
   unavailableReason: null,
   responsePending: false,
+  changedSinceMail: false,
+  calendarEvent: null,
 }
 
 function invitations(
@@ -2168,7 +2305,7 @@ test('mail views collapse together and return after resizing without losing sele
   try {
     render(<MailShell />)
     await screen.findByRole('list', { name: 'Inbox' })
-    const names = ['Inbox', 'Sent', 'Drafts', 'Unread', 'Starred']
+    const names = ['Inbox', 'Sent', 'Drafts', 'Scheduled', 'Unread', 'Starred']
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(names)
     const resize = async () => {
       await act(async () => {

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { emptyVaultSnapshot } from '@holi/shared'
+import { CapabilityError } from '../../../main/capabilities/error'
 import { resolveArgv } from '../../../main/bridge/cli'
 import {
   createCapabilityRegistry,
@@ -11,6 +12,7 @@ import {
 import { noCoreServices } from '../../../main/capabilities/services'
 import type { GoogleAccountsManager } from '../main/accounts'
 import { googleCapabilities, GOOGLE_NAMESPACES } from '../main/capabilities'
+import type { ScheduledSends } from '../main/scheduled-send'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -28,7 +30,7 @@ const context = (
   core: noCoreServices(),
 })
 
-function rig() {
+function rig(scheduledSends?: ScheduledSends) {
   const calls: { remote: string; url: string; method: string; body?: unknown }[] = []
   const sessionFor = async (remote: string) => ({
     accountSub: 'account:' + remote,
@@ -153,6 +155,7 @@ function rig() {
     googleCapabilities({
       accounts,
       dataFor: async () => null,
+      ...(scheduledSends === undefined ? {} : { scheduledSends }),
       settings: {
         read: async () => ({ calendars: {}, imageSenders: [], imagesFromAllSenders: false }),
         write: async () => {},
@@ -170,7 +173,8 @@ function rig() {
     if (request.kind !== 'run') throw new Error(`expected run, got ${request.kind}`)
     return registry.run(request.name, 'cli', context(remote, root, files), request.params)
   }
-  return { calls, run }
+  const resolve = (argv: string[]) => resolveArgv(['google', ...argv], registry.commands(), null)
+  return { calls, run, resolve, commands: registry.commands() }
 }
 
 function rawMessage(call: { body?: unknown }): string {
@@ -358,5 +362,184 @@ describe('google draft CLI', () => {
       run('vault/one', ['send', '--draft', 'existing', '--to', 'other@example.test']),
     ).rejects.toThrow(/alternatives/i)
     expect(calls).toEqual([])
+  })
+
+  it.each([
+    [['--to', 'eve@x.io']],
+    [['--cc', 'eve@x.io']],
+    [['--bcc', 'eve@x.io']],
+    [['--subject', 'New']],
+    [['--attach', 'a.pdf']],
+    [['--body', 'New text']],
+    [['--to', '']],
+    [['--cc', '']],
+    [['--subject', '']],
+    [['--body', '']],
+  ])('sends no draft together with something the draft would not take: %j', async (extra) => {
+    const { calls, run } = rig()
+    await expect(run('vault/one', ['send', '--draft', 'existing', ...extra])).rejects.toMatchObject(
+      { code: 'BAD_REQUEST' },
+    )
+    expect(calls).toEqual([])
+  })
+
+  it('schedules a draft with --at instead of sending it', async () => {
+    const schedule = vi.fn(async () => ({
+      id: 's1',
+      draftId: 'r1',
+      sendAt: Date.UTC(2026, 11, 22, 7),
+      timeZone: 'Europe/Copenhagen',
+      to: ['ada@syv.ai', 'bo@syv.ai'],
+      cc: [],
+      bcc: ['cy@syv.ai'],
+      subject: 'Plan',
+      state: 'scheduled',
+    }))
+    const { calls, run } = rig({ schedule } as unknown as ScheduledSends)
+    const argv = ['send', '--draft', 'r1', '--at', '2026-12-22T08:00']
+    await expect(run('vault/one', argv)).rejects.toThrow(/--zone/)
+    await expect(run('vault/one', ['send', '--at', '2026-12-22T08:00'], 'body')).rejects.toThrow(
+      /--draft/,
+    )
+    expect(schedule).not.toHaveBeenCalled()
+
+    await run('vault/one', [
+      ...argv,
+      '--zone',
+      'Europe/Copenhagen',
+      '--to',
+      'ada@syv.ai,bo@syv.ai',
+      '--bcc',
+      'cy@syv.ai',
+    ])
+    expect(schedule).toHaveBeenCalledWith('vault/one', {
+      connectionId: 'account:vault/one',
+      draftId: 'r1',
+      origin: 'agent',
+      confirmed: {
+        at: '2026-12-22T08:00',
+        zone: 'Europe/Copenhagen',
+        to: ['ada@syv.ai', 'bo@syv.ai'],
+        cc: [],
+        bcc: ['cy@syv.ai'],
+        replace: false,
+      },
+    })
+    expect(calls).toEqual([])
+
+    await run('vault/one', [
+      ...argv,
+      '--zone',
+      'Europe/Copenhagen',
+      '--to',
+      'ada@syv.ai',
+      '--replace',
+    ])
+    expect(schedule).toHaveBeenLastCalledWith(
+      'vault/one',
+      expect.objectContaining({ confirmed: expect.objectContaining({ replace: true }) }),
+    )
+  })
+
+  it.each([
+    [['--at', '']],
+    [['--at=']],
+    [['--at', 'tomorrow', '--zone', 'Europe/Copenhagen', '--to', 'ada@syv.ai']],
+    [['--replace']],
+    [['--zone', 'Europe/Copenhagen']],
+  ])('sends nothing now when a draft is given half a schedule: %j', async (extra) => {
+    const schedule = vi.fn(async () => {
+      throw new CapabilityError('BAD_REQUEST', 'not a time')
+    })
+    const { calls, run } = rig({ schedule } as unknown as ScheduledSends)
+    await expect(run('vault/one', ['send', '--draft', 'r1', ...extra])).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    })
+    expect(calls).toEqual([])
+  })
+
+  it.each([[['--attach', 'a.pdf']], [['--subject', 'New']]])(
+    'does not schedule a draft together with something that would change it: %j',
+    async (extra) => {
+      const schedule = vi.fn(async () => ({}))
+      const { run } = rig({ schedule } as unknown as ScheduledSends)
+      const argv = ['send', '--draft', 'r1', '--at', '2026-12-22T08:00']
+      const rest = ['--zone', 'Europe/Copenhagen', '--to', 'ada@syv.ai', ...extra]
+      await expect(run('vault/one', [...argv, ...rest])).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+      expect(schedule).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    [['--draft=', '--to', 'eve@x.io', '--subject', 's']],
+    [['--draft', '', '--to', 'eve@x.io', '--subject', 's']],
+    [['--cc', '--draft', '--to', 'eve@x.io', '--subject', 's']],
+    [['--attach', '--draft', '--to', 'eve@x.io', '--subject', 's']],
+    [['--cc', '--draft=x', '--to', 'eve@x.io', '--subject', 's']],
+    [['--attach', '--to', '--to', 'eve@x.io', '--subject', 's']],
+    [['--attach', '--cc', '--cc', 'eve@x.io', '--to', 'ada@syv.ai', '--subject', 's']],
+    [['--to=--cc', '--subject', 's']],
+  ])('sends nothing when an option swallowed another or a draft id is empty: %j', async (argv) => {
+    const { calls, run } = rig()
+    await expect(run('vault/one', ['send', ...argv], 'body')).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    })
+    expect(calls).toEqual([])
+  })
+
+  it('keeps the send gate reading options as the CLI does', async () => {
+    const { commands } = rig()
+    const { cli } = commands.find((command) => command.name === 'google.send')!
+    const gate = await readFile(
+      new URL('../main/vault/shipped/.claude/hooks/google-send-gate.mjs', import.meta.url),
+      'utf8',
+    )
+    const table = JSON.parse(/^const SEND_OPTIONS = (\{.*\})$/m.exec(gate)![1]!) as {
+      values: string[]
+      many: string[]
+      flags: string[]
+    }
+    const sorted = (names: readonly (string | undefined)[]) => [...new Set(names)].sort()
+    expect(sorted(table.values)).toEqual(sorted([...cli!.values!, cli!.stdin, cli!.stdinUnless]))
+    expect(sorted(table.many)).toEqual(sorted(cli!.many!))
+    expect(sorted(table.flags)).toEqual(sorted(cli!.flags!))
+    expect(cli!.args).toEqual([])
+    const everywhere = JSON.parse(
+      /^const EVERY_COMMAND = (\{.*\})$/m
+        .exec(gate)![1]!
+        .replace(/(\w+):/g, '"$1":')
+        .replaceAll("'", '"'),
+    ) as { values: string[]; flags: string[] }
+    const sample: Record<string, string> = { vault: 'owner/repo', fields: 'id' }
+    const argv = ['google', 'send', '--draft', 'r1', '--json']
+    const given = [
+      ...everywhere.values.map((name) => [name, `--${name}`, sample[name] ?? 'x']),
+      ...everywhere.flags.map((name) => [name, `--${name}`]),
+    ]
+    expect(sorted([...everywhere.values, ...everywhere.flags])).toEqual(
+      sorted(['vault', 'fields', 'json']),
+    )
+    for (const [name, ...words] of given) {
+      const request = resolveArgv([...argv, ...words], commands, null)
+      expect(request, name).toMatchObject({ kind: 'run', params: { draft: 'r1' } })
+      expect(request.kind === 'run' && Object.keys(request.params), name).toEqual(['draft'])
+    }
+  })
+
+  it('refuses an option send does not have', () => {
+    const { resolve } = rig()
+    expect(resolve(['send', '--draft', 'r1', '--att', '2026-12-22T08:00']).kind).toBe('usage')
+    expect(resolve(['send', '--draft', 'r1', '--account', 'ada@syv.ai']).kind).toBe('run')
+    expect(resolve(['reply', 't1', '--at', '2026-12-22T08:00']).kind).toBe('usage')
+    expect(resolve(['reply', 't1', '--all', '--attach', 'a.pdf']).kind).toBe('stdin')
+  })
+
+  it('hands a scheduled message the agent cancels to the person', async () => {
+    const cancel = vi.fn(async () => null)
+    const { run } = rig({ cancel } as unknown as ScheduledSends)
+    await run('vault/one', ['cancel-scheduled', 's1'])
+    expect(cancel).toHaveBeenCalledWith('vault/one', 's1', 'agent')
   })
 })

@@ -79,11 +79,11 @@ describe('planVimOperator', () => {
     })
   })
 
-  it('rejects doubled and vertical ranges that would include unselected logical lines', () => {
-    for (const content of [
-      '<p>keep<br>delete</p><p>next</p>',
-      '<pre><code>keep\ndelete</code></pre><p>next</p>',
-    ]) {
+  it('cuts doubled and vertical ranges at the selected logical lines', () => {
+    for (const [content, deleted] of [
+      ['<p>keep<br>delete</p><p>next</p>', '<p>keep</p>'],
+      ['<pre><code>keep\ndelete</code></pre><p>next</p>', '<pre><code>keep</code></pre>'],
+    ] as const) {
       withEditor(content, (editor) => {
         let origin = -1
         editor.state.doc.descendants((node, pos) => {
@@ -91,14 +91,75 @@ describe('planVimOperator', () => {
           if (offset >= 0) origin = pos + offset
         })
         expect(origin).toBeGreaterThan(0)
-        for (const operator of ['d', 'c', 'y'] as const) {
-          for (const target of [
-            { kind: 'doubled' as const, origin, count: 2 },
-            { kind: 'motion' as const, origin, motion: 'j' as const, count: 1 },
-          ]) {
-            expect(planVimOperator(editor.state, { operator, target }).kind).toBe('rejected')
-          }
+        for (const target of [
+          { kind: 'doubled' as const, origin, count: 2 },
+          { kind: 'motion' as const, origin, motion: 'j' as const, count: 1 },
+        ]) {
+          const yank = planVimOperator(editor.state, { operator: 'y', target })
+          expect(yank.kind).toBe('ready')
+          if (yank.kind !== 'ready') return
+          expect(yank.register.content.content.toJSON()).toEqual(
+            [
+              { type: 'paragraph', content: [{ type: 'text', text: 'delete' }] },
+              { type: 'paragraph', content: [{ type: 'text', text: 'next' }] },
+            ].map((node, index) =>
+              index === 0 && content.startsWith('<pre>')
+                ? { type: 'codeBlock', attrs: { language: null }, content: node.content }
+                : node,
+            ),
+          )
+          const removal = planVimOperator(editor.state, { operator: 'd', target })
+          expect(removal.kind).toBe('ready')
+          if (removal.kind !== 'ready' || removal.mutation?.kind !== 'delete') return
+          const tr = editor.state.tr.delete(removal.mutation.range.from, removal.mutation.range.to)
+          expect(editor.schema.nodeFromJSON(tr.doc.toJSON()).eq(tr.doc)).toBe(true)
+          const after = new Editor({ extensions: [StarterKit], content: tr.doc.toJSON() })
+          expect(after.getHTML()).toBe(deleted)
+          after.destroy()
+          const change = planVimOperator(editor.state, { operator: 'c', target })
+          expect(change.kind).toBe('ready')
         }
+      })
+    }
+  })
+
+  it('joins cut blocks only where the file keeps one block of the same kind', () => {
+    for (const [content, operator, outcome] of [
+      ['<h1>a<br>b</h1><h2>c<br>d</h2>', 'd', 'rejected'],
+      ['<p>a<br>b</p><blockquote><p>c<br>d</p></blockquote>', 'd', 'rejected'],
+      [
+        '<blockquote><p>a<br>b</p></blockquote><p>c<br>d</p>',
+        'd',
+        '<blockquote><p>a<br>d</p></blockquote>',
+      ],
+      ['<pre><code>x\ny</code></pre><p>p<br>q</p>', 'c', 'rejected'],
+      ['<pre><code>x\ny</code></pre><p>p<br>q</p>', 'y', 'ready'],
+    ] as const) {
+      withEditor(content, (editor) => {
+        let origin = -1
+        editor.state.doc.descendants((node, pos) => {
+          if (origin >= 0 || !node.isText) return
+          const offset = ['b', 'y'].map((value) => node.text!.indexOf(value)).find((at) => at >= 0)
+          if (offset !== undefined) origin = pos + offset
+        })
+        const plan = planVimOperator(editor.state, {
+          operator,
+          target: { kind: 'motion', origin, motion: 'j', count: 1 },
+        })
+        if (outcome === 'rejected' || outcome === 'ready') {
+          expect(plan.kind, content).toBe(outcome)
+          if (plan.kind === 'rejected')
+            expect(plan.feedback).toBe(
+              'Vim line range would join different kinds of block; no text was changed',
+            )
+          return
+        }
+        expect(plan.kind).toBe('ready')
+        if (plan.kind !== 'ready' || plan.mutation?.kind !== 'delete') return
+        const tr = editor.state.tr.delete(plan.mutation.range.from, plan.mutation.range.to)
+        const after = new Editor({ extensions: [StarterKit], content: tr.doc.toJSON() })
+        expect(after.getHTML()).toBe(outcome)
+        after.destroy()
       })
     }
   })
@@ -139,7 +200,7 @@ describe('planVimOperator', () => {
     })
   })
 
-  it('counts doubled operators across global logical lines and rejects partial blocks', () => {
+  it('counts doubled operators across global logical lines and cuts partial blocks', () => {
     for (const content of [
       '<p>before</p><pre><code>first\nsecond</code></pre><p>after</p>',
       '<p>before</p><p>first<br>second</p><p>after</p>',
@@ -149,13 +210,18 @@ describe('planVimOperator', () => {
         editor.state.doc.descendants((node, pos) => {
           if (node.isText && node.text === 'before') origin = pos
         })
-        for (const operator of ['d', 'c', 'y'] as const) {
-          const partial = planVimOperator(editor.state, {
-            operator,
-            target: { kind: 'doubled', origin, count: 2 },
-          })
-          expect(partial.kind).toBe('rejected')
-        }
+        const partial = planVimOperator(editor.state, {
+          operator: 'd',
+          target: { kind: 'doubled', origin, count: 2 },
+        })
+        expect(partial.kind).toBe('ready')
+        if (partial.kind !== 'ready' || partial.mutation?.kind !== 'delete') return
+        const cut = editor.state.tr.delete(partial.mutation.range.from, partial.mutation.range.to)
+        expect(cut.doc.textContent).toBe('secondafter')
+        expect(cut.doc.childCount).toBe(2)
+        expect(cut.doc.firstChild?.type.name).toBe(
+          content.includes('<pre>') ? 'codeBlock' : 'paragraph',
+        )
         const plan = planVimOperator(editor.state, {
           operator: 'd',
           target: { kind: 'doubled', origin, count: 3 },

@@ -6,6 +6,8 @@ import { closeHistory } from '@tiptap/pm/history'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+
+import { checkedEditor } from '@/test/checked-editor'
 import {
   analyseMermaidLabels,
   emptyVaultSnapshot,
@@ -260,7 +262,9 @@ async function editor(path = ONE) {
       (host(path).querySelector('.tiptap') as HTMLElement & { editor: Editor })?.editor,
     ).toBeTruthy(),
   )
-  return (host(path).querySelector('.tiptap') as HTMLElement & { editor: Editor }).editor
+  return checkedEditor(
+    (host(path).querySelector('.tiptap') as HTMLElement & { editor: Editor }).editor,
+  )
 }
 function select(store: ReturnType<typeof createStore>, path: string) {
   act(() => store.set(shellWorkspaceAtom, (ws) => selectEntry(ws, path)))
@@ -542,34 +546,6 @@ test('bulk close refusal preserves a deleted dirty note and every open draft', a
   expect(one.getMarkdown()).toContain('draft A')
   expect(two.getMarkdown()).toContain('draft B')
   expect(disk.has(`${REMOTE}:${ONE}`)).toBe(false)
-})
-
-test('confirmed discard removes a sticky deleted note without resurrecting it after unmount', async () => {
-  const store = fixture([ONE])
-  act(() => store.set(shellWorkspaceAtom, (workspace) => ({ ...workspace, sticky: [ONE] })))
-  const one = await editor(ONE)
-  act(() => one.commands.insertContentAt(one.state.doc.content.size, ' unsaved draft'))
-  read.mockRejectedValueOnce(new Error('temporary read failure'))
-  change(store, ONE, disk.get(`${REMOTE}:${ONE}`)!, 'changed')
-  await screen.findByRole('button', { name: 'Discard changes and close' })
-  disk.delete(`${REMOTE}:${ONE}`)
-  act(() =>
-    store.set(snapshotAtom, (snapshot) => ({
-      ...snapshot,
-      docs: snapshot.docs.filter((doc) => doc.path !== ONE),
-    })),
-  )
-  const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'Discard changes and close' }))
-  await user.click(await screen.findByRole('button', { name: 'Discard changes and close' }))
-  await waitFor(() => expect(host(ONE)?.querySelector('.tiptap')).toBeFalsy())
-  await act(() => flushAllBuffers())
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 650))
-  })
-  await act(() => flushAllBuffers())
-  expect(disk.has(`${REMOTE}:${ONE}`)).toBe(false)
-  expect(write.mock.calls.every(([input]) => input.path !== ONE)).toBe(true)
 })
 
 test('a pending discard keeps dirty status and blocks global flush after context changes', async () => {

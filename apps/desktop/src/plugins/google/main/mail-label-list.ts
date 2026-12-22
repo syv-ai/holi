@@ -86,7 +86,10 @@ export async function listMailLabelThreads(input: {
       input.filter,
     )
   })
-  const threads = await summarizeThreadMetadata(input.api, matching, undefined, { basic: true })
+  const threads = await summarizeThreadMetadata(input.api, matching, undefined, {
+    basic: true,
+    mailboxLabel: input.filter.mailbox === 'sent' ? 'SENT' : null,
+  })
   input.assertCurrent()
   threads.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id))
   const cursorDigest = digest

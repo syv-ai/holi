@@ -99,7 +99,7 @@ export function writeSettingsText(
   ]
 
   const listed = committed
-    ? VAULT_SETTINGS
+    ? VAULT_SETTINGS.filter((s) => s.personal !== true)
     : VAULT_SETTINGS.filter((s) => Object.prototype.hasOwnProperty.call(values, s.key))
   for (const setting of listed) {
     const has = Object.prototype.hasOwnProperty.call(values, setting.key)

@@ -71,6 +71,7 @@ function fixture(
     scroll: async (id) => ({ ...backend.get(id)!, atEnd: false }),
     screenshot: async () => new Uint8Array(),
     still: async () => null,
+    zoom: () => 1,
   }
   const registry = createCapabilityRegistry()
   registry.register(BROWSER_NAMESPACES, browserCapabilities(pages))

@@ -17,6 +17,7 @@ import { receivePtyData } from '../renderer/lib/session-terminals'
 
 const fixture = vi.hoisted(() => ({
   terminals: [] as Terminal[],
+  realViewport: false,
   send: vi.fn(),
   openExternal: vi.fn(),
   linkProvider: null as {
@@ -47,11 +48,17 @@ vi.mock('@xterm/xterm', async (original) => {
       constructor(options: ConstructorParameters<typeof NativeTerminal>[0]) {
         const term = new NativeTerminal(options)
         const textarea = document.createElement('textarea')
-        Object.defineProperty(term, 'textarea', { get: () => textarea })
+        const nativeOpen = term.open.bind(term)
+        if (!fixture.realViewport) Object.defineProperty(term, 'textarea', { get: () => textarea })
         term.open = (mount) => {
-          const screen = document.createElement('div')
-          screen.className = 'xterm-screen'
-          mount.append(screen, textarea)
+          if (fixture.realViewport) nativeOpen(mount)
+          const screen = fixture.realViewport
+            ? mount.querySelector<HTMLElement>('.xterm-screen')!
+            : document.createElement('div')
+          if (!fixture.realViewport) {
+            screen.className = 'xterm-screen'
+            mount.append(screen, textarea)
+          }
           term.resize(98, 24)
           const rect = {
             left: 10,
@@ -71,7 +78,7 @@ vi.mock('@xterm/xterm', async (original) => {
             value: () => screen,
           })
         }
-        term.focus = () => textarea.focus()
+        if (!fixture.realViewport) term.focus = () => textarea.focus()
         const loadAddon = term.loadAddon.bind(term)
         term.loadAddon = (addon) => {
           if (addon instanceof WebLinksAddon) loadAddon(addon)
@@ -90,11 +97,88 @@ vi.mock('@xterm/xterm', async (original) => {
 afterEach(() => {
   cleanup()
   fixture.terminals.length = 0
+  fixture.realViewport = false
+  vi.restoreAllMocks()
   fixture.send.mockClear()
   fixture.openExternal.mockClear()
   fixture.linkProvider = null
   vi.unstubAllGlobals()
   delete (document as Partial<Document>).elementFromPoint
+})
+
+test('scrolling away and back retires captured hints without incoming output', async () => {
+  fixture.realViewport = true
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('xterm-char-measure-element') ? 256 : 784
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('xterm-char-measure-element') ? 16 : 384
+  })
+  vi.stubGlobal('holi', { plugin: { send: fixture.send }, openExternal: fixture.openExternal })
+  const store = createStore()
+  store.set(sessionAtom, { login: 'fixture-person' })
+  store.set(activeRemoteAtom, 'fixture/scroll')
+  store.set(openTabAtom, { kind: 'surface', surface: 'agent', id: 'scroll-terminal' })
+  store.set(agentSessionsAtom, [
+    { id: 'scroll-session', name: 'Scroll', provider: 'claude', state: 'idle' },
+  ])
+  store.set(agentTerminalsAtom, [
+    { id: 'scroll-terminal', launchedFor: 'scroll-session', title: '' },
+  ])
+  const ui = render(
+    <Provider store={store}>
+      <SessionTerminal
+        terminalId="scroll-terminal"
+        sessionId="scroll-session"
+        provider="claude"
+        visible
+      />
+    </Provider>,
+  )
+  ui.container.dataset.pane = 'scroll-pane'
+  await waitFor(() => expect(fixture.terminals).toHaveLength(1))
+  const terminal = fixture.terminals[0]!
+  act(() =>
+    receivePtyData({
+      id: 'scroll-terminal',
+      data:
+        Array.from({ length: 100 }, (_, index) => `row ${index}`).join('\r\n') +
+        '\r\nhttps://example.test/scroll',
+    }),
+  )
+  await waitFor(() => expect(terminal.buffer.active.baseY).toBeGreaterThan(50))
+  const discover = () => {
+    captureHostHintAdapters(ui.container)
+    return discoverHostHintTargets(ui.container).filter(
+      (target) => target.label === 'https://example.test/scroll',
+    )
+  }
+  await waitFor(() => expect(discover()).toHaveLength(1))
+  const target = discover()[0]!
+  const initialViewport = terminal.buffer.active.viewportY
+  const initialInputs = structuredClone(fixture.send.mock.calls)
+  const viewport = ui.container.querySelector('.xterm-viewport')!
+  act(() => {
+    terminal.scrollToTop()
+    viewport.dispatchEvent(new Event('scroll'))
+  })
+  await waitFor(() => expect(terminal.buffer.active.viewportY).toBe(0))
+  expect(activateHostHint(target)).toBe(false)
+  act(() => {
+    terminal.scrollToBottom()
+    viewport.dispatchEvent(new Event('scroll'))
+  })
+  await waitFor(() => expect(terminal.buffer.active.viewportY).toBe(initialViewport))
+  expect(activateHostHint(target)).toBe(false)
+  await waitFor(() => expect(discover()).toHaveLength(1))
+  expect(activateHostHint(target)).toBe(false)
+  expect(activateHostHint(discover()[0]!)).toBe(true)
+  expect(fixture.openExternal).toHaveBeenCalledExactlyOnceWith('https://example.test/scroll')
+  expect(fixture.send.mock.calls).toEqual(initialInputs)
 })
 
 test('native OSC 8 HTTP links activate through the external browser helper', async () => {
@@ -437,6 +521,16 @@ test.each(['pi', 'codex', 'claude', 'unknown'] as const)(
         ])
       })
       expect(activateHostHint(next)).toBe(false)
+      const beforeReplacement = discover()[0]!
+      act(() =>
+        store.set(agentTerminalsAtom, [
+          { id: 'replacement-terminal', launchedFor: 'hint-session', title: '' },
+        ]),
+      )
+      expect(activateHostHint(beforeReplacement)).toBe(false)
+      expect(discover()).toHaveLength(0)
+      expect(activateHostHint(beforeReplacement)).toBe(false)
+      expect(fixture.openExternal).toHaveBeenCalledTimes(1)
       act(() =>
         store.set(agentSessionsAtom, [
           {

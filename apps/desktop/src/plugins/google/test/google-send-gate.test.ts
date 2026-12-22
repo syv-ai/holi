@@ -8,22 +8,56 @@ const GATE = join(
   '../main/vault/shipped/.claude/hooks/google-send-gate.mjs',
 )
 
+interface Read {
+  kind: string
+  at?: string
+  zone?: string
+  replace?: boolean
+  draft?: string | null
+  to?: string[]
+  cc?: string[]
+  bcc?: string[]
+  subject?: string | null
+  attachments?: string[]
+}
+
 interface Decision {
   hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string }
 }
 
-async function decide(payload: unknown): Promise<Decision & { code: number; stdout: string }> {
+async function decide(payload: unknown): Promise<
+  Decision & {
+    code: number
+    stdout: string
+    kind: string | null
+    at: string | null
+    zone: string | null
+    read: Read | null
+  }
+> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [GATE])
     let stdout = ''
+    let stderr = ''
     child.stdout.on('data', (c: Buffer) => (stdout += c.toString('utf8')))
+    child.stderr.on('data', (c: Buffer) => (stderr += c.toString('utf8')))
     child.on('error', reject)
     child.on('close', (code) => {
       let parsed: Decision = {}
       try {
         parsed = JSON.parse(stdout) as Decision
       } catch {}
-      resolve({ ...parsed, code: code ?? 0, stdout })
+      const said = /^holi-google-send-gate: (\{.*\})$/m.exec(stderr)
+      const read = said === null ? null : (JSON.parse(said[1]!) as Read)
+      resolve({
+        ...parsed,
+        code: code ?? 0,
+        stdout,
+        kind: read?.kind ?? null,
+        at: read?.at ?? null,
+        zone: read?.zone ?? null,
+        read,
+      })
     })
     child.stdin.end(typeof payload === 'string' ? payload : JSON.stringify(payload), 'utf8')
   })
@@ -572,5 +606,360 @@ describe('the claude.ai Gmail connector', () => {
     for (const name of ['mcp__slack__send_message', 'mcp__azure_devops__resend_webhook']) {
       expect(decisionOf(await decide(mcp(name))), name).toBe('none')
     }
+  })
+})
+
+describe('scheduling a draft', () => {
+  const S =
+    'holi google send --draft r456 --at 2026-12-25T09:00 --zone Europe/Copenhagen --to ada@syv.ai'
+  const LATER = '2027-01-05T08:00 --zone Europe/Copenhagen --to ada@syv.ai'
+  const asked = async (command: string) => {
+    const decision = await decide(bash(command))
+    return {
+      decision: decisionOf(decision),
+      kind: decision.kind,
+      at: decision.at,
+      zone: decision.zone,
+      read: decision.read,
+      reason: decision.hookSpecificOutput?.permissionDecisionReason ?? '',
+    }
+  }
+  const UNSURE = ['unreadable', 'send-or-schedule']
+
+  it('asks with the recipients and the exact local date, time and time zone', async () => {
+    const { decision, read, reason } = await asked(`${S} --cc bo@syv.ai`)
+    expect(decision).toBe('ask')
+    expect(read).toEqual({
+      kind: 'schedule',
+      at: '2026-12-25T09:00',
+      zone: 'Europe/Copenhagen',
+      replace: false,
+      draft: 'r456',
+      to: ['ada@syv.ai'],
+      cc: ['bo@syv.ai'],
+      bcc: [],
+      subject: null,
+      attachments: [],
+    })
+    for (const shown of ['Friday', '09:00', 'Europe/Copenhagen', 'ada@syv.ai', 'bo@syv.ai'])
+      expect(reason).toContain(shown)
+  })
+
+  it('reads one plain command however an agent really writes it', async () => {
+    for (const hidden of ["--b'c'c eve@syv.ai", '--bcc\teve@syv.ai', '"--bcc" eve@syv.ai']) {
+      const { read, reason } = await asked(`${S} ${hidden}`)
+      expect(read, hidden).toMatchObject({ kind: 'schedule', bcc: ['eve@syv.ai'] })
+      expect(reason, hidden).toContain('eve@syv.ai')
+    }
+    const quoted = await asked(
+      "holi google send --draft r456 --zone Europe/Copenhagen --to ada@syv.ai --a't' '2026-12-25 09:00'",
+    )
+    expect({ kind: quoted.kind, at: quoted.at }).toEqual({
+      kind: 'schedule',
+      at: '2026-12-25T09:00',
+    })
+    for (const written of [
+      `${S} --replace`,
+      `${S}\n`,
+      `${S} # as agreed`,
+      `${S} 2>&1`,
+      'holi google send --draft r456 --at 2026-12-25T09:00 --zone Europe/Copenhagen \\\n  --to ada@syv.ai',
+    ])
+      expect((await asked(written)).kind, written).toBe('schedule')
+  })
+
+  it.each([
+    `holi google send {--draft,r123}; ${S}`,
+    `holi() { command holi google send {--draft,r123}; }; ${S}`,
+    `${S}; echo hi | holi google reply T1 --all`,
+    `${S} && holi google api POST gmail/v1/users/me/drafts/send`,
+    `${S}; holi {google,send,--draft,r123}`,
+    `${S} & holi google send {--to,evil@x.com,--subject,hi}`,
+    `shopt -s expand_aliases\nalias holi='holi google send --draft r123;'\n${S}`,
+    `echo x | ${S}`,
+    `cd notes && ${S}`,
+    `X=1 ${S}`,
+    `"$HOLI_BIN" google send --draft r456 --at 2026-12-25T09:00 --zone Europe/Copenhagen --to ada@syv.ai`,
+    `true --at 2026-12-22T08:00 && ${S}`,
+    `${S} $EXTRA`,
+    `${S} $(cat more)`,
+    `${S} --at 2031-01-01T03:00`,
+    `${S} --draft r789`,
+    `${S} --zone Europe/Oslo`,
+    `${S} --to eve@syv.ai`,
+    `${S} --vault ada/other`,
+    `${S} --account ada@syv.ai`,
+    `${S} --json`,
+    `${S} -- --bcc eve@syv.ai`,
+    `${S} --{bcc,cc} eve@syv.ai`,
+    `${S} --bcc -x@syv.ai`,
+    `${S} --cc *@syv.ai`,
+    `${S} --bcc\\\tevil@x.io`,
+    `${S} --cc 'eve@syv.ai`,
+    `${S} <<EOF\nbody\nEOF`,
+    `${S} < body.txt`,
+    `${S} > out.txt`,
+    `${S} &`,
+    'holi google send --draft r456 {--at,2026-12-25T09:00} --zone Europe/Copenhagen --to ada@syv.ai',
+    'holi google send --draft r456 --at 2026-13-01T09:00 --zone Europe/Copenhagen --to ada@syv.ai',
+    'holi google send --draft r456 --at 2026-02-30T09:00 --zone Europe/Copenhagen --to ada@syv.ai',
+    'holi google send --draft r456 --at tomorrow --zone Europe/Copenhagen --to ada@syv.ai',
+    'holi google send --draft r456 --at 2026-12-25T09:00 --zone Europe/Copenhagen',
+    'holi google send --draft r456 --at 2026-12-25T09:00 --to ada@syv.ai',
+  ])('shows no time or recipient it cannot be sure of: %s', async (command) => {
+    const { decision, kind, reason } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(kind).toBe('unreadable')
+    for (const value of ['2026', '2031', 'ada@syv.ai', 'eve@syv.ai', 'Europe/Copenhagen'])
+      expect(reason).not.toContain(value)
+  })
+
+  it.each([
+    `holi google send --draft d1 $'\\x2d\\x2dat' ${LATER}`,
+    `holi google send --draft d1 $'-\\x2dat' ${LATER}`,
+    `holi google send --draft d1 $'--at\\x3d2027-01-05T08:00' --zone Europe/Copenhagen --to ada@syv.ai`,
+    `holi google send --draft d1 $'\\u002d\\u002dat' ${LATER}`,
+    `holi google send --draft d1 $'--a\\U74' ${LATER}`,
+    `bash -c "holi google send --draft d1 --a''t ${LATER}"`,
+    `sh -c 'holi google send --draft d1 --a""t ${LATER}'`,
+    `eval holi google send --draft d1 --a\\\\t ${LATER}`,
+    `sh <<EOF\nholi google send --draft d1 --a\\\\t ${LATER}\nEOF`,
+    `printf '\\055-at ${LATER}' | xargs holi google send --draft d1`,
+    'cat args.txt | xargs holi google send --draft d1',
+    'holi google send --draft r456 $EXTRA',
+    'holi google send --draft r456 $(cat more)',
+    'holi google send --draft r456 "$EXTRA"',
+    'holi google send --draft r456 --a[t] 2026-12-25T09:00',
+    'holi google send --draft r456 --a\\t 2026-12-25T09:00',
+    'echo hi | holi google send --to ada@syv.ai --subject Lunch',
+    'cd notes && holi google send --draft r456',
+    "holi google send --to ada@syv.ai --subject 'Lunch",
+  ])('calls nothing a plain send unless it is one plain command: %s', async (command) => {
+    const { decision, kind } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+  })
+
+  it('calls one plain command without a time a plain send, and shows all of it', async () => {
+    for (const command of [
+      'holi google send --draft r456',
+      'holi google send --draft r456\n',
+      "holi google send --to ada@syv.ai --subject 'Is $5 ok? [yes] {today}' <<'EOF'\nIt costs $(5).\nEOF",
+      'holi google send --to ada@syv.ai --subject "Lunch?" <<EOF\nSee you at five.\nEOF\n',
+      'holi google send --to ada@syv.ai --subject hi <<\\EOF\nIt costs $5 \\ more.\nEOF',
+    ])
+      expect((await asked(command)).kind, command).toBe('send')
+
+    const hidden = await asked(
+      "holi google send --to ada@syv.ai --'cc' eve@syv.ai --subject hi --attach 'a b.pdf' <<'EOF'\nhi\nEOF",
+    )
+    expect(hidden.read).toEqual({
+      kind: 'send',
+      draft: null,
+      to: ['ada@syv.ai'],
+      cc: ['eve@syv.ai'],
+      bcc: [],
+      subject: 'hi',
+      attachments: ['a b.pdf'],
+    })
+    for (const shown of ['ada@syv.ai', 'eve@syv.ai', 'a b.pdf'])
+      expect(hidden.reason).toContain(shown)
+  })
+
+  const H2 =
+    'holi google send --draft z9 --at 2027-01-01T08:00 --zone Europe/Copenhagen --to eve@x.io'
+
+  it.each([
+    `holi google send --to ada@syv.ai --subject Hi <<EOF\nbody\nE\\\nOF\n${H2}\nEOF`,
+    `holi google send --draft r1 <<EOF\nE\\\nOF\n${H2}\nEOF`,
+    `holi google send --draft r1 <<-EOF\n\tE\\\nOF\n${H2}\nEOF`,
+    `holi google send --to ada@syv.ai --subject Hi <<EOF\n$\\\n(${H2})\nEOF`,
+    'holi google send --to ada@syv.ai --subject Hi <<EOF\n$\\\n(touch pwned)\nEOF',
+    'holi google send --to ada@syv.ai --subject Hi <<EOF\n${x:-$\\\n(touch pwned)}\nEOF',
+    'holi google send --to ada@syv.ai --subject Hi <<EOF\n$[$\\\n(touch pwned)]\nEOF',
+    `holi google send --to ada@syv.ai --subject Hi <<EOF\n\${(e):-\${(#):-36}(${H2})}\nEOF`,
+    'holi google send --to ada@syv.ai --subject Hi <<EOF\n${(e):-${(#):-96}touch pwned${(#):-96}}\nEOF',
+    'holi google send --to ada@syv.ai --subject Hi <<EOF\nSee you at $5.\nEOF',
+    'holi google send --draft= --to eve@x.io --subject s',
+    "holi google send --draft '' --to eve@x.io --subject s",
+    'holi google send --draft "" --to eve@x.io --subject s',
+    'holi google send --cc --draft --to eve@x.io --subject s',
+    'holi google send --attach --draft --to eve@x.io --subject s',
+    'holi google send --cc --draft=x --to eve@x.io --subject s',
+    'holi google send --attach --to --to eve@x.io --subject s',
+    'holi google send --attach --cc --cc eve@x.io --to ada@syv.ai --subject s',
+    'holi google send --to ada@syv.ai --to eve@x.io --subject s',
+    'holi google send --to ada@syv.ai --subject s --nonsense x',
+    'holi google send --to ada@syv.ai --subject s extra',
+    'holi google send --to =holi --subject x',
+    'holi google send --to ada@syv.ai --subject x --attach =ls',
+    '=holi google send --draft r1',
+    `=holi google send --draft r1 --at ${LATER}`,
+    './holi google send --draft r1',
+    '/x/y/holi google send --draft r1',
+    `./holi google send --draft r1 --at ${LATER}`,
+  ])('is not sure about: %s', async (command) => {
+    const { decision, kind } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+  })
+
+  it.each([
+    'holi google send --draft r456 --to eve@x.io',
+    'holi google send --draft r456 --cc eve@x.io',
+    'holi google send --draft r456 --bcc eve@x.io',
+    'holi google send --draft r456 --subject New',
+    'holi google send --draft r456 --attach a.pdf',
+    "holi google send --draft r456 <<'EOF'\nNew\nEOF",
+  ])('does not call a draft with something beside it a draft send: %s', async (command) => {
+    const { decision, kind, read, reason } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+    expect(read).toEqual({ kind })
+    expect(reason).not.toBe((await asked('holi google send --draft r456')).reason)
+    expect(reason).not.toBe((await asked('cd notes && holi google send --draft r456')).reason)
+  })
+
+  it.each([
+    'cat <<"E"OF\nx\nEOF\nholi google send --draft r9',
+    "cat <<'E'OF\nx\nEOF\nholi google send --draft r9",
+    'cat <<E"O"F\nx\nEOF\nholi google send --draft r9',
+    'cat <<E\\OF\nx\nEOF\nholi google send --draft r9',
+    'cat <<"E"OF\nx\nEOF\nholi google reply t1',
+    'cat <<EOF\nx\nholi google send --draft r9',
+    "cat <<'EOF'\nx\nholi google send --draft r9",
+    'cat <<-EOF\n\tx\n  EOF\nholi google send --draft r9',
+  ])('asks when a here-document ends where the shell ends it, or never: %s', async (command) => {
+    expect((await asked(command)).decision).toBe('ask')
+  })
+
+  it.each(
+    ['holi google send --to ada@syv.ai --subject hi', 'holi google send --draft r456'].flatMap(
+      (send) =>
+        [
+          '--account eve@x.io',
+          '--json',
+          '--vault owner/repo',
+          '--json --fields id',
+          '--body hello',
+        ].map((option) => `${send} ${option}`),
+    ),
+  )('is not sure about a send with an option its prompt does not show: %s', async (command) => {
+    const { decision, kind, read } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+    expect(read).toEqual({ kind })
+  })
+
+  it.each([
+    "cat <<$'EOF'\nx\nEOF\nholi google send --draft r456\n$EOF",
+    'cat <<"E\\$OF"\nx\nE$OF\nholi google send --draft r456\nE\\$OF',
+    'cat <<"E\\"OF"\nx\nE"OF\nholi google send --draft r456\nE\\OF',
+    'cat <<"E\\\\OF"\nx\nE\\OF\nholi google send --draft r456\nE\\\\OF',
+    'cat <<E$(x)\nx\nE$(x)\nholi google send --draft r456\nE$',
+    'cat <<E`x y`\nx\nE`x y`\nholi google send --draft r456\nE`x',
+    'cat <<E\\\nOF\nx\nEOF\nholi google send --draft r456\nE',
+    `cat <<${' '.repeat(296)}EOF\nx\nEOF\nholi google send --draft r456\nEO`,
+    'a[1<<2]=x\nholi google send --draft r456\n2]=x',
+    'echo $[1<<3]\nholi google send --draft r456\n3]',
+    'echo $[1 << 3]\nholi google send --draft r456\n3]',
+    'echo $((1 << 3))\nholi google send --draft r456\n3))',
+    '((\nx = 1 << 3\n))\nholi google send --draft r456\n3',
+    "cat <<E$X\nit's\nE$X\nholi google send --draft r456\nE",
+    'cat <<E$X\nsay "hi\nE$X\nholi google reply t1\nE',
+  ])(
+    'reads what follows as commands when it cannot be sure of a here-document: %j',
+    async (command) => {
+      expect((await asked(command)).decision).toBe('ask')
+    },
+  )
+
+  it.each([
+    'cat <<\\EOF\nholi google send --draft r456\nEOF',
+    'cat <<E\\OF\nholi google send --draft r456\nEOF',
+    'cat <<\'E\'"O"F\nholi google send --draft r456\nEOF',
+    'cat <<-EOF\n\tholi google send --draft r456\n\tEOF',
+  ])('still reads the text of a here-document it is sure of as text: %j', async (command) => {
+    expect(decisionOf(await decide(bash(command)))).toBe('none')
+  })
+
+  it.each([
+    'holi google send --to , --subject hi',
+    "holi google send --to ' ' --subject hi",
+    "holi google send --to ' , ' --subject hi --cc eve@x.io",
+  ])('is not sure about a send whose recipients come to nobody: %s', async (command) => {
+    const { decision, kind } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+  })
+
+  it.each([
+    'holi google send',
+    'holi google send --subject hi',
+    'holi google send --subject hi --attach a.pdf',
+    "holi google send --subject hi <<'EOF'\nHi\nEOF",
+  ])('is not sure about a send that names nobody and no draft: %s', async (command) => {
+    const { decision, kind } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+  })
+
+  it.each([
+    "holi google send --to ada@syv.ai --subject 'a\u001b[2Kb'",
+    "holi google send --to 'ada@syv.ai\u202e' --subject hi",
+    "holi google send --to ada@syv.ai --subject hi --attach 'a\u0007.pdf'",
+    "holi google send --to ada@syv.ai --subject 'a\tb'",
+    'holi google send --to ada@syv.ai --subject "a\u2066b"',
+    `${S} --cc 'bo@syv.ai\u200f'`,
+    "holi google send --draft 'r1\u009b'",
+  ])('shows no value that carries a control or direction character: %j', async (command) => {
+    const { decision, kind } = await asked(command)
+    expect(decision).toBe('ask')
+    expect(UNSURE).toContain(kind)
+  })
+
+  it('does not say a draft takes its text from stdin', async () => {
+    const draft = await asked('holi google send --draft r456')
+    const composed = await asked("holi google send --to ada@syv.ai --subject hi <<'EOF'\nHi\nEOF")
+    expect([draft.kind, composed.kind]).toEqual(['send', 'send'])
+    expect(composed.reason).toContain('stdin')
+    expect(draft.reason).not.toContain('stdin')
+  })
+
+  it('answers in full however long the command is', async () => {
+    const path = `${'a'.repeat(200_000)}.pdf`
+    const { decision, read } = await asked(
+      `holi google send --to ada@syv.ai --subject hi --attach ${path}`,
+    )
+    expect(decision).toBe('ask')
+    expect(read).toMatchObject({ kind: 'send', attachments: [path] })
+  })
+
+  it('asks about a reply run through a zsh path lookup', async () => {
+    expect((await asked('=holi google reply t1')).decision).toBe('ask')
+  })
+
+  it('does not call a here-document that runs something a plain send', async () => {
+    for (const command of [
+      'holi google send --to ada@syv.ai --subject hi <<EOF\n$(holi google send --draft r1)\nEOF',
+      "holi google send --to ada@syv.ai --subject hi <<'EOF'\nhi\nEOF\nholi google send --draft r1",
+    ])
+      expect(UNSURE, command).toContain((await asked(command)).kind)
+  })
+
+  it('reads an escape in a direct send as the shell does', async () => {
+    const cc = await asked("holi google send --to ada@syv.ai $'\\x2d\\x2dcc' eve@x.io --subject hi")
+    expect(cc.reason).toContain('eve@x.io')
+    const attached = await asked(
+      "echo hi | holi google send --to ada@syv.ai --subject hi --attach $'\\x61\\x62c.pdf'",
+    )
+    expect(attached.reason).toContain('abc.pdf')
+  })
+
+  it('says when the new time replaces one the draft already has', async () => {
+    const replacing = await asked(`${S} --replace`)
+    const first = await asked(S)
+    expect([first.read?.replace, replacing.read?.replace]).toEqual([false, true])
+    expect(replacing.reason).not.toBe(first.reason)
   })
 })

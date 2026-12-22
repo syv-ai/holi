@@ -29,7 +29,7 @@ type NativeHandle = {
   close(): Promise<{ drained: boolean }>
 }
 type Helpers = {
-  createLocalModelServer(): {
+  createLocalModelServer(options?: { responses?: Array<{ prompt: string; content: string }> }): {
     server: import('node:http').Server
     requests: unknown[]
     streams: Array<{ closed: boolean }>
@@ -55,6 +55,7 @@ export async function createPiTuiContext({
   startOwned = startOwnedPty,
   helpers,
   nodeBin = process.execPath,
+  modelResponses = [],
 }: {
   root: string
   bin: string
@@ -63,6 +64,7 @@ export async function createPiTuiContext({
   startOwned?: (options: Record<string, unknown>) => Promise<NativeHandle>
   helpers: Helpers
   nodeBin?: string
+  modelResponses?: Array<{ prompt: string; content: string }>
 }) {
   if (process.platform !== 'darwin')
     throw new Error('Native TUI containment requires macOS Seatbelt')
@@ -76,7 +78,7 @@ export async function createPiTuiContext({
     root: directory,
     profile: join(directory, 'pi'),
   })
-  const model = helpers.createLocalModelServer()
+  const model = helpers.createLocalModelServer({ responses: modelResponses })
   const native: Array<{
     handle: NativeHandle
     argv: string[]
@@ -151,8 +153,6 @@ export async function createPiTuiContext({
       'openai/fixture-model',
       '--models',
       'openai/fixture-model,openai/fixture-model-two',
-      '--session-dir',
-      join(directory, 'sessions'),
       '--no-tools',
       '--no-extensions',
       '--no-skills',
@@ -218,8 +218,17 @@ export async function createPiTuiContext({
       },
       waitForExit: () => handle.waitForExit(),
       write: (bytes: string) => handle.write(bytes),
-      resize: (columns: number, rows: number, canResize?: () => boolean) =>
-        handle.resize(columns, rows, canResize),
+      resize: async (columns: number, rows: number, canResize?: () => boolean) => {
+        const outputBefore = handle.output.length
+        const applied = await handle.resize(columns, rows, canResize)
+        return applied
+          ? {
+              ...applied,
+              outputBefore,
+              nativePid: handle.nativePid,
+            }
+          : null
+      },
       close: async () => {
         trustResult.stopping = true
         await trustObservation
@@ -240,7 +249,7 @@ export async function createPiTuiContext({
     id: 'pi',
     label: 'Fixture Pi',
     integration: 'pi',
-    command: { bin, args: [], env },
+    command: { bin, args: ['--session-dir', join(directory, 'sessions')], env },
   }))
   const sessions = createPtySessions({
     vault: { root: vault, remote },

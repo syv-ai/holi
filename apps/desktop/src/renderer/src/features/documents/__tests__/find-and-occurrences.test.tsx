@@ -4,6 +4,8 @@ import type { Editor } from '@tiptap/react'
 import { createStore, Provider } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 
+import { checkedEditor } from '@/test/checked-editor'
+
 import { act, fireEvent, render, screen, waitFor } from '@/test/render'
 import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 import { vimCodeEditingAtom } from '@/state/preferences'
@@ -75,7 +77,7 @@ async function open(text: string) {
     </Provider>,
   )
   const box = await screen.findByRole('textbox', { name: 'Plan document' })
-  const editor = (box as HTMLElement & { editor: Editor }).editor
+  const editor = checkedEditor((box as HTMLElement & { editor: Editor }).editor)
   box.focus()
   return { box, editor }
 }
@@ -209,7 +211,8 @@ async function openFromSidebar(split?: { focused: boolean }) {
       {split ? <section data-pane="other" data-pane-focused={!split.focused || undefined} /> : null}
     </Provider>,
   )
-  await screen.findByRole('textbox', { name: 'Plan document' })
+  const box = await screen.findByRole('textbox', { name: 'Plan document' })
+  checkedEditor((box as HTMLElement & { editor: Editor }).editor)
   const row = screen.getByRole('button', { name: 'Plan' })
   row.focus()
   return row

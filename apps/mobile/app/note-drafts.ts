@@ -157,6 +157,7 @@ export function createNoteDrafts(options: {
   ) => Promise<void>
   integrateFetched?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyStatus['merge']>
   fetchWorkingCopy?: (options?: AcquisitionOptions) => Promise<void>
+  workingCopyStatus?: () => Promise<WorkingCopyStatus>
   recoverBeforeCheckpoint?: () => Promise<void>
 }) {
   if (!isRemote(options.remote)) throw new Error('Invalid vault identity')
@@ -1074,6 +1075,45 @@ export function createNoteDrafts(options: {
     })
   }
 
+  const sync = async (input: WorkingCopyCommitMetadata, operation: AcquisitionOptions = {}) => {
+    const signal = operation?.signal
+    throwIfAcquisitionCancelled(signal)
+    const metadata = {
+      message: input?.message,
+      author: { name: input?.author?.name, email: input?.author?.email },
+    }
+    if (
+      !options.fetchWorkingCopy ||
+      !options.integrateFetched ||
+      !options.publishWorkingCopy ||
+      !options.commitWorkingCopy ||
+      !options.workingCopyStatus ||
+      !validWorkingCopyCommitMetadata(metadata)
+    )
+      throw new Error('Invalid sync request')
+    const captured = {
+      message: metadata.message,
+      author: { name: metadata.author.name, email: metadata.author.email },
+    }
+    return enqueue(async () => {
+      throwIfAcquisitionCancelled(signal)
+      const checkpoint = await checkpointQueued(captured)
+      throwIfAcquisitionCancelled(signal)
+      await options.fetchWorkingCopy!({ signal })
+      throwIfAcquisitionCancelled(signal)
+      const merge = await options.integrateFetched!(captured)
+      if (merge)
+        throw Object.assign(new Error('A retained merge is active'), {
+          refusal: { code: 'retained-merge', message: 'A retained merge is active' },
+        })
+      throwIfAcquisitionCancelled(signal)
+      await options.publishWorkingCopy!(captured, { signal })
+      const status = await options.workingCopyStatus!()
+      const pending = hasPendingDrafts() || status.changes.length > 0 || status.merge !== null
+      return { checkpoint, pending }
+    })
+  }
+
   const integrateFetched = async (input: WorkingCopyCommitMetadata) => {
     const metadata = {
       message: input?.message,
@@ -1131,6 +1171,7 @@ export function createNoteDrafts(options: {
     publish,
     integrateFetched,
     fetchAndIntegrate,
+    sync,
     async open(path: string): Promise<NoteDraftHandle> {
       const safe = vaultRelPath(path)
       if (!publicMarkdown(safe)) throw new Error(`Not a public Markdown note: ${safe}`)

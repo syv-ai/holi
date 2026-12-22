@@ -1,0 +1,353 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  validateAccountTransitionReceipts,
+  validateActiveResponseInterruptionReceipts,
+  validatePointerActivationReceipts,
+} from './pi-link-hints-native-smoke-receipts.mjs'
+
+const receipt = (path, theme) => ({
+  path,
+  theme,
+  action: 'account-a-b-a-fresh-activation',
+  status: 'pass',
+  ownership: {
+    sessionId: 'native-pi-hint-session',
+    terminalId: 'native-pi-hint-terminal',
+    nativePid: 123,
+  },
+  stages: ['initial-a', 'rejected-b', 'rejected-restored-a', 'fresh-activation'].map(
+    (stage, index) => ({
+      stage,
+      account: [
+        'isolated-native-fixture',
+        'other',
+        'isolated-native-fixture',
+        'isolated-native-fixture',
+      ][index],
+      sessionId: 'native-pi-hint-session',
+      terminalId: 'native-pi-hint-terminal',
+      native: { pid: 123, ppid: 1, pgid: 123, start: '1', command: 'pi', alive: true },
+      opened: index === 3 ? ['https://example.invalid/fixture'] : [],
+      writesBefore: [],
+      writes: [],
+    }),
+  ),
+})
+
+const pointerMatrix = () =>
+  ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => {
+      const native = { pid: 123, ppid: 1, pgid: 123, start: 'start', command: 'pi', alive: true }
+      const displayed = {
+        path,
+        theme,
+        terminalId: 'native-pi-hint-terminal',
+        account: 'isolated-native-fixture',
+        remote: 'native-fixture/pi-links',
+        provider: 'pi',
+        sessionId: 'native-pi-hint-session',
+        launchedFor: 'native-pi-hint-session',
+      }
+      return {
+        ...displayed,
+        action: 'terminal-pointer-activation',
+        status: 'pass',
+        native,
+        activations: ['none', 'meta'].map((modifier) => {
+          const pointer = {
+            trusted: true,
+            button: 0,
+            metaKey: modifier === 'meta',
+            ctrlKey: false,
+            shiftKey: false,
+            altKey: false,
+            x: 120,
+            y: 80,
+            terminalId: displayed.terminalId,
+          }
+          return {
+            ...pointer,
+            modifier,
+            bounds: { left: 20, top: 40, right: 500, bottom: 300 },
+            target: { x: 120, y: 80, token: 'native-url' },
+            nativeBefore: structuredClone(native),
+            nativeAfter: structuredClone(native),
+            displayedBefore: structuredClone(displayed),
+            displayedAfter: structuredClone(displayed),
+            observations: [{ ...pointer }],
+            opened: modifier === 'meta' ? ['https://example.invalid/fixture'] : [],
+            callbackCount: modifier === 'meta' ? 1 : 0,
+            writesBefore: [{ id: displayed.terminalId, data: 'earlier native input' }],
+            writes: [{ id: displayed.terminalId, data: 'earlier native input' }],
+          }
+        }),
+      }
+    }),
+  )
+
+test('accepts trusted passive and Cmd-click receipts for both Pi terminal surfaces', () => {
+  const receipts = pointerMatrix()
+  for (const receipt of receipts)
+    for (const activation of receipt.activations) {
+      activation.writesBefore = ['earlier native input']
+      activation.writes = ['earlier native input']
+    }
+  const validated = validatePointerActivationReceipts(receipts)
+  assert.equal(validated.length, receipts.length)
+  assert.deepEqual(validated[0].activations[0].writes, [
+    { id: 'native-pi-hint-terminal', data: 'earlier native input' },
+  ])
+})
+
+test('rejects Pi pointer receipts that lose trust, routing, or ownership evidence', () => {
+  const invalid = [
+    (r) => (r[0].activations[0].trusted = false),
+    (r) => (r[0].activations[0].button = 2),
+    (r) => (r[0].activations[1].metaKey = false),
+    (r) => (r[0].activations[1].displayedAfter.sessionId = 'another-session'),
+    (r) => (r[0].activations[1].terminalId = 'another-terminal'),
+    (r) => (r[0].activations[1].writes = [{ id: 'native-pi-hint-terminal', data: 'leak' }]),
+    (r) => (r[0].activations[0].opened = ['https://example.invalid/fixture']),
+  ]
+  for (const mutate of invalid) {
+    const receipts = pointerMatrix()
+    mutate(receipts)
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  }
+})
+
+const interruptionReceipt = (path, theme) => {
+  const owner = {
+    account: 'isolated-native-fixture',
+    remote: 'native-fixture/pi-links',
+    provider: 'pi',
+    sessionId: 'session',
+    terminalId: 'terminal',
+  }
+  const native = { pid: 123, ppid: 1, pgid: 123, start: 'start-123', command: 'pi', alive: true }
+  const launch = { pid: 123, contextIndex: 0, argv: ['pi', '--fixture'] }
+  const baseline = [{ id: 'terminal', data: 'prompt' }]
+  const interruptedWrites = [...baseline, { id: 'terminal', data: '\u001b' }]
+  const stage = (stream, requestCount, writes, recognized) => ({
+    owner: structuredClone(owner),
+    native: structuredClone(native),
+    launch: structuredClone(launch),
+    launchCount: 1,
+    stream,
+    requestCount,
+    opened: [],
+    writes,
+    recognized,
+  })
+  return {
+    path,
+    theme,
+    held: stage({ ordinal: 1, started: true, closed: false, completed: false }, 1, baseline, [
+      'Held-open synthetic response.',
+    ]),
+    interrupted: stage(
+      { ordinal: 1, started: true, closed: true, completed: false },
+      1,
+      interruptedWrites,
+      ['interrupted'],
+    ),
+    recovery: {
+      ...stage({ ordinal: 2, started: true, closed: true, completed: true }, 2, interruptedWrites, [
+        'Native fixture says hello.',
+      ]),
+      prompt: `Recovery ${path}-${theme}`,
+      receivedPrompt: `Recovery ${path}-${theme}`,
+    },
+    escape: {
+      key: 'Escape',
+      code: 'Escape',
+      trusted: true,
+      modifiers: { alt: false, ctrl: false, meta: false, shift: false },
+      target: 'terminal',
+      terminalId: 'terminal',
+    },
+  }
+}
+
+const interruptionMatrix = () =>
+  ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => interruptionReceipt(path, theme)),
+  )
+
+test('accepts complete active-response interruption and recovery matrix', () => {
+  const receipts = interruptionMatrix()
+  assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+})
+
+test('rejects interruption evidence that could mistake completion or stale recovery for success', () => {
+  const cases = [
+    (r) => {
+      r.held.stream.closed = true
+      r.held.stream.completed = true
+    },
+    (r) => {
+      r.interrupted.stream.completed = true
+    },
+    (r) => {
+      r.escape = undefined
+    },
+    (r) => {
+      r.escape.trusted = false
+    },
+    (r) => {
+      r.escape.terminalId = 'other'
+    },
+    (r) => {
+      r.escape.modifiers.ctrl = true
+    },
+    (r) => {
+      r.interrupted.writes[1].data = 'ESC'
+    },
+    (r) => {
+      r.recovery.receivedPrompt = `${r.recovery.prompt} stale`
+    },
+    (r) => {
+      r.recovery.receivedPrompt = `prefix ${r.recovery.prompt}`
+    },
+    (r) => {
+      r.recovery.stream.completed = false
+    },
+    (r) => {
+      r.recovery.recognized = ['']
+    },
+    (r) => {
+      r.held.owner.account = 'other'
+    },
+    (r) => {
+      r.interrupted.owner.remote = 'other/repo'
+    },
+    (r) => {
+      r.recovery.owner.provider = 'claude'
+    },
+    (r) => {
+      r.recovery.owner.sessionId = 'other-session'
+    },
+    (r) => {
+      r.recovery.owner.terminalId = 'other-terminal'
+    },
+    (r) => {
+      r.recovery.native.pid = 124
+      r.recovery.launch.pid = 124
+    },
+    (r) => {
+      r.recovery.native.start = 'reused-pid'
+    },
+    (r) => {
+      r.recovery.launch.argv = ['other']
+    },
+    (r) => {
+      r.recovery.launchCount = 2
+    },
+    (r) => {
+      r.interrupted.opened = ['https://example.invalid']
+    },
+    (r) => {
+      r.recovery.writes.push({ id: 'other', data: '\u001b' })
+    },
+  ]
+  for (const change of cases) {
+    const receipts = interruptionMatrix()
+    change(receipts[0])
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  }
+  const complete = interruptionMatrix()
+  assert.throws(() => validateActiveResponseInterruptionReceipts(complete.slice(1)))
+  assert.throws(() => validateActiveResponseInterruptionReceipts([...complete, complete[0]]))
+})
+
+test('preserves earlier link openings while refusing new interruption openings', () => {
+  const receipts = interruptionMatrix()
+  for (const receipt of receipts) {
+    for (const name of ['held', 'interrupted', 'recovery'])
+      receipt[name].opened = ['https://example.invalid/fixture']
+  }
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+  receipts[0].recovery.opened.push('https://example.invalid/fixture')
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+test('recognizes painted reply text spanning native OCR lines', () => {
+  const receipts = interruptionMatrix()
+  receipts[0].recovery.recognized = ['Native fixture', 'says hello.']
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+test('accepts one complete live ownership receipt for each caller and theme', () => {
+  const receipts = ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => receipt(path, theme)),
+  )
+  assert.equal(validateAccountTransitionReceipts(receipts), receipts)
+})
+
+test('rejects missing, duplicate, or false-pass transition evidence', () => {
+  const complete = ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => receipt(path, theme)),
+  )
+  assert.throws(() => validateAccountTransitionReceipts(complete.slice(1)))
+  assert.throws(() => validateAccountTransitionReceipts([...complete, complete[0]]))
+  const mutate = (change) =>
+    complete.map((item, index) =>
+      index === 0
+        ? { ...item, stages: item.stages.map((stage, n) => (n === 1 ? change(stage) : stage)) }
+        : item,
+    )
+  for (const change of [
+    (stage) => ({ ...stage, sessionId: undefined }),
+    (stage) => ({ ...stage, terminalId: 'different-terminal' }),
+    (stage) => ({ ...stage, native: { ...stage.native, ppid: undefined } }),
+    (stage) => ({ ...stage, native: { ...stage.native, alive: false } }),
+    (stage) => ({ ...stage, stage: 'rejected-restored-a' }),
+    (stage) => ({ ...stage, account: 'isolated-native-fixture' }),
+    (stage) => ({ ...stage, opened: ['https://unexpected.invalid'] }),
+    (stage) => ({ ...stage, writes: ['leaked'] }),
+  ])
+    assert.throws(() => validateAccountTransitionReceipts(mutate(change)))
+})
+
+test('allows preparation focus reports outside unchanged hint input windows', () => {
+  const receipts = ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => receipt(path, theme)),
+  )
+  for (const [index, stage] of receipts[0].stages.entries()) {
+    stage.writesBefore = Array(index + 1).fill('\u001b[O')
+    stage.writes = [...stage.writesBefore]
+  }
+  assert.doesNotThrow(() => validateAccountTransitionReceipts(receipts))
+})
+
+for (const [name, stageIndex, change] of [
+  ['native process replacement', 1, (s) => ({ ...s, native: { ...s.native, pid: 124 } })],
+  ['native process start change', 1, (s) => ({ ...s, native: { ...s.native, start: 'later' } })],
+  [
+    'restored-account stale opening',
+    2,
+    (s) => ({ ...s, opened: ['https://example.invalid/fixture'] }),
+  ],
+  ['restored-account key leakage', 2, (s) => ({ ...s, writes: ['a'] })],
+  ['missing fresh activation', 3, (s) => ({ ...s, opened: [] })],
+  ['wrong fresh URL', 3, (s) => ({ ...s, opened: ['https://unexpected.invalid'] })],
+  ['duplicate fresh activation', 3, (s) => ({ ...s, opened: [...s.opened, ...s.opened] })],
+  ['fresh key leakage', 3, (s) => ({ ...s, writes: ['a'] })],
+]) {
+  test('rejects ' + name, () => {
+    const receipts = ['surface', 'agents'].flatMap((path) =>
+      ['light', 'dark'].map((theme) => receipt(path, theme)),
+    )
+    receipts[0].stages[stageIndex] = change(receipts[0].stages[stageIndex])
+    assert.throws(() => validateAccountTransitionReceipts(receipts))
+  })
+}
+
+test('rejects absent OS identity across every transition', () => {
+  const receipts = ['surface', 'agents'].flatMap((path) =>
+    ['light', 'dark'].map((theme) => receipt(path, theme)),
+  )
+  for (const stage of receipts[0].stages) stage.native = { alive: true }
+  assert.throws(() => validateAccountTransitionReceipts(receipts))
+})

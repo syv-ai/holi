@@ -995,6 +995,7 @@ export async function openActiveVault(args: {
       },
       async retry() {
         if (!reconciling) conflictPaths = null
+        while (commitRun !== null) await commitRun
         await maybeCommit()
         while (commitRun !== null) await commitRun
         await maybePull()

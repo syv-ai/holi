@@ -10,6 +10,7 @@ import type { MailLabelId } from '../../shared/mail-labels'
 import type { MailFolder } from './data'
 import { useMailList } from './use-mail-list'
 import { useMailThread } from './use-mail-thread'
+import { useScheduledSends } from './use-scheduled-sends'
 
 type SearchPage = Awaited<ReturnType<typeof googleCap.search>>
 export type ThreadSummary = SearchPage['threads'][number]
@@ -71,6 +72,8 @@ export function useMail(account: string | null, visible = true) {
   const [openSummary, setOpenSummary] = useState<ThreadSummary | null>(null)
   const searching = submitted !== ''
   const showsDrafts = folder === 'drafts' && !searching && label === null
+  const showsScheduled = folder === 'scheduled' && !searching && label === null
+  const scheduled = useScheduledSends(remote, account)
   const params = useMemo(
     () => ({
       ...(searching ? { query: submitted } : {}),
@@ -90,8 +93,8 @@ export function useMail(account: string | null, visible = true) {
     remote,
     account,
     visible,
-    drafts: showsDrafts,
-    supported: !searching && !showsDrafts,
+    drafts: showsDrafts || showsScheduled,
+    supported: !searching && !showsDrafts && !showsScheduled,
     params,
     label,
     visibleRowCount,
@@ -145,6 +148,7 @@ export function useMail(account: string | null, visible = true) {
 
   const refresh = () => {
     if (showsDrafts) setDraftsGeneration((n) => n + 1)
+    else if (showsScheduled) scheduled.reload()
     else refreshList()
   }
 
@@ -220,7 +224,7 @@ export function useMail(account: string | null, visible = true) {
   const setFolder = (next: MailFolder) => {
     setFolderState(next)
     setSubmitted('')
-    if (next === 'drafts') setLabelState(null)
+    if (next === 'drafts' || next === 'scheduled') setLabelState(null)
   }
 
   return {
@@ -242,6 +246,8 @@ export function useMail(account: string | null, visible = true) {
     searchQuery: submitted,
     searching,
     showsDrafts,
+    showsScheduled,
+    scheduled,
     list,
     threads,
     visibleRowCount,

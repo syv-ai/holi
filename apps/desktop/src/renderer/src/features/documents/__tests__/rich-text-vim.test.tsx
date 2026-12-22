@@ -3,12 +3,17 @@ import StarterKit from '@tiptap/starter-kit'
 import { TableKit } from '@tiptap/extension-table'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { checkedEditor } from '@/test/checked-editor'
 import { MultiCursor, extraSelections } from '../multi-cursor'
 
 import { configureRichTextVim, RichTextVim } from '../rich-text-vim'
 import { WikiLink } from '../wiki-link'
 import { TaskList } from '@tiptap/extension-list'
 import { RichTextTaskItem } from '../rich-text/rich-text-task-item'
+import { RichTextText } from '../rich-text/rich-text-text'
+import { createDocumentExtensions } from '../document-extensions'
+import { DocumentMarkdown } from '../markdown'
 
 let editor: Editor | null = null
 const editors = new Set<Editor>()
@@ -20,7 +25,7 @@ afterEach(() => {
 })
 
 function own(ed: Editor) {
-  editor = ed
+  editor = checkedEditor(ed)
   editors.add(ed)
   return ed
 }
@@ -133,15 +138,14 @@ describe('rich-text Vim extension', () => {
     expect(ed.getHTML()).toBe('<p>X<br>second</p>')
     key(ed, 'Escape')
 
-    ed.commands.setContent('<p>keep<br>delete</p><p>next</p>')
     const feedback = vi.fn()
-    const unsupported = open('<p>keep<br>delete</p><p>next</p>', true, feedback)
-    unsupported.commands.setTextSelection(6)
-    key(unsupported, '2')
-    key(unsupported, 'V')
-    key(unsupported, 'd')
-    expect(unsupported.getHTML()).toBe('<p>keep<br>delete</p><p>next</p>')
-    expect(feedback).toHaveBeenCalled()
+    const partial = open('<p>keep<br>delete</p><p>next</p>', true, feedback)
+    partial.commands.setTextSelection(6)
+    key(partial, '2')
+    key(partial, 'V')
+    key(partial, 'd')
+    expect(partial.getHTML()).toBe('<p>keep</p>')
+    expect(feedback).not.toHaveBeenCalled()
   })
   it('completes counted word operators through terminal words and logical line breaks', () => {
     const ed = open('<p>one two three</p>')
@@ -734,6 +738,148 @@ describe('rich-text Vim extension', () => {
     expect(ed.state.doc.childCount).toBe(3)
     expect(ed.state.selection.$from.parent.textContent).toBe('')
     expect(ed.view.dom.dataset.vimMode).toBe('insert')
+  })
+
+  it('moves over the source lines of a soft-wrapped markdown paragraph', () => {
+    const ed = open('<p>x</p>')
+    ed.commands.setContent({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'one\ntwo\nthree' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'next' }] },
+      ],
+    })
+    ed.commands.setTextSelection(2)
+    key(ed, 'j')
+    expect(ed.state.selection.head).toBe(6)
+    key(ed, 'j')
+    expect(ed.state.selection.head).toBe(10)
+    key(ed, 'j')
+    expect(ed.state.selection.$from.parent.textContent).toBe('next')
+    key(ed, 'k')
+    expect(ed.state.selection.head).toBe(10)
+  })
+
+  it('runs linewise commands across source-wrapped paragraphs on file lines', () => {
+    const openWrapped = () => {
+      const ed = open('<p>x</p>')
+      ed.commands.setContent({
+        type: 'doc',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: 'a\nb' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: 'c\nd' }] },
+        ],
+      })
+      return ed
+    }
+    const paragraphs = (ed: Editor) => ed.state.doc.content.content.map((node) => node.textContent)
+    const onB = 3
+    const onC = 6
+
+    for (const keys of [
+      ['V', 'j', 'd'],
+      ['d', 'j'],
+      ['2', 'd', 'd'],
+    ]) {
+      const ed = openWrapped()
+      ed.commands.setTextSelection(onB)
+      for (const value of keys) key(ed, value)
+      expect(paragraphs(ed)).toEqual(['a\nd'])
+      expect(ed.state.selection.$head.parent.textContent).toBe('a\nd')
+      expect(ed.state.selection.head).toBe(3)
+    }
+
+    const up = openWrapped()
+    up.commands.setTextSelection(onC)
+    key(up, 'd')
+    key(up, 'k')
+    expect(paragraphs(up)).toEqual(['a\nd'])
+
+    const three = openWrapped()
+    three.commands.setTextSelection(1)
+    key(three, '3')
+    key(three, 'd')
+    key(three, 'd')
+    expect(paragraphs(three)).toEqual(['d'])
+
+    const visual = openWrapped()
+    visual.commands.setTextSelection(onB)
+    key(visual, 'V')
+    key(visual, 'j')
+    expect(visual.view.dom.dataset.vimMode).toBe('visual-line')
+    key(visual, 'y')
+    expect(paragraphs(visual)).toEqual(['a\nb', 'c\nd'])
+    visual.commands.setTextSelection(onC + 2)
+    key(visual, 'p')
+    expect(paragraphs(visual)).toEqual(['a\nb', 'c\nd', 'b', 'c'])
+  })
+
+  it('puts a block register over visual lines cut from two wrapped paragraphs', () => {
+    const ed = open('<p>x</p>')
+    ed.commands.setContent({
+      type: 'doc',
+      content: ['z', 'a\nb', 'c\nd'].map((value) => ({
+        type: 'paragraph',
+        content: [{ type: 'text', text: value }],
+      })),
+    })
+    ed.commands.setTextSelection(1)
+    for (const value of ['y', 'y', 'j', 'j', 'V', 'j', 'p']) key(ed, value)
+    expect(ed.state.doc.content.content.map((node) => node.textContent)).toEqual(['z', 'a\nz\nd'])
+  })
+
+  it('repeats a counted put over a whole visual block with that block’s separator', () => {
+    const ed = open('<p>one<br>two</p><p>z</p>')
+    ed.commands.setTextSelection(5)
+    for (const value of ['y', 'y', 'j', 'V', '2', 'p']) key(ed, value)
+    expect(ed.getHTML()).toBe('<p>one<br>two</p><p>two\ntwo</p>')
+    const broken = open('<p>one<br>two</p><p>z<br>y</p>')
+    broken.commands.setTextSelection(5)
+    for (const value of ['y', 'y', 'j', 'V', '2', 'p']) key(broken, value)
+    expect(broken.getHTML()).toBe('<p>one<br>two</p><p>two<br>two<br>y</p>')
+  })
+
+  it('yanks lines across a code block and a paragraph without joining them', () => {
+    const feedback = vi.fn()
+    const ed = open('<p>x</p>', true, feedback)
+    ed.commands.setContent({
+      type: 'doc',
+      content: [
+        { type: 'codeBlock', content: [{ type: 'text', text: 'x\ny' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'p\nq' }] },
+      ],
+    })
+    ed.commands.setTextSelection(3)
+    key(ed, 'y')
+    key(ed, 'j')
+    expect(feedback).not.toHaveBeenCalled()
+    key(ed, 'G')
+    key(ed, 'p')
+    expect(ed.state.doc.content.content.map((node) => [node.type.name, node.textContent])).toEqual([
+      ['codeBlock', 'x\ny'],
+      ['paragraph', 'p\nq'],
+      ['codeBlock', 'y'],
+      ['paragraph', 'p'],
+    ])
+  })
+
+  it('repeats a counted linewise paste with source newlines in a wrapped paragraph', () => {
+    const ed = open('<p>x</p>')
+    ed.commands.setContent({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'one\ntwo\nthree' }] }],
+    })
+    ed.commands.setTextSelection(5)
+    key(ed, 'y')
+    key(ed, 'y')
+    key(ed, '2')
+    key(ed, 'p')
+    expect(ed.state.doc.toJSON()).toEqual({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'one\ntwo\ntwo\ntwo\nthree' }] },
+      ],
+    })
   })
 
   it('opens a blank logical line above with O', () => {
@@ -1582,6 +1728,20 @@ describe('rich-text Vim extension', () => {
     }
   })
 
+  it('puts a yanked paragraph as a sibling inside a blockquote', () => {
+    const ed = open('<blockquote><p>quoted</p></blockquote>')
+    ed.commands.setTextSelection(2)
+    key(ed, 'y')
+    key(ed, 'y')
+    key(ed, 'p')
+    const saved = ed.getHTML()
+    ed.commands.setContent(saved)
+    expect(ed.state.doc.firstChild?.type.name).toBe('blockquote')
+    expect(ed.state.doc.firstChild?.childCount).toBe(2)
+    expect(ed.state.doc.firstChild?.child(0).type.name).toBe('paragraph')
+    expect(ed.state.doc.firstChild?.child(1).type.name).toBe('paragraph')
+  })
+
   it('pastes listwise registers as sibling list items', () => {
     const ed = open('<ul><li><p>first</p></li><li><p>second</p></li></ul>')
     let firstText = 0
@@ -1906,6 +2066,87 @@ describe('rich-text Vim extension', () => {
       key(ed, 'r', { ctrlKey: true })
       expect(ed.getHTML(), `${html} :: ${sequence.join('')} redo`).toBe(expected)
     }
+  })
+
+  it('pastes a partial task-item source line without changing task membership', () => {
+    for (const put of ['p', 'P'] as const) {
+      for (const content of [
+        '<p>first<br><strong>source</strong></p>',
+        '- [x] first\n  **source**',
+      ]) {
+        const ed = new Editor({
+          extensions: [
+            StarterKit.configure({ text: false }),
+            RichTextText,
+            TaskList,
+            RichTextTaskItem.configure({ nested: true }),
+            DocumentMarkdown,
+            RichTextVim.configure({ enabled: false, editable: () => true }),
+          ],
+          content: content.startsWith('-')
+            ? content
+            : `<ul data-type="taskList"><li data-type="taskItem" data-checked="true">${content}</li></ul>`,
+          contentType: content.startsWith('-') ? 'markdown' : 'html',
+        })
+        own(ed)
+        configureRichTextVim(ed.view, true, true, () => true)
+        let sourcePos = 0
+        ed.state.doc.descendants((node, pos) => {
+          if (node.isText && node.text === 'source') sourcePos = pos
+        })
+        ed.commands.setTextSelection(sourcePos)
+        key(ed, 'y')
+        key(ed, 'y')
+        key(ed, 'k')
+        key(ed, put)
+        const saved = ed.getMarkdown()
+        ed.commands.setContent(saved, { contentType: 'markdown' })
+        expect(ed.state.doc.check()).toBeUndefined()
+        const list = ed.state.doc.firstChild!
+        expect(list.type.name).toBe('taskList')
+        expect(list.childCount).toBe(1)
+        const task = list.firstChild!
+        expect(task.type.name).toBe('taskItem')
+        expect(task.attrs.checked).toBe(true)
+        expect(ed.state.doc.textContent).toBe(task.textContent)
+        expect(task.textBetween(0, task.content.size, '\n', '\n').split('\n')).toEqual(
+          put === 'p' ? ['first', 'source', 'source'] : ['source', 'first', 'source'],
+        )
+        expect(ed.getHTML().match(/<strong>source<\/strong>/g)).toHaveLength(2)
+        expect(saved).toContain('- [x]')
+      }
+    }
+  })
+
+  it('rejects a mixed list and paragraph register without changing the document or undo history', () => {
+    const feedback = vi.fn()
+    const ed = open(
+      '<ul><li><p>source list</p></li></ul><p>source paragraph</p><ul><li><p>target</p></li></ul>',
+      true,
+      feedback,
+    )
+    ed.commands.setTextSelection(1)
+    key(ed, 'y')
+    key(ed, 'j')
+    const original = ed.state.doc
+    let targetPos = 0
+    ed.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'target') targetPos = pos
+    })
+    ed.commands.setTextSelection(targetPos)
+    key(ed, 'p')
+    expect(feedback).toHaveBeenCalled()
+    expect(ed.state.doc.eq(original)).toBe(true)
+    key(ed, 'u')
+    expect(ed.state.doc.eq(original)).toBe(true)
+    let paragraphPos = 0
+    ed.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'source paragraph') paragraphPos = pos
+    })
+    ed.commands.setTextSelection(paragraphPos)
+    key(ed, 'p')
+    expect(ed.state.doc.textContent.match(/source list/g)).toHaveLength(2)
+    expect(ed.state.doc.textContent.match(/source paragraph/g)).toHaveLength(2)
   })
 
   it('repeats code-block registers as structured slices and repeats empty logical lines', () => {
@@ -2286,12 +2527,22 @@ describe('rich-text Vim extension', () => {
     }
   })
 
-  it('rejects a visual line deletion that spans partial paragraph blocks', () => {
-    for (const [content, position, motion] of [
-      ['<p>keep<br>delete</p><p>next</p>', 'delete', 'j'],
-      ['<p>next</p><p>keep<br>delete</p>', 'keep', 'k'],
-      ['<pre><code>keep\ndelete</code></pre><p>next</p>', 'delete', 'j'],
-      ['<p>next</p><pre><code>keep\ndelete</code></pre>', 'keep', 'k'],
+  it('cuts a visual line deletion at the selected lines of partial blocks', () => {
+    for (const [content, position, motion, expected] of [
+      ['<p>keep<br>delete</p><p>next</p>', 'delete', 'j', '<p>keep</p>'],
+      ['<p>next</p><p>keep<br>delete</p>', 'keep', 'k', '<p>delete</p>'],
+      [
+        '<pre><code>keep\ndelete</code></pre><p>next</p>',
+        'delete',
+        'j',
+        '<pre><code>keep</code></pre><p></p>',
+      ],
+      [
+        '<p>next</p><pre><code>keep\ndelete</code></pre>',
+        'keep',
+        'k',
+        '<pre><code>delete</code></pre><p></p>',
+      ],
     ] as const) {
       const feedback = vi.fn()
       const ed = open(content, true, feedback)
@@ -2302,12 +2553,11 @@ describe('rich-text Vim extension', () => {
       })
       expect(at).toBeGreaterThan(0)
       ed.commands.setTextSelection(at)
-      const before = ed.state.doc
       key(ed, 'V')
       key(ed, motion)
       key(ed, 'd')
-      expect.soft(ed.state.doc.eq(before), content).toBe(true)
-      expect.soft(feedback).toHaveBeenCalled()
+      expect.soft(ed.getHTML(), content).toBe(expected)
+      expect.soft(feedback).not.toHaveBeenCalled()
       expect(ed.view.dom.dataset.vimMode).toBe('normal')
     }
   })
@@ -2418,7 +2668,7 @@ describe('rich-text Vim extension', () => {
     ])
   })
 
-  it('deletes a long-first-paragraph list item from its later paragraph and can undo it', () => {
+  it('deletes only the highlighted later paragraph of a list item and can undo it', () => {
     for (const task of [false, true]) {
       const content = task
         ? '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>LONG FIRST PARAGRAPH CONTENT</p><p>second</p></li><li data-type="taskItem" data-checked="false"><p>next</p></li></ul>'
@@ -2441,7 +2691,9 @@ describe('rich-text Vim extension', () => {
       key(ed, 'V')
       key(ed, 'd')
       expect(ed.state.doc.check()).toBeUndefined()
-      expect(ed.state.doc.textContent).toBe('next')
+      expect(ed.state.doc.textContent).toBe('LONG FIRST PARAGRAPH CONTENTnext')
+      expect(ed.state.doc.firstChild?.childCount).toBe(2)
+      expect(ed.state.doc.firstChild?.firstChild?.childCount).toBe(1)
       key(ed, 'u')
       expect(ed.state.doc.textContent).toContain('LONG FIRST PARAGRAPH CONTENTsecond')
       expect(ed.state.doc.firstChild?.childCount).toBe(2)
@@ -2635,4 +2887,518 @@ describe('rich-text Vim extension', () => {
     expect(onHints).toHaveBeenCalledWith(ed.view)
     expect(text(ed)).toBe('word')
   })
+})
+
+describe('Vim line ranges over a note’s source lines', () => {
+  const JOIN = 'Vim line range would join different kinds of block; no text was changed'
+
+  function note(markdown: string) {
+    const feedback = vi.fn()
+    const ed = own(
+      new Editor({
+        extensions: [
+          ...createDocumentExtensions({
+            folder: 'notes',
+            placeholder: '',
+            onOpenLink: () => undefined,
+          }),
+          RichTextVim.configure({ enabled: false, editable: () => true, onFeedback: feedback }),
+        ],
+        content: markdown,
+        contentType: 'markdown',
+      }),
+    )
+    configureRichTextVim(ed.view, true, true, () => true)
+    return { ed, feedback }
+  }
+
+  function press(ed: Editor, keys: string) {
+    for (const value of keys.split(' ').filter(Boolean)) key(ed, value)
+  }
+
+  function caretOn(ed: Editor, text: string, occurrence = 0) {
+    const found: number[] = []
+    ed.state.doc.descendants((node, pos) => {
+      if (!node.isText) return
+      for (let at = node.text!.indexOf(text); at >= 0; at = node.text!.indexOf(text, at + 1))
+        found.push(pos + at)
+    })
+    ed.commands.setTextSelection(found[occurrence]!)
+  }
+
+  const saved = (ed: Editor) => ed.getMarkdown().trimEnd()
+
+  it('refuses a visual put that would merge a cut heading or code line into another kind', () => {
+    const heading = note('# Title\n\nfirst line\nsecond line\n\nword')
+    caretOn(heading.ed, 'word')
+    press(heading.ed, 'y e')
+    caretOn(heading.ed, 'Title')
+    press(heading.ed, 'V j p')
+    expect(saved(heading.ed)).toBe('word\nsecond line\n\nword')
+    expect(heading.ed.state.doc.firstChild?.type.name).toBe('paragraph')
+
+    for (const markdown of [
+      'z1\n\na\nb\n\n```\nc\nd\n```',
+      'z1\n\n```js\na\nb\n```\n\n```py\nc\nd\n```',
+    ]) {
+      const { ed, feedback } = note(markdown)
+      caretOn(ed, 'z1')
+      press(ed, 'y e')
+      caretOn(ed, 'b')
+      press(ed, 'V j p')
+      expect(saved(ed)).toBe(markdown)
+      expect(feedback).toHaveBeenCalledWith(JOIN)
+    }
+  })
+
+  it('cuts only the highlighted source lines of a list item', () => {
+    const ordered = '1. step one\n   detail\n2. step two'
+    for (const [keys, expected] of [
+      ['V d', '1. step one\n2. step two'],
+      ['d d', '1. step one\n2. step two'],
+    ] as const) {
+      const { ed } = note(ordered)
+      caretOn(ed, 'detail')
+      press(ed, keys)
+      expect(saved(ed)).toBe(expected)
+    }
+    const change = note(ordered)
+    caretOn(change.ed, 'detail')
+    press(change.ed, 'V c')
+    expect(change.ed.state.doc.firstChild?.firstChild?.textContent).toBe('step one\n')
+    expect(change.ed.state.doc.firstChild?.childCount).toBe(2)
+
+    const tasks = note('- [ ] one\n  detail\n- [ ] two')
+    caretOn(tasks.ed, 'detail')
+    press(tasks.ed, '2 d d')
+    expect(saved(tasks.ed)).toBe('- [ ] one')
+  })
+
+  it('does not delete nested descendants outside a visual line selection', () => {
+    const { ed } = note('before\n\n- parent\n  - child')
+    caretOn(ed, 'before')
+    press(ed, 'V j d')
+    expect(saved(ed)).toBe('before\n\n- parent\n  - child')
+  })
+
+  it('cuts a list item with its nested items and puts a yanked one as a sibling', () => {
+    for (const [markdown, expected] of [
+      ['- a\n  - a1\n  - a2\n- b', '- b'],
+      ['- [ ] a\n  - [ ] a1\n- [ ] b', '- [ ] b'],
+      ['1. a\n   1. a1\n2. b', '1. b'],
+      ['- z\n- a\n  - a1', '- z'],
+    ] as const) {
+      for (const keys of ['d d', 'V d', 'V x']) {
+        const { ed, feedback } = note(markdown)
+        caretOn(ed, 'a')
+        press(ed, keys)
+        expect(feedback, `${keys} on ${markdown}`).not.toHaveBeenCalled()
+        expect(saved(ed), `${keys} on ${markdown}`).toBe(expected)
+      }
+    }
+
+    const twoParagraphs = note('- a\n\n  second\n- b')
+    caretOn(twoParagraphs.ed, 'a')
+    press(twoParagraphs.ed, 'd d')
+    expect(saved(twoParagraphs.ed)).toBe('- second\n- b')
+
+    const { ed } = note('- a\n  - n\n- b')
+    caretOn(ed, 'a')
+    press(ed, 'y y')
+    caretOn(ed, 'b')
+    press(ed, 'P')
+    expect(saved(ed)).toBe('- a\n  - n\n- a\n  - n\n- b')
+  })
+
+  const LIST = 'Vim line range does not fit in this list; no text was changed'
+  const MISFIT = 'Vim register does not fit at this position; no text was changed'
+  const MATCHING = 'Vim list register must be pasted into a matching list; no text was changed'
+  const PARENT = '- a\n  - a1\n  - a2\n  - a3\n- b'
+  const MIDDLE = '- top\n  - mid\n    - leaf1\n    - leaf2\n  - mid2\n- end'
+  const YANK_A = ['a', 'y y'] as const
+  type Edit = readonly [string, string, string, string, (readonly [string, string])?]
+
+  function expectEdit([keys, markdown, at, want, yank]: Edit) {
+    const { ed, feedback } = note(markdown)
+    if (yank) {
+      caretOn(ed, yank[0])
+      press(ed, yank[1])
+    }
+    caretOn(ed, at)
+    press(ed, keys)
+    if ([LIST, MISFIT, MATCHING].includes(want)) {
+      expect(feedback).toHaveBeenCalledWith(want)
+      expect(saved(ed)).toBe(markdown)
+      return
+    }
+    expect(feedback).not.toHaveBeenCalled()
+    expect(saved(ed)).toBe(want)
+    expect(ed.state.doc.check()).toBeUndefined()
+    const reloaded = note(saved(ed)).ed
+    expect(reloaded.getJSON()).toEqual(ed.getJSON())
+    expect(saved(reloaded)).toBe(want)
+    const again = note(saved(reloaded)).ed
+    expect(again.getJSON()).toEqual(ed.getJSON())
+    expect(saved(again)).toBe(want)
+    key(ed, 'u')
+    expect(saved(ed)).toBe(markdown)
+  }
+
+  it.for<Edit>([
+    ['V j d', PARENT, 'a', LIST],
+    ['V j j d', PARENT, 'a', LIST],
+    ['d j', PARENT, 'a', LIST],
+    ['V j x', PARENT, 'a', LIST],
+    ['2 d d', MIDDLE, 'mid', LIST],
+    ['V j p', PARENT, 'a', MISFIT, ['b', 'y y']],
+    ['d d', PARENT, 'a', '- b'],
+    ['4 d d', PARENT, 'a', '- b'],
+    ['V j j j d', PARENT, 'a', '- b'],
+    ['d d', MIDDLE, 'mid', '- top\n  - mid2\n- end'],
+    ['3 d d', MIDDLE, 'mid', '- top\n  - mid2\n- end'],
+    ['V p', '- a\n  - n\n- b', 'a', '- b\n- b', ['b', 'y y']],
+  ])('takes a parent item only with its whole subtree: %s on %j', expectEdit)
+
+  it.for<Edit>([
+    ['P', '- a\n  - n', 'a', '- a\n  - n\n- a\n  - n', YANK_A],
+    ['p', '- a\n  - n', 'a', '- a\n  - n\n- a\n  - n', YANK_A],
+    ['p', '- a', 'a', '- a\n- a', YANK_A],
+    ['p', '- a\n  - n\n\nz\n\n- b\n- c', 'b', '- a\n  - n\n\nz\n\n- b\n- a\n  - n\n- c', YANK_A],
+    ['p', '- a\n  - n\n\nz\n\n1. o', 'o', '- a\n  - n\n\nz\n\n1. o\n2. a\n   - n', YANK_A],
+    ['p', '- a\n\nz\n\n- [ ] o', 'o', MATCHING, YANK_A],
+  ])('puts a yanked only item of its list as a sibling: %s on %j', expectEdit)
+
+  it.for<Edit>([
+    ['3 p', 'z\n\n- a', 'z', 'z\n\n- a\n- a\n- a\n- a', YANK_A],
+    ['2 p', '- q\n\nz', 'z', '- q\n\nz\n\n- q\n- q', ['q', 'y y']],
+    ['V p', '- x\n\nz\n\n- a', 'z', '- x\n- a\n- a', YANK_A],
+  ])('puts a list as one list joined to its neighbours: %s on %j', expectEdit)
+
+  const QUOTE = '> q\n\nz'
+  const QUOTES = '> one\n>\n> two\n\nz'
+  it.for<Edit>([
+    ['p', QUOTE, 'q', '> q\n>\n> q\n\nz', ['q', 'y y']],
+    ['P', QUOTE, 'q', '> q\n>\n> q\n\nz', ['q', 'y y']],
+    ['2 p', QUOTE, 'q', '> q\n>\n> q\n>\n> q\n\nz', ['q', 'y y']],
+    ['p', QUOTE, 'z', '> q\n\nz\n\n> q', ['q', 'y y']],
+    ['p', QUOTES, 'one', '> one\n>\n> one\n>\n> two\n>\n> two\n\nz', ['one', 'y j']],
+    ['P', QUOTES, 'two', '> one\n>\n> one\n>\n> two\n>\n> two\n\nz', ['one', 'y j']],
+    [
+      '2 P',
+      QUOTES,
+      'one',
+      '> one\n>\n> two\n>\n> one\n>\n> two\n>\n> one\n>\n> two\n\nz',
+      ['one', 'y j'],
+    ],
+    ['p', QUOTES, 'z', '> one\n>\n> two\n\nz\n\n> one\n>\n> two', ['one', 'y j']],
+  ])('puts a yanked whole quote inside a quote as its lines: %s on %j', expectEdit)
+
+  const quoteItems = (marker: string, at: string, keys: string, lines: string[]) => {
+    const put = Array.from({ length: keys.startsWith('2') ? 2 : 1 }, () => lines).flat()
+    const [first, ...rest] = keys.endsWith('P') ? [...put, at] : [at, ...put]
+    return [`${marker} ${first}`, ...rest].join('\n\n  ')
+  }
+  it.for<Edit>(
+    [
+      ['> q', ['q'], ['q', 'y y']],
+      ['> q1\n> q2', ['q1', 'q2'], ['q1', 'y j']],
+    ].flatMap(([quote, lines, yank]) =>
+      ['p', 'P', '2 p', '2 P'].flatMap((keys) => [
+        [
+          keys,
+          `${quote}\n\n- a\n- b`,
+          'a',
+          `${quote}\n\n${quoteItems('-', 'a', keys, lines as string[])}\n- b`,
+          yank,
+        ] as Edit,
+        [
+          keys,
+          `${quote}\n\n- [ ] a\n- [x] b`,
+          'a',
+          `${quote}\n\n${quoteItems('- [ ]', 'a', keys, lines as string[])}\n- [x] b`,
+          yank,
+        ] as Edit,
+        [
+          keys,
+          `${quote}\n\n- [ ] a\n- [x] b`,
+          'b',
+          `${quote}\n\n- [ ] a\n${quoteItems('- [x]', 'b', keys, lines as string[])}`,
+          yank,
+        ] as Edit,
+      ]),
+    ),
+  )('puts a yanked whole quote on a list item as paragraphs in it: %s on %j', expectEdit)
+
+  it.for<Edit>([
+    ['p', '> q\n\n1. a\n2. b', 'a', '> q\n\n1. a\n\n   q\n2. b', ['q', 'y y']],
+    ['P', '> q\n\n1. a\n2. b', 'a', '> q\n\n1. q\n\n   a\n2. b', ['q', 'y y']],
+  ])('puts a yanked whole quote on a numbered item as a paragraph in it: %s on %j', expectEdit)
+
+  it.for<Edit>([
+    ['p', '> > x\n\nz', 'x', '> > x\n> >\n> > x\n\nz', ['x', 'y y']],
+    ['P', '> > x\n\nz', 'x', '> > x\n> >\n> > x\n\nz', ['x', 'y y']],
+    ['V p', '> > x\n\nz', 'x', '> > x\n\nz', ['x', 'y y']],
+    ['p', '> > x\n\nz', 'z', '> > x\n\nz\n\n> > x', ['x', 'y y']],
+  ])('puts a yanked nested quote at the depth of the line put on: %s on %j', expectEdit)
+
+  it.for<Edit>([
+    ['V j p', '> q1\n> q2\n\n> one', 'q2', '> q1\n> q1\n> q2', ['q1', 'y j']],
+    ['V j p', 'first\n\n> q1\n> q2', 'first', '> q1\n> q2\n> q2', ['q1', 'y j']],
+  ])('puts a yanked whole quote over lines that join blocks as its lines: %s on %j', expectEdit)
+
+  it('cuts lines across a paragraph between the two it joins', () => {
+    expectEdit(['d 2 j', 'a  \nb\n\nmid\n\nc\nd', 'b', 'a  \nd'])
+  })
+
+  it('keeps the separator after the line before a cut that joins two blocks', () => {
+    for (const markdown of ['a  \nb\n\nc\nd', 'a\nb\n\nc  \nd']) {
+      const { ed } = note(markdown)
+      caretOn(ed, 'b')
+      press(ed, 'd j')
+      expect(saved(ed)).toBe(`${markdown.split('b')[0]}d`)
+    }
+  })
+
+  it('puts a yanked list after a paragraph into the list that follows it', () => {
+    const { ed, feedback } = note('z\n\n- a')
+    caretOn(ed, 'a')
+    press(ed, 'y y')
+    caretOn(ed, 'z')
+    press(ed, 'p')
+    expect(feedback).not.toHaveBeenCalled()
+    expect(saved(ed)).toBe('z\n\n- a\n- a')
+    expect(note(saved(ed)).ed.getJSON()).toEqual(ed.getJSON())
+  })
+
+  it('refuses a visual put that would pull a quote line out of its quote', () => {
+    const markdown = 'z\n\na\nb\n\n> c\n> d'
+    const { ed, feedback } = note(markdown)
+    caretOn(ed, 'z')
+    press(ed, 'y y')
+    caretOn(ed, 'b')
+    press(ed, 'V j p')
+    expect(saved(ed)).toBe(markdown)
+    expect(feedback).toHaveBeenCalledWith(JOIN)
+  })
+
+  it('puts a yanked paragraph over one source line inside a wrapped paragraph', () => {
+    const { ed } = note('z\n\na\nb\nc')
+    caretOn(ed, 'z')
+    press(ed, 'y y')
+    caretOn(ed, 'b')
+    press(ed, 'V p')
+    expect(saved(ed)).toBe('z\n\na\nz\nc')
+  })
+
+  it('does nothing for dj on the last line or dk on the first line', () => {
+    for (const [text, keys] of [
+      ['a', 'd k'],
+      ['b', 'd j'],
+    ] as const) {
+      const { ed } = note('a\nb')
+      caretOn(ed, text)
+      press(ed, keys)
+      expect(saved(ed)).toBe('a\nb')
+    }
+  })
+
+  it('puts a yanked source line under a line as a source line, and under a heading as a paragraph', () => {
+    const plain = note('x\n\none\ntwo')
+    caretOn(plain.ed, 'two')
+    press(plain.ed, 'y y')
+    caretOn(plain.ed, 'x')
+    press(plain.ed, 'p')
+    expect(saved(plain.ed)).toBe('x\ntwo\n\none\ntwo')
+
+    const heading = note('# T\n\na\nb')
+    caretOn(heading.ed, 'b')
+    press(heading.ed, 'y y')
+    caretOn(heading.ed, 'T')
+    press(heading.ed, 'p')
+    expect(saved(heading.ed)).toBe('# T\n\nb\n\na\nb')
+  })
+
+  it('changes a heading and the first line of a wrapped paragraph without joining them', () => {
+    for (const keys of ['c j', 'V j c']) {
+      const { ed, feedback } = note('# T\n\na\nb')
+      caretOn(ed, 'T')
+      press(ed, keys)
+      expect(feedback).not.toHaveBeenCalled()
+      expect(ed.view.dom.dataset.vimMode).toBe('insert')
+      expect(ed.state.doc.toJSON().content).toEqual([
+        { type: 'heading', attrs: { level: 1 } },
+        { type: 'paragraph', content: [{ type: 'text', text: 'b' }] },
+      ])
+    }
+  })
+
+  it('runs a visual x through the same line rule as d and yanks what it deletes', () => {
+    const markdown = 'a\nb\n\n> c\n> d'
+    const refused = note(markdown)
+    caretOn(refused.ed, 'b')
+    press(refused.ed, 'V j x')
+    expect(saved(refused.ed)).toBe(markdown)
+    expect(refused.feedback).toHaveBeenCalledWith(JOIN)
+
+    const middle = note('a\nb\nc')
+    caretOn(middle.ed, 'b')
+    press(middle.ed, 'V x')
+    expect(saved(middle.ed)).toBe('a\nc')
+    press(middle.ed, 'p')
+    expect(saved(middle.ed)).toBe('a\nc\nb')
+
+    const charwise = note('abc')
+    caretOn(charwise.ed, 'b')
+    press(charwise.ed, 'v x')
+    expect(saved(charwise.ed)).toBe('ac')
+  })
+
+  const contexts = [
+    ['inside one wrapped paragraph', 'a\nb\nc', 'b', 'V'],
+    ['cutting two wrapped paragraphs', 'a\nb\n\nc\nd', 'b', 'V j'],
+    ['heading and paragraph', '# T\n\na\nb', 'T', 'V j'],
+    ['paragraph and quote', 'a\nb\n\n> c\n> d', 'b', 'V j'],
+    ['quote and paragraph', '> a\n> b\n\nc\nd', 'b', 'V j'],
+    ['paragraph and code', 'a\nb\n\n```\nc\nd\n```', 'b', 'V j'],
+    ['two code languages', '```js\na\nb\n```\n\n```py\nc\nd\n```', 'b', 'V j'],
+    ['part of a list item', '- a\n  b\n- c', 'b', 'V'],
+    ['a whole list item', '- a\n- b\n- c', 'b', 'V'],
+    ['across two list items', '- a\n  b\n- c\n  d', 'b', 'V j'],
+    ['first to last line of the note', 'a\n\nb\nc', 'a', 'V G'],
+  ] as const
+  const commands = {
+    d: { register: '', keys: 'd' },
+    c: { register: '', keys: 'c Escape' },
+    y: { register: '', keys: 'y' },
+    x: { register: '', keys: 'x' },
+    'p chars': { register: 'y e', keys: 'p' },
+    'p lines': { register: 'j y y', keys: 'p' },
+    'p blocks': { register: 'y y', keys: 'p' },
+  } as const
+  const unchanged = 'unchanged'
+  const expected: Record<(typeof contexts)[number][0], Record<keyof typeof commands, string>> = {
+    'inside one wrapped paragraph': {
+      d: 'a\nc',
+      c: 'a\n\nc',
+      y: unchanged,
+      x: 'a\nc',
+      'p chars': 'a\nzz\nc',
+      'p lines': 'a\nq1\nc',
+      'p blocks': 'a\nzz\nc',
+    },
+    'cutting two wrapped paragraphs': {
+      d: 'a\nd',
+      c: 'a\n\nd',
+      y: unchanged,
+      x: 'a\nd',
+      'p chars': 'a\nzz\nd',
+      'p lines': 'a\nq1\nd',
+      'p blocks': 'a\nzz\nd',
+    },
+    'heading and paragraph': {
+      d: 'b',
+      c: '\n\nb',
+      y: unchanged,
+      x: 'b',
+      'p chars': 'zz\nb',
+      'p lines': 'q1\nb',
+      'p blocks': 'zz\nb',
+    },
+    'paragraph and quote': {
+      d: JOIN,
+      c: JOIN,
+      y: unchanged,
+      x: JOIN,
+      'p chars': JOIN,
+      'p lines': JOIN,
+      'p blocks': JOIN,
+    },
+    'quote and paragraph': {
+      d: '> a\n> d',
+      c: '> a\n>\n> d',
+      y: unchanged,
+      x: '> a\n> d',
+      'p chars': '> a\n> zz\n> d',
+      'p lines': '> a\n> q1\n> d',
+      'p blocks': '> a\n> zz\n> d',
+    },
+    'paragraph and code': {
+      d: JOIN,
+      c: JOIN,
+      y: unchanged,
+      x: JOIN,
+      'p chars': JOIN,
+      'p lines': JOIN,
+      'p blocks': JOIN,
+    },
+    'two code languages': {
+      d: JOIN,
+      c: JOIN,
+      y: unchanged,
+      x: JOIN,
+      'p chars': JOIN,
+      'p lines': JOIN,
+      'p blocks': JOIN,
+    },
+    'part of a list item': {
+      d: '- a\n- c',
+      c: '- a\n\n- c',
+      y: unchanged,
+      x: '- a\n- c',
+      'p chars': '- a\n  zz\n- c',
+      'p lines': '- a\n  q1\n- c',
+      'p blocks': '- a\n  zz\n- c',
+    },
+    'a whole list item': {
+      d: '- a\n- c',
+      c: '- a\n- \n- c',
+      y: unchanged,
+      x: '- a\n- c',
+      'p chars': '- a\n- zz\n- c',
+      'p lines': '- a\n- q1\n- c',
+      'p blocks': '- a\n- zz\n- c',
+    },
+    'across two list items': {
+      d: '- a\n  d',
+      c: '- a\n\n  d',
+      y: unchanged,
+      x: '- a\n  d',
+      'p chars': '- a\n  zz\n  d',
+      'p lines': '- a\n  q1\n  d',
+      'p blocks': '- a\n  zz\n  d',
+    },
+    'first to last line of the note': {
+      d: '',
+      c: '',
+      y: unchanged,
+      x: '',
+      'p chars': 'zz',
+      'p lines': 'q1',
+      'p blocks': 'zz',
+    },
+  }
+
+  it.each(contexts)(
+    'applies one line rule to every command: %s',
+    (context, markdown, at, select) => {
+      for (const [command, { register, keys }] of Object.entries(commands)) {
+        const { ed, feedback } = note('zz\n\nq1\nq2')
+        ed.commands.setTextSelection(1)
+        press(ed, register)
+        ed.commands.setContent(markdown, { contentType: 'markdown' })
+        const before = saved(ed)
+        caretOn(ed, at)
+        press(ed, `${select} ${keys}`)
+        expect(ed.state.doc.check()).toBeUndefined()
+        const want = expected[context][command as keyof typeof commands]
+        if (want === JOIN) {
+          expect(feedback, command).toHaveBeenCalledWith(JOIN)
+          expect(saved(ed), command).toBe(before)
+        } else {
+          expect(feedback, command).not.toHaveBeenCalled()
+          expect(saved(ed), command).toBe(want === unchanged ? before : want)
+        }
+      }
+    },
+  )
 })

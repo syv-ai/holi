@@ -48,6 +48,9 @@ import { useErrorToast } from '../use-error-toast'
 import { NavUser } from './nav-user'
 import { replyTarget, useMail, type DraftSummary } from './use-mail'
 import { consumeMailNavigationAtom, mailNavigationRequestAtom } from '../mail-navigation'
+import { useTimeFormat } from '../calendar/calendar-settings'
+import { scheduledStatus, sendTime } from '../scheduled-send-copy'
+import { scheduledReviewAtom } from './use-scheduled-sends'
 import { requestNewEventAtom } from '../new-event-request'
 
 const keepOpen = () => undefined
@@ -324,6 +327,43 @@ function MailAccountShell({
       },
     })
   }, [composition?.identity, store])
+
+  const clock = useTimeFormat()
+  const scheduledNote = (draftId: string | undefined): string | undefined => {
+    const entry = draftId === undefined ? undefined : mail.scheduled.of(draftId)
+    if (entry === undefined) return undefined
+    return entry.state === 'scheduled'
+      ? `Scheduled for ${sendTime(entry.sendAt, clock)}.`
+      : scheduledStatus(entry, clock)
+  }
+  const review = useAtomValue(scheduledReviewAtom)
+  const showScheduled = useRef<() => void>(() => undefined)
+  showScheduled.current = () => {
+    void navigate(() => {
+      mail.setFolder('scheduled')
+      mail.setUnreadOnly(false)
+      mail.closeThread()
+    })
+  }
+  useEffect(() => {
+    if (review === null || review.remote !== remote || accountLoading) return
+    if (account === null) {
+      store.set(scheduledReviewAtom, null)
+      showScheduled.current()
+      return
+    }
+    if (currentSub !== review.connectionId) {
+      void store.set(selectGoogleAccountGuardedAtom, {
+        sub: review.connectionId,
+        isCurrent: () =>
+          store.get(activeRemoteAtom) === review.remote &&
+          store.get(scheduledReviewAtom) === review,
+      })
+      return
+    }
+    store.set(scheduledReviewAtom, null)
+    showScheduled.current()
+  }, [review, remote, account, accountLoading, currentSub, store])
 
   const navigateToInbox = useRef<() => void>(() => undefined)
   navigateToInbox.current = () => {
@@ -614,6 +654,16 @@ function MailAccountShell({
         sendAs={mail.sendAs}
         suggestions={mail.contacts}
         onSent={() => finishComposition(composition.identity, true)}
+        onScheduled={(sendAt) => {
+          finishComposition(composition.identity, false)
+          mail.scheduled.reload()
+          toast.success(`Scheduled to send ${sendTime(sendAt, clock)}.`)
+        }}
+        scheduledNote={scheduledNote(composition.draftId)}
+        mayHaveGone={
+          composition.draftId !== undefined &&
+          mail.scheduled.of(composition.draftId)?.hold === 'unconfirmed'
+        }
         onDiscarded={() => finishComposition(composition.identity, false)}
         onClose={() => finishComposition(composition.identity, false)}
         onReconnect={openConnections}
@@ -649,7 +699,7 @@ function MailAccountShell({
         })
       }}
       onCompose={() => startCompose()}
-      onOpenDraft={openDraft}
+      onOpenDraft={startCompose}
       onOpenConnections={openConnections}
       catchUp={catchUp}
       threadActions={threadActions}

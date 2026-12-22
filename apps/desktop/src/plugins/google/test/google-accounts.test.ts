@@ -751,7 +751,7 @@ describe('a grant that lands after it was let go', () => {
   const TOKEN_URL = 'https://oauth2.googleapis.com/token'
   const REVOKE = 'https://oauth2.googleapis.com/revoke'
 
-  async function hangingExchange() {
+  async function hangingExchange(clients: GoogleClientStore = memoryClients(null)) {
     let state = ''
     let release = () => {}
     let exchanging = () => {}
@@ -760,7 +760,7 @@ describe('a grant that lands after it was let go', () => {
     const accounts = await createGoogleAccounts({
       store,
       vaults: createVaultAccounts(join(dir, 'google-vault-accounts.json')),
-      clients: memoryClients(null),
+      clients,
       env: {},
       listen: async () => ({
         port: 45123,
@@ -858,6 +858,26 @@ describe('a grant that lands after it was let go', () => {
     expect(await outcome).toEqual({ kind: 'cancelled' })
     expect(rig.revoked).toEqual(['rt-new'])
     expect(rig.accounts.list(VAULT)).toEqual([])
+  })
+
+  it('leaves a waiting connect alone when the client change could not be saved', async () => {
+    const clients = memoryClients(null)
+    const rig = await hangingExchange(clients)
+    const flow = await rig.accounts.connect(VAULT)
+    const outcome = flow.wait()
+    await rig.atGoogle
+
+    clients.writeVault = async () => {
+      throw new Error('synthetic disk refusal')
+    }
+    await expect(
+      rig.accounts.setClient(VAULT, { id: 'own.apps.googleusercontent.com', secret: 's' }),
+    ).rejects.toThrow('synthetic disk refusal')
+    rig.release()
+
+    expect((await outcome).kind).toBe('granted')
+    expect(rig.revoked).toEqual([])
+    expect(rig.accounts.list(VAULT)).toHaveLength(1)
   })
 
   it('does not accept consent cancelled before it was stored', async () => {

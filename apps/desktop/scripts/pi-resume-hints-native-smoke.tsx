@@ -17,7 +17,13 @@ import {
   type AgentSession,
   type AgentTerminal,
 } from '../src/plugins/agent/renderer/state/sessions'
-import { discoverHostHintTargets, type HostHintTarget } from '../src/renderer/src/lib/host-hints'
+import {
+  activateHostHint,
+  captureHostHintAdapters,
+  discoverHostHintTargets,
+  hostHintsUnchanged,
+  type HostHintTarget,
+} from '../src/renderer/src/lib/host-hints'
 import '../src/renderer/src/index.css'
 
 const store = createStore()
@@ -35,14 +41,40 @@ type Controls = {
   mounted?: boolean
   path?: 'surface' | 'agents'
   theme?: 'light' | 'dark'
+  compact?: boolean
 }
-const keyEvents: Array<{ key: string; trusted: boolean }> = []
-window.addEventListener(
-  'keydown',
-  (event) => keyEvents.push({ key: event.key, trusted: event.isTrusted }),
-  true,
-)
+const keyEvents: Array<{
+  type: 'keydown' | 'keyup'
+  key: string
+  code: string
+  modifiers: { alt: boolean; ctrl: boolean; meta: boolean; shift: boolean }
+  trusted: boolean
+  target: string
+  terminalId: string | null
+}> = []
+const recordKeyEvent = (event: KeyboardEvent) => {
+  const target = event.target instanceof HTMLTextAreaElement ? event.target : null
+  keyEvents.push({
+    type: event.type as 'keydown' | 'keyup',
+    key: event.key,
+    code: event.code,
+    modifiers: {
+      alt: event.altKey,
+      ctrl: event.ctrlKey,
+      meta: event.metaKey,
+      shift: event.shiftKey,
+    },
+    trusted: event.isTrusted,
+    target: target ? 'terminal' : 'other',
+    terminalId:
+      target?.closest('[data-session-terminal]')?.getAttribute('data-session-terminal') ?? null,
+  })
+}
+window.addEventListener('keydown', recordKeyEvent, true)
+window.addEventListener('keyup', recordKeyEvent, true)
 let remembered: HostHintTarget | undefined
+let rememberedDiscovery: HostHintTarget[] = []
+let admittedDiscovery: HostHintTarget[] = []
 const targets = () => {
   const pane = document.querySelector<HTMLElement>('[data-pane]')
   return pane ? discoverHostHintTargets(pane) : []
@@ -51,6 +83,9 @@ const fixture = window as unknown as {
   piHintFixture(value: Controls): void
   piHintFixtureState(): unknown
   piHintRemember(): boolean
+  piHintRememberedCurrent(): boolean
+  piHintAdmit(): boolean
+  piHintAdmittedCurrent(): boolean
   piHintActivateRemembered(): boolean | Promise<boolean>
 }
 fixture.piHintFixtureState = () => ({
@@ -59,18 +94,41 @@ fixture.piHintFixtureState = () => ({
   keyEvents,
   targets: targets().map(({ label, token }) => ({ label, token })),
   text: document.querySelector('[data-session-terminal]')?.textContent,
+  account: store.get(sessionAtom),
+  remote: store.get(activeRemoteAtom),
+  path: document.querySelector<HTMLElement>('[data-fixture-path]')?.dataset.fixturePath,
+  theme: document.documentElement.dataset.theme,
+  displayedTerminalId:
+    document.querySelector<HTMLElement>('[data-session-terminal]')?.dataset.sessionTerminal,
 })
+fixture.piHintAdmit = () => {
+  admittedDiscovery = targets()
+  return (
+    admittedDiscovery.some(
+      (target) => target.adapter && target.label === 'https://example.invalid/fixture',
+    ) && hostHintsUnchanged(admittedDiscovery)
+  )
+}
+fixture.piHintAdmittedCurrent = () =>
+  admittedDiscovery.length > 0 && hostHintsUnchanged(admittedDiscovery)
 fixture.piHintRemember = () => {
-  remembered = targets().find(
+  const pane = document.querySelector<HTMLElement>('[data-pane]')
+  if (!pane) return false
+  captureHostHintAdapters(pane)
+  rememberedDiscovery = discoverHostHintTargets(pane)
+  remembered = rememberedDiscovery.find(
     (target) => target.adapter && target.label === 'https://example.invalid/fixture',
   )
   return Boolean(remembered)
 }
-fixture.piHintActivateRemembered = () => remembered?.adapter?.activate(remembered) ?? false
+fixture.piHintRememberedCurrent = () =>
+  remembered && rememberedDiscovery.length > 0 ? hostHintsUnchanged(rememberedDiscovery) : false
+fixture.piHintActivateRemembered = () => (remembered ? activateHostHint(remembered) : false)
 function Fixture() {
   const [live, setLive] = useState<LiveState | null>(null)
   const [mounted, setMounted] = useState(false)
   const [path, setPath] = useState<'surface' | 'agents'>('surface')
+  const [compact, setCompact] = useState(false)
   useShortcutDispatcher()
   useEffect(
     () =>
@@ -89,16 +147,28 @@ function Fixture() {
     if (value.mounted !== undefined) setMounted(value.mounted)
     if (value.path !== undefined) setPath(value.path)
     if (value.theme !== undefined) document.documentElement.dataset.theme = value.theme
+    if (value.compact !== undefined) setCompact(value.compact)
   }
   return (
     <TooltipProvider>
-      <div className="flex h-screen flex-col" data-pane="primary" data-pane-focused="true">
+      <div
+        className="flex h-screen flex-col"
+        data-pane="primary"
+        data-pane-focused="true"
+        data-fixture-path={path}
+      >
         <div className="flex shrink-0 items-center gap-2 px-4 py-2">
           <Button id="host-focus" variant="quiet">
             Native Pi resume acceptance
           </Button>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div
+          className={
+            compact
+              ? 'flex h-72 w-[640px] shrink-0 flex-col overflow-hidden'
+              : 'flex min-h-0 flex-1 flex-col'
+          }
+        >
           {mounted &&
             live?.terminalId &&
             (path === 'surface' ? (

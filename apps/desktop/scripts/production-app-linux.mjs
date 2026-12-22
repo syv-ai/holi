@@ -62,7 +62,7 @@ export async function runLinuxProductionWorker({
     await mkdir(dirname(resolve(evidence)), { recursive: true })
     await mkdir(resolve(evidence), { recursive: false })
     evidenceOwned = true
-    if (scenario === 'claude-inbox') {
+    if (['claude-inbox', 'claude-banner', 'claude-print-job'].includes(scenario)) {
       claudeInstall = await stageProductionClaude({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -74,7 +74,15 @@ export async function runLinuxProductionWorker({
         run: (command, args, options) => owned.run(command, args, options),
         signal: bounded,
       })
-    } else if (['codex-inbox', 'codex-banner', 'codex-inbox-resume'].includes(scenario)) {
+    } else if (
+      [
+        'codex-inbox',
+        'codex-inbox-competing',
+        'codex-banner',
+        'codex-job-banner',
+        'codex-inbox-resume',
+      ].includes(scenario)
+    ) {
       codexInstall = await stageProductionCodex({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -99,7 +107,14 @@ export async function runLinuxProductionWorker({
       { signal: bounded, timeoutMs: 30000 },
     )
     await chmod(policy, 0o700)
-    const display = ['codex-banner', 'pi-banner', 'desktop-bootstrap'].includes(scenario)
+    const display = [
+      'claude-banner',
+      'claude-print-job',
+      'codex-banner',
+      'codex-job-banner',
+      'pi-banner',
+      'desktop-bootstrap',
+    ].includes(scenario)
       ? null
       : await startOwnedLinuxDisplay({
           runtime,
@@ -175,9 +190,13 @@ export async function runLinuxProductionWorker({
             resolve(evidence),
             ...([
               'claude-inbox',
+              'claude-banner',
+              'claude-print-job',
               'codex-inbox',
+              'codex-inbox-competing',
               'pi-inbox',
               'codex-banner',
+              'codex-job-banner',
               'pi-banner',
               'codex-inbox-resume',
               'pi-inbox-resume',
@@ -241,6 +260,7 @@ export async function runLinuxProductionWorker({
       (result.status !== 'passed' ||
         !result.cleanup?.confirmed ||
         !result.cleanup.runtimeRemovalDeferred ||
+        (claudeInstall && !result.cleanup.claudeTransportClosed) ||
         (codexInstall && !result.cleanup.codexTransportClosed) ||
         (piInstall && !result.cleanup.piTransportClosed))
     )
@@ -314,7 +334,7 @@ export async function runLinuxProductionWorker({
         result.cleanup?.claudeTransportClosed ??
         result.cleanup?.codexTransportClosed ??
         result.cleanup?.piTransportClosed
-      const codexDrainage =
+      const nativeDrainage =
         (claudeInstall || codexInstall || piInstall) &&
         workerStarted &&
         (orderlyTransport !== undefined || !result.cleanup)
@@ -326,10 +346,11 @@ export async function runLinuxProductionWorker({
           : undefined
       result.workerCleanup = {
         confirmed: drained,
-        ...(codexDrainage
+        ...(nativeDrainage
           ? {
-              codexDrainage: codexInstall ? codexDrainage : undefined,
-              piDrainage: piInstall ? codexDrainage : undefined,
+              claudeDrainage: claudeInstall ? nativeDrainage : undefined,
+              codexDrainage: codexInstall ? nativeDrainage : undefined,
+              piDrainage: piInstall ? nativeDrainage : undefined,
             }
           : {}),
         runtimeRemoved: removed,

@@ -4,7 +4,7 @@ import { emptyVaultSnapshot, type VaultSnapshot } from '@holi/shared'
 import type { MailMarkerPreferences } from '../shared/mail-markers'
 import { resolveArgv } from '../../../main/bridge/cli'
 import { projectJsonFields } from '../../../main/bridge/json-fields'
-import type { CapabilityError } from '../../../main/capabilities/error'
+import { CapabilityError } from '../../../main/capabilities/error'
 import { createCapabilityRegistry, type Door } from '../../../main/capabilities/registry'
 import { noCoreServices } from '../../../main/capabilities/services'
 import type { GoogleAccountsManager, GoogleAccountsOverview } from '../main/accounts'
@@ -24,6 +24,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fenceThread } from '../main/untrusted'
 import type { GoogleData } from '../main/data'
+import type { ScheduledSends } from '../main/scheduled-send'
 import { GoogleSession } from '../main/session'
 import type { StoredGoogleAuth } from '../main/token-store'
 
@@ -54,6 +55,7 @@ interface RigOptions {
   chooseLocalMailFiles?: (window: Electron.BrowserWindow | null) => Promise<string[] | null>
   getWindow?: () => Electron.BrowserWindow | null
   presentationLease?: () => () => boolean
+  scheduledSends?: ScheduledSends
 }
 
 function rig({
@@ -66,6 +68,7 @@ function rig({
   chooseLocalMailFiles,
   getWindow,
   presentationLease,
+  scheduledSends,
   settings = {
     read: async () => ({ calendars: {}, imageSenders: [], imagesFromAllSenders: false }),
     write: async () => {},
@@ -121,6 +124,7 @@ function rig({
     chooseLocalMailFiles,
     getWindow,
     presentationLease,
+    ...(scheduledSends === undefined ? {} : { scheduledSends }),
     settings,
   })
   registry.register(GOOGLE_NAMESPACES, capabilities)
@@ -1186,6 +1190,62 @@ describe('the composer', () => {
       expect(calls).toEqual([])
     },
   )
+
+  it.each([
+    ['send', { mail: MAIL, draftId: 'd-1' }],
+    ['discardDraft', { draftId: 'd-1' }],
+  ])('takes %s of a draft through the claim on its schedule', async (name, params) => {
+    const leaving = vi.fn(async (_sub: string, _draft: string, _how: string, work: () => unknown) =>
+      work(),
+    )
+    const { call, calls } = rig({ scheduledSends: { leaving } as unknown as ScheduledSends })
+    await call(name, params)
+    expect(leaving.mock.calls[0]!.slice(0, 3)).toEqual([
+      'sub-1',
+      'd-1',
+      name === 'send' ? 'send' : 'discard',
+    ])
+    expect(calls.map((entry) => entry.name)).toContain(
+      name === 'send' ? 'sendMail' : 'discardDraft',
+    )
+  })
+
+  it('passes on that the person was told the mail may have gone, only when they were', async () => {
+    const leaving = vi.fn(
+      async (_s: string, _d: string, _h: string, work: () => unknown, _o?: unknown) => work(),
+    )
+    const { call } = rig({ scheduledSends: { leaving } as unknown as ScheduledSends })
+    await call('send', { mail: MAIL, draftId: 'd-1' })
+    await call('send', { mail: MAIL, draftId: 'd-1', mayHaveGone: true })
+    expect(leaving.mock.calls.map((args) => args[4])).toEqual([
+      { mayHaveGone: false },
+      { mayHaveGone: true },
+    ])
+  })
+
+  it('hands the renderer what is held and not yet announced, once it asks', async () => {
+    const announceHeld = vi
+      .fn()
+      .mockResolvedValueOnce([{ connectionId: 'sub-2' }, { connectionId: 'sub-1' }])
+      .mockResolvedValue([])
+    const { call } = rig({ scheduledSends: { announceHeld } as unknown as ScheduledSends })
+    expect(await call('announceHeldScheduled', {})).toEqual({ count: 2, connectionId: 'sub-2' })
+    expect(await call('announceHeldScheduled', {})).toBeNull()
+    expect(announceHeld).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['send', { mail: MAIL, draftId: 'd-1' }],
+    ['discardDraft', { draftId: 'd-1' }],
+  ])('does not %s a draft the schedule refuses to hand over', async (name, params) => {
+    const leaving = vi.fn(async () => {
+      throw new CapabilityError('CONFLICT', 'being sent')
+    })
+    const { call, calls } = rig({ scheduledSends: { leaving } as unknown as ScheduledSends })
+    await expect(call(name, params)).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(calls.map((entry) => entry.name)).not.toContain('sendMail')
+    expect(calls.map((entry) => entry.name)).not.toContain('discardDraft')
+  })
 
   it.each([
     ['draftBody', { id: 'd-1' }],

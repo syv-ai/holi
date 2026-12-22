@@ -110,6 +110,7 @@ export async function createGoogleAccounts(
     return next
   }
   const clientEpochs = new Map<string, number>()
+  const clientChanges = new Map<string, number>()
   let switching: Promise<void> | null = null
   const own: GoogleClient | null = (await deps.clients?.read()) ?? null
   const vaultClients = new Map<string, GoogleClient | null>()
@@ -515,6 +516,7 @@ export async function createGoogleAccounts(
           reservation.cancelled ||
           startingVaultEpoch !== (vaultEpochs.get(remote) ?? 0) ||
           epoch !== (clientEpochs.get(remote) ?? 0) ||
+          (clientChanges.get(remote) ?? 0) > 0 ||
           connecting?.id !== reservation.id ||
           (startingAccountEpochs.get(sub) ?? 0) !== accountEpoch(sub)
         if (stale() || revocationFences.has(subjectDigest(tokens.sub))) {
@@ -752,9 +754,7 @@ export async function createGoogleAccounts(
       const clients = deps.clients
       if (clients === undefined)
         return Promise.reject(new Error('no store for an own Google client'))
-      const epoch = clientEpochs.get(remote) ?? 0
-      clientEpochs.set(remote, epoch + 1)
-      if (connecting?.remote === remote) cancelFlow()
+      clientChanges.set(remote, (clientChanges.get(remote) ?? 0) + 1)
       const change = (switching ?? Promise.resolve()).then(async () => {
         await ensureVaultClient(remote)
         return serialize(async () => {
@@ -789,12 +789,14 @@ export async function createGoogleAccounts(
           accounts = migrated
           vaultClients.set(remote, next)
           loadedVaultClients.add(remote)
+          clientEpochs.set(remote, (clientEpochs.get(remote) ?? 0) + 1)
+          if (connecting?.remote === remote) cancelFlow()
         })
       })
-      switching = change.then(
-        () => undefined,
-        () => undefined,
-      )
+      const changed = () => {
+        clientChanges.set(remote, (clientChanges.get(remote) ?? 1) - 1)
+      }
+      switching = change.then(changed, changed)
       return change
     },
   }

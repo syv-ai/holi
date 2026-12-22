@@ -32,6 +32,7 @@ import { appModeAtom } from '@/state/app-mode'
 import { folderSurfacesAtom, runningPluginsAtom } from '@/state/plugins'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { loadVaultSettingsAtom, vaultSettingsAtom } from '@/state/settings'
+import { ShareConfirm } from './share-confirm'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
 import {
   closesSplit,
@@ -786,6 +787,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
           onOpenScratchpad={openScratchpad}
         />
         <ShortcutsDialog />
+        <ShareConfirm />
         <ConfirmDialog
           open={pendingClose !== null && pendingClose.remote === remote}
           onOpenChange={(open) => {

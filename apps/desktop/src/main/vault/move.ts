@@ -2,8 +2,10 @@ import { readFile } from 'node:fs/promises'
 import { rewriteWikiLinksMulti, vaultRelPath } from '@holi/shared'
 import { moveNoteComments } from './note-comments'
 import { isScratchpadPath } from './scratchpad'
+import { refuseUnconfirmedShare, type PathMove } from './share-guard'
 import {
   absPathFor,
+  carryFolder,
   listFiles,
   lockPath,
   removeDocFile,
@@ -37,8 +39,19 @@ export async function relinkNote(
   })
 }
 
-export function moveNotes(root: string, moves: { from: string; to: string }[]): Promise<Moved> {
-  return oneMoveAtATime(() => moveNow(root, moves))
+export function moveNotes(
+  root: string,
+  moves: PathMove[],
+  { share, folders = [] }: { share: boolean; folders?: PathMove[] },
+): Promise<Moved> {
+  return oneMoveAtATime(async () => {
+    await refuseUnconfirmedShare(root, share, moves, folders)
+    const moved = await moveNow(root, moves)
+    for (const folder of folders) {
+      await carryFolder(root, vaultRelPath(folder.from), vaultRelPath(folder.to))
+    }
+    return moved
+  })
 }
 
 async function moveNow(root: string, moves: { from: string; to: string }[]): Promise<Moved> {

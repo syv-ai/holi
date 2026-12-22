@@ -39,7 +39,7 @@ export async function sweepDaily(
       await removeDocFile(root, vaultRelPath(path))
       deleted += 1
     } else {
-      await renameNote(root, path, `journal/${path}`)
+      await renameNote(root, path, `journal/${path}`, { share: false })
       archived += 1
     }
   }

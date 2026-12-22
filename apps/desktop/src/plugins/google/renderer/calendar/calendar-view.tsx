@@ -504,7 +504,14 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       if (calendar.status.kind === 'ready') {
         handledCalendarNavigation.current = calendarNavigation.id
         consumeCalendarNavigation(calendarNavigation.id)
-        toast.info('This event is no longer available in this calendar.')
+        const targetCalendar = calendar.calendars.find(
+          (entry) => entry.id === calendarNavigation.calendarId,
+        )
+        toast.info(
+          targetCalendar?.enabled === false
+            ? `“${targetCalendar.name}” is hidden. Enable it in Calendars, then open the event again.`
+            : 'This event is not shown. Check that its calendar is enabled in Calendars, then try again.',
+        )
       }
       return
     }
@@ -554,6 +561,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     calendar.liveWindow,
     calendar.liveBindingRevision,
     calendar.status,
+    calendar.calendars,
     calendar.events,
     calendar.sourceGeneration,
     ownCalendarId,

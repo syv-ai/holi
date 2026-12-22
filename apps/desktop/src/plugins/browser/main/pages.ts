@@ -30,6 +30,8 @@ import { COOKIE_BANNER_SCRIPT } from './cookie-banner-source'
 import { createChildFrameVim } from './child-frame-vim'
 import { installBrowserAdBlocking } from './ad-blocking'
 import { createCookieBanners } from './cookie-banners'
+import type { BrowserZoom } from './zoom'
+import type { ZoomStep } from '../shared/zoom'
 
 const PARTITION = 'persist:holi-browser'
 const WORLD = 1017
@@ -65,6 +67,7 @@ export interface PagesDeps {
     attachment?: () => boolean,
   ): void
   hints?(event: PageHintEvent, attachment?: () => boolean): void
+  zoom?: BrowserZoom
 }
 
 const toSystem = (url: string): void => void shell.openExternal(url)
@@ -121,7 +124,6 @@ interface Tab {
   cookieBanners: ReturnType<typeof createCookieBanners>
   preflight: Promise<void>
   preflightDone: boolean
-  navigationRevision: number
   vimEnabled: boolean
   vimFocusedFrame: object | null
   hintRequest: number
@@ -242,6 +244,20 @@ const gone = (ref: number): CapabilityError =>
   )
 
 const PAGE_KEYS = new Set(['a', 'c', 'v', 'x', 'z', 'y'])
+
+const ZOOM_CHARACTERS: Readonly<Record<string, ZoomStep>> = { '+': 'in', '-': 'out' }
+
+const ZOOM_CODES: Readonly<Record<string, ZoomStep>> = {
+  Equal: 'in',
+  NumpadAdd: 'in',
+  Minus: 'out',
+  NumpadSubtract: 'out',
+  Digit0: 'reset',
+  Numpad0: 'reset',
+}
+
+const zoomStepFor = (input: { key: string; code: string }): ZoomStep | undefined =>
+  ZOOM_CHARACTERS[input.key] ?? ZOOM_CODES[input.code]
 
 export function createPages(deps: PagesDeps): Pages & {
   setSplitFocus(context: SplitFocusContext | null): void
@@ -1211,12 +1227,22 @@ export function createPages(deps: PagesDeps): Pages & {
     await delay(SETTLE_MS)
   }
 
+  function applyZoom(tab: Tab): void {
+    const wc = tab.view.webContents
+    const factor = deps.zoom?.factor() ?? 1
+    if (wc.isDestroyed() || Math.abs(wc.getZoomFactor() - factor) < 0.001) return
+    wc.setZoomFactor(factor)
+    revokeHints(tab)
+  }
+
+  function zoom(step?: ZoomStep): number {
+    if (deps.zoom === undefined) return 1
+    return step === undefined ? deps.zoom.factor() : deps.zoom.step(step)
+  }
+
   async function load(tab: Tab, url: string): Promise<PageInfo> {
     current = tab.id
-    const revision = ++tab.navigationRevision
-    await tab.preflight
-    if (isLive(tab) && revision === tab.navigationRevision)
-      await Promise.race([tab.view.webContents.loadURL(url).catch(() => {}), delay(LOAD_MS)])
+    await Promise.race([tab.view.webContents.loadURL(url).catch(() => {}), delay(LOAD_MS)])
     return info(tab)
   }
 
@@ -1377,9 +1403,13 @@ export function createPages(deps: PagesDeps): Pages & {
       tab.favicon = icons.find(isPageUrl) ?? null
       changed()
     })
-    for (const name of ['did-start-loading', 'did-navigate', 'page-title-updated'] as const) {
+    for (const name of ['did-start-loading', 'page-title-updated'] as const) {
       wc.on(name as 'did-start-loading', changed)
     }
+    wc.on('did-navigate', () => {
+      applyZoom(tab)
+      changed()
+    })
     wc.on('did-stop-loading', () => {
       if (tab.vimNavigationPending) {
         tab.vimNavigationPending = false
@@ -1464,6 +1494,12 @@ export function createPages(deps: PagesDeps): Pages & {
       if (!command) return
       const key = input.key.toLowerCase()
       if (['meta', 'control', 'shift', 'alt'].includes(key)) return
+      const step = input.alt ? undefined : zoomStepFor(input)
+      if (step !== undefined) {
+        event.preventDefault()
+        zoom(step)
+        return
+      }
       if (PAGE_KEYS.has(key) && !input.alt) return
       if (key === 'w' && !input.alt && !input.shift) return
       event.preventDefault()
@@ -1547,7 +1583,6 @@ export function createPages(deps: PagesDeps): Pages & {
       cookieBanners: createCookieBanners(view.webContents, COOKIE_BANNER_SCRIPT),
       preflight: Promise.resolve(),
       preflightDone: false,
-      navigationRevision: 0,
       vimEnabled: false,
       vimFocusedFrame: null,
       hintRequest: 0,
@@ -1633,6 +1668,9 @@ export function createPages(deps: PagesDeps): Pages & {
   }
 
   let splitFocus: SplitFocusContext | null = null
+  const offZoom = deps.zoom?.follow(() => {
+    for (const tab of tabs.values()) applyZoom(tab)
+  })
   const offDisplay = deps.onDisplayChange?.(() => {
     splitFocus = null
     for (const tab of tabs.values()) hide(tab)
@@ -1646,6 +1684,7 @@ export function createPages(deps: PagesDeps): Pages & {
     current: () => current,
     has: (id) => tabs.has(id),
     open,
+    zoom,
 
     navigate: (id, url) => load(tabOf(id), url),
 
@@ -1685,7 +1724,6 @@ export function createPages(deps: PagesDeps): Pages & {
 
     stop(id) {
       const tab = tabOf(id)
-      tab.navigationRevision++
       tab.view.webContents.stop()
       return info(tab)
     },
@@ -1869,6 +1907,7 @@ export function createPages(deps: PagesDeps): Pages & {
       if (disposed) return
       disposed = true
       splitFocus = null
+      offZoom?.()
       offDisplay?.()
       for (const { contents, listener, navigation, retired } of shellZoomListeners) {
         contents.off('zoom-changed', listener)

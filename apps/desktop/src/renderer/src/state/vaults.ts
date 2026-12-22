@@ -8,6 +8,7 @@ import {
   type VaultSnapshot,
   emptyVaultSnapshot,
   keptInVaultPath,
+  movesThatShare,
   numberedPath,
 } from '@holi/shared'
 import type { SyncState } from '../../../main/vault/active-vault'
@@ -25,6 +26,7 @@ import { documentRunsAtom, documentUpgradesAtom, isRunLive } from './document-ru
 import { settledRect } from '@/lib/settled-rect'
 import { enabledPluginsAtom, folderSurfacesAtom, installedPluginsAtom } from './plugins'
 import { loadVaultSettingsAtom, vaultSettingsAtom } from './settings'
+import { confirmShareAtom } from './share-confirm'
 
 type JotaiStore = ReturnType<typeof createStore>
 
@@ -598,12 +600,16 @@ export function subscribeToVault(
   }
 }
 
-export const createNoteAtom = atom(null, async (get, set, path: string) => {
-  const remote = get(activeRemoteAtom)
-  if (!remote) return
-  await trpc.notes.create.mutate({ remote, path, text: '' })
-  await set(loadSnapshotAtom)
-})
+export const createDocumentAtom = atom(
+  null,
+  async (get, set, folder: string): Promise<{ path: string } | { refused: string } | null> => {
+    const remote = get(activeRemoteAtom)
+    if (!remote) return null
+    const made = await trpc.notes.createDocument.mutate({ remote, folder })
+    if ('path' in made) await set(loadSnapshotAtom)
+    return made
+  },
+)
 
 export const createFolderAtom = atom(null, async (get, set, path: string) => {
   const remote = get(activeRemoteAtom)
@@ -619,6 +625,30 @@ export const retrySyncAtom = atom(null, async () => {
 async function restorePoint(): Promise<void> {
   await flushAllBuffers()
   await trpc.sync.commitNow.mutate()
+}
+
+function takenPaths(snapshot: VaultSnapshot): Set<string> {
+  return new Set(
+    [
+      ...snapshot.docs.map((doc) => doc.path),
+      ...snapshot.files.map((file) => file.path),
+      ...Object.values(snapshot.claimed).flatMap((claim) => claim.items.map((item) => item.path)),
+      ...snapshot.dirs,
+    ].map((known) => known.toLowerCase()),
+  )
+}
+
+function sharesUnclashed(
+  snapshot: VaultSnapshot,
+  moves: readonly { from: string; to: string }[],
+  folders: readonly { from: string; to: string }[] = [],
+): boolean {
+  if (movesThatShare([...moves, ...folders]).length === 0) return false
+  const taken = takenPaths(snapshot)
+  const leaving = new Set(moves.map((move) => move.from.toLowerCase()))
+  return !moves.some(
+    (move) => taken.has(move.to.toLowerCase()) && !leaving.has(move.to.toLowerCase()),
+  )
 }
 
 export const renameNoteAtom = atom(
@@ -638,6 +668,11 @@ export const renameNoteAtom = atom(
   ) => {
     const remote = get(activeRemoteAtom)
     if (!remote) return
+    const share = sharesUnclashed(get(snapshotAtom), [{ from, to }])
+    if (share && !(await set(confirmShareAtom, { remote, moves: [{ from, to }] }))) {
+      return 'declined'
+    }
+    if (get(activeRemoteAtom) !== remote) return
     await restorePoint()
     const release = freezeBuffers()
     try {
@@ -647,6 +682,7 @@ export const renameNoteAtom = atom(
         from,
         to,
         ...(localLinksOnly === true ? { localLinksOnly } : {}),
+        ...(share ? { share } : {}),
       })
       flushSync(() => {
         set(shellWorkspaceAtom, (ws) =>
@@ -701,6 +737,9 @@ export const moveNotesAtom = atom(
       (moves.length === 0 && folders.length === 0)
     )
       return
+    const share = sharesUnclashed(get(snapshotAtom), moves, folders)
+    if (share && !(await set(confirmShareAtom, { remote, moves, folders }))) return 'declined'
+    if (!stillOwned() || !upgradeStillAllowed()) return
     await flushAllBuffers()
     if (!stillOwned()) return
     await trpc.sync.commitNow.mutate()
@@ -714,7 +753,7 @@ export const moveNotesAtom = atom(
         (validateBeforeMove !== undefined && !validateBeforeMove())
       )
         return
-      await trpc.notes.move.mutate({ remote, moves, folders })
+      await trpc.notes.move.mutate({ remote, moves, folders, ...(share ? { share } : {}) })
       if (!stillOwned()) return
       flushSync(() => {
         set(shellWorkspaceAtom, (ws) => retargetShellTabs(ws, moves, get(folderSurfacesAtom)))
@@ -734,15 +773,7 @@ export const keepInVaultAtom = atom(
     if (expectedRemote !== undefined && get(activeRemoteAtom) !== expectedRemote) return
     const kept = keptInVaultPath(path)
     if (kept === null) return
-    const snapshot = get(snapshotAtom)
-    const taken = new Set(
-      [
-        ...snapshot.docs.map((doc) => doc.path),
-        ...snapshot.files.map((file) => file.path),
-        ...Object.values(snapshot.claimed).flatMap((claim) => claim.items.map((item) => item.path)),
-        ...snapshot.dirs,
-      ].map((known) => known.toLowerCase()),
-    )
+    const taken = takenPaths(get(snapshotAtom))
     let n = 1
     while (taken.has(numberedPath(kept, n).toLowerCase())) n++
     await set(moveNotesAtom, {
@@ -759,12 +790,16 @@ export const importFilesAtom = atom(
     set,
     sources: string[],
     folder: string,
-  ): Promise<{ name: string; reason: string }[]> => {
+  ): Promise<{
+    imported: string[]
+    skipped: { name: string; reason: string }[]
+    refused?: string
+  }> => {
     const remote = get(activeRemoteAtom)
-    if (!remote) return []
-    const { skipped } = await trpc.notes.importFiles.mutate({ remote, sources, folder })
+    if (!remote) return { imported: [], skipped: [] }
+    const result = await trpc.notes.importFiles.mutate({ remote, sources, folder })
     await set(loadSnapshotAtom)
-    return skipped
+    return result
   },
 )
 

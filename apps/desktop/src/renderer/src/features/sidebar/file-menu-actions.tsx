@@ -43,7 +43,7 @@ export function rowActions({
     createVaultApp: (id: string) => void
     commitAnyway: (id: string) => void
     keepLocal: (id: string) => void
-    keepInVault: (id: string) => void
+    share: (id: string) => void
     markRead?: (id: string) => void
   }
 }): MenuAction[] {
@@ -143,8 +143,8 @@ export function rowActions({
       ? ([
           {
             kind: 'item',
-            label: 'Keep in vault',
-            run: () => on.keepInVault(id),
+            label: 'Share with the vault',
+            run: () => on.share(id),
           },
         ] satisfies MenuAction[])
       : []),

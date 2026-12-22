@@ -16,7 +16,8 @@ const bin = process.env.HOLI_1322_BIN!
 const nodeBin = process.env.HOLI_1322_NODE!
 const helper = process.env.HOLI_1322_HELPERS!
 const ptyHelper = process.env.HOLI_1322_PTY_HELPER!
-assert(root && evidence && bin && nodeBin && helper && ptyHelper)
+const scrollReply = process.env.HOLI_1322_SCROLL_REPLY!
+assert(root && evidence && bin && nodeBin && helper && ptyHelper && scrollReply)
 const remote = 'native-fixture/pi-links'
 let helpers: Parameters<typeof createPiTuiContext>[0]['helpers']
 type NativeHandle = Awaited<
@@ -46,10 +47,20 @@ const writes: Array<{ id: string; data: string }> = []
 const opened: string[] = []
 const operations: string[] = []
 const nativeEvents: string[] = []
+const resizeReceipts: Array<{
+  terminalId: string
+  sessionId: string
+  nativePid: number
+  requested: { cols: number; rows: number }
+  applied: { columns: number; rows: number }
+  outputBefore: number
+}> = []
 let win: BrowserWindow
 let current: Slot | undefined
 let starting: Promise<unknown> | undefined
 let closing: Promise<void> | undefined
+let resizeTail: Promise<void> = Promise.resolve()
+let resizePending = 0
 let failure: string | undefined
 const state = () =>
   current
@@ -62,6 +73,7 @@ const state = () =>
       }
     : null
 const proof = async () => {
+  await resizeTail
   const snapshots = slots.map((slot) => slot.context.snapshot())
   const active = state()
   const terminal = active?.terminalId
@@ -82,6 +94,8 @@ const proof = async () => {
     snapshot: snapshots.at(-1),
     snapshots,
     streams: current?.context.model.streams,
+    resizeReceipts,
+    resizePending,
     launches: launches.map(({ handle, ...launch }) => ({
       ...launch,
       failure: handle.failure?.message,
@@ -102,6 +116,7 @@ const closeSlot = async (slot: Slot) => {
 const cleanup = () =>
   (closing ??= (async () => {
     await starting?.catch(() => {})
+    await resizeTail
     const errors: unknown[] = []
     for (const slot of [...slots].reverse()) {
       try {
@@ -141,6 +156,12 @@ const start = async (input: { cols: number; rows: number; prompt: string }) => {
       remote,
       helpers,
       nodeBin,
+      modelResponses: [
+        {
+          prompt: 'show the numbered transcript rows',
+          content: scrollReply,
+        },
+      ],
       onOwned: (owner) => owners.push(owner),
       startOwned: async (options) => {
         const handle = await startOwnedPty(options)
@@ -395,9 +416,46 @@ ipcMain.on('plugin:agent', (event, value) => {
       rows > 1000
     )
       return
-    void slot.context.terminals.resize(id, cols, rows, slot.lease).catch((error) => {
-      failure = String(error)
-    })
+    const captured = slot
+    resizePending += 1
+    resizeTail = resizeTail
+      .then(async () => {
+        if (!captured.lease() || current !== captured || state()?.terminalId !== id) return
+        const applied = (await captured.context.terminals.resize(
+          id,
+          cols,
+          rows,
+          captured.lease,
+        )) as {
+          columns: number
+          rows: number
+          nativePid?: number
+          outputBefore?: number
+        } | null
+        if (!applied || current !== captured || state()?.terminalId !== id) return
+        assert(
+          typeof applied.nativePid === 'number' && Number.isSafeInteger(applied.nativePid),
+          'Resize receipt missing native PID',
+        )
+        assert(
+          typeof applied.outputBefore === 'number' && Number.isSafeInteger(applied.outputBefore),
+          'Resize receipt missing output baseline',
+        )
+        resizeReceipts.push({
+          terminalId: id,
+          sessionId: captured.sessionId,
+          nativePid: applied.nativePid,
+          requested: { cols, rows },
+          applied: { columns: applied.columns, rows: applied.rows },
+          outputBefore: applied.outputBefore,
+        })
+      })
+      .catch((error) => {
+        failure = String(error)
+      })
+      .finally(() => {
+        resizePending -= 1
+      })
   }
 })
 void (async () => {

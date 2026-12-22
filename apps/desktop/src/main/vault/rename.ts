@@ -1,6 +1,7 @@
 import { isLocalOnlyPath, rewriteWikiLinks, vaultRelPath } from '@holi/shared'
 import { scanBackrefs } from './backrefs'
 import { isScratchpadPath } from './scratchpad'
+import { refuseUnconfirmedShare } from './share-guard'
 import { oneMoveAtATime, relinkNote } from './move'
 import { moveNoteComments } from './note-comments'
 import { moveDocFile, withFileLocks } from './vault-files'
@@ -9,9 +10,12 @@ export async function renameNote(
   root: string,
   from: string,
   to: string,
-  { localLinksOnly = false }: { localLinksOnly?: boolean } = {},
+  { share, localLinksOnly = false }: { share: boolean; localLinksOnly?: boolean },
 ): Promise<{ rewritten: { path: string; count: number }[] }> {
-  return oneMoveAtATime(() => renameNow(root, from, to, localLinksOnly))
+  return oneMoveAtATime(async () => {
+    await refuseUnconfirmedShare(root, share, [{ from, to }])
+    return renameNow(root, from, to, localLinksOnly)
+  })
 }
 
 async function renameNow(

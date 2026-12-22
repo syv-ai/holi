@@ -22,6 +22,7 @@ import type {
   Mention,
   Notice,
   PluginCtx,
+  SafeStorageLike,
   QuitQuestion,
   UiReport,
 } from '../plugin-api'
@@ -46,6 +47,7 @@ export interface PluginHostDeps {
   plugins: readonly MainPlugin[]
   registry: Pick<CapabilityRegistry, 'register'>
   userData: string
+  credentials: SafeStorageLike
   coreSeeds: readonly SeedContribution[]
   release?: string
   active(): OpenVault | null
@@ -77,7 +79,7 @@ export interface PluginHostDeps {
     finalization?: (target: { remote: string; root: string }) => Promise<void>,
   ) => Promise<unknown>
   activity?: ActivityWrite
-  background?: Omit<AppCtx, 'userData' | 'vaults' | 'navigate'> & {
+  background?: Omit<AppCtx, 'userData' | 'credentials' | 'vaults' | 'navigate'> & {
     registered(): Promise<LiveVault[]>
   }
 }
@@ -285,6 +287,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         let active = true
         const ctx: AppCtx = {
           userData: deps.userData,
+          credentials: deps.credentials,
           vaults: () => vaultsRunning(plugin),
           scan: bg.scan,
           open: bg.open,
@@ -472,6 +475,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       remote,
       root,
       userData: deps.userData,
+      credentials: deps.credentials,
       displayed: () => displayed,
       presentationLease: () => {
         const epoch = displayEpoch

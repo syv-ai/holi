@@ -112,6 +112,11 @@ function workingCopy(root, protectedPath) {
     authorize: async (_root, path) => request('authorize', { path }),
     status: async (_root, paths) => request('status', { paths }),
     mergeStatus: async () => request('merge-status').merge,
+    inspectMerge: async () => request('merge-status').merge,
+    readMergeSide: async (_root, identity, mergeId, path, side) =>
+      request('merge-read-side', { identity, mergeId, path, side }),
+    captureMergeResult: async (_root, identity, mergeId) =>
+      request('merge-capture-result', { identity, mergeId }),
     acknowledgeMerge: async (_root, identity, mergeId, resultEntries) =>
       request('acknowledge', { identity, mergeId, resultEntries }),
     completeMerge: async (_root, identity, mergeId, acknowledgmentId, metadata) =>
@@ -589,7 +594,12 @@ async function retainedFixture(name, variant) {
   }
   const binary = variant === 'binary'
   const baseFiles = {
-    'note.md': binary ? Buffer.from([0, 1, 2]) : 'base\n',
+    'note.md':
+      variant === 'oversized-base'
+        ? Buffer.alloc(16 * 1024 * 1024 + 1)
+        : binary
+          ? Buffer.from([0, 1, 2])
+          : 'base\n',
     ...(variant.startsWith('directory-file') ? { 'shape/base.md': 'base shape\n' } : {}),
     ...(variant === 'text' ? { 'merged.md': 'first\nsecond\nthird\n' } : {}),
   }
@@ -618,6 +628,7 @@ async function retainedFixture(name, variant) {
     delete oursFiles['note.md']
     delete theirsFiles['note.md']
   }
+  if (variant === 'empty-side') oursFiles['note.md'] = ''
   if (variant === 'modify-delete') delete theirsFiles['note.md']
   if (variant === 'delete-modify') delete oursFiles['note.md']
   if (variant.startsWith('directory-file')) {
@@ -735,12 +746,16 @@ test
   assert.equal(retained.error, null)
   assert.equal(retained.result.outcome, 'retained-conflict')
   const mergeId = retained.result.mergeId
-  assert.deepEqual(invoke(root, 'merge-status').result.merge, {
-    id: mergeId,
-    headOID: ours,
-    incomingOID: theirs,
-    baseOID: baseOid,
-  })
+  const mergeStatus = invoke(root, 'merge-status').result.merge
+  assert.deepEqual(
+    {
+      id: mergeStatus.id,
+      headOID: mergeStatus.headOID,
+      incomingOID: mergeStatus.incomingOID,
+      baseOID: mergeStatus.baseOID,
+    },
+    { id: mergeId, headOID: ours, incomingOID: theirs, baseOID: baseOid },
+  )
   assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
   assert.deepEqual(git(root, 'ls-files', '--unmerged').split('\n').sort(), expectedStages.sort())
   assert.equal(await readFile(join(root, 'clean.md'), 'utf8'), 'incoming clean\n')
@@ -1462,6 +1477,26 @@ test.skipIf(!enabled).each([
 )
 
 test.skipIf(!enabled)(
+  'retained inspection preserves original conflict evidence after live stages clear',
+  async () => {
+    const { root } = await retainedFixture('retained-inspection', 'text')
+    const integrated = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result
+    const before = invoke(root, 'merge-status').result.merge
+    assert.equal(before.id, integrated.mergeId)
+    assert.equal(before.remote, 'fixture/vault')
+    assert.equal(before.branch, 'main')
+    assert.equal(Boolean(before.acknowledged), false)
+    assert.ok(before.conflicts.some((conflict) => conflict.ours?.path === 'note.md'))
+    assert.equal(before.cleanEntries['clean.md'].mode, 33188)
+    git(root, 'add', 'note.md')
+    assert.equal(git(root, 'ls-files', '--unmerged'), '')
+    const after = invoke(root, 'merge-status').result.merge
+    assert.deepEqual(after.conflicts, before.conflicts)
+    assert.equal(after.id, before.id)
+  },
+)
+
+test.skipIf(!enabled)(
   'settled recovery preserves later edits and abort preserves unrelated working and staged changes',
   async () => {
     const { root, ours } = await retainedFixture('retained-later-edits', 'text')
@@ -1786,6 +1821,285 @@ async function resolutionManifest(root, paths) {
     ),
   )
 }
+
+test.skipIf(!enabled)(
+  'retained inspection reads recorded sides and captures the full permitted result without publishing',
+  async () => {
+    const { root, oursFiles } = await retainedFixture('inspection', 'binary')
+    const mergeId = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result.mergeId
+    const recordedBinding = invoke(root, 'binding').result
+    const binding = {
+      remote: recordedBinding.remote,
+      branch: recordedBinding.branch,
+      nativeId: recordedBinding.nativeId,
+    }
+    const sideResponse = invoke(root, 'merge-read-side', 0, {
+      identity: binding,
+      mergeId,
+      path: 'note.md',
+      side: 'ours',
+    })
+    assert.equal(sideResponse.error, null)
+    const side = sideResponse.result
+    assert.equal(Buffer.from(side.bytes, 'base64').toString('hex'), '000302')
+    const managed = workingCopy(root)
+    assert.equal((await managed.inspectMerge()).id, mergeId)
+    assert.deepEqual(
+      (await managed.readMergeSide(mergeId, 'note.md', 'ours')).bytes,
+      Uint8Array.from([0, 3, 2]),
+    )
+    for (const path of ['clean.md', 'unknown.md', 'local.md']) {
+      const refused = invoke(root, 'merge-read-side', 0, {
+        identity: binding,
+        mergeId,
+        path,
+        side: 'base',
+      })
+      assert.notEqual(refused.error, null)
+    }
+    await writeFile(join(root, 'unrelated.md'), 'unrelated\n')
+    await chmod(join(root, 'unrelated.md'), 0o755)
+    const beforeHead = git(root, 'rev-parse', 'HEAD')
+    const beforeIndex = await readFile(join(root, '.git/index'))
+    const owned = await evidence(root)
+    const working = await userState(root)
+    const captured = invoke(root, 'merge-capture-result', 0, { identity: binding, mergeId })
+    assert.equal(captured.error, null)
+    const capture = captured.result
+    assert.equal(capture.mergeId, mergeId)
+    assert.deepEqual(await managed.captureMergeResult(mergeId), capture.entries)
+    assert.deepEqual(
+      capture.entries,
+      await resolutionManifest(root, [...Object.keys(oursFiles), 'clean.md', 'unrelated.md']),
+    )
+    assert.deepEqual(await evidence(root), owned)
+    assert.deepEqual(await userState(root), working)
+    assert.ok(capture.entries['unrelated.md'])
+    assert.equal(capture.entries['unrelated.md'].mode, 0o100755)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), beforeHead)
+    assert.deepEqual(await readFile(join(root, '.git/index')), beforeIndex)
+  },
+)
+
+async function inspectionFixture(name, variant = 'text') {
+  const fixture = await retainedFixture(name, variant)
+  const { root } = fixture
+  const { mergeId } = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result
+  const { remote, branch, nativeId } = invoke(root, 'binding').result
+  return { ...fixture, mergeId, identity: { remote, branch, nativeId } }
+}
+
+test.skipIf(!enabled)(
+  'capture records unresolved content without granting acknowledgment',
+  async () => {
+    const { root, mergeId, identity, oursFiles } = await inspectionFixture('inspection-unresolved')
+    await writeFile(join(root, 'note.md'), '<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n')
+    await writeFile(join(root, '.env'), 'private bytes\n')
+    const captured = invoke(root, 'merge-capture-result', 0, {
+      mergeId,
+      identity,
+      protectedPath: join(root, '.env'),
+    })
+    assert.equal(captured.error, null)
+    assert.equal(captured.protectedReads, 0)
+    assert.deepEqual(
+      captured.result.entries,
+      await resolutionManifest(root, [...Object.keys(oursFiles), 'clean.md']),
+    )
+    assert.equal(invoke(root, 'merge-status').result.merge.acknowledgmentId, null)
+    assert.notEqual(git(root, 'ls-files', '--unmerged'), '')
+  },
+)
+
+test.skipIf(!enabled)(
+  'capture authorizes all new files before reading any working bytes',
+  async () => {
+    const { root, mergeId, identity } = await inspectionFixture('inspection-authorization')
+    await mkdir(join(root, 'new'))
+    await writeFile(join(root, 'new/unrelated.md'), 'not yet authorized\n')
+    const before = await userState(root)
+    const owned = await evidence(root)
+    const denied = invoke(root, 'merge-capture-result', 0, {
+      mergeId,
+      identity,
+      denyPath: 'new/unrelated.md',
+      protectedPath: join(root, 'note.md'),
+    })
+    assert.notEqual(denied.error, null)
+    assert.equal(denied.protectedReads, 0)
+    assert.deepEqual(await userState(root), before)
+    assert.deepEqual(await evidence(root), owned)
+  },
+)
+
+test.skipIf(!enabled)(
+  'recorded side reads refuse content above the native byte budget',
+  async () => {
+    const { root, mergeId, identity } = await inspectionFixture(
+      'inspection-oversized-side',
+      'oversized-base',
+    )
+    assert.equal(invoke(root, 'merge-status').result.merge.id, mergeId)
+    const refused = invoke(root, 'merge-read-side', 0, {
+      mergeId,
+      identity,
+      path: 'note.md',
+      side: 'base',
+    })
+    assert.notEqual(refused.error, null)
+    assert.equal(refused.result, null)
+  },
+)
+
+test.skipIf(!enabled)(
+  'capture refuses an oversized permitted file before content access',
+  async () => {
+    const { root, mergeId, identity } = await inspectionFixture('inspection-oversized')
+    await writeFile(join(root, 'large.md'), Buffer.alloc(16 * 1024 * 1024 + 1))
+    const refused = invoke(root, 'merge-capture-result', 0, {
+      mergeId,
+      identity,
+      protectedPath: join(root, 'note.md'),
+    })
+    assert.notEqual(refused.error, null)
+    assert.equal(refused.protectedReads, 0)
+  },
+)
+
+test.skipIf(!enabled).each(['hardlink', 'symlink', 'fifo', 'unreadable'])(
+  'capture refuses a permitted %s without silently omitting it',
+  async (kind) => {
+    const { root, mergeId, identity } = await inspectionFixture(`inspection-${kind}`)
+    const path = join(root, 'unrelated.md')
+    if (kind === 'hardlink') await link(join(root, 'local.md'), path)
+    if (kind === 'symlink') await symlink('local.md', path)
+    if (kind === 'fifo') execFileSync('mkfifo', [path])
+    if (kind === 'unreadable') {
+      await writeFile(path, 'unreadable\n')
+      await chmod(path, 0)
+    }
+    try {
+      assert.notEqual(invoke(root, 'merge-capture-result', 0, { mergeId, identity }).error, null)
+    } finally {
+      if (kind === 'unreadable') await chmod(path, 0o600)
+    }
+  },
+)
+
+test.skipIf(!enabled).each(['addition', 'deletion', 'edit', 'ancestor', 'guard'])(
+  'capture refuses a racing %s across authorization and capture',
+  async (kind) => {
+    const { root, mergeId, identity } = await inspectionFixture(`inspection-race-${kind}`)
+    await mkdir(join(root, 'nested'))
+    await writeFile(join(root, 'nested/file.md'), 'original\n')
+    const outside = `${root}-outside`
+    await mkdir(outside)
+    await writeFile(join(outside, 'file.md'), 'private bytes\n')
+    const mutation = {
+      trigger: 'nested/file.md',
+      when: kind === 'ancestor' ? 'metadata' : 'content',
+      kind: kind === 'ancestor' ? 'swap' : kind === 'deletion' ? 'delete' : 'write',
+      path:
+        kind === 'ancestor'
+          ? 'nested'
+          : kind === 'addition'
+            ? 'added.md'
+            : kind === 'guard'
+              ? '.git/refs/remotes/origin/main'
+              : 'nested/file.md',
+      target: outside,
+    }
+    const refused = invoke(root, 'merge-capture-result', 0, {
+      mergeId,
+      identity,
+      mutation,
+      protectedPath: join(outside, 'file.md'),
+    })
+    assert.notEqual(refused.error, null)
+    assert.equal(refused.protectedReads, 0)
+    assert.equal(invoke(root, 'pending').result, false)
+  },
+)
+
+test.skipIf(!enabled).each(['merge-read-side', 'merge-capture-result'])(
+  '%s refuses stale bindings, merge ids, guarded refs, native lease and recovery',
+  async (action) => {
+    const { root, mergeId, identity, baseOid } = await inspectionFixture(
+      `inspection-admission-${action}`,
+    )
+    const request = { mergeId, identity, path: 'note.md', side: 'ours' }
+    for (const options of [
+      { ...request, mergeId: '00000000-0000-4000-8000-000000000000' },
+      { ...request, identity: { ...identity, nativeId: '00000000-0000-4000-8000-000000000000' } },
+    ])
+      assert.notEqual(invoke(root, action, 0, options).error, null)
+    const owner = await hold(root, action, { ...request, phase: 'inspection-authorization' })
+    try {
+      const alias = `${root}-lease-alias`
+      await symlink(root, alias)
+      assert.notEqual(invoke(alias, action, 0, request).error, null)
+    } finally {
+      await owner.stop()
+    }
+    const incoming = git(root, 'rev-parse', 'refs/remotes/origin/main')
+    git(root, 'update-ref', 'refs/remotes/origin/main', baseOid)
+    assert.notEqual(invoke(root, action, 0, request).error, null)
+    git(root, 'update-ref', 'refs/remotes/origin/main', incoming)
+    const pending = await inspectionFixture(`inspection-recovery-${action}`)
+    interrupt(pending.root, 'abort', { mergeId: pending.mergeId, phase: 'aborting' })
+    const before = await userState(pending.root)
+    const owned = await evidence(pending.root)
+    assert.notEqual(
+      invoke(pending.root, action, 0, {
+        ...request,
+        mergeId: pending.mergeId,
+        identity: pending.identity,
+      }).error,
+      null,
+    )
+    assert.deepEqual(await userState(pending.root), before)
+    assert.deepEqual(await evidence(pending.root), owned)
+    assert.equal(invoke(pending.root, 'pending').result, true)
+  },
+)
+
+test
+  .skipIf(!enabled)
+  .each(['add-add', 'modify-delete', 'directory-file-ours', 'rename-rename', 'empty-side'])(
+  'side reads preserve the recorded %s stages including genuine absence',
+  async (variant) => {
+    const { root, mergeId, identity } = await inspectionFixture(
+      `inspection-stages-${variant}`,
+      variant,
+    )
+    const conflicts = invoke(root, 'merge-status').result.merge.conflicts
+    for (const conflict of conflicts) {
+      const path = Object.values(conflict).find(Boolean).path
+      const matches = conflicts.filter((record) =>
+        Object.values(record).some((entry) => entry?.path === path),
+      )
+      for (const side of ['base', 'ours', 'theirs']) {
+        const response = invoke(root, 'merge-read-side', 0, { mergeId, identity, path, side })
+        if (matches.length > 1) {
+          assert.notEqual(response.error, null)
+          continue
+        }
+        assert.equal(response.error, null)
+        const entry = conflict[side]
+        assert.equal(response.result.present, entry !== null)
+        if (entry) {
+          assert.equal(response.result.oid, entry.oid)
+          assert.equal(response.result.mode, entry.mode)
+          assert.equal(response.result.path, entry.path)
+          assert.deepEqual(
+            Buffer.from(response.result.bytes, 'base64'),
+            execFileSync('git', ['-C', root, 'cat-file', 'blob', entry.oid], { env }),
+          )
+        }
+      }
+    }
+  },
+)
 
 test.skipIf(!enabled)(
   'explicit acknowledgment publishes the chosen index without advancing HEAD, and remains abortable',
