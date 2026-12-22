@@ -12,7 +12,13 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
-import { isHiddenPath, isSharedContentPath, vaultRelPath, type VaultRelPath } from '@holi/shared'
+import {
+  RUN_WRITE_TOOLS,
+  isHiddenPath,
+  isSharedContentPath,
+  vaultRelPath,
+  type VaultRelPath,
+} from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
 import { CapabilityError, readableOrNull } from '../../../../main/plugin-api'
 import type { SessionSummary } from '../claude/listing'
@@ -125,7 +131,7 @@ export function inWriteScope(rel: string, write: readonly string[]): boolean {
   )
 }
 
-const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const WRITE_TOOLS = new Set(RUN_WRITE_TOOLS)
 const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
 
 const RULE = /^([A-Za-z]+)(?:\((.*)\))?$/

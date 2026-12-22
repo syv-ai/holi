@@ -116,19 +116,25 @@ export const AGENT_SURFACE_FILES: readonly string[] = [
   'USER.local.md',
 ]
 
+export const AGENT_INSTRUCTION_NAMES: readonly string[] = ['agents.md', 'claude.md']
+
 export const MEMORY_DIR = '.holi/memory'
 
 export const SCHEDULES_SURFACE_DIR = '.holi/schedules'
 
 export const HOLIS_SURFACE_DIR = '.holi/holis'
 
+export const AGENT_SURFACE_DIRS: readonly string[] = [
+  '.claude',
+  MEMORY_DIR,
+  SCHEDULES_SURFACE_DIR,
+  HOLIS_SURFACE_DIR,
+]
+
 export function isAgentSurfacePath(path: string): boolean {
   return (
     AGENT_SURFACE_FILES.includes(path) ||
-    path.startsWith('.claude/') ||
-    path.startsWith(`${MEMORY_DIR}/`) ||
-    path.startsWith(`${SCHEDULES_SURFACE_DIR}/`) ||
-    path.startsWith(`${HOLIS_SURFACE_DIR}/`)
+    AGENT_SURFACE_DIRS.some((dir) => path.startsWith(`${dir}/`))
   )
 }
 

@@ -11,6 +11,7 @@ import { parseDateTime } from './dates'
 import { splitFrontmatter } from './frontmatter'
 import { normalizeText } from './normalize-md'
 import { SCHEDULES_SURFACE_DIR } from './path-safety'
+import { runRuleError } from './run-rules'
 import { describeTriggers, parseTriggers, triggerYaml, type Trigger } from './triggers'
 
 export const SCHEDULES_DIR = SCHEDULES_SURFACE_DIR
@@ -169,9 +170,11 @@ export function parseScheduleFile(text: string, path: string): ScheduleParse {
   if (!Array.isArray(rawAllow)) return { ok: false, error: '`allow` must be a list of rules' }
   const allow: string[] = []
   for (const rule of rawAllow) {
-    if (typeof rule !== 'string' || rule.trim() === '' || /[\n\r]/.test(rule)) {
+    if (typeof rule !== 'string') {
       return { ok: false, error: '`allow` holds one permission rule per item, as text' }
     }
+    const refused = runRuleError(rule)
+    if (refused !== null) return { ok: false, error: refused }
     allow.push(rule.trim())
   }
 
