@@ -44,6 +44,9 @@ export function RunHistory({ runs }: { runs: readonly RunRecord[] }): React.JSX.
             {r.message !== undefined && (
               <span className="text-muted-foreground"> · {r.message}</span>
             )}
+            {r.times !== undefined && (
+              <span className="text-muted-foreground"> · {r.times} times</span>
+            )}
           </span>
           <span className="w-32 shrink-0 type-caption tabular-nums">
             {runFormat.format(new Date(r.at))}

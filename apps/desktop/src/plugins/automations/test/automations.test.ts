@@ -400,6 +400,69 @@ describe('running on schedule', () => {
     expect(entry!.runs[0]).toMatchObject({ outcome: 'skipped', message: /waiting on you/ })
   })
 
+  const halfHoursAfterStart = (moment: number) =>
+    new Date(at(10, 30).getTime() + moment * 30 * 60_000)
+
+  const holdRunThrough = async (moments: number) => {
+    await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    clock = at(10, 30)
+    await scheduler.tick()
+    live[0]!.state = 'needs-you'
+    for (let moment = 1; moment <= moments; moment++) {
+      clock = halfHoursAfterStart(moment)
+      await scheduler.tick()
+    }
+  }
+
+  it('starts no second run while one is held through far more moments than a history holds', async () => {
+    await holdRunThrough(60)
+    expect(launched).toHaveLength(1)
+  })
+
+  it('records the moments skipped behind one held run as one record, at the newest, with their count', async () => {
+    await holdRunThrough(3)
+    const [entry] = await scheduler.list(vault())
+    expect(entry!.runs.map((r) => r.outcome)).toEqual(['skipped', 'started'])
+    expect(entry!.runs[0]).toMatchObject({
+      at: halfHoursAfterStart(3).toISOString(),
+      times: 3,
+    })
+  })
+
+  describe('a run still open when missed moments fill the history', () => {
+    const runsOf = async (slug: string) =>
+      (await scheduler.list(vault())).find((entry) => entry.slug === slug)!.runs
+    const startedIn = (runs: Awaited<ReturnType<typeof runsOf>>) =>
+      runs.filter((r) => r.outcome === 'started').map((r) => r.jobId)
+
+    beforeEach(async () => {
+      await writeSchedule('digest.local.md', "cron: '0 9 * * *'\ncatch-up: 30m")
+      await scheduler.enable(vault(), 'digest')
+      clock = at(9, 0, 9)
+      await scheduler.tick()
+      await writeSchedule('never-ran.local.md', "cron: '0 9 * * *'\ncatch-up: 30m")
+      await scheduler.enable(vault(), 'never-ran')
+      for (let day = 10; day <= 70; day++) {
+        clock = at(12, 0, day)
+        await scheduler.tick()
+      }
+    })
+
+    it('is not started again at the next moment', async () => {
+      clock = at(9, 0, 71)
+      await scheduler.tick()
+      expect(startedIn(await runsOf('digest'))).toEqual(['job1'])
+    })
+
+    it('keeps its record, in a history no longer than one that holds no run', async () => {
+      const [pinned, full] = [await runsOf('digest'), await runsOf('never-ran')]
+      expect(startedIn(pinned)).toEqual(['job1'])
+      expect(full.every((r) => r.outcome === 'skipped')).toBe(true)
+      expect(pinned).toHaveLength(full.length)
+    })
+  })
+
   it('stops an idle previous run first, unless someone has a window on it', async () => {
     await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
     await scheduler.enable(vault(), 'inbox')
