@@ -109,6 +109,8 @@ async function writeMemory(
   before: string,
 ): Promise<string> {
   const redacted = redactAddedLines(text, before)
+  if (Buffer.byteLength(redacted) > FILE_MAX)
+    throw new CapabilityError('BAD_REQUEST', 'That is more than a Holi can keep.')
   await write(root, path, redacted)
   return redacted
 }

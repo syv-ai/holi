@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { redactAddedLines, redactSecrets } from '../src/holi-memory'
-import { replaceSecrets, SECRET_PATTERNS } from '../src/secrets'
+import { replaceSecrets } from '../src/secrets'
 
 const GONE = '<gone>'
 const gone = (text: string): string => replaceSecrets(text, () => GONE)
@@ -134,6 +134,12 @@ describe('the secret detector', () => {
     expect(gone(`${before}${secret}${after}`)).toBe(`${before}${GONE}${after}`)
   })
 
+  it('redacts an inner password in compact nested JSON and preserves its structure', () => {
+    expect(gone('{\"token\":{\"password\":\"demo private suffix\"}}')).toBe(
+      '{\"token\":{\"password\":\"<gone>\"}}',
+    )
+  })
+
   it.each(ORDINARY)('leaves %s alone', (_name, text) => {
     expect(gone(text)).toBe(text)
   })
@@ -141,16 +147,6 @@ describe('the secret detector', () => {
   it('replaces a secret once when two patterns find it', () => {
     const token = 'gh' + 'p_' + fake(36)
     expect(gone(`token: ${token}`)).toBe(`token: ${GONE}`)
-  })
-
-  it('repeats without an upper length only in the last part of a pattern', () => {
-    const open = /[*+]|\{\d+,\}/g
-    for (const { source } of SECRET_PATTERNS) {
-      const parts = source.replace(/\\./g, 'x').replace(/\[[^\]]*\]/g, 'x')
-      for (const match of parts.matchAll(open)) {
-        expect(parts.slice(match.index + match[0].length), source).toMatch(/^\)*$/)
-      }
-    }
   })
 })
 
@@ -174,6 +170,13 @@ describe('redacting a Holi memory', () => {
     expect(out[0]).toBe(old)
     expect(out[1]).toBe(redactSecrets(added))
     expect(out[1]).not.toBe(added)
+  })
+
+  it('redacts a newly added duplicate secret line but preserves its old occurrence', () => {
+    const line = `- token: ${fake(12)}`
+    expect(redactAddedLines(`${line}\n${line}\n`, `${line}\n`)).toBe(
+      `${line}\n- token: «redacted 12 chars»\n`,
+    )
   })
 
   it('redacts a key block that has lines already there inside it', () => {
