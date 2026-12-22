@@ -385,6 +385,7 @@ export async function runProductionJobScenario({
         provider: native.provider,
         ...(isClaude ? { tools: 'none' } : {}),
         name,
+        unattended: false,
         scope: { read: [], write: [] },
         prompt: isClaude ? completion.turns[0].prompt : 'Holi synthetic job notification fixture',
       },
