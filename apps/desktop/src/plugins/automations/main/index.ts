@@ -26,13 +26,7 @@ export const automationsMain: MainPlugin = {
     })
     const scheduler = createScheduler({
       activationSignal: ctx.activationSignal,
-      store: schedulesStore(ctx.userData, (aside) =>
-        ctx.log(
-          'warn',
-          'The automation approvals and run history on this computer could not be read and were set aside. Every automation is off until it is turned on again.',
-          aside,
-        ),
-      ),
+      store: schedulesStore(ctx.userData, ctx.log),
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
       googleAccounts: async () => {
         const result = (await ctx.call('google.allAccounts', {})) as {

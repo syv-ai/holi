@@ -58,6 +58,8 @@ describe('jsonFileStore', () => {
     await store.update((c) => ({ ...c, a: 1 }))
     await writeFile(path, '{ not json')
     expect(await store.read()).toEqual({})
+    expect(await readFile(path, 'utf8')).toBe('{ not json')
+    expect(await readdir(dirname(path))).toEqual(['prefs.json'])
   })
 
   it('does not overwrite a file it cannot read', async () => {
@@ -241,7 +243,7 @@ describe('a guarded jsonFileStore', () => {
     await mkdir(dirname(path), { recursive: true })
   })
 
-  it.each(['{ "kept": 1', '[1]', 'null'])(
+  it.each(['{ "kept": 1', '', '[1]', 'null', '"text"', '7'])(
     'sets a file it cannot read aside before it writes: %s',
     async (damaged) => {
       await writeFile(path, damaged)
@@ -279,6 +281,18 @@ describe('a guarded jsonFileStore', () => {
     expect(await store.read()).toEqual({ version: VERSION, kept: 1 })
     await writeFile(path, JSON.stringify({ kept: 1 }))
     expect(await store.read()).toEqual({ kept: 1 })
+    expect(setAside).toEqual([])
+  })
+
+  it('reads a version that is not a number as the parser reads it', async () => {
+    await writeFile(path, JSON.stringify({ version: String(VERSION + 1), kept: 1 }))
+    expect(await guarded().read()).toEqual({ kept: 1 })
+    expect(setAside).toEqual([])
+  })
+
+  it('reads a file saved with a byte order mark', async () => {
+    await writeFile(path, `\uFEFF${JSON.stringify({ kept: 1 })}`)
+    expect(await guarded().read()).toEqual({ kept: 1 })
     expect(setAside).toEqual([])
   })
 
@@ -339,5 +353,54 @@ describe('a guarded jsonFileStore', () => {
     } finally {
       await chmod(dirname(path), 0o755)
     }
+  })
+
+  it('does not move away a good file written while a reader held the damaged one', async () => {
+    await writeFile(path, '{')
+    let release!: () => void
+    const entered = new Promise<void>((resolve) => (readBarrier.entered = resolve))
+    readBarrier.wait = new Promise<void>((resolve) => (release = resolve))
+    readBarrier.path = path
+    const reading = guarded().read()
+    await entered
+
+    await guarded().update((current) => ({ ...current, added: 2 }))
+    release()
+
+    expect(await reading).toEqual({ added: 2 })
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ added: 2 })
+    expect(await asides()).toHaveLength(1)
+    expect(setAside).toHaveLength(1)
+  })
+
+  it('reads a damaged file that vanished before it could be set aside as missing', async () => {
+    await writeFile(path, '{')
+    let release!: () => void
+    const entered = new Promise<void>((resolve) => (readBarrier.entered = resolve))
+    readBarrier.wait = new Promise<void>((resolve) => (release = resolve))
+    readBarrier.path = path
+    const updating = guarded().update((current) => ({ ...current, added: 2 }))
+    await entered
+    await rm(path)
+    release()
+
+    expect(await updating).toEqual({ added: 2 })
+    expect(await asides()).toEqual([])
+    expect(setAside).toEqual([])
+  })
+
+  it('gives up after one try when its parser refuses a missing file', async () => {
+    const store = jsonFileStore<Record<string, number>>(
+      path,
+      () => {
+        throw new JsonFileUnreadableError()
+      },
+      { guard: { version: VERSION, onSetAside: (aside) => setAside.push(aside) } },
+    )
+
+    await expect(store.read()).rejects.toBeInstanceOf(JsonFileUnreadableError)
+    await writeFile(path, '{}')
+    await expect(store.read()).rejects.toBeInstanceOf(JsonFileUnreadableError)
+    expect(setAside).toHaveLength(1)
   })
 })

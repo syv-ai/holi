@@ -80,7 +80,7 @@ export function jsonFileStore<T>(
     let raw: unknown = null
     if (text !== null) {
       try {
-        raw = JSON.parse(text)
+        raw = JSON.parse(guard === undefined ? text : text.replace(/^\uFEFF/, ''))
       } catch {
         raw = null
       }
@@ -112,20 +112,22 @@ export function jsonFileStore<T>(
     onSetAside(aside)
   }
 
+  const readText = (): Promise<string | null> =>
+    readFile(filename, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+
   const load = async (queued: boolean): Promise<T> => {
-    for (;;) {
-      const text = await readFile(filename, 'utf8').catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return null
-        throw error
-      })
-      try {
-        return decode(text)
-      } catch (error) {
-        const damaged = error instanceof JsonFileUnreadableError && error.reason === 'damaged'
-        if (guard === undefined || !damaged) throw error
-        if (!queued) return enqueue(() => load(true))
-        await setAside(guard.onSetAside)
-      }
+    const text = await readText()
+    try {
+      return decode(text)
+    } catch (error) {
+      const damaged = error instanceof JsonFileUnreadableError && error.reason === 'damaged'
+      if (guard === undefined || !damaged) throw error
+      if (!queued) return enqueue(() => load(true))
+      if (text !== null) await setAside(guard.onSetAside)
+      return decode(await readText())
     }
   }
 

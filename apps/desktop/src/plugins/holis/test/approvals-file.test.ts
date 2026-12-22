@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -12,20 +12,20 @@ const OTHER_VAULT = {
 let root: string
 let data: string
 let file: string
-let setAside: string[]
+let logged: { level: string; detail?: string }[]
 let holis: Holis
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'holi-holis-'))
   data = await mkdtemp(join(tmpdir(), 'holi-holis-data-'))
   file = join(data, 'holis.json')
-  setAside = []
+  logged = []
   const dir = join(root, '.holi/holis/proposal')
   await mkdir(dir, { recursive: true })
   await writeFile(join(dir, 'holi.yaml'), 'name: Proposal\nmodel: sonnet\n')
   await writeFile(join(dir, 'SOUL.md'), '# Soul\n\nWrite a proposal.\n')
   holis = createHolis({
-    store: holisStore(data, (aside) => setAside.push(aside)),
+    store: holisStore(data, (level, _message, detail) => logged.push({ level, detail })),
     provider: async () => 'claude',
     launch: async () => ({ ok: true, sessionId: 'job1' }),
     emit: () => {},
@@ -51,11 +51,9 @@ it('keeps the approvals a damaged file held when the next approval is written', 
   await approve()
 
   expect((await holis.list(vault()))[0]!.status).toBe('approved')
-  expect(setAside).toHaveLength(1)
-  expect(await readFile(setAside[0]!, 'utf8')).toBe(damaged)
-  expect((await readdir(data)).map((name) => join(data, name)).sort()).toEqual(
-    [file, ...setAside].sort(),
-  )
+  const [aside] = (await readdir(data)).filter((name) => name !== 'holis.json')
+  expect(await readFile(join(data, aside!), 'utf8')).toBe(damaged)
+  expect(logged).toEqual([{ level: 'warn', detail: join(data, aside!) }])
 })
 
 it('keeps every vault approved in the file as this build writes it', async () => {
@@ -64,15 +62,34 @@ it('keeps every vault approved in the file as this build writes it', async () =>
   await approve()
 
   expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject(OTHER_VAULT)
-  expect(setAside).toEqual([])
+  expect(logged).toEqual([])
 })
 
 it('approves nothing over a file written by a newer Holi', async () => {
   const newer = JSON.stringify({ version: 2, vaults: OTHER_VAULT })
   await writeFile(file, newer)
 
-  await expect(approve()).rejects.toMatchObject({ reason: 'newer' })
+  await expect(holis.list(vault())).rejects.toMatchObject({ code: 'UNAVAILABLE' })
 
   expect(await readFile(file, 'utf8')).toBe(newer)
-  expect(setAside).toEqual([])
+  expect(logged).toEqual([])
+})
+
+it('says it cannot when a damaged file cannot be set aside', async () => {
+  await writeFile(file, '{')
+  await chmod(data, 0o555)
+  try {
+    await expect(holis.list(vault())).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    expect(await readFile(file, 'utf8')).toBe('{')
+  } finally {
+    await chmod(data, 0o755)
+  }
+})
+
+it('removes no Holi while its approvals cannot be read', async () => {
+  await writeFile(file, JSON.stringify({ version: 2, vaults: OTHER_VAULT }))
+
+  await expect(holis.remove(vault(), 'proposal')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+
+  expect((await stat(join(root, '.holi/holis/proposal/holi.yaml'))).isFile()).toBe(true)
 })

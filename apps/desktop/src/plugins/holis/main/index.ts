@@ -25,13 +25,7 @@ export const holisMain: MainPlugin = {
       })
     }
     const holis = createHolis({
-      store: holisStore(ctx.userData, (aside) =>
-        ctx.log(
-          'warn',
-          'The Holi approvals on this computer could not be read and were set aside. Every Holi needs approval again.',
-          aside,
-        ),
-      ),
+      store: holisStore(ctx.userData, ctx.log),
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
       launch: async ({ provider, allow, ...args }) =>
         (await (provider === 'codex'

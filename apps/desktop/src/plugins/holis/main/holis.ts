@@ -622,6 +622,7 @@ export function createHolis(deps: HolisDeps): Holis {
     async remove(vault, ref) {
       const entry = find(await readHolis(vault.root), ref)
       const target = entry.path.endsWith(`/${HOLI_FILE}`) ? dirOf(entry.path) : entry.path
+      await deps.store.read()
       assertActive()
       await rm(join(vault.root, target), { recursive: true, force: true })
       await deps.store.update((file) => {
