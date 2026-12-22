@@ -2,7 +2,12 @@ import { pluginSettingValue } from '@holi/shared'
 import type { CalendarOverrides } from './calendar'
 import type { GoogleData } from './data'
 import { MAIL_ATTENTION_EVENT } from './mail-attention'
-import { readVaultSettings, writePluginSettings, type MainPlugin } from '../../../main/plugin-api'
+import {
+  readVaultSettings,
+  startMachineClock,
+  writePluginSettings,
+  type MainPlugin,
+} from '../../../main/plugin-api'
 import { GOOGLE_INFO } from '../info'
 import { disposeGoogleCapabilities, GOOGLE_NAMESPACES, googleCapabilities } from './capabilities'
 import { googleSeed } from './seed'
@@ -159,18 +164,16 @@ export const googleMain: MainPlugin = {
         body: 'Holi could not read its list of scheduled emails. Nothing was sent, and the drafts are still in Gmail Drafts. Schedule them again in Mail.',
       })
     })
-    let scheduledPending: Promise<void> = Promise.resolve()
-    const sendDue = () => {
-      scheduledPending = scheduledSends
-        .runDue(ctx.remote, ctx.activationSignal)
-        .catch((error) => console.warn(`[google scheduled send] ${String(error)}`))
-      return scheduledPending
-    }
     const stopPowerResume = owner.onPowerResume(ctx.remote)
-    const scheduledTimer = setInterval(() => void sendDue(), SCHEDULED_SEND_TICK_MS)
-    void sendDue()
+    const scheduledClock = startMachineClock({
+      everyMs: SCHEDULED_SEND_TICK_MS,
+      check: () =>
+        scheduledSends
+          .runDue(ctx.remote, ctx.activationSignal)
+          .catch((error) => console.warn(`[google scheduled send] ${String(error)}`)),
+    })
     const stopScheduled = () => {
-      clearInterval(scheduledTimer)
+      void scheduledClock.stop()
       unsubscribeScheduled()
       unsubscribeHeld()
       unsubscribeLost()
@@ -213,7 +216,7 @@ export const googleMain: MainPlugin = {
       ctx.activationSignal.removeEventListener('abort', onAbort)
       disposeGoogleCapabilities(capabilities)
       stopScheduled()
-      await Promise.all([stopTriggers(), stopLabels(), scheduledPending])
+      await Promise.all([stopTriggers(), stopLabels(), scheduledClock.stop()])
       await localEventUploads.dispose()
       await attention.stop()
     }
