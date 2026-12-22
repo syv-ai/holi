@@ -40,6 +40,11 @@ export interface SessionSummary {
   error?: string
 }
 
+export interface SessionView {
+  list: readonly SessionSummary[]
+  claudeListed: boolean
+}
+
 export interface HoliContext {
   id: string
   name: string
@@ -58,6 +63,7 @@ const CLOSE_POLLS = 15
 const MISSED_STOP_MS = 60_000
 const SETTLE_CHECKS = 4
 const TURN_ENDS_KEPT = 200
+const LISTING_WAIT_MS = 5_000
 
 type RunTrigger = 'schedule' | 'manual' | 'event'
 
@@ -66,6 +72,7 @@ export interface RunRecord {
   trigger: RunTrigger
   outcome: 'started' | 'skipped' | 'failed'
   jobId?: string
+  provider?: AgentProviderId
   message?: string
   cause?: string
   finishedAt?: string
@@ -171,7 +178,7 @@ export interface SchedulerDeps {
       allow?: readonly string[]
       system?: string
     }): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>
-    sessions(): readonly SessionSummary[] | null
+    sessions(): SessionView | null
     refresh(): Promise<void>
     stop(id: string): Promise<{ ok: true } | { ok: false; message: string }>
     watched(id: string): boolean | Promise<boolean>
@@ -186,6 +193,7 @@ export interface SchedulerDeps {
   tickMs?: number
   firstTickMs?: number
   closePollMs?: number
+  listingWaitMs?: number
   log?: (msg: string) => void
 }
 
@@ -383,10 +391,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     { jobId: string; from: number; turnEnd: number | undefined; checks: number }
   >()
 
-  const knownSessions = (): readonly SessionSummary[] | null => {
-    const sessions = deps.sessions.sessions()
-    if (sessions === null) void deps.sessions.refresh().catch(() => {})
-    return sessions
+  const waiting = new Set<string>()
+  const askAgain = (): Promise<void> => deps.sessions.refresh().catch(() => {})
+
+  function sessionOf(run: RunRecord): SessionSummary | 'gone' | 'unknown' {
+    const view = deps.sessions.sessions()
+    const session = view?.list.find((s) => s.id === run.jobId)
+    if (session !== undefined) return session
+    if (view === null) return 'unknown'
+    if (run.provider === 'pi' || run.provider === 'codex') return 'gone'
+    return view.claudeListed ? 'gone' : 'unknown'
   }
 
   const stateOf = async (remote: string): Promise<Record<string, ScheduleState>> =>
@@ -506,7 +520,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function list(vault: SchedulerVault): Promise<ScheduleSummary[]> {
     const [entries, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
-    const live = attached?.remote === vault.remote ? (deps.sessions.sessions() ?? []) : []
+    const live = attached?.remote === vault.remote ? (deps.sessions.sessions()?.list ?? []) : []
     const at = now()
     return entries.map((e) => summarise(e, state[e.path], live, at))
   }
@@ -550,16 +564,30 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         outcome: 'skipped',
         message: 'Schedule was cancelled.',
       }
-    const sessions = knownSessions()
-    if (sessions === null)
-      throw new CapabilityError(
-        'UNAVAILABLE',
-        'The agent has not listed its sessions yet. Try again in a moment.',
-      )
     const previous = state?.runs.find((r) => r.outcome === 'started')
+    let standing = previous === undefined ? 'gone' : sessionOf(previous)
+    if (standing === 'unknown' && previous?.finishedAt === undefined) {
+      await Promise.race([askAgain(), sleep(deps.listingWaitMs ?? LISTING_WAIT_MS)])
+      if (!admittedNow())
+        return {
+          at: at.toISOString(),
+          trigger,
+          outcome: 'skipped',
+          message: 'Schedule was cancelled.',
+        }
+      standing = previous === undefined ? 'gone' : sessionOf(previous)
+      if (standing === 'unknown') {
+        if (!waiting.has(entry.path)) log(`${entry.path}: waiting to learn whether its run is live`)
+        waiting.add(entry.path)
+        throw new CapabilityError(
+          'UNAVAILABLE',
+          'Holi cannot tell yet whether the previous run is still going. Try again in a moment.',
+        )
+      }
+    }
+    waiting.delete(entry.path)
     let record: RunRecord
-    const prior =
-      previous?.jobId === undefined ? undefined : sessions.find((s) => s.id === previous.jobId)
+    const prior = typeof standing === 'string' ? undefined : standing
     if (prior !== undefined && prior.state !== 'idle') {
       record = {
         at: due.toISOString(),
@@ -621,7 +649,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         }
       }
       record = res.ok
-        ? { at: at.toISOString(), trigger, outcome: 'started', jobId: res.sessionId }
+        ? { at: at.toISOString(), trigger, outcome: 'started', jobId: res.sessionId, provider }
         : { at: at.toISOString(), trigger, outcome: 'failed', message: res.message }
       if (cause !== undefined) record.cause = cause
       if (res.ok) {
@@ -652,10 +680,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return record
   }
 
-  async function runOf(remote: string, jobId: string): Promise<string | null> {
+  async function runOf(
+    remote: string,
+    jobId: string,
+  ): Promise<{ path: string; run: RunRecord } | null> {
     for (const [path, s] of Object.entries(await stateOf(remote))) {
       const run = s.runs.find((r) => r.jobId === jobId)
-      if (run !== undefined) return run.finishedAt === undefined ? path : null
+      if (run !== undefined) return run.finishedAt === undefined ? { path, run } : null
     }
     return null
   }
@@ -756,19 +787,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return
     }
     if (pending !== null) paused.delete(jobId)
-    const path = await runOf(vault.remote, jobId)
-    if (attached !== vault || !valid(epoch) || path === null || closing.has(jobId)) return
+    const open = await runOf(vault.remote, jobId)
+    if (attached !== vault || !valid(epoch) || open === null || closing.has(jobId)) return
+    const { path, run } = open
     closing.add(jobId)
     try {
       for (let i = 0; i < CLOSE_POLLS; i++) {
         if (attached !== vault || !valid(epoch)) return
-        const sessions = deps.sessions.sessions()
-        if (sessions === null) return
-        const session = sessions.find((s) => s.id === jobId)
-        if (session?.outcome === 'failed' || session?.outcome === 'aborted') {
+        const session = sessionOf(run)
+        if (session === 'unknown') return
+        if (session === 'gone') return await finish(vault, path, jobId, false)
+        if (session.outcome === 'failed' || session.outcome === 'aborted') {
           return await failRun(vault, path, jobId, session.error ?? `Pi session ${session.outcome}`)
         }
-        if (session === undefined) return await finish(vault, path, jobId, false)
         if (session.state === 'needs-you') return
         if (session.state === 'idle') {
           const isWatched = await deps.sessions.watched(jobId)
@@ -801,8 +832,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     state: Record<string, ScheduleState>,
     at: Date,
   ): Promise<void> {
-    const live = deps.sessions.sessions()
-    if (live === null) return
     for (const s of Object.values(state)) {
       for (const run of s.runs) {
         if (run.jobId === undefined || run.outcome !== 'started' || run.finishedAt !== undefined) {
@@ -810,8 +839,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         }
         if (paused.has(run.jobId) || closing.has(run.jobId)) continue
         if (at.getTime() - new Date(run.at).getTime() < MISSED_STOP_MS) continue
-        const session = live.find((l) => l.id === run.jobId)
-        if (session !== undefined && session.state !== 'idle') continue
+        const session = sessionOf(run)
+        if (session === 'unknown') {
+          void askAgain()
+          continue
+        }
+        if (session !== 'gone' && session.state !== 'idle') continue
         if (attached !== vault) return
         await closeWhenDone(run.jobId)
       }
@@ -825,8 +858,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const admittedGenerations = new Map(generations)
     const [entries, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
     if (!valid(epoch) || attached !== vault) return
-    if (knownSessions() === null)
-      log('the agent has not listed its sessions: nothing starts or closes until it does')
     const at = now()
     await closeMissed(vault, state, at).catch((err: unknown) =>
       log(`closing missed runs failed: ${String(err)}`),
@@ -850,6 +881,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (attached !== vault) return
       const late = latestDue(when, since, at) ?? due
       if (
+        !waiting.has(entry.path) &&
         def.catchUpMinutes !== undefined &&
         at.getTime() - late.getTime() > def.catchUpMinutes * 60_000
       ) {
@@ -867,7 +899,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         changed(vault.remote)
         continue
       }
-      if (deps.sessions.sessions() === null) continue
       firing.add(entry.path)
       try {
         await fire(
@@ -880,7 +911,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           admittedGenerations.get(entry.path) ?? 0,
         )
       } catch (err) {
-        log(`${entry.path}: run failed: ${String(err)}`)
+        if (!waiting.has(entry.path)) log(`${entry.path}: run failed: ${String(err)}`)
       } finally {
         firing.delete(entry.path)
       }
@@ -950,11 +981,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         started === undefined ? null : Date.parse(started.at),
       )
       if (batch === null || firing.has(entry.path)) continue
-      const sessions = deps.sessions.sessions()
-      if (sessions === null) continue
-      const prior =
-        started?.jobId === undefined ? undefined : sessions.find((x) => x.id === started.jobId)
-      if (prior !== undefined && prior.state !== 'idle') continue
+      const prior = started === undefined ? 'gone' : sessionOf(started)
+      if (prior === 'unknown' && started?.finishedAt === undefined) {
+        void askAgain()
+        continue
+      }
+      if (typeof prior !== 'string' && prior.state !== 'idle') continue
       router.take(entry.path)
       firing.add(entry.path)
       const generation = admittedGenerations.get(entry.path) ?? 0
@@ -1011,11 +1043,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         closing.add(session.id)
         void track(
           runOf(vault.remote, session.id)
-            .then((path) => {
-              if (path === null || !valid(epoch) || attached !== vault) return
+            .then((open) => {
+              if (open === null || !valid(epoch) || attached !== vault) return
               return failRun(
                 vault,
-                path,
+                open.path,
                 session.id,
                 session.error ?? `Pi session ${session.outcome}`,
               )

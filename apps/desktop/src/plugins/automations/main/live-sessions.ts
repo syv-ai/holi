@@ -1,49 +1,39 @@
-import type { SessionSummary } from './scheduler'
-
-const READ_ATTEMPTS = 3
+import type { SessionSummary, SessionView } from './scheduler'
 
 export interface LiveSessions {
-  current(): SessionSummary[] | null
+  current(): SessionView | null
   refresh(): Promise<void>
   hear(sessions: SessionSummary[]): void
 }
 
-export function createLiveSessions(deps: {
-  read(): Promise<unknown>
-  stopped(): boolean
-}): LiveSessions {
-  let live: SessionSummary[] | null = null
-  let heard = 0
+export function createLiveSessions(deps: { read(): Promise<unknown> }): LiveSessions {
+  let list: SessionSummary[] | null = null
+  let claudeListed = false
   let reading: Promise<void> | null = null
 
   async function read(): Promise<void> {
-    for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
-      const before = heard
-      let list: unknown
-      try {
-        list = await deps.read()
-      } catch {
-        return
-      }
-      if (deps.stopped()) return
-      if (heard !== before) continue
-      if (Array.isArray(list)) live = list as SessionSummary[]
-      return
-    }
+    const answer = (await deps.read().catch(() => null)) as {
+      sessions?: unknown
+      backgroundListed?: unknown
+    } | null
+    if (answer === null || typeof answer !== 'object' || !Array.isArray(answer.sessions)) return
+    list ??= answer.sessions as SessionSummary[]
+    if (answer.backgroundListed === true) claudeListed = true
   }
 
-  const refresh = (): Promise<void> =>
-    (reading ??= read().finally(() => {
-      reading = null
-    }))
-
   return {
-    current: () => live,
-    refresh,
+    current: () => (list === null ? null : { list, claudeListed }),
+    refresh() {
+      if (reading === null) {
+        const work = read().finally(() => {
+          if (reading === work) reading = null
+        })
+        reading = work
+      }
+      return reading
+    },
     hear(sessions) {
-      heard++
-      if (live === null) void refresh()
-      else live = sessions
+      list = sessions
     },
   }
 }

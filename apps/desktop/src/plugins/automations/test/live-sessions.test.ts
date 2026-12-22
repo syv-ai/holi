@@ -8,85 +8,69 @@ const session = (id: string, state: SessionSummary['state'] = 'working'): Sessio
   state,
 })
 
-function setup() {
-  const answers: Array<() => Promise<unknown>> = []
-  let reads = 0
-  let stopped = false
-  const live = createLiveSessions({
-    read: () => {
-      reads++
-      return (answers.shift() ?? (async () => null))()
-    },
-    stopped: () => stopped,
-  })
-  return {
-    live,
-    answers,
-    reads: () => reads,
-    stop: () => {
-      stopped = true
-    },
-  }
+function setup(...answers: Array<() => Promise<unknown>>) {
+  return createLiveSessions({ read: () => (answers.shift() ?? (async () => null))() })
 }
 
-describe('the session list an automation judges a run by', () => {
-  it('is unknown until the agent answers with a list', async () => {
-    const t = setup()
-    t.answers.push(
+describe("the automations' view of the agent's sessions", () => {
+  it('has nothing until the agent answers or publishes', async () => {
+    const live = setup(
       async () => {
         throw new Error('agent unavailable')
       },
       async () => null,
-      async () => [session('a')],
+      async () => ({ sessions: [session('a')], backgroundListed: false }),
     )
-    expect(t.live.current()).toBeNull()
-    await t.live.refresh()
-    expect(t.live.current()).toBeNull()
-    await t.live.refresh()
-    expect(t.live.current()).toBeNull()
-    await t.live.refresh()
-    expect(t.live.current()).toEqual([session('a')])
+    expect(live.current()).toBeNull()
+    await live.refresh()
+    expect(live.current()).toBeNull()
+    await live.refresh()
+    expect(live.current()).toBeNull()
+    await live.refresh()
+    expect(live.current()).toEqual({ list: [session('a')], claudeListed: false })
   })
 
-  it('asks the agent when an event arrives while it is unknown, instead of taking the event', async () => {
-    const t = setup()
-    t.live.hear([])
-    expect(t.live.current()).toBeNull()
-    expect(t.reads()).toBe(1)
-    await t.live.refresh()
-    expect(t.live.current()).toBeNull()
+  it('takes every published list, and never counts one as a listing of Claude', async () => {
+    const live = setup()
+    live.hear([session('a')])
+    expect(live.current()).toEqual({ list: [session('a')], claudeListed: false })
+    live.hear([])
+    expect(live.current()).toEqual({ list: [], claudeListed: false })
   })
 
-  it('reads again when an event arrives during a read, so an older answer is not kept', async () => {
-    const t = setup()
-    let answer!: (list: unknown) => void
-    t.answers.push(
-      () => new Promise((resolve) => (answer = resolve)),
-      async () => [session('a', 'idle')],
+  it('keeps a published list over an answer, and takes only the listing mark from the answer', async () => {
+    let answer!: (value: unknown) => void
+    const live = setup(() => new Promise((resolve) => (answer = resolve)))
+    const reading = live.refresh()
+    live.hear([session('a', 'idle')])
+    answer({ sessions: [session('a')], backgroundListed: true })
+    await reading
+    expect(live.current()).toEqual({ list: [session('a', 'idle')], claudeListed: true })
+  })
+
+  it('keeps the listing mark once it has it', async () => {
+    const live = setup(
+      async () => ({ sessions: [], backgroundListed: true }),
+      async () => ({ sessions: [], backgroundListed: false }),
     )
-    const reading = t.live.refresh()
-    t.live.hear([session('a', 'idle')])
-    answer([session('a')])
-    await reading
-    expect(t.reads()).toBe(2)
-    expect(t.live.current()).toEqual([session('a', 'idle')])
+    await live.refresh()
+    await live.refresh()
+    expect(live.current()).toEqual({ list: [], claudeListed: true })
   })
 
-  it('takes each event once it is known', async () => {
-    const t = setup()
-    t.answers.push(async () => [session('a')])
-    await t.live.refresh()
-    t.live.hear([session('a', 'needs-you')])
-    expect(t.live.current()).toEqual([session('a', 'needs-you')])
-    expect(t.reads()).toBe(1)
-  })
-
-  it('drops an answer that lands after it stopped', async () => {
-    const t = setup()
-    t.answers.push(async () => [session('a')])
-    const reading = t.live.refresh()
-    t.stop()
-    await reading
-    expect(t.live.current()).toBeNull()
+  it('joins a read that is in flight', async () => {
+    let reads = 0
+    let answer!: (value: unknown) => void
+    const live = createLiveSessions({
+      read: () => {
+        reads++
+        return new Promise((resolve) => (answer = resolve))
+      },
+    })
+    const first = live.refresh()
+    const second = live.refresh()
+    answer({ sessions: [], backgroundListed: true })
+    await Promise.all([first, second])
+    expect(reads).toBe(1)
   })
 })

@@ -47,6 +47,11 @@ export interface ProviderSummary {
 
 export const AGENT_NAMESPACES = ['agent'] as const
 
+interface SessionInventory {
+  sessions: SessionSummary[]
+  backgroundListed: boolean
+}
+
 export interface AgentCapabilitiesDeps {
   sessions: Pick<
     AgentSessions,
@@ -271,14 +276,16 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       text: (sessions) => sessions.map((s) => `${s.state}\t${s.name}`).join('\n'),
     }),
 
-    'agent.listedSessions': cap({
+    'agent.inventory': cap({
       doors: ['ui'],
       params: noParams,
-      run: async (ctx): Promise<SessionSummary[] | null> => {
+      run: async (ctx): Promise<SessionInventory | null> => {
         if (!live(ctx)) return null
-        await deps.sessions.ensure()
+        const background = deps.providers().find(hasBackground)
+        if (background === undefined || !background.installed())
+          return { sessions: everySession(), backgroundListed: true }
         if (!deps.sessions.listed()) await deps.sessions.refresh()
-        return deps.sessions.listed() ? everySession() : null
+        return { sessions: everySession(), backgroundListed: deps.sessions.listed() }
       },
     }),
 

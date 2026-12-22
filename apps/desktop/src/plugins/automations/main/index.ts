@@ -22,11 +22,7 @@ export const automationsMain: MainPlugin = {
     const drainStarted = new Promise<void>((resolve) => {
       beginDrain = resolve
     })
-    let stopped = false
-    const live = createLiveSessions({
-      read: () => ctx.call('agent.listedSessions', {}),
-      stopped: () => stopped || ctx.activationSignal.aborted,
-    })
+    const live = createLiveSessions({ read: () => ctx.call('agent.inventory', {}) })
     ctx.hear('agent', 'sessions', (list) => {
       if (!Array.isArray(list)) return
       const sessions = list as SessionSummary[]
@@ -88,7 +84,6 @@ export const automationsMain: MainPlugin = {
     scheduler.attach({ remote: ctx.remote, root: ctx.root })
     return async () => {
       draining = true
-      stopped = true
       beginDrain()
       unevents()
       unscan()

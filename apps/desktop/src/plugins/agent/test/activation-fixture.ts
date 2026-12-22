@@ -23,6 +23,7 @@ import { testCredentials } from '../../../../test/helpers/credentials'
 const adapters = vi.hoisted(() => ({
   version: vi.fn(() => 'test'),
   run: vi.fn<(bin: string, args: string[], opts: RunOptions) => Promise<string>>(),
+  claudeBin: '/synthetic/claude' as string | null,
   pty: [] as StartArgs[],
   terminals: [] as Array<{
     args: StartArgs
@@ -206,7 +207,7 @@ vi.mock('../main/claude/cli', async (original) => {
   const cli = await original<typeof import('../main/claude/cli')>()
   return {
     ...cli,
-    resolveClaudeBin: () => '/synthetic/claude',
+    resolveClaudeBin: () => adapters.claudeBin,
     createClaudeCli: (deps: Parameters<typeof cli.createClaudeCli>[0]) =>
       cli.createClaudeCli({ ...deps, run: adapters.run }),
   }
@@ -284,6 +285,7 @@ const dirs: string[] = []
 const stops: (() => Promise<void>)[] = []
 beforeEach(() => {
   adapters.version.mockReset().mockReturnValue('test')
+  adapters.claudeBin = '/synthetic/claude'
   adapters.run
     .mockReset()
     .mockImplementation(async (_bin, args) =>

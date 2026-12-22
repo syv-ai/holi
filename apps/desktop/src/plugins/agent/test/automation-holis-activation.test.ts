@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { A, B, rig, adapters, deferred } from './activation-fixture'
+import { PRESETS } from '../main/harness/record'
 
 import { describe, expect, it, vi } from 'vitest'
 
@@ -216,42 +217,127 @@ describe('retained asynchronous launches', () => {
   })
 })
 
-it('starts no automation run until the agent has listed its sessions', async () => {
-  let agent: { publish(name: string, payload: unknown): void } | undefined
-  let listingFails = true
-  adapters.run.mockImplementation(async (_bin, args) => {
-    if (args.includes('--bg')) return 'backgrounded · abc12345 · Inbox'
-    if (args[0] === 'agents' && listingFails) throw new Error('listing timed out')
-    return '[]'
-  })
-  const { enter, call } = await rig(undefined, undefined, true, {
-    context: (ctx) => {
-      agent = ctx
-    },
-  })
-  await enter(A)
-  const saved = (await call(A, 'schedules.save', {
-    draft: { name: 'Inbox', crons: ['0 * * * *'], prompt: 'Read notes.' },
-  })) as { path: string; fingerprint: string }
-  await call(A, 'schedules.enable', { schedule: saved.path, fingerprint: saved.fingerprint })
+describe('one live run per automation, through the real agent', () => {
+  const inbox = async (
+    call: (remote: typeof A, name: string, params?: unknown) => Promise<unknown>,
+  ) => {
+    const saved = (await call(A, 'schedules.save', {
+      draft: { name: 'Inbox', crons: ['0 * * * *'], prompt: 'Read notes.' },
+    })) as { path: string; fingerprint: string }
+    await call(A, 'schedules.enable', { schedule: saved.path, fingerprint: saved.fingerprint })
+    return saved.path
+  }
   const launches = () => adapters.run.mock.calls.filter(([, args]) => args.includes('--bg'))
 
-  expect(await call(A, 'agent.sessions')).toEqual([])
-  expect(await call(A, 'agent.listedSessions')).toBeNull()
-  await expect(call(A, 'schedules.run', { schedule: saved.path })).rejects.toThrow()
-  agent!.publish('sessions', [])
-  await expect(call(A, 'schedules.run', { schedule: saved.path })).rejects.toThrow()
-  expect(launches()).toEqual([])
-  expect(await call(A, 'schedules.list')).toMatchObject([{ status: 'on', runs: [] }])
-
-  listingFails = false
-  await vi.waitFor(async () =>
-    expect(await call(A, 'schedules.run', { schedule: saved.path })).toMatchObject({
+  it('starts nothing on top of a Claude run it cannot list, and trusts a session it is told of', async () => {
+    let agent: { publish(name: string, payload: unknown): void } | undefined
+    let listingFails = false
+    adapters.run.mockImplementation(async (_bin, args) => {
+      if (args.includes('--bg')) return 'backgrounded · abc12345 · Inbox'
+      if (args[0] === 'agents' && listingFails) throw new Error('listing timed out')
+      return '[]'
+    })
+    const { enter, call, registry, stopRemote } = await rig(undefined, undefined, true, {
+      context: (ctx) => {
+        agent = ctx
+      },
+    })
+    await enter(A)
+    const schedule = await inbox(call)
+    expect(await call(A, 'schedules.run', { schedule })).toMatchObject({
       outcome: 'started',
       jobId: 'abc12345',
-    }),
+      provider: 'claude',
+    })
+    await stopRemote(A)
+    listingFails = true
+    await enter(A)
+
+    expect(await call(A, 'agent.sessions')).toEqual([])
+    expect(await call(A, 'agent.inventory')).toEqual({ sessions: [], backgroundListed: false })
+    for (const door of ['app', 'cli'] as const)
+      expect(registry.names(door, A)).not.toContain('agent.inventory')
+    expect(registry.names('ui', A)).toContain('agent.inventory')
+    await expect(call(A, 'schedules.run', { schedule })).rejects.toThrow()
+    expect(launches()).toHaveLength(1)
+    expect(await call(A, 'schedules.list')).toMatchObject([
+      { runs: [{ jobId: 'abc12345', outcome: 'started' }] },
+    ])
+    expect(
+      ((await call(A, 'schedules.list')) as { runs: { finishedAt?: string }[] }[])[0]!.runs[0]!
+        .finishedAt,
+    ).toBeUndefined()
+
+    agent!.publish('sessions', [{ id: 'abc12345', name: 'Inbox', state: 'needs-you' }])
+    expect(await call(A, 'schedules.list')).toMatchObject([
+      { live: { id: 'abc12345', state: 'needs-you' } },
+    ])
+    expect(await call(A, 'schedules.run', { schedule })).toMatchObject({ outcome: 'skipped' })
+    expect(launches()).toHaveLength(1)
+
+    agent!.publish('sessions', [])
+    listingFails = false
+    expect(await call(A, 'schedules.run', { schedule })).toMatchObject({ outcome: 'started' })
+    expect(launches()).toHaveLength(2)
+  })
+
+  it('starts a first run while Claude’s listing fails, as nothing is there to judge', async () => {
+    adapters.run.mockImplementation(async (_bin, args) => {
+      if (args.includes('--bg')) return 'backgrounded · abc12345 · Inbox'
+      if (args[0] === 'agents') throw new Error('listing timed out')
+      return '[]'
+    })
+    const { enter, call } = await rig(undefined, undefined, true)
+    await enter(A)
+    const schedule = await inbox(call)
+    expect(await call(A, 'schedules.run', { schedule })).toMatchObject({ outcome: 'started' })
+  })
+
+  it('records why a run did not start when Claude Code is not installed', async () => {
+    adapters.claudeBin = null
+    const { enter, call } = await rig(undefined, undefined, true)
+    await enter(A)
+    const schedule = await inbox(call)
+    expect(await call(A, 'agent.inventory')).toMatchObject({ backgroundListed: true })
+    await expect(call(A, 'schedules.run', { schedule })).rejects.toThrow()
+    expect(await call(A, 'schedules.list')).toMatchObject([
+      { runs: [{ trigger: 'manual', outcome: 'failed', message: expect.any(String) }] },
+    ])
+    expect(launches()).toEqual([])
+  })
+
+  it.each(
+    (['pi', 'codex'] as const).flatMap((provider) =>
+      (['not installed', 'listing fails'] as const).map((claude) => ({ provider, claude })),
+    ),
+  )(
+    'lets a $provider automation reach its own agent, and record its reason, when Claude Code is $claude',
+    async ({ provider, claude }) => {
+      if (claude === 'not installed') adapters.claudeBin = null
+      adapters.run.mockImplementation(async (_bin, args) => {
+        if (args[0] === 'agents') throw new Error('listing timed out')
+        return '[]'
+      })
+      const { enter, call, roots } = await rig(undefined, undefined, true)
+      await writeFile(
+        join(roots[A], '.holi/settings/app.local.yaml'),
+        `agentProvider: ${provider}\n`,
+      )
+      await enter(A)
+      await call(A, 'agent.harnessSave', {
+        harness: {
+          ...PRESETS.find((item) => item.id === provider)!,
+          command: { bin: join(roots[A], 'no-such-agent'), args: [] },
+        },
+      })
+      const schedule = await inbox(call)
+      await expect(call(A, 'schedules.run', { schedule })).rejects.toThrow()
+      expect(await call(A, 'schedules.list')).toMatchObject([
+        { runs: [{ trigger: 'manual', outcome: 'failed', message: expect.any(String) }] },
+      ])
+      expect(launches()).toEqual([])
+    },
   )
-  expect(launches()).toHaveLength(1)
 })
 
 it('waits for disposer authority on a dependent-only disable and leaves populated sibling inboxes intact', async () => {
