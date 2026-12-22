@@ -62,10 +62,16 @@ and how it went. It does not hold the clock moment a run was started for.
   skipped, and behind five other automations that each take eight seconds to launch, 35 of 72.
   The parser already keeps the times of one `cron` line a floor apart, so two clock runs that
   each started on time are measured from moment to moment.
-- How a clock run's moment is known. The record does not hold it and no field is added. It is
-  read back from the automation's times: the latest of them less than two clock minutes before
-  the start (`ON_TIME_START_MINUTES`). A run that started later than that after every one of its
-  times was made up for a missed moment and counts from its start.
+- How a clock run's moment is known: read back from the automation's times as they are now, or
+  kept on the run's record. Read back, an edit to the times changes what an old run was: a run
+  made up late for a missed moment becomes an on-time run once a time is written just before its
+  start, and the reverse. So the record of a clock run keeps the moment it was started for
+  (`moment`). A run that started less than two clock minutes after that moment
+  (`ON_TIME_START_MINUTES`) started on time. One that started later was made up for a missed
+  moment and counts from its start.
+- What a record written before `moment` existed means. It cannot be told whether that run
+  started on time, so it is measured from its start, like a run made up late. That can cost an
+  automation written for every five minutes one moment after the update.
 - Milliseconds or clock minutes. The check runs every 30 seconds, so a moment is found some
   seconds after its time. A `cron` line names minutes, so gaps are counted in whole minutes.
 - Run now: let it through, or hold it to the floor. Every capability is told which door it was
@@ -107,21 +113,35 @@ beside the two constants):
 - Anything else, which is an event, a Run now or a run made up for a missed moment on either
   side: from the previous start to now.
 
-A clock run started on time when one of the automation's times is less than two clock minutes
-before its start (`onTimeMoment`). Both gaps are counted in whole clock minutes, either way
+A clock run started on time when it started less than two clock minutes after the moment it was
+started for, which its record keeps as `moment` (`runStart`). A record without one, which is
+every record written before this decision and every run an event or Run now started, has no
+moment and is measured from its start. Both gaps are counted in whole clock minutes, either way
 round, so after a clock set back a previous start five minutes or more ahead of the clock holds
 nothing.
 
+There are two timing rules and they are independent. This one classifies a start for spacing:
+"on time" is less than 120 seconds after the moment, it only chooses how a gap is measured, and
+it never makes a moment eligible to run. Whether a moment found late may still run is the other
+rule, proposed in [#1459](https://github.com/syv-ai/holi/pull/1459): an allowance of 60 seconds
+for eligibility and for an awake machine's continuity. The two do not share a constant and
+neither reads the other's.
+
 One function in `automations/main/scheduler.ts`, `refusalOf`, answers whether an automation may
 start now, and why not: the previous run is working, it is waiting on the person, or the floor.
-`fire`, which every start goes through, asks it before it stops an idle previous session, so a
-refused start stops nothing. The router no longer holds any part of the rule.
+`fire`, which every start goes through, asks it twice. The first time is before it stops an
+idle previous session, so a refused start stops nothing. Stopping that session and confirming
+the approval take time, and the answer can change meanwhile: a kept-open session goes back to
+work, or the clock moves. So `fire` asks again once both are done, with the time and the
+automation's state and sessions read again, and that answer is the one that counts. Nothing is
+awaited between it and the launch. The time of that last question is the start: it is the `at`
+of the run's record, the automation's `lastRun`, the time in the session's name and prompt, and
+what the next start is measured from. The router no longer holds any part of the rule.
 
 A batch of events is asked about in that one place too. The check only asks the trigger router
-whether a batch is due and hands the start to `fire`. `fire` asks `refusalOf` with a fresh read of
-the automation's state, and takes the batch from the router (`take`, which hands it over) only
-after that answer, the stop of an idle previous session and the approval check have all passed,
-right before it launches. An event start that `fire` refuses changes nothing: no record, no
+whether a batch is due and hands the start to `fire`. `fire` takes the batch from the router
+(`take`, which hands it over) only after its last question has passed, right before it
+launches. An event start that `fire` refuses changes nothing: no record, no
 `lastRun`, and the batch stays held with whatever was heard since. It is asked about again at
 every check.
 
@@ -131,7 +151,8 @@ A refused clock moment is recorded the way a moment behind a working run is: a s
 Run history, dated at the moment, with a line saying the previous run started less than five
 minutes ago. Repeats of it merge into one record, as ADR 0050 describes. A refused
 `holi schedules run` is recorded the same way, dated when it was asked, and the command prints
-`skipped:` and that line. Nothing is added to `schedules.json`.
+`skipped:` and that line. The one thing added to `schedules.json` is the `moment` of a clock
+run's record.
 
 `lastRun` is where the next check looks for moments from. A clock moment that left a record
 moves it, whether the moment ran, failed to launch or was refused, so a refused moment is skipped
@@ -196,6 +217,11 @@ be read again after the launch, and a started run whose record could not be writ
 Nothing bounds how long a batch is held or how large it grows while the automation stays on and
 its start keeps being refused. The run that finally starts names the first few events and counts
 the rest.
+
+A batch also outlasts a check at which the Google connections could not be read. The
+automation cannot be told to be on or off at such a check, so it starts nothing, and what it
+holds is kept until a check that can tell. A check that finds the automation off, changed,
+deleted or its account disconnected discards the batch, as before.
 
 An idle previous session that refuses to stop is asked to stop again at every check, for a clock
 moment and for a batch alike, and Run history shows nothing of it.
