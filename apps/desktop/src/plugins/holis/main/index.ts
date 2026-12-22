@@ -1,11 +1,9 @@
-import { join } from 'node:path'
-import { jsonFileStore, readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
+import { readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
 import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
-import { createHolis, parseHolisFile, type NeedsYou } from './holis'
-
-type Launched = { ok: true; sessionId: string } | { ok: false; message: string }
+import { createHolis, type Launched, type NeedsYou } from './holis'
+import { holisStore } from './store'
 
 export const holisMain: MainPlugin = {
   info: HOLIS_INFO,
@@ -25,7 +23,7 @@ export const holisMain: MainPlugin = {
       })
     }
     const holis = createHolis({
-      store: jsonFileStore(join(ctx.userData, 'holis.json'), parseHolisFile),
+      store: holisStore(ctx.userData, ctx.log),
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
       launch: async ({ provider, allow, ...args }) =>
         (await (provider === 'codex'

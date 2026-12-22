@@ -1,12 +1,28 @@
+import { randomUUID } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { renameSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 
 export class JsonFileUpdateCancelledError extends Error {
   constructor() {
     super('JSON file update publication was cancelled')
     this.name = 'JsonFileUpdateCancelledError'
   }
+}
+
+export class JsonFileUnreadableError extends Error {
+  constructor(
+    readonly reason: 'damaged' | 'newer' | 'stuck' = 'damaged',
+    message = 'JSON file is unreadable',
+  ) {
+    super(message)
+    this.name = 'JsonFileUnreadableError'
+  }
+}
+
+interface JsonFileGuard {
+  version: number
+  onSetAside(aside: string): void
 }
 
 interface FileState {
@@ -38,29 +54,88 @@ export interface JsonFileStore<T> {
 export function jsonFileStore<T>(
   path: string,
   parse: (raw: unknown, text: string | null) => T,
-  options: { cache?: boolean; mode?: number } = {},
+  options: { cache?: boolean; mode?: number; guard?: JsonFileGuard } = {},
 ): JsonFileStore<T> {
   const filename = resolve(path)
   const state = stateFor(filename)
+  const guard = options.guard
   let cached: { value: T; writes: number } | null = null
 
-  const read = async (): Promise<T> => {
-    if (cached !== null && cached.writes === state.writes) return cached.value
-    cached = null
-    const began = state.writes
-    const text = await readFile(filename, 'utf8').catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return null
-      throw error
+  const enqueue = <R>(run: () => Promise<R>): Promise<R> => {
+    const done = state.tail.then(run, run)
+    state.pending += 1
+    const tail = done.then(
+      () => undefined,
+      () => undefined,
+    )
+    state.tail = tail
+    void tail.then(() => {
+      state.pending -= 1
+      if (state.pending === 0 && state.tail === tail) state.tail = Promise.resolve()
     })
+    return done
+  }
+
+  const decode = (text: string | null): T => {
     let raw: unknown = null
     if (text !== null) {
       try {
-        raw = JSON.parse(text)
+        raw = JSON.parse(guard === undefined ? text : text.replace(/^\uFEFF/, ''))
       } catch {
         raw = null
       }
     }
-    const value = parse(raw, text)
+    if (guard !== undefined && text !== null) {
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
+        throw new JsonFileUnreadableError()
+      const version = (raw as { version?: unknown }).version
+      if (typeof version === 'number' && version > guard.version)
+        throw new JsonFileUnreadableError(
+          'newer',
+          `${basename(filename)} was written by a newer Holi and is left as it is`,
+        )
+    }
+    return parse(raw, text)
+  }
+
+  const setAside = async (onSetAside: (aside: string) => void): Promise<void> => {
+    const aside = `${filename}.unreadable-${Date.now()}-${randomUUID()}`
+    try {
+      await rename(filename, aside)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw new JsonFileUnreadableError(
+        'stuck',
+        `${basename(filename)} cannot be read and could not be set aside`,
+      )
+    }
+    onSetAside(aside)
+  }
+
+  const readText = (): Promise<string | null> =>
+    readFile(filename, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+
+  const load = async (queued: boolean): Promise<T> => {
+    const text = await readText()
+    try {
+      return decode(text)
+    } catch (error) {
+      const damaged = error instanceof JsonFileUnreadableError && error.reason === 'damaged'
+      if (guard === undefined || !damaged) throw error
+      if (!queued) return enqueue(() => load(true))
+      if (text !== null) await setAside(guard.onSetAside)
+      return decode(await readText())
+    }
+  }
+
+  const read = async (queued = false): Promise<T> => {
+    if (cached !== null && cached.writes === state.writes) return cached.value
+    cached = null
+    const began = state.writes
+    const value = await load(queued)
     if (options.cache === true && state.writes === began) cached = { value, writes: began }
     return value
   }
@@ -93,25 +168,12 @@ export function jsonFileStore<T>(
   }
 
   return {
-    read,
-    update(change, stillOwned, publishOwned) {
-      const run = async (): Promise<T> => {
-        const next = await change(await read())
+    read: () => read(),
+    update: (change, stillOwned, publishOwned) =>
+      enqueue(async () => {
+        const next = await change(await read(true))
         await write(next, stillOwned, publishOwned)
         return next
-      }
-      const done = state.tail.then(run, run)
-      state.pending += 1
-      const tail = done.then(
-        () => undefined,
-        () => undefined,
-      )
-      state.tail = tail
-      void tail.then(() => {
-        state.pending -= 1
-        if (state.pending === 0 && state.tail === tail) state.tail = Promise.resolve()
-      })
-      return done
-    },
+      }),
   }
 }
