@@ -1,7 +1,9 @@
 # 0052: A mail trigger remembers threads and keeps its first floor
 
-- Status: Proposed
+- Status: Rejected
 - Date: 2026-12-22
+
+The owner chose new messages only, without the timestamp assumptions below. This proposal was not adopted; [ADR 0055](0055-mail-triggers-use-message-added-history.md) records the replacement.
 
 ## Context
 
