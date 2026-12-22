@@ -1136,6 +1136,44 @@ describe('final launch admission', () => {
     },
   )
 
+  it('rechecks the non-ui floor when the clock changes while checking the prior session', async () => {
+    let delay = false
+    let entered!: () => void
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => (entered = resolve))
+    const blocked = new Promise<void>((resolve) => (release = resolve))
+    cleanupReleases.push(() => release())
+    await scheduler.dispose()
+    scheduler = make({
+      async watched() {
+        if (delay) {
+          entered()
+          await blocked
+        }
+        return true
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', 'cron: "*/5 * * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    await scheduler.run(vault(), 'inbox', 'ui')
+    idleAll()
+    await scheduler.turnEnded('job1', 0)
+    const before = (await scheduler.list(vault()))[0]!
+    clock = at(10, 10)
+    delay = true
+    const starting = scheduler.run(vault(), 'inbox', 'cli')
+    await waiting
+    clock = at(10, 4)
+    release()
+    expect(await starting).toMatchObject({ trigger: 'manual', outcome: 'skipped' })
+    expect(stopped).toEqual([])
+    expect(launched).toHaveLength(1)
+    expect((await scheduler.list(vault()))[0]!.lastRun).toBe(before.lastRun)
+    await scheduler.run(vault(), 'inbox', 'ui')
+    expect(launched).toHaveLength(2)
+  })
+
   it('records the fresh start after waiting and spaces later runs from that admission', async () => {
     let delay = false
     let entered!: () => void
