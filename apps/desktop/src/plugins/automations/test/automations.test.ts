@@ -748,10 +748,20 @@ describe('running on schedule', () => {
     clock = at(10, 30)
     await scheduler.tick()
     expect(launched).toHaveLength(1)
+    expect((await scheduler.list(vault()))[0]!.nextRun).toBe(at(10, 30).toISOString())
     idleAll()
     clock = at(10, 31)
     await scheduler.tick()
     expect(launched).toHaveLength(2)
+  })
+
+  it('records a refused Run now of a one-off time, which is not asked again', async () => {
+    await writeSchedule('once.local.md', "at: '2026-10-08T10:30'")
+    await scheduler.enable(vault(), 'once')
+    await scheduler.run(vault(), 'once', 'ui')
+    await runNowThrough('cli', 'once')
+    const [entry] = await scheduler.list(vault())
+    expect(entry!.runs[0]).toMatchObject({ trigger: 'manual', outcome: 'skipped' })
   })
 
   it('stops an idle previous run first, unless someone has a window on it', async () => {
@@ -896,6 +906,21 @@ describe('events that arrive inside the shortest time between two runs', () => {
     expect((await runsOf('inbox')).map((r) => r.outcome)).toEqual(['started', 'started'])
   })
 
+  it('are not held by a run whose session failed', async () => {
+    await writeSchedule('inbox.local.md', MAIL)
+    await scheduler.enable(vault(), 'inbox')
+    mail('t1')
+    clock = at(10, 2)
+    await scheduler.tick()
+    live[0] = { ...live[0]!, outcome: 'failed', error: 'worker crashed' }
+    scheduler.sessionsChanged(live)
+    await vi.waitFor(async () => expect((await runsOf('inbox'))[0]!.outcome).toBe('failed'))
+    mail('t2')
+    clock = minutesAfter(at(10, 2), 1)
+    await scheduler.tick()
+    expect(launched).toHaveLength(2)
+  })
+
   it('are not lost to a Run now that lands while the same check starts another automation', async () => {
     let duringLaunch: (() => Promise<unknown>) | null = null
     await scheduler.dispose()
@@ -941,6 +966,189 @@ describe('events that arrive inside the shortest time between two runs', () => {
     await scheduler.tick()
     expect(launched).toHaveLength(1)
     expect(launched[0]!.prompt).toContain('"kept"')
+  })
+})
+
+describe('an event start that launched and could not be kept', () => {
+  const MAIL = "on:\n  - mail: 'from:@acme.com'\n    account: a"
+  const CHECK_SECONDS = 30
+  const CHECKS_INSIDE_THE_GAP = (INSIDE_THE_GAP * 60) / CHECK_SECONDS
+  let unwritable: boolean
+  let refusingStop: boolean
+  let accounts: Set<string> | null
+  let duringLaunch: (() => void) | null
+
+  const check = async (times: number, before?: () => void) => {
+    for (let i = 0; i < times; i++) {
+      before?.()
+      await scheduler.tick()
+      clock = secondsAfter(clock, CHECK_SECONDS)
+    }
+  }
+
+  const hearOneMail = async () => {
+    await writeSchedule('inbox.local.md', MAIL)
+    await scheduler.enable(vault(), 'inbox')
+    scheduler.hear({
+      type: 'happened',
+      source: 'mail',
+      kind: 'new',
+      id: 'once',
+      version: '1',
+      query: 'from:@acme.com',
+      account: 'a',
+      from: 'ada@acme.com',
+    })
+    clock = at(10, 2)
+  }
+
+  beforeEach(async () => {
+    unwritable = false
+    refusingStop = false
+    accounts = new Set(['a'])
+    duringLaunch = null
+    await scheduler.dispose()
+    const store = jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile)
+    scheduler = make(
+      {
+        async launch(args) {
+          launched.push(args)
+          const id = `job${launched.length}`
+          live.push({ id, name: args.name, state: 'working' })
+          duringLaunch?.()
+          return { ok: true, sessionId: id }
+        },
+        async stop(id) {
+          stopped.push(id)
+          if (refusingStop) return { ok: false, message: 'busy' }
+          live = live.filter((s) => s.id !== id)
+          return { ok: true }
+        },
+      },
+      {
+        googleAccounts: async () => accounts,
+        store: {
+          ...store,
+          update: (...args) =>
+            unwritable ? Promise.reject(new Error('disk full')) : store.update(...args),
+        },
+      },
+    )
+    scheduler.attach(vault())
+  })
+
+  it('is not launched again inside the shortest time when its record cannot be written', async () => {
+    await hearOneMail()
+    unwritable = true
+    await check(CHECKS_INSIDE_THE_GAP)
+    expect(launched).toHaveLength(1)
+    expect(stopped).toEqual(['job1'])
+  })
+
+  it('is not launched again inside the shortest time when its approval cannot be read after the launch', async () => {
+    await hearOneMail()
+    await check(CHECKS_INSIDE_THE_GAP, () => {
+      accounts = new Set(['a'])
+      duringLaunch = () => {
+        accounts = null
+      }
+    })
+    expect(launched).toHaveLength(1)
+  })
+
+  it('is the run that started when it cannot be stopped either, and is recorded once it can be', async () => {
+    await hearOneMail()
+    unwritable = true
+    refusingStop = true
+    await check(CHECKS_INSIDE_THE_GAP * 4)
+    expect(launched).toHaveLength(1)
+    unwritable = false
+    await check(1)
+    const [entry] = await scheduler.list(vault())
+    expect(entry!.runs).toHaveLength(1)
+    expect(entry!.runs[0]).toMatchObject({ trigger: 'event', outcome: 'started', jobId: 'job1' })
+    refusingStop = false
+    idleAll()
+    await check(CHECKS_INSIDE_THE_GAP * 2)
+    expect(launched).toHaveLength(1)
+    await scheduler.dispose().catch(() => {})
+    scheduler = make()
+  })
+})
+
+describe('a moment that already ran, while something else is still held', () => {
+  const BOTH = "on:\n  - calendar: 0\n    account: a\n  - mail: 'from:@acme.com'\n    account: a"
+  let accounts: Set<string> | null
+  const publish = () =>
+    scheduler.hear({
+      type: 'upcoming',
+      source: 'calendar',
+      account: 'a',
+      moments: [{ id: 'standup', kind: 'starts', account: 'a', at: at(10, 2).toISOString() }],
+    })
+  const hearingMailDuringItsFirstLaunch = () =>
+    make(
+      {
+        async launch(args) {
+          launched.push(args)
+          const id = `job${launched.length}`
+          live.push({ id, name: args.name, state: 'working' })
+          if (launched.length === 1)
+            scheduler.hear({
+              type: 'happened',
+              source: 'mail',
+              kind: 'new',
+              id: 'during-launch',
+              version: '1',
+              query: 'from:@acme.com',
+              account: 'a',
+              from: 'ada@acme.com',
+            })
+          return { ok: true, sessionId: id }
+        },
+      },
+      { googleAccounts: async () => accounts },
+    )
+
+  it.each([
+    [
+      'one check cannot read the Google connections',
+      async () => {
+        accounts = null
+        clock = at(10, 4)
+        await scheduler.tick()
+        accounts = new Set(['a'])
+      },
+    ],
+    [
+      'Holi is restarted',
+      async () => {
+        await scheduler.dispose()
+        scheduler = hearingMailDuringItsFirstLaunch()
+        scheduler.attach(vault())
+      },
+    ],
+  ])('is not told to a second run after %s', async (_, interrupt) => {
+    accounts = new Set(['a'])
+    await scheduler.dispose()
+    scheduler = hearingMailDuringItsFirstLaunch()
+    scheduler.attach(vault())
+    await writeSchedule('both.local.md', BOTH)
+    await scheduler.enable(vault(), 'both')
+    for (const minute of [2, 3]) {
+      clock = at(10, minute)
+      publish()
+      await scheduler.tick()
+    }
+    expect(launched).toHaveLength(1)
+    await interrupt()
+    for (let minute = 5; minute <= 3 + 2 * MIN_SCHEDULE_GAP_MINUTES; minute++) {
+      idleAll()
+      clock = at(10, minute)
+      publish()
+      await scheduler.tick()
+    }
+    expect(launched.filter((run) => run.prompt.includes('"standup"'))).toHaveLength(1)
   })
 })
 

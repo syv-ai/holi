@@ -18,7 +18,7 @@ const floor = (since: number, approvedAt = 0): MomentFloor => ({ since: () => si
 type Router = ReturnType<typeof createTriggerRouter>
 const take = (r: Router, path: string) => {
   const batch = r.batch(path)
-  r.started(path)
+  r.started(path, batch)
   return batch
 }
 const line = (r: Router, path: string, now: number) => {
@@ -57,10 +57,10 @@ describe('the trigger router', () => {
     expect(r.batch(INBOX.path)).toEqual(told)
     r.hear(added('inbox/a.pdf', 'v2'), [INBOX], 1_000)
     r.hear(added('inbox/b.pdf'), [INBOX], 1_000)
-    r.started(INBOX.path)
+    r.started(INBOX.path, told)
     expect(r.batch(INBOX.path).causes.map((c) => c.id)).toEqual(['inbox/a.pdf', 'inbox/b.pdf'])
-    r.started(INBOX.path)
-    expect(r.holds(INBOX.path)).toBe(false)
+    r.started(INBOX.path, r.batch(INBOX.path))
+    expect(r.due(INBOX.path, 10 * BATCH_MS)).toBe(false)
   })
 
   it('batches what arrives within the window into one run', () => {

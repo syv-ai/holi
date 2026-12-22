@@ -57,9 +57,9 @@ export interface TriggerRouter {
   running(path: string, working: boolean): void
   settle(path: string, span: { from: number; to: number } | null, now: number): number
   due(path: string, now: number): boolean
-  holds(path: string): boolean
+  holds(path: string, source: MomentSource): boolean
   batch(path: string): Batch
-  started(path: string): void
+  started(path: string, batch: Batch): void
   reset(path: string): void
   keep(paths: ReadonlySet<string>): void
 }
@@ -71,7 +71,6 @@ export function createTriggerRouter(): TriggerRouter {
   const floors = new Map<string, number>()
   const fired = new Map<string, Map<string, number>>()
   const working = new Set<string>()
-  const told = new Map<string, readonly Cause[]>()
   const aside = new Map<string, Map<string, { cause: FileCause; seenKey: string; at: number }>>()
 
   function hold(path: string, key: string, cause: Cause, now: number): void {
@@ -211,28 +210,26 @@ export function createTriggerRouter(): TriggerRouter {
       return batch !== undefined && now - batch.first >= BATCH_MS
     },
 
-    holds(path) {
-      return held.has(path)
+    holds(path, source) {
+      const prefix = `${source}\u0000`
+      for (const key of held.get(path)?.causes.keys() ?? []) if (key.startsWith(prefix)) return true
+      return false
     },
 
     batch(path) {
-      const causes = [...(held.get(path)?.causes.values() ?? [])]
-      told.set(path, causes)
-      return { causes }
+      return { causes: [...(held.get(path)?.causes.values() ?? [])] }
     },
 
-    started(path) {
+    started(path, batch) {
       const waiting = held.get(path)
-      const ran = new Set(told.get(path))
-      told.delete(path)
       if (waiting === undefined) return
-      for (const [key, cause] of waiting.causes) if (ran.has(cause)) waiting.causes.delete(key)
+      const told = new Set(batch.causes)
+      for (const [key, cause] of waiting.causes) if (told.has(cause)) waiting.causes.delete(key)
       if (waiting.causes.size === 0) held.delete(path)
     },
 
     reset(path) {
       held.delete(path)
-      told.delete(path)
       fired.delete(path)
       working.delete(path)
       aside.delete(path)
@@ -244,7 +241,6 @@ export function createTriggerRouter(): TriggerRouter {
     keep(paths) {
       const keeps = (key: string): boolean => paths.has(key.slice(0, key.indexOf('\u0000')))
       for (const path of held.keys()) if (!paths.has(path)) held.delete(path)
-      for (const path of told.keys()) if (!paths.has(path)) told.delete(path)
       for (const path of fired.keys()) if (!paths.has(path)) fired.delete(path)
       for (const path of working) if (!paths.has(path)) working.delete(path)
       for (const path of aside.keys()) if (!paths.has(path)) aside.delete(path)

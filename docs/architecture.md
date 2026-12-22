@@ -398,8 +398,8 @@ starts that come less than five clock minutes after the previous one, and
 what it lets through. A batch of events and a one-off `at` time come once, so a start of
 theirs that is refused waits for the next check instead of being skipped, and a batch whose
 launch failed is tried again
-([ADR 0061](adr/0061-what-comes-once-waits-for-its-start.md)). A plugin's renderer reaches its main side only through capabilities
-that open the `ui` door: the `cap.run` mutation,
+([ADR 0062](adr/0062-what-comes-once-waits-for-its-start.md)). A plugin's renderer reaches
+its main side only through capabilities that open the `ui` door: the `cap.run` mutation,
 called through `capClient<typeof table>(namespace)`, which offers just those verbs with
 their types read from the table (params cross as JSON, results by structured clone).
 Plugins call each other the same way, each typing only the slice it calls, and a
