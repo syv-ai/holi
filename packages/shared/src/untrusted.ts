@@ -2,11 +2,17 @@ export const UNTRUSTED_TAG = 'untrusted'
 
 export type UntrustedSource = 'mail' | 'calendar' | 'web'
 
-const MARKER = /<(\s*\/?\s*untrusted)/gi
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+export function defuseTags(text: string, tags: readonly string[]): string {
+  const names = tags.map(literal).join('|')
+  const tag = new RegExp(`<(?=\\s*(?:\\/\\s*)?(?:${names})(?![\\w-]))`, 'gi')
+  return text.replace(tag, '&lt;')
+}
 
 const attribute = (value: string): string => value.replace(/["<>\r\n]/g, '').trim()
 
-function fenceId(): string {
+export function fenceId(): string {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(8))
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
@@ -23,7 +29,7 @@ export function fenceUntrusted(
     .filter(([, value]) => value !== '')
     .map(([key, value]) => ` ${key}="${value}"`)
     .join('')
-  const body = text.replace(MARKER, '&lt;$1')
+  const body = defuseTags(text, [UNTRUSTED_TAG])
   return `<${UNTRUSTED_TAG} id="${id}" source="${source}"${named}>${body}</${UNTRUSTED_TAG} id="${id}">`
 }
 
