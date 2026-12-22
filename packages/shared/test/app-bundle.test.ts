@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { appBundleOf, appSuffix, isAppBundlePath, isAppFencedPath } from '../src/app-bundle'
+import {
+  appBundleOf,
+  appSuffix,
+  isAppBundlePath,
+  isAppFencedPath,
+  isAppWritablePath,
+} from '../src/app-bundle'
 
 describe('isAppBundlePath', () => {
   it('is a directory named *.app anywhere in the vault', () => {
@@ -53,6 +59,20 @@ describe('appSuffix', () => {
   it('is what a rename must keep, so renaming never publishes a personal app', () => {
     expect(appSuffix('Finance/Budget.app')).toBe('.app')
     expect(appSuffix('Me/Home.local.app')).toBe('.local.app')
+  })
+})
+
+describe('isAppWritablePath', () => {
+  it('keeps an app off a file agents read as instructions, in any folder and letter case', () => {
+    for (const path of [
+      'noter/AGENTS.md',
+      'noter/claude.md',
+      'noter/agents.OVERRIDE.md',
+      'noter/Claude.Local.MD',
+    ]) {
+      expect(isAppWritablePath(path), path).toBe(false)
+    }
+    expect(isAppWritablePath('noter/AGENTS-noter.md')).toBe(true)
   })
 })
 

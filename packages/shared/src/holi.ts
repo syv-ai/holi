@@ -1,5 +1,6 @@
 import { Document, parse as parseYaml, parseDocument } from 'yaml'
 import { HOLIS_SURFACE_DIR } from './path-safety'
+import { readAllowList } from './run-rules'
 
 export const HOLIS_DIR = HOLIS_SURFACE_DIR
 
@@ -121,18 +122,6 @@ const HOLI_KEYS = new Set([
 
 const PERMISSION_KEY = /permission|bypass|skip|danger|dontask|yolo/i
 
-const BARE_WRITE = /^(?:Edit|Write|MultiEdit)(?:\(\s*(?:\*\*?(?:\/\*\*?)*)?\s*\))?$/
-
-export function holiRuleError(rule: string): string | null {
-  if (rule.trim() === '' || /[\n\r]/.test(rule)) {
-    return '`allow` holds one permission rule per item, as text'
-  }
-  if (BARE_WRITE.test(rule.trim())) {
-    return `\`${rule.trim()}\` lets a run write anywhere, its own instructions included. Name the folders it writes: \`Edit(tilbud/**)\`.`
-  }
-  return null
-}
-
 export function isHoliFilePath(path: string): boolean {
   if (!path.startsWith(`${HOLIS_DIR}/`)) return false
   const rest = path.slice(HOLIS_DIR.length + 1)
@@ -235,17 +224,9 @@ export function parseHoliFile(text: string, path: string): HoliParse {
   }
   const accepts = (acceptsList as string[]).map((g) => g.trim())
 
-  const rawAllow = f['allow'] ?? []
-  if (!Array.isArray(rawAllow)) return { ok: false, error: '`allow` must be a list of rules' }
-  const allow: string[] = []
-  for (const rule of rawAllow) {
-    if (typeof rule !== 'string') {
-      return { ok: false, error: '`allow` holds one permission rule per item, as text' }
-    }
-    const refused = holiRuleError(rule)
-    if (refused !== null) return { ok: false, error: refused }
-    allow.push(rule.trim())
-  }
+  const read = readAllowList(f['allow'])
+  if (!read.ok) return read
+  const { allow } = read
   const folder = isHoliFolderFile(path)
   const rawInstructions = f['instructions']
   if (rawInstructions !== undefined && typeof rawInstructions !== 'string') {
