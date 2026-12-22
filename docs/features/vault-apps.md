@@ -299,8 +299,8 @@ The plugin boundary and capability rationale is recorded in
   read refuses, nothing hidden (`.holi/`, `.claude/`, `.github/`: configuration and machinery,
   each with its own writer), nothing `.local.` (one person's, which a shared app's code must
   not change for them, and which never syncs to show anyone it did), and nothing inside an
-  app's bundle (another app's code, or records, which have the store), and no `AGENTS.md` or
-  `CLAUDE.md` in any folder or any case, nor a root agent-surface name in another case: Claude
+  app's bundle (another app's code, or records, which have the store), and no `AGENTS.md`,
+  `CLAUDE.md`, `AGENTS.override.md` or `CLAUDE.local.md` in any folder or any case, nor a root agent-surface name in another case: Claude
   Code reads a subfolder's instructions when it works there, so an app that wrote one would be
   instructing the agent. A read of `notes/AGENTS.md` stays allowed. The file must be the
   path as named (`exactPath`): no symlink on the way, the case it has on disk. Nothing deletes,

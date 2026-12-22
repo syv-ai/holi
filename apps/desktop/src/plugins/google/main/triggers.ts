@@ -1,4 +1,6 @@
 import type { CalendarOverrides } from './calendar'
+import { createMailTrigger } from './mail-trigger'
+import type { GoogleApi } from './api'
 import type { GoogleData } from './data'
 import type { Disposer, PluginCtx } from '../../../main/plugin-api'
 import { type Moment, type TriggerInterest } from '@holi/shared'
@@ -6,11 +8,12 @@ import { type Moment, type TriggerInterest } from '@holi/shared'
 const POLL_MS = 5 * 60_000
 const AHEAD_MS = 25 * 3_600_000
 const BEHIND_MS = 3_600_000
-const THREADS = 25
 const INTEREST_MS = 3 * 60_000
 
 export interface GoogleTriggerDeps {
-  bind(account: string): Promise<{ data: GoogleData; isCurrent(): Promise<boolean> } | null>
+  bind(
+    account: string,
+  ): Promise<{ data: GoogleData; api: GoogleApi; isCurrent(): Promise<boolean> } | null>
   overrides(): Promise<CalendarOverrides>
   pollMs?: number
   now?: () => Date
@@ -23,7 +26,8 @@ type Watch = {
   query?: string
   running: boolean
   data?: GoogleData
-  seen?: Map<string, string | null>
+  detector?: ReturnType<typeof createMailTrigger>
+  currentCheck?: () => Promise<boolean>
   published: boolean
 }
 
@@ -49,17 +53,20 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
     const binding = await deps.bind(watch.account)
     if (!owned(watch)) return
     if (!binding) {
-      watch.seen = undefined
+      watch.detector = undefined
+      watch.currentCheck = undefined
       watch.data = undefined
       withdraw(watch)
       return
     }
+    watch.currentCheck = binding.isCurrent
     async function current(): Promise<boolean> {
       if (!owned(watch)) return false
-      const live = await binding!.isCurrent()
+      const live = await watch.currentCheck!()
       if (!owned(watch)) return false
       if (!live) {
-        watch.seen = undefined
+        watch.detector = undefined
+        watch.currentCheck = undefined
         watch.data = undefined
         withdraw(watch)
       }
@@ -67,7 +74,7 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
     }
     if (!(await current())) return
     if (watch.data !== binding.data) {
-      watch.seen = undefined
+      watch.detector = undefined
       watch.data = binding.data
       withdraw(watch)
     }
@@ -95,37 +102,33 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
       ctx.events.emit({ type: 'upcoming', source: 'calendar', account: watch.account, moments })
       return
     }
-    const page = await binding.data.threads(
-      { query: watch.query, limit: THREADS },
-      { freshPage: true },
-    )
-    if (!(await current())) return
-    const before = watch.seen
-    const after = new Map<string, string | null>()
-    for (const thread of page.threads) {
-      const version = thread.messageCount + ':' + thread.date
-      const previous = before?.get(thread.id)
-      after.set(thread.id, version)
-      if (before === undefined || previous === null || previous === version || thread.answered)
-        continue
-      if (!owned(watch)) return
-      ctx.events.emit({
-        type: 'happened',
-        source: 'mail',
-        account: watch.account,
-        kind: 'new',
-        id: thread.id,
-        version,
+    if (watch.detector === undefined) {
+      const detector = createMailTrigger({
+        api: binding.api,
         query: watch.query,
-        from: thread.from.email,
+        current: async () => {
+          if (!owned(watch) || watch.detector !== detector || !watch.currentCheck) return false
+          const live = await watch.currentCheck()
+          return live && owned(watch) && watch.detector === detector
+        },
+        happened: (arrival) => {
+          if (!owned(watch)) return
+          ctx.events.emit({
+            type: 'happened',
+            source: 'mail',
+            account: watch.account,
+            kind: 'new',
+            id: arrival.threadId,
+            version: arrival.id,
+            query: watch.query!,
+            from: arrival.from,
+          })
+        },
+        log,
       })
+      watch.detector = detector
     }
-    const missing = new Set(page.notFoundThreadIds)
-    for (const id of page.unreadableThreadIds ?? []) {
-      const version = before === undefined ? null : before.get(id)
-      if (version !== undefined && !after.has(id) && !missing.has(id)) after.set(id, version)
-    }
-    if (owned(watch)) watch.seen = after
+    await watch.detector.poll()
   }
   function quiet(): void {
     const retired = [...watches.values()]
