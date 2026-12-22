@@ -394,8 +394,8 @@ machine (automations, scheduled send, task reminders) runs on the one clock that
 offers, `startMachineClock` ([ADR 0048](adr/0048-one-machine-clock.md)); what each does
 on a check is its own. An automation's start, whatever asks for it, is refused within five
 minutes of its previous start, except Run now in the app
-([ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md)). A plugin's renderer reaches its
-main side only through capabilities that open the `ui` door: the `cap.run` mutation,
+([ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md)). A plugin's renderer
+reaches its main side only through capabilities that open the `ui` door: the `cap.run` mutation,
 called through `capClient<typeof table>(namespace)`, which offers just those verbs with
 their types read from the table (params cross as JSON, results by structured clone).
 Plugins call each other the same way, each typing only the slice it calls, and a
