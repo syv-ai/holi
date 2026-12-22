@@ -185,7 +185,7 @@ describe('holi logs capability', () => {
       'query-secret',
     ])
       expect(output).not.toContain(secret)
-    expect(scrubSecrets('access_token="secret\'s\\\"tail"')).toBe('access_token="***"')
+    expect(scrubSecrets('access_token="secret\'s\\\"tail"')).toBe('access_token=***')
     for (const separator of [',', '&', ';']) {
       expect(scrubSecrets(`PASSWORD=alpha${separator}fixtureSuffix`)).toBe('PASSWORD=***')
       expect(scrubSecrets(`PASSWORD=***${separator}fixtureSuffix`)).toBe('PASSWORD=***')
