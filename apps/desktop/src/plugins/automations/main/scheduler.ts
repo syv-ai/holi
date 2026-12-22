@@ -551,7 +551,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           accounts === null &&
           e.parsed.def.on.some((t) => t.source === 'mail' || t.source === 'calendar')
         )
-          return { ...e, accountsUnavailable: true }
+          e = { ...e, accountsUnavailable: true }
         const id = e.parsed.ok ? e.parsed.def.holi : undefined
         if (!e.parsed.ok) return e
         if (id === undefined) return { ...e, provider: await deps.provider(vault.root) }
@@ -1031,19 +1031,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   ): Promise<void> {
     const state = await stateOf(vault.remote)
     if (!valid(epoch) || attached !== vault || !awake || continuity !== admittedContinuity) return
-    const on = entries.filter(
+    const retained = entries.filter(
       (e): e is ValidEntry =>
         e.parsed.ok &&
         e.provider !== undefined &&
-        !e.accountsUnavailable &&
         e.parsed.def.on.length > 0 &&
-        statusOf(e, state[e.path]) === 'on' &&
+        statusOf({ ...e, accountsUnavailable: false }, state[e.path]) === 'on' &&
         (generations.get(e.path) ?? 0) === (admittedGenerations.get(e.path) ?? 0),
     )
+    const on = retained.filter((e) => !e.accountsUnavailable)
     routed = on.map((e) => ({ path: e.path, on: e.parsed.def.on }))
-    router.keep(new Set(routed.map((r) => r.path)))
-    for (const path of settling.keys())
-      if (!routed.some((r) => r.path === path)) settling.delete(path)
+    const retainedPaths = new Set(retained.map((e) => e.path))
+    router.keep(retainedPaths)
+    for (const path of settling.keys()) if (!retainedPaths.has(path)) settling.delete(path)
     for (const path of [...settling.keys()]) await settleRun(path)
     if (!valid(epoch) || attached !== vault || !awake || continuity !== admittedContinuity) return
     deps.tell?.({ type: 'interest', interest: interestOf(routed.flatMap((r) => r.on)) })
@@ -1218,7 +1218,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (previousApproval !== newApproval) {
         generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
         routed = routed.filter((route) => route.path !== entry.path)
-        router.keep(new Set(routed.map((route) => route.path)))
         router.reset(entry.path)
       }
       const approvalGeneration = generations.get(entry.path) ?? 0

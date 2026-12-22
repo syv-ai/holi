@@ -34,7 +34,7 @@ already skipped, with a record in Run history
 once that run has gone idle.
 
 A run's record holds when the run started, what started it (a clock moment, an event or Run now)
-and how it went. It does not hold the clock moment a run was started for.
+and how it went. Older records do not hold the clock moment a run was started for.
 
 ## Options considered
 
@@ -62,10 +62,11 @@ and how it went. It does not hold the clock moment a run was started for.
   skipped, and behind five other automations that each take eight seconds to launch, 35 of 72.
   The parser already keeps the times of one `cron` line a floor apart, so two clock runs that
   each started on time are measured from moment to moment.
-- How a clock run's moment is known. The record does not hold it and no field is added. It is
-  read back from the automation's times: the latest of them less than two clock minutes before
-  the start (`ON_TIME_START_MINUTES`). A run that started later than that after every one of its
-  times was made up for a missed moment and counts from its start.
+- How a clock run's moment is known. Reconstructing it from the current automation's times can
+  assign a late run a different occurrence, especially with several cron lines or an edited
+  schedule. New successful clock runs instead record their actual due occurrence in the
+  additive `scheduledAt` field, including late runs. Only older records missing that field
+  use reconstruction from the current schedule as a compatibility fallback.
 - Milliseconds or clock minutes. The check runs every 30 seconds, so a moment is found some
   seconds after its time. A `cron` line names minutes, so gaps are counted in whole minutes.
 - Run now: let it through, or hold it to the floor. Every capability is told which door it was
@@ -107,10 +108,20 @@ beside the two constants):
 - Anything else, which is an event, a Run now or a run made up for a missed moment on either
   side: from the previous start to now.
 
-A clock run started on time when one of the automation's times is less than two clock minutes
-before its start (`onTimeMoment`). Both gaps are counted in whole clock minutes, either way
-round, so after a clock set back a previous start five minutes or more ahead of the clock holds
-nothing.
+Both clock starts must be at or after their own recorded moments and strictly less than
+120 seconds late (`ON_TIME_START_MINUTES`) to use moment-to-moment spacing. New successful
+clock runs store the actual due occurrence as `scheduledAt`, never a reconstructed nearby
+occurrence. This survives reloads and schedule edits. A legacy record missing the field uses
+`onTimeMoment` to infer its moment; a present but invalid field does not use that fallback
+and is treated as having no known moment. Both gaps are counted in whole clock minutes,
+either way round, so after a clock set back a previous start five minutes or more ahead of
+the clock holds nothing.
+
+This spacing classification is independent of missed-run eligibility. For `none`,
+[ADR 0054](0054-a-moment-found-within-a-grace-is-on-time.md) permits only occurrences within
+the uninterrupted awake attachment and at most 60 seconds late, inclusive. Positive windows
+and unlimited catch-up retain their own eligibility rules; qualifying clock starts can still
+use the separate, strictly-less-than-120-seconds spacing rule.
 
 One function in `automations/main/scheduler.ts`, `refusalOf`, answers whether an automation may
 start now, and why not: the previous run is working, it is waiting on the person, or the floor.
@@ -121,7 +132,10 @@ A batch of events is asked about in that one place too. The check only asks the 
 whether a batch is due and hands the start to `fire`. `fire` asks `refusalOf` with a fresh read of
 the automation's state, and takes the batch from the router (`take`, which hands it over) only
 after that answer, the stop of an idle previous session and the approval check have all passed,
-right before it launches. An event start that `fire` refuses changes nothing: no record, no
+right before it launches. After awaited prerequisites, final admission samples fresh time and
+live sessions, checks ownership and awake continuity, rechecks missed-run eligibility for
+clock starts, and asks the refusal rule again. A successful record's `at` and `lastRun` use
+that same admission time. Suspension after dispatch does not cancel launch ownership. An event start that `fire` refuses changes nothing: no record, no
 `lastRun`, and the batch stays held with whatever was heard since. It is asked about again at
 every check.
 
@@ -131,7 +145,8 @@ A refused clock moment is recorded the way a moment behind a working run is: a s
 Run history, dated at the moment, with a line saying the previous run started less than five
 minutes ago. Repeats of it merge into one record, as ADR 0050 describes. A refused
 `holi schedules run` is recorded the same way, dated when it was asked, and the command prints
-`skipped:` and that line. Nothing is added to `schedules.json`.
+`skipped:` and that line. Successful clock runs add only `scheduledAt` to their records in
+`schedules.json`; existing records remain readable.
 
 `lastRun` is where the next check looks for moments from. A clock moment that left a record
 moves it, whether the moment ran, failed to launch or was refused, so a refused moment is skipped
@@ -187,8 +202,15 @@ this decision. After an event run, each clock moment falls inside the floor and 
 as long as a new batch is waiting each time the floor has passed.
 
 A refusal does not lose a batch, and neither does a previous session that could not be stopped
-or an approval that could not be confirmed: the batch is taken after all three. A batch is lost
-only with a start that got as far as launching. A launch that failed leaves a failed record that
+or an approval that could not be confirmed: the batch is taken after all three. During a
+temporary Google account lookup failure, a previously held batch is retained only while the
+current schedule, provider and Holi identity still match the approved fingerprint. Such an
+unconfirmed automation receives no new events or interest, does not sweep or move a consumed
+watermark, and cannot launch. Its batch becomes routable only when the same account approval
+is verified again. Confirmed missing accounts, disabled or invalid schedules, changed provider
+or Holi approval, and detach discard held causes. Changing another automation's approval
+resets only that automation and does not prune an unrelated unconfirmed batch. For an unchanged, verified approval, a batch is lost only with a start that got as far as
+launching. A launch that failed leaves a failed record that
 names the events. A start cancelled while it launched, by turning the automation off or changing
 its approval, discards them as that change does anyway. So does a start whose approval could not
 be read again after the launch, and a started run whose record could not be written.
