@@ -1619,7 +1619,12 @@ describe('a job in the vault', () => {
       ok: true,
       write: ['a'],
     })
+    expect(vaultSandbox(['Edit(a/**)', 'Bash(holi holis remember proposal:*)'])).toEqual({
+      ok: true,
+      write: ['a'],
+    })
     expect(vaultSandbox(['Bash(holi holis delete:*)']).ok).toBe(false)
+    expect(vaultSandbox(['Bash(holi holis remember proposal extra:*)']).ok).toBe(false)
   })
 
   it('takes no message while it is being stopped, and starts no turn after', async () => {

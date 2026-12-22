@@ -9,7 +9,7 @@ import {
   stringParam,
   type CapabilityContext,
 } from '../../../main/plugin-api'
-import type { HoliContext, HoliEdits, HoliRun, Holis, HoliSummary } from './holis'
+import type { FileAccess, HoliContext, HoliEdits, HoliRun, Holis, HoliSummary } from './holis'
 import {
   forget,
   readFiles,
@@ -89,6 +89,15 @@ function editsParam(raw: unknown): { holi: string; edits: HoliEdits } {
   if ('allow' in e) edits.allow = strings(e['allow'], 'allow') ?? []
   return { holi: stringParam(p, 'holi'), edits }
 }
+
+const PERSON_WRITES: FileAccess = { kind: 'write', job: null }
+
+const READS: FileAccess = { kind: 'read' }
+
+const writesFrom = (raw: Record<string, unknown>): FileAccess => ({
+  kind: 'write',
+  job: optionalStringParam(raw, 'job') ?? null,
+})
 
 const hitLine = (h: MemoryHit): string => `${h.file}\t${h.line}`
 
@@ -176,11 +185,23 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       run: (ctx, { holi }): Promise<HoliContext> => deps.holis.context(vaultOf(ctx), holi),
     }),
 
+    'holis.started': cap({
+      doors: ['ui'],
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { holi: stringParam(p, 'holi'), job: stringParam(p, 'job') }
+      },
+      run: async (ctx, { holi, job }): Promise<{ ok: true }> => {
+        await deps.holis.started(vaultOf(ctx), holi, job)
+        return { ok: true }
+      },
+    }),
+
     'holis.files': cap({
       doors: ['ui'],
       params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
       run: (ctx, { holi }): Promise<HoliFiles> =>
-        deps.holis.withFiles(vaultOf(ctx), holi, (dir) => readFiles(ctx.root, dir)),
+        deps.holis.withFiles(vaultOf(ctx), holi, READS, (dir) => readFiles(ctx.root, dir)),
     }),
 
     'holis.save': cap({
@@ -200,7 +221,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         }
       },
       run: async (ctx, { holi, file, text, expected }) => {
-        return deps.holis.withFiles(vaultOf(ctx), holi, async (dir) => {
+        return deps.holis.withFiles(vaultOf(ctx), holi, PERSON_WRITES, async (dir) => {
           const res = await saveFile(ctx.root, dir, file, text, expected)
           if (res.ok) deps.changed(ctx.remote)
           return res
@@ -214,6 +235,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       cli: {
         args: ['holi', 'fact'],
         summary: 'remember a fact for next time; --until <date>, --topic <name>',
+        job: 'job',
       },
       params: (raw) => {
         const p = paramsObject(raw)
@@ -221,13 +243,14 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         const topic = optionalStringParam(p, 'topic')
         return {
           holi: stringParam(p, 'holi'),
+          access: writesFrom(p),
           fact: stringParam(p, 'fact'),
           ...(until === undefined ? {} : { until }),
           ...(topic === undefined ? {} : { topic }),
         }
       },
-      run: async (ctx, { holi, ...args }): Promise<string> => {
-        return deps.holis.withFiles(vaultOf(ctx), holi, async (dir) => {
+      run: async (ctx, { holi, access, ...args }): Promise<string> => {
+        return deps.holis.withFiles(vaultOf(ctx), holi, access, async (dir) => {
           const out = await remember(ctx.root, dir, args, now())
           deps.changed(ctx.remote)
           return out
@@ -242,19 +265,21 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       cli: {
         args: ['holi', 'find', 'fact'],
         summary: 'replace the remembered line containing <find> with a new fact',
+        job: 'job',
       },
       params: (raw) => {
         const p = paramsObject(raw)
         const topic = optionalStringParam(p, 'topic')
         return {
           holi: stringParam(p, 'holi'),
+          access: writesFrom(p),
           find: stringParam(p, 'find'),
           fact: stringParam(p, 'fact'),
           ...(topic === undefined ? {} : { topic }),
         }
       },
-      run: async (ctx, { holi, ...args }): Promise<string> => {
-        return deps.holis.withFiles(vaultOf(ctx), holi, async (dir) => {
+      run: async (ctx, { holi, access, ...args }): Promise<string> => {
+        return deps.holis.withFiles(vaultOf(ctx), holi, access, async (dir) => {
           const out = await revise(ctx.root, dir, args, now())
           deps.changed(ctx.remote)
           return out
@@ -266,18 +291,23 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
     'holis.forget': cap({
       doors: ['cli'],
       writes: true,
-      cli: { args: ['holi', 'find'], summary: 'forget the remembered line containing <find>' },
+      cli: {
+        args: ['holi', 'find'],
+        summary: 'forget the remembered line containing <find>',
+        job: 'job',
+      },
       params: (raw) => {
         const p = paramsObject(raw)
         const topic = optionalStringParam(p, 'topic')
         return {
           holi: stringParam(p, 'holi'),
+          access: writesFrom(p),
           find: stringParam(p, 'find'),
           ...(topic === undefined ? {} : { topic }),
         }
       },
-      run: async (ctx, { holi, ...args }): Promise<string> => {
-        return deps.holis.withFiles(vaultOf(ctx), holi, async (dir) => {
+      run: async (ctx, { holi, access, ...args }): Promise<string> => {
+        return deps.holis.withFiles(vaultOf(ctx), holi, access, async (dir) => {
           const out = await forget(ctx.root, dir, args)
           deps.changed(ctx.remote)
           return out
@@ -295,7 +325,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         return { holi: stringParam(p, 'holi'), ...(topic === undefined ? {} : { topic }) }
       },
       run: (ctx, { holi, topic }): Promise<string> =>
-        deps.holis.withFiles(vaultOf(ctx), holi, (dir) => recall(ctx.root, dir, topic)),
+        deps.holis.withFiles(vaultOf(ctx), holi, READS, (dir) => recall(ctx.root, dir, topic)),
       text: (s: string) => s,
     }),
 
@@ -312,7 +342,9 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         }
       },
       run: (ctx, { holi, ...args }): Promise<MemoryHit[]> =>
-        deps.holis.withFiles(vaultOf(ctx), holi, (dir) => search(ctx.root, dir, args, now())),
+        deps.holis.withFiles(vaultOf(ctx), holi, READS, (dir) =>
+          search(ctx.root, dir, args, now()),
+        ),
       text: (hits: MemoryHit[]) =>
         hits.length === 0 ? 'nothing found' : hits.map(hitLine).join('\n'),
     }),

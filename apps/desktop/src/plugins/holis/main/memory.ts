@@ -46,9 +46,18 @@ export async function readText(abs: string): Promise<string> {
 export async function memoryTopics(root: string, dir: string): Promise<string[]> {
   const names = await readdir(join(root, dir, MEMORY_TOPICS_DIR)).catch(() => [] as string[])
   return names
-    .filter((n) => n.endsWith('.md') && n !== `${MEMORY_ARCHIVE}.md`)
+    .filter((n) => n.endsWith('.md'))
     .map((n) => n.slice(0, -3))
+    .filter(isTopicName)
     .sort()
+}
+
+function isTopicName(name: string): boolean {
+  try {
+    return topicName(name) === name
+  } catch {
+    return false
+  }
 }
 
 const chains = new Map<string, Promise<unknown>>()

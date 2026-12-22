@@ -130,11 +130,8 @@ const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
 
 const RULE = /^([A-Za-z]+)(?:\((.*)\))?$/
 
-const HOLI_RUN_RULES = new Set(
-  ['remember', 'revise', 'forget', 'recall', 'search', 'report'].map(
-    (verb) => `Bash(holi holis ${verb}:*)`,
-  ),
-)
+const HOLI_RUN_RULE =
+  /^Bash\(holi holis (?:remember|revise|forget|recall|search|report)(?: [a-z0-9-]+)?:\*\)$/
 
 /** @public */
 export function vaultSandbox(
@@ -147,7 +144,7 @@ export function vaultSandbox(
     const tool = m?.[1] ?? ''
     const arg = m?.[2]?.trim()
     if (READ_TOOLS.has(tool)) continue
-    if (HOLI_RUN_RULES.has(rule)) continue
+    if (HOLI_RUN_RULE.test(rule)) continue
     if (tool === 'Bash' && arg !== undefined && /^holi(\s|:|$)/.test(arg)) {
       return {
         ok: false,

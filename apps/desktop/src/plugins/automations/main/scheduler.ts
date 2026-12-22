@@ -179,6 +179,7 @@ export interface SchedulerDeps {
   lastTurnAt?: (jobId: string) => Promise<number | null>
   emit(remote: string, name: string, payload: unknown): void
   holi?(vault: SchedulerVault, id: string): Promise<HoliContext | { error: string }>
+  holiStarted?(vault: SchedulerVault, id: string, jobId: string): Promise<void>
   workLog?: (root: string, at: Date, text: string) => Promise<void>
   tell?: (event: VaultEvent) => void
   now?: () => Date
@@ -596,11 +597,23 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           message: 'Schedule was cancelled.',
         }
       }
-      record = res.ok
-        ? { at: at.toISOString(), trigger, outcome: 'started', jobId: res.sessionId }
-        : { at: at.toISOString(), trigger, outcome: 'failed', message: res.message }
+      let started = res
+      if (res.ok && holi !== undefined && deps.holiStarted !== undefined) {
+        try {
+          await deps.holiStarted(vault, holi.id, res.sessionId)
+        } catch (err) {
+          await stopLate(res.sessionId)
+          started = {
+            ok: false,
+            message: `The run could not be marked as ${holi.name}'s, so it was stopped: ${err instanceof Error ? err.message : String(err)}`,
+          }
+        }
+      }
+      record = started.ok
+        ? { at: at.toISOString(), trigger, outcome: 'started', jobId: started.sessionId }
+        : { at: at.toISOString(), trigger, outcome: 'failed', message: started.message }
       if (cause !== undefined) record.cause = cause
-      if (res.ok) {
+      if (started.ok) {
         if (settling.delete(entry.path)) router.settle(entry.path, null, at.getTime())
         router.running(entry.path, true)
       }
