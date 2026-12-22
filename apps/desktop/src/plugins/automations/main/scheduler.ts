@@ -9,12 +9,14 @@ import {
   interestOf,
   NO_INTEREST,
   isScheduleFilePath,
+  MIN_SCHEDULE_GAP_MINUTES,
   nextRun,
   parseScheduleFile,
   scheduleApprovalText,
   scheduleFileText,
   scheduleSlug,
   SCHEDULES_DIR,
+  startsTooSoon,
   triggerAccountError,
   type ScheduleDef,
   type ScheduleDraft,
@@ -600,6 +602,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           prior.state === 'needs-you'
             ? 'The previous run is waiting on you.'
             : 'The previous run is still working.',
+      }
+    } else if (previous !== undefined && startsTooSoon(Date.parse(previous.at), at.getTime())) {
+      record = {
+        at: due.toISOString(),
+        trigger,
+        outcome: 'skipped',
+        message: `The previous run started less than ${MIN_SCHEDULE_GAP_MINUTES} minutes ago.`,
       }
     } else {
       if (prior !== undefined && !(await deps.sessions.watched(prior.id))) {

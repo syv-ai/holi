@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { emptyVaultSnapshot, type AgentProviderId } from '@holi/shared'
+import { emptyVaultSnapshot, MIN_SCHEDULE_GAP_MINUTES, type AgentProviderId } from '@holi/shared'
 import { jsonFileStore, ownedProcessDrain } from '../../../main/plugin-api'
 import { readJobEvent } from '../../agent/main/codex'
 import { createJobs } from '../../agent/main/host/jobs'
@@ -148,6 +148,11 @@ afterEach(async () => {
 })
 
 const at = (h: number, m: number, day = 8) => new Date(2026, 9, day, h, m)
+const minutesAfter = (from: Date, minutes: number) => new Date(from.getTime() + minutes * 60_000)
+const INSIDE_THE_GAP = MIN_SCHEDULE_GAP_MINUTES - 1
+const idleAll = () => {
+  for (const session of live) session.state = 'idle'
+}
 
 describe('approval', () => {
   it('discards held causes on an account edit and rejects removed connections until reapproved', async () => {
@@ -552,6 +557,48 @@ describe('running on schedule', () => {
     })
   })
 
+  describe('the shortest time between two runs', () => {
+    it('skips the moments of a list of times that fall inside it', async () => {
+      const minutes = [0, 1, INSIDE_THE_GAP, MIN_SCHEDULE_GAP_MINUTES]
+      const crons = minutes.map((minute) => `'${minute} 11 * * *'`).join(', ')
+      await writeSchedule('inbox.local.md', `cron: [${crons}]`)
+      await scheduler.enable(vault(), 'inbox')
+      for (const minute of minutes) {
+        clock = at(11, minute)
+        await scheduler.tick()
+        idleAll()
+      }
+      expect(launched).toHaveLength(2)
+      expect((await inboxRuns()).map((r) => r.outcome)).toEqual(['started', 'skipped', 'started'])
+    })
+
+    it('skips the moment that follows a run made up for a missed one', async () => {
+      await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+      await scheduler.enable(vault(), 'inbox')
+      clock = minutesAfter(at(11, 0), -INSIDE_THE_GAP)
+      await scheduler.tick()
+      idleAll()
+      clock = at(11, 0)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      expect((await inboxRuns())[0]).toMatchObject({ trigger: 'schedule', outcome: 'skipped' })
+      clock = at(11, 30)
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+    })
+
+    it('refuses a Run now inside it, and starts one after it', async () => {
+      await startInbox()
+      idleAll()
+      clock = minutesAfter(at(10, 30), INSIDE_THE_GAP)
+      expect(await scheduler.run(vault(), 'inbox')).toMatchObject({ outcome: 'skipped' })
+      expect(launched).toHaveLength(1)
+      expect(stopped).toEqual([])
+      clock = minutesAfter(at(10, 30), MIN_SCHEDULE_GAP_MINUTES)
+      expect(await scheduler.run(vault(), 'inbox')).toMatchObject({ outcome: 'started' })
+    })
+  })
+
   it('stops an idle previous run first, unless someone has a window on it', async () => {
     await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
     await scheduler.enable(vault(), 'inbox')
@@ -634,6 +681,26 @@ describe('running on events', () => {
     expect(launched[1]!.prompt).not.toContain('own-after-edit.md')
     const [entry] = await scheduler.list(vault())
     expect(entry!.runs.filter((r) => r.outcome === 'skipped')).toEqual([])
+  })
+
+  it('skips a scheduled moment inside the shortest time after an event run', async () => {
+    const moment = minutesAfter(at(10, 2), INSIDE_THE_GAP)
+    await writeSchedule(
+      'inbox.local.md',
+      `cron: '${moment.getMinutes()} ${moment.getHours()} * * *'\non:\n  - file: inbox/**`,
+    )
+    await scheduler.enable(vault(), 'inbox')
+    scheduler.snapshot(scan())
+    scheduler.snapshot(scan('inbox/a.pdf'))
+    clock = at(10, 2)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    idleAll()
+    clock = moment
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    const [entry] = await scheduler.list(vault())
+    expect(entry!.runs[0]).toMatchObject({ trigger: 'schedule', outcome: 'skipped' })
   })
 })
 

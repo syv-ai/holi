@@ -2,7 +2,7 @@ import {
   appBundleOf,
   isAppPrivatePath,
   isLocalOnlyPath,
-  MIN_SCHEDULE_GAP_MINUTES,
+  startsTooSoon,
   momentFireAt,
   triggerHears,
   type Moment,
@@ -207,9 +207,7 @@ export function createTriggerRouter(): TriggerRouter {
     due(path, now, lastStarted) {
       const batch = held.get(path)
       if (batch === undefined || now - batch.first < BATCH_MS) return null
-      if (lastStarted !== null && now - lastStarted < MIN_SCHEDULE_GAP_MINUTES * 60_000) {
-        return null
-      }
+      if (lastStarted !== null && startsTooSoon(lastStarted, now)) return null
       return { causes: [...batch.causes.values()] }
     },
 

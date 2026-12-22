@@ -4,11 +4,13 @@ import {
   describeScheduleWhen,
   dueRun,
   isScheduleFilePath,
+  MIN_SCHEDULE_GAP_MINUTES,
   nextRun,
   parseScheduleFile,
   scheduleApprovalText,
   scheduleFileText,
   scheduleSlug,
+  startsTooSoon,
   triggerOfCron,
   type ScheduleDef,
 } from '../src/schedule'
@@ -187,5 +189,24 @@ describe('automations', () => {
     expect(edited).toContain('retries: 2')
     expect(edited).not.toContain('holi:')
     expect(read(edited).prompt).toBe('New prompt.')
+  })
+})
+
+describe('startsTooSoon', () => {
+  const start = at(2026, 10, 8, 9, 0).getTime()
+  const later = (minutes: number, seconds = 0) => start + minutes * 60_000 + seconds * 1_000
+
+  it('holds a start for the shortest gap after the previous one', () => {
+    expect(startsTooSoon(start, later(MIN_SCHEDULE_GAP_MINUTES - 1, 59))).toBe(true)
+    expect(startsTooSoon(start, later(MIN_SCHEDULE_GAP_MINUTES))).toBe(false)
+  })
+
+  it('counts clock minutes, so the seconds a check takes to find a moment do not hold the next', () => {
+    expect(startsTooSoon(later(0, 29), later(MIN_SCHEDULE_GAP_MINUTES, 1))).toBe(false)
+  })
+
+  it('counts the gap either way round, for a clock that was set back', () => {
+    expect(startsTooSoon(later(MIN_SCHEDULE_GAP_MINUTES - 1), start)).toBe(true)
+    expect(startsTooSoon(later(MIN_SCHEDULE_GAP_MINUTES), start)).toBe(false)
   })
 })

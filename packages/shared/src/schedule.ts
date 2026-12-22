@@ -17,6 +17,12 @@ export const SCHEDULES_DIR = SCHEDULES_SURFACE_DIR
 
 export const MIN_SCHEDULE_GAP_MINUTES = 5
 
+const clockMinute = (ms: number): number => Math.floor(ms / 60_000)
+
+export function startsTooSoon(previousStart: number, now: number): boolean {
+  return Math.abs(clockMinute(now) - clockMinute(previousStart)) < MIN_SCHEDULE_GAP_MINUTES
+}
+
 export type ScheduleWhen =
   { kind: 'cron'; crons: Cron[] } | { kind: 'at'; stamp: string; local: Date }
 
