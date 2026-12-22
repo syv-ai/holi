@@ -126,8 +126,15 @@ Not changed here, and still untrue of a Codex job, which has no terminal and nev
 - the wizard's "Asks you what its rules do not allow" and "Reports what came of it", and its "Its
   memory is always allowed".
 
-The Holis list does not reload when the default agent changes, so the notice follows the next
-reload.
+The renderer reloads the Holis list when the vault's effective default agent changes,
+through `agentProviderSettingAtom` on the existing plugin interface. Memory reads that
+shared snapshot; an open approval reads its provider and command reach from the same
+snapshot without replacing the soul, rules or fingerprint the person was asked to
+approve. Each list read supersedes earlier reads, and changing the displayed vault or
+ending the plugin's vault lifecycle invalidates pending reads, so an older response
+cannot restore a previous provider's notice, even after returning to the same provider
+or vault. The notice follows the latest successful reload; it is not launch authority,
+and main still reads the current provider and checks approval when starting a run.
 
 The other things decided from an agent's name are left as they are: in Holis and automations (no
 allow rules to Pi, a job for Codex, the model form Pi takes, the dialog's text for Pi), and in the
