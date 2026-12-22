@@ -180,8 +180,9 @@ Known limits:
 - Main does not know a run in the moment between its start and its job being recorded, a run
   resumed into a new job, or a run older than the `JOBS_KEPT` jobs kept for its Holi or for a
   removed one.
-- A Holi deleted by hand or by a pull, not through Holi, keeps its entry and its jobs. Its runs stay
-  known as that id's, and a Holi made later with that id takes them as its own.
+- A Holi deleted by hand or by a pull, not through Holi, keeps its entry and its jobs, and its runs
+  stay known as that id's. Making a Holi with that id in Holi retires them, as removing one does. A
+  Holi with that id that arrives by a pull or is written by hand takes them as its own.
 - On Pi neither half applies. Holi sends a Pi run no allow rules, and the Pi run's environment
   carries no `$CLAUDE_JOB_DIR`, so its `holi` commands name no job. A Pi run of one Holi can write
   another Holi's memory. This change does not alter Pi.

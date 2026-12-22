@@ -36,7 +36,16 @@ export const MEMORY_RULES = (id: string, dir: string): string =>
     'Never save a secret, a password or a token. Write your memory only through these commands.',
   ].join('\n')
 
-export const PROMPT_BLOCKS = ['soul', 'memory_rules', 'memory']
+export const PROMPT_BLOCKS = ['soul', 'memory_rules', 'memory'] as const
+
+export const promptBlock = (
+  name: (typeof PROMPT_BLOCKS)[number],
+  body: string,
+  id?: string,
+): string => {
+  const mark = id === undefined ? '' : ` id="${id}"`
+  return `<${name}${mark}>\n${body}\n</${name}${mark}>`
+}
 
 const shownFile = (file: string): string => file.split('/').map(encodeURIComponent).join('/')
 

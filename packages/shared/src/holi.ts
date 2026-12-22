@@ -91,7 +91,7 @@ const ID_RE = new RegExp(`^${HOLI_ID}$`)
 
 const MEMORY_VERBS = ['remember', 'revise', 'forget', 'recall', 'search']
 const RUN_RULE = new RegExp(
-  `^Bash\\(holi holis (?:${[...MEMORY_VERBS, 'report'].join('|')})(?: ${HOLI_ID})?:\\*\\)$`,
+  `^Bash\\(holi holis (?:(?:${MEMORY_VERBS.join('|')}) ${HOLI_ID}|report(?: ${HOLI_ID})?):\\*\\)$`,
 )
 
 export const holiMemoryRules = (id: string): string[] =>

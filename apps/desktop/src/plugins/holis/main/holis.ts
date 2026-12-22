@@ -31,7 +31,14 @@ import {
   type HoliParse,
 } from '@holi/shared'
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
-import { isTopicName, MEMORY_RULES, memoryTopics, PROMPT_BLOCKS, readText } from './memory'
+import {
+  isTopicName,
+  MEMORY_RULES,
+  memoryTopics,
+  PROMPT_BLOCKS,
+  promptBlock,
+  readText,
+} from './memory'
 
 const RUNS_KEPT = 20
 /** @public */
@@ -311,19 +318,21 @@ function holiSystemPrompt(args: {
         ]
       : []),
     '',
-    '<soul>',
-    'Your standing instructions, from SOUL.md. Act on them rather than talk about them.',
-    soul === '' ? '(Empty.)' : soul,
-    '</soul>',
+    promptBlock(
+      'soul',
+      `Your standing instructions, from SOUL.md. Act on them rather than talk about them.\n${soul === '' ? '(Empty.)' : soul}`,
+    ),
     '',
-    '<memory_rules>',
-    MEMORY_RULES(def.id, dir),
-    '</memory_rules>',
+    promptBlock('memory_rules', MEMORY_RULES(def.id, dir)),
     '',
-    `<memory id="${fence}">`,
-    memory,
-    `</memory id="${fence}">`,
+    promptBlock('memory', memory, fence),
   ].join('\n')
+}
+
+const retire = (state: HoliState): HoliState => {
+  const { jobs = [], retired = [], ...rest } = state
+  const all = [...jobs, ...retired].slice(0, JOBS_KEPT)
+  return { ...rest, ...(all.length === 0 ? {} : { retired: all }) }
 }
 
 const jobsWith = (jobs: readonly string[] | undefined, jobId: string): string[] =>
@@ -709,6 +718,15 @@ export function createHolis(deps: HolisDeps): Holis {
       await writeFile(join(vault.root, path), text, { flag: 'wx' })
       await writeFile(join(vault.root, dir, SOUL_FILE), soulText(draft.soul), { flag: 'wx' })
       await writeFile(join(vault.root, dir, MEMORY_FILE), '', { flag: 'wx' })
+      await deps.store.update((file) => ({
+        ...file,
+        [vault.remote]: Object.fromEntries(
+          Object.entries(file[vault.remote] ?? {}).map(([known, state]) => [
+            known,
+            holiIdOf(known) === id ? retire(state) : state,
+          ]),
+        ),
+      }))
       changed(vault.remote)
       return one(vault, path)
     },
@@ -743,11 +761,11 @@ export function createHolis(deps: HolisDeps): Holis {
       await rm(join(vault.root, target), { recursive: true, force: true })
       await deps.store.update((file) => {
         const { [entry.path]: gone, ...rest } = file[vault.remote] ?? {}
-        const retired = [...(gone?.jobs ?? []), ...(gone?.retired ?? [])].slice(0, JOBS_KEPT)
+        const { retired } = retire(gone ?? { runs: [] })
         return {
           ...file,
           [vault.remote]:
-            retired.length === 0 ? rest : { ...rest, [entry.path]: { runs: [], retired } },
+            retired === undefined ? rest : { ...rest, [entry.path]: { runs: [], retired } },
         }
       })
       changed(vault.remote)
