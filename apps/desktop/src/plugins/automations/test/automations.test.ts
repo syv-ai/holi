@@ -183,8 +183,10 @@ describe('approval', () => {
     'retains held mail across account lookup failures and %s approval',
     async (operation) => {
       let unavailable = false
+      const store = jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile)
       await scheduler.dispose()
       scheduler = make(undefined, {
+        store,
         async googleAccounts() {
           if (unavailable) throw new Error('Temporary account lookup failure')
           return ownedAccounts
@@ -210,8 +212,19 @@ describe('approval', () => {
       clock = at(10, 11)
       await scheduler.tick()
       const before = (await scheduler.list(vault())).find((row) => row.slug === 'inbox')!
+      const beforeState = (await store.read())[REMOTE]!['.holi/schedules/inbox.local.md']!
       unavailable = true
       await scheduler.tick()
+      scheduler.hear({
+        type: 'happened',
+        source: 'mail',
+        kind: 'new',
+        account: 'a',
+        id: 'unconfirmed-message',
+        version: '1',
+        query: 'from:@example.com',
+        from: 'sender@example.com',
+      })
       if (operation === 'enable another') await scheduler.enable(vault(), 'other')
       if (operation === 'disable another') await scheduler.disable(vault(), 'other')
       idleAll()
@@ -226,14 +239,125 @@ describe('approval', () => {
         { ...before.runs[0], finishedAt: expect.any(String) },
       ])
       expect(unconfirmed.lastRun).toBe(before.lastRun)
+      const unconfirmedState = (await store.read())[REMOTE]!['.holi/schedules/inbox.local.md']!
+      expect({ ...unconfirmedState, runs: [] }).toEqual({ ...beforeState, runs: [] })
       unavailable = false
       await scheduler.tick()
       expect(launched).toHaveLength(2)
       expect(launched[1]!.prompt).toContain('original-held-message')
+      expect(launched[1]!.prompt).not.toContain('unconfirmed-message')
       await scheduler.tick()
       expect(launched).toHaveLength(2)
     },
   )
+
+  it.each([
+    'missing account',
+    'disabled',
+    'changed config',
+    'invalid config',
+    'changed provider',
+    'changed holi approval',
+    'missing holi',
+    'holis off',
+    'detached',
+  ])('discards held mail after %s even during account lookup failure', async (invalidation) => {
+    let unavailable = false
+    const usesHoli = invalidation.includes('holi')
+    const assistant: HoliContext = {
+      id: 'assistant',
+      name: 'Assistant',
+      provider: 'claude',
+      approval: 'original approval',
+    }
+    holis['assistant'] = assistant
+    const holi: NonNullable<SchedulerDeps['holi']> = {
+      context: async (_vault, id) => holis[id] ?? { error: `No Holi ${id}` },
+      async launch(_vault, id, args) {
+        holiLaunched.push({ id, args })
+        const sessionId = `holi${holiLaunched.length}`
+        live.push({ id: sessionId, name: args.name, state: 'working' })
+        return { ok: true, sessionId }
+      },
+    }
+    let holisOff = false
+    await scheduler.dispose()
+    scheduler = make(undefined, {
+      async googleAccounts() {
+        if (unavailable) throw new Error('Temporary account lookup failure')
+        return ownedAccounts
+      },
+      holi: {
+        ...holi,
+        context: async (...args) => (holisOff ? { error: 'Holis are off' } : holi.context(...args)),
+      },
+    })
+    scheduler.attach(vault())
+    const config =
+      "on:\n  - mail: 'from:@example.com'\n    account: a" + (usesHoli ? '\nholi: assistant' : '')
+    await writeSchedule('inbox.local.md', config)
+    await scheduler.enable(vault(), 'inbox')
+    const started = await scheduler.run(vault(), 'inbox', 'ui')
+    clock = at(10, 10)
+    scheduler.hear({
+      type: 'happened',
+      source: 'mail',
+      kind: 'new',
+      account: 'a',
+      id: 'discarded-message',
+      version: '1',
+      query: 'from:@example.com',
+      from: 'sender@example.com',
+    })
+    clock = at(10, 11)
+    await scheduler.tick()
+    unavailable = true
+    await scheduler.tick()
+    switch (invalidation) {
+      case 'missing account':
+        unavailable = false
+        ownedAccounts.delete('a')
+        break
+      case 'disabled':
+        await scheduler.disable(vault(), 'inbox')
+        break
+      case 'changed config':
+        await writeSchedule('inbox.local.md', config, 'A different instruction.')
+        break
+      case 'invalid config':
+        await writeSchedule('inbox.local.md', 'on: invalid')
+        break
+      case 'changed provider':
+        selectedProvider = 'codex'
+        break
+      case 'changed holi approval':
+        holis['assistant'] = { ...assistant, approval: 'different approval' }
+        break
+      case 'missing holi':
+        delete holis['assistant']
+        break
+      case 'holis off':
+        holisOff = true
+        break
+      case 'detached':
+        scheduler.detach()
+        scheduler.attach(vault())
+        break
+    }
+    await scheduler.tick()
+    await writeSchedule('inbox.local.md', config)
+    selectedProvider = 'claude'
+    holis['assistant'] = assistant
+    holisOff = false
+    ownedAccounts.add('a')
+    unavailable = false
+    idleAll()
+    await scheduler.turnEnded(started.jobId!, 0)
+    await scheduler.tick()
+    await scheduler.tick()
+    expect(launched.length + holiLaunched.length).toBe(1)
+    expect((await scheduler.list(vault()))[0]!.runs).toHaveLength(1)
+  })
 
   it('discards held causes on an account edit and rejects removed connections until reapproved', async () => {
     await writeSchedule('inbox.local.md', 'on:\n  - calendar: 0\n    account: a')
