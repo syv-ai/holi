@@ -23,7 +23,12 @@ import {
   type VaultEvent,
   type VaultSnapshot,
 } from '@holi/shared'
-import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
+import {
+  CapabilityError,
+  startMachineClock,
+  type JsonFileStore,
+  type MachineClock,
+} from '../../../main/plugin-api'
 import {
   createTriggerRouter,
   describeBatch,
@@ -329,8 +334,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const now = deps.now ?? (() => new Date())
   const log = deps.log ?? ((msg: string) => console.log(`[schedules] ${msg}`))
   let attached: SchedulerVault | null = null
-  let timer: ReturnType<typeof setInterval> | null = null
-  let first: ReturnType<typeof setTimeout> | null = null
+  let machineClock: MachineClock | null = null
   const firing = new Set<string>()
   const closing = new Set<string>()
   const paused = new Set<string>()
@@ -969,11 +973,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       activation++
       attached = vault
       lastScan = null
-      first = setTimeout(() => {
-        first = null
-        void this.tick()
-      }, deps.firstTickMs ?? FIRST_TICK_MS)
-      timer = setInterval(() => void this.tick(), deps.tickMs ?? TICK_MS)
+      machineClock = startMachineClock({
+        everyMs: deps.tickMs ?? TICK_MS,
+        firstAfterMs: deps.firstTickMs ?? FIRST_TICK_MS,
+        check: () => this.tick(),
+      })
     },
 
     detach() {
@@ -985,10 +989,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       routed = []
       settling.clear()
       router.keep(new Set())
-      if (timer !== null) clearInterval(timer)
-      if (first !== null) clearTimeout(first)
-      timer = null
-      first = null
+      void machineClock?.stop()
+      machineClock = null
     },
 
     list,
