@@ -40,12 +40,20 @@ export function isScheduleFilePath(path: string): boolean {
   return !rest.includes('/') && rest.endsWith('.local.md') && rest !== '.local.md'
 }
 
-function isNameableSchedulePath(path: string): boolean {
+function isVaultPath(path: string): boolean {
   try {
-    return vaultRelPath(path) === path && isWholeIdentifier(path)
+    return vaultRelPath(path) === path
   } catch {
     return false
   }
+}
+
+export function scheduleFileNameError(path: string): string | null {
+  if (!isWholeIdentifier(path))
+    return 'its file name holds a line break or a character that does not show: rename the file'
+  if (!isVaultPath(path))
+    return 'its file name holds a backslash or is a path the vault does not allow: rename the file'
+  return null
 }
 
 export function scheduleSlug(path: string): string {
@@ -85,13 +93,6 @@ function localStamp(stamp: string): Date | null {
 }
 
 export function parseScheduleFile(text: string, path: string): ScheduleParse {
-  if (!isNameableSchedulePath(path)) {
-    return {
-      ok: false,
-      error:
-        'its file name is too long, or holds a backslash, a line break or a character that does not show: rename the file',
-    }
-  }
   let yaml: string | null
   let body: string
   try {

@@ -28,17 +28,13 @@ export function fenceUntrusted(
 }
 
 const UNSEEN = /[\p{C}\p{Zl}\p{Zp}]/gu
-const IDENTIFIER_MAX = 100
 
 const seen = (id: string): string => id.replace(UNSEEN, '').trim()
 
 export function isWholeIdentifier(id: string): boolean {
-  return id !== '' && id.length <= IDENTIFIER_MAX && seen(id) === id
+  return id !== '' && seen(id) === id
 }
 
 export function quoteIdentifier(id: string): string {
-  const bare = seen(id)
-  return JSON.stringify(
-    bare.length > IDENTIFIER_MAX ? `${bare.slice(0, IDENTIFIER_MAX - 1)}…` : bare,
-  )
+  return JSON.stringify(seen(id))
 }

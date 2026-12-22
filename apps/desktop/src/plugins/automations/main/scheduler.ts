@@ -13,6 +13,7 @@ import {
   parseScheduleFile,
   quoteIdentifier,
   scheduleApprovalText,
+  scheduleFileNameError,
   scheduleFileText,
   scheduleSlug,
   SCHEDULES_DIR,
@@ -235,11 +236,12 @@ const fingerprint = (entry: ValidEntry): string =>
 const errorOf = (entry: FileEntry): string | null =>
   !entry.parsed.ok
     ? entry.parsed.error
-    : entry.accountsUnavailable
-      ? 'Google connections are temporarily unavailable'
-      : entry.holi !== undefined && 'error' in entry.holi
-        ? entry.holi.error
-        : null
+    : (scheduleFileNameError(entry.path) ??
+      (entry.accountsUnavailable
+        ? 'Google connections are temporarily unavailable'
+        : entry.holi !== undefined && 'error' in entry.holi
+          ? entry.holi.error
+          : null))
 
 const latestStarted = (runs: readonly RunRecord[]): RunRecord | undefined =>
   runs.find((r) => r.outcome === 'started')
