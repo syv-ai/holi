@@ -149,9 +149,12 @@ describe('scrubSecrets', () => {
     expect(scrubSecrets(line)).toBe(line)
   })
 
-  it('scrubs a password in a URL with a long valid scheme', () => {
-    const scheme = `a${'b'.repeat(40)}`
+  it('scrubs complete userinfo in URLs with long valid schemes', () => {
+    const scheme = `a${'1'.repeat(2048)}`
     expect(scrubSecrets(`${scheme}://user:private@example.com/path`)).toBe(
+      `${scheme}://***@example.com/path`,
+    )
+    expect(scrubSecrets(`${scheme}://git@example.com/path`)).toBe(
       `${scheme}://***@example.com/path`,
     )
   })

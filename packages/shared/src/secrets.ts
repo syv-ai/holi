@@ -82,7 +82,6 @@ const SECRET_SHAPES: Readonly<Record<string, RegExp>> = {
   bearerToken: /\b[Bb]earer[ \t]{1,8}(?<secret>[A-Za-z0-9._~+/=-]{20,})/dg,
   basicAuthorization:
     /\bAuthorization["']?[ \t]{0,8}[:=][ \t]{0,8}["']?Basic[ \t]{1,8}(?<secret>[A-Za-z0-9+/_=-]{8,})/dgi,
-  urlPassword: /\b[a-z][a-z0-9+.-]{0,1024}:\/\/[^\s/@:]{0,256}:(?<secret>[^\s/@]{1,4096})@/dgi,
 }
 
 const VALUE_RULES: Readonly<Record<string, ValueRule>> = {
@@ -106,8 +105,45 @@ const VALUE_RULES: Readonly<Record<string, ValueRule>> = {
 const wholeSpan = (match: RegExpExecArray): Span =>
   match.indices!.groups?.['secret'] ?? match.indices![0]!
 
-function secretSpans(text: string): Span[] {
+function urlUserinfoSpans(text: string): Span[] {
   const spans: Span[] = []
+  let searchFrom = 0
+  while (true) {
+    const delimiter = text.indexOf('://', searchFrom)
+    if (delimiter < 0) return spans
+    searchFrom = delimiter + 3
+    let schemeStart = delimiter
+    while (schemeStart > 0 && /[A-Za-z0-9+.-]/.test(text[schemeStart - 1]!)) schemeStart--
+    if (schemeStart === delimiter || !/[A-Za-z]/.test(text[schemeStart]!)) continue
+    if (schemeStart > 0 && /[\w+.-]/.test(text[schemeStart - 1]!)) continue
+    let authorityEnd = delimiter + 3
+    while (authorityEnd < text.length && !/[\s/?#]/.test(text[authorityEnd]!)) authorityEnd++
+    const authority = text.slice(delimiter + 3, authorityEnd)
+    const at = authority.lastIndexOf('@')
+    if (at <= 0) continue
+    const userinfoStart = delimiter + 3
+    spans.push([userinfoStart, userinfoStart + at])
+  }
+}
+
+export function replaceUrlUserinfo(
+  text: string,
+  mark: (userinfo: string, start: number) => string,
+): string {
+  let out = ''
+  let at = 0
+  for (const [start, end] of urlUserinfoSpans(text)) {
+    out += text.slice(at, start) + mark(text.slice(start, end), start)
+    at = end
+  }
+  return out + text.slice(at)
+}
+
+function secretSpans(text: string): Span[] {
+  const spans: Span[] = urlUserinfoSpans(text).flatMap(([start, end]) => {
+    const separator = text.indexOf(':', start)
+    return separator >= 0 && separator < end ? [[separator + 1, end] as Span] : []
+  })
   for (const pattern of Object.values(SECRET_SHAPES)) {
     for (const match of text.matchAll(pattern)) spans.push(wholeSpan(match))
   }
