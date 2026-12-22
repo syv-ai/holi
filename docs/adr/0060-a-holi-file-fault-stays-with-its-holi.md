@@ -140,11 +140,11 @@ merge, is set aside as it is without being read. A small archive is filled befor
 files, the prompt lists them with the topic notes, and `recall` prints them.
 
 **A run starts on the head of its memory.** `systemFor` reads `MEMORY.md` with `readHead`: one
-open that reads at most `FILE_MAX` bytes and one more to learn whether the file is longer. The
-prompt holds what `loadedMemory` keeps of that head. When the file is longer, the prompt's note
-says that `MEMORY.md` is larger than Holi reads, that only its start is loaded and that the
-commands refuse the file until a person shortens it, in place of the count of lines that did not
-load.
+open that reads at most `FILE_MAX` bytes and one byte more, which tells it the file is longer. The
+prompt holds what `loadedMemory` keeps of the first `FILE_MAX` bytes. When the file is longer, the
+prompt's note says that `MEMORY.md` is larger than Holi reads, that only its start is loaded and
+that the commands refuse the file until a person shortens it, in place of the count of lines that
+did not load.
 
 ## Consequences
 
