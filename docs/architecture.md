@@ -611,6 +611,13 @@ bounded tool declarations as metadata and returns only fixed synthetic text; it 
 execute declarations. Its process/profile containment remains the execution security
 boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
+Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
+their own Holi's memory through the Holi commands; the files themselves remain ordinary
+vault content. This isolation is provider-dependent, not a sandbox: main relies on the job
+identity supplied by the CLI, cannot account for every lifecycle interval, and does not
+apply the memory rules to Pi. See [agent memory](features/agent-memory.md) and
+[ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md).
+
 ## 6. The pillars
 
 | Page                                           | What it covers                                                     |

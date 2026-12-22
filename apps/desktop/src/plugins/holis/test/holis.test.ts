@@ -305,6 +305,36 @@ describe('sending a document', () => {
 })
 
 describe('launches across Holi replacement', () => {
+  it('does not retire a pending launch in another vault with the same Holi path', async () => {
+    await approved()
+    const otherRoot = await mkdtemp(join(tmpdir(), 'holi-holis-other-'))
+    const otherVault = { remote: 'syv-ai/other', root: otherRoot }
+    const otherDir = join(otherRoot, '.holi/holis/proposal')
+    await mkdir(otherDir, { recursive: true })
+    await writeFile(join(otherDir, 'holi.yaml'), PROPOSAL)
+    await writeFile(join(otherDir, 'SOUL.md'), SOUL)
+    let release!: (result: { ok: true; sessionId: string }) => void
+    const pending = new Promise<{ ok: true; sessionId: string }>((resolve) => {
+      release = resolve
+    })
+    const realStore = jsonFileStore(join(data, 'holis.json'), parseHolisFile)
+    const cleaned: string[] = []
+    holis = createHolis({
+      store: realStore,
+      provider: async () => 'claude',
+      launch: async () => pending,
+      cleanupLaunch: async (_vault, id) => void cleaned.push(id),
+      emit: () => {},
+    })
+    const { approval, provider } = await holis.context(otherVault, 'proposal')
+    const launch = holis.run(otherVault, 'proposal', { ...HABIT, approval, provider })
+    await holis.remove(vault(), 'proposal')
+    release({ ok: true, sessionId: 'other-vault-job' })
+    await expect(launch).resolves.toMatchObject({ ok: true, sessionId: 'other-vault-job' })
+    expect(cleaned).toEqual([])
+    await rm(otherRoot, { recursive: true, force: true })
+  })
+
   it.each(['send', 'run'] as const)(
     'does not publish a pending %s into a replacement',
     async (kind) => {
