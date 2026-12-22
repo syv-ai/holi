@@ -58,7 +58,7 @@ export interface HoliContext {
 const TICK_MS = 30_000
 const FIRST_TICK_MS = 5_000
 /** @public */
-export const WATCH_GAP_MS = 2 * TICK_MS
+export const ON_TIME_GRACE_MS = 2 * TICK_MS
 /** @public */
 export const RUNS_KEPT = 20
 const CLOSE_POLL_MS = 2_000
@@ -342,13 +342,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const paused = new Set<string>()
   let activation = 0
   let disposed = false
-  let watch: { from: Date; seen: Date } | null = null
-  const watchedFrom = (at: Date): Date => {
-    const from =
-      watch !== null && at.getTime() - watch.seen.getTime() <= WATCH_GAP_MS ? watch.from : at
-    watch = { from, seen: at }
-    return from
-  }
   const generations = new Map<string, number>()
   const valid = (epoch: number): boolean =>
     !disposed && !deps.activationSignal?.aborted && activation === epoch
@@ -837,7 +830,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const [entries, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
     if (!valid(epoch) || attached !== vault) return
     const at = now()
-    const present = watchedFrom(at)
     await closeMissed(vault, state, at).catch((err: unknown) =>
       log(`closing missed runs failed: ${String(err)}`),
     )
@@ -860,9 +852,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (attached !== vault) return
       const late = latestDue(when, since, at) ?? due
       if (
-        late.getTime() < present.getTime() &&
         def.catchUpMinutes !== undefined &&
-        at.getTime() - late.getTime() > def.catchUpMinutes * 60_000
+        at.getTime() - late.getTime() > Math.max(def.catchUpMinutes * 60_000, ON_TIME_GRACE_MS)
       ) {
         const record: RunRecord = {
           at: late.toISOString(),
@@ -984,8 +975,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       activation++
       attached = vault
       lastScan = null
-      const opened = now()
-      watch = { from: opened, seen: opened }
       machineClock = startMachineClock({
         everyMs: deps.tickMs ?? TICK_MS,
         firstAfterMs: deps.firstTickMs ?? FIRST_TICK_MS,
@@ -998,7 +987,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       activation++
       for (const wake of [...sleepers]) wake()
       attached = null
-      watch = null
       lastScan = null
       routed = []
       settling.clear()
@@ -1234,7 +1222,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         await ticking
       } finally {
         ticking = null
-        if (watch !== null) watch = { ...watch, seen: now() }
       }
     },
   }
