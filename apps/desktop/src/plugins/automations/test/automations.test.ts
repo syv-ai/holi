@@ -681,6 +681,85 @@ describe('running on schedule', () => {
       expect(launched).toHaveLength(2)
     })
 
+    it('keeps a late run late after its clock is edited and its history is reloaded', async () => {
+      await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+      await scheduler.enable(vault(), 'inbox')
+      clock = secondsAfter(at(10, 36), 59)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      idleAll()
+      await writeSchedule('inbox.local.md', 'cron: "*/5 * * * *"')
+      await scheduler.enable(vault(), 'inbox')
+      await scheduler.dispose()
+      scheduler = make()
+      scheduler.attach(vault())
+      clock = at(10, 40)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      expect((await inboxRuns())[0]).toMatchObject({
+        at: at(10, 40).toISOString(),
+        trigger: 'schedule',
+        outcome: 'skipped',
+      })
+      expect((await inboxRuns())[1]).toMatchObject({
+        at: secondsAfter(at(10, 36), 59).toISOString(),
+        scheduledAt: at(10, 30).toISOString(),
+        outcome: 'started',
+      })
+    })
+
+    it.each([
+      { name: 'legacy missing moment', fields: {}, starts: true },
+      {
+        name: 'persisted on-time moment',
+        fields: { scheduledAt: at(10, 35).toISOString() },
+        starts: true,
+      },
+      {
+        name: 'persisted late moment',
+        fields: { scheduledAt: at(10, 30).toISOString() },
+        starts: false,
+      },
+      { name: 'invalid date', fields: { scheduledAt: 'not-a-date' }, starts: false },
+      { name: 'null moment', fields: { scheduledAt: null }, starts: false },
+      { name: 'numeric moment', fields: { scheduledAt: at(10, 35).getTime() }, starts: false },
+      { name: 'object moment', fields: { scheduledAt: {} }, starts: false },
+      { name: 'non-ISO moment', fields: { scheduledAt: '2026-10-08 10:35' }, starts: false },
+    ])('handles $name safely when reloading history', async ({ fields, starts }) => {
+      await writeSchedule('inbox.local.md', 'cron: "*/5 * * * *"')
+      await scheduler.enable(vault(), 'inbox')
+      await scheduler.dispose()
+      const store = jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile)
+      const state = await store.read()
+      await writeFile(
+        join(data, 'schedules.json'),
+        JSON.stringify({
+          ...state,
+          [REMOTE]: {
+            ...state[REMOTE],
+            '.holi/schedules/inbox.local.md': {
+              ...state[REMOTE]!['.holi/schedules/inbox.local.md'],
+              lastRun: secondsAfter(at(10, 36), 59).toISOString(),
+              runs: [
+                {
+                  at: secondsAfter(at(10, 36), 59).toISOString(),
+                  trigger: 'schedule',
+                  outcome: 'started',
+                  ...fields,
+                },
+              ],
+            },
+          },
+        }),
+      )
+      scheduler = make()
+      scheduler.attach(vault())
+      clock = at(10, 40)
+      await scheduler.tick()
+      expect(launched).toHaveLength(starts ? 1 : 0)
+      expect((await inboxRuns())[0]!.outcome).toBe(starts ? 'started' : 'skipped')
+    })
+
     it('skips the moment that follows a run made up for a missed one', async () => {
       await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
       await scheduler.enable(vault(), 'inbox')

@@ -232,11 +232,27 @@ describe('startsTooSoon', () => {
     expect(startsTooSoon(unclocked(later(MIN_SCHEDULE_GAP_MINUTES)), unclocked(start))).toBe(false)
   })
 
-  it('measures two clock runs from moment to moment, however late the first started', () => {
+  it('measures two on-time clock runs from moment to moment', () => {
     const previous = { at: later(1, 59), moment: start }
     const moment = later(MIN_SCHEDULE_GAP_MINUTES)
     expect(startsTooSoon(previous, { at: moment, moment })).toBe(false)
     expect(startsTooSoon(previous, { at: moment, moment: moment - 60_000 })).toBe(true)
+  })
+
+  it('measures from actual starts when either clock run is at least 120 seconds late', () => {
+    const nextMoment = later(5)
+    expect(
+      startsTooSoon({ at: later(2), moment: start }, { at: nextMoment, moment: nextMoment }),
+    ).toBe(true)
+    expect(startsTooSoon({ at: start, moment: start }, { at: later(6), moment: later(4) })).toBe(
+      false,
+    )
+  })
+
+  it('does not use a future or invalid moment for the on-time exception', () => {
+    const next = { at: later(5), moment: later(5) }
+    expect(startsTooSoon({ at: later(2), moment: later(10) }, next)).toBe(true)
+    expect(startsTooSoon({ at: later(2), moment: Number.NaN }, next)).toBe(true)
   })
 
   it('measures from the start when either run has no moment', () => {

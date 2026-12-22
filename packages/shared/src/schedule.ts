@@ -32,7 +32,12 @@ const closerThanTheGap = (a: number, b: number): boolean =>
   Math.abs(clockMinute(b) - clockMinute(a)) < MIN_SCHEDULE_GAP_MINUTES
 
 export function startsTooSoon(previous: RunStart, next: RunStart): boolean {
-  return previous.moment !== null && next.moment !== null
+  return previous.moment !== null &&
+    next.moment !== null &&
+    previous.at >= previous.moment &&
+    previous.at - previous.moment < ON_TIME_START_MINUTES * 60_000 &&
+    next.at >= next.moment &&
+    next.at - next.moment < ON_TIME_START_MINUTES * 60_000
     ? closerThanTheGap(previous.moment, next.moment)
     : closerThanTheGap(previous.at, next.at)
 }
