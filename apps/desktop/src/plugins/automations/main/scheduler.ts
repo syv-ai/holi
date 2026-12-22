@@ -52,7 +52,8 @@ export interface HoliContext {
 
 const TICK_MS = 30_000
 const FIRST_TICK_MS = 5_000
-const RUNS_KEPT = 20
+/** @public */
+export const RUNS_KEPT = 20
 const CLOSE_POLL_MS = 2_000
 const CLOSE_POLLS = 15
 const MISSED_STOP_MS = 60_000
@@ -239,8 +240,8 @@ const latestStarted = (runs: readonly RunRecord[]): RunRecord | undefined =>
 
 function keepRuns(runs: readonly RunRecord[]): RunRecord[] {
   const kept = runs.slice(0, RUNS_KEPT)
-  const open = latestStarted(runs)
-  return open === undefined || kept.includes(open) ? kept : [...kept.slice(0, -1), open]
+  const pinned = latestStarted(runs)
+  return pinned === undefined || kept.includes(pinned) ? kept : [...kept.slice(0, -1), pinned]
 }
 
 const repeatsSkip = (head: RunRecord | undefined, record: RunRecord): boolean =>
@@ -250,9 +251,12 @@ const repeatsSkip = (head: RunRecord | undefined, record: RunRecord): boolean =>
   head.trigger === record.trigger &&
   head.message === record.message
 
-function addRun(runs: readonly RunRecord[], record: RunRecord): RunRecord[] {
+const addRun = (runs: readonly RunRecord[], record: RunRecord): RunRecord[] =>
+  keepRuns([record, ...runs])
+
+function addRunMergingRepeatedSkip(runs: readonly RunRecord[], record: RunRecord): RunRecord[] {
   const [head, ...rest] = runs
-  return keepRuns([record, ...(repeatsSkip(head, record) ? rest : runs)])
+  return addRun(repeatsSkip(head, record) ? rest : runs, record)
 }
 
 function latestDue(when: ScheduleWhen, since: Date, now: Date): Date | null {
@@ -633,7 +637,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         (s) => ({
           ...s,
           lastRun: at.toISOString(),
-          runs: addRun(s.runs, record),
+          runs: addRunMergingRepeatedSkip(s.runs, record),
         }),
         admittedNow,
       )
@@ -854,7 +858,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         await changeState(vault.remote, entry.path, (s) => ({
           ...s,
           lastRun: at.toISOString(),
-          runs: keepRuns([record, ...s.runs]),
+          runs: addRun(s.runs, record),
         }))
         changed(vault.remote)
         continue
@@ -865,7 +869,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           vault,
           entry as ValidEntry,
           'schedule',
-          due,
+          late,
           undefined,
           epoch,
           admittedGenerations.get(entry.path) ?? 0,
