@@ -197,10 +197,14 @@ vi.mock('node:fs', async (original) => {
   }
 })
 
-vi.mock('electron', () => ({
-  app: { getVersion: adapters.version },
-  nativeTheme: { shouldUseDarkColors: false },
-}))
+vi.mock('electron', async () => {
+  const { EventEmitter } = await import('node:events')
+  return {
+    app: { getVersion: adapters.version },
+    nativeTheme: { shouldUseDarkColors: false },
+    powerMonitor: new EventEmitter(),
+  }
+})
 
 vi.mock('../main/claude/cli', async (original) => {
   const cli = await original<typeof import('../main/claude/cli')>()
