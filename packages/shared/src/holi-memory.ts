@@ -22,38 +22,55 @@ export function memoryDate(now = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
-const REDACTED = /(«redacted \d{1,9} chars»)/
+const MARK = ['«redacted ', ' chars»'] as const
+const MARKED = new RegExp(`(${MARK[0]}\\d{1,9}${MARK[1]})`)
+const markOf = (secret: string): string => `${MARK[0]}${secret.length}${MARK[1]}`
 
-export function redactSecrets(text: string): string {
+function redact(text: string, kept: (start: number, end: number) => boolean): string {
+  let offset = 0
   return text
-    .split(REDACTED)
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : replaceSecrets(part, (secret) => `«redacted ${secret.length} chars»`),
-    )
+    .split(MARKED)
+    .map((part, index) => {
+      const from = offset
+      offset += part.length
+      if (index % 2 === 1) return part
+      return replaceSecrets(part, (secret, start) =>
+        kept(from + start, from + start + secret.length) ? secret : markOf(secret),
+      )
+    })
     .join('')
 }
 
+export function redactSecrets(text: string): string {
+  return redact(text, () => false)
+}
+
 export function redactAddedLines(text: string, before: string): string {
-  const kept = new Set(before.split('\n'))
-  const out: string[] = []
-  let added: string[] = []
-  const flush = (): void => {
-    if (added.length === 0) return
-    out.push(redactSecrets(added.join('\n')))
-    added = []
-  }
+  const old = new Set(before.split('\n'))
+  const ends: number[] = []
+  const onDisk: boolean[] = []
+  let at = 0
   for (const line of text.split('\n')) {
-    if (kept.has(line)) {
-      flush()
-      out.push(line)
-    } else {
-      added.push(line)
-    }
+    at += line.length + 1
+    ends.push(at)
+    onDisk.push(old.has(line))
   }
-  flush()
-  return out.join('\n')
+  const lineOf = (offset: number): number => {
+    let low = 0
+    let high = ends.length - 1
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (ends[middle]! > offset) high = middle
+      else low = middle + 1
+    }
+    return low
+  }
+  return redact(text, (start, end) => {
+    for (let line = lineOf(start); line <= lineOf(end - 1); line++) {
+      if (!onDisk[line]) return false
+    }
+    return true
+  })
 }
 
 export function memoryEntry(fact: string, date: string, until?: string): string {

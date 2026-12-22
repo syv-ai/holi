@@ -1,67 +1,132 @@
 const KEY_WORD = [
   'pass(?:word|wd|phrase)',
   'pwd',
-  'secret[ _-](?:access[ _-])?key',
+  'adgangskode',
+  'kodeord',
+  'secret[ _-]?(?:access[ _-]?)?key',
   'secret',
   'token',
-  'api[ _-]?key',
-  'access[ _-]?key',
-  'private[ _-]?key',
+  '(?:api|access|private|account)[ _-]?key',
 ].join('|')
 
-const SECRET_PATTERNS: Readonly<Record<string, RegExp>> = {
+const NAME = `[A-Za-z0-9_-]{0,64}?(?:${KEY_WORD})(?:[_-][A-Za-z0-9_-]{0,64})?`
+
+type Span = [number, number]
+
+interface ValueRule {
+  pattern: RegExp
+  rest: RegExp
+  loose: (match: RegExpExecArray) => boolean
+}
+
+const PLACEHOLDER = /^(?:[~.]{0,2}\/|[A-Za-z]:\\|<|\$\{|\$\(|\{\{|=|>)/
+const OPENING = /^[([*_`]+/
+const CLOSING = /[)\]*_`.,;~]+$/
+
+function looksLikeCredential(value: string): boolean {
+  if (/[:=]$/.test(value)) return false
+  const core = value.replace(/[)\]*_`.,;:!?~]+$/, '')
+  if (core.length < 6) return false
+  if (/^[\p{L}'’-]+$/u.test(core)) return core.length >= 16
+  if (/^[\d.,:%/+-]+$/.test(core)) return false
+  if (/^[A-Za-z_$][\w$.]*\(/.test(core)) return false
+  return true
+}
+
+function valueSpan(text: string, match: RegExpExecArray, rule: ValueRule): Span | undefined {
+  const groups = match.indices!.groups!
+  const quoted = groups['quoted'] ?? groups['singleQuoted']
+  if (quoted !== undefined) return quoted
+  const [start, shown] = groups['secret']!
+  const from = OPENING.exec(match.groups!['secret']!)?.[0].length ?? 0
+  const seen = text.slice(start + from, shown)
+  if (PLACEHOLDER.test(seen)) return undefined
+  if (rule.loose(match) && !looksLikeCredential(seen.replace(CLOSING, ''))) return undefined
+  rule.rest.lastIndex = shown
+  const end = shown + (rule.rest.exec(text)?.[0].length ?? 0)
+  return [start + from, start + from + text.slice(start + from, end).replace(CLOSING, '').length]
+}
+
+const SECRET_SHAPES: Readonly<Record<string, RegExp>> = {
   privateKeyBlock:
-    /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]{0,8192}?-----END [A-Z ]{0,40}PRIVATE KEY-----/dg,
+    /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,16384}?-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/dg,
   dashedApiKey: /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/dg,
-  stripeKey: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/dg,
+  stripeKey: /\b(?:(?:sk|rk)_(?:live|test)|whsec)_[A-Za-z0-9]{16,}/dg,
   githubToken: /\bgh[pousr]_[A-Za-z0-9]{16,}/dg,
   githubFineGrainedToken: /\bgithub_pat_[A-Za-z0-9_]{20,}/dg,
-  gitlabToken: /\bglpat-[A-Za-z0-9_-]{20,}/dg,
+  gitlabToken: /\bgl(?:pat|dt|rt)-[A-Za-z0-9_-]{20,}/dg,
   slackToken: /\b(?:xox[abeoprs]|xapp)-[A-Za-z0-9-]{10,}/dg,
+  slackWebhook: /\bhooks\.slack\.com\/services\/(?<secret>[A-Za-z0-9/]{20,})/dg,
   awsAccessKeyId: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/dg,
   npmToken: /\bnpm_[A-Za-z0-9]{36,}/dg,
+  pypiToken: /\bpypi-[A-Za-z0-9_-]{32,}/dg,
+  dockerToken: /\bdckr_pat_[A-Za-z0-9_-]{20,}/dg,
   huggingFaceToken: /\bhf_[A-Za-z0-9]{30,}/dg,
   sendGridKey: /\bSG\.[A-Za-z0-9_-]{16,128}\.[A-Za-z0-9_-]{16,}/dg,
+  notionToken: /\bntn_[A-Za-z0-9]{40,}/dg,
+  linearKey: /\blin_api_[A-Za-z0-9]{32,}/dg,
+  figmaToken: /\bfigd_[A-Za-z0-9_-]{32,}/dg,
+  digitalOceanToken: /\bdop_v1_[a-f0-9]{64,}/dg,
+  atlassianToken: /\bATATT3x[A-Za-z0-9_=-]{20,}/dg,
+  shopifyToken: /\bshp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32,}/dg,
   googleApiKey: /\bAIza[A-Za-z0-9_-]{35,}/dg,
   googleAccessToken: /\bya29\.[A-Za-z0-9._~-]{16,}/dg,
   googleRefreshToken: /(?<![\w/.:-])1\/\/[A-Za-z0-9_-]{24,}/dg,
   jsonWebToken: /\beyJ[A-Za-z0-9_-]{10,4096}\.[A-Za-z0-9_-]{10,4096}\.[A-Za-z0-9_-]{10,}/dg,
   bearerToken: /\b[Bb]earer[ \t]{1,8}(?<secret>[A-Za-z0-9._~+/=-]{20,})/dg,
-  urlPassword: /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/@:]{1,256}:(?<secret>[^\s/@]{1,512})@/dgi,
-  queryParameter: new RegExp(
-    `[?&][A-Za-z0-9_.-]{0,64}?(?:${KEY_WORD})[A-Za-z0-9_-]{0,64}=(?<secret>[^&#\\s]+)`,
-    'dgi',
-  ),
-  namedValue: new RegExp(
-    `(?<![A-Za-z0-9_?&-])[A-Za-z0-9_-]{0,64}?(?:${KEY_WORD})(?:[_-][A-Za-z0-9_-]{0,64})?["']?[ \\t]{0,8}[:=][ \\t]{0,8}` +
-      `(?:"(?<quoted>(?:\\\\.|[^"\\\\]){0,8192})"|'(?<singleQuoted>(?:\\\\.|[^'\\\\]){0,8192})'|["']?(?<secret>[^\\s"']\\S*))`,
-    'dgi',
-  ),
+  basicAuthorization:
+    /\bAuthorization["']?[ \t]{0,8}[:=][ \t]{0,8}["']?Basic[ \t]{1,8}(?<secret>[A-Za-z0-9+/_=-]{8,})/dgi,
+  urlPassword: /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/@:]{0,256}:(?<secret>[^\s/@]{1,4096})@/dgi,
 }
 
-type Span = [number, number]
+const VALUE_RULES: Readonly<Record<string, ValueRule>> = {
+  queryParameter: {
+    pattern: new RegExp(`[?&]${NAME}=(?=(?<secret>[^&#\\s]{1,512}))`, 'dgi'),
+    rest: /[^&#\s]*/y,
+    loose: () => true,
+  },
+  namedValue: {
+    pattern: new RegExp(
+      `(?<![\\p{L}0-9_?&-])${NAME}["'\`*_]{0,3}(?<lead>[ \\t]{0,40})(?:(?<assigned>=)|:[*_\`]{0,3})(?<gap>[ \\t]{0,40})` +
+        `(?=(?:"(?<quoted>(?:\\\\.|[^"\\\\\\n]){0,8192})"|'(?<singleQuoted>(?:\\\\.|[^'\\\\\\n]){0,8192})'|["'\`*_]{0,3}(?<secret>[^\\s"']\\S{0,511})))`,
+      'dgiu',
+    ),
+    rest: /\S*/y,
+    loose: ({ groups }) =>
+      groups!['assigned'] === undefined || groups!['lead'] !== '' || groups!['gap'] !== '',
+  },
+}
+
+const wholeSpan = (match: RegExpExecArray): Span =>
+  match.indices!.groups?.['secret'] ?? match.indices![0]!
 
 function secretSpans(text: string): Span[] {
   const spans: Span[] = []
-  for (const pattern of Object.values(SECRET_PATTERNS)) {
-    for (const match of text.matchAll(pattern)) {
-      const indices = match.indices!
-      const found = indices.groups === undefined ? [indices[0]] : Object.values(indices.groups)
-      for (const span of found) {
-        if (span !== undefined && span[1] > span[0]) spans.push(span)
-      }
+  for (const pattern of Object.values(SECRET_SHAPES)) {
+    for (const match of text.matchAll(pattern)) spans.push(wholeSpan(match))
+  }
+  for (const rule of Object.values(VALUE_RULES)) {
+    rule.pattern.lastIndex = 0
+    for (let match = rule.pattern.exec(text); match !== null; match = rule.pattern.exec(text)) {
+      const span = valueSpan(text, match, rule)
+      if (span === undefined || span[1] <= span[0]) continue
+      spans.push(span)
+      rule.pattern.lastIndex = Math.max(rule.pattern.lastIndex, span[1])
     }
   }
   return spans.sort((a, b) => a[0] - b[0] || b[1] - a[1])
 }
 
-export function replaceSecrets(text: string, mark: (secret: string) => string): string {
+export function replaceSecrets(
+  text: string,
+  mark: (secret: string, start: number) => string,
+): string {
   let out = ''
   let at = 0
   let open: Span | undefined
   const close = (): void => {
     if (open === undefined) return
-    out += text.slice(at, open[0]) + mark(text.slice(open[0], open[1]))
+    out += text.slice(at, open[0]) + mark(text.slice(open[0], open[1]), open[0])
     at = open[1]
   }
   for (const span of secretSpans(text)) {
