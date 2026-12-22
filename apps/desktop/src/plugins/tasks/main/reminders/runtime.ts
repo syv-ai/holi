@@ -1,3 +1,4 @@
+import { startMachineClock, type MachineClock } from '../../../../main/plugin-api'
 import { createDeliveredLog } from './delivered-log'
 import type { DeliveredLog } from './delivered-log'
 import { localNow, sweep } from './sweep'
@@ -22,7 +23,7 @@ export function createReminderRuntime(deps: ReminderRuntimeDeps): ReminderRuntim
   const now = deps.now ?? localNow
   const tickMs = deps.tickMs ?? 60_000
   let closed = false
-  let timer: ReturnType<typeof setInterval> | null = null
+  let clock: MachineClock | null = null
 
   async function tick(): Promise<void> {
     if (closed) return
@@ -43,15 +44,12 @@ export function createReminderRuntime(deps: ReminderRuntimeDeps): ReminderRuntim
 
   return {
     start() {
-      void tick()
-      timer = setInterval(() => void tick(), tickMs)
+      clock = startMachineClock({ everyMs: tickMs, check: tick })
     },
     close() {
       closed = true
-      if (timer !== null) {
-        clearInterval(timer)
-        timer = null
-      }
+      void clock?.stop()
+      clock = null
     },
   }
 }
