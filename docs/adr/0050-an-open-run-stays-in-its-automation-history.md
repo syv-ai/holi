@@ -32,7 +32,9 @@ older build.
   hold began, which the held run's own record already says. The newest says the automation is
   still being held now.
 - Whether the one record says how many moments it stands for: without a count, one skipped moment
-  and forty read the same.
+  and forty read the same. A count is a new field in `schedules.json` and is only worth having
+  once Run history shows it. The automations views are behind a flag and due a redesign, so the
+  count is left for that redesign.
 
 ## Decision
 
@@ -43,29 +45,26 @@ or not it has finished: the scheduler also reads it for when the previous run be
 `latestStarted`, is that rule for the trimmer and for every reader.
 
 A skipped record that repeats the record at the top of the history (same trigger, same reason)
-replaces it (`addRun`). The record carries the newest moment in `at` and the number of moments it
-stands for in `times`, which Run history shows. A record that stands for one moment has no
-`times`. Only skips recorded when a run is asked for collapse. A moment missed by more than its
-catch-up window is still a record of its own, since each is a separate day a person may look for.
+replaces it (`addRun`), so the one record carries the newest skipped moment in `at` and nothing
+says how many moments it stands for. Only skips recorded when a run is asked for collapse. A
+moment missed by more than its catch-up window is still a record of its own, since each is a
+separate day a person may look for.
 
-`times` is a new optional field and nothing else in the file changes. `parseSchedulesFile` checks
-a record's `at` and `outcome` and passes every other field through, so both directions load:
+Nothing in the format of `schedules.json` changes: no field is added and a record has the shape
+it had. Both directions load:
 
-- An older build reads a file with `times`, ignores the field, shows the record as one skipped
-  moment, and writes the field back untouched. Its own skips are again one record per moment, and
-  it can again trim an open run out.
+- An older build reads a file this build wrote as it reads its own. Its skips are again one
+  record per moment, and it can again trim an open run out.
 - This build reads an older file as it is. Twenty separate skip records stay until newer records
-  push them out; the next repeated skip starts counting from the newest of them.
+  push them out; the next repeated skip replaces the newest of them.
 
 ## Consequences
 
 A run that is held through any number of moments is still found, and Run history shows it with
-one line above it for the moments skipped since.
+one line above it for the moments skipped since, dated at the newest of them. How many moments
+that line stands for is not recorded.
 
 This closes only the history cause of #1431. The scheduler still judges whether the previous run
 is live from the agent's session list, and when that list is missing a run that is in fact live,
 a run on top is still possible. That is
 [#1446](https://github.com/syv-ai/holi/issues/1446) and is not changed here.
-
-The count is not validated on read, as no other field of a record is. A hand-edited `times` that
-is not a number would be shown and counted on as written.

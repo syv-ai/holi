@@ -70,7 +70,6 @@ export interface RunRecord {
   cause?: string
   finishedAt?: string
   kept?: true
-  times?: number
 }
 
 interface ScheduleState {
@@ -244,7 +243,7 @@ function keepRuns(runs: readonly RunRecord[]): RunRecord[] {
   return open === undefined || kept.includes(open) ? kept : [...kept.slice(0, -1), open]
 }
 
-const repeatsSkip = (head: RunRecord | undefined, record: RunRecord): head is RunRecord =>
+const repeatsSkip = (head: RunRecord | undefined, record: RunRecord): boolean =>
   head !== undefined &&
   record.outcome === 'skipped' &&
   head.outcome === 'skipped' &&
@@ -253,11 +252,7 @@ const repeatsSkip = (head: RunRecord | undefined, record: RunRecord): head is Ru
 
 function addRun(runs: readonly RunRecord[], record: RunRecord): RunRecord[] {
   const [head, ...rest] = runs
-  return keepRuns(
-    repeatsSkip(head, record)
-      ? [{ ...record, times: (head.times ?? 1) + 1 }, ...rest]
-      : [record, ...runs],
-  )
+  return keepRuns([record, ...(repeatsSkip(head, record) ? rest : runs)])
 }
 
 function latestDue(when: ScheduleWhen, since: Date, now: Date): Date | null {

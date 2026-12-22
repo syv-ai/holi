@@ -420,14 +420,11 @@ describe('running on schedule', () => {
     expect(launched).toHaveLength(1)
   })
 
-  it('records the moments skipped behind one held run as one record, at the newest, with their count', async () => {
+  it('records the moments skipped behind one held run as one record, at the newest moment', async () => {
     await holdRunThrough(3)
     const [entry] = await scheduler.list(vault())
     expect(entry!.runs.map((r) => r.outcome)).toEqual(['skipped', 'started'])
-    expect(entry!.runs[0]).toMatchObject({
-      at: halfHoursAfterStart(3).toISOString(),
-      times: 3,
-    })
+    expect(entry!.runs[0]!.at).toBe(halfHoursAfterStart(3).toISOString())
   })
 
   describe('a run still open when missed moments fill the history', () => {
