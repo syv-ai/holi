@@ -59,14 +59,14 @@ describe('parseScheduleFile', () => {
           'model: sonnet',
           'allow:',
           '  - Bash(holi google search:*)',
-          '  - Edit',
+          '  - Edit(inbox/**)',
         ].join('\n'),
         'Look through my unread mail.\n\nDraft replies.',
       ),
     )
     expect(d.name).toBe('Inbox triage')
     expect(d.model).toBe('sonnet')
-    expect(d.allow).toEqual(['Bash(holi google search:*)', 'Edit'])
+    expect(d.allow).toEqual(['Bash(holi google search:*)', 'Edit(inbox/**)'])
     expect(d.prompt).toBe('Look through my unread mail.\n\nDraft replies.')
     expect(describeScheduleWhen(d.when!)).toBe('Every 30 minutes, 07:00–18:59, weekdays')
   })
@@ -104,7 +104,9 @@ describe('scheduleApprovalText', () => {
     const base = scheduleApprovalText(def(file('cron: "0 9 * * *"')))
     expect(scheduleApprovalText(def(file('cron: "0 10 * * *"')))).toBe(base)
     expect(scheduleApprovalText(def(file('cron: "0 9 * * *"', 'Other.')))).not.toBe(base)
-    expect(scheduleApprovalText(def(file('cron: "0 9 * * *"\nallow: [Edit]')))).not.toBe(base)
+    expect(scheduleApprovalText(def(file('cron: "0 9 * * *"\nallow: [Edit(inbox/**)]')))).not.toBe(
+      base,
+    )
     expect(scheduleApprovalText(def(file('cron: "0 9 * * *"\nmodel: opus')))).not.toBe(base)
   })
 

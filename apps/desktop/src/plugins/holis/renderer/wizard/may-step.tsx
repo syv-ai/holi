@@ -1,6 +1,6 @@
 import { FileText, Plus, ShieldCheck, StickyNote, X } from 'lucide-react'
 import { useState } from 'react'
-import { holiRuleError } from '@holi/shared'
+import { runRuleError } from '@holi/shared'
 import { type WizardDraft } from './draft'
 import { Badge } from '@/components/ui/badge'
 import { Frame } from '@/components/ui/frame'
@@ -36,7 +36,7 @@ function AddField({
   const add = () => {
     if (text.trim() === '') return
     const rule = toRule(text)
-    const refused = holiRuleError(rule)
+    const refused = runRuleError(rule)
     if (refused !== null) {
       setError(refused.replace(/`/g, ''))
       return
@@ -92,8 +92,8 @@ export function MayStep({
           first, in the Agents view or the Inbox when you are away.
         </Fact>
         <Fact icon={FileText} title="Name the folders it writes">
-          A bare Edit or Write is refused: a run that could write anywhere could rewrite AGENTS.md,
-          .holi/ or .claude/, and through them every later run.
+          A write rule begins with a folder's name, as Edit(tilbud/**), and a command rule names its
+          command.
         </Fact>
         <Fact icon={StickyNote} title="Its memory is always allowed">
           Keeping its own memory never asks: those commands redact anything that looks like a

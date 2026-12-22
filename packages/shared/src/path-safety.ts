@@ -116,6 +116,13 @@ export const AGENT_SURFACE_FILES: readonly string[] = [
   'USER.local.md',
 ]
 
+export const AGENT_INSTRUCTION_NAMES: readonly string[] = [
+  'agents.md',
+  'claude.md',
+  'agents.override.md',
+  'claude.local.md',
+]
+
 export const MEMORY_DIR = '.holi/memory'
 
 export const SCHEDULES_SURFACE_DIR = '.holi/schedules'
