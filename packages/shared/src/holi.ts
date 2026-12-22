@@ -1,6 +1,6 @@
 import { Document, parse as parseYaml, parseDocument } from 'yaml'
 import { HOLIS_SURFACE_DIR } from './path-safety'
-import { runRuleError } from './run-rules'
+import { readAllowList } from './run-rules'
 
 export const HOLIS_DIR = HOLIS_SURFACE_DIR
 
@@ -206,17 +206,9 @@ export function parseHoliFile(text: string, path: string): HoliParse {
   }
   const accepts = (acceptsList as string[]).map((g) => g.trim())
 
-  const rawAllow = f['allow'] ?? []
-  if (!Array.isArray(rawAllow)) return { ok: false, error: '`allow` must be a list of rules' }
-  const allow: string[] = []
-  for (const rule of rawAllow) {
-    if (typeof rule !== 'string') {
-      return { ok: false, error: '`allow` holds one permission rule per item, as text' }
-    }
-    const refused = runRuleError(rule)
-    if (refused !== null) return { ok: false, error: refused }
-    allow.push(rule.trim())
-  }
+  const read = readAllowList(f['allow'])
+  if (!read.ok) return read
+  const { allow } = read
   const folder = isHoliFolderFile(path)
   const rawInstructions = f['instructions']
   if (rawInstructions !== undefined && typeof rawInstructions !== 'string') {

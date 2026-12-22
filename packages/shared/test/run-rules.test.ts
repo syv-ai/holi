@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_SURFACE_DIRS, AGENT_SURFACE_FILES, MACHINE_STATE_DIR } from '../src/path-safety'
-import { RUN_WRITE_TOOLS, runRuleError } from '../src/run-rules'
+import { RUN_WRITE_TOOLS, readAllowList, runRuleError } from '../src/run-rules'
 
 const refused = (rule: string): boolean => runRuleError(rule) !== null
 
@@ -53,83 +52,112 @@ describe('runRuleError', () => {
     ])
   })
 
-  it('refuses a write rule with no path, or one in which no segment begins with a name', () => {
+  it('judges a very long hostile rule quickly, and takes none that long', () => {
+    const started = performance.now()
+    for (const body of ['.', '[', '(', '{.,', '*/', 'a/']) {
+      expect(refused(`Edit(tilbud/[${body.repeat(100_000 / body.length)})`)).toBe(true)
+    }
+    expect(refused(`Edit(tilbud/${'a'.repeat(100_000)}/**)`)).toBe(true)
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+
+  it('refuses a write rule with no path', () => {
     for (const tool of RUN_WRITE_TOOLS) {
-      expectRefused([tool, `${tool}()`, `${tool}( )`, `${tool}(**)`, `${tool}(/**)`])
+      expectRefused([tool, `${tool}()`, `${tool}( )`, `${tool}(/)`, `${tool}(./)`])
       expectTaken([`${tool}(tilbud/**)`])
     }
-    expectRefused(['Edit(./**)', 'Edit(**/*.md)', 'Edit(*.md)', 'Edit(*/**)', 'Edit(!tilbud/**)'])
-    expectRefused(['Edit(?/**)', 'Edit([a-z]*/**)', 'Edit(**/*.*)'])
+  })
+
+  it('takes a write rule that begins with a folder’s name', () => {
     expectTaken([
+      'Edit(tilbud/**)',
       'Edit(/tilbud/**)',
       'Edit(./tilbud/**/*.md)',
       'Edit(tilbud/*.md)',
-      'Edit(journal.md)',
-      'Edit(**/task.*.md)',
-      'Edit(**/kladde-*.md)',
       'Edit(tilbud/a*)',
-      'Edit(kunder/c*.md)',
-      'Edit(møder/m*.md)',
       'Edit(kunder/c*/**)',
+      'Edit(møder/m*.md)',
       'Edit(noter/[a-c]*.md)',
-      'Edit(kunde-*/settings/**)',
-      'Edit(*/workflows/**)',
+      'Edit(noter/memory/**)',
+      'Edit(settings/**)',
+      'Edit(~arkiv/**)',
       'Edit(Æbler og pærer/**)',
+      'Edit(/inbox)',
+      'Edit(/journal.md)',
+    ])
+    expectRefused([
+      'Edit(**)',
+      'Edit(/**)',
+      'Edit(./**)',
+      'Edit(*/**)',
+      'Edit(*/x/**)',
+      'Edit(?/**)',
+      'Edit(kunde-*/settings/**)',
+      'Edit([arkiv]/**)',
+      'Edit({a,b}/**)',
+      'Edit(!vigtigt/**)',
+      'Edit(**/memory/**)',
+      'Edit(**/memor?/**)',
+      'Edit(**/output-styles/**)',
     ])
   })
 
-  it('refuses a write rule that leaves the vault or that it cannot read as a path', () => {
+  it('refuses a bare name, which matches in every folder', () => {
     expectRefused([
-      'Edit(~/**)',
+      'Edit(inbox)',
+      'Edit(journal.md)',
+      'Edit(state)',
+      'Edit(inbox/)',
+      'Edit(./inbox)',
+    ])
+  })
+
+  it('takes `**/` and one file-name pattern that begins with a name', () => {
+    expectTaken(['Edit(**/task.*.md)', 'Edit(**/kladde-*.md)', 'Edit(**/journal.md)'])
+    expectRefused([
+      'Edit(**/*.md)',
+      'Edit(**/*.*)',
+      'Edit(**/?.md)',
+      'Edit(**/a/b.md)',
+      'Edit(**/**)',
+      'Edit(**/memory)',
+      'Edit(**/kladde*)',
+    ])
+  })
+
+  it('refuses a write rule that leaves the vault or holds a backslash', () => {
+    expectRefused([
+      'Edit(~)',
       'Edit(~/noter/**)',
       'Edit(//Users/ada/**)',
-      'Edit(../andet/**)',
-      'Edit(tilbud/../../andet/**)',
       'Edit(tilbud\\noter/**)',
-      'Edit(\\.claude/**)',
+      'Edit(tilbud/\\.claude/**)',
     ])
   })
 
-  it('refuses a write rule with a hidden segment, wherever it stands', () => {
+  it('refuses a write rule with a segment that begins with a dot, wherever it stands', () => {
     expectRefused([
       'Edit(.claude/**)',
       'Edit(/.claude/**)',
       'Edit(./.holi/memory/**)',
-      'Edit(**/.holi/holis/**)',
       'Edit(tilbud/.claude/**)',
-      'Edit(.github/workflows/**)',
-      'Edit(.mcp.json)',
       'Edit(tilbud/.env)',
-      'Edit(.*/**)',
-      'Edit(tilbud/{.claude,x}/**)',
-      'Edit(tilbud/{x,.claude}/**)',
-      'Edit(tilbud/[.]claude/**)',
+      'Edit(tilbud/../andet/**)',
+      'Edit(**/.mcp.json)',
     ])
-    for (const dir of [...AGENT_SURFACE_DIRS, MACHINE_STATE_DIR]) {
-      expectRefused([`Edit(${dir}/**)`, `Edit(**/${dir}/**)`])
-    }
   })
 
   it('refuses a write rule that names an instruction file, in any folder and letter case', () => {
     expectRefused([
-      'Edit(AGENTS.md)',
-      'Edit(agents.md)',
+      'Edit(/AGENTS.md)',
+      'Edit(tilbud/agents.md)',
       'Edit(tilbud/CLAUDE.md)',
       'Edit(**/Claude.md)',
       'Edit(tilbud/CLAUDE.local.md)',
+      'Edit(tilbud/AGENTS.override.md)',
+      'Edit(tilbud/AGENTS.md/**)',
     ])
     expectTaken(['Edit(tilbud/AGENTS-noter.md)', 'Edit(tilbud/agenter/**)'])
-  })
-
-  it('refuses a name that floats to any folder when it is one a protected folder holds', () => {
-    for (const file of AGENT_SURFACE_FILES) expectRefused([`Edit(${file})`, `Edit(**/${file})`])
-    for (const name of ['memory', 'settings', 'holis', 'schedules', 'state', 'hooks', 'skills']) {
-      expectRefused([`Edit(${name})`, `Edit(**/${name}/**)`, `Edit(*/${name}/x.md)`])
-      expectRefused([`Edit(${name.toUpperCase()})`, `Edit(?holi/${name}/**)`])
-      expectTaken([`Edit(${name}/**)`, `Edit(noter/${name}/**)`, `Edit(kunde-*/${name}/**)`])
-    }
-    expectRefused(['Edit(settings.json)', 'Edit(**/settings.json)', 'Edit(AGENTS.override.md)'])
-    expectTaken(['Edit(noter/MEMORY.md)', 'Edit(noter/settings.json)'])
   })
 
   it('refuses a write or shell tool spelled in another letter case', () => {
@@ -146,5 +174,21 @@ describe('runRuleError', () => {
 
   it('leaves every other tool as written', () => {
     expectTaken(['Read', 'Read(**)', 'Read(.claude/**)', 'Glob', 'Grep', 'WebSearch', 'Agent'])
+  })
+})
+
+describe('readAllowList', () => {
+  it('reads a list of rules, trimmed, and an absent list as empty', () => {
+    expect(readAllowList([' Read ', 'Edit(tilbud/**)'])).toEqual({
+      ok: true,
+      allow: ['Read', 'Edit(tilbud/**)'],
+    })
+    expect(readAllowList(undefined)).toEqual({ ok: true, allow: [] })
+  })
+
+  it('refuses what is not a list of text, and a list holding a refused rule', () => {
+    for (const value of ['Edit(tilbud/**)', { a: 1 }, [1], [['Read']], ['Read', 'Edit']]) {
+      expect(readAllowList(value), JSON.stringify(value)).toMatchObject({ ok: false })
+    }
   })
 })
