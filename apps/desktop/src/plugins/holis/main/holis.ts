@@ -785,6 +785,7 @@ export function createHolis(deps: HolisDeps): Holis {
     async remove(vault, ref) {
       const entry = find(await readHolis(vault.root), ref)
       const target = entry.path.endsWith(`/${HOLI_FILE}`) ? dirOf(entry.path) : entry.path
+      await deps.store.read()
       assertActive()
       const key = `${vault.remote}\0${entry.path}`
       identities.set(key, Symbol(key))
