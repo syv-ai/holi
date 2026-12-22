@@ -1,5 +1,6 @@
 import { Document, parse as parseYaml, parseDocument } from 'yaml'
 import { HOLIS_SURFACE_DIR } from './path-safety'
+import { readAllowList } from './run-rules'
 
 export const HOLIS_DIR = HOLIS_SURFACE_DIR
 
@@ -90,14 +91,21 @@ const HOLI_ID = '[a-z0-9][a-z0-9-]{0,47}'
 const ID_RE = new RegExp(`^${HOLI_ID}$`)
 
 const MEMORY_VERBS = ['remember', 'revise', 'forget', 'recall', 'search']
-const RUN_RULE = new RegExp(
-  `^Bash\\(holi holis (?:(?:${MEMORY_VERBS.join('|')}) ${HOLI_ID}|report(?: ${HOLI_ID})?):\\*\\)$`,
-)
+const UNBOUND_REPORT_RULE = 'Bash(holi holis report:*)'
+const RULE_ID = new RegExp(` (${HOLI_ID}):\\*\\)$`)
+
+const runRule = (verb: string, id: string): string => `Bash(holi holis ${verb} ${id}:*)`
 
 export const holiMemoryRules = (id: string): string[] =>
-  MEMORY_VERBS.map((verb) => `Bash(holi holis ${verb} ${id}:*)`)
+  MEMORY_VERBS.map((verb) => runRule(verb, id))
 
-export const isHoliRunRule = (rule: string): boolean => RUN_RULE.test(rule)
+export const holiReportRule = (id: string): string => runRule('report', id)
+
+export function isHoliRunRule(rule: string): boolean {
+  if (rule === UNBOUND_REPORT_RULE) return true
+  const id = RULE_ID.exec(rule)?.[1]
+  return id !== undefined && [...holiMemoryRules(id), holiReportRule(id)].includes(rule)
+}
 const MODEL_RE = /^[A-Za-z0-9][\w.:[\]-]*(?:\/[A-Za-z0-9][\w.:[\]-]*)?$/
 const COLOR_RE = /^#[0-9a-f]{6}$/i
 
@@ -113,18 +121,6 @@ const HOLI_KEYS = new Set([
 ])
 
 const PERMISSION_KEY = /permission|bypass|skip|danger|dontask|yolo/i
-
-const BARE_WRITE = /^(?:Edit|Write|MultiEdit)(?:\(\s*(?:\*\*?(?:\/\*\*?)*)?\s*\))?$/
-
-export function holiRuleError(rule: string): string | null {
-  if (rule.trim() === '' || /[\n\r]/.test(rule)) {
-    return '`allow` holds one permission rule per item, as text'
-  }
-  if (BARE_WRITE.test(rule.trim())) {
-    return `\`${rule.trim()}\` lets a run write anywhere, its own instructions included. Name the folders it writes: \`Edit(tilbud/**)\`.`
-  }
-  return null
-}
 
 export function isHoliFilePath(path: string): boolean {
   if (!path.startsWith(`${HOLIS_DIR}/`)) return false
@@ -228,17 +224,9 @@ export function parseHoliFile(text: string, path: string): HoliParse {
   }
   const accepts = (acceptsList as string[]).map((g) => g.trim())
 
-  const rawAllow = f['allow'] ?? []
-  if (!Array.isArray(rawAllow)) return { ok: false, error: '`allow` must be a list of rules' }
-  const allow: string[] = []
-  for (const rule of rawAllow) {
-    if (typeof rule !== 'string') {
-      return { ok: false, error: '`allow` holds one permission rule per item, as text' }
-    }
-    const refused = holiRuleError(rule)
-    if (refused !== null) return { ok: false, error: refused }
-    allow.push(rule.trim())
-  }
+  const read = readAllowList(f['allow'])
+  if (!read.ok) return read
+  const { allow } = read
   const folder = isHoliFolderFile(path)
   const rawInstructions = f['instructions']
   if (rawInstructions !== undefined && typeof rawInstructions !== 'string') {

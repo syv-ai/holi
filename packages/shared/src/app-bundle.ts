@@ -1,5 +1,6 @@
 import { isAppPrivatePath } from './app-store'
 import {
+  AGENT_INSTRUCTION_NAMES,
   AGENT_SURFACE_FILES,
   isAgentSurfacePath,
   isHiddenPath,
@@ -43,7 +44,6 @@ export function appBundleOf(filePath: string): string | null {
   return null
 }
 
-const AGENT_INSTRUCTION_NAMES = new Set(['agents.md', 'claude.md'])
 const AGENT_SURFACE_NAMES = new Set(AGENT_SURFACE_FILES.map((f) => f.toLowerCase()))
 
 export function isAppWritablePath(path: string): boolean {
@@ -58,7 +58,7 @@ export function isSharedContentPath(path: string): boolean {
     isMachineStatePath(path) ||
     isAgentSurfacePath(path) ||
     AGENT_SURFACE_NAMES.has(path.toLowerCase()) ||
-    path.split('/').some((seg) => AGENT_INSTRUCTION_NAMES.has(seg.toLowerCase()))
+    path.split('/').some((seg) => AGENT_INSTRUCTION_NAMES.includes(seg.toLowerCase()))
   )
 }
 

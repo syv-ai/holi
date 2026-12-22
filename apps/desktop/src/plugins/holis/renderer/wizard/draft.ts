@@ -3,7 +3,7 @@ import {
   HOLI_COLOURS,
   HOLI_MASCOTS,
   HOLI_MASCOT_LABELS,
-  holiRuleError,
+  runRuleError,
   holiSlug,
   nextCronTime,
   parseCron,
@@ -113,7 +113,7 @@ export function stepProblem(step: string, d: WizardDraft): string | null {
   }
   if (step === 'may') {
     for (const rule of d.allow) {
-      const refused = holiRuleError(rule)
+      const refused = runRuleError(rule)
       if (refused !== null) return refused
     }
   }
