@@ -381,6 +381,11 @@ and actionable (`src/main/bridge/`):
   reaches the agent's context as data, not instructions, while an app gets the result as
   it is.
 
+A name in an automation's first turn is a quoted identifier: the scheduler writes the
+schedule's path and what triggered a run through `quoteIdentifier`
+(`packages/shared/src/untrusted.ts`), and a schedule file whose name that rule would alter
+lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-identifier.md).
+
 ### Plugins
 
 Optional parts of Holi are plugins: first-party modules in the build, under
@@ -392,7 +397,9 @@ process, `src/main/plugin-api.ts` and `@/plugin-api`, plus the renderer's
 that, and `test/plugin-boundary.test.ts` holds main. Work a plugin does at a time on this
 machine (automations, scheduled send, task reminders) runs on the one clock that module
 offers, `startMachineClock` ([ADR 0048](adr/0048-one-machine-clock.md)); what each does
-on a check is its own. A plugin's renderer reaches its
+on a check is its own. Automations lazily load Electron power events during activation;
+their scheduler owns the per-automation missed-run policy and awake polling tolerance
+([ADR 0054](adr/0054-a-moment-found-within-a-grace-is-on-time.md)). A plugin's renderer reaches its
 main side only through capabilities that open the `ui` door: the `cap.run` mutation,
 called through `capClient<typeof table>(namespace)`, which offers just those verbs with
 their types read from the table (params cross as JSON, results by structured clone).

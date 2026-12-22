@@ -32,3 +32,15 @@ export function fenceUntrusted(
   const body = defuseTags(text, [UNTRUSTED_TAG])
   return `<${UNTRUSTED_TAG} id="${id}" source="${source}"${named}>${body}</${UNTRUSTED_TAG} id="${id}">`
 }
+
+const UNSEEN = /[\p{C}\p{Zl}\p{Zp}]/gu
+
+const seen = (id: string): string => id.replace(UNSEEN, '').trim()
+
+export function isWholeIdentifier(id: string): boolean {
+  return id !== '' && seen(id) === id
+}
+
+export function quoteIdentifier(id: string): string {
+  return JSON.stringify(seen(id))
+}
