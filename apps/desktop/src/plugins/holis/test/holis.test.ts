@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -13,6 +13,7 @@ import {
   type NeedsYou,
 } from '../main/holis'
 import {
+  FILE_MAX,
   forget,
   hashOf,
   PROMPT_BLOCKS,
@@ -759,6 +760,101 @@ describe('whose memory a run may write', () => {
 
   it('starts a run for an automation only at the UI door', () => {
     expect(caps['holis.run'].doors).toEqual(['ui'])
+  })
+})
+
+describe('a file a Holi cannot read', () => {
+  const dir = '.holi/holis/proposal'
+  const OTHER = '.holi/holis/assistant'
+  const oversized = 'x'.repeat(FILE_MAX + 1)
+  const statuses = async () =>
+    Object.fromEntries((await holis.list(vault())).map((h) => [h.id, h.status]))
+
+  beforeEach(async () => {
+    await approved()
+    await mkdir(join(root, OTHER), { recursive: true })
+    await writeFile(join(root, OTHER, 'holi.yaml'), 'name: Assistant\n')
+  })
+
+  it('lists a Holi whose soul is too large as invalid, and every other Holi as it is', async () => {
+    await writeFile(join(root, OTHER, 'SOUL.md'), oversized)
+    expect(await statuses()).toEqual({ assistant: 'invalid', proposal: 'approved' })
+    const assistant = (await holis.list(vault())).find((h) => h.id === 'assistant')!
+    expect(assistant.error).toContain('SOUL.md')
+    expect(assistant.error).not.toContain(root)
+    await expect(holis.context(vault(), 'proposal')).resolves.toMatchObject({ id: 'proposal' })
+    await expect(holis.context(vault(), 'assistant')).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: expect.not.stringContaining(root),
+    })
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'lists a Holi whose soul cannot be opened as invalid, without the path on this machine',
+    async () => {
+      await writeFile(join(root, OTHER, 'SOUL.md'), SOUL)
+      await chmod(join(root, OTHER, 'SOUL.md'), 0o000)
+      expect(await statuses()).toEqual({ assistant: 'invalid', proposal: 'approved' })
+      const assistant = (await holis.list(vault())).find((h) => h.id === 'assistant')!
+      expect(assistant.error).not.toContain(root)
+    },
+  )
+
+  it('starts a run on the head of a memory that is too large', async () => {
+    await writeHoli({
+      memory: `- 2026-10-01 · Prices in DKK\n${'- 2026-10-02 · filler\n'.repeat(FILE_MAX / 20)}- 2026-10-03 · Last line\n`,
+    })
+    await expect(holis.send(vault(), 'proposal', 'kunder/a.md')).resolves.toEqual({
+      sessionId: 'job1',
+    })
+    expect(launched[0]!.system).toContain('Prices in DKK')
+    expect(launched[0]!.system).not.toContain('Last line')
+  })
+
+  it('keeps archiving when the archive is full, and keeps what it held', async () => {
+    const filler = '- 2026-01-02 · filler\n'
+    const full = `- 2026-01-01 · Nordlys pays in EUR\n${filler.repeat((FILE_MAX - 64) / Buffer.byteLength(filler))}`
+    expect(Buffer.byteLength(full)).toBeLessThanOrEqual(FILE_MAX)
+    const crowded = Array.from({ length: 400 }, (_, n) => `- 2026-09-01 · fact ${n}\n`).join('')
+    await mkdir(join(root, dir, 'memory'), { recursive: true })
+    await writeFile(join(root, dir, 'memory/archive.md'), full)
+    await writeHoli({ memory: crowded })
+    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+    await writeHoli({ memory: crowded })
+    await remember(root, dir, { fact: 'Offers are valid 30 days' }, today)
+    for (const name of await readdir(join(root, dir, 'memory'))) {
+      expect((await stat(join(root, dir, 'memory', name))).size).toBeLessThanOrEqual(FILE_MAX)
+    }
+    const found = async (query: string) =>
+      (await search(root, dir, { query }, today)).map((hit) => hit.file)
+    expect(await found('Nordlys')).toHaveLength(1)
+    expect(await found('fact 0')).not.toEqual([])
+    expect(await readFile(join(root, dir, 'MEMORY.md'), 'utf8')).toContain('Offers are valid')
+  })
+
+  it('archives again after an archive grew past the limit by hand', async () => {
+    await mkdir(join(root, dir, 'memory'), { recursive: true })
+    await writeFile(join(root, dir, 'memory/archive.md'), oversized)
+    await writeHoli({
+      memory: Array.from({ length: 400 }, (_, n) => `- 2026-09-01 · fact ${n}\n`).join(''),
+    })
+    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+    expect((await stat(join(root, dir, 'memory/archive.md'))).size).toBeLessThanOrEqual(FILE_MAX)
+    expect(await readdir(join(root, dir, 'memory'))).toHaveLength(2)
+  })
+
+  it('names the file in a refusal by its place in the vault', async () => {
+    await mkdir(join(root, dir, 'memory'), { recursive: true })
+    await writeFile(join(root, dir, 'memory/nordlys.md'), oversized)
+    const refusal = {
+      code: 'BAD_REQUEST',
+      message: expect.stringContaining(`${dir}/memory/nordlys.md`),
+    }
+    await expect(recall(root, dir, 'nordlys')).rejects.toMatchObject(refusal)
+    await expect(search(root, dir, { query: 'x' }, today)).rejects.toMatchObject(refusal)
+    await expect(recall(root, dir, 'nordlys')).rejects.toMatchObject({
+      message: expect.not.stringContaining(root),
+    })
   })
 })
 

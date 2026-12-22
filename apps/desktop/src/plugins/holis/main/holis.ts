@@ -32,11 +32,13 @@ import {
 } from '@holi/shared'
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
 import {
+  HoliFileFault,
   isTopicName,
   MEMORY_RULES,
   memoryTopics,
   PROMPT_BLOCKS,
   promptBlock,
+  readHead,
   readText,
 } from './memory'
 
@@ -242,9 +244,17 @@ async function readHolis(root: string): Promise<Entry[]> {
     const text = await readFile(join(root, path), 'utf8').catch(() => null)
     if (text === null) continue
     const soulPath = join(root, HOLIS_DIR, name, SOUL_FILE)
-    const soulText =
-      info.isDirectory() && (await isFile(soulPath)) ? await readText(soulPath) : null
-    out.push({ path, parsed: parseHoliFile(text, path), soulText })
+    let parsed = parseHoliFile(text, path)
+    let soulText: string | null = null
+    if (info.isDirectory() && (await isFile(soulPath))) {
+      try {
+        soulText = await readText(soulPath)
+      } catch (err) {
+        if (!(err instanceof HoliFileFault)) throw err
+        if (parsed.ok) parsed = { ok: false, error: `${SOUL_FILE} ${err.reason}` }
+      }
+    }
+    out.push({ path, parsed, soulText })
   }
   return out
 }
@@ -544,7 +554,7 @@ export function createHolis(deps: HolisDeps): Holis {
   async function systemFor(vault: HolisVault, entry: ValidEntry, sent: boolean): Promise<string> {
     const dir = dirOf(entry.path)
     const [memory, topics] = await Promise.all([
-      readText(join(vault.root, dir, MEMORY_FILE)),
+      readHead(join(vault.root, dir, MEMORY_FILE)),
       memoryTopics(vault.root, dir),
     ])
     return holiSystemPrompt({

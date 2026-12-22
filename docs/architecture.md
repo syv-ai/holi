@@ -611,6 +611,12 @@ bounded tool declarations as metadata and returns only fixed synthetic text; it 
 execute declarations. Its process/profile containment remains the execution security
 boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
+A Holi's `SOUL.md`, `MEMORY.md` and notes are read up to 256 KB each. A soul that cannot be read
+lists that Holi as invalid with the reason and leaves the others as they are; a run starts on the
+head of a larger memory; a full `memory/archive.md` is set aside as a dated topic note; and a
+refusal names the file by its vault-relative path. See
+[ADR 0060](adr/0060-a-holi-file-fault-stays-with-its-holi.md).
+
 Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
 their own Holi's memory through the Holi commands; the files themselves remain ordinary
 vault content. This isolation is provider-dependent, not a sandbox: main relies on the job
