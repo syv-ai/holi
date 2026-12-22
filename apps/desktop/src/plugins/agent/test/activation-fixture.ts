@@ -666,7 +666,7 @@ export async function rig(
       : opened
   }
   const replace = (remote: typeof A | typeof B) => host.reconcile(openVault(remote), 'open')
-  const machineCall = (remote: typeof A | typeof B, ...args: string[]) =>
+  const machinePost = (remote: typeof A | typeof B, args: string[], fields: [string, string][]) =>
     new Promise<{ status: number; body: string }>((resolve, reject) => {
       const req = request(
         {
@@ -686,9 +686,16 @@ export async function rig(
       )
       req.on('error', reject)
       req.end(
-        new URLSearchParams([...args, '--vault', remote].map((arg) => ['argv', arg])).toString(),
+        new URLSearchParams([
+          ...[...args, '--vault', remote].map((arg) => ['argv', arg]),
+          ...fields,
+        ]).toString(),
       )
     })
+  const machineCall = (remote: typeof A | typeof B, ...args: string[]) =>
+    machinePost(remote, args, [])
+  const runCall = (remote: typeof A | typeof B, job: string, ...args: string[]) =>
+    machinePost(remote, args, [['job', job]])
   const setActive = (remote: typeof A | typeof B) => {
     activeRemote = remote
     host.setDisplayed(remote)
@@ -734,6 +741,7 @@ export async function rig(
     registry,
     expectFailedDrain,
     machineCall,
+    runCall,
   }
 }
 

@@ -48,9 +48,9 @@ For a call that names no job:
 `revise` and `forget` do. `Holis.report` has a required `job` argument and one caller, the CLI
 capability, which passes the job the script sent or null.
 
-**One lookup answers whose run a job is.** `callerOf` in `holis/main/holis.ts` reads
-`userData/holis.json` and answers the Holi ids whose `jobs` hold the job and whether any entry's
-`retired` holds it. `Holis.writing` and `Holis.report` both decide from it.
+**One lookup answers whose run a job is.** `callerOf` in `holis/main/holis.ts` takes the vault's
+entries in `userData/holis.json` and answers the Holi ids whose `jobs` hold the job and whether
+any entry's `retired` holds it. `Holis.writing` and `Holis.report` both decide from it.
 
 **A report is taken only from a run of the Holi it names.** For a job that is not null, main
 refuses with `FORBIDDEN`, before anything is written or shown:
@@ -68,17 +68,31 @@ that is not the Holi is not.
 **The report lands on that run's own record.** Main finds the run whose `jobId` is the calling
 job, not the latest. Two runs each keep their own report and both stay in the Holi's history.
 
+**Main decides and writes in one update of the store.** Whose run the job is, which record it
+has and the write of the report all read the same state inside `store.update`. A Holi removed
+while a report waits for the store is refused and raises no notification, and a run that started
+meanwhile stays in the history.
+
 **A run the history does not hold reports nothing.** A Holi's page keeps its latest `RUNS_KEPT`
 sent runs, and an automation's run of a Holi is never among them. Such a job is known as the
 Holi's but has no record to carry a report, so main answers `UNAVAILABLE` and raises no
 notification.
 
 **A call that names no job is refused when the vault's agent is Claude Code.** Elsewhere it is
-taken as before and lands on the latest run. A person therefore no longer reports by hand from a
-terminal in a Claude Code vault.
+taken as before and lands on the latest run. Main reads the vault's agent when the report
+arrives, not the agent the run started on: after a vault moves from Pi to Claude Code, a Pi run
+still going is refused, and after the opposite move a call that names no job is taken.
 
-**The report rule names its Holi.** A sent run on Claude Code or Codex is given
-`Bash(holi holis report <id>:*)`, which `isHoliRunRule` already recognised.
+A person at a terminal outside any session can still report by typing `--job <run id>`, which
+the CLI door takes where the script sent no job. That call is held to the rules above like any
+other: the job has to be a run of the Holi it names.
+
+**The report rule names its Holi and has one definition.** A sent run on Claude Code or Codex is
+given `Bash(holi holis report <id>:*)`. `holiReportRule` in `packages/shared/src/holi.ts` builds
+it beside `holiMemoryRules`, and `isHoliRunRule` recognises a rule by building those rules for
+the id it names and comparing, so the rule Holis gives and the rule `vaultSandbox` passes over on
+Codex cannot drift apart. `isHoliRunRule` also still passes `Bash(holi holis report:*)`, the rule
+without an id that it recognised before.
 
 ## Consequences
 
@@ -92,8 +106,18 @@ Known limits, the first three shared with ADR 0049:
   sent none, is not stopped by main.
 - Main does not know a run in the moment between its start and its job being recorded, or a run
   resumed into a new job. Their reports are refused.
-- A Holi deleted by hand or by a pull keeps its entry; a Holi with that id arriving the same way
-  takes its jobs and its runs, and an old run can report on its own old record.
+- A Holi deleted by hand or by a pull keeps its entry, which is kept under the file's path. A
+  Holi arriving the same way at that path takes its jobs and its runs, and an old run can report
+  on its own old record.
+- Jobs are matched by the Holi's id and runs are read by its path. When a one-file Holi
+  `solo.yaml` becomes the folder `solo/holi.yaml`, an old run is still known as the Holi's and
+  keeps writing its memory, but its record stays under the old path, so its report is answered
+  `UNAVAILABLE`.
+- A run recorded before Holis kept a Holi's jobs, which came with ADR 0049, has a record but no
+  job in `jobs`. Its report is refused with `FORBIDDEN` as a job recorded for no Holi.
+- The Inbox reads a Holi's latest five runs (`holiAsksAtom` in `holis/renderer/state.ts`) and the
+  history keeps `RUNS_KEPT`. A `--needs-you` report on a run older than those five is kept on its
+  record and raises the notification, but gets no Inbox row.
 - On Pi, and on any agent other than Claude Code and Codex, a run names no job. Its report is
   taken unbound and lands on the Holi's latest run, and a second run's report still replaces a
   first run's there. Any session without a job can report in a Holi's name in such a vault.
