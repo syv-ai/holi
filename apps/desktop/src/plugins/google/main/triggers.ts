@@ -23,7 +23,7 @@ type Watch = {
   query?: string
   running: boolean
   data?: GoogleData
-  seen?: Map<string, string | null>
+  seen?: { versions: Map<string, string | null>; floor?: number }
   published: boolean
 }
 
@@ -100,14 +100,19 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
       { freshPage: true },
     )
     if (!(await current())) return
-    const before = watch.seen
+    const before = watch.seen?.versions
+    const floor = watch.seen?.floor
     const after = new Map<string, string | null>()
+    const times: number[] = []
     for (const thread of page.threads) {
       const version = thread.messageCount + ':' + thread.date
       const previous = before?.get(thread.id)
+      const time = Date.parse(thread.date)
+      if (!Number.isNaN(time)) times.push(time)
       after.set(thread.id, version)
       if (before === undefined || previous === null || previous === version || thread.answered)
         continue
+      if (previous === undefined && floor !== undefined && time <= floor) continue
       if (!owned(watch)) return
       ctx.events.emit({
         type: 'happened',
@@ -125,7 +130,11 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
       const version = before === undefined ? null : before.get(id)
       if (version !== undefined && !after.has(id) && !missing.has(id)) after.set(id, version)
     }
-    if (owned(watch)) watch.seen = after
+    if (!owned(watch)) return
+    watch.seen = {
+      versions: after,
+      floor: page.nextPageToken ? (times.length ? Math.min(...times) : floor) : undefined,
+    }
   }
   function quiet(): void {
     const retired = [...watches.values()]

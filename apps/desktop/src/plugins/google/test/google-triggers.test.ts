@@ -167,6 +167,75 @@ describe('account-scoped trigger baselines', () => {
     }
   })
 
+  it("fires once per latest message for a thread that leaves a longer query's first page and returns", async () => {
+    vi.useFakeTimers()
+    const r = rig()
+    const at = (id: string, minute: number): MailThreadSummary => ({
+      ...thread(id),
+      date: new Date(Date.UTC(2026, 10, 13, 12, minute)).toISOString(),
+    })
+    const top = at('top', 30)
+    const old = at('old', 10)
+    const deeper = at('deeper', 5)
+    const [first, second, third, fourth, fifth] = [40, 45, 46, 52, 53].map((minute) =>
+      at(`arrival-${minute}`, minute),
+    )
+    const answeredByOther = { ...old, messageCount: 2, date: at('old', 50).date }
+    const answeredByOwner = {
+      ...answeredByOther,
+      messageCount: 3,
+      date: at('old', 55).date,
+      answered: true,
+    }
+    const threads = vi.fn<GoogleData['threads']>()
+    const data = { threads } as unknown as GoogleData
+    const stop = startGoogleTriggers(r.ctx, {
+      bind: async () => ({ data, isCurrent: async () => true }),
+      overrides: async () => ({}),
+      pollMs: 100,
+    })
+    const setPage = (rows: MailThreadSummary[]) => {
+      threads.mockResolvedValue({
+        threads: rows,
+        nextPageToken: 'more',
+        syncedAt: '2026-11-13T13:00:00Z',
+      })
+    }
+    try {
+      setPage([top, old])
+      r.announce()
+      await vi.advanceTimersByTimeAsync(1)
+
+      setPage([first!, top])
+      await vi.advanceTimersByTimeAsync(100)
+      expect(r.emitted).toEqual([expect.objectContaining({ id: first!.id, source: 'mail' })])
+
+      setPage([top, old])
+      await vi.advanceTimersByTimeAsync(100)
+      setPage([old, deeper])
+      await vi.advanceTimersByTimeAsync(100)
+      expect(r.emitted).toHaveLength(1)
+
+      const forOld = () =>
+        r.emitted.filter((event) => event.type === 'happened' && event.id === old.id)
+      setPage([third!, second!])
+      await vi.advanceTimersByTimeAsync(100)
+      setPage([answeredByOther, third!])
+      await vi.advanceTimersByTimeAsync(100)
+      expect(forOld()).toEqual([
+        expect.objectContaining({ source: 'mail', version: `2:${answeredByOther.date}` }),
+      ])
+
+      setPage([fifth!, fourth!])
+      await vi.advanceTimersByTimeAsync(100)
+      setPage([answeredByOwner, fifth!])
+      await vi.advanceTimersByTimeAsync(100)
+      expect(forOld()).toHaveLength(1)
+    } finally {
+      await stop()
+    }
+  })
+
   it('starts a fresh baseline when a vault switches accounts, rather than treating B mail as new A mail', async () => {
     vi.useFakeTimers()
     const r = rig()
