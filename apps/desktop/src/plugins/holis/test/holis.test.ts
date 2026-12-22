@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { MEMORY_MAX_LINES } from '@holi/shared'
 import { jsonFileStore } from '../../../main/plugin-api'
 import { holiCapabilities } from '../main/capabilities'
 import {
@@ -486,6 +487,102 @@ describe('memory', () => {
     const text = await readFile(join(root, dir, 'MEMORY.md'), 'utf8')
     expect(text).toContain('- 2026-10-20 · Prices in DKK')
     expect(text).toContain('«redacted')
+  })
+
+  describe('redacted in main', () => {
+    const value = (n: number): string => `a1B2c3D4e${n}`
+    const split = (n: number): string => `password:\n${value(n)}`
+    const memory = (): Promise<string> => readFile(join(root, dir, 'MEMORY.md'), 'utf8')
+    const calls = () => {
+      const caps = holiCapabilities({ holis, changed: () => {}, now: () => today })
+      const context = { remote: REMOTE, root } as Parameters<(typeof caps)['holis.save']['run']>[0]
+      return <K extends 'holis.remember' | 'holis.revise' | 'holis.forget' | 'holis.save'>(
+        name: K,
+        params: Record<string, string>,
+      ) =>
+        (caps[name].run as (ctx: typeof context, params: unknown) => Promise<unknown>)(
+          context,
+          caps[name].params({ holi: 'proposal', ...params }),
+        )
+    }
+
+    it('redacts what remember adds, in the memory and in a topic note', async () => {
+      await approved()
+      const call = calls()
+      await call('holis.remember', { fact: split(1) })
+      await call('holis.remember', { fact: split(2), topic: 'nordlys' })
+      expect(await memory()).not.toContain(value(1))
+      expect(await readFile(join(root, dir, 'memory/nordlys.md'), 'utf8')).not.toContain(value(2))
+    })
+
+    it('redacts the line revise strikes and leaves the other lines on disk alone', async () => {
+      const kept = `- 2026-10-01 · staging password: ${value(1)}`
+      await approved()
+      await writeHoli({ memory: `${kept}\n- 2026-10-02 · demo password: ${value(2)}\n` })
+      const call = calls()
+      await call('holis.revise', { find: 'demo password', fact: split(3) })
+      await call('holis.remember', { fact: 'Offers are valid 30 days' })
+      await call('holis.forget', { find: 'Offers are valid' })
+      const text = await memory()
+      expect(text).not.toContain(value(2))
+      expect(text).not.toContain(value(3))
+      expect(text).toContain(`${kept}\n`)
+    })
+
+    it('redacts a line it moves to the archive', async () => {
+      const lines = Array.from({ length: MEMORY_MAX_LINES }, (_, n) =>
+        n === 0 ? `- 2026-01-01 · password: ${value(1)}` : `- 2026-01-02 · fact ${n}`,
+      )
+      await approved()
+      await writeHoli({ memory: `${lines.join('\n')}\n` })
+      await calls()('holis.remember', { fact: 'One more' })
+      const archive = await readFile(join(root, dir, 'memory/archive.md'), 'utf8')
+      expect(archive).toContain('2026-01-01')
+      expect(archive).not.toContain(value(1))
+    })
+
+    it('refuses a save whose redaction would exceed the memory file limit', async () => {
+      await approved()
+      const existing = '- readable memory\n'
+      await writeHoli({ memory: existing })
+      const opened = await readFiles(root, dir)
+      const fact = 'A'.repeat(16)
+      const payload = `password: ${fact}\n`.repeat(9000)
+      expect(Buffer.byteLength(payload)).toBeLessThan(256 * 1024)
+      await expect(
+        calls()('holis.save', {
+          file: 'memory',
+          text: payload,
+          expected: opened.memoryHash,
+        }),
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+      expect(await memory()).toBe(existing)
+    })
+
+    it('redacts what the page saves and answers the hash of the file', async () => {
+      const begin = '-----BEGIN ' + 'PRIVATE KEY-----'
+      const end = '-----END ' + 'PRIVATE KEY-----'
+      await approved()
+      await writeHoli({ memory: `- kept\n${begin}\n\n` })
+      const opened = await readFiles(root, dir)
+      const res = await calls()('holis.save', {
+        file: 'memory',
+        text: `- kept\n- typed password: ${value(1)}\n${begin}\n${value(2)}\n\n${value(3)}\n${end}\n`,
+        expected: opened.memoryHash,
+      })
+      const text = await memory()
+      for (const n of [1, 2, 3]) expect(text).not.toContain(value(n))
+      expect(text).toContain('- kept\n')
+      expect(res).toEqual({ ok: true, hash: hashOf(text) })
+    })
+  })
+
+  it('saves the soul as it was typed', async () => {
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL })
+    const text = `${SOUL}Never print ${'sk_' + 'live_' + 'x'.repeat(24)}.\n`
+    const res = await saveFile(root, dir, 'soul', text, hashOf(SOUL))
+    expect(res.ok).toBe(true)
+    expect(await readFile(join(root, dir, 'SOUL.md'), 'utf8')).toBe(text)
   })
 
   it('refuses a page save over what a run wrote since', async () => {
