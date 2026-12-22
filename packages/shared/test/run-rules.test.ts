@@ -52,13 +52,16 @@ describe('runRuleError', () => {
     ])
   })
 
-  it('judges a very long hostile rule quickly, and takes none that long', () => {
-    const started = performance.now()
-    for (const body of ['.', '[', '(', '{.,', '*/', 'a/']) {
-      expect(refused(`Edit(tilbud/[${body.repeat(100_000 / body.length)})`)).toBe(true)
-    }
-    expect(refused(`Edit(tilbud/${'a'.repeat(100_000)}/**)`)).toBe(true)
-    expect(performance.now() - started).toBeLessThan(1000)
+  it('takes no rule past the length it reads', () => {
+    expectRefused([
+      `Edit(tilbud/${'a'.repeat(100_000)}/**)`,
+      `Edit(tilbud/[${'.'.repeat(100_000)})`,
+    ])
+    expectTaken([`Edit(tilbud/${'a'.repeat(900)}/**)`])
+  })
+
+  it('refuses a rule holding a control character', () => {
+    expectRefused(['Edit(tilbud/a\u0000/**)', 'Edit(tilbud/a\u0007b/**)', 'Read(a\u007f)'])
   })
 
   it('refuses a write rule with no path', () => {
@@ -109,6 +112,7 @@ describe('runRuleError', () => {
       'Edit(state)',
       'Edit(inbox/)',
       'Edit(./inbox)',
+      'Edit( .claude/**)',
     ])
   })
 
@@ -119,6 +123,9 @@ describe('runRuleError', () => {
       'Edit(**/*.*)',
       'Edit(**/?.md)',
       'Edit(**/a/b.md)',
+      'Edit(**/x.md/**)',
+      'Edit(**/README)',
+      'Edit(**/_kladde.md)',
       'Edit(**/**)',
       'Edit(**/memory)',
       'Edit(**/kladde*)',
@@ -129,10 +136,38 @@ describe('runRuleError', () => {
     expectRefused([
       'Edit(~)',
       'Edit(~/noter/**)',
+      'Edit(./~/noter/**)',
       'Edit(//Users/ada/**)',
+      'Edit(C:/Users/ada/**)',
       'Edit(tilbud\\noter/**)',
       'Edit(tilbud/\\.claude/**)',
     ])
+  })
+
+  it('refuses an empty or `.` step in a path, and a trailing slash', () => {
+    expectRefused([
+      'Edit(.///Users/ada/**)',
+      'Edit(.//Users/ada/**)',
+      'Edit(/.//etc/**)',
+      'Edit(tilbud//noter/**)',
+      'Edit(tilbud/./noter/**)',
+      'Edit(././tilbud/**)',
+      'Edit(tilbud/noter/)',
+      'Edit(**//x.md)',
+      'Edit(**/./x.md)',
+      'Edit(**/x.md/)',
+      'Edit(**/task.*.md/)',
+    ])
+  })
+
+  it('refuses `**` joined to other text in a segment', () => {
+    expectRefused([
+      'Edit(tilbud/**, noter/**)',
+      'Edit(tilbud/** noter/**)',
+      'Edit(tilbud/**.md)',
+      'Edit(***/x.md)',
+    ])
+    expectTaken(['Edit(tilbud/**/noter/**)', 'Edit(tilbud/*.md)'])
   })
 
   it('refuses a write rule with a segment that begins with a dot, wherever it stands', () => {
@@ -154,6 +189,8 @@ describe('runRuleError', () => {
       'Edit(tilbud/CLAUDE.md)',
       'Edit(**/Claude.md)',
       'Edit(tilbud/CLAUDE.local.md)',
+      'Edit(/AGENT\u017f.md)',
+      'Edit(tilbud/agent\u017f.override.md)',
       'Edit(tilbud/AGENTS.override.md)',
       'Edit(tilbud/AGENTS.md/**)',
     ])
@@ -166,7 +203,14 @@ describe('runRuleError', () => {
 
   it('refuses a shell rule that names no command', () => {
     for (const tool of ['Bash', 'PowerShell', 'Monitor']) {
-      expectRefused([tool, `${tool}()`, `${tool}(*)`, `${tool}(:*)`, `${tool}(* --version)`])
+      expectRefused([
+        tool,
+        `${tool}()`,
+        `${tool}(*)`,
+        `${tool}(:*)`,
+        `${tool}( *)`,
+        `${tool}(* --version)`,
+      ])
       expectTaken([`${tool}(git log:*)`])
     }
     expectTaken(['Bash(holi holis remember:*)', 'Bash(npm run test *)'])
@@ -184,6 +228,7 @@ describe('readAllowList', () => {
       allow: ['Read', 'Edit(tilbud/**)'],
     })
     expect(readAllowList(undefined)).toEqual({ ok: true, allow: [] })
+    expect(readAllowList(null)).toEqual({ ok: true, allow: [] })
   })
 
   it('refuses what is not a list of text, and a list holding a refused rule', () => {

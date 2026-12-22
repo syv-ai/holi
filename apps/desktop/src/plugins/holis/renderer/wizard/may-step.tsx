@@ -92,8 +92,8 @@ export function MayStep({
           first, in the Agents view or the Inbox when you are away.
         </Fact>
         <Fact icon={FileText} title="Name the folders it writes">
-          A rule that writes anywhere, names a hidden folder or runs any command is refused: a run
-          that could write AGENTS.md, .holi/ or .claude/ could change every later run.
+          A write rule begins with a folder's name, as Edit(tilbud/**), and a command rule names its
+          command.
         </Fact>
         <Fact icon={StickyNote} title="Its memory is always allowed">
           Keeping its own memory never asks: those commands redact anything that looks like a

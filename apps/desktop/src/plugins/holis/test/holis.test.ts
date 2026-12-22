@@ -106,7 +106,7 @@ describe('approval', () => {
 
   it('reads as invalid with a rule it no longer takes, starts nothing, and keeps its approval', async () => {
     await approved()
-    const rule = 'Edit'
+    const rule = 'Edit(.claude/**)'
     await writeHoli({ yaml: PROPOSAL.replace('Edit(tilbud/**)', `'${rule}'`) })
     const [listed] = await holis.list(vault())
     expect(listed).toMatchObject({ status: 'invalid' })

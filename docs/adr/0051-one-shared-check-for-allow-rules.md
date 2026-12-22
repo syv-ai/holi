@@ -10,7 +10,8 @@ asking. Those runs read mail, the web and files other people wrote, so a rule th
 write `AGENTS.md`, `.claude/` or `.holi/` lets it be talked into changing what every later run is
 told. The intent was that `allow` names the folders a run writes.
 
-The code did not hold that. A Holi's check refused a bare `Edit`, `Write` and `Edit(**)` and
+The code did not hold that. A Holi's check refused a bare `Edit`, `Write` or `MultiEdit` and the
+same with an empty or all-wildcard path (`Edit()`, `Edit(*)`, `Edit(**)`, `Edit(**/*)`), and
 nothing else: `Edit(/**)`, `Edit(**/*.*)`, `NotebookEdit`, `Bash`, `Bash(*)`, `Edit(.claude/**)`,
 `Edit(AGENTS.md)` and an item holding two rules (`Read,Edit`) were all taken. A schedule's `allow`
 had no check at all.
@@ -43,6 +44,10 @@ The pages also do not say whether paths or tool names are matched by letter case
 - Guessing whether a wildcard could match a protected name, or keeping a list of the names that
   protected folders hold (`memory`, `settings`, `skills`). Nobody can predict the verdict, and the
   list is never complete.
+- Folder-first only, with no `**/<file>` shape. It gives one guarantee without exceptions, but
+  `Edit(**/task.*.md)` is how the demo seed and the archived task skill (on
+  `origin/feat/agents-holis-automations`) let a run write task files wherever they live, and a
+  vault keeps those in many folders. The shape stays, with what it reaches named below.
 - One function with a rule a person can hold in their head: a write rule begins with a folder's
   name.
 
@@ -53,36 +58,36 @@ The pages also do not say whether paths or tool names are matched by letter case
 file. The Holi wizard calls `runRuleError` on each rule as it is added.
 
 **One rule per item.** An item is a tool name, or a tool name and one specifier in balanced
-parentheses that ends the item. A line break, text after the closing parenthesis, or a bare item
-that is not a tool's name (it holds a space or a comma, say) is refused. An MCP tool glob is taken
-after a literal server name. A rule is at most 1000 characters.
+parentheses that ends the item. A line break or another control character, text after the closing
+parenthesis, or a bare item that is not a tool's name (it holds a space or a comma, say) is
+refused. An MCP tool glob is taken after a literal server name. A rule is at most 1000 characters.
 
 **A write rule** (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) has one of two shapes:
 
 - it begins with a folder's name, written without wildcards, and goes on: `Edit(tilbud/**)`,
-  `Edit(tilbud/*.md)`, `Edit(kunder/*/tilbud.md)`. A leading `/` or `./` is allowed, and with a
-  leading `/` a single name is enough (`Edit(/journal.md)`), since that form is anchored at the
-  vault;
-- or it is `**/` and one file name that begins with a literal character and holds a dot:
-  `Edit(**/task.*.md)`, `Edit(**/journal.md)`. The demo seed and the task skill's examples use
-  this shape.
+  `Edit(tilbud/*.md)`, `Edit(kunder/*/tilbud.md)`. With one leading `/` a single name is enough
+  (`Edit(/journal.md)`), since that form is anchored at the vault. One leading `./` is read as no
+  prefix at all: Claude Code documents both `path` and `./path` as relative to the current
+  directory;
+- or it is `**/` and one file name that begins with a letter or a digit and holds a dot:
+  `Edit(**/task.*.md)`, `Edit(**/journal.md)`.
 
 In either shape it is refused when:
 
-- its path leaves the vault (`~`, `~/…`, `//…`) or holds a backslash, which a gitignore pattern
-  reads as an escape;
-- a segment begins with a dot, `..` included;
-- a segment is the name of an instruction file, in any letter case: `AGENTS.md`, `CLAUDE.md`,
-  `AGENTS.override.md`, `CLAUDE.local.md`. This is `AGENT_INSTRUCTION_NAMES` in `path-safety.ts`,
-  the list `isSharedContentPath` reads, which gained the last two names here.
+- its path leaves the vault (`~`, `//…`, a drive letter) or holds a backslash, which a gitignore
+  pattern reads as an escape;
+- a step of the path is empty or `.` (a doubled or trailing `/`), or is `..`. The rule is passed
+  on as written, so the check takes no path it had to tidy first;
+- a segment begins with a dot;
+- a segment is the name of an instruction file: `AGENTS.md`, `CLAUDE.md`, `AGENTS.override.md`,
+  `CLAUDE.local.md`. Names are compared after folding letter case the way a case-folding disk
+  does, so a long s counts as an s. This is `AGENT_INSTRUCTION_NAMES` in `path-safety.ts`;
+- a segment joins `**` to other text. A gitignore pattern gives `**` its meaning only as a whole
+  segment, and this is what two paths written into one item look like
+  (`Edit(tilbud/**, noter/**)`).
 
 A rule of the first shape cannot name the vault's own `.claude/`, `.holi/` or `.git/`, nor its
 root `AGENTS.md`.
-
-The cost: a bare name (`Edit(journal.md)`, `Edit(inbox)`), which matches in every folder, and a
-pattern that begins with a wildcard (`Edit(*/x/**)`, `Edit(kunde-*/noter/**)`) are refused. The
-person names the folder, writes `/journal.md` for the one at the top of the vault, or writes
-`**/journal.md`.
 
 **A shell rule** (`Bash`, `PowerShell`, `Monitor`) is refused when it is bare or its specifier is
 empty or begins with `*` or `:`. Nothing else about a shell rule is read.
@@ -92,32 +97,57 @@ spelling. Codex's sandbox reads the same list of write tools (`RUN_WRITE_TOOLS`)
 
 Every other tool is taken as written.
 
+**What it costs.** Ordinary rules that are now refused, and what to write instead:
+
+- `Edit(journal.md)`, `Edit(inbox)`: a bare name matches in every folder. Write
+  `Edit(/journal.md)` or `Edit(inbox/**)`.
+- `Edit(*/x/**)`, `Edit(kunde-*/noter/**)`: the first folder is written out in full.
+- `Edit(**/*.md)`, which main took: name the folders, `Edit(noter/**/*.md)`.
+- `Edit(**/README)`, `Edit(**/Makefile)`: after `**/` a name needs a dot. Name the folder.
+- `Edit(**/arkiv/**)`: after `**/` comes one file name. Name the folder above `arkiv`.
+- `Edit(.github/**)` and any other hidden path: no rule for it; the run asks.
+- A bare `Bash`: name the command, `Bash(git log:*)`.
+
+The `/journal.md` and `**/` forms are ones Codex's own reader refuses at launch, as it did before
+this change.
+
+**Instruction files elsewhere.** `AGENT_INSTRUCTION_NAMES` is also the list `isSharedContentPath`
+reads, and it gained `AGENTS.override.md` and `CLAUDE.local.md` here. So in any folder and letter
+case those two are no longer something a vault app may write, the app command and "Create vault
+app" are not offered for such a document, the MDX upgrade does not move it, and a Codex job's
+copy-back leaves it out.
+
 **Existing files.** A Holi or schedule holding a refused rule reads as `invalid` with the reason
 and does not run until the rule is corrected and the file approved again. Its approval record is
 kept, and the way the approval fingerprint is computed is unchanged. An automation that names
 such a Holi turns invalid with it, and once the Holi is corrected the automation reads as changed
 and must be turned on again, because the Holi's approval text is part of the automation's
-fingerprint. Cron moments and trigger events that pass while a file is invalid are not run later.
-The correction is made by hand in the file: the editor opens an invalid schedule as an empty
-draft, and an invalid Holi shows an empty list of permissions.
+fingerprint. A cron moment or trigger event that passes while a file is invalid is not run later
+when the rule is corrected to something else and the file turned on again; if the file goes back
+to exactly its approved text, the next tick runs the moment it missed. The correction is made by
+hand in the file: the editor opens an invalid schedule as an empty draft, and an invalid Holi
+shows an empty list of permissions.
 
 Counted on the reviewer's machine against this rule: 6 files with an `allow` list, 18 rules, none
 refused. A file with a bare `Edit`, `Write` or `Bash` would be.
 
 ## Consequences
 
-This is a check on what a person writes and approves. It tells them early, and keeps an approval
-dialog from showing a rule that plainly names the agent's own files. It is not what keeps a run
-off those files, and it does not stop:
+This is a check on what a person writes and approves. It tells them early when a rule does not
+begin with a folder, names a hidden path or names an instruction file outright. It is not what
+keeps a run off those files, and it does not stop:
 
 - **A folder grant covers everything under the folder.** `Edit(tilbud/**)` matches
   `tilbud/AGENTS.md`, `tilbud/CLAUDE.md`, `tilbud/.claude/settings.json` and `tilbud/.mcp.json`. So
   do `Edit(tilbud/*/settings.json)` and `Edit(tilbud/?claude/**)`.
 - **The `**/` shape matches in hidden folders too.** `Edit(**/settings.json)` reaches
   `.claude/settings.json`, `Edit(**/SKILL.md)` a skill, `Edit(**/task.*.md)` a file under
-  `.holi/memory/`, and `Edit(**/A*.md)` can match `AGENTS.md`.
-- **A lookalike name.** `Edit(tilbud/AGENTſ.md)`, with a long s, is taken, and may open the real
-  file on a disk that folds letter case.
+  `.holi/memory/`, and `Edit(**/A*.md)` can match `AGENTS.md`. It also matches a folder of that
+  name and everything in it: `Edit(**/journal.md)` covers `.claude/rules/journal.md` and
+  `.claude/skills/journal.md/SKILL.md`.
+- **A wildcard beside an instruction file's name**, `Edit(tilbud/AGENTS.md*)` or
+  `Edit(**/AGENTS.md*)`, and a second path after a comma where no `**` is joined to it,
+  `Edit(tilbud/*.md, .claude/**)`. An approval dialog still shows these as written.
 - **Shell rules.** `Bash(python:*)` names a program that can write any file, and `Bash(p*)` many
   programs. Holi does not try to tell a safe command from an unsafe one.
 - **Other tools.** MCP file tools, whatever `Agent` or `Task` lets a run start, and `Skill(x)`,

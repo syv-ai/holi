@@ -74,8 +74,8 @@ function AllowPill({
       <PopoverContent align="start" size="lg">
         <p className="type-caption">
           Claude Code rules it may use without asking, one a line. Name the folders it writes:{' '}
-          <code className="font-mono">Edit(tilbud/**)</code>. A rule that writes anywhere, names a
-          hidden folder or runs any command is refused. Everything else asks you.
+          <code className="font-mono">Edit(tilbud/**)</code>. A write rule begins with a folder's
+          name and a command rule names its command. Everything else asks you.
         </p>
         <Textarea
           aria-label="Allowed without asking"

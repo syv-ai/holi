@@ -10,8 +10,9 @@ const RUN_RULE_MAX_LENGTH = 1000
 
 const TOOL_NAME = /^[A-Za-z_][\w.-]*$/
 const MCP_TOOL_GLOB = /^mcp__[A-Za-z0-9.-]+(?:_[A-Za-z0-9.-]+)*__[\w.*-]+$/
+const CONTROL = /[\u0000-\u001f\u007f]/
 const GLOB = /[*?[\]{}]/
-const FILE_NAME = /^[^*?[\]{}!.][^.]*\../
+const FILE_NAME = /^[\p{L}\p{N}][^.]*\../u
 
 const EXAMPLE = '`Edit(tilbud/**)`'
 const ONE_PER_ITEM = '`allow` holds one permission rule per item, as text'
@@ -41,38 +42,49 @@ function ruleParts(rule: string): Parts | string {
   return `\`${rule}\` has parentheses that do not pair up, so Holi cannot tell where the rule ends.`
 }
 
+const fold = (name: string): string => name.toUpperCase().toLowerCase()
+
 function writeRuleError(rule: string, spec: string | undefined): string | null {
-  const anywhere = `\`${rule}\` lets a run write anywhere, its own instructions included. Name the folders it writes: ${EXAMPLE}.`
-  if (spec === undefined) return anywhere
-  if (spec.includes('\\')) {
-    return `\`${rule}\` holds a backslash, which Holi cannot read in a path. Write it with \`/\` between folders: ${EXAMPLE}.`
+  if (spec === undefined || spec === '') {
+    return `\`${rule}\` lets a run write anywhere, its own instructions included. Name the folders it writes: ${EXAMPLE}.`
   }
-  if (spec === '~' || spec.startsWith('~/') || spec.startsWith('//')) {
-    return `\`${rule}\` names a place outside the vault. Name a folder in the vault: ${EXAMPLE}.`
+  if (spec.includes('\\')) {
+    return `\`${rule}\` holds a backslash, which Holi cannot read in a path. Write the path from a folder in the vault, with \`/\` between folders: ${EXAMPLE}.`
   }
   const anchored = spec.startsWith('/')
-  const segments = spec
-    .replace(/^\.?\//, '')
-    .split('/')
-    .filter((segment) => segment !== '' && segment !== '.')
+  const segments = spec.replace(/^\.?\//, '').split('/')
+  const [first, ...rest] = segments as [string, ...string[]]
+  if (first === '~' || /^[A-Za-z]:/.test(first) || (anchored && first === '')) {
+    return `\`${rule}\` names a place outside the vault. Name a folder in the vault: ${EXAMPLE}.`
+  }
+  if (segments.some((segment) => segment === '' || segment === '.')) {
+    return `\`${rule}\` has an empty step in its path: a doubled or trailing \`/\`, or a \`.\` between two. Write each folder once, as ${EXAMPLE}.`
+  }
+  if (segments.includes('..')) {
+    return `\`${rule}\` steps out of a folder with \`..\`. Write the path from the top of the vault: ${EXAMPLE}.`
+  }
   const hidden = segments.find((segment) => segment.startsWith('.'))
   if (hidden !== undefined) {
     return `\`${rule}\` names \`${hidden}\`, which begins with a dot. A rule cannot name a hidden file or folder.`
   }
-  const instructions = segments.find((segment) =>
-    AGENT_INSTRUCTION_NAMES.includes(segment.toLowerCase()),
-  )
+  const instructions = segments.find((segment) => AGENT_INSTRUCTION_NAMES.includes(fold(segment)))
   if (instructions !== undefined) {
     return `\`${rule}\` names \`${instructions}\`, a file agents read as instructions. A rule cannot name one.`
   }
-  const [first, ...rest] = segments
-  if (first === undefined || segments.every((segment) => /^\*+$/.test(segment))) return anywhere
-  if (first === '**' && rest.length === 1 && FILE_NAME.test(rest[0]!)) return null
+  const glued = segments.find((segment) => segment.includes('**') && segment !== '**')
+  if (glued !== undefined) {
+    return `\`${rule}\` has \`**\` joined to other text in \`${glued}\`. \`**\` stands alone between two \`/\`, and each item holds one path.`
+  }
+  if (first === '**') {
+    return rest.length === 1 && FILE_NAME.test(rest[0]!)
+      ? null
+      : `\`${rule}\` reaches every folder. After \`**/\` comes one file name that begins with a letter or a digit and holds a dot, as \`Edit(**/journal.md)\`; or begin with the folder a run writes, as ${EXAMPLE}.`
+  }
   if (GLOB.test(first) || first.startsWith('!')) {
-    return `\`${rule}\` does not begin with a folder's name. Begin with the folder a run writes, as ${EXAMPLE}, or write \`**/\` and one file name, as \`Edit(**/journal.md)\`.`
+    return `\`${rule}\` begins with \`${first}\`. The first folder is written out in full, without a wildcard: ${EXAMPLE}.`
   }
   if (rest.length === 0 && !anchored) {
-    return `\`${rule}\` matches \`${first}\` in every folder. Write \`Edit(${first}/**)\` for a folder, \`Edit(/${first})\` for the one at the top of the vault, or \`Edit(**/name.md)\` for a file by its name wherever it lies.`
+    return `\`${rule}\` matches \`${first}\` in every folder. Write \`Edit(/${first})\` for the one at the top of the vault, or \`Edit(${first}/**)\` for a folder and what it holds.`
   }
   return null
 }
@@ -83,6 +95,9 @@ export function runRuleError(raw: string): string | null {
   }
   const rule = raw.trim()
   if (rule === '' || /[\n\r]/.test(rule)) return ONE_PER_ITEM
+  if (CONTROL.test(rule)) {
+    return 'A permission rule holds a character that cannot be shown. Type the rule again.'
+  }
   const parts = ruleParts(rule)
   if (typeof parts === 'string') return parts
   const known = CHECKED_TOOLS.get(parts.tool.toLowerCase())
