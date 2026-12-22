@@ -15,7 +15,6 @@ const startModelServer = createRequire(import.meta.url)(
   server: ReturnType<typeof createServer>
   requests: Array<{ url: string; body?: unknown }>
 }>
-const now = Date.now()
 const id = '123e4567-e89b-42d3-a456-426614174000'
 
 describe('Claude context admission and cleanup', () => {
@@ -480,6 +479,7 @@ describe('Claude context admission and cleanup', () => {
 
 describe('Claude native identity observations', () => {
   it('accepts a recent native hook identity for its exact working directory', () => {
+    const now = Date.now()
     expect(
       observeClaudeIdentity(
         { event: 'SessionStart', sessionId: id, cwd: '/vault', observedAt: now },
@@ -489,6 +489,7 @@ describe('Claude native identity observations', () => {
   })
 
   it('refuses stale or cross-directory identity instead of attributing it', () => {
+    const now = Date.now()
     expect(
       observeClaudeIdentity(
         { event: 'UserPromptSubmit', sessionId: id, cwd: '/other', observedAt: now },
