@@ -63,7 +63,8 @@ export const hashOf = (text: string): string => createHash('sha256').update(text
 export async function readText(abs: string): Promise<string> {
   const info = await lstat(abs).catch(() => null)
   if (info === null || !info.isFile()) return ''
-  if (info.size > FILE_MAX) throw new CapabilityError('BAD_REQUEST', `${abs} is too large`)
+  if (info.size > FILE_MAX)
+    throw new CapabilityError('BAD_REQUEST', 'This Holi memory file is too large.')
   return readFile(abs, 'utf8')
 }
 
@@ -102,7 +103,7 @@ async function write(root: string, path: string, text: string): Promise<void> {
 
 const fail = (err: unknown): never => {
   if (err instanceof CapabilityError) throw err
-  throw new CapabilityError('BAD_REQUEST', err instanceof Error ? err.message : String(err))
+  throw new CapabilityError('BAD_REQUEST', 'Could not read or update this Holi memory file.')
 }
 
 const fileFor = (dir: string, topic?: string): string =>

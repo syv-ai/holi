@@ -351,6 +351,15 @@ export function createHolis(deps: HolisDeps): Holis {
   const owned = new Set<Promise<unknown>>()
   let stopPromise: Promise<void> | undefined
   const cleanupFailures: unknown[] = []
+  const identities = new Map<string, symbol>()
+  const identityOf = (path: string): symbol => {
+    let identity = identities.get(path)
+    if (identity === undefined) {
+      identity = Symbol(path)
+      identities.set(path, identity)
+    }
+    return identity
+  }
   const unavailable = () => new CapabilityError('UNAVAILABLE', 'This Holi activation has stopped.')
   const assertActive = () => {
     if (stopping || deps.activationSignal?.aborted) throw unavailable()
@@ -574,6 +583,7 @@ export function createHolis(deps: HolisDeps): Holis {
     async send(vault, ref, path) {
       const { entry, provider } = await approvedEntry(vault, ref)
       const def = entry.parsed.def
+      const identity = identityOf(entry.path)
       if (!holiAccepts(def, path)) {
         throw new CapabilityError('BAD_REQUEST', `${def.name} does not take ${path}.`)
       }
@@ -598,9 +608,13 @@ export function createHolis(deps: HolisDeps): Holis {
             : { allow: [...def.allow, ...holiMemoryRules(def.id), REPORT_RULE] }),
           system,
         })
-        if (stopping || deps.activationSignal?.aborted) {
+        if (stopping || deps.activationSignal?.aborted || identityOf(entry.path) !== identity) {
           if (res.ok) await cleanup(vault, res.sessionId)
-          throw unavailable()
+          if (stopping || deps.activationSignal?.aborted) throw unavailable()
+          throw new CapabilityError(
+            'UNAVAILABLE',
+            'This Holi was removed while its run was starting.',
+          )
         }
         if (!res.ok) throw new CapabilityError('UNAVAILABLE', res.message)
         const run: HoliRun = { jobId: res.sessionId, at: now().toISOString(), path }
@@ -624,6 +638,7 @@ export function createHolis(deps: HolisDeps): Holis {
     async run(vault, ref, args) {
       const entry = valid(find(await readHolis(vault.root), ref))
       const def = entry.parsed.def
+      const identity = identityOf(entry.path)
       if (approvalOf(entry, args.provider) !== args.approval) {
         return { ok: false, message: `The Holi ${def.id} changed since this was approved.` }
       }
@@ -639,9 +654,13 @@ export function createHolis(deps: HolisDeps): Holis {
           : { allow: [...new Set([...args.allow, ...def.allow, ...holiMemoryRules(def.id)])] }),
         system,
       })
-      if (stopping || deps.activationSignal?.aborted) {
+      if (stopping || deps.activationSignal?.aborted || identityOf(entry.path) !== identity) {
         if (res.ok) await cleanup(vault, res.sessionId)
-        throw unavailable()
+        if (stopping || deps.activationSignal?.aborted) throw unavailable()
+        throw new CapabilityError(
+          'UNAVAILABLE',
+          'This Holi was removed while its run was starting.',
+        )
       }
       if (!res.ok) return res
       try {
@@ -758,6 +777,7 @@ export function createHolis(deps: HolisDeps): Holis {
       const entry = find(await readHolis(vault.root), ref)
       const target = entry.path.endsWith(`/${HOLI_FILE}`) ? dirOf(entry.path) : entry.path
       assertActive()
+      identities.set(entry.path, Symbol(entry.path))
       await rm(join(vault.root, target), { recursive: true, force: true })
       await deps.store.update((file) => {
         const { [entry.path]: gone, ...rest } = file[vault.remote] ?? {}

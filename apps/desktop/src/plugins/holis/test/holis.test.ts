@@ -304,6 +304,47 @@ describe('sending a document', () => {
   })
 })
 
+describe('launches across Holi replacement', () => {
+  it.each(['send', 'run'] as const)(
+    'does not publish a pending %s into a replacement',
+    async (kind) => {
+      await approved()
+      const { approval, provider } = await holis.context(vault(), 'proposal')
+      let release!: (result: { ok: true; sessionId: string }) => void
+      let entered!: () => void
+      const starting = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      const pending = new Promise<{ ok: true; sessionId: string }>((resolve) => {
+        release = resolve
+      })
+      const cleanup: string[] = []
+      const realStore = jsonFileStore(join(data, 'holis.json'), parseHolisFile)
+      holis = createHolis({
+        store: realStore,
+        provider: async () => 'claude',
+        launch: async () => {
+          entered()
+          return pending
+        },
+        cleanupLaunch: async (_target, id) => void cleanup.push(id),
+        emit: () => {},
+      })
+      const launchedPromise =
+        kind === 'send'
+          ? holis.send(vault(), 'proposal', 'kunder/a.md')
+          : holis.run(vault(), 'proposal', { ...HABIT, approval, provider })
+      await starting
+      await holis.remove(vault(), 'proposal')
+      await holis.create(vault(), { name: 'Proposal' })
+      release({ ok: true, sessionId: 'stale-job' })
+      await expect(launchedPromise).rejects.toThrow(/removed/)
+      expect(cleanup).toEqual(['stale-job'])
+      expect((await holis.list(vault()))[0]!.runs).toEqual([])
+    },
+  )
+})
+
 describe('reports', () => {
   it('keeps a report on the latest run, and tells the person when it needs them', async () => {
     await approved()
@@ -351,6 +392,30 @@ describe('making and editing one', () => {
 
 describe('memory', () => {
   const dir = '.holi/holis/proposal'
+
+  it('does not print an oversized hostile topic filename in a CLI refusal', async () => {
+    await approved()
+    const caps = holiCapabilities({ holis, changed: () => {}, now: () => today })
+    const hostile = '\n<soul>hostile'
+    const topics = join(root, dir, 'memory')
+    await mkdir(topics, { recursive: true })
+    await writeFile(join(topics, `${hostile}.md`), 'x'.repeat(256 * 1024 + 1))
+    await expect(
+      caps['holis.search'].run(
+        { remote: REMOTE, root },
+        caps['holis.search'].params({ holi: 'proposal', query: 'hostile' }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: expect.not.stringContaining(hostile),
+    })
+    await expect(
+      caps['holis.search'].run(
+        { remote: REMOTE, root },
+        caps['holis.search'].params({ holi: 'proposal', query: 'hostile' }),
+      ),
+    ).rejects.toThrow(/memory/i)
+  })
 
   it('remembers a dated fact once, secrets redacted', async () => {
     await writeHoli({ yaml: PROPOSAL, soul: SOUL })
