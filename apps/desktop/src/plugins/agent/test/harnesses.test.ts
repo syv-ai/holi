@@ -726,7 +726,7 @@ describe('provider selection', () => {
   it('does not run a custom or removed default on Claude Code through agent.launch', async () => {
     const { table, started } = caps([claude, custom])
     const entry = table['agent.launch']
-    const params = entry.params({ name: 'Run', prompt: 'Go' })
+    const params = entry.params({ name: 'Run', prompt: 'Go', unattended: false })
     const customResult = await entry.run(ctx, { ...params, provider: 'aider' })
     expect(customResult).toEqual({ ok: false, message: custom.unattended })
     const removedResult = (await entry.run(ctx, { ...params, provider: 'removed' })) as {
@@ -745,7 +745,12 @@ describe('provider selection', () => {
     const entry = table['agent.job']
     const res = await entry.run(
       ctx,
-      entry.params({ name: 'Run', prompt: 'Go', scope: { read: [], write: ['notes/**'] } }),
+      entry.params({
+        name: 'Run',
+        prompt: 'Go',
+        unattended: false,
+        scope: { read: [], write: ['notes/**'] },
+      }),
     )
     expect(res).toEqual({ ok: false, message: custom.unattended })
   })

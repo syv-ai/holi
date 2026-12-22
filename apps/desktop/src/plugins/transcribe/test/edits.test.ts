@@ -349,6 +349,7 @@ describe('sending a task', () => {
       name: 'Build · Export to CSV',
       prompt: expect.any(String),
       provider: 'pi',
+      unattended: true,
     })
     provider = 'codex'
     const codex = await r.card({ lines: [0], prompt: 'Rename the board' })

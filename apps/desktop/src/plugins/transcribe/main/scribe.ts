@@ -49,6 +49,7 @@ export type Launched = { ok: true; sessionId: string } | { ok: false; message: s
 export interface LaunchArgs {
   name: string
   prompt: string
+  unattended: true
   provider?: AgentProviderId
   tools?: 'none'
   keep?: boolean
@@ -415,6 +416,7 @@ export function createScribe(deps: {
     if (provider === 'claude') {
       return {
         name,
+        unattended: true,
         system: buildScribeSystemPrompt(profile, meeting),
         prompt: firstMessage(),
         allow: ['Bash(holi meeting:*)'],
@@ -426,6 +428,7 @@ export function createScribe(deps: {
     if (provider === 'pi') {
       return {
         name,
+        unattended: true,
         provider: 'pi',
         tools: 'none',
         keep: true,

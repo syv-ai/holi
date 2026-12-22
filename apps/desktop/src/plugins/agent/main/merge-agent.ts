@@ -72,6 +72,7 @@ export async function runMergeAgent({
     const pending = ctx.call(provider === 'pi' ? 'agent.launch' : 'agent.job', {
       provider,
       name: 'Merge agent',
+      unattended: false,
       prompt,
       ...(provider === 'pi'
         ? { tools: 'none' }

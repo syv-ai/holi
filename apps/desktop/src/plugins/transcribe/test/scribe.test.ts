@@ -45,6 +45,7 @@ describe('the scribe', () => {
     })
     expect(rig.agent.launch).toHaveBeenCalledWith({
       name: 'Meeting · Planning',
+      unattended: true,
       system: expect.stringContaining('Exports'),
       prompt: firstMessage(),
       allow: ['Bash(holi meeting:*)'],
@@ -302,6 +303,7 @@ describe('the end of a meeting', () => {
     })
     expect(rig.agent.launch).toHaveBeenCalledWith({
       name: 'Meeting · Planning',
+      unattended: true,
       provider: 'pi',
       tools: 'none',
       keep: true,

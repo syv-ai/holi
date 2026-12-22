@@ -244,6 +244,7 @@ function activation(root: string, children: FixtureNative) {
           provider: kind === 'pi' || fencedPi ? 'pi' : 'codex',
           name,
           prompt,
+          unattended: false,
           ...(kind === 'pi' ? { keep: true, tools: 'none', system: 'fixture instruction' } : {}),
           scope: { read: ['input.md'], write: ['output.md'] },
         },

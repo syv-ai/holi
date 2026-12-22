@@ -450,6 +450,7 @@ async function rig() {
       remote,
       'agent.job',
       {
+        unattended: false,
         provider: 'codex',
         name,
         prompt: '- fixture prompt',
@@ -616,6 +617,7 @@ describe.skipIf(process.platform !== 'win32')(
       const f = await rig()
       expect(
         await f.call(A, 'agent.launch', {
+          unattended: false,
           provider: 'pi',
           name: 'Pi owned run',
           prompt: 'answer',
@@ -842,6 +844,7 @@ describe.skipIf(process.platform !== 'win32')(
       await expect(f.call(A, 'agent.sessions')).rejects.toThrow('no such method: agent.sessions')
       await expect(
         f.call(A, 'agent.job', {
+          unattended: false,
           provider: 'codex',
           name: 'blocked',
           prompt: 'run',

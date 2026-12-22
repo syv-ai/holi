@@ -141,6 +141,17 @@ function providerParam(raw: Record<string, unknown>): ProviderId | undefined {
   return value
 }
 
+function unattendedParam(raw: Record<string, unknown>): boolean {
+  const value = raw['unattended']
+  if (typeof value !== 'boolean') {
+    throw new CapabilityError(
+      'BAD_REQUEST',
+      'unattended must say whether the run starts with nobody watching: true or false',
+    )
+  }
+  return value
+}
+
 const idParams = (raw: unknown): { id: string } => ({ id: stringParam(paramsObject(raw), 'id') })
 
 const rangeParams = (raw: unknown): { base: string; end: string } => {
@@ -445,6 +456,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         return {
           name: stringParam(p, 'name'),
           prompt: stringParam(p, 'prompt'),
+          unattended: unattendedParam(p),
           ...(provider === undefined ? {} : { provider }),
           ...(model === undefined ? {} : { model }),
           ...(allow === undefined ? {} : { allow }),
@@ -517,6 +529,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         return {
           name: stringParam(p, 'name'),
           prompt: stringParam(p, 'prompt'),
+          unattended: unattendedParam(p),
           ...(tools === undefined ? {} : { noTools: true }),
           where: (allow === undefined
             ? { scope: scope! }
@@ -529,7 +542,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
       run: async (
         ctx,
-        { provider: id, where, system, model, noTools, ...args },
+        { provider: id, where, system, model, noTools, unattended, ...args },
       ): Promise<JobResult> => {
         if (!live(ctx)) return notOpen
         const wanted = id ?? (await deps.defaultProvider())
@@ -543,6 +556,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (hasBackground(provider) && !noTools) {
           return deps.sessions.launch({
             ...args,
+            unattended,
             ...(model === undefined ? {} : { model }),
             allow: 'scope' in where ? scopeRules(where.scope) : [...where.allow],
             ...(system === undefined ? {} : { appendSystemPrompt: system }),
@@ -592,6 +606,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           return deps.sessions.launch({
             name: args.name,
             prompt: args.prompt,
+            unattended: false,
             allow: scopeRules(scope),
             ...(model === undefined ? {} : { model }),
             ...(system === undefined ? {} : { appendSystemPrompt: system }),

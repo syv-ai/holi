@@ -33,22 +33,28 @@ function rig() {
 describe('agent.launch', () => {
   it('passes an MCP config through to the session', async () => {
     const { launch, run } = rig()
-    await run('ui', { name: 'Meeting', prompt: 'go', mcpConfig: '/Users/me/mcp.json' })
+    await run('ui', {
+      name: 'Meeting',
+      prompt: 'go',
+      unattended: true,
+      mcpConfig: '/Users/me/mcp.json',
+    })
     expect(launch).toHaveBeenCalledWith({
       name: 'Meeting',
       prompt: 'go',
+      unattended: true,
       mcpConfig: '/Users/me/mcp.json',
     })
   })
 
   it('refuses an MCP config that is not an absolute path to a .json file', async () => {
     const { launch, run } = rig()
-    await expect(run('ui', { name: 'M', prompt: 'go', mcpConfig: 'mcp.json' })).rejects.toThrow(
-      /absolute/,
-    )
-    await expect(run('ui', { name: 'M', prompt: 'go', mcpConfig: '/etc/passwd' })).rejects.toThrow(
-      /\.json/,
-    )
+    await expect(
+      run('ui', { name: 'M', prompt: 'go', unattended: false, mcpConfig: 'mcp.json' }),
+    ).rejects.toThrow(/absolute/)
+    await expect(
+      run('ui', { name: 'M', prompt: 'go', unattended: false, mcpConfig: '/etc/passwd' }),
+    ).rejects.toThrow(/\.json/)
     expect(launch).not.toHaveBeenCalled()
   })
 
@@ -57,12 +63,14 @@ describe('agent.launch', () => {
     await run('ui', {
       name: 'Meeting',
       prompt: 'go',
+      unattended: false,
       allow: ['Bash(holi meeting:*)'],
       deny: ['Read', 'WebFetch'],
     })
     expect(launch).toHaveBeenCalledWith({
       name: 'Meeting',
       prompt: 'go',
+      unattended: false,
       allow: ['Bash(holi meeting:*)'],
       deny: ['Read', 'WebFetch'],
     })
@@ -70,13 +78,26 @@ describe('agent.launch', () => {
 
   it('refuses deny rules that are not a list of text', async () => {
     const { launch, run } = rig()
-    await expect(run('ui', { name: 'M', prompt: 'go', deny: 'Read' })).rejects.toThrow(/deny/)
-    await expect(run('ui', { name: 'M', prompt: 'go', deny: [1] })).rejects.toThrow(/deny/)
+    await expect(
+      run('ui', { name: 'M', prompt: 'go', unattended: false, deny: 'Read' }),
+    ).rejects.toThrow(/deny/)
+    await expect(
+      run('ui', { name: 'M', prompt: 'go', unattended: false, deny: [1] }),
+    ).rejects.toThrow(/deny/)
+    expect(launch).not.toHaveBeenCalled()
+  })
+
+  it('starts nothing for a caller that does not say whether anyone is watching', async () => {
+    const { launch, run } = rig()
+    await expect(run('ui', { name: 'M', prompt: 'go' })).rejects.toThrow()
+    await expect(run('ui', { name: 'M', prompt: 'go', unattended: 'no' })).rejects.toThrow()
     expect(launch).not.toHaveBeenCalled()
   })
 
   it('stays the UI door alone', async () => {
     const { run } = rig()
-    await expect(run('cli', { name: 'M', prompt: 'go' })).rejects.toThrow(/no such method/)
+    await expect(run('cli', { name: 'M', prompt: 'go', unattended: false })).rejects.toThrow(
+      /no such method/,
+    )
   })
 })

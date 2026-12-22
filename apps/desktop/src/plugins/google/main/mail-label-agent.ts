@@ -75,6 +75,7 @@ export async function runMailLabelAgent({
     const pending = ctx.call(provider === 'pi' ? 'agent.launch' : 'agent.job', {
       provider,
       name: 'Mail labels',
+      unattended: false,
       prompt,
       ...(provider === 'pi'
         ? { tools: 'none' }

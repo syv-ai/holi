@@ -75,7 +75,9 @@ it('cleans only the delayed foreground creator when two vaults receive the same 
   expect(stops.every(([, , options]) => options.cwd === roots[A])).toBe(true)
   expect(await call(A, 'agent.start', { prompt: 'Fresh A foreground' })).toMatchObject({ ok: true })
   setActive(B)
-  expect(await call(A, 'agent.launch', { name: 'A bound', prompt: 'A background' })).toMatchObject({
+  expect(
+    await call(A, 'agent.launch', { unattended: false, name: 'A bound', prompt: 'A background' }),
+  ).toMatchObject({
     ok: true,
   })
   expect(adapters.run.mock.calls.filter(([, args]) => args.includes('--bg')).at(-1)?.[2].cwd).toBe(

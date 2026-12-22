@@ -268,7 +268,13 @@ it.skipIf(process.platform === 'win32')(
     const program = join(data, 'fixture-codex')
     const script = join(data, 'fixture.cjs')
     const thread = '123e4567-e89b-42d3-a456-426614174000'
-    const spec = { provider: 'codex', name: 'fixture', prompt: 'go', allow: [] }
+    const spec = {
+      provider: 'codex',
+      name: 'fixture',
+      prompt: 'go',
+      unattended: false,
+      allow: [],
+    }
     const original = processApi.spawnOwnedProgram
     const refusal = vi.fn()
     const identities = new Set<number>()

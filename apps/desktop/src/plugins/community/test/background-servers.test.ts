@@ -255,11 +255,13 @@ test('a successful view start restores background ownership before the view can 
 test('disable stops the backend despite a failed delegated drain and blocks replacement until recovery', async () => {
   let refuseStop = true
   const sessions = new Set<string>()
+  const launched: unknown[] = []
   const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
   const h = await harness({
     background: true,
     call: async (name, params) => {
       if (name === 'agent.launch') {
+        launched.push(params)
         sessions.add('owned-session')
         return { ok: true, sessionId: 'owned-session' }
       }
@@ -293,6 +295,7 @@ test('disable stops the backend despite a failed delegated drain and blocks repl
     )
     expect(reply.status).toBe(200)
     expect(sessions.size).toBe(1)
+    expect(launched).toEqual([expect.objectContaining({ unattended: true })])
     const before = (await starts(a.root)).length
     await a.disable()
     await expect(response(port)).rejects.toThrow()

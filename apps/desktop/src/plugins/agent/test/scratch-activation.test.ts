@@ -393,6 +393,7 @@ async function createScratchFixture() {
   ) => {
     if (kind === 'fenced') host.setDisplayed(remote)
     const result = (await call(remote, kind === 'job' ? 'agent.job' : 'agent.scoped', {
+      unattended: false,
       provider: 'codex',
       name: `${remote}:${kind}`,
       prompt: 'synthetic work',

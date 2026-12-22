@@ -126,6 +126,17 @@ describe('approval', () => {
     expect(await holis.list(vault())).toEqual([])
   })
 
+  it('keeps a Holi as it was when an edit brings a rule that writes anywhere', async () => {
+    await approved()
+    for (const rule of ['Edit', 'Bash(*)', 'Edit(**/.claude/**)', 'Read,Edit']) {
+      await expect(holis.update(vault(), 'proposal', { allow: [rule] })).rejects.toThrow()
+    }
+    expect((await holis.list(vault()))[0]).toMatchObject({
+      status: 'approved',
+      allow: ['Edit(tilbud/**)'],
+    })
+  })
+
   it('approves only what the dialog showed, not a soul written since', async () => {
     await writeHoli({ yaml: PROPOSAL, soul: SOUL })
     const shown = (await holis.list(vault()))[0]!.fingerprint!

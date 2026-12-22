@@ -432,7 +432,13 @@ it('links a real Pi RPC process before provider entry and retires after Stop', a
         command: { bin: executable, args: [] },
       },
     })
-    const launch = { provider: 'pi', name: 'fixture', prompt: 'fixture', keep: true }
+    const launch = {
+      provider: 'pi',
+      name: 'fixture',
+      prompt: 'fixture',
+      unattended: false,
+      keep: true,
+    }
     expect(await fixture.call(A, 'agent.launch', { ...launch, model: 'invalid' })).toMatchObject({
       ok: false,
     })

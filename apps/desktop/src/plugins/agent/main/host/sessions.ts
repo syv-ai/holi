@@ -1,3 +1,4 @@
+import { RUN_DENY_RULES } from '@holi/shared'
 import {
   CapabilityError,
   UnconfirmedOwnedProgramError,
@@ -96,6 +97,7 @@ export interface AgentSessions {
     name: string
     prompt: string
     model?: string
+    unattended: boolean
     allow?: readonly string[]
     deny?: readonly string[]
     appendSystemPrompt?: string
@@ -870,7 +872,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       )
     },
 
-    async launch({ name, prompt, model, allow, deny, appendSystemPrompt, mcpConfig }) {
+    async launch({ name, prompt, model, unattended, allow, deny, appendSystemPrompt, mcpConfig }) {
       const owner = attached
       const c = await ensureCurrent()
       if (!admittedFor(c, owner)) return noVault
@@ -880,7 +882,11 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         prompt,
         ...(model === undefined ? {} : { model }),
         ...(allow === undefined ? {} : { allow: [...allow] }),
-        ...(deny === undefined ? {} : { deny: [...deny] }),
+        ...(unattended
+          ? { deny: [...(deny ?? []), ...RUN_DENY_RULES] }
+          : deny === undefined
+            ? {}
+            : { deny: [...deny] }),
         ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
         ...(mcpConfig === undefined ? {} : { mcpConfig }),
       }

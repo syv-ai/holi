@@ -620,6 +620,7 @@ it('binds real hook reports, inbox delivery, and native commands to activation v
     await call(B, 'agent.harnessSave', { harness: pi })
     const launchPi = async (remote: typeof A | typeof B) =>
       call(remote, 'agent.launch', {
+        unattended: false,
         provider: 'pi',
         name: `${remote} reply`,
         prompt: 'answer',
@@ -1099,7 +1100,11 @@ it('keeps real native provider commands and vault configuration local after a sh
   const boundJobs = { [A]: '00000001', [B]: '00000002' }
   for (const remote of [A, B] as const) {
     expect(
-      await call(remote, 'agent.launch', { name: `${remote} bound`, prompt: `${remote} prompt` }),
+      await call(remote, 'agent.launch', {
+        unattended: false,
+        name: `${remote} bound`,
+        prompt: `${remote} prompt`,
+      }),
     ).toMatchObject({ ok: true, sessionId: boundJobs[remote] })
   }
   const launches = adapters.run.mock.calls.filter(([, args]) => args.includes('--bg'))
@@ -1421,10 +1426,20 @@ it('drains a cancelled background launch before stopping and restarting its orig
       if (args.includes('--bg') && opts.cwd === roots[B]) return 'backgrounded · abc12345 · B run'
       return '[]'
     })
-    const launch = call(A, 'agent.launch', { provider: 'claude', name: 'A', prompt: 'start' })
+    const launch = call(A, 'agent.launch', {
+      unattended: false,
+      provider: 'claude',
+      name: 'A',
+      prompt: 'start',
+    })
     await entered.promise
     await expect(
-      call(B, 'agent.launch', { provider: 'claude', name: 'B', prompt: 'works' }),
+      call(B, 'agent.launch', {
+        unattended: false,
+        provider: 'claude',
+        name: 'B',
+        prompt: 'works',
+      }),
     ).resolves.toMatchObject({ ok: true })
     const stopping = host.stop(A)
     const joining = host.stop(A)
@@ -1476,6 +1491,7 @@ it.each(['unsuccessful stop', 'throwing stop'] as const)(
         return '[]'
       })
       const launch = call(A, 'agent.launch', {
+        unattended: false,
         provider: 'claude',
         name: 'A',
         prompt: 'start',
@@ -2087,6 +2103,7 @@ rl.on('line', (line) => {
     for (const remote of [A, B] as const) await call(remote, 'agent.harnessSave', { harness: pi })
     const launch = async (remote: typeof A | typeof B, keep: boolean) =>
       (await call(remote, 'agent.launch', {
+        unattended: false,
         provider: 'pi',
         name: `${remote} retained fixture`,
         prompt: 'answer',
@@ -2237,6 +2254,7 @@ rl.on('line', (line) => {
     for (const remote of [A, B] as const) await call(remote, 'agent.harnessSave', { harness: pi })
     const launch = async (remote: typeof A | typeof B) =>
       (await call(remote, 'agent.launch', {
+        unattended: false,
         provider: 'pi',
         name: `${remote} physical child`,
         prompt: 'answer',

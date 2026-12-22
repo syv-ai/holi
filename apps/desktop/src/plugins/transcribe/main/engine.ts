@@ -1104,11 +1104,12 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
         ? await deps.agent.launch({
             name,
             prompt,
+            unattended: true,
             ...(profile.buildModel === undefined ? {} : { model: profile.buildModel }),
             ...(profile.mcpConfig === undefined ? {} : { mcpConfig: profile.mcpConfig }),
           })
         : provider === 'pi'
-          ? await deps.agent.launch({ name, prompt, provider })
+          ? await deps.agent.launch({ name, prompt, provider, unattended: true })
           : await deps.agent.start({ name, prompt, provider })
     if (!res.ok) throw new CapabilityError('UNAVAILABLE', res.message)
     return res.sessionId

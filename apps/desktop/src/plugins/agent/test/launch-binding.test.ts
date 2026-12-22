@@ -159,6 +159,7 @@ it('binds retained activation terminals and regenerated background settings afte
     expect(refreshed.env.EXTRA).toBe('kept')
     expect(
       await call(remote, 'agent.launch', {
+        unattended: false,
         provider: 'claude',
         name: 'background',
         prompt: 'noop',
@@ -239,6 +240,7 @@ if (!rpc) {
     }
     for (const remote of [A, B] as const) {
       const job = await call(remote, 'agent.job', {
+        unattended: false,
         provider: 'codex',
         name: 'fixture',
         prompt: 'noop',
@@ -247,6 +249,7 @@ if (!rpc) {
       expect(job).toMatchObject({ ok: true })
       expect(
         await call(remote, 'agent.launch', {
+          unattended: false,
           provider: 'pi',
           name: 'fixture',
           prompt: 'noop',
@@ -277,6 +280,7 @@ if (!rpc) {
     await host.stop(A)
     expect(
       await call(B, 'agent.launch', {
+        unattended: false,
         provider: 'pi',
         name: 'still live',
         prompt: 'noop',

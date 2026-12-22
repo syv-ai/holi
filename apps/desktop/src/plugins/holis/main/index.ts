@@ -1,14 +1,11 @@
 import { join } from 'node:path'
-import {
-  jsonFileStore,
-  launchUnattendedRun,
-  readVaultSettings,
-  type MainPlugin,
-} from '../../../main/plugin-api'
+import { jsonFileStore, readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
 import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
 import { createHolis, parseHolisFile, type NeedsYou } from './holis'
+
+type Launched = { ok: true; sessionId: string } | { ok: false; message: string }
 
 export const holisMain: MainPlugin = {
   info: HOLIS_INFO,
@@ -30,7 +27,20 @@ export const holisMain: MainPlugin = {
     const holis = createHolis({
       store: jsonFileStore(join(ctx.userData, 'holis.json'), parseHolisFile),
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
-      launch: (run) => launchUnattendedRun((name, params) => ctx.call(name, params), run),
+      launch: async ({ provider, allow, ...args }) =>
+        (await (provider === 'codex'
+          ? ctx.call('agent.job', {
+              ...args,
+              unattended: true,
+              provider,
+              ...(allow === undefined ? {} : { allow }),
+            })
+          : ctx.call('agent.launch', {
+              ...args,
+              unattended: true,
+              provider,
+              ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
+            }))) as Launched,
       emit: ctx.emit,
       needsYou: notify,
       presentationLease: ctx.presentationLease,

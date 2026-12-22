@@ -3,6 +3,7 @@ import { PassThrough } from 'node:stream'
 import { setImmediate as tick } from 'node:timers/promises'
 import { ownedJobLease } from '../../../main/owned-process-broker'
 import { describe, expect, it, vi } from 'vitest'
+import { RUN_DENY_RULES } from '@holi/shared'
 import { fakeClaudeCommand } from './fake-claude-command'
 import { UnconfirmedOwnedProgramError, type execProgram } from '../../../main/plugin-api'
 import { createClaudeCli, type ClaudeCli } from '../main/claude/cli'
@@ -474,7 +475,7 @@ describe('agent sessions', () => {
     const operations = [
       () => t.sessions.open({ attach: 'aaaaaaaa' }, () => true),
       () => t.sessions.start({}, () => true),
-      () => t.sessions.launch({ name: 'late', prompt: 'late' }),
+      () => t.sessions.launch({ unattended: false, name: 'late', prompt: 'late' }),
       () => t.sessions.send({ text: 'late', target: 'new' }, () => true),
       () => t.sessions.stop('aaaaaaaa'),
       () => t.sessions.respawn('aaaaaaaa', () => true),
@@ -894,7 +895,7 @@ describe('Claude launch admission queue', () => {
         verb === 'fork'
           ? t.sessions.duplicate(source, undefined, () => true)
           : verb === 'launch'
-            ? t.sessions.launch(scheduled)
+            ? t.sessions.launch({ ...scheduled, unattended: false })
             : t.sessions.start({ name: 'Next' }, () => true)
       ).then(nextSettled)
       await t.sessions.ensure()
@@ -962,7 +963,7 @@ describe('Claude launch admission queue', () => {
     t.cli.startBg
       .mockReturnValueOnce(firstReceipt.promise)
       .mockResolvedValueOnce({ ok: true, id: manualId, lease: secondLease })
-    const first = t.sessions.launch({ name: 'Manual', prompt: 'go' })
+    const first = t.sessions.launch({ unattended: false, name: 'Manual', prompt: 'go' })
     await vi.waitFor(() => expect(t.cli.startBg).toHaveBeenCalledTimes(1))
     const next = t.sessions.start({ name: 'Collision' }, () => true)
     await t.sessions.ensure()
@@ -1000,7 +1001,7 @@ describe('Claude launch admission queue', () => {
       .mockResolvedValueOnce({ ok: true, id: nextId })
     const first = t.sessions.start({}, () => true)
     await vi.waitFor(() => expect(t.cli.startBg).toHaveBeenCalledTimes(1))
-    const next = t.sessions.launch(scheduled)
+    const next = t.sessions.launch({ ...scheduled, unattended: false })
     await t.sessions.ensure()
     expect(t.cli.startBg).toHaveBeenCalledTimes(1)
 
@@ -1009,7 +1010,7 @@ describe('Claude launch admission queue', () => {
     expect(result).toEqual(failure)
     if (unknown) {
       expect(await next).toBe(result)
-      expect(await t.sessions.launch(scheduled)).toBe(result)
+      expect(await t.sessions.launch({ ...scheduled, unattended: false })).toBe(result)
       expect(t.cli.startBg).toHaveBeenCalledTimes(1)
       await expect(t.sessions.leave()).rejects.toMatchObject({ errors: [error] })
       expect(lease.revoke).toHaveBeenCalledTimes(1)
@@ -1027,10 +1028,27 @@ describe('launched sessions', () => {
     const { sessions, cli, opened, attach } = setup()
     await attach()
     const args = { name: 'Tidy', prompt: 'tidy the inbox', model: 'opus', deny: ['WebFetch'] }
-    expect(await sessions.launch(args)).toEqual({ ok: true, sessionId: 'launch00' })
+    expect(await sessions.launch({ ...args, unattended: false })).toEqual({
+      ok: true,
+      sessionId: 'launch00',
+    })
     expect(cli.startBg).toHaveBeenCalledWith(expect.anything(), args)
     expect(opened).toEqual([])
     expect(sessions.sessions()).toEqual([expect.objectContaining({ id: 'launch00' })])
+  })
+
+  it('deny an unattended run the agent surface, on top of what its caller denies', async () => {
+    const { sessions, cli, attach } = setup()
+    await attach()
+    const run = { name: 'Tidy', prompt: 'tidy the inbox', allow: ['Edit(inbox/**)'] }
+    await sessions.launch({ ...run, unattended: true, deny: ['WebFetch'] })
+    await sessions.launch({ ...run, unattended: true })
+    await sessions.launch({ ...run, unattended: false })
+    const denied = cli.startBg.mock.calls.map(([, options]) => options.deny)
+    expect(denied[0]).toEqual(['WebFetch', ...RUN_DENY_RULES])
+    expect(denied[1]).toEqual([...RUN_DENY_RULES])
+    expect(denied[2]).toBeUndefined()
+    expect(RUN_DENY_RULES.length).toBeGreaterThan(0)
   })
 
   it('latches an unidentifiable late creation receipt as a sticky drain failure', async () => {
@@ -1042,7 +1060,7 @@ describe('launched sessions', () => {
     t.cli.startBg.mockReturnValueOnce(receipt.promise)
     const error = new Error('Could not parse late CLI receipt.')
 
-    const launching = t.sessions.launch({ name: 'Unparsed', prompt: 'run' })
+    const launching = t.sessions.launch({ unattended: false, name: 'Unparsed', prompt: 'run' })
     await vi.waitFor(() => expect(t.cli.startBg).toHaveBeenCalled())
     activation.abort()
     const failure = {
@@ -1062,7 +1080,9 @@ describe('launched sessions', () => {
       repeatedFailure = error
     }
     expect(repeatedFailure).toBeDefined()
-    await expect(t.sessions.launch({ name: 'replacement', prompt: 'replace' })).rejects.toThrow()
+    await expect(
+      t.sessions.launch({ unattended: false, name: 'replacement', prompt: 'replace' }),
+    ).rejects.toThrow()
     expect(t.cli.stop).not.toHaveBeenCalled()
     expect(t.cli.startBg).toHaveBeenCalledTimes(1)
   })
@@ -1078,7 +1098,7 @@ describe('launched sessions', () => {
       })
       return started(t, opts)
     })
-    const launching = sessions.launch({ name: 'Go', prompt: 'go' })
+    const launching = sessions.launch({ unattended: false, name: 'Go', prompt: 'go' })
     await vi.waitFor(() => expect(cli.startBg).toHaveBeenCalled())
     const leaving = sessions.leave()
     cli.stop.mockResolvedValueOnce({ ok: false, message: 'stop refused' })
@@ -1110,7 +1130,7 @@ describe('launched sessions', () => {
       t.sessions.refresh(),
       t.sessions.open({}, () => true),
       t.sessions.start({}, () => true),
-      t.sessions.launch({ name: 'late', prompt: 'late' }),
+      t.sessions.launch({ unattended: false, name: 'late', prompt: 'late' }),
       t.sessions.send({ text: 'late', target: 'new' }, () => true),
       t.sessions.stop('aaaaaaaa'),
       t.sessions.respawn('aaaaaaaa', () => true),
@@ -1168,7 +1188,7 @@ describe('launched sessions', () => {
       await new Promise<void>((r) => (release = r))
       return started(t, opts)
     })
-    const launching = sessions.launch({ name: 'Go', prompt: 'go' })
+    const launching = sessions.launch({ unattended: false, name: 'Go', prompt: 'go' })
     await vi.waitFor(() => expect(cli.startBg).toHaveBeenCalled())
     let leaveSettled = false
     const leaving = sessions.leave().finally(() => {
@@ -1254,7 +1274,11 @@ describe('retained Claude ownership across session admission', () => {
     await vi.waitFor(() => expect(lease.revoke).toHaveBeenCalledTimes(1))
     expect(t.sessions.sessions()).toEqual(live)
     expect(t.sessions.past()).toEqual(past)
-    const blocked = await t.sessions.launch({ name: 'replacement', prompt: 'try again' })
+    const blocked = await t.sessions.launch({
+      unattended: false,
+      name: 'replacement',
+      prompt: 'try again',
+    })
     expect(blocked).toMatchObject({ ok: false, cleanupUnconfirmed: true, error })
     expect(await t.sessions.start({}, () => true)).toBe(blocked)
     expect(await t.sessions.duplicate(source, undefined, () => true)).toBe(blocked)
@@ -1333,7 +1357,9 @@ describe('retained Claude ownership across session admission', () => {
     t.respond('--bg', () => [null, receipt, '', { kind: 'settled', lease }])
     await t.attach()
     t.listing([row(source, { pid: '100' }), row(id)])
-    await expect(t.sessions.launch({ name: 'new run', prompt: 'go' })).resolves.toEqual({
+    await expect(
+      t.sessions.launch({ unattended: false, name: 'new run', prompt: 'go' }),
+    ).resolves.toEqual({
       ok: true,
       sessionId: id,
     })
@@ -1391,7 +1417,9 @@ describe('retained Claude ownership across session admission', () => {
     const lease = { commit: vi.fn(async () => {}), revoke: vi.fn(async () => {}) }
     t.respond('--bg', () => [null, receipt, '', { kind: 'settled', lease }])
     t.respond('agents', () => [commandError, '[]', 'EMPTY', { kind: 'settled' }])
-    await expect(t.sessions.launch({ name: 'new run', prompt: 'go' })).resolves.toEqual({
+    await expect(
+      t.sessions.launch({ unattended: false, name: 'new run', prompt: 'go' }),
+    ).resolves.toEqual({
       ok: true,
       sessionId: id,
     })
@@ -1447,7 +1475,9 @@ describe('retained Claude ownership across session admission', () => {
       t.respond('--bg', () => [null, receipt, '', { kind: 'settled', lease }])
       t.listing([])
       await t.attach()
-      expect(await t.sessions.launch({ name: 'owned', prompt: 'go' })).toMatchObject({ ok: true })
+      expect(
+        await t.sessions.launch({ unattended: false, name: 'owned', prompt: 'go' }),
+      ).toMatchObject({ ok: true })
       t.listing([row(id, { pid: undefined, state: 'stopped' })])
       await t.sessions.refresh()
       expect(t.sessions.past()).toEqual([expect.objectContaining({ id })])
@@ -1486,7 +1516,9 @@ describe('retained Claude ownership across session admission', () => {
       })
       t.listing([])
       await t.attach()
-      expect(await t.sessions.launch({ name: 'owned', prompt: 'go' })).toMatchObject({ ok: true })
+      expect(
+        await t.sessions.launch({ unattended: false, name: 'owned', prompt: 'go' }),
+      ).toMatchObject({ ok: true })
       const stopped = await t.sessions.stop(id)
       expect(stopped.ok).toBe(proof === 'empty')
       await t.sessions.refresh()
@@ -1594,7 +1626,9 @@ describe('retained Claude ownership across session admission', () => {
       t.listing([row(source), row(id)])
       await t.sessions.refresh()
       expect(t.sessions.sessions()).toEqual([expect.objectContaining({ id: source })])
-      expect(await t.sessions.launch({ name: 'retry', prompt: 'retry' })).toBe(result)
+      expect(await t.sessions.launch({ unattended: false, name: 'retry', prompt: 'retry' })).toBe(
+        result,
+      )
       expect(await t.sessions.duplicate(source, undefined, () => true)).toBe(result)
       expect(await t.sessions.stop(id)).toBe(result)
       expect(await t.sessions.respawn(id, () => true)).toBe(result)
@@ -1623,7 +1657,9 @@ describe('retained Claude ownership across session admission', () => {
         id: candidate,
       }))
       await t.attach()
-      await expect(t.sessions.launch({ name: 'failed', prompt: 'go' })).resolves.toEqual({
+      await expect(
+        t.sessions.launch({ unattended: false, name: 'failed', prompt: 'go' }),
+      ).resolves.toEqual({
         ok: false,
         cleanupUnconfirmed: true,
         error,
@@ -2062,7 +2098,8 @@ describe('retained Claude ownership across session admission', () => {
       const events = t.sent.slice()
       const create = () => {
         if (verb === 'fork') return t.sessions.duplicate(source, undefined, () => true)
-        if (verb === 'launch') return t.sessions.launch({ name: 'owned', prompt: 'go' })
+        if (verb === 'launch')
+          return t.sessions.launch({ unattended: false, name: 'owned', prompt: 'go' })
         return t.sessions.start({}, () => true)
       }
       const settled = vi.fn((value: unknown) => value)
@@ -2400,7 +2437,7 @@ describe('retained Claude ownership across session admission', () => {
     await a.attach()
     const starting = a.sessions.start({}, () => true)
     await entered.promise
-    const waiting = a.sessions.launch({ name: 'Old activation', prompt: 'go' })
+    const waiting = a.sessions.launch({ unattended: false, name: 'Old activation', prompt: 'go' })
     await a.sessions.ensure()
     expect(a.calls('--bg')).toHaveLength(1)
     activation.abort()

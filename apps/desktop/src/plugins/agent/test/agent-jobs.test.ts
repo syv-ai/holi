@@ -667,6 +667,7 @@ describe('agent.job', () => {
   }
 
   const ASK = {
+    unattended: false,
     name: 'Plan: vault app',
     prompt: 'Make it',
     system: 'Nobody is watching.',
@@ -681,6 +682,7 @@ describe('agent.job', () => {
     expect(launch).toHaveBeenCalledWith({
       name: 'Plan: vault app',
       prompt: 'Make it',
+      unattended: false,
       model: 'claude-sonnet-5-5',
       appendSystemPrompt: 'Nobody is watching.',
       allow: scopeRules(ASK.scope),
@@ -698,6 +700,7 @@ describe('agent.job', () => {
     const request = {
       name: 'Mail labels',
       prompt: 'Classify private mail.',
+      unattended: false,
       provider: 'claude',
       tools: 'none',
       scope: { read: [], write: [] },
@@ -1742,6 +1745,7 @@ describe('agent.job in the vault', () => {
   }
 
   const RUN = {
+    unattended: true,
     name: 'Proposal · Q4',
     prompt: 'Work on kunder/Q4.md.',
     system: 'You are Proposal.',
@@ -1756,6 +1760,7 @@ describe('agent.job in the vault', () => {
     expect(launch).toHaveBeenCalledWith({
       name: 'Proposal · Q4',
       prompt: 'Work on kunder/Q4.md.',
+      unattended: true,
       model: 'sonnet',
       allow: ['Edit(tilbud/**)'],
       appendSystemPrompt: 'You are Proposal.',
@@ -1811,7 +1816,14 @@ describe('Codex jobs without a per-vault grant', () => {
   it('starts an Ask AI document job without asking for a vault grant', async () => {
     const { call, start } = table()
     const scope = { read: ['notes/Plan.md'], write: ['notes/Plan.md'] }
-    expect(await call('agent.job', { name: 'Ask AI', prompt: 'Rewrite this.', scope })).toEqual({
+    expect(
+      await call('agent.job', {
+        unattended: false,
+        name: 'Ask AI',
+        prompt: 'Rewrite this.',
+        scope,
+      }),
+    ).toEqual({
       ok: true,
       sessionId: 'j0123456789ab',
     })
@@ -1822,6 +1834,7 @@ describe('Codex jobs without a per-vault grant', () => {
     const { call, start, message } = table()
     expect(
       await call('agent.job', {
+        unattended: false,
         name: 'Proposal',
         prompt: 'Go.',
         allow: ['Edit(tilbud/**)'],
@@ -1894,6 +1907,7 @@ describe('agent.scoped', () => {
     expect(launch).toHaveBeenCalledWith({
       name: 'Plan: vault app',
       prompt: 'Make it',
+      unattended: false,
       model: 'claude-sonnet-5-5',
       appendSystemPrompt: 'Make the app.',
       allow: scopeRules(ASK.scope),

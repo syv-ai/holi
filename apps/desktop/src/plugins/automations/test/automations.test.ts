@@ -829,6 +829,22 @@ describe('automations a Holi carries out', () => {
     expect(launched).toHaveLength(1)
   })
 
+  it('saves no automation with a rule that writes anywhere, new or edited', async () => {
+    const draft = { name: 'Digest', crons: ['0 9 * * 1-5'], prompt: 'Summarise.' }
+    const made = await scheduler.save(vault(), { ...draft, allow: ['Edit(inbox/**)'] })
+    for (const rule of ['Edit', 'Bash', 'Edit(**/.holi/holis/**)', 'Read Edit']) {
+      await expect(
+        scheduler.save(vault(), { ...draft, name: 'Wide', allow: [rule] }),
+      ).rejects.toThrow()
+      await expect(
+        scheduler.save(vault(), { ...draft, allow: [rule] }, made.path),
+      ).rejects.toThrow()
+    }
+    expect(await scheduler.list(vault())).toMatchObject([
+      { path: made.path, fingerprint: made.fingerprint },
+    ])
+  })
+
   it('writes a new automation from the editor, and edits one in place', async () => {
     holis['assistant'] = HOLI
     const made = await scheduler.save(vault(), {

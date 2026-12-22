@@ -361,6 +361,7 @@ async function run() {
   assert(started.ok, 'Native supervised background session did not start')
   const control = await ctx.sessions.launch({
     name: 'Native Claude control',
+    unattended: false,
     prompt: 'Reply with another synthetic acknowledgement.',
   })
   assert(control.ok, 'Native negative control did not start')

@@ -24,7 +24,7 @@ vi.mock('../main/claude/cli', async (original) => ({
   resolveClaudeBin: () => null,
 }))
 
-const spec = { provider: 'codex', name: 'fixture', prompt: 'go', allow: [] }
+const spec = { provider: 'codex', name: 'fixture', prompt: 'go', unattended: false, allow: [] }
 const thread = '123e4567-e89b-42d3-a456-426614174000'
 const completed = [
   JSON.stringify({ type: 'thread.started', thread_id: thread }),

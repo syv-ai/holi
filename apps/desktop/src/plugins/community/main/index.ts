@@ -75,6 +75,7 @@ export const communityMain: MainPlugin = {
           ...args,
           name: `[community:${_owner.split('\0')[2]}] ${args.name}`,
           provider,
+          unattended: true,
           ...(provider === 'claude' || provider === 'codex' ? { allow } : {}),
         })) as Awaited<ReturnType<AgentDelegationDeps['launch']>>,
       stop: async (_owner, id) => {

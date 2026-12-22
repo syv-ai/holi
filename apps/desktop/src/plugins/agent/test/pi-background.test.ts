@@ -685,10 +685,16 @@ describe('Pi background runs', () => {
       params(raw: unknown): unknown
       run(ctx: CapabilityContext, args: unknown): Promise<unknown>
     }
-    await launch.run(ctx, launch.params({ name: 'default', prompt: 'go' }))
-    await launch.run(ctx, launch.params({ name: 'pi', prompt: 'go', provider: 'pi' }))
+    await launch.run(ctx, launch.params({ name: 'default', prompt: 'go', unattended: false }))
+    await launch.run(
+      ctx,
+      launch.params({ name: 'pi', prompt: 'go', provider: 'pi', unattended: false }),
+    )
     await expect(
-      launch.run(ctx, launch.params({ name: 'codex', prompt: 'go', provider: 'codex' })),
+      launch.run(
+        ctx,
+        launch.params({ name: 'codex', prompt: 'go', provider: 'codex', unattended: false }),
+      ),
     ).resolves.toMatchObject({
       ok: false,
       message: 'Codex cannot run unattended jobs in Holi yet.',
@@ -1134,11 +1140,22 @@ describe('Pi background runs', () => {
       run(ctx: CapabilityContext, args: never): Promise<unknown>
     }
     const reply = table['agent.reply'] as typeof launch
-    expect(() => launch.params({ name: 'x', prompt: 'y', tools: 'none' })).toThrow(/Pi run/)
-    expect(() => launch.params({ name: 'x', prompt: 'y', provider: 'pi', tools: 'all' })).toThrow()
+    expect(() =>
+      launch.params({ name: 'x', prompt: 'y', unattended: false, tools: 'none' }),
+    ).toThrow(/Pi run/)
+    expect(() =>
+      launch.params({ name: 'x', prompt: 'y', unattended: false, provider: 'pi', tools: 'all' }),
+    ).toThrow()
     await launch.run(
       ctx,
-      launch.params({ name: 'x', prompt: 'y', provider: 'pi', tools: 'none', keep: true }) as never,
+      launch.params({
+        name: 'x',
+        prompt: 'y',
+        unattended: false,
+        provider: 'pi',
+        tools: 'none',
+        keep: true,
+      }) as never,
     )
     expect(launches).toEqual([{ name: 'x', prompt: 'y', noTools: true, keep: true }])
     await expect(reply.run(ctx, reply.params({ session: 'pi123456' }) as never)).resolves.toEqual({

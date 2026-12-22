@@ -92,8 +92,8 @@ export function MayStep({
           first, in the Agents view or the Inbox when you are away.
         </Fact>
         <Fact icon={FileText} title="Name the folders it writes">
-          A bare Edit or Write is refused: a run that could write anywhere could rewrite AGENTS.md,
-          .holi/ or .claude/, and through them every later run.
+          A rule that writes anywhere, names a hidden folder or runs any command is refused: a run
+          that could write AGENTS.md, .holi/ or .claude/ could change every later run.
         </Fact>
         <Fact icon={StickyNote} title="Its memory is always allowed">
           Keeping its own memory never asks: those commands redact anything that looks like a
