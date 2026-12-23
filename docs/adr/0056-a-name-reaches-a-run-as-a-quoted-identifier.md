@@ -117,6 +117,7 @@ Not changed here:
   is longer does not exist as told.
 - A Holi's send puts the document's path in its first turn as `Work on <path>.`, unquoted,
   and the path is taken from the UI door without `vaultRelPath`.
+  [ADR 0066](0066-a-document-sent-to-a-holi-is-a-file-in-the-vault.md) changes that.
 - `holi schedules list` prints each schedule's slug, `name` and error to a run that asks,
   tab-separated and unquoted, for invalid files too.
 - The error for a schedule file without `.local.` repeats the file's name.

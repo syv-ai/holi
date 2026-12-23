@@ -32,7 +32,7 @@ export function vaultRelPath(raw: string): VaultRelPath {
   return segments.join('/') as VaultRelPath
 }
 
-export function isVaultPath(path: string): boolean {
+export function isVaultPath(path: string): path is VaultRelPath {
   try {
     return vaultRelPath(path) === path
   } catch {

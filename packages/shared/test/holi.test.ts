@@ -19,7 +19,7 @@ import {
   soulText,
   type HoliDef,
 } from '../src/holi'
-import { isAgentSurfacePath } from '../src/path-safety'
+import { isAgentSurfacePath, vaultRelPath } from '../src/path-safety'
 
 const PROPOSAL = `# Proposal turns a customer note into a PDF.
 name: Proposal
@@ -100,14 +100,14 @@ describe('Holi files', () => {
     const a = def('instructions: Tidy.\n', '.holi/holis/scout.yaml')
     expect(a.name).toBe('scout')
     expect(a.mascot).toBe(def('instructions: Tidy.\n', '.holi/holis/scout.yaml').mascot)
-    expect(holiAccepts(a, 'anything/at/all.md')).toBe(true)
+    expect(holiAccepts(a, vaultRelPath('anything/at/all.md'))).toBe(true)
   })
 
   it('takes only the documents its globs name', () => {
     const p = def(PROPOSAL)
-    expect(holiAccepts(p, 'kunder/nordlys.md')).toBe(true)
-    expect(holiAccepts(p, 'kunder/2026/nordlys.md')).toBe(true)
-    expect(holiAccepts(p, 'Notes/nordlys.md')).toBe(false)
+    expect(holiAccepts(p, vaultRelPath('kunder/nordlys.md'))).toBe(true)
+    expect(holiAccepts(p, vaultRelPath('kunder/2026/nordlys.md'))).toBe(true)
+    expect(holiAccepts(p, vaultRelPath('Notes/nordlys.md'))).toBe(false)
     expect(globToRegExp('*.md').test('a/b.md')).toBe(false)
     expect(globToRegExp('Meetings/*.md').test('Meetings/x.md')).toBe(true)
   })

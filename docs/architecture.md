@@ -386,6 +386,12 @@ schedule's path and what triggered a run through `quoteIdentifier`
 (`packages/shared/src/untrusted.ts`), and a schedule file whose name that rule would alter
 lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-identifier.md).
 
+A document sent to a Holi is checked in main before anything reads it: `holis.send` starts
+a run only for a path that is exactly a vault path and a regular file reached through no
+link, and writes it into the first turn through `quoteExactIdentifier`, which escapes what
+`quoteIdentifier` removes. See
+[ADR 0066](adr/0066-a-document-sent-to-a-holi-is-a-file-in-the-vault.md).
+
 ### Plugins
 
 Optional parts of Holi are plugins: first-party modules in the build, under
