@@ -541,7 +541,7 @@ export function createHolis(deps: HolisDeps): Holis {
           throw new CapabilityError(
             'FORBIDDEN',
             `Holi has no record of this session as a run of ${holi.id}, so it does not write its memory.`,
-            `If this run has only just started, try once more. If it is refused again, say in your reply what you would have remembered, and do not retry.`,
+            `If this run has only just started, try once more. If it is refused again, say in your reply what you would have remembered, and do not retry. If this is no run of ${holi.id}, do not retry: a person edits the memory on the Holi's page or in ${holi.dir}/MEMORY.md.`,
           )
         }
         if (!owners.includes(holi.id)) {
