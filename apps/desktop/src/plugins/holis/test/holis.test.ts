@@ -900,7 +900,7 @@ describe('memory', () => {
     it('does not attribute an older plaintext line when a revised line placement is ambiguous', async () => {
       await approved()
       await writeHoli({
-        memory: `- 2026-10-01 · pwd=«redacted 6 chars» password: abc789\n- 2026-10-02 · key starts ${begin} ${body}\n- 2026-10-03 · Old ${tail} ${end} was it\n- 2026-10-04 · demo password: ${value(9)}  \n`,
+        memory: `- 2026-10-20 · pwd=«redacted 6 chars» password: abc789\n- 2026-10-02 · key starts ${begin} ${body}\n- 2026-10-03 · Old ${tail} ${end} was it\n- 2026-10-04 · demo password: ${value(9)}  \n`,
       })
 
       const { answer } = await ask('holis.revise', {
