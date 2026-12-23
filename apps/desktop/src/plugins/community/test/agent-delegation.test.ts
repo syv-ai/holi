@@ -1,7 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { readAllowList } from '@holi/shared'
 import type { PrivateRouteHandler } from '../../../main/plugin-api'
 import { createCommunityAgentDelegation } from '../main/agent-delegation'
 
@@ -20,7 +22,10 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-function setup(userData: string, options: { provider?: () => Promise<string> } = {}) {
+function setup(
+  userData: string,
+  options: { provider?: () => Promise<string>; allow?: string[]; unreadable?: number } = {},
+) {
   const routes = new Map<string, PrivateRouteHandler>()
   const disposed: string[] = []
   const launches: {
@@ -28,11 +33,15 @@ function setup(userData: string, options: { provider?: () => Promise<string> } =
     input: { provider: string; allow: string[]; prompt: string; name: string }
   }[] = []
   const stops: { owner: string; sessionId: string }[] = []
+  let unreadable = options.unreadable ?? 0
   const delegation = createCommunityAgentDelegation({
     userData,
     root: '/vault',
     remote: 'owner/repo',
-    snapshot: async (id) => ({ source: { id }, manifest: {}, pin: {}, allow: ['read'] }),
+    snapshot: async (id) => {
+      if (unreadable-- > 0) throw new Error('unreadable')
+      return { source: { id }, manifest: {}, pin: {}, allow: options.allow ?? ['read'] }
+    },
     provider: options.provider ?? (async () => 'claude'),
     launch: async (owner, input) => {
       launches.push({ owner, input })
@@ -62,6 +71,21 @@ function setup(userData: string, options: { provider?: () => Promise<string> } =
   }
   return { delegation, routes, disposed, launches, stops, routeCall }
 }
+
+const grantKey = (id: string) => JSON.stringify(['/vault', 'owner/repo', id])
+
+async function storeGrant(userData: string, id: string, allow: string[], provider = 'claude') {
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify(['/vault', 'owner/repo', { id }, {}, {}, allow, provider]))
+    .digest('hex')
+  await writeFile(
+    join(userData, 'plugin-agent-consent.json'),
+    JSON.stringify({ [grantKey(id)]: { fingerprint, nonce: 'stored-nonce' } }),
+  )
+}
+
+const storedGrants = async (userData: string): Promise<Record<string, unknown>> =>
+  JSON.parse(await readFile(join(userData, 'plugin-agent-consent.json'), 'utf8'))
 
 async function directory() {
   const userData = await mkdtemp(join(tmpdir(), 'community-agent-'))
@@ -138,6 +162,114 @@ describe('community agent delegation', () => {
       await delegation.close()
     },
   )
+
+  it.each([
+    ['claude', 'Edit'],
+    ['claude', 'Bash'],
+    ['claude', 'Edit(.claude/**)'],
+    ['claude', 'Read,Edit'],
+    ['codex', 'Edit(AGENTS.md)'],
+    ['pi', 'Write'],
+  ])('refuses approval, a route and a run on %s for the rule %s', async (provider, rule) => {
+    const { delegation, routes, launches } = setup(await directory(), {
+      provider: async () => provider,
+      allow: ['Read', rule],
+    })
+    const refusal = readAllowList(['Read', rule])
+    const pending = await delegation.approval('plugin')
+    expect(pending).toEqual({
+      approved: false,
+      provider,
+      token: '',
+      refused: true,
+      error: refusal.ok ? undefined : refusal.error,
+    })
+    await expect(delegation.grant('plugin', pending.token)).rejects.toThrow()
+    expect((await delegation.approval('plugin')).approved).toBe(false)
+    expect((await delegation.environment('plugin')).env).toEqual({})
+    expect(routes.size).toBe(0)
+    expect(launches).toHaveLength(0)
+    await delegation.close()
+  })
+
+  it('starts a run with the rules as the shared check read them', async () => {
+    const { delegation, routeCall, launches } = setup(await directory(), {
+      allow: [' Edit(notes/**) ', 'Bash(git log:*)'],
+    })
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    expect((await routeCall('plugin', { method: 'start', prompt: 'do work' })).status).toBe(200)
+    expect(launches[0]?.input.allow).toEqual(['Edit(notes/**)', 'Bash(git log:*)'])
+    await delegation.close()
+  })
+
+  it('honours a grant stored for rules that pass, as the manifest wrote them', async () => {
+    const userData = await directory()
+    const allow = [' Edit(notes/**) ', 'Read']
+    await storeGrant(userData, 'plugin', allow)
+    const { delegation, routeCall, launches } = setup(userData, { allow })
+    expect((await delegation.approval('plugin')).approved).toBe(true)
+    expect((await routeCall('plugin', { method: 'start', prompt: 'do work' })).status).toBe(200)
+    expect(launches).toHaveLength(1)
+    await delegation.close()
+  })
+
+  it.each(['claude', 'codex', 'pi'])(
+    'does not honour a grant stored on %s for rules the shared check refuses',
+    async (provider) => {
+      const userData = await directory()
+      const allow = ['Read', 'Edit']
+      await storeGrant(userData, 'plugin', allow, provider)
+      const { delegation, routes, launches } = setup(userData, {
+        allow,
+        provider: async () => provider,
+      })
+      expect((await delegation.environment('plugin')).env).toEqual({})
+      expect(routes.size).toBe(0)
+      const refusal = readAllowList(allow)
+      const approval = await delegation.approval('plugin')
+      expect(approval).toEqual({
+        approved: false,
+        provider,
+        token: '',
+        refused: true,
+        error: refusal.ok ? undefined : refusal.error,
+      })
+      await expect(delegation.grant('plugin', approval.token)).rejects.toThrow()
+      await expect(delegation.grant('plugin', 'stored-nonce')).rejects.toThrow()
+      expect(launches).toHaveLength(0)
+      expect(await storedGrants(userData)).not.toHaveProperty([grantKey('plugin')])
+      await delegation.close()
+    },
+  )
+
+  it('does not honour such a grant when the plugin could not be read while reconciling', async () => {
+    const userData = await directory()
+    const allow = ['Read', 'Edit']
+    await storeGrant(userData, 'plugin', allow)
+    const { delegation, routes, launches } = setup(userData, { allow, unreadable: 1 })
+    expect((await delegation.environment('plugin')).env).toEqual({})
+    expect(routes.size).toBe(0)
+    expect(launches).toHaveLength(0)
+    await delegation.close()
+  })
+
+  it('keeps a stored grant of a plugin that is not running', async () => {
+    const userData = await directory()
+    await storeGrant(userData, 'plugin', ['Read'])
+    const delegation = createCommunityAgentDelegation({
+      userData,
+      root: '/vault',
+      remote: 'owner/repo',
+      snapshot: async () => null,
+      provider: async () => 'claude',
+      launch: async () => ({ ok: true, sessionId: 'session' }),
+      stop: async () => ({ ok: true }),
+      privateRoute: () => ({ url: 'http://local', token: 'token', dispose() {} }),
+    })
+    await delegation.reconcile()
+    expect(await storedGrants(userData)).toHaveProperty([grantKey('plugin')])
+    await delegation.close()
+  })
 
   it('does not let revoke race a pending approval into a new grant', async () => {
     const provider = deferred<string>()
