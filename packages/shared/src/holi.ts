@@ -91,14 +91,21 @@ const HOLI_ID = '[a-z0-9][a-z0-9-]{0,47}'
 const ID_RE = new RegExp(`^${HOLI_ID}$`)
 
 const MEMORY_VERBS = ['remember', 'revise', 'forget', 'recall', 'search']
-const RUN_RULE = new RegExp(
-  `^Bash\\(holi holis (?:(?:${MEMORY_VERBS.join('|')}) ${HOLI_ID}|report(?: ${HOLI_ID})?):\\*\\)$`,
-)
+const UNBOUND_REPORT_RULE = 'Bash(holi holis report:*)'
+const RULE_ID = new RegExp(` (${HOLI_ID}):\\*\\)$`)
+
+const runRule = (verb: string, id: string): string => `Bash(holi holis ${verb} ${id}:*)`
 
 export const holiMemoryRules = (id: string): string[] =>
-  MEMORY_VERBS.map((verb) => `Bash(holi holis ${verb} ${id}:*)`)
+  MEMORY_VERBS.map((verb) => runRule(verb, id))
 
-export const isHoliRunRule = (rule: string): boolean => RUN_RULE.test(rule)
+export const holiReportRule = (id: string): string => runRule('report', id)
+
+export function isHoliRunRule(rule: string): boolean {
+  if (rule === UNBOUND_REPORT_RULE) return true
+  const id = RULE_ID.exec(rule)?.[1]
+  return id !== undefined && [...holiMemoryRules(id), holiReportRule(id)].includes(rule)
+}
 const MODEL_RE = /^[A-Za-z0-9][\w.:[\]-]*(?:\/[A-Za-z0-9][\w.:[\]-]*)?$/
 const COLOR_RE = /^#[0-9a-f]{6}$/i
 

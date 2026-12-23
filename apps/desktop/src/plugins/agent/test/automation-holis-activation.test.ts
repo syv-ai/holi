@@ -28,9 +28,12 @@ describe('automation and Holi activation contexts', () => {
   })
 
   it('retains independently approved Holi contexts across activation lifecycle', async () => {
-    const { enter, call, machineCall, roots, stopRemote } = await rig(undefined, undefined, true, {
-      retainedContexts: true,
-    })
+    const { enter, call, machineCall, runCall, roots, stopRemote } = await rig(
+      undefined,
+      undefined,
+      true,
+      { retainedContexts: true },
+    )
     const create = (remote: typeof A | typeof B) =>
       call(remote, 'holis.create', { name: 'Scout', allow: ['Read(note.md)'] })
     const holis = new Map<typeof A | typeof B, { id: string; fingerprint: string }>()
@@ -61,6 +64,7 @@ describe('automation and Holi activation contexts', () => {
       call(B, 'holis.send', { holi: b.id, path: 'note.md' }),
     ])
     expect(sentA).toEqual({ sessionId: 'abc12345' })
+    const job = (sentA as { sessionId: string }).sessionId
     expect(sentB).toEqual({ sessionId: 'abc12345' })
 
     await writeVaultNote(roots[A], 'A')
@@ -72,7 +76,14 @@ describe('automation and Holi activation contexts', () => {
           [B, b, 'fact B'],
         ] as const
       ).map(async ([remote, definition, fact]) => {
-        const report = await machineCall(remote, 'holis', 'report', definition.id, `report ${fact}`)
+        const report = await runCall(
+          remote,
+          job,
+          'holis',
+          'report',
+          definition.id,
+          `report ${fact}`,
+        )
         expect(report.status).toBe(200)
         const remembered = await machineCall(remote, 'holis', 'remember', definition.id, fact)
         expect(remembered.status).toBe(200)
@@ -91,7 +102,7 @@ describe('automation and Holi activation contexts', () => {
     expect(await call(B, 'holis.list')).toMatchObject([{ id: b.id, status: 'approved' }])
     await stopRemote(A)
     expect(await call(B, 'agent.inbox')).toMatchObject({ entries: [] })
-    expect((await machineCall(B, 'holis', 'report', b.id, 'B remains live')).status).toBe(200)
+    expect((await runCall(B, job, 'holis', 'report', b.id, 'B remains live')).status).toBe(200)
     expect(await call(B, 'holis.list')).toMatchObject([{ id: b.id, status: 'approved' }])
     await enter(A)
     expect(await call(A, 'holis.list')).toMatchObject([{ id: a.id, status: 'approved' }])
@@ -411,7 +422,7 @@ it.each(['approve', 'send'] as const)(
 )
 
 it('uses the original host presentation lease and immutable notification navigation', async () => {
-  const { enter, call, machineCall, setActive, notifications, navigations, userData } = await rig(
+  const { enter, call, runCall, setActive, notifications, navigations, userData } = await rig(
     undefined,
     undefined,
     true,
@@ -424,7 +435,9 @@ it('uses the original host presentation lease and immutable notification navigat
     fingerprint: string
   }
   await call(A, 'holis.approve', { holi: holi.id, fingerprint: holi.fingerprint })
-  await call(A, 'holis.send', { holi: holi.id, path: 'note.md' })
+  const sent = (await call(A, 'holis.send', { holi: holi.id, path: 'note.md' })) as {
+    sessionId: string
+  }
   setActive(A)
   const entered = deferred()
   const release = deferred()
@@ -435,7 +448,15 @@ it('uses the original host presentation lease and immutable notification navigat
     wait: release.promise,
   })
   const before = notifications.length
-  const report = machineCall(A, 'holis', 'report', holi.id, 'needs attention', '--needs-you')
+  const report = runCall(
+    A,
+    sent.sessionId,
+    'holis',
+    'report',
+    holi.id,
+    'needs attention',
+    '--needs-you',
+  )
   await entered.promise
   setActive(B)
   setActive(A)
@@ -443,7 +464,8 @@ it('uses the original host presentation lease and immutable notification navigat
   expect((await report).status).toBe(200)
   expect(notifications).toHaveLength(before)
   expect(
-    (await machineCall(A, 'holis', 'report', holi.id, 'fresh attention', '--needs-you')).status,
+    (await runCall(A, sent.sessionId, 'holis', 'report', holi.id, 'fresh attention', '--needs-you'))
+      .status,
   ).toBe(200)
   expect(notifications).toHaveLength(before + 1)
   setActive(B)
