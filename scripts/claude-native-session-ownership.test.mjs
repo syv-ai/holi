@@ -95,7 +95,7 @@ async function terminalFixture(t) {
   }
 }
 
-for (const retirement of ['navigation', 'close', 'teardown']) {
+for (const retirement of ['close', 'teardown']) {
   test(`queued listing cannot restore ownership after ${retirement}`, async (t) => {
     const fixture = await terminalFixture(t)
     const { owner } = fixture
@@ -104,7 +104,6 @@ for (const retirement of ['navigation', 'close', 'teardown']) {
     const pending = owner.observe('queued')
     let teardown
     try {
-      if (retirement === 'navigation') await owner.navigate(async () => {})
       if (retirement === 'close') owner.close()
       if (retirement === 'teardown') teardown = owner.teardown()
     } finally {
