@@ -696,12 +696,16 @@ describe('Pi background runs', () => {
     })
     expect(calls).toEqual(['claude', 'pi'])
   })
-  it('hands no Pi run to another agent to attach, also once it has left the list', async () => {
+  it('hands no Pi run to another agent, also once it has left the list', async () => {
     const opened: unknown[] = []
+    const handed: string[] = []
     const table = agentCapabilities({
       presentationLease: () => () => true,
       sessions: {
         open: async (args: unknown) => (opened.push(args), { ok: true, terminalId: 't1' }),
+        respawn: async (id: string) => (handed.push(`respawn ${id}`), { ok: true }),
+        duplicate: async (id: string) => (handed.push(`duplicate ${id}`), { ok: true }),
+        message: async (id: string) => void handed.push(`message ${id}`),
       } as never,
       own: { has: () => false, hasPast: async () => false } as never,
       jobs: { has: () => false, sessions: () => [] } as never,
@@ -716,7 +720,9 @@ describe('Pi background runs', () => {
         sessions: () => [],
         ran: (id: string) => id === 'aaaa1111',
         launch: async () => ({ ok: false as const, message: '' }),
-        message: async () => {},
+        message: async () => {
+          throw new Error('no running Pi session')
+        },
         reply: () => null,
       },
     })
@@ -724,6 +730,9 @@ describe('Pi background runs', () => {
       params(raw: unknown): unknown
       run(ctx: CapabilityContext, args: never): Promise<unknown>
     }
+    const respawn = table['agent.respawn'] as typeof open
+    const duplicate = table['agent.duplicate'] as typeof open
+    const message = table['agent.message'] as typeof open
     const ctx = { remote: 'owner/vault' } as CapabilityContext
     expect(await open.run(ctx, open.params({ attach: 'aaaa1111' }) as never)).toMatchObject({
       ok: false,
@@ -733,6 +742,20 @@ describe('Pi background runs', () => {
       ok: true,
     })
     expect(opened).toEqual([{ attach: 'bbbb2222' }])
+
+    const hand = (id: string) => [
+      respawn.run(ctx, respawn.params({ id }) as never),
+      duplicate.run(ctx, duplicate.params({ id }) as never),
+      message.run(ctx, message.params({ session: id, text: 'go on' }) as never),
+    ]
+    expect(await Promise.allSettled(hand('aaaa1111'))).toMatchObject([
+      { value: { ok: false } },
+      { value: { ok: false } },
+      { status: 'rejected' },
+    ])
+    expect(handed).toEqual([])
+    await Promise.all(hand('bbbb2222'))
+    expect(handed.sort()).toEqual(['duplicate bbbb2222', 'message bbbb2222', 'respawn bbbb2222'])
   })
 
   it('refuses TUI attach, restart, and duplicate for managed Pi sessions', async () => {

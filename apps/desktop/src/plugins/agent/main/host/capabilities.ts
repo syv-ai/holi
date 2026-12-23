@@ -230,6 +230,8 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
     message: `Only a Claude Code session can be ${verb} from Holi.`,
   })
 
+  const piOwning = (id: string) => (deps.pi?.ran(id) === true ? deps.pi : null)
+
   const stop = async (id: string, retiredOkay = false): Promise<ActionResult> => {
     if (deps.jobs.has(id)) return deps.jobs.stop(id)
     if (deps.own.has(id)) return deps.own.stop(id)
@@ -348,7 +350,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           return started.ok ? { ok: true, terminalId: started.terminalId } : started
         }
         if (args.attach !== undefined && deps.jobs.has(args.attach)) return jobOnly
-        if (args.attach !== undefined && deps.pi?.ran(args.attach) === true) {
+        if (args.attach !== undefined && piOwning(args.attach) !== null) {
           return { ok: false, message: 'Pi background sessions have no TUI to attach to.' }
         }
         if (args.attach !== undefined && deps.own.has(args.attach)) {
@@ -721,11 +723,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             'This session takes messages in its terminal only.',
           )
         }
-        if (deps.pi?.sessions().some((item) => item.id === session)) {
-          await deps.pi.message(session, text)
-        } else {
-          await deps.sessions.message(session, text)
-        }
+        await (piOwning(session) ?? deps.sessions).message(session, text)
         return { ok: true }
       },
       text: () => 'sent',
@@ -769,7 +767,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         const lease = deps.presentationLease()
         if (!live(ctx) || !lease()) return notOpen
         if (deps.jobs.has(id)) return jobOnly
-        if (deps.pi?.sessions().some((session) => session.id === id)) {
+        if (piOwning(id) !== null) {
           return { ok: false, message: 'Pi background sessions cannot be restarted from a TUI.' }
         }
         if (deps.own.has(id)) {
@@ -800,7 +798,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         const lease = deps.presentationLease()
         if (!live(ctx) || !lease()) return notOpen
         if (deps.jobs.has(id)) return jobOnly
-        if (deps.pi?.sessions().some((session) => session.id === id)) {
+        if (piOwning(id) !== null) {
           return { ok: false, message: 'Pi background sessions cannot be duplicated from a TUI.' }
         }
         return deps.own.has(id)
