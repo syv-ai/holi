@@ -29,7 +29,8 @@ import {
   type ScheduledSendNotice,
 } from '../shared/scheduled-send'
 
-const SCHEDULED_SEND_TICK_MS = 20_000
+/** @public */
+export const SCHEDULED_SEND_TICK_MS = 20_000
 
 export const googleMain: MainPlugin = {
   info: GOOGLE_INFO,

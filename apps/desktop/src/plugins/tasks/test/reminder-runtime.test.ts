@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DeliveredLog } from '../main/reminders/delivered-log'
-import { createReminderRuntime } from '../main/reminders/runtime'
+import { createReminderRuntime, REMINDER_TICK_MS } from '../main/reminders/runtime'
 import type { Delivered, VaultTasks } from '../main/reminders/sweep'
 import type { RemindersEvent } from '../main/reminders/types'
 
@@ -138,5 +138,79 @@ describe('createReminderRuntime', () => {
     resolveAll([firingVault()])
     await flush()
     expect(events).toHaveLength(0)
+  })
+
+  it('checks at start and once more each interval', async () => {
+    vi.useFakeTimers()
+    const all = vi.fn(async (): Promise<VaultTasks[]> => [])
+    const rt = createReminderRuntime({
+      corpus: { all },
+      notifier: { fire: () => {} },
+      delivered: makeDelivered(),
+    })
+    rt.start()
+    expect(all).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS - 1)
+    expect(all).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(all).toHaveBeenCalledTimes(2)
+    rt.close()
+  })
+
+  it('leaves no timer running after close', () => {
+    vi.useFakeTimers()
+    const rt = createReminderRuntime({
+      corpus: { all: async () => [] },
+      notifier: { fire: () => {} },
+      delivered: makeDelivered(),
+    })
+    rt.start()
+    rt.close()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('runs one loop when started twice, and none when started after close', async () => {
+    vi.useFakeTimers()
+    const all = vi.fn(async (): Promise<VaultTasks[]> => [])
+    const rt = createReminderRuntime({
+      corpus: { all },
+      notifier: { fire: () => {} },
+      delivered: makeDelivered(),
+    })
+    rt.start()
+    rt.start()
+    expect(all).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+    expect(all).toHaveBeenCalledTimes(2)
+    rt.close()
+    rt.start()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('logs a check that cannot read the tasks and checks again at the next interval', async () => {
+    vi.useFakeTimers()
+    const events: RemindersEvent[] = []
+    const failure = new Error('vaults unreadable')
+    const all = vi
+      .fn<() => Promise<VaultTasks[]>>()
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValue([firingVault()])
+    const log = vi.fn()
+    const rt = createReminderRuntime({
+      now: () => NOW,
+      corpus: { all },
+      notifier: { fire: (e) => events.push(e) },
+      delivered: makeDelivered(),
+      log,
+    })
+    rt.start()
+    await flush()
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls[0]![0]).toContain(failure.message)
+    expect(events).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(events).toHaveLength(1)
+    rt.close()
   })
 })

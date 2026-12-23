@@ -13,7 +13,8 @@ import { writePluginSettings } from '../../../main/vault/settings'
 import { createGoogleAccounts, type GoogleAccountsManager } from '../main/accounts'
 import { createClientStore } from '../main/credentials'
 import { createGoogleAccountsManager } from '../main/electron'
-import { googleMain } from '../main/index'
+import { googleMain, SCHEDULED_SEND_TICK_MS } from '../main/index'
+import { getGoogleOwner } from '../main/owner'
 import { GOOGLE_SCOPES } from '../main/session'
 import { GoogleTokenStore } from '../main/token-store'
 import { createVaultAccounts } from '../main/vault-accounts'
@@ -214,6 +215,23 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     expect(await r.call(B, 'agendaCached', WINDOW)).toEqual(other)
     await r.enter(A)
     expect(await r.call(A, 'agendaCached', WINDOW)).toEqual(agenda)
+  })
+
+  it('checks scheduled sends at activation and each interval until the vault stops', async () => {
+    const r = await rig()
+    const owner = await getGoogleOwner(dir, testCredentials)
+    const runDue = vi.spyOn(owner.scheduledSends, 'runDue')
+    const checks = () => runDue.mock.calls.filter(([remote]) => remote === A).length
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    await r.enter(A)
+    expect(checks()).toBe(1)
+    await vi.advanceTimersByTimeAsync(SCHEDULED_SEND_TICK_MS - 1)
+    expect(checks()).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(checks()).toBe(2)
+    await r.host.stop(A)
+    await vi.advanceTimersByTimeAsync(SCHEDULED_SEND_TICK_MS)
+    expect(checks()).toBe(2)
   })
 
   it('preserves unlinked markers and purges only an owned connection', async () => {

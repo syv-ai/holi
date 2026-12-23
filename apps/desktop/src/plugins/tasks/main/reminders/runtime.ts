@@ -5,6 +5,9 @@ import { localNow, sweep } from './sweep'
 import type { VaultTasks } from './sweep'
 import type { RemindersEvent } from './types'
 
+/** @public */
+export const REMINDER_TICK_MS = 60_000
+
 export interface ReminderRuntime {
   start(): void
   close(): void
@@ -17,11 +20,13 @@ export interface ReminderRuntimeDeps {
   delivered: DeliveredLog
   tickMs?: number
   viewerLogin?: () => string | null
+  log?: (message: string) => void
 }
 
 export function createReminderRuntime(deps: ReminderRuntimeDeps): ReminderRuntime {
   const now = deps.now ?? localNow
-  const tickMs = deps.tickMs ?? 60_000
+  const tickMs = deps.tickMs ?? REMINDER_TICK_MS
+  const log = deps.log ?? ((message: string) => console.warn(`[reminders] ${message}`))
   let closed = false
   let clock: MachineClock | null = null
 
@@ -44,7 +49,11 @@ export function createReminderRuntime(deps: ReminderRuntimeDeps): ReminderRuntim
 
   return {
     start() {
-      clock = startMachineClock({ everyMs: tickMs, check: tick })
+      if (closed || clock !== null) return
+      clock = startMachineClock({
+        everyMs: tickMs,
+        check: () => tick().catch((error: unknown) => log(`check failed: ${String(error)}`)),
+      })
     },
     close() {
       closed = true
