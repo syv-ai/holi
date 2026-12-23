@@ -87,7 +87,7 @@ and how it went. Older records do not hold the clock moment a run was started fo
   clock, and dropping it would lose the files or mail it names. It stays held.
 - Put a batch back when the start it was taken for is refused after all. Not built. A batch put
   back must not bring back events that an approval change discarded, must merge with events heard
-  since, and must tell a refusal from a cancelled start. The batch is taken later instead: by
+  since, and must tell a refusal from a cancelled start. The batch is read later instead: by
   `fire`, after its own question has passed and nothing is left that can refuse the start.
 
 ## Decision
@@ -104,6 +104,8 @@ Consequences.
 
 The previous start is the latest started record in the automation's history (`latestStarted`),
 so a start that failed to launch does not count, and neither does a run whose session failed.
+An event start is also held by the last launch made for its batch, whatever came of it
+([ADR 0062](0062-what-comes-once-waits-for-its-start.md)).
 
 The gap is measured in one of two ways (`startsTooSoon` in `packages/shared/src/schedule.ts`,
 beside the two constants):
@@ -140,13 +142,15 @@ for the next start. The router no longer holds any part of the rule.
 
 A batch of events is asked about in that one place too. The check only asks the trigger router
 whether a batch is due and hands the start to `fire`. `fire` asks `refusalOf` with a fresh read of
-the automation's state, and takes the batch from the router (`take`, which hands it over) only
-after that answer, the stop of an idle previous session and the approval check have all passed,
+the automation's state, and reads the batch from the router only after that answer, the stop
+of an idle previous session and the approval check have all passed,
 right before it launches. After awaited prerequisites, final admission samples fresh time and
 live sessions, checks ownership and awake continuity, rechecks missed-run eligibility for
 clock starts, and asks the refusal rule again. A successful record's `at` and `lastRun` use
-that same admission time. Suspension after dispatch does not cancel launch ownership.
-An event start that `fire` refuses changes nothing: no record, no `lastRun`, and the batch
+that same admission time. Suspension after dispatch does not cancel launch ownership. The
+batch is removed once the run has started
+([ADR 0062](0062-what-comes-once-waits-for-its-start.md)). An event start that `fire` refuses
+changes nothing: no record, no `lastRun`, and the batch
 stays held with whatever was heard since. It is asked about again at every check.
 
 The parser's check of one `cron` line stays as it was, as early feedback.
@@ -160,9 +164,11 @@ minutes ago. Repeats of it merge into one record, as ADR 0050 describes. A refus
 
 `lastRun` is where the next check looks for moments from. A clock moment that left a record
 moves it, whether the moment ran, failed to launch or was refused, so a refused moment is skipped
-and not run later. A launch that threw is a failed launch like any other. A Run now or an event
-start moves it only when a run started. One that was refused or failed to launch leaves it alone:
-moving it made a clock moment just before it disappear without a record.
+and not run later. A refused `at` time is the exception: it leaves no record and waits
+([ADR 0062](0062-what-comes-once-waits-for-its-start.md)). A launch that threw is a failed launch
+like any other. A Run now or an event start moves it only when a run started. One that was refused
+or failed to launch leaves it alone: moving it made a clock moment just before it disappear
+without a record.
 
 A start that stops before it launches for another reason writes nothing, whatever asked for it:
 the automation was turned off or changed meanwhile, the idle previous session could not be
@@ -180,8 +186,9 @@ Runs an automation loses to the floor:
   finds it up to 09:05:59 and runs when the first check to find it comes at 09:06:00.
 - A clock moment less than five minutes after an event run or a Run now. A daily 09:00 automation
   that a file event started at 08:57 does not run at 09:00.
-- An `at` time less than five minutes after an event run or a Run now. It is the automation's
-  only clock moment, so it never runs.
+- An `at` time less than five minutes after an event run or a Run now is not lost to the floor:
+  it waits, and runs once the floor has passed unless its `catch-up` window is shorter than the
+  wait ([ADR 0062](0062-what-comes-once-waits-for-its-start.md)).
 - The moment after a run made up for a missed one, when the two starts are less than five minutes
   apart: woken at 09:07 with `*/10`, the 09:00 moment runs at 09:07 and the 09:10 moment is
   skipped.
@@ -200,9 +207,11 @@ Starts that are closer than five minutes all the same:
 - A gap measured from a start can be up to 59 seconds short of five minutes, because whole
   minutes are compared: an event run started at 09:00:59 and a clock run at 09:05:00.
 - Run now in the app starts at once, however recent the previous start.
-- A start that failed to launch, and a run whose session failed, is not a previous start. So an
-  automation whose session fails each time can still start once a minute from a list of times a
-  minute apart, and `holi schedules run` can start it again right away.
+- A run whose session failed is not a previous start for any start, and neither is a start that
+  failed to launch, except that a batch waits five minutes after a launch made for it
+  ([ADR 0062](0062-what-comes-once-waits-for-its-start.md)). So an automation whose session
+  fails each time can still start once a minute from a list of times a minute apart, and
+  `holi schedules run` can start it again right away.
 
 A batch of events starts at the first check after the floor that finds the automation free. A
 clock moment that comes due first takes the start, and the batch waits another floor. Beside a
@@ -212,7 +221,7 @@ this decision. After an event run, each clock moment falls inside the floor and 
 as long as a new batch is waiting each time the floor has passed.
 
 A refusal does not lose a batch, and neither does a previous session that could not be stopped
-or an approval that could not be confirmed: the batch is taken after all three. During a
+or an approval that could not be confirmed: the batch is read after all three. During a
 temporary Google account lookup failure, a previously held batch is retained only while the
 current schedule, provider and Holi identity still match the approved fingerprint. Such an
 unconfirmed automation receives no new events or interest, does not sweep or move a consumed
@@ -220,10 +229,12 @@ watermark, and cannot launch. Its batch becomes routable only when the same acco
 is verified again. Confirmed missing accounts, disabled or invalid schedules, changed provider
 or Holi approval, and detach discard held causes. Changing another automation's approval
 resets only that automation and does not prune an unrelated unconfirmed batch. For an
-unchanged, verified approval, a batch is lost only with a start that got as far as launching.
-A launch that failed leaves a failed record that names the events. A start cancelled while it launched, by turning the automation off or changing
-its approval, discards them as that change does anyway. So does a start whose approval could not
-be read again after the launch, and a started run whose record could not be written.
+unchanged, verified approval, a launch that failed leaves a failed record that names the
+events, and the batch stays for the next try
+([ADR 0062](0062-what-comes-once-waits-for-its-start.md)). So does a start whose approval could
+not be read again after the launch, and a started run whose record could not be written, when
+the session could be stopped. A start cancelled while it launched, by turning the automation off
+or changing its approval, discards the events as that change does anyway.
 
 Nothing bounds how long a batch is held or how large it grows while the automation stays on and
 its start keeps being refused. The run that finally starts names the first few events and counts

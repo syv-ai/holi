@@ -272,6 +272,50 @@ export function dueRun(when: ScheduleWhen, since: Date, now: Date): Date | null 
   return next !== null && next.getTime() <= now.getTime() ? next : null
 }
 
+function latestOfCron(cron: Cron, since: Date, now: Date, next: typeof nextCronTime): Date | null {
+  const end = now.getTime()
+  const after = (from: number): number => next(cron, new Date(from))?.getTime() ?? Infinity
+  const walkedTo = (from: number, limit: number): [last: number, beyond: number] => {
+    let last = from
+    let later = after(last)
+    while (later > last && later <= limit) {
+      last = later
+      later = after(last)
+    }
+    return [last, later > last ? later : Infinity]
+  }
+  let lo = after(since.getTime())
+  if (!(lo <= end)) return null
+  let hi = end
+  while (hi - lo >= 60_000) {
+    const mid = lo + Math.floor((hi - lo) / 2)
+    let later = after(mid)
+    if (later <= mid) {
+      const [last, beyond] = walkedTo(later, mid)
+      lo = Math.max(lo, last)
+      later = beyond
+    }
+    if (later <= end) lo = later
+    else hi = mid
+  }
+  return new Date(lo)
+}
+
+export function latestDueRun(
+  when: ScheduleWhen,
+  since: Date,
+  now: Date,
+  next: typeof nextCronTime = nextCronTime,
+): Date | null {
+  if (when.kind === 'at') return dueRun(when, since, now)
+  let latest: Date | null = null
+  for (const cron of when.crons) {
+    const found = latestOfCron(cron, since, now, next)
+    if (found !== null && (latest === null || found.getTime() > latest.getTime())) latest = found
+  }
+  return latest
+}
+
 export function nextRun(when: ScheduleWhen, now: Date): Date | null {
   if (when.kind === 'at') return when.local.getTime() > now.getTime() ? when.local : null
   return nextOfCrons(when.crons, now)
