@@ -136,31 +136,51 @@ export interface ScheduleSummary {
   live?: { id: string; state: SessionSummary['state'] }
 }
 
-const stamp = (raw: unknown): raw is string =>
-  typeof raw === 'string' && !Number.isNaN(Date.parse(raw))
+const storedTime = (raw: unknown): raw is string =>
+  typeof raw === 'string' && !Number.isNaN(Date.parse(raw)) && new Date(raw).toISOString() === raw
 
-const textOrAbsent = (raw: unknown): boolean => raw === undefined || typeof raw === 'string'
+const text = (raw: unknown): boolean => typeof raw === 'string'
 
-const RUN_TRIGGERS: readonly unknown[] = ['schedule', 'manual', 'event'] satisfies RunTrigger[]
-const RUN_OUTCOMES: readonly unknown[] = [
-  'started',
-  'skipped',
-  'failed',
-] satisfies RunRecord['outcome'][]
+const RUN_TRIGGERS: Record<RunTrigger, true> = { schedule: true, manual: true, event: true }
+const RUN_OUTCOMES: Record<RunRecord['outcome'], true> = {
+  started: true,
+  skipped: true,
+  failed: true,
+}
+const named =
+  (names: Record<string, true>) =>
+  (raw: unknown): boolean =>
+    typeof raw === 'string' && Object.hasOwn(names, raw)
 
-function isRunRecord(raw: unknown): raw is RunRecord {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return false
+type RequiredKey<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T]
+type Reads<K extends PropertyKey> = Record<K, (raw: unknown) => boolean>
+
+const RUN_NEEDS: Reads<RequiredKey<RunRecord>> = {
+  at: storedTime,
+  trigger: named(RUN_TRIGGERS),
+  outcome: named(RUN_OUTCOMES),
+}
+const RUN_MAY_HOLD: Reads<Exclude<keyof RunRecord, RequiredKey<RunRecord>>> = {
+  jobId: text,
+  message: text,
+  cause: text,
+  finishedAt: storedTime,
+  kept: (raw) => raw === true,
+}
+
+function runRecordOf(raw: unknown): RunRecord | null {
+  if (raw === null || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
-  return (
-    stamp(r['at']) &&
-    RUN_TRIGGERS.includes(r['trigger']) &&
-    RUN_OUTCOMES.includes(r['outcome']) &&
-    textOrAbsent(r['jobId']) &&
-    textOrAbsent(r['message']) &&
-    textOrAbsent(r['cause']) &&
-    (r['finishedAt'] === undefined || stamp(r['finishedAt'])) &&
-    (r['kept'] === undefined || r['kept'] === true)
+  if (!Object.entries(RUN_NEEDS).every(([key, reads]) => reads(r[key]))) return null
+  const unread = new Set(
+    Object.entries(RUN_MAY_HOLD)
+      .filter(([key, reads]) => r[key] !== undefined && !reads(r[key]))
+      .map(([key]) => key),
   )
+  if (unread.size === 0) return r as unknown as RunRecord
+  return Object.fromEntries(
+    Object.entries(r).filter(([key]) => !unread.has(key)),
+  ) as unknown as RunRecord
 }
 
 export function parseSchedulesFile(raw: unknown): SchedulesFile {
@@ -172,11 +192,13 @@ export function parseSchedulesFile(raw: unknown): SchedulesFile {
     for (const [path, value] of Object.entries(vault as Record<string, unknown>)) {
       if (value === null || typeof value !== 'object') continue
       const v = value as Record<string, unknown>
-      const runs = Array.isArray(v['runs']) ? (v['runs'] as unknown[]).filter(isRunRecord) : []
+      const runs = Array.isArray(v['runs'])
+        ? (v['runs'] as unknown[]).flatMap((run) => runRecordOf(run) ?? [])
+        : []
       schedules[path] = {
         ...(typeof v['approved'] === 'string' ? { approved: v['approved'] } : {}),
-        ...(stamp(v['approvedAt']) ? { approvedAt: v['approvedAt'] } : {}),
-        ...(stamp(v['lastRun']) ? { lastRun: v['lastRun'] } : {}),
+        ...(storedTime(v['approvedAt']) ? { approvedAt: v['approvedAt'] } : {}),
+        ...(storedTime(v['lastRun']) ? { lastRun: v['lastRun'] } : {}),
         ...momentsSinceOf(v['momentsSince']),
         runs,
       }
@@ -191,9 +213,9 @@ function momentsSinceOf(raw: unknown): Pick<ScheduleState, 'momentsSince'> {
   const r = raw as Record<string, unknown>
   const out: Partial<Record<MomentSource, string>> = {}
   const task = r['task']
-  if (stamp(task)) out['task'] = task
+  if (storedTime(task)) out['task'] = task
   for (const [source, value] of Object.entries(r)) {
-    if (source.startsWith('calendar:') && stamp(value))
+    if (source.startsWith('calendar:') && storedTime(value))
       (out as Record<string, string>)[source] = value
   }
   return { momentsSince: out }
