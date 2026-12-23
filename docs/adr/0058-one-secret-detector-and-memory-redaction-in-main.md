@@ -166,7 +166,8 @@ alone only those that sit entirely on lines the old text already has. A key bloc
 redacted when it has a blank line inside it or when its `BEGIN` line is already on disk. Its
 callers:
 
-- `remember`: `MEMORY.md` or the topic note, and the archive when older lines move into it.
+- `remember`: `MEMORY.md` or the topic note. The lines it moves to the archive are redacted the
+  same way, as one text with nothing on disk, and written by `archiveMoved`.
 - `revise`: the file with the old line struck and the new one added.
 - `forget`: the file without the line.
 - `saveFile` for `memory`, which is `holis.save` from the page. The hash it answers is of the text
@@ -177,8 +178,10 @@ typed. `Holis.create` writes an empty `MEMORY.md`. Nothing else in the Holis plu
 Holi's memory.
 
 `memoryEntry` and `withLineEdited` still redact in `packages/shared`, so the entry `remember`
-builds and the page's own preview are redacted before `writeMemory` sees them. Redacting twice
-changes nothing: a marker already in the text is left as it is.
+builds and the page's own preview are redacted before `writeMemory` sees them. A marker already in
+the text is left as it is. The text around it is read again, piece by piece between the markers,
+so a second pass can still replace something: a credential that only shows once a fact's lines are
+joined, and in rare cases text that read differently before the first marker stood there.
 
 **What the caller is told.** `remember`, `revise` and `forget` list the lines they redacted in
 their answer ([ADR 0068](0068-a-memory-command-says-what-it-redacted.md)); the page reloads the

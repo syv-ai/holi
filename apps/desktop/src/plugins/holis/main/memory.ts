@@ -100,40 +100,61 @@ export interface MemoryWrite {
   said: string
   redacted: RedactedLine[]
   more: number
+  rephrase: { topic: string | null } | null
+}
+
+interface AddedLine {
+  index: number
+  redacted: boolean
 }
 
 const REDACTED_MAX_BYTES = 8 * 1024
 const ARCHIVE_FILE = `${MEMORY_TOPICS_DIR}/${MEMORY_ARCHIVE}.md`
 
-function memoryWrite(said: string, lines: readonly RedactedLine[]): MemoryWrite {
+function memoryWrite(
+  said: string,
+  lines: readonly RedactedLine[],
+  topic: string | null = null,
+): MemoryWrite {
   const seen = new Set<string>()
   const redacted: RedactedLine[] = []
   let size = 0
   let more = 0
+  let rephrase: MemoryWrite['rephrase'] = null
   for (const { file, line, given } of lines) {
     const key = `${file}\n${line}`
     if (seen.has(key)) continue
     seen.add(key)
     const shown = fenceNotes(line, file, '')
-    size += Buffer.byteLength(shown)
-    if (size > REDACTED_MAX_BYTES) more++
-    else redacted.push({ file: shownFile(file), line: shown, given })
+    const bytes = Buffer.byteLength(shown)
+    if (size + bytes > REDACTED_MAX_BYTES) {
+      more++
+      continue
+    }
+    size += bytes
+    redacted.push({ file: shownFile(file), line: shown, given })
+    if (given && !line.includes('~~')) rephrase = { topic }
   }
-  return { said, redacted, more }
+  return { said, redacted, more, rephrase }
 }
 
-function builtEntry(
-  fact: string,
-  date: string,
-  until?: string,
-): { entry: string; given: string | undefined } {
-  const built = memoryEntry(fact, date, until)
-  const entry = redactSecrets(built)
-  return {
-    entry,
-    given: entry !== built || redactSecrets(fact) !== fact ? entry : undefined,
+function lineAt(
+  written: readonly string[],
+  given: readonly string[],
+  index: number,
+): string | undefined {
+  if (written.length === given.length) return written[index]
+  const after = given.length - 1 - index
+  const tail = given.slice(index + 1)
+  if (tail.every((line, n) => written[written.length - after + n] === line)) {
+    return written[written.length - 1 - after]
   }
+  return given.slice(0, index).every((line, n) => written[n] === line) ? written[index] : undefined
 }
+
+const lastLine = (text: string): number => text.split('\n').length - 2
+
+const noteOf = (file: string): string => file.slice(MEMORY_TOPICS_DIR.length + 1, -'.md'.length)
 
 const fail = (err: unknown): never => {
   if (err instanceof CapabilityError) throw err
@@ -215,17 +236,19 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     path: string,
     text: string,
     before: string,
-    given?: string,
+    added?: AddedLine,
   ): Promise<{ text: string; redacted: { line: string; given: boolean }[] }> {
     const written = redactAddedLines(text, before)
     await writeText(root, path, written)
-    const added = given !== undefined && written.split('\n').includes(given) ? [given] : []
     const changed = written === text ? [] : linesNotIn(written, text)
+    const own =
+      added === undefined ? undefined : lineAt(written.split('\n'), text.split('\n'), added.index)
+    const told = own !== undefined && (added?.redacted === true || changed.includes(own))
     return {
       text: written,
-      redacted: [...new Set([...added, ...changed])].map((line) => ({
+      redacted: [...new Set([...(told ? [own] : []), ...changed])].map((line) => ({
         line,
-        given: line === given,
+        given: told && line === own,
       })),
     }
   }
@@ -310,17 +333,22 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
       try {
         assertWritable(args.topic)
         const date = memoryDate(today)
-        const { entry, given } = builtEntry(args.fact, date, args.until)
+        const entry = memoryEntry(args.fact, date, args.until)
+        const redacted = redactSecrets(args.fact) !== args.fact
         const path = await fileFor(root, dir, args.topic)
         const file = path.slice(dir.length + 1)
         const before = await readText(root, path)
         const { text, added } = addMemoryEntry(before, entry)
         if (!added) return memoryWrite('already remembered', [])
         if (args.topic !== undefined) {
-          const written = await writeMemory(root, path, text, before, given)
+          const written = await writeMemory(root, path, text, before, {
+            index: lastLine(text),
+            redacted,
+          })
           return memoryWrite(
             `remembered in ${args.topic}`,
             written.redacted.map((line) => ({ file, ...line })),
+            noteOf(file),
           )
         }
         const budget = fitMemoryBudget(text, entry, date)
@@ -329,7 +357,10 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
         }
         const moved = redactedLines(budget.moved)
         await archiveMoved(root, dir, moved, date)
-        const written = await writeMemory(root, path, budget.text, before, given)
+        const written = await writeMemory(root, path, budget.text, before, {
+          index: lastLine(budget.text),
+          redacted,
+        })
         return memoryWrite(
           budget.moved.length > 0
             ? `remembered; ${budget.moved.length} older moved to the archive`
@@ -362,17 +393,21 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
         const path = await fileFor(root, dir, args.topic)
         const file = path.slice(dir.length + 1)
         const text = await readText(root, path)
-        const { entry, given } = builtEntry(args.fact, date)
-        const written = await writeMemory(
-          root,
-          path,
-          supersedeMemoryEntry(text, asWritten(text, args.find), entry, date),
+        const next = supersedeMemoryEntry(
           text,
-          given,
+          asWritten(text, args.find),
+          memoryEntry(args.fact, date),
+          date,
         )
+        const old = text.split('\n')
+        const written = await writeMemory(root, path, next, text, {
+          index: next.split('\n').findIndex((line, n) => line !== old[n]) + 1,
+          redacted: redactSecrets(args.fact) !== args.fact,
+        })
         return memoryWrite(
           'revised',
           written.redacted.map((line) => ({ file, ...line })),
+          args.topic === undefined ? null : noteOf(file),
         )
       } catch (err) {
         return fail(err)

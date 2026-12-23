@@ -123,12 +123,18 @@ const hitLine = (h: MemoryHit): string => `${h.file}\t${h.line}`
 const REDACTED_NEXT =
   'What looked like a credential in your fact was replaced before the line was saved. If it was none, say it another way with revise.'
 
-const memoryWriteLines = ({ said, redacted, more }: MemoryWrite): string =>
+const memoryWriteLines = ({ said, redacted, more, rephrase }: MemoryWrite): string =>
   [
     said,
     ...redacted.map((r) => ['redacted', r.given ? 'given' : 'older', r.file, r.line].join('\t')),
     ...(more > 0 ? [`redacted\tmore\t${more}`] : []),
-    ...(redacted.some((r) => r.given) ? [REDACTED_NEXT] : []),
+    ...(rephrase === null
+      ? []
+      : [
+          rephrase.topic === null
+            ? REDACTED_NEXT
+            : `${REDACTED_NEXT} Add --topic "${rephrase.topic}".`,
+        ]),
   ].join('\n')
 
 export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {

@@ -751,11 +751,11 @@ describe('memory', () => {
       expect(archive).not.toContain(value(1))
     })
 
-    const texts = holiCapabilities({ holis, changed: () => {}, now: () => today })
     const ask = async (
       name: 'holis.remember' | 'holis.revise' | 'holis.forget',
       params: Record<string, string>,
     ): Promise<{ answer: MemoryWrite; printed: string[] }> => {
+      const texts = holiCapabilities({ holis, changed: () => {}, now: () => today })
       const answer = (await calls()(name, params)) as MemoryWrite
       return { answer, printed: texts[name].text?.(answer).split('\n') ?? [] }
     }
@@ -790,6 +790,140 @@ describe('memory', () => {
       }
     })
 
+    const begin = '-----BEGIN ' + 'PRIVATE KEY-----'
+    const end = '-----END ' + 'PRIVATE KEY-----'
+    const body = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'
+    const tail = 'BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj'
+
+    it.each([
+      {
+        door: 'revise, the fact opens a key block a later line closes',
+        memory: `- 2026-10-01 · Prices in DKK\n- 2026-10-02 · Net 30\n- 2026-10-03 · ${tail} ${end} was the key\n`,
+        call: () =>
+          ask('holis.revise', {
+            find: 'Prices in DKK',
+            fact: `password: ${value(1)} key starts ${begin} ${body}`,
+          }),
+      },
+      {
+        door: 'revise, with a credential only the joined line shows inside the block',
+        memory: `- 2026-10-01 · Prices in DKK\n- 2026-10-02 · Net 30\n- 2026-10-03 · ${tail} ${end} was the key\n`,
+        call: () =>
+          ask('holis.revise', {
+            find: 'Prices in DKK',
+            fact: `key starts ${begin} ${body} password:\n${value(1)}`,
+          }),
+      },
+      {
+        door: 'remember, the fact closes a key block a line on disk opened',
+        memory: `- 2026-10-01 · key starts ${begin} ${body}\n- 2026-10-02 · Prices in DKK\n`,
+        call: () =>
+          ask('holis.remember', { fact: `${tail} ${end} and password: ${value(1)} done` }),
+      },
+      {
+        door: 'remember, the same with a credential only the joined line shows',
+        memory: `- 2026-10-01 · key starts ${begin} ${body}\n- 2026-10-02 · Prices in DKK\n`,
+        call: () =>
+          ask('holis.remember', { fact: `password:\n${value(1)} then ${tail} ${end} done` }),
+      },
+    ])(
+      'keeps a merged key block out of the file and the answer: $door',
+      async ({ memory, call }) => {
+        await approved()
+        await writeHoli({ memory })
+        const { answer, printed } = await call()
+        const held = await readFile(join(root, dir, 'MEMORY.md'), 'utf8')
+        for (const text of [value(1), body, tail]) expect(held).not.toContain(text)
+        await expectWritten(answer, [value(1), body, tail])
+        expect(answer.redacted.map((line) => line.given)).toEqual([true])
+        expect(printed).toHaveLength(3)
+      },
+    )
+
+    it('keeps a merged key block out of a topic note and the answer', async () => {
+      await approved()
+      await mkdir(join(root, dir, 'memory'), { recursive: true })
+      await writeFile(
+        join(root, dir, 'memory/nordlys.md'),
+        `- 2026-10-01 · key starts ${begin} ${body}\n- 2026-10-02 · Prices in DKK\n`,
+      )
+      const { answer } = await ask('holis.remember', {
+        fact: `${tail} ${end} and password: ${value(1)} done`,
+        topic: 'nordlys',
+      })
+      expect(answer.redacted.map((line) => line.given)).toEqual([true])
+      await expectWritten(answer, [value(1), body, tail])
+    })
+
+    it('answers the line of a fact whose credential only the joined line shows', async () => {
+      await approved()
+      const { answer, printed } = await ask('holis.remember', { fact: split(1) })
+      expect(answer.redacted.map((line) => line.given)).toEqual([true])
+      await expectWritten(answer, [value(1)])
+      expect(printed).toHaveLength(3)
+    })
+
+    it('answers the line a run gave before an older line and before the archive', async () => {
+      const lines = Array.from({ length: MEMORY_MAX_LINES + 1 }, (_, n) =>
+        n === 0 ? `- 2026-01-01 · password: ${value(1)}` : `- 2026-01-02 · fact ${n}`,
+      )
+      await approved()
+      await writeHoli({
+        memory: `${lines.join('\n')}\n- 2026-01-03 · demo password: ${value(2)} \n`,
+      })
+      const { answer } = await ask('holis.remember', { fact: `password: ${value(3)}` })
+      expect(answer.redacted.map(({ file, given }) => ({ file, given }))).toEqual([
+        { file: 'MEMORY.md', given: true },
+        { file: 'MEMORY.md', given: false },
+        { file: 'memory/archive.md', given: false },
+      ])
+      await expectWritten(answer, [value(1), value(2), value(3)])
+    })
+
+    it('names the topic in the next step of a topic note, by the file it wrote', async () => {
+      await approved()
+      const { answer, printed } = await ask('holis.remember', {
+        fact: `password: ${value(1)}`,
+        topic: 'Kunde A',
+      })
+      expect(answer).toMatchObject({
+        redacted: [{ file: 'memory/Kunde%20A.md', given: true }],
+        rephrase: { topic: 'Kunde A' },
+      })
+      expect(printed.at(-1)).toContain('--topic "Kunde A"')
+      const revised = await ask('holis.revise', {
+        find: 'password',
+        fact: `pwd: ${value(2)}`,
+        topic: 'Kunde A',
+      })
+      expect(revised.answer.rephrase).toEqual({ topic: 'Kunde A' })
+    })
+
+    it('gives no next step for a line revise cannot find again', async () => {
+      await approved()
+      const { answer, printed } = await ask('holis.remember', {
+        fact: `password: ${value(1)} ~~was hunter~~ now`,
+      })
+      expect(answer).toMatchObject({ redacted: [{ given: true }], rephrase: null })
+      expect(printed).toHaveLength(2)
+    })
+
+    it('leaves one line too long to answer out and still answers the ones after it', async () => {
+      const lines = Array.from({ length: MEMORY_MAX_LINES + 5 }, (_, n) =>
+        n === 0
+          ? `- 2026-01-01 · ${'x'.repeat(9000)} password: ${value(1)}`
+          : n < 6
+            ? `- 2026-01-01 · db ${n} password: ${value(1)}`
+            : `- 2026-01-02 · fact ${n}`,
+      )
+      await approved()
+      await writeHoli({ memory: `${lines.join('\n')}\n` })
+      const { answer } = await ask('holis.remember', { fact: 'One more' })
+      expect(answer.more).toBe(1)
+      expect(answer.redacted.length).toBeGreaterThan(0)
+      await expectWritten(answer, [value(1)])
+    })
+
     it('prints one tabbed line for the fact a run gave, and a next step after it', async () => {
       await approved()
       const { answer, printed } = await ask('holis.remember', {
@@ -813,7 +947,7 @@ describe('memory', () => {
       const before = await memory()
       const { answer, printed } = await ask('holis.remember', { fact: `password: ${value(2)}` })
       expect(await memory()).toBe(before)
-      expect(answer).toMatchObject({ redacted: [], more: 0 })
+      expect(answer).toMatchObject({ redacted: [], more: 0, rephrase: null })
       expect(printed).toEqual([answer.said])
     })
 

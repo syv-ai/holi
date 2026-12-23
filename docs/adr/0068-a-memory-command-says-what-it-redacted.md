@@ -44,7 +44,18 @@ For where a listed line is taken from:
 - The line the command built from the fact. Main's write redacts the text again, as one text, and
   catches what the built line still held (a label on one line and its value on the next, once they
   are joined). The answer would then hold a value the file does not.
-- The written text only.
+- The line the command built, passed through the detector once more so that it is already as
+  written. Tried. The detector reads the text between markers piece by piece, so the marker of the
+  extra pass changes what the write then sees: a key block from a `BEGIN` in the fact to an `END`
+  on disk was no longer matched and was stored in plain, and a few facts lost text that was no
+  secret. What is written must not depend on this change.
+- The written text only, with the files written exactly as before this change.
+
+For how the run's own line is known in the written text:
+
+- By being equal to the built line. The write changes that line whenever it redacts it further or
+  merges it with others, and the run's own line is then told as an older one.
+- By its place: last for `remember`, after the struck line for `revise`.
 
 For a fact whose redacted line is already in the file ("already remembered"):
 
@@ -64,7 +75,9 @@ For a long list:
 
 - Answer every line. The CLI door spills an answer over 16 KiB to a file, and the run then reads a
   notice in place of `remembered`.
-- Stop at a size and count the rest.
+- Stop at the first line that does not fit and count the rest. One long line moved to the archive
+  would hide every shorter one after it.
+- Keep to a size, leave out a line that does not fit and count it.
 
 For the page's save (`holis.save`):
 
@@ -83,46 +96,62 @@ For the page's save (`holis.save`):
 - `redacted`, a list of `{ file, line, given }`. `file` is the path inside the Holi's folder,
   percent-encoded as shown file names are. `line` is a line of the file after the write, in its
   `memory` block, which trims it and defuses the three tags as for every line a command prints.
-  `given` is true for the line that holds the fact this call gave. The list is empty when nothing
-  was redacted.
+  `given` is true for the line of the written text that stands where this call put its fact. The
+  list is empty when nothing was redacted.
 - `more`, how many redacted lines are not in the list.
+- `rephrase`, `null` or `{ topic }`: set when a `given` line is listed that `revise` can find
+  again, with the name of the topic note it is in, or `null` for `MEMORY.md`.
 
-**Every listed line is read off the written text.** `remember` and `revise` build their line with
-`memoryEntry` and pass it through the detector once more as one line (`builtEntry`), so the line
-they add is already as main writes it, and they know whether the detector changed the fact.
-`writeMemory`, which writes `MEMORY.md` and the topic notes, lists two kinds of line, both taken
-from the text it wrote: the built line of a redacted fact when the written text holds it
-(`given`), and each line of the written text that the text it was given does not have. A line is
-listed once. The archive is written by `archiveMoved`; `remember` lists each moved line that
-redaction changed, in the form the archive gets, ` · moved <date>` included.
+**What is written does not change.** The three commands write the same bytes as before this
+record; only the answer is new.
 
-**The list stops at 8 KiB** of fenced lines (`REDACTED_MAX_BYTES`), the fact's own line first, and
-`more` counts the rest.
+**Every line `writeMemory` lists is read off the text it wrote.** `writeMemory` writes `MEMORY.md`
+and the topic notes. It lists each line of the written text that the text it was given does not
+have. `remember` and `revise` also tell it where their new line is (last, or after the struck
+line) and whether the detector changed the fact as given. The line of the written text at that
+place is listed as `given` when the detector changed the fact or the write changed that line. The
+place is found by counting lines: from the end when the lines after it are unchanged, from the
+start when the lines before it are, so a line the write merged into a key block with its
+neighbours is still found. When lines changed on both sides of it and the number of lines with
+them, the place is not known and the changed lines are listed without a `given` one. A line is
+listed once.
+
+The archive is written by `archiveMoved`. `remember` lists each moved line that redaction changed,
+in the form the archive gets, ` · moved <date>` included; these are built by the function the
+archive is written with and not read back from it.
+
+**The list keeps to 8 KiB** of fenced lines (`REDACTED_MAX_BYTES`). The fact's own line comes
+first, then other lines of the same file, then the archive's. A line that does not fit is left out
+and counted in `more`, and the lines after it are still tried.
 
 **What each door answers:**
 
-- `remember`: the new line when the fact was redacted, under `MEMORY.md`, `given`.
-- `remember --topic`: the same, under `memory/<topic>.md`.
-- A fact that is already remembered, in its redacted form too: nothing is written and `redacted`
-  is empty.
-- `revise`: the new line when the fact was redacted, `given`, and the struck line when striking it
-  redacted a credential it still held in plain. A struck line that already held a marker is not
-  listed.
+- `remember`: the new line when it holds something redacted, under `MEMORY.md`, `given`.
+- `remember --topic`: the same, under `memory/<topic>.md`, with the topic in `rephrase`.
+- A fact that is already remembered, in its redacted form too: nothing is written, `redacted` is
+  empty and `rephrase` is `null`.
+- `revise`: the new line when it holds something redacted, `given`, and the struck line when
+  striking it redacted a credential it still held in plain. A struck line that already held a
+  marker is not listed.
 - `forget`: nothing of its own. It lists a line only when its write changed one, which is the
   file's last line losing trailing space, as ADR 0058 describes. `remember` and `revise` list that
   line too when they trim it.
 - The archive move: each older line that was redacted on its way out of `MEMORY.md`, under
-  `memory/archive.md`. That name stands for the archive: a move too large for one file also fills
-  dated archives, and a line an archive already holds is not written again.
+  `memory/archive.md`. That name stands for the archive: a move that does not fit in the room the
+  archive has left also fills dated archives, and a line an archive already holds is not written
+  again.
 - `holis.save`: unchanged, `{ ok, hash }` with the hash of the text as written. The Memory tab of a
   Holi's page shows the saved line with its marker.
 
+**`rephrase` is `null` for a `given` line with `~~` in it.** `revise` and `forget` pass over every
+line that holds `~~`, so the next step would lead nowhere.
+
 **The CLI prints it.** After `said` comes one line for each entry: `redacted`, then `given` or
 `older`, the file and the fenced line, separated by tabs. A `more` above zero adds a line of
-`redacted`, `more` and the count. When a `given` line is listed, a last line says that a part of
-the fact was replaced and that `revise` says it another way. With nothing redacted the output is
-`said` alone, as before. With `--json` the three commands print the object for every call, where
-they printed a string.
+`redacted`, `more` and the count. When `rephrase` is set, a last line says that a part of the fact
+was replaced and that `revise` says it another way, with `--topic` and the note's name for a topic
+note. With nothing redacted the output is `said` alone, as before. With `--json` the three
+commands print the object for every call, where they printed a string.
 
 This replaces the paragraph "What the caller is told is unchanged" of ADR 0058. The rest of that
 record stands.
@@ -135,11 +164,19 @@ struck line, marker included, in the memory until it is archived.
 The answer of the three commands is an object and no longer a string, in `--json` output as well.
 They are on the CLI door only.
 
-The same fact given twice is one line also when main's write would have redacted more of it than
-`memoryEntry` did: the line is compared in the form it is written.
+A listed line is what the file holds. When the detector caught a credential in part, the part it
+missed is in the file and so in the answer: the command's output now shows it, where before only
+the file did. The same holds for a credential in plain on a line the write merged with the new
+one.
 
 Two facts that differ only in a redacted value of one length are one line, and the second is
 answered `already remembered` with nothing listed. That was so before and is not told.
+
+The same fact given twice is two lines when the write redacts more of it than `memoryEntry` did
+(a label on one line and its value on the next). That was so before.
+
+`rephrase` can be set for a line `revise` still refuses: when another line of the file holds the
+same text, `revise` finds two and refuses.
 
 The prompt's memory rules do not mention the `redacted` lines; the line the CLI prints is what a
 run is told.
