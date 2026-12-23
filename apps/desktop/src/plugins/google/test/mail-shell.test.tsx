@@ -1402,7 +1402,8 @@ test.each(
     await screen.findByText('Checking invitation link…')
     await user.click(screen.getByRole('button', { name: reply }))
     const editor = await screen.findByRole('textbox', { name: 'Message' })
-    await user.type(editor, 'My unsent reply')
+    await user.click(editor)
+    await user.paste('My unsent reply')
 
     if (offPage) {
       await user.click(screen.getByRole('button', { name: 'Load more' }))
@@ -1448,7 +1449,9 @@ test.each(
 
     if (!offPage) {
       await user.click(screen.getByRole('button', { name: 'Search' }))
-      await user.type(screen.getByLabelText('Search mail'), 'subject:workshop{Enter}')
+      await user.click(screen.getByLabelText('Search mail'))
+      await user.paste('subject:workshop')
+      await user.keyboard('{Enter}')
       expect(await screen.findByText(searchHit.subject)).toBeVisible()
       expect(queryToast(/thread is no longer available/i)).not.toBeNull()
       expectWithdrawn()
@@ -2784,9 +2787,12 @@ test.each([
       .mockRejectedValueOnce(new Error('annotation read failed'))
       .mockResolvedValueOnce({ 'retry-thread': 'yellow-star' })
     const user = userEvent.setup()
-    render(<MailShell />)
-    const retry = await screen.findByRole('button', { name: 'Retry marker' })
-    await waitFor(() => expect(mailMarkersMock).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      render(<MailShell />)
+    })
+    const inbox = screen.getByRole('list', { name: 'Inbox' })
+    const retry = within(inbox).getByRole('button', { name: 'Retry marker' })
+    expect(mailMarkersMock).toHaveBeenCalledTimes(1)
     retry.focus()
     expect(retry).toHaveFocus()
 

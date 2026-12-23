@@ -1,5 +1,7 @@
 import { useAtomValue } from 'jotai'
 import { useState } from 'react'
+import { runRuleReasonText } from '@holi/shared'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { activeRemoteAtom, type PluginStore } from '@/plugin-api'
@@ -85,11 +87,16 @@ export function AgentConsent({
           )}
           <p>Changing the agent provider or these rules requires approval again.</p>
           {approvalError !== undefined && (
-            <p role="alert" className="text-xs text-pretty text-destructive">
-              {approvalError}
-            </p>
+            <Alert variant="destructive">
+              <AlertTitle>
+                {row.agentApproval?.refused
+                  ? 'Holi refuses these rules'
+                  : 'Agent access is unavailable'}
+              </AlertTitle>
+              <AlertDescription>{runRuleReasonText(approvalError)}</AlertDescription>
+            </Alert>
           )}
-          {token !== undefined && (
+          {token !== undefined && token !== '' && (
             <p className="break-all font-mono text-muted-foreground">Approval reference: {token}</p>
           )}
           {error !== null && (

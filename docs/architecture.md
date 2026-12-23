@@ -398,9 +398,25 @@ that, and `test/plugin-boundary.test.ts` holds main. Work a plugin does at a tim
 machine (automations, scheduled send, task reminders) runs on the one clock that module
 offers, `startMachineClock` ([ADR 0048](adr/0048-one-machine-clock.md)); what each does
 on a check is its own. Automations lazily load Electron power events during activation;
-their scheduler owns the per-automation missed-run policy and awake polling tolerance
-([ADR 0054](adr/0054-a-moment-found-within-a-grace-is-on-time.md)). A plugin's renderer reaches its
-main side only through capabilities that open the `ui` door: the `cap.run` mutation,
+their scheduler owns per-automation missed-run policy and awake polling tolerance
+([ADR 0054](adr/0054-a-moment-found-within-a-grace-is-on-time.md)). The independent start
+spacing rule is in [ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md).
+Its strictly-less-than-120-seconds on-time spacing classification is independent of
+ADR 0054's inclusive 60-second `none` eligibility within an uninterrupted awake attachment.
+Successful clock runs record their actual due occurrence in the additive `scheduledAt`
+field, including late runs; only legacy records missing the field reconstruct a moment
+from the schedule. A present invalid value does not enable that fallback. Final admission
+rechecks the current schedule, provider, Holi and account readiness, approved state,
+fresh time, live sessions, ownership, awake continuity and clock eligibility after awaited
+prerequisites; it takes a held event batch only immediately before dispatch.
+Successful timestamps share that admission time, and power changes after dispatch do not
+cancel launch ownership. A temporary Google account lookup failure prevents routing,
+interest, sweeps and launches but retains already-held causes while the current schedule,
+provider and Holi identity still match the approved fingerprint. Verified removal,
+disablement, invalidity or approval changes discard them, as does detach; an unrelated
+approval update does not prune them. Only the same verified approval restores routing.
+A plugin's renderer reaches its main side only through capabilities that open the `ui`
+door: the `cap.run` mutation,
 called through `capClient<typeof table>(namespace)`, which offers just those verbs with
 their types read from the table (params cross as JSON, results by structured clone).
 Plugins call each other the same way, each typing only the slice it calls, and a
@@ -503,7 +519,9 @@ iframe; see [ADR 0020](adr/0020-community-render-source-displays.md). Its backen
 owned runs through the configured agent only after separate vault/install/provider-bound approval.
 A private route lease on the existing bridge supplies a serve-generation credential, never a
 vault CLI token or privileged frame API. Server closure revokes that route; plugin disablement,
-installation replacement and approval revocation also drain owned runs. See
+installation replacement and approval revocation also drain owned runs. The rules a plugin
+declares are read by the shared allow-list check before approval and before every launch
+([ADR 0063](adr/0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md)). See
 [ADR 0008](adr/0008-community-plugin-agent-delegation.md) and
 [community plugins](features/community-plugins.md#delegating-agent-runs). A seed
 contribution can own a path prefix (`owns`): the agent owns `.claude/`. Another plugin

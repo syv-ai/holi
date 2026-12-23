@@ -211,7 +211,7 @@ describe('parsePluginManifest', () => {
       name: 'Mailbox',
       version: '1.0.0',
       sidebar: { label: 'Mail', serve: ['node', 'server.mjs', '{port}'] },
-      agent: { allow: ['Read inbox messages'] },
+      agent: { allow: ['Read', 'Edit(mail/**)'] },
     }
     expect(parsePluginManifest(plugin).ok).toBe(true)
     expect(problems({ ...plugin, agent: { allow: [3] } })).toContain(
