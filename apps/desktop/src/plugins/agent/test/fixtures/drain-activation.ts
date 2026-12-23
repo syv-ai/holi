@@ -99,6 +99,7 @@ function activation(root: string, children: FixtureNative) {
   const holis = createHolis({
     store: jsonFileStore(join(root, 'approval-fixture.json'), parseHolisFile),
     provider: async (vault) => (await readVaultSettings(vault)).agentProvider,
+    vaultRun: async () => ({ holiCommands: true }),
     launch: async () => {
       throw new Error('Approval inspection must not launch')
     },

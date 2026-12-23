@@ -135,7 +135,7 @@ and `removeTree`. Each takes the vault root and a vault-relative path. `memory.t
 import nothing from `node:fs`.
 
 **The module's calls to the disk are one object.** `HoliDisk` names what `files.ts` asks of the
-disk (`exact`, `resolve`, `look`, `list`, `open`, `bytes`, `replace`, `create`, `copy`,
+disk (`exact`, `resolve`, `look`, `list`, `identity`, `open`, `bytes`, `replace`, `create`, `copy`,
 `makeFolder`, `remove`) and `nodeDisk` answers with `exactPath`, `node:fs` and `writeAtomic`.
 `holiFiles(disk)` builds the functions above on it, `holiMemory(files)` the memory commands and
 `createHolis({ files })` the rest, each with the real disk when given none. A test wraps
@@ -217,9 +217,11 @@ command start from it.
 `memory` on, so a send and an automation's run do not start.
 
 **A dated archive name that is anything but free is taken.** `setArchiveAside` asks `entryKind`
-for each name in turn. A regular file with the same bytes as `archive.md` is its copy and ends
-the search, any other entry, a link included, moves it to the next suffix, and a free name gets
-the exclusive copy. `addArchiveAside` creates exclusively and moves on when the name exists. No
+for each name in turn. A verified regular file with the same bytes as `archive.md` and a different filesystem
+identity is its independent copy and ends the search. `digestOf` compares the directory entry
+with the opened file and hashes that handle, not a second path-based stream. Any other entry,
+a link or hard-link alias included, moves it to the next suffix, and a free name gets the
+exclusive copy. `addArchiveAside` creates exclusively and moves on when the name exists. No
 link at a dated name refuses a `remember`, so the paths that can refuse (`MEMORY.md`,
 `archive.md` and `memory`) are all read before the first write.
 
@@ -285,8 +287,10 @@ Known limits:
   wrote the definition where the link led and still answered `linked`.
 - `removeTree`, `createText` and `copyExclusive` check immediately before their call and not
   after. A link that appears between that check and the call is followed: a remove deletes where
-  it leads. `copyExclusive` and `digestOf` read their source by its path, so a source swapped for
-  a link after the check is read. Measured in review: with `memory` a link around the copy and
+  it leads. `copyExclusive` reads its source by its path, so a source swapped for
+  a link after the check is read. `digestOf` hashes an opened regular file after comparing its
+  identity with the directory entry, but a transient ancestor link between path checks can still
+  redirect that open. Measured in review: with `memory` a link around the copy and
   a folder again after it, `remember` succeeds, the vault's full `archive.md` is replaced and its
   dated copy exists only where the link led.
 - `remove` compares what the person was shown with its own listing, not with the disk at the

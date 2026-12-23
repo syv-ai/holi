@@ -32,7 +32,8 @@ function watched<R>(step: Step, path: string, work: () => Promise<R>): Promise<R
 const disk: HoliDisk = {
   exact: (root, path) => real().exact(root, path),
   resolve: (path) => real().resolve(path),
-  bytes: (path) => real().bytes(path),
+  identity: (path) => real().identity(path),
+  bytes: (path, file) => real().bytes(path, file),
   look: (path) => watched('look', path, () => real().look(path)),
   list: (path) => watched('list', path, () => real().list(path)),
   open: (path) => watched('open', path, () => real().open(path)),
@@ -116,6 +117,7 @@ beforeEach(async () => {
     store: jsonFileStore(join(top, 'holis.json'), parseHolisFile),
     files,
     provider: async () => 'claude',
+    vaultRun: async () => ({ holiCommands: true }),
     launch: async () => ({ ok: true, sessionId: 'job1' }),
     emit: () => {},
     now: () => today,
@@ -311,9 +313,9 @@ describe('a dated archive name that cannot be read', () => {
     writeFileSync(join(root, dir, 'memory', 'archive.md'), 'x'.repeat(FILE_MAX + 1))
     writeFileSync(join(root, dir, 'MEMORY.md'), crowded(MEMORY_MAX_LINES * 2))
     seam.disk = {
-      bytes: (path) => {
+      bytes: (path, file) => {
         if (basename(path) === basename(taken)) throw new Error('EIO')
-        return nodeDisk.bytes(path)
+        return nodeDisk.bytes(path, file)
       },
     }
     await remember(root, dir, { fact: 'Nordlys pays in EUR' }, today)

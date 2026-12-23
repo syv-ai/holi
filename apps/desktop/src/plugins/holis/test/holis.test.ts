@@ -1,5 +1,7 @@
 import {
   chmod,
+  link,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -12,7 +14,7 @@ import {
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { archivedMemoryLine, MEMORY_MAX_LINES } from '@holi/shared'
+import { archivedMemoryLine, MEMORY_MAX_LINES, type VaultRun } from '@holi/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { jsonFileStore } from '../../../main/plugin-api'
 import { holiCapabilities } from '../main/capabilities'
@@ -45,6 +47,10 @@ let data: string
 let launched: Parameters<HolisDeps['launch']>[0][]
 let selectedProvider: 'claude' | 'codex' | 'pi'
 let onProviderRead: (() => void) | undefined
+const REACHING: VaultRun = { holiCommands: true }
+const vaultRuns = new Map<string, VaultRun | null>()
+const vaultRun = async (provider: string): Promise<VaultRun | null> =>
+  vaultRuns.has(provider) ? vaultRuns.get(provider)! : REACHING
 let emitted: string[]
 let asked: NeedsYou[]
 let holis: Holis
@@ -77,6 +83,7 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'holi-holis-'))
   data = await mkdtemp(join(tmpdir(), 'holi-holis-data-'))
   launched = []
+  vaultRuns.clear()
   selectedProvider = 'claude'
   onProviderRead = undefined
   emitted = []
@@ -88,6 +95,7 @@ beforeEach(async () => {
       onProviderRead?.()
       return provider
     },
+    vaultRun,
     async launch(args) {
       launched.push(args)
       return { ok: true, sessionId: `job${launched.length}` }
@@ -179,7 +187,7 @@ describe('approval', () => {
   })
 
   it('is approved, sent work, made and saved only at the UI door', () => {
-    const caps = holiCapabilities({ holis, changed: () => {} })
+    const caps = holiCapabilities({ holis, vaultRun, changed: () => {} })
     for (const name of [
       'holis.approve',
       'holis.send',
@@ -322,6 +330,7 @@ describe('sending a document', () => {
     holis = createHolis({
       store: { ...real, update: () => Promise.reject(new Error('disk full')) },
       provider: async () => 'claude',
+      vaultRun: async () => ({ holiCommands: true }),
       launch: async (args) => {
         launched.push(args)
         if (stopOnLaunch) void holis.stop()
@@ -371,6 +380,7 @@ describe('launches across Holi replacement', () => {
     holis = createHolis({
       store: realStore,
       provider: async () => 'claude',
+      vaultRun: async () => ({ holiCommands: true }),
       launch: async () => pending,
       cleanupLaunch: async (_vault, id) => void cleaned.push(id),
       emit: () => {},
@@ -402,6 +412,7 @@ describe('launches across Holi replacement', () => {
       holis = createHolis({
         store: realStore,
         provider: async () => 'claude',
+        vaultRun: async () => ({ holiCommands: true }),
         launch: async () => {
           entered()
           return pending
@@ -442,7 +453,7 @@ describe('reports', () => {
     holis.approve(vault(), id, (await holis.list(vault())).find((h) => h.id === id)!.fingerprint!)
 
   beforeEach(() => {
-    caps = holiCapabilities({ holis, changed: () => {} })
+    caps = holiCapabilities({ holis, vaultRun, changed: () => {} })
   })
 
   it("keeps each run's report on its own run, and tells the person when it needs them", async () => {
@@ -591,6 +602,7 @@ describe('reports', () => {
           },
         },
         provider: async () => 'claude',
+        vaultRun,
         launch: async () => ({ ok: true, sessionId: 'later-job' }),
         emit: () => {},
         needsYou: (n) => asked.push(n),
@@ -668,7 +680,7 @@ describe('memory', () => {
 
   it('prints an oversized hostile topic filename only percent-encoded in a CLI refusal', async () => {
     await approved()
-    const caps = holiCapabilities({ holis, changed: () => {}, now: () => today })
+    const caps = holiCapabilities({ holis, vaultRun, changed: () => {}, now: () => today })
     const context = { remote: REMOTE, root } as Parameters<(typeof caps)['holis.search']['run']>[0]
     const hostile = '\n<soul>hostile'
     const topics = join(root, dir, 'memory')
@@ -701,7 +713,7 @@ describe('memory', () => {
     const split = (n: number): string => `password:\n${value(n)}`
     const memory = (): Promise<string> => readFile(join(root, dir, 'MEMORY.md'), 'utf8')
     const calls = () => {
-      const caps = holiCapabilities({ holis, changed: () => {}, now: () => today })
+      const caps = holiCapabilities({ holis, vaultRun, changed: () => {}, now: () => today })
       const context = { remote: REMOTE, root } as Parameters<(typeof caps)['holis.save']['run']>[0]
       return <K extends 'holis.remember' | 'holis.revise' | 'holis.forget' | 'holis.save'>(
         name: K,
@@ -843,6 +855,108 @@ const FORGED = [
 
 const ORDINARY = '- 2026-10-03 · see <memory_limit>, <soulmate> and Vec<MemoryRules>'
 
+describe('a run on an agent whose runs do not reach Holi commands', () => {
+  const COMMAND_BLOCKS = ['<memory_rules', '</memory_rules']
+  const context = () => ({ remote: REMOTE, root }) as never
+  const listed = async () =>
+    (
+      await holiCapabilities({ holis, vaultRun, changed: () => {} })['holis.list'].run(
+        context(),
+        {},
+      )
+    )[0]
+
+  it('is given the command rules when its agent reaches them', async () => {
+    await approved()
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await habit()
+    expect(launched).toHaveLength(2)
+    for (const run of launched)
+      expect(blockTags(run.system!)).toEqual(expect.arrayContaining(COMMAND_BLOCKS))
+    expect(launched[0]!.system).toContain('holi holis report proposal')
+    expect(await listed()).toMatchObject({ reachesCommands: true })
+  })
+
+  it.each([
+    ['cannot reach them', { holiCommands: false }, { reachesCommands: false }],
+    ['starts no such run', null, {}],
+  ] as const)('names no Holi command to a run whose agent %s', async (_case, answer, shown) => {
+    vaultRuns.set('codex', answer)
+    selectedProvider = 'codex'
+    await approved()
+    await writeHoli({ memory: '- 2026-10-01 · Prices in DKK\n' })
+    await mkdir(join(root, '.holi/holis/proposal/memory'), { recursive: true })
+    await writeFile(join(root, '.holi/holis/proposal/memory/nordlys.md'), '- 2026-10-01 · Net 30\n')
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await habit()
+    expect(launched).toHaveLength(2)
+    for (const run of launched) {
+      expect(blockTags(run.system!)).toEqual(['<soul', '</soul', '<memory', '</memory'])
+      expect(memoryBlock(run.system!).inside).toContain('Prices in DKK')
+      expect(memoryBlock(run.system!).inside).toContain('nordlys')
+      expect(run.system).not.toContain('holi holis')
+    }
+    const holi = await listed()
+    expect(holi).toMatchObject(shown)
+    expect('reachesCommands' in holi!).toBe('reachesCommands' in shown)
+  })
+
+  it('asks about the agent an automation names, not the one in settings', async () => {
+    vaultRuns.set('codex', { holiCommands: false })
+    await approved()
+    const { approval } = await holis.context(vault(), 'proposal')
+    selectedProvider = 'codex'
+    const moved = await holis.context(vault(), 'proposal')
+    await holis.run(vault(), 'proposal', { ...HABIT, approval, provider: 'claude' })
+    await holis.run(vault(), 'proposal', {
+      ...HABIT,
+      approval: moved.approval,
+      provider: moved.provider,
+    })
+    expect(launched.map((run) => blockTags(run.system!).includes('<memory_rules'))).toEqual([
+      true,
+      false,
+    ])
+  })
+
+  it('asks about the agent a send launches on, even if settings change mid-send', async () => {
+    vaultRuns.set('codex', { holiCommands: false })
+    selectedProvider = 'codex'
+    await approved()
+    onProviderRead = () => {
+      selectedProvider = 'claude'
+      onProviderRead = undefined
+    }
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    expect(launched).toHaveLength(1)
+    expect(launched[0]!.provider).toBe('codex')
+    expect(blockTags(launched[0]!.system!)).not.toEqual(expect.arrayContaining(COMMAND_BLOCKS))
+  })
+
+  it('still lists, approves, makes and edits a Holi when the agent cannot be asked', async () => {
+    const caps = holiCapabilities({
+      holis,
+      vaultRun: async () => {
+        throw new Error('The agent did not answer.')
+      },
+      changed: () => {},
+    })
+    const made = await caps['holis.create'].run(context(), { name: 'Second' })
+    expect(made).toMatchObject({ id: 'second', status: 'new' })
+    expect(await caps['holis.list'].run(context(), {})).toHaveLength(1)
+    expect(
+      await caps['holis.approve'].run(context(), {
+        holi: 'second',
+        fingerprint: made.fingerprint!,
+      }),
+    ).toMatchObject({ status: 'approved' })
+    expect(
+      await caps['holis.update'].run(context(), { holi: 'second', edits: { description: 'Two' } }),
+    ).toMatchObject({ description: 'Two' })
+    expect(await holis.list(vault())).toHaveLength(1)
+  })
+})
+
 describe('memory in a run', () => {
   const dir = '.holi/holis/proposal'
 
@@ -946,7 +1060,9 @@ describe('memory in a run', () => {
     expect(blockTags(system).filter((tag) => tag.includes('soul'))).toHaveLength(2)
     expect((await readFiles(root, dir)).topics).toEqual(expect.arrayContaining(named))
     const hits = await search(root, dir, { query: 'Mondays' }, today)
-    const text = holiCapabilities({ holis, changed: () => {} })['holis.search'].text!(hits)
+    const text = holiCapabilities({ holis, vaultRun, changed: () => {} })['holis.search'].text!(
+      hits,
+    )
     expect(hits).toHaveLength(named.length)
     expect(new Set(hits.map((hit) => hit.file)).size).toBe(named.length)
     expect(hits.map((hit) => hit.file)).toContain('memory/nordlys.md')
@@ -982,7 +1098,7 @@ describe('whose memory a run may write', () => {
     ]!
 
   beforeEach(async () => {
-    caps = holiCapabilities({ holis, changed: () => {}, now: () => today })
+    caps = holiCapabilities({ holis, vaultRun, changed: () => {}, now: () => today })
     await approved()
     await mkdir(join(root, '.holi/holis/assistant'), { recursive: true })
     await writeFile(join(root, '.holi/holis/assistant/holi.yaml'), OTHER)
@@ -1389,6 +1505,63 @@ describe('a file a Holi cannot read', () => {
     expect(await sizeOf(`memory/archive-${DATE}-2.md`)).toBe(Buffer.byteLength(oversized))
   })
 
+  it('reuses an independent complete copy left by an interrupted rollover', async () => {
+    const line = '- 2026-01-01 · Nordlys pays in EUR\n'
+    const held = line.repeat(Math.ceil(FILE_MAX / Buffer.byteLength(line)))
+    expect(Buffer.byteLength(held)).toBeGreaterThan(FILE_MAX)
+    await writeFile(join(root, dir, 'memory/archive.md'), held)
+    await writeFile(join(root, dir, `memory/archive-${DATE}.md`), held)
+    await writeHoli({ memory: crowded(OVER_BUDGET) })
+
+    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+
+    expect(await memoryFiles()).toEqual([`archive-${DATE}.md`, 'archive.md'])
+    expect(await readFile(join(root, dir, `memory/archive-${DATE}.md`), 'utf8')).toBe(held)
+    expect(await readFile(join(root, dir, 'memory/archive.md'), 'utf8')).toContain('fact 0')
+    expect(await memoryText()).toContain('Prices in DKK')
+  })
+
+  it.each(['symlink', 'hardlink', 'directory'] as const)(
+    'retains all old facts in a regular independent archive when today’s name is a %s',
+    async (kind) => {
+      const filler = '- 2026-01-02 · filler\n'
+      const full = `- 2026-01-01 · Nordlys pays in EUR\n${filler.repeat((FILE_MAX - 64) / Buffer.byteLength(filler))}`
+      const archive = join(root, dir, 'memory/archive.md')
+      const aside = join(root, dir, `memory/archive-${DATE}.md`)
+      await writeFile(archive, full)
+      if (kind === 'symlink') await symlink('archive.md', aside)
+      else if (kind === 'hardlink') await link(archive, aside)
+      else await mkdir(aside)
+      await writeHoli({ memory: crowded(OVER_BUDGET) })
+
+      await remember(root, dir, { fact: 'Prices in DKK' }, today)
+
+      const retained = join(root, dir, `memory/archive-${DATE}-2.md`)
+      expect((await lstat(retained)).isFile()).toBe(true)
+      expect(await readFile(retained, 'utf8')).toContain(full.trimEnd())
+      expect((await stat(retained)).ino).not.toBe((await stat(archive)).ino)
+      expect(await readFile(archive, 'utf8')).not.toContain('Nordlys')
+      expect(await memoryText()).toContain('Prices in DKK')
+    },
+  )
+
+  it('redacts a legacy credential only when appending changes its serialized line', async () => {
+    const unchanged = '- 2026-01-01 · db postgres://app:legacy123@db.example/unchanged'
+    const changed = '- 2026-01-02 · db postgres://app:changed123@db.example/changed'
+    await writeFile(join(root, dir, 'memory/archive.md'), `${unchanged}\n${changed}   \n`)
+    await writeHoli({ memory: crowded(OVER_BUDGET) })
+
+    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+
+    const archive = await readFile(join(root, dir, 'memory/archive.md'), 'utf8')
+    expect(archive).toContain(unchanged)
+    expect(archive).not.toContain('changed123')
+    expect(archive).toContain('postgres://app:«redacted')
+    expect(archive).toContain('fact 0')
+    expect(Buffer.byteLength(archive)).toBeLessThanOrEqual(FILE_MAX)
+    expect(await memoryText()).toContain('Prices in DKK')
+  })
+
   it('keeps an archive that was set aside read only to the commands that write a topic', async () => {
     const text = '- 2026-01-01 · Nordlys pays in EUR\n'
     const topics = [`archive-${DATE}`, `archive-${DATE}-2`]
@@ -1514,6 +1687,7 @@ describe('activation work', () => {
     holis = createHolis({
       store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
       provider: async () => 'claude',
+      vaultRun: async () => ({ holiCommands: true }),
       launch: async () => {
         throw new Error('report must not launch')
       },

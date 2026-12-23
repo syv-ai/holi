@@ -27,6 +27,7 @@ beforeEach(async () => {
   holis = createHolis({
     store: holisStore(data, (level, _message, detail) => logged.push({ level, detail })),
     provider: async () => 'claude',
+    vaultRun: async () => ({ holiCommands: true }),
     launch: async () => ({ ok: true, sessionId: 'job1' }),
     emit: () => {},
     needsYou: () => {},
