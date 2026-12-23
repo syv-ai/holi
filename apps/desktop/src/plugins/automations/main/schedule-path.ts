@@ -2,10 +2,20 @@ import { lstat, realpath } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { quoteIdentifier, scheduleFileNameError } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
+import { CapabilityError } from '../../../main/plugin-api'
 
 export type SchedulePathFault = 'linked' | 'spelled' | 'unreadable'
 
 type SchedulePath = { abs: string } | { fault: SchedulePathFault; message: string; onDisk?: string }
+
+export class SchedulesFolderFault extends CapabilityError {
+  constructor(
+    readonly fault: SchedulePathFault,
+    message: string,
+  ) {
+    super('UNAVAILABLE', message)
+  }
+}
 
 async function refusal(root: string, path: string): Promise<SchedulePath> {
   const shown = quoteIdentifier(path)

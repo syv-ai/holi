@@ -39,7 +39,7 @@ import {
   type MomentSource,
   type RoutedSchedule,
 } from './router'
-import { schedulePath, type SchedulePathFault } from './schedule-path'
+import { schedulePath, SchedulesFolderFault, type SchedulePathFault } from './schedule-path'
 
 export interface SessionSummary {
   id: string
@@ -138,8 +138,15 @@ export interface ScheduleSummary {
   fault?: SchedulePathFault
 }
 
-const storedTime = (raw: unknown): raw is string =>
-  typeof raw === 'string' && !Number.isNaN(Date.parse(raw)) && new Date(raw).toISOString() === raw
+const DATE_TIME =
+  /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/
+
+function storedTime(raw: unknown): raw is string {
+  const parts = typeof raw === 'string' ? DATE_TIME.exec(raw) : null
+  if (parts === null || Number.isNaN(Date.parse(parts[0]))) return false
+  const [year, month, day] = parts.slice(1).map(Number) as [number, number, number]
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day
+}
 
 const text = (raw: unknown): boolean => typeof raw === 'string'
 
@@ -257,6 +264,7 @@ export interface SchedulerDeps {
   firstTickMs?: number
   closePollMs?: number
   log?: (msg: string) => void
+  warn?: (msg: string) => void
   onPowerChange(listener: (state: 'suspend' | 'resume') => void): () => void
 }
 
@@ -383,6 +391,9 @@ function statusOf(entry: FileEntry, state: ScheduleState | undefined): ScheduleS
 }
 
 function find(entries: readonly FileEntry[], ref: string): FileEntry {
+  for (const { fault, parsed } of entries) {
+    if (fault !== undefined && !parsed.ok) throw new SchedulesFolderFault(fault, parsed.error)
+  }
   const matches = entries.filter((e) => e.path === ref || scheduleSlug(e.path) === ref)
   const found = matches.find((e) => isScheduleFilePath(e.path)) ?? matches[0]
   if (found !== undefined) return found
@@ -409,6 +420,7 @@ function runPrompt(
 export function createScheduler(deps: SchedulerDeps): Scheduler {
   const now = deps.now ?? (() => new Date())
   const log = deps.log ?? ((msg: string) => console.log(`[schedules] ${msg}`))
+  const warn = deps.warn ?? log
   let attached: SchedulerVault | null = null
   let machineClock: MachineClock | null = null
   const firing = new Set<string>()
@@ -617,7 +629,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function one(vault: SchedulerVault, path: string): Promise<ScheduleSummary> {
     const found = (await list(vault)).find((s) => s.path === path)
-    if (found === undefined) throw new CapabilityError('NOT_FOUND', `${path} is gone`)
+    if (found === undefined)
+      throw new CapabilityError('NOT_FOUND', `${quoteIdentifier(path)} is gone`)
     return found
   }
 
@@ -970,7 +983,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (!valid(epoch) || attached !== vault || !continuouslyAwake()) return
     const fault = entries.find((entry) => entry.fault !== undefined)
     const faultNow = fault === undefined ? null : errorOf(fault)
-    if (faultNow !== null && faultNow !== faultSaid) log(`no automation runs: ${faultNow}`)
+    if (faultNow !== null && faultNow !== faultSaid) warn(`No automation runs: ${faultNow}`)
     faultSaid = faultNow
     const at = now()
     await closeMissed(vault, state, at).catch((err: unknown) =>
@@ -1153,6 +1166,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       for (const wake of [...sleepers]) wake()
       attached = null
       lastScan = null
+      faultSaid = null
       routed = []
       settling.clear()
       router.keep(new Set())
@@ -1333,6 +1347,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
     async save(vault, draft, path) {
       const epoch = activation
+      const folder = await schedulePath(vault.root, SCHEDULES_DIR)
+      if ('fault' in folder) throw new SchedulesFolderFault(folder.fault, folder.message)
       let target = path
       if (target !== undefined) {
         if (!isScheduleFilePath(target)) {
@@ -1348,8 +1364,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         for (let n = 2; taken.has(name); n++) name = `${slug}-${n}`
         target = `${SCHEDULES_DIR}/${name}.local.md`
       }
-      const folder = await schedulePath(vault.root, SCHEDULES_DIR)
-      const found = 'fault' in folder ? folder : await schedulePath(vault.root, target)
+      const found = await schedulePath(vault.root, target)
       if ('fault' in found) throw new CapabilityError('BAD_REQUEST', found.message)
       const file = found.abs
       const before =
@@ -1384,9 +1399,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     async remove(vault, ref) {
       const epoch = activation
       const entry = find(await readSchedules(vault.root), ref)
-      if (!entry.parsed.ok && entry.fault !== undefined) {
-        throw new CapabilityError('BAD_REQUEST', entry.parsed.error)
-      }
       await deps.store.read()
       assertActive(epoch)
       generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
