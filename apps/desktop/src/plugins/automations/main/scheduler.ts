@@ -867,7 +867,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         if (attached !== vault || !valid(epoch)) return
         const session = deps.sessions.sessions().find((s) => s.id === jobId)
         if (session?.outcome === 'failed' || session?.outcome === 'aborted') {
-          return await failRun(vault, path, jobId, session.error ?? `Pi session ${session.outcome}`)
+          return await failRun(
+            vault,
+            path,
+            jobId,
+            session.error ?? `The session ${session.outcome}.`,
+          )
         }
         if (session === undefined) return await finish(vault, path, jobId, false)
         if (session.state === 'needs-you') return
@@ -1137,7 +1142,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
                 vault,
                 path,
                 session.id,
-                session.error ?? `Pi session ${session.outcome}`,
+                session.error ?? `The session ${session.outcome}.`,
               )
             })
             .catch((err: unknown) => log(`failing ${session.id} failed: ${String(err)}`))
