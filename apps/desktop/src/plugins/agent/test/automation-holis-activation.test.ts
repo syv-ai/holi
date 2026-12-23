@@ -297,6 +297,7 @@ it('waits for disposer authority on a dependent-only disable and leaves populate
   adapters.run.mockImplementation(async (_bin, args) =>
     args.includes('--bg') ? 'backgrounded · feed1234 · Scout' : '[]',
   )
+  await writeVaultNote(roots[A], 'A')
   const sent = (await call(A, 'holis.send', { holi: scout.id, path: 'note.md' })) as {
     sessionId: string
   }
