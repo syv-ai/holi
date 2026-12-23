@@ -13,6 +13,8 @@ import {
   automationsAtom,
   automationsFaultAtom,
   automationsLoadedAtom,
+  canAddAutomationAtom,
+  lastReadAutomationsAtom,
   loadAutomationsAtom,
   selectAutomationAtom,
   type ScheduleSummary,
@@ -24,6 +26,7 @@ import { Button } from '@/components/ui/button'
 import { IconButton } from '@/composites/icon-button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Spinner } from '@/components/ui/spinner'
 
 const STATUS_BADGE = {
   on: { variant: 'success', label: 'Active' },
@@ -65,7 +68,9 @@ function Card({ a, current }: { a: ScheduleSummary; current: boolean }): React.J
 function List({ open }: { open: string }): React.JSX.Element {
   const all = useAtomValue(automationsAtom)
   const fault = useAtomValue(automationsFaultAtom)
+  const canAdd = useAtomValue(canAddAutomationAtom)
   const loaded = useAtomValue(automationsLoadedAtom)
+  const reading = loaded === 'loading'
   const reload = useSetAtom(loadAutomationsAtom)
   const select = useSetAtom(selectAutomationAtom)
   const [query, setQuery] = useState('')
@@ -88,14 +93,14 @@ function List({ open }: { open: string }): React.JSX.Element {
         <IconButton
           label="New automation"
           size="icon-xs"
-          disabled={fault !== null}
+          disabled={!canAdd}
           onClick={() => select('new')}
         >
           <Plus />
         </IconButton>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5">
-        {loaded === 'loading' && all.length === 0 ? (
+        {reading && fault === null && all.length === 0 ? (
           <div role="status" aria-label="Loading automations" className="flex flex-col gap-1.5">
             <Skeleton className="h-16" />
             <Skeleton className="h-16" />
@@ -112,7 +117,16 @@ function List({ open }: { open: string }): React.JSX.Element {
             <AlertTitle>Faulty schedules folder</AlertTitle>
             <AlertDescription>{fault}</AlertDescription>
             <AlertAction placement="below">
-              <Button size="sm" variant="secondary" onClick={() => void reload()}>
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-disabled={reading || undefined}
+                aria-busy={reading || undefined}
+                onClick={() => {
+                  if (!reading) void reload()
+                }}
+              >
+                {reading ? <Spinner aria-hidden="true" /> : null}
                 Retry
               </Button>
             </AlertAction>
@@ -130,7 +144,7 @@ function List({ open }: { open: string }): React.JSX.Element {
 }
 
 function Editor({ open }: { open: string }): React.JSX.Element {
-  const all = useAtomValue(automationsAtom)
+  const all = useAtomValue(lastReadAutomationsAtom)
   const faulty = useAtomValue(automationsFaultAtom) !== null
   const select = useSetAtom(selectAutomationAtom)
   const isNew = open === 'new' || open.startsWith('new:')

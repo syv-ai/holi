@@ -1,4 +1,4 @@
-import { lstat, readdir, realpath } from 'node:fs/promises'
+import { access, constants, lstat, readdir, realpath } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { quoteIdentifier, SCHEDULES_DIR, scheduleFileNameError } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
@@ -65,7 +65,9 @@ export async function listSchedulesFolder(
   const folder = await schedulePath(root, SCHEDULES_DIR)
   if ('fault' in folder) return new SchedulesFolderFault(folder.fault, folder.message)
   try {
-    return { abs: folder.abs, names: await readdir(folder.abs) }
+    const names = await readdir(folder.abs)
+    await access(folder.abs, constants.X_OK)
+    return { abs: folder.abs, names }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code ?? 'unknown error'
     if (code === 'ENOENT') return { abs: folder.abs, names: [] }

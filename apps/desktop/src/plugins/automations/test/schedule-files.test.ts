@@ -104,10 +104,9 @@ it('answers every call with the fault of a schedules folder that is a link, and 
 it('answers the fault of a file in place of the schedules folder, and leaves the file as it is', async () => {
   await writeFile(schedules(), FILE)
 
-  expect(await scheduler.list(vault())).toEqual({
-    fault: 'unreadable',
-    message: expect.any(String),
-  })
+  const list = await scheduler.list(vault())
+  expect(list).toEqual({ fault: 'unreadable', message: expect.any(String) })
+  expect((list as { message: string }).message).not.toContain(root)
   for (const call of [
     scheduler.save(vault(), DRAFT),
     scheduler.run(vault(), 'inbox'),
@@ -118,13 +117,20 @@ it('answers the fault of a file in place of the schedules folder, and leaves the
   expect(await readFile(schedules(), 'utf8')).toBe(FILE)
 })
 
-it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-  'answers a fault for a schedules folder it has no permission to list',
-  async () => {
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0).each([
+  ['list', 0o000],
+  ['enter', 0o600],
+])(
+  'answers a fault for a schedules folder it has no permission to %s, without the path of this machine',
+  async (_what, mode) => {
     await mkdir(schedules())
-    await chmod(schedules(), 0o000)
+    await writeFile(join(schedules(), 'inbox.local.md'), FILE)
+    await chmod(schedules(), mode)
     try {
-      expect(await scheduler.list(vault())).toMatchObject({ fault: 'unreadable' })
+      const list = await scheduler.list(vault())
+      expect(list).toEqual({ fault: 'unreadable', message: expect.any(String) })
+      expect((list as { message: string }).message).not.toContain(root)
+      expect(await refused(scheduler.save(vault(), DRAFT))).toMatchObject({ fault: 'unreadable' })
     } finally {
       await chmod(schedules(), 0o700)
     }

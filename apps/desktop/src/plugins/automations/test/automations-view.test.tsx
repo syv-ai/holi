@@ -1,9 +1,10 @@
-import { render, screen, within } from '@/test/render'
+import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
 import { AutomationsView } from '../renderer/automations-view'
+import { automationMenuEntriesAtom } from '../renderer/command-menu'
 import type { ScheduleList } from '../renderer/schedules-cap'
 import { automationEvents, automationsVault } from '../renderer/state'
 
@@ -20,6 +21,7 @@ vi.mock('@/lib/trpc', () => ({
 }))
 
 const REMOTE = 'syv/vault'
+const OTHER = 'syv/other'
 const FAULTY: ScheduleList = { fault: 'linked', message: 'The folder is a link.' }
 const FIXED: ScheduleList = {
   schedules: [
@@ -34,16 +36,27 @@ const FIXED: ScheduleList = {
   ],
 }
 
+function pending() {
+  let resolve!: (list: ScheduleList) => void
+  let reject!: (error: Error) => void
+  const answer = new Promise<ScheduleList>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  return { answer, resolve, reject }
+}
+
 function open(id: string) {
   const store = createStore()
   store.set(activeRemoteAtom, REMOTE)
-  onTestFinished(automationsVault(REMOTE, store))
+  const leave = automationsVault(REMOTE, store)
+  onTestFinished(leave)
   render(
     <Provider store={store}>
       <AutomationsView id={id} />
     </Provider>,
   )
-  return { store, list: screen.getByRole('complementary') }
+  return { store, leave, list: screen.getByRole('complementary') }
 }
 
 test('a faulty schedules folder shows its reason and no row, and Retry reads the list again', async () => {
@@ -76,4 +89,100 @@ test('a new automation being written survives a fault of the schedules folder', 
 
   await within(list).findByRole('alert')
   expect(screen.getByRole('textbox', { name: 'Automation name' })).toHaveValue('Digest')
+})
+
+test('unsaved edits of an automation survive a fault of the schedules folder', async () => {
+  const user = userEvent.setup()
+  answers.list = FIXED
+  const { store } = open('.holi/schedules/inbox.local.md')
+  await user.type(await screen.findByRole('textbox', { name: 'Instructions' }), 'Only invoices.')
+
+  for (const answer of [FAULTY, FIXED]) {
+    answers.list = answer
+    await act(async () => {
+      automationEvents['schedules']!({ remote: REMOTE, payload: null }, store)
+    })
+    expect(screen.queryAllByRole('alert')).toHaveLength(answer === FAULTY ? 1 : 0)
+    expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue('Only invoices.')
+  }
+})
+
+test('Retry keeps the notice and the focus while it reads', async () => {
+  const user = userEvent.setup()
+  answers.list = FAULTY
+  const { list } = open('list')
+  const retry = await within(list).findByRole('button', { name: 'Retry' })
+
+  const read = pending()
+  answers.list = read.answer
+  await user.click(retry)
+  expect(within(list).getByRole('alert')).toBeInTheDocument()
+  expect(retry).toHaveAttribute('aria-busy', 'true')
+  expect(retry).toHaveFocus()
+
+  await act(async () => read.resolve(FAULTY))
+  expect(retry).not.toHaveAttribute('aria-busy')
+  expect(retry).toHaveFocus()
+})
+
+test('an older read that answers last does not replace a newer one', async () => {
+  answers.list = FIXED
+  const { store, list } = open('list')
+  await within(list).findByRole('button', { name: /Sort the inbox/ })
+
+  const older = pending()
+  for (const answer of [older.answer, FIXED]) {
+    answers.list = answer
+    await act(async () => {
+      automationEvents['schedules']!({ remote: REMOTE, payload: null }, store)
+    })
+  }
+  await act(async () => older.resolve(FAULTY))
+
+  expect(within(list).queryByRole('alert')).toBeNull()
+  expect(within(list).getByRole('button', { name: /Sort the inbox/ })).toBeInTheDocument()
+})
+
+test.each(['answers', 'fails'])(
+  'a Retry that %s after a vault switch leaves the new vault alone',
+  async (end) => {
+    const user = userEvent.setup()
+    answers.list = FAULTY
+    const { store, leave, list } = open('list')
+    const retry = await within(list).findByRole('button', { name: 'Retry' })
+    const left = pending()
+    answers.list = left.answer
+    await user.click(retry)
+
+    const entered = pending()
+    answers.list = entered.answer
+    await act(async () => {
+      leave()
+      store.set(activeRemoteAtom, OTHER)
+      onTestFinished(automationsVault(OTHER, store))
+    })
+    await act(async () => {
+      if (end === 'answers') left.resolve(FAULTY)
+      else left.reject(new Error('gone'))
+    })
+    expect(within(list).queryByRole('alert')).toBeNull()
+    expect(within(list).getByRole('status')).toBeInTheDocument()
+
+    await act(async () => entered.resolve(FIXED))
+    expect(within(list).getByRole('button', { name: /Sort the inbox/ })).toBeInTheDocument()
+  },
+)
+
+test('the command menu offers a new automation only while the view does', async () => {
+  const user = userEvent.setup()
+  answers.list = FAULTY
+  const { store, list } = open('list')
+  const offered = () => store.get(automationMenuEntriesAtom).some((entry) => entry.id === 'new')
+  const notice = await within(list).findByRole('alert')
+  expect(offered()).toBe(false)
+
+  answers.list = FIXED
+  await user.click(within(notice).getByRole('button', { name: 'Retry' }))
+  await within(list).findByRole('button', { name: /Sort the inbox/ })
+  expect(offered()).toBe(true)
 })
