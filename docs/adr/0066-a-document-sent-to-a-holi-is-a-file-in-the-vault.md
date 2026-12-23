@@ -18,7 +18,7 @@ Three things followed while the feature is still hidden behind `HOLIS_READY`:
   first turn. A document's name syncs from other people, so it is not text this machine's
   person wrote or approved.
 - `/etc/passwd`, and a path to nothing, started a run of a Holi that accepts any document.
-- `accepts: kunder/**/*.md` matched `kunder/../.holi/holis/x/SOUL.md`, because a glob's `**`
+- `accepts: kunder/**/*.md` matched `kunder/../.holi/holis/<id>/SOUL.md`, because a glob's `**`
   takes `..` like any other folder name.
 
 [ADR 0056](0056-a-name-reaches-a-run-as-a-quoted-identifier.md) settled how a name is
@@ -26,7 +26,7 @@ written into an automation's first turn and listed this send as not changed.
 
 ## Options considered
 
-For a path the vault would spell otherwise (`a//b.md`, `./a.md`, `a/../b.md`):
+For a path the vault would spell otherwise (`<folder>//<name>.md`, `./<name>.md`, `<folder>/../<name>.md`):
 
 - Normalise it with `vaultRelPath` and go on. `..` is refused either way, but the run's
   record and the globs would then see a path other than the one that was sent, and nothing

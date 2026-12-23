@@ -1,0 +1,142 @@
+import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect, it, vi } from 'vitest'
+import { PRESETS } from '../main/harness/record'
+import { A, adapters, rig } from './activation-fixture'
+
+const RECORDER = (dir: string) => `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const readline = require('node:readline');
+const file = path.join(${JSON.stringify(dir)}, process.pid + '.json');
+const seen = { argv: process.argv.slice(2), lines: [] };
+const save = () => fs.writeFileSync(file, JSON.stringify(seen));
+save();
+const emit = (record) => process.stdout.write(JSON.stringify(record) + '\\n');
+if (seen.argv[0] === 'exec') {
+  emit({ type: 'turn.started' });
+  emit({ type: 'turn.completed' });
+  process.exit(0);
+}
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  seen.lines.push(line);
+  save();
+  const command = JSON.parse(line);
+  if (command.type === 'prompt') {
+    emit({ type: 'agent_start' });
+    emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop' } });
+    emit({ type: 'agent_settled' });
+  } else if (command.type === 'get_session_stats') {
+    emit({ type: 'response', id: command.id, success: true, data: {} });
+  }
+});
+`
+
+it("tells a Holi's run about Holi commands on the agents whose runs reach them", async () => {
+  const { enter, call, roots, userData } = await rig(undefined, undefined, true, {
+    retainedContexts: true,
+  })
+  const seen = join(userData, 'spawned')
+  const executable = join(userData, 'agent-recorder')
+  const person = join(userData, 'synthetic-codex-home')
+  await mkdir(seen)
+  await mkdir(person)
+  await writeFile(join(person, 'auth.json'), '{"fixture":"not a credential"}')
+  await writeFile(executable, RECORDER(seen))
+  await chmod(executable, 0o755)
+  await enter(A)
+  for (const id of ['pi', 'codex'] as const) {
+    await call(A, 'agent.harnessSave', {
+      harness: {
+        ...PRESETS.find((preset) => preset.id === id)!,
+        command: { bin: executable, args: [] },
+        ...(id === 'codex' ? { env: { CODEX_HOME: person } } : {}),
+      },
+    })
+  }
+  adapters.run.mockImplementation(async (_bin, args) =>
+    args.includes('--bg') ? 'backgrounded · abc12345 · Scout' : '[]',
+  )
+  await mkdir(join(roots[A], 'tilbud'))
+  await writeFile(join(roots[A], 'note.md'), 'A note.\n')
+  const holi = (await call(A, 'holis.create', {
+    name: 'Scout',
+    allow: ['Edit(tilbud/**)'],
+  })) as { id: string }
+
+  const spawned = async (): Promise<string[]> =>
+    Promise.all(
+      (await readdir(seen)).map(async (name) => {
+        const record = JSON.parse(await readFile(join(seen, name), 'utf8')) as {
+          argv: string[]
+          lines: string[]
+        }
+        return [...record.argv, ...record.lines].join('\n')
+      }),
+    )
+  const prompts: Record<string, string> = {}
+  const shown: Record<string, unknown> = {}
+  for (const provider of ['claude', 'pi', 'codex'] as const) {
+    await writeFile(join(roots[A], '.holi/settings/app.local.yaml'), `agentProvider: ${provider}\n`)
+    const [listed] = (await call(A, 'holis.list')) as {
+      provider: string
+      fingerprint: string
+      reachesCommands?: boolean
+    }[]
+    expect(listed!.provider).toBe(provider)
+    shown[provider] = listed!.reachesCommands
+    await call(A, 'holis.approve', { holi: holi.id, fingerprint: listed!.fingerprint })
+    const before = new Set(await spawned())
+    await call(A, 'holis.send', { holi: holi.id, path: 'note.md' })
+    if (provider === 'claude') {
+      prompts[provider] = adapters.run.mock.calls
+        .filter(([, args]) => args.includes('--bg'))
+        .map(([, args]) => args.join('\n'))
+        .at(-1)!
+      continue
+    }
+    await vi.waitFor(async () => {
+      const fresh = (await spawned()).filter(
+        (text) => !before.has(text) && text.includes('note.md'),
+      )
+      expect(fresh).toHaveLength(1)
+      prompts[provider] = fresh[0]!
+    })
+  }
+
+  const onCodex = (await call(A, 'holis.context', { holi: holi.id })) as {
+    approval: string
+    provider: string
+  }
+  expect(onCodex.provider).toBe('codex')
+  await writeFile(join(roots[A], '.holi/settings/app.local.yaml'), 'agentProvider: claude\n')
+  expect(
+    await call(A, 'holis.run', {
+      holi: holi.id,
+      approval: onCodex.approval,
+      provider: 'codex',
+      name: 'Digest',
+      prompt: 'Read the digest notes.',
+      allow: [],
+    }),
+  ).toMatchObject({ ok: true })
+  await vi.waitFor(async () => {
+    const named = (await spawned()).filter((text) => text.includes('Read the digest notes.'))
+    expect(named).toHaveLength(1)
+    prompts['named'] = named[0]!
+  })
+  expect(prompts['named']).toContain('<soul>')
+  expect(prompts['named']).not.toContain('<memory_rules>')
+
+  for (const provider of ['claude', 'pi', 'codex'] as const) {
+    expect(prompts[provider]).toContain(`You are the Holi \`${holi.id}\``)
+    expect(prompts[provider]).toContain('<soul>')
+  }
+  expect({
+    claude: prompts['claude']!.includes('<memory_rules>'),
+    pi: prompts['pi']!.includes('<memory_rules>'),
+    codex: prompts['codex']!.includes('<memory_rules>'),
+  }).toEqual({ claude: true, pi: true, codex: false })
+  expect(prompts['codex']).not.toContain('holi holis')
+  expect(shown).toEqual({ claude: true, pi: true, codex: false })
+})

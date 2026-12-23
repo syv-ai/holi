@@ -1,6 +1,12 @@
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import { shownPathOrNull, merge3, vaultRelPath, type VaultRelPath } from '@holi/shared'
+import {
+  shownPathOrNull,
+  merge3,
+  vaultRelPath,
+  type VaultRelPath,
+  type VaultRun,
+} from '@holi/shared'
 import {
   cap,
   CapabilityError,
@@ -26,6 +32,7 @@ import {
   hasBackground,
   hasJobs,
   isProviderId,
+  vaultRunOf,
   type AgentProvider,
   type ProviderId,
 } from '../provider'
@@ -298,6 +305,15 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             p.custom !== true,
           resumePicker: !hasBackground(p) && (p.refuses?.({ resume: 'pick' }) ?? null) === null,
         })),
+    }),
+
+    'agent.vaultRun': cap({
+      doors: ['ui'],
+      params: (raw) => ({ provider: providerParam(paramsObject(raw)) }),
+      run: async (_ctx, { provider }): Promise<VaultRun | null> => {
+        const wanted = provider ?? (await deps.defaultProvider())
+        return vaultRunOf(deps.providers().find((p) => p.id === wanted))
+      },
     }),
 
     'agent.terminals': cap({
