@@ -29,6 +29,23 @@ import {
   type SessionSummary,
 } from '../main/scheduler'
 
+const statFault = vi.hoisted(() => ({ path: '', code: '' }))
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return {
+    ...fs,
+    lstat: (...args: Parameters<typeof fs.lstat>) => {
+      if (statFault.code && args[0] === statFault.path) {
+        const code = statFault.code
+        statFault.code = ''
+        return Promise.reject(Object.assign(new Error('Cannot inspect schedule'), { code }))
+      }
+      return fs.lstat(...args)
+    },
+  }
+})
+
 let root: string
 let data: string
 const dirs: string[] = []
@@ -160,6 +177,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  statFault.code = ''
   for (const release of cleanupReleases.splice(0)) release()
   await scheduler.dispose()
   await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
@@ -1851,6 +1869,50 @@ describe('a start that launched and could not be kept', () => {
     expect(launched).toHaveLength(1)
     await scheduler.dispose().catch(() => {})
     scheduler = make()
+  })
+
+  it.each(['EIO', 'EACCES'])(
+    'retains a working run across %s inspecting its file and records it once after recovery',
+    async (code) => {
+      try {
+        await writeSchedule('inbox.local.md', 'at: "2026-10-08T10:02"')
+        await scheduler.enable(vault(), 'inbox')
+        unwritable = true
+        refusingStop = true
+        clock = at(10, 2)
+        await check(1)
+        const [before] = await scheduler.list(vault())
+        expect(before!.runs).toMatchObject([{ outcome: 'started', jobId: 'job1' }])
+        statFault.path = join(root, '.holi/schedules/inbox.local.md')
+        unwritable = false
+        await check(2, () => {
+          statFault.code = code
+        })
+        expect(launched).toHaveLength(1)
+        expect((await scheduler.list(vault()))[0]).toMatchObject({
+          runs: before!.runs,
+          live: { id: 'job1' },
+        })
+        statFault.code = ''
+        await check(2)
+        const stored = await jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile).read()
+        expect(stored[REMOTE]!['.holi/schedules/inbox.local.md']!.runs).toEqual(before!.runs)
+        expect(launched).toHaveLength(1)
+      } finally {
+        statFault.code = ''
+        await disposeWithItsUnstoppedSession()
+      }
+    },
+  )
+
+  it('discards an unrecorded run when its schedule file is confirmed deleted', async () => {
+    await neitherRecordedNorStopped()
+    await rm(join(root, '.holi/schedules/inbox.local.md'))
+    unwritable = false
+    await check(1)
+    await writeSchedule('inbox.local.md', MAIL)
+    expect((await scheduler.list(vault()))[0]!.runs).toEqual([])
+    await disposeWithItsUnstoppedSession()
   })
 
   it('is recorded once when a check and a Run now both find it waiting', async () => {

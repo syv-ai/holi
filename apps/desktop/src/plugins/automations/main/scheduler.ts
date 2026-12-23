@@ -838,7 +838,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   async function recordLate(vault: SchedulerVault, path: string): Promise<void> {
     const waiting = unrecorded.get(path)
     if (waiting === undefined) return
-    if ((await lstat(join(vault.root, path)).catch(() => null)) === null) {
+    const file = await lstat(join(vault.root, path)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (file === null) {
       if (unrecorded.get(path) === waiting) unrecorded.delete(path)
       return
     }
