@@ -1,33 +1,25 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MachineClock, startMachineClock } from '../../../main/plugin-api'
-import { createScheduler, FIRST_TICK_MS, TICK_MS, type Scheduler } from '../main/scheduler'
-
-type ClockOptions = Parameters<typeof startMachineClock>[0]
-
-const clocks = vi.hoisted(() => ({
-  started: [] as { options: ClockOptions; stop: ReturnType<typeof vi.fn<MachineClock['stop']>> }[],
-}))
-
-vi.mock('../../../main/plugin-api', async (original) => ({
-  ...(await original<typeof import('../../../main/plugin-api')>()),
-  startMachineClock: (options: ClockOptions): MachineClock => {
-    const stop = vi.fn<MachineClock['stop']>(async () => {})
-    clocks.started.push({ options, stop })
-    return { stop }
-  },
-}))
+import {
+  createScheduler,
+  FIRST_TICK_MS,
+  TICK_MS,
+  type Scheduler,
+  type SchedulerDeps,
+} from '../main/scheduler'
 
 const VAULT = { remote: 'syv-ai/notes', root: join(tmpdir(), 'holi-scheduler-clock-no-vault') }
+const GIVEN_EVERY_MS = 7_300
+const GIVEN_FIRST_MS = 410
+const UNREADABLE = new Error('the automations state cannot be read')
 
-let scheduler: Scheduler
-let reads: ReturnType<typeof vi.fn<() => Promise<Record<string, never>>>>
+let schedulers: Scheduler[]
+let reads: ReturnType<typeof vi.fn<() => Promise<never>>>
+let log: ReturnType<typeof vi.fn<(msg: string) => void>>
 
-beforeEach(() => {
-  clocks.started.length = 0
-  reads = vi.fn(async () => ({}))
-  scheduler = createScheduler({
+function scheduler(timing: Pick<SchedulerDeps, 'tickMs' | 'firstTickMs'> = {}): Scheduler {
+  const made = createScheduler({
     store: { read: reads, update: async (change) => change({}) },
     provider: async () => 'claude',
     sessions: {
@@ -38,43 +30,77 @@ beforeEach(() => {
       onTurnEnd: () => () => {},
     },
     emit: () => {},
-    log: () => {},
+    log,
     onPowerChange: () => () => {},
+    ...timing,
   })
+  schedulers.push(made)
+  return made
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  schedulers = []
+  reads = vi.fn(async () => {
+    throw UNREADABLE
+  })
+  log = vi.fn()
 })
 
 afterEach(async () => {
-  await scheduler.dispose()
+  vi.useRealTimers()
+  await Promise.all(schedulers.map((made) => made.dispose()))
 })
 
 describe('the automations clock', () => {
-  it('starts on attach with its own interval and first delay', () => {
-    scheduler.attach(VAULT)
-    expect(clocks.started).toHaveLength(1)
-    expect(clocks.started[0]!.options).toMatchObject({
+  it.each([
+    {
+      timing: 'the interval and first delay it is given',
+      deps: { tickMs: GIVEN_EVERY_MS, firstTickMs: GIVEN_FIRST_MS },
+      everyMs: GIVEN_EVERY_MS,
+      firstMs: GIVEN_FIRST_MS,
+    },
+    {
+      timing: 'its own interval and first delay',
+      deps: {},
       everyMs: TICK_MS,
-      firstAfterMs: FIRST_TICK_MS,
-    })
-  })
-
-  it('checks the attached vault when the clock asks', async () => {
-    scheduler.attach(VAULT)
+      firstMs: FIRST_TICK_MS,
+    },
+  ])('checks an attached vault on $timing', async ({ deps, everyMs, firstMs }) => {
+    scheduler(deps).attach(VAULT)
+    await vi.advanceTimersByTimeAsync(firstMs - 1)
     expect(reads).not.toHaveBeenCalled()
-    await clocks.started[0]!.options.check()
-    expect(reads).toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(reads).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(everyMs - firstMs - 1)
+    expect(reads).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(reads).toHaveBeenCalledTimes(2)
   })
 
-  it('stops its clock on detach', () => {
-    scheduler.attach(VAULT)
-    scheduler.detach()
-    expect(clocks.started[0]!.stop).toHaveBeenCalledTimes(1)
+  it('logs a check that fails and checks again at the next interval', async () => {
+    scheduler().attach(VAULT)
+    await vi.advanceTimersByTimeAsync(FIRST_TICK_MS)
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls[0]![0]).toContain(UNREADABLE.message)
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(reads).toHaveBeenCalledTimes(2)
+    expect(log).toHaveBeenCalledTimes(2)
   })
 
-  it('stops the running clock before it starts another for a second attach', () => {
-    scheduler.attach(VAULT)
-    scheduler.attach(VAULT)
-    expect(clocks.started).toHaveLength(2)
-    expect(clocks.started[0]!.stop).toHaveBeenCalledTimes(1)
-    expect(clocks.started[1]!.stop).not.toHaveBeenCalled()
+  it('leaves no timer running after detach', () => {
+    const made = scheduler()
+    made.attach(VAULT)
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    made.detach()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('runs one clock when a vault is attached twice', () => {
+    const made = scheduler()
+    made.attach(VAULT)
+    const timers = vi.getTimerCount()
+    made.attach(VAULT)
+    expect(vi.getTimerCount()).toBe(timers)
   })
 })

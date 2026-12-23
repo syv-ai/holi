@@ -27,6 +27,13 @@ export function createReminderRuntime(deps: ReminderRuntimeDeps): ReminderRuntim
   const now = deps.now ?? localNow
   const tickMs = deps.tickMs ?? REMINDER_TICK_MS
   const log = deps.log ?? ((message: string) => console.warn(`[reminders] ${message}`))
+  const report = (error: unknown): void => {
+    try {
+      log(`check failed: ${String(error)}`)
+    } catch {
+      return
+    }
+  }
   let closed = false
   let clock: MachineClock | null = null
 
@@ -52,7 +59,7 @@ export function createReminderRuntime(deps: ReminderRuntimeDeps): ReminderRuntim
       if (closed || clock !== null) return
       clock = startMachineClock({
         everyMs: tickMs,
-        check: () => tick().catch((error: unknown) => log(`check failed: ${String(error)}`)),
+        check: () => tick().catch(report),
       })
     },
     close() {
