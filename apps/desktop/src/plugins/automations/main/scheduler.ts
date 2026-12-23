@@ -6,6 +6,7 @@ import {
   describeSchedule,
   dueRun,
   holiSlug,
+  oneLine,
   interestOf,
   NO_INTEREST,
   isScheduleFilePath,
@@ -45,6 +46,7 @@ import {
   type MomentSource,
   type RoutedSchedule,
 } from './router'
+import { schedulePath, SchedulesFolderFault, type SchedulePathFault } from './schedule-path'
 
 export interface SessionSummary {
   id: string
@@ -82,8 +84,10 @@ export interface HoliRuns {
 }
 
 const HOLIS_OFF = 'Holis are off in this vault.'
-const TICK_MS = 30_000
-const FIRST_TICK_MS = 5_000
+/** @public */
+export const TICK_MS = 30_000
+/** @public */
+export const FIRST_TICK_MS = 5_000
 const ON_TIME_GRACE_MS = 2 * TICK_MS
 /** @public */
 export const RUNS_KEPT = 20
@@ -103,7 +107,7 @@ export interface RunRecord {
   message?: string
   cause?: string
   finishedAt?: string
-  scheduledAt?: string
+  scheduledAt?: string | null
   kept?: true
 }
 
@@ -141,6 +145,66 @@ export interface ScheduleSummary {
   lastRun?: string
   runs: RunRecord[]
   live?: { id: string; state: SessionSummary['state'] }
+  fault?: SchedulePathFault
+}
+
+const DATE_TIME =
+  /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/
+
+function storedTime(raw: unknown): raw is string {
+  const parts = typeof raw === 'string' ? DATE_TIME.exec(raw) : null
+  if (parts === null || Number.isNaN(Date.parse(parts[0]))) return false
+  const [year, month, day] = parts.slice(1).map(Number) as [number, number, number]
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day
+}
+
+const text = (raw: unknown): boolean => typeof raw === 'string'
+
+const RUN_TRIGGERS: Record<RunTrigger, true> = { schedule: true, manual: true, event: true }
+const RUN_OUTCOMES: Record<RunRecord['outcome'], true> = {
+  started: true,
+  skipped: true,
+  failed: true,
+}
+const named =
+  (names: Record<string, true>) =>
+  (raw: unknown): boolean =>
+    typeof raw === 'string' && Object.hasOwn(names, raw)
+
+type RequiredKey<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T]
+type Reads<K extends PropertyKey> = Record<K, (raw: unknown) => boolean>
+
+const RUN_NEEDS: Reads<RequiredKey<RunRecord>> = {
+  at: storedTime,
+  trigger: named(RUN_TRIGGERS),
+  outcome: named(RUN_OUTCOMES),
+}
+const RUN_MAY_HOLD: Reads<Exclude<keyof RunRecord, RequiredKey<RunRecord> | 'scheduledAt'>> = {
+  jobId: text,
+  message: text,
+  cause: text,
+  finishedAt: storedTime,
+  kept: (raw) => raw === true,
+}
+
+function storedMoment(raw: unknown): string | null {
+  const time = typeof raw === 'string' ? Date.parse(raw) : NaN
+  return Number.isFinite(time) && new Date(time).toISOString() === raw ? raw : null
+}
+
+function runRecordOf(raw: unknown): RunRecord | null {
+  if (raw === null || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (!Object.entries(RUN_NEEDS).every(([key, reads]) => reads(r[key]))) return null
+  const unread = new Set(
+    Object.entries(RUN_MAY_HOLD)
+      .filter(([key, reads]) => r[key] !== undefined && !reads(r[key]))
+      .map(([key]) => key),
+  )
+  return {
+    ...Object.fromEntries(Object.entries(r).filter(([key]) => !unread.has(key))),
+    ...(r['scheduledAt'] === undefined ? {} : { scheduledAt: storedMoment(r['scheduledAt']) }),
+  } as unknown as RunRecord
 }
 
 export function parseSchedulesFile(raw: unknown): SchedulesFile {
@@ -153,18 +217,12 @@ export function parseSchedulesFile(raw: unknown): SchedulesFile {
       if (value === null || typeof value !== 'object') continue
       const v = value as Record<string, unknown>
       const runs = Array.isArray(v['runs'])
-        ? (v['runs'] as unknown[]).filter(
-            (r): r is RunRecord =>
-              r !== null &&
-              typeof r === 'object' &&
-              typeof (r as RunRecord).at === 'string' &&
-              typeof (r as RunRecord).outcome === 'string',
-          )
+        ? (v['runs'] as unknown[]).flatMap((run) => runRecordOf(run) ?? [])
         : []
       schedules[path] = {
         ...(typeof v['approved'] === 'string' ? { approved: v['approved'] } : {}),
-        ...(typeof v['approvedAt'] === 'string' ? { approvedAt: v['approvedAt'] } : {}),
-        ...(typeof v['lastRun'] === 'string' ? { lastRun: v['lastRun'] } : {}),
+        ...(storedTime(v['approvedAt']) ? { approvedAt: v['approvedAt'] } : {}),
+        ...(storedTime(v['lastRun']) ? { lastRun: v['lastRun'] } : {}),
         ...momentsSinceOf(v['momentsSince']),
         runs,
       }
@@ -179,9 +237,9 @@ function momentsSinceOf(raw: unknown): Pick<ScheduleState, 'momentsSince'> {
   const r = raw as Record<string, unknown>
   const out: Partial<Record<MomentSource, string>> = {}
   const task = r['task']
-  if (typeof task === 'string') out['task'] = task
+  if (storedTime(task)) out['task'] = task
   for (const [source, value] of Object.entries(r)) {
-    if (source.startsWith('calendar:') && typeof value === 'string')
+    if (source.startsWith('calendar:') && storedTime(value))
       (out as Record<string, string>)[source] = value
   }
   return { momentsSince: out }
@@ -221,6 +279,7 @@ export interface SchedulerDeps {
   firstTickMs?: number
   closePollMs?: number
   log?: (msg: string) => void
+  warn?: (msg: string) => void
   onPowerChange(listener: (state: 'suspend' | 'resume') => void): () => void
 }
 
@@ -247,6 +306,7 @@ interface FileEntry {
   provider?: AgentProviderId
   holi?: HoliContext | { error: string }
   accountsUnavailable?: boolean
+  fault?: SchedulePathFault
 }
 
 type ValidEntry = FileEntry & {
@@ -311,14 +371,13 @@ function refusalOf(
       ? 'The previous run is waiting on you.'
       : 'The previous run is still working.'
   const previousAt = new Date(previous.at)
-  let previousMoment: number | null = null
-  if (Object.hasOwn(previous, 'scheduledAt')) {
-    const parsed = typeof previous.scheduledAt === 'string' ? Date.parse(previous.scheduledAt) : NaN
-    if (Number.isFinite(parsed) && new Date(parsed).toISOString() === previous.scheduledAt)
-      previousMoment = parsed
-  } else {
-    previousMoment = onTimeMoment(def.when, previousAt)
-  }
+  const { scheduledAt } = previous
+  const previousMoment =
+    scheduledAt === undefined
+      ? onTimeMoment(def.when, previousAt)
+      : scheduledAt === null
+        ? null
+        : Date.parse(scheduledAt)
   const before = startOf(previous.trigger, previousAt, previousMoment)
   return afterLaunch || (start.floored && startsTooSoon(before, next)) ? tooSoon : null
 }
@@ -363,7 +422,12 @@ function addRunMergingRepeatedSkip(runs: readonly RunRecord[], record: RunRecord
 }
 
 async function readSchedules(root: string): Promise<FileEntry[]> {
-  const dir = join(root, SCHEDULES_DIR)
+  const folder = await schedulePath(root, SCHEDULES_DIR)
+  if ('fault' in folder) {
+    const { fault, message } = folder
+    return [{ path: SCHEDULES_DIR, parsed: { ok: false, error: message }, fault }]
+  }
+  const dir = folder.abs
   const names = await readdir(dir).catch(() => [] as string[])
   const out: FileEntry[] = []
   for (const name of names.sort()) {
@@ -375,7 +439,7 @@ async function readSchedules(root: string): Promise<FileEntry[]> {
     if (info === null || !info.isFile()) continue
     if (shared) {
       const local = name.replace(/\.md$/, '.local.md')
-      const error = `Not a schedule: a schedule is one person's and never syncs. Rename it to ${local}.`
+      const error = `Not a schedule: a schedule is one person's and never syncs. Rename it to ${quoteIdentifier(local)}.`
       out.push({ path, parsed: { ok: false, error } })
       continue
     }
@@ -386,6 +450,9 @@ async function readSchedules(root: string): Promise<FileEntry[]> {
   return out
 }
 
+const cannotRun = (entry: FileEntry, error: string): CapabilityError =>
+  new CapabilityError('BAD_REQUEST', `${quoteIdentifier(entry.path)} cannot run: ${oneLine(error)}`)
+
 function statusOf(entry: FileEntry, state: ScheduleState | undefined): ScheduleStatus {
   if (errorOf(entry) !== null) return 'invalid'
   if (state?.approved === undefined) return 'off'
@@ -393,6 +460,9 @@ function statusOf(entry: FileEntry, state: ScheduleState | undefined): ScheduleS
 }
 
 function find(entries: readonly FileEntry[], ref: string): FileEntry {
+  for (const { fault, parsed } of entries) {
+    if (fault !== undefined && !parsed.ok) throw new SchedulesFolderFault(fault, parsed.error)
+  }
   const matches = entries.filter((e) => e.path === ref || scheduleSlug(e.path) === ref)
   const found = matches.find((e) => isScheduleFilePath(e.path)) ?? matches[0]
   if (found !== undefined) return found
@@ -419,6 +489,7 @@ function runPrompt(
 export function createScheduler(deps: SchedulerDeps): Scheduler {
   const now = deps.now ?? (() => new Date())
   const log = deps.log ?? ((msg: string) => console.log(`[schedules] ${msg}`))
+  const warn = deps.warn ?? log
   let attached: SchedulerVault | null = null
   let machineClock: MachineClock | null = null
   const firing = new Set<string>()
@@ -506,6 +577,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const router = createTriggerRouter()
   let routed: RoutedSchedule[] = []
   let lastScan: VaultSnapshot | null = null
+  let faultSaid: string | null = null
   const turnEnds = new Map<string, number>()
   const settling = new Map<
     string,
@@ -542,8 +614,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   const changed = (remote: string): void => deps.emit(remote, 'schedules', null)
 
-  async function readAll(vault: SchedulerVault): Promise<FileEntry[]> {
-    const entries = await readSchedules(vault.root)
+  const readAll = async (vault: SchedulerVault): Promise<FileEntry[]> =>
+    resolveAll(vault, await readSchedules(vault.root))
+
+  async function resolveAll(
+    vault: SchedulerVault,
+    entries: readonly FileEntry[],
+  ): Promise<FileEntry[]> {
     const needsGoogle = entries.some(
       (entry) =>
         entry.parsed.ok &&
@@ -605,6 +682,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       runs,
       ...(state?.lastRun === undefined ? {} : { lastRun: state.lastRun }),
       ...(session === undefined ? {} : { live: { id: session.id, state: session.state } }),
+      ...(entry.fault === undefined ? {} : { fault: entry.fault }),
     }
     if (!entry.parsed.ok)
       return { ...base, name: scheduleSlug(entry.path), error: entry.parsed.error }
@@ -645,7 +723,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function one(vault: SchedulerVault, path: string): Promise<ScheduleSummary> {
     const found = (await list(vault)).find((s) => s.path === path)
-    if (found === undefined) throw new CapabilityError('NOT_FOUND', `${path} is gone`)
+    if (found === undefined)
+      throw new CapabilityError('NOT_FOUND', `${quoteIdentifier(path)} is gone`)
     return found
   }
 
@@ -971,7 +1050,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         if (attached !== vault || !valid(epoch)) return
         const session = deps.sessions.sessions().find((s) => s.id === jobId)
         if (session?.outcome === 'failed' || session?.outcome === 'aborted') {
-          return await failRun(vault, path, jobId, session.error ?? `Pi session ${session.outcome}`)
+          return await failRun(
+            vault,
+            path,
+            jobId,
+            session.error ?? `The session ${session.outcome}.`,
+          )
         }
         if (session === undefined) return await finish(vault, path, jobId, false)
         if (session.state === 'needs-you') return
@@ -1037,6 +1121,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       )
     const [entries, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
     if (!valid(epoch) || attached !== vault || !continuouslyAwake()) return
+    const fault = entries.find((entry) => entry.fault !== undefined)
+    const faultNow = fault === undefined ? null : errorOf(fault)
+    if (faultNow !== null && faultNow !== faultSaid) warn(`No automation runs: ${faultNow}`)
+    faultSaid = faultNow
     const at = now()
     await closeMissed(vault, state, at).catch((err: unknown) =>
       log(`closing missed runs failed: ${String(err)}`),
@@ -1212,6 +1300,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       for (const wake of [...sleepers]) wake()
       attached = null
       lastScan = null
+      faultSaid = null
       routed = []
       launchedAt.clear()
       unrecorded.clear()
@@ -1241,7 +1330,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
                 vault,
                 path,
                 session.id,
-                session.error ?? `Pi session ${session.outcome}`,
+                session.error ?? `The session ${session.outcome}.`,
               )
             })
             .catch((err: unknown) => log(`failing ${session.id} failed: ${String(err)}`))
@@ -1282,14 +1371,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const entry = find(await readAll(vault), ref)
       const error = errorOf(entry)
       if (error !== null) {
-        throw new CapabilityError('BAD_REQUEST', `${entry.path} cannot run: ${error}`)
+        throw cannotRun(entry, error)
       }
       const ok = entry as ValidEntry
       const def = ok.parsed.def
       if (seen !== undefined && seen !== fingerprint(ok)) {
         throw new CapabilityError(
           'BAD_REQUEST',
-          `${def.name} changed since you looked. Read it again before turning it on.`,
+          `${quoteIdentifier(def.name)} changed since you looked. Read it again before turning it on.`,
         )
       }
       const previousApproval = (await stateOf(vault.remote))[entry.path]?.approved
@@ -1307,7 +1396,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (def.when?.kind === 'at' && def.when.local.getTime() <= at.getTime()) {
         throw new CapabilityError(
           'BAD_REQUEST',
-          `${entry.path} was for ${def.when.stamp}, which has passed`,
+          `${quoteIdentifier(entry.path)} was for ${def.when.stamp}, which has passed`,
         )
       }
       assertActive(epoch)
@@ -1359,18 +1448,21 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const status = statusOf(entry, (await stateOf(vault.remote))[entry.path])
       const error = errorOf(entry)
       if (error !== null) {
-        throw new CapabilityError('BAD_REQUEST', `${entry.path} cannot run: ${error}`)
+        throw cannotRun(entry, error)
       }
       if (status !== 'on') {
         throw new CapabilityError(
           'FORBIDDEN',
           status === 'changed'
-            ? `${entry.path} changed since it was turned on. Turn it on again to approve it.`
-            : `${entry.path} is off on this machine. Turn it on first.`,
+            ? `${quoteIdentifier(entry.path)} changed since it was turned on. Turn it on again to approve it.`
+            : `${quoteIdentifier(entry.path)} is off on this machine. Turn it on first.`,
         )
       }
       if (firing.has(entry.path)) {
-        throw new CapabilityError('BAD_REQUEST', `${entry.path} is starting a run already.`)
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          `${quoteIdentifier(entry.path)} is starting a run already.`,
+        )
       }
       if (
         !valid(epoch) ||
@@ -1397,14 +1489,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
     async save(vault, draft, path) {
       const epoch = activation
+      const folder = await schedulePath(vault.root, SCHEDULES_DIR)
+      if ('fault' in folder) throw new SchedulesFolderFault(folder.fault, folder.message)
       let target = path
-      let before: string | undefined
       if (target !== undefined) {
         if (!isScheduleFilePath(target)) {
           throw new CapabilityError('BAD_REQUEST', `${target} is not an automation's file`)
         }
-        before = await readFile(join(vault.root, target), 'utf8').catch(() => undefined)
-        if (before === undefined) throw new CapabilityError('NOT_FOUND', `${target} is gone`)
       } else {
         const slug = holiSlug(draft.name)
         if (slug === '') {
@@ -1415,7 +1506,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         for (let n = 2; taken.has(name); n++) name = `${slug}-${n}`
         target = `${SCHEDULES_DIR}/${name}.local.md`
       }
-      const text = scheduleFileText(draft, before)
+      const found = await schedulePath(vault.root, target)
+      if ('fault' in found) throw new CapabilityError('BAD_REQUEST', found.message)
+      const file = found.abs
+      const before =
+        path === undefined ? undefined : await readFile(file, 'utf8').catch(() => undefined)
+      if (path !== undefined && before === undefined) {
+        throw new CapabilityError('NOT_FOUND', `${target} is gone`)
+      }
+      const text = Buffer.from(scheduleFileText(draft, before)).toString()
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
       assertActive(epoch)
@@ -1429,9 +1528,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       await mkdir(join(vault.root, SCHEDULES_DIR), { recursive: true })
       assertActive(epoch)
-      await writeFile(join(vault.root, target), text, before === undefined ? { flag: 'wx' } : {})
+      await writeFile(file, text, before === undefined ? { flag: 'wx' } : {})
       changed(vault.remote)
-      return one(vault, target)
+      const [[written], state] = await Promise.all([
+        resolveAll(vault, [{ path: target, parsed }]),
+        stateOf(vault.remote),
+      ])
+      const live = attached?.remote === vault.remote ? deps.sessions.sessions() : []
+      return summarise(written!, state[target], live, now())
     },
 
     async remove(vault, ref) {

@@ -1,4 +1,12 @@
-import { parseTriggers, triggerYaml, type ScheduleDraft, type Trigger } from '@holi/shared'
+import {
+  oneLine,
+  parseTriggers,
+  quoteExactIdentifier,
+  quoteIdentifier,
+  triggerYaml,
+  type ScheduleDraft,
+  type Trigger,
+} from '@holi/shared'
 import {
   cap,
   CapabilityError,
@@ -75,9 +83,9 @@ function short(iso: string | undefined): string {
 const line = (s: ScheduleSummary): string =>
   [
     s.status,
-    s.slug,
-    s.name,
-    s.error ?? s.when ?? '',
+    quoteExactIdentifier(s.slug),
+    quoteIdentifier(s.name),
+    JSON.stringify(oneLine(s.error ?? s.when ?? '')),
     `next ${short(s.nextRun)}`,
     `last ${short(s.lastRun)}`,
   ].join('\t')

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defuseTags, fenceUntrusted } from '../src/untrusted'
+import { defuseTags, fenceUntrusted, oneLine } from '../src/untrusted'
 
 const tags = (s: string) => s.match(/<\s*\/?\s*untrusted\b[^>]*>/gi) ?? []
 
@@ -106,4 +106,12 @@ describe('defuseTags', () => {
     expect(defuseTags(spaced, ['memory'])).toBe(spaced)
     expect(defuseTags(many, ['memory'])).toBe(many)
   }, 2_000)
+})
+
+describe('oneLine', () => {
+  it('keeps the words of several lines apart on one line', () => {
+    const line = oneLine('column 7:\n\nname: a\u2028b\r\n      ^\t\u200bend')
+    expect(line).not.toMatch(/[\p{C}\p{Zl}\p{Zp}]/u)
+    expect(line.split(' ')).toEqual(['column', '7:', 'name:', 'a', 'b', '^', 'end'])
+  })
 })
