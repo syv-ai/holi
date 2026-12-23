@@ -406,8 +406,9 @@ ADR 0054's inclusive 60-second `none` eligibility within an uninterrupted awake 
 Successful clock runs record their actual due occurrence in the additive `scheduledAt`
 field, including late runs; only legacy records missing the field reconstruct a moment
 from the schedule. A present invalid value does not enable that fallback. Final admission
-rechecks fresh time, live sessions, ownership, awake continuity and clock eligibility after
-awaited prerequisites; it takes a held event batch only immediately before dispatch.
+rechecks the current schedule, provider, Holi and account readiness, approved state,
+fresh time, live sessions, ownership, awake continuity and clock eligibility after awaited
+prerequisites; it takes a held event batch only immediately before dispatch.
 Successful timestamps share that admission time, and power changes after dispatch do not
 cancel launch ownership. A temporary Google account lookup failure prevents routing,
 interest, sweeps and launches but retains already-held causes while the current schedule,

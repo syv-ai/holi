@@ -9,6 +9,7 @@ import {
   ON_TIME_START_MINUTES,
   onTimeMoment,
   parseScheduleFile,
+  runStart,
   scheduleApprovalText,
   scheduleFileNameError,
   scheduleFileText,
@@ -294,5 +295,25 @@ describe('onTimeMoment', () => {
   it('is none without a time, or for a start that is not a date', () => {
     expect(onTimeMoment(undefined, nine)).toBeNull()
     expect(onTimeMoment(cron('"0 9 * * *"'), new Date(Number.NaN))).toBeNull()
+  })
+})
+
+describe('runStart', () => {
+  const nine = at(2026, 10, 8, 9, 0).getTime()
+  const lastOnTime = nine + (ON_TIME_START_MINUTES * 60 - 1) * 1_000
+
+  it('keeps the moment of a run that started at or just after it', () => {
+    expect(runStart(nine, nine).moment).toBe(nine)
+    expect(runStart(lastOnTime, nine).moment).toBe(nine)
+  })
+
+  it('has no moment for a run that started later than that, or before it', () => {
+    expect(runStart(lastOnTime + 1_000, nine).moment).toBeNull()
+    expect(runStart(nine - 1_000, nine).moment).toBeNull()
+  })
+
+  it('has no moment for a run that recorded none, or one that is not a date', () => {
+    expect(runStart(nine).moment).toBeNull()
+    expect(runStart(nine, Number.NaN).moment).toBeNull()
   })
 })
