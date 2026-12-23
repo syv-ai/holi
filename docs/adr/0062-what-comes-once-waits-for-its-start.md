@@ -81,34 +81,44 @@ A start that is asked about again writes nothing when `refusalOf` refuses it. Th
 of an event start and is now true of an `at` time as well: no record, no `lastRun`, and the
 time is still due at the next check. It then starts at the first check that is not refused,
 unless the automation's `catch-up` window has passed, in which case it is skipped with a
-record, or a Run now started in the meantime, which moves `lastRun` past the time. A
-refused `holi schedules run` on such an automation is recorded as before.
+record, or a Run now started in the meantime, which moves `lastRun` past the time. A refused
+`holi schedules run` on such an automation is recorded as before.
+
+Whether a waiting `at` time may still run is the question of [ADR
+0054](0054-a-moment-found-within-a-grace-is-on-time.md), and it wins: it is asked at every
+check before the start and again at admission. With `catch-up: none` a waiting time has that
+rule's one minute, and none across a sleep or a new attachment. After that it is skipped
+with a record.
 
 `fire` reads the batch (`batch` on the router, which changes nothing) where it used to take
 it. The check removes what the run was told (`started`) only when `fire` answers with a
 started record. Whatever was heard for the same automation while the launch was under way
 stays held, and so does a newer version of a file the run was told about.
 
-`fire` notes in memory when it launches for a batch, at the time of its last question, and
-forgets it when a run has started, when the automation is turned on again or removed, and
-when the vault is closed. For an event start, `refusalOf` measures the floor from that
-launch as well as from the previous start, at both of its questions. So a batch whose launch
-failed, whose session was stopped because the approval could not be read again, or whose
-record could not be written, is launched again no sooner than five minutes later. Nothing
-changes for a clock moment or a Run now, and a run whose session failed later holds no start
-of any kind.
+`fire` notes in memory when it launches for a batch, at its admission time, and forgets it
+when a run has started, when the automation is turned on again or removed, and when the
+vault is closed. For an event start, `refusalOf` measures the floor from that launch as well
+as from the previous start, each time it asks. So a batch whose launch failed, whose session
+was stopped because the approval could not be read again, or whose record could not be
+written, is launched again no sooner than five minutes later. Nothing changes for a clock
+moment or a Run now, and a run whose session failed later holds no start of any kind.
+
+A held batch and the time of its last launch stay in memory across a sleep. No check starts
+anything while the machine sleeps. The first check after the wake asks about the batch as
+any check does, so events heard before a sleep start a run after it: an event start has no
+`catch-up` setting to judge it late.
 
 A session that could not be kept and then could not be stopped is the run that started.
 `fire` answers with its started record, so the batch is removed, and keeps the record in
-memory, with the time of its last question and, for a clock run, its moment. While it waits
-there it counts as a run of the automation wherever the stored state is read: the summary
-shows it with its session, the next start is asked against it, the next clock moment is
-looked for from it, and what the run writes is set aside as its own. It is written at the
-next check, start or close of a run that can write it, one write at a time, and a start that
-cannot write it does not launch. From then on the run is in Run history and is closed like
-any other. The record is dropped when its automation is removed or its file is gone at the
-time it would be written, and none is kept for a vault that was closed while the session
-launched.
+memory, with its admission time and, for a clock run, the occurrence it was started for
+(`scheduledAt`). While it waits there it counts as a run of the automation wherever the
+stored state is read: the summary shows it with its session, the next start is asked against
+it, the next clock moment is looked for from it, and what the run writes is set aside as its
+own. It is written at the next check, start or close of a run that can write it, one write
+at a time, and a start that cannot write it does not launch. From then on the run is in Run
+history and is closed like any other. The record is dropped when its automation is removed
+or its file is gone at the time it would be written, and none is kept for a vault that was
+closed while the session launched.
 
 The watermark of a task or calendar source is written to `schedules.json` at a check that
 ends with no moment of that source held for the automation, after the start that check

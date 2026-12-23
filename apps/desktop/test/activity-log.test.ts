@@ -117,6 +117,54 @@ describe('scrubSecrets', () => {
     expect(scrubSecrets(input)).toBe(out)
   })
 
+  const fake = (length: number): string => 'a1B2c3D4'.repeat(Math.ceil(length / 8)).slice(0, length)
+
+  it.each([
+    ['a name that goes on after the key word', (s: string) => `API_KEYS=${s} TOKEN2=${s}`, 24],
+    ['a name in camel case', (s: string) => `aws.secretKey=${s} tokenValue=${s}`, 24],
+    ['a value that is itself a name', (s: string) => `{"token": {"access_token": "${s}"}}`, 24],
+    [
+      'space and a line break around the separator',
+      (s: string) => `TOKEN${' '.repeat(12)}=\n${s}`,
+      24,
+    ],
+    ['a long name before the key word', (s: string) => `${'A'.repeat(70)}_TOKEN=${s}`, 24],
+    ['a long login in a URL', (s: string) => `https://oauth2:${s}@syv.ai/holi.git`, 1100],
+    ['a long quoted value', (s: string) => `api_key: "${s}"`, 9000],
+    ['a short Google refresh token', (s: string) => `refreshing with ${'1' + '//'}${s}`, 15],
+    ['a Google refresh token after a colon', (s: string) => `grant:${'1' + '//'}${s}`, 40],
+    ['a short Google access token', (s: string) => `prefix ${'ya' + '29.'}${s}`, 10],
+    ['a quoted query parameter', (s: string) => `GET /cb?token="${s} ${s}"&next=1`, 24],
+    ['a basic credential with no header name', (s: string) => `proxy sent basic ${s}`, 24],
+    ['a shape only the shared list knows', (s: string) => `key ${'sk_' + 'live_'}${s}`, 24],
+  ])('scrubs %s', (_name, line, length) => {
+    expect(scrubSecrets(line(fake(length)))).not.toContain(fake(length))
+  })
+
+  it.each([
+    'sync failed: token: expired',
+    '{hasToken: true, remote: "syv-ai/holi"}',
+    '[credentials] secret: not found in keychain',
+  ])('leaves the log line %s readable', (line) => {
+    expect(scrubSecrets(line)).toBe(line)
+  })
+
+  it.each(['?', '#'])('preserves legacy URL credential scrubbing before %s', (separator) => {
+    expect(scrubSecrets(`https://user:private${separator}part@example.com/path`)).toBe(
+      'https://***@example.com/path',
+    )
+  })
+
+  it('scrubs complete userinfo in URLs with long valid schemes', () => {
+    const scheme = `a${'1'.repeat(2048)}`
+    expect(scrubSecrets(`${scheme}://user:private@example.com/path`)).toBe(
+      `${scheme}://***@example.com/path`,
+    )
+    expect(scrubSecrets(`${scheme}://git@example.com/path`)).toBe(
+      `${scheme}://***@example.com/path`,
+    )
+  })
+
   it('leaves ordinary text, a plain URL and an email alone', () => {
     const text = 'Pushed 2 commits to https://github.com/o/r; ask billy@example.com'
     expect(scrubSecrets(text)).toBe(text)

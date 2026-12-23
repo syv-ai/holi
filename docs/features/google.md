@@ -185,6 +185,7 @@ The mail-state and send-consent decisions are recorded in
   shortcuts. An unrecognized explicit HTTPS link from the invitation instead shows
   its actual host beside **Open email link**; sender-authored links remain available,
   and prose alone cannot add such a link to the card.
+- **Mail automation triggers** use Gmail message-added history per active query/account watch, not thread-page differences or dates. Fresh watches capture a baseline without firing for existing mail; older- or equal-dated additions remain eligible. The added message supplies the sender and outgoing/draft exclusion, while paged Gmail thread search checks the configured query. Label changes and unchanged threads returning to a page do not fire. Bounded work and retained retries can delay evaluation; an expired cursor is reported in Output and is not silently replaced. Watch replacement, interest expiry and app restart establish a new baseline, without closed-app catch-up. This state and recovery policy are separate from unread banners ([ADR 0055](../adr/0055-mail-triggers-use-message-added-history.md)).
 - **Unread attention:** the Mail sidebar badge is Gmail's exact unread `INBOX`
   thread count, available before Mail opens and shown only while its last count is
   fresh. Main polls once a minute per connected account session; vaults sharing

@@ -1,41 +1,218 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TriggerInterest, VaultEvent } from '@holi/shared'
 import type { PluginCtx } from '../../../main/plugin-api'
-import type { GoogleData } from '../main/data'
-import type { MailThreadSummary } from '../main/gmail'
+import { GoogleApi } from '../main/api'
+import { openGoogleCache } from '../main/cache'
+import { createGoogleData } from '../main/data'
 import { startGoogleTriggers } from '../main/triggers'
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => (resolve = done))
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => (resolve = done))
   return { promise, resolve }
 }
 
-const thread = (id: string): MailThreadSummary => ({
-  id,
-  messageCount: 1,
-  date: '2026-11-13T12:00:00Z',
-  subject: '',
-  snippet: '',
-  answered: false,
-  from: { email: `${id}@example.test`, name: '' },
-  unread: false,
-  webUrl: '',
-  starred: false,
-  important: false,
-  hasDraft: false,
-  category: null,
-  labels: [],
-  unsubscribeUrl: null,
-  hasInvite: false,
-  replied: false,
-  lastReplyAt: null,
-  addressedAs: null,
-  automated: false,
-  needsReply: false,
+const epoch = Date.UTC(2026, 10, 13, 12)
+const sender = 'sender@example.test'
+const inbox = 'in:inbox'
+const profile = '/profile'
+const history = '/history'
+const threads = '/threads'
+const calendarEvents = '/calendar/v3/calendars/primary/events'
+
+type Message = {
+  id: string
+  threadId: string
+  internalDate: string
+  labelIds: string[]
+  payload: { headers: { name: string; value: string }[] }
+}
+
+type TimedEvent = {
+  id: string
+  summary: string
+  start: { dateTime: string }
+  end: { dateTime: string }
+}
+
+type HistoryChange = {
+  id: string
+  messagesAdded?: { message: Pick<Message, 'id' | 'threadId'> }[]
+  labelsAdded?: { message: Pick<Message, 'id' | 'threadId'>; labelIds: string[] }[]
+  labelsRemoved?: { message: Pick<Message, 'id' | 'threadId'>; labelIds: string[] }[]
+}
+
+function mailbox(account: string, pageSize = Infinity) {
+  const emailAddress = `${account}@example.test`
+  const messages = new Map<string, Message>()
+  const changes: HistoryChange[] = []
+  let head = 100
+  const faults = new Map<string, number>()
+  const nextPauses = new Map<
+    string,
+    { started: boolean; release: () => void; wait: Promise<void> }
+  >()
+  const releases = new Set<() => void>()
+  const reads: string[] = []
+  let events: TimedEvent[] = []
+
+  function add(id: string, { threadId = id, minute = 0, labels = ['INBOX'], from = sender } = {}) {
+    messages.set(id, {
+      id,
+      threadId,
+      internalDate: String(epoch + minute * 60_000),
+      labelIds: labels,
+      payload: { headers: [{ name: 'From', value: `Sender <${from}>` }] },
+    })
+    changes.push({ id: String(++head), messagesAdded: [{ message: { id, threadId } }] })
+  }
+
+  function label(id: string, ...labelIds: string[]) {
+    const message = messages.get(id)!
+    const added = labelIds.filter((label) => !message.labelIds.includes(label))
+    const removed = message.labelIds.filter((label) => !labelIds.includes(label))
+    const ref = { id, threadId: message.threadId }
+    message.labelIds = labelIds
+    changes.push({
+      id: String(++head),
+      ...(added.length ? { labelsAdded: [{ message: ref, labelIds: added }] } : {}),
+      ...(removed.length ? { labelsRemoved: [{ message: ref, labelIds: removed }] } : {}),
+    })
+  }
+
+  function pause(path: string) {
+    const gate = deferred()
+    const paused = { started: false, release: gate.resolve, wait: gate.promise }
+    nextPauses.set(path, paused)
+    releases.add(gate.resolve)
+    return paused
+  }
+
+  function failure(status: number) {
+    return Response.json({ error: { code: status, message: 'Fixture read failed' } }, { status })
+  }
+
+  function reply(path: string, params: URLSearchParams): Response {
+    const fault = faults.get(path)
+    if (fault) return failure(fault)
+    const limit = Math.min(Number(params.get('maxResults') ?? 100), pageSize)
+    const offset = Number(params.get('pageToken') ?? 0)
+    if (path === profile) {
+      return Response.json({
+        emailAddress,
+        historyId: String(head),
+        messagesTotal: messages.size,
+        threadsTotal: new Set([...messages.values()].map(({ threadId }) => threadId)).size,
+      })
+    }
+    if (path === history) {
+      const start = Number(params.get('startHistoryId'))
+      if (start < 100 || start > head) return failure(404)
+      const types = params.getAll('historyTypes')
+      const after = changes.filter(
+        (change) =>
+          Number(change.id) > start &&
+          (!types.length ||
+            (types.includes('messageAdded') && change.messagesAdded) ||
+            (types.includes('labelAdded') && change.labelsAdded) ||
+            (types.includes('labelRemoved') && change.labelsRemoved)),
+      )
+      return Response.json({
+        history: after.slice(offset, offset + limit),
+        historyId: String(head),
+        ...(offset + limit < after.length ? { nextPageToken: String(offset + limit) } : {}),
+      })
+    }
+    if (path.startsWith('/messages/')) {
+      const message = messages.get(decodeURIComponent(path.slice('/messages/'.length)))
+      if (!message) return failure(404)
+      return Response.json(message)
+    }
+    if (path === threads) {
+      const query = params.get('q')
+      if (query !== inbox && query !== 'is:unread') throw new Error(`Unsupported query: ${query}`)
+      const matching = [...messages.values()]
+        .filter(
+          ({ labelIds }) =>
+            !labelIds.includes('SPAM') &&
+            !labelIds.includes('TRASH') &&
+            labelIds.includes(query === inbox ? 'INBOX' : 'UNREAD'),
+        )
+        .sort((a, b) => Number(b.internalDate) - Number(a.internalDate))
+      const ids = [...new Set(matching.map(({ threadId }) => threadId))]
+      return Response.json({
+        threads: ids.slice(offset, offset + limit).map((id) => ({ id })),
+        resultSizeEstimate: ids.length,
+        ...(offset + limit < ids.length ? { nextPageToken: String(offset + limit) } : {}),
+      })
+    }
+    if (path === '/calendar/v3/users/me/calendarList') {
+      return Response.json({
+        items: [{ id: 'primary', summary: 'Personal', primary: true, accessRole: 'owner' }],
+      })
+    }
+    if (path === '/calendar/v3/colors') return Response.json({ calendar: {}, event: {} })
+    if (path === calendarEvents) {
+      return Response.json({
+        items: events.filter(
+          ({ start, end }) =>
+            start.dateTime < params.get('timeMax')! && end.dateTime > params.get('timeMin')!,
+        ),
+      })
+    }
+    throw new Error(`Unexpected Google request: ${path}`)
+  }
+
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input))
+    const gmailBase = '/gmail/v1/users/me/'
+    const path =
+      url.origin === 'https://gmail.googleapis.com' && url.pathname.startsWith(gmailBase)
+        ? url.pathname.slice(gmailBase.length - 1)
+        : url.origin === 'https://www.googleapis.com' && url.pathname.startsWith('/calendar/v3/')
+          ? url.pathname
+          : null
+    if (!path || (init?.method !== undefined && init.method !== 'GET')) {
+      throw new Error(`Unexpected Google request: ${url}`)
+    }
+    reads.push(path)
+    const response = reply(path, url.searchParams)
+    const paused = nextPauses.get(path)
+    if (paused) {
+      nextPauses.delete(path)
+      paused.started = true
+      await paused.wait
+      releases.delete(paused.release)
+    }
+    return response
+  }
+  return {
+    fetch,
+    add,
+    label,
+    pause,
+    reads,
+    emailAddress,
+    fail: (path: string, status: number) => faults.set(path, status),
+    recover: (path: string) => faults.delete(path),
+    setEvents: (value: TimedEvent[]) => (events = value),
+    release: () => releases.forEach((release) => release()),
+  }
+}
+
+type Mailbox = ReturnType<typeof mailbox>
+const cleanup: (() => Promise<void>)[] = []
+
+afterEach(async () => {
+  try {
+    await Promise.all(cleanup.splice(0).map((dispose) => dispose()))
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 function rig() {
+  vi.useFakeTimers({ now: epoch })
   const controller = new AbortController()
   const listeners = new Set<(event: VaultEvent) => void>()
   const emitted: VaultEvent[] = []
@@ -49,435 +226,454 @@ function rig() {
       emit: (event: VaultEvent) => emitted.push(event),
     },
   } as unknown as PluginCtx
-  let interest: TriggerInterest = {
-    task: false,
-    calendar: [],
-    mail: [{ account: 'account-a', query: 'in:inbox' }],
+  const bindings = new Map<string, { api: GoogleApi; data: ReturnType<typeof createGoogleData> }>()
+  const mailboxes: Mailbox[] = []
+  const caches: ReturnType<typeof openGoogleCache>[] = []
+  const link = (account: string, box: Mailbox) => {
+    const api = new GoogleApi({ accessToken: async () => 'offline-test-token', fetch: box.fetch })
+    const cache = openGoogleCache(':memory:')
+    caches.push(cache)
+    bindings.set(account, { api, data: createGoogleData({ api: () => api, cache }) })
   }
-  const setInterest = (next: TriggerInterest) => {
-    interest = next
-    for (const cb of listeners) cb({ type: 'interest', interest })
+  const stop = startGoogleTriggers(ctx, {
+    bind: async (account) => {
+      const binding = bindings.get(account)
+      return binding
+        ? { ...binding, isCurrent: async () => bindings.get(account) === binding }
+        : null
+    },
+    overrides: async () => ({}),
+    pollMs: 100,
+    log: () => {},
+  })
+  cleanup.push(async () => {
+    const stopped = stop()
+    mailboxes.forEach((box) => box.release())
+    await stopped
+    caches.forEach((cache) => cache.close())
+  })
+
+  function watch(accounts: string[], calendar: string[] = [], extra: TriggerInterest['mail'] = []) {
+    const mail = [...accounts.map((account) => ({ account, query: inbox })), ...extra]
+    for (const listener of listeners)
+      listener({ type: 'interest', interest: { task: false, calendar, mail } })
   }
-  const announce = () => setInterest(interest)
-  return { ctx, emitted, announce, setInterest, controller }
+
+  return {
+    connect(account = 'a', pageSize?: number) {
+      const box = mailbox(account, pageSize)
+      mailboxes.push(box)
+      link(account, box)
+      return box
+    },
+    link,
+    unlink: (account: string) => bindings.delete(account),
+    watch,
+    flush: () => vi.advanceTimersByTimeAsync(0),
+    poll: (cycles = 1) => vi.advanceTimersByTimeAsync(cycles * 100),
+    emitted,
+    arrivals: () => emitted.filter((event) => event.type === 'happened'),
+    controller,
+    stop,
+  }
 }
 
-afterEach(() => vi.useRealTimers())
+function arrival(id: string, version = id, account = 'a', query = inbox) {
+  return {
+    type: 'happened',
+    source: 'mail',
+    account,
+    kind: 'new',
+    id,
+    version,
+    query,
+    from: sender,
+  }
+}
 
-describe('account-scoped trigger baselines', () => {
-  it('carries an unreadable thread through a partial poll without treating its recovery as new mail', async () => {
-    vi.useFakeTimers()
+describe('mail arrivals from Gmail history', () => {
+  it('baselines existing unreadable mail and fires on a later addition to that thread when readable', async () => {
     const r = rig()
-    const existing = thread('existing')
-    const arrival = thread('arrival')
-    const newer = { ...existing, messageCount: 2, date: '2026-11-13T12:01:00Z' }
-    const threads = vi.fn<GoogleData['threads']>()
-    const data = { threads } as unknown as GoogleData
-    const stop = startGoogleTriggers(r.ctx, {
-      bind: async () => ({ data, isCurrent: async () => true }),
-      overrides: async () => ({}),
-      pollMs: 100,
-    })
-    const setPage = (rows: MailThreadSummary[], unreadableThreadIds?: string[]) => {
-      threads.mockResolvedValue({
-        threads: rows,
-        nextPageToken: null,
-        syncedAt: '2026-11-13T12:02:00Z',
-        unreadableThreadIds,
-      })
-    }
-    try {
-      setPage([existing])
-      r.announce()
-      await vi.advanceTimersByTimeAsync(1)
-      expect(r.emitted).toEqual([])
+    const box = r.connect()
+    box.add('initial', { threadId: 'existing' })
+    box.fail('/messages/initial', 404)
+    r.watch(['a'])
+    await r.flush()
+    expect(r.arrivals()).toEqual([])
 
-      setPage([arrival], [existing.id])
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted).toEqual([expect.objectContaining({ id: arrival.id, source: 'mail' })])
+    box.add('arrival')
+    box.add('reply', { threadId: 'existing' })
+    box.fail('/messages/reply', 404)
+    await r.poll()
+    expect(r.arrivals()).toEqual([arrival('arrival')])
 
-      setPage([existing, arrival])
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted).toHaveLength(1)
-
-      setPage([newer, arrival])
-      await vi.advanceTimersByTimeAsync(200)
-      expect(r.emitted.slice(1)).toEqual([
-        expect.objectContaining({ id: existing.id, source: 'mail', version: `2:${newer.date}` }),
-      ])
-
-      setPage([newer])
-      await vi.advanceTimersByTimeAsync(100)
-      setPage([newer, arrival])
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted.slice(2)).toEqual([
-        expect.objectContaining({ id: arrival.id, source: 'mail' }),
-      ])
-    } finally {
-      stop()
-    }
+    box.recover('/messages/initial')
+    box.recover('/messages/reply')
+    await r.poll(2)
+    expect(r.arrivals()).toEqual([arrival('arrival'), arrival('existing', 'reply')])
   })
 
-  it('baselines an initially unreadable thread without suppressing later arrivals', async () => {
-    vi.useFakeTimers()
+  it('retries profile failure without catching up on mail before the first successful baseline', async () => {
     const r = rig()
-    const baseline = thread('baseline')
-    const existing = thread('existing')
-    const arrival = thread('arrival')
-    const later = thread('later')
-    const newer = { ...existing, messageCount: 2, date: '2026-11-13T12:01:00Z' }
-    const threads = vi.fn<GoogleData['threads']>()
-    const data = { threads } as unknown as GoogleData
-    const stop = startGoogleTriggers(r.ctx, {
-      bind: async () => ({ data, isCurrent: async () => true }),
-      overrides: async () => ({}),
-      pollMs: 100,
-    })
-    const setPage = (rows: MailThreadSummary[], unreadableThreadIds?: string[]) => {
-      threads.mockResolvedValue({
-        threads: rows,
-        nextPageToken: null,
-        syncedAt: '2026-11-13T12:02:00Z',
-        unreadableThreadIds,
-      })
-    }
-    try {
-      setPage([baseline], [existing.id])
-      r.announce()
-      await vi.advanceTimersByTimeAsync(1)
-      expect(r.emitted).toEqual([])
+    const box = r.connect()
+    box.add('before-watch')
+    box.fail(profile, 503)
+    r.watch(['a'])
+    await r.flush()
+    box.add('before-baseline')
+    await r.poll()
+    expect(r.arrivals()).toEqual([])
 
-      setPage([baseline, arrival], [existing.id, later.id])
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted).toEqual([expect.objectContaining({ id: arrival.id, source: 'mail' })])
-
-      setPage([baseline, existing, arrival, later])
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted.slice(1)).toEqual([
-        expect.objectContaining({ id: later.id, source: 'mail' }),
-      ])
-
-      setPage([baseline, newer, arrival, later])
-      await vi.advanceTimersByTimeAsync(200)
-      expect(r.emitted.slice(2)).toEqual([
-        expect.objectContaining({ id: existing.id, source: 'mail', version: `2:${newer.date}` }),
-      ])
-    } finally {
-      stop()
-    }
+    box.recover(profile)
+    await r.poll()
+    expect(r.arrivals()).toEqual([])
+    box.add('after-baseline')
+    await r.poll(2)
+    expect(r.arrivals()).toEqual([arrival('after-baseline')])
   })
 
-  it('starts a fresh baseline when a vault switches accounts, rather than treating B mail as new A mail', async () => {
-    vi.useFakeTimers()
+  it('recovers history and query failures without dropping arrivals or replaying confirmed ones', async () => {
     const r = rig()
-    const first = {
-      threads: vi.fn(async () => ({ threads: [thread('a')] })),
-    } as unknown as GoogleData
-    const second = {
-      threads: vi.fn(async () => ({ threads: [thread('b')] })),
-    } as unknown as GoogleData
-    let current: GoogleData | null = first
-    const stop = startGoogleTriggers(r.ctx, {
-      bind: async () =>
-        current ? { data: current, isCurrent: async () => current !== null } : null,
-      overrides: async () => ({}),
-      pollMs: 100,
-    })
-    try {
-      r.announce()
-      await vi.advanceTimersByTimeAsync(1)
-      current = second
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted.filter((event) => event.type === 'happened')).toEqual([])
-      vi.mocked(second.threads).mockResolvedValue({
-        threads: [thread('b'), thread('new')],
-        nextPageToken: null,
-        syncedAt: '2026-11-13T12:00:00Z',
-      })
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted.filter((event) => event.type === 'happened')).toEqual([
-        expect.objectContaining({ id: 'new', source: 'mail' }),
-      ])
-    } finally {
-      stop()
-    }
+    const box = r.connect()
+    r.watch(['a'])
+    await r.flush()
+    box.fail(history, 503)
+    box.add('first-inbound')
+    box.add('second-inbound')
+    await r.poll(2)
+    expect(r.arrivals()).toEqual([])
+
+    box.recover(history)
+    const pending = box.pause('/messages/second-inbound')
+    await r.poll()
+    expect(pending.started).toBe(true)
+    expect(r.arrivals()).toEqual([arrival('first-inbound')])
+    box.fail(threads, 503)
+    pending.release()
+    await r.flush()
+    expect(r.arrivals()).toEqual([arrival('first-inbound')])
+
+    box.recover(threads)
+    await r.poll(2)
+    expect(r.arrivals()).toEqual([arrival('first-inbound'), arrival('second-inbound')])
   })
 
-  it('binds only the requested account and polls same-query interests independently', async () => {
-    vi.useFakeTimers()
+  it('keeps quiet when an unchanged thread returns to the first page, then emits its new message once', async () => {
     const r = rig()
-    const requested: string[] = []
-    const pages = new Map<string, MailThreadSummary[]>([
-      ['account-a', [thread('same')]],
-      ['account-b', [thread('same')]],
+    const box = r.connect('a', 2)
+    box.add('old', { minute: 10 })
+    box.add('top', { minute: 20 })
+    r.watch(['a'])
+    await r.flush()
+
+    box.add('arrival', { minute: 30 })
+    await r.poll()
+    expect(r.arrivals()).toEqual([arrival('arrival')])
+    box.label('arrival', 'UNREAD')
+    await r.poll()
+    expect(r.arrivals()).toEqual([arrival('arrival')])
+
+    box.add('reply', { threadId: 'old', minute: 5 })
+    await r.poll(2)
+    expect(r.arrivals()).toEqual([arrival('arrival'), arrival('old', 'reply')])
+    box.add('sent-reply', { threadId: 'old', labels: ['SENT'], from: box.emailAddress })
+    await r.poll()
+    expect(r.arrivals()).toEqual([arrival('arrival'), arrival('old', 'reply')])
+  })
+
+  it('finds additions deeper than the first query page, even after a burst', async () => {
+    const r = rig()
+    const box = r.connect('a', 2)
+    box.add('old-high', { minute: 55 })
+    box.add('old-low', { minute: 45 })
+    r.watch(['a'])
+    await r.flush()
+
+    box.add('buried', { minute: 5 })
+    box.add('latest', { minute: 60 })
+    box.add('new-reply', { threadId: 'old-low', minute: 50 })
+    await r.poll(2)
+    expect(r.arrivals()).toEqual([
+      arrival('buried'),
+      arrival('latest'),
+      arrival('old-low', 'new-reply'),
     ])
-    const dataFor = (account: string): GoogleData =>
-      ({
-        threads: vi.fn(async () => ({ threads: pages.get(account)! })),
-      }) as unknown as GoogleData
-    const data = new Map([
-      ['account-a', dataFor('account-a')],
-      ['account-b', dataFor('account-b')],
-    ])
-    const stop = startGoogleTriggers(r.ctx, {
-      bind: async (account) => {
-        requested.push(account)
-        return data.has(account) ? { data: data.get(account)!, isCurrent: async () => true } : null
-      },
-      overrides: async () => ({}),
-      pollMs: 100,
-    })
-    try {
-      r.setInterest({
-        task: false,
-        calendar: [],
-        mail: [
-          { account: 'account-a', query: 'in:inbox' },
-          { account: 'account-b', query: 'in:inbox' },
-        ],
-      })
-      await vi.advanceTimersByTimeAsync(1)
-      expect(requested).toEqual(['account-a', 'account-b'])
-      pages.set('account-a', [thread('same'), thread('new-a')])
-      pages.set('account-b', [thread('same'), thread('new-b')])
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted.filter((event) => event.type === 'happened')).toEqual([
-        expect.objectContaining({ account: 'account-a', id: 'new-a' }),
-        expect.objectContaining({ account: 'account-b', id: 'new-b' }),
-      ])
-    } finally {
-      await stop()
-    }
   })
 
-  it('drops a response for a removed and re-added query, letting the new watch baseline', async () => {
-    vi.useFakeTimers()
+  it.each([
+    ['older than', 5],
+    ['equal to', 10],
+    ['newer than', 15],
+  ] as const)('uses message-added evidence, not a date %s existing mail', async (_age, minute) => {
     const r = rig()
-    const page = (threads: MailThreadSummary[]) => ({
-      threads,
-      nextPageToken: null,
-      syncedAt: '2026-11-13T12:00:00Z',
-    })
-    const pending = deferred<ReturnType<typeof page>>()
-    const threads = vi
-      .fn<GoogleData['threads']>()
-      .mockResolvedValueOnce(page([thread('base')]))
-      .mockReturnValueOnce(pending.promise)
-      .mockResolvedValueOnce(page([thread('fresh-base')]))
-    const data = { threads } as unknown as GoogleData
-    const stop = startGoogleTriggers(r.ctx, {
-      bind: async () => ({ data, isCurrent: async () => true }),
-      overrides: async () => ({}),
-      pollMs: 100,
-    })
-    try {
-      r.announce()
-      await vi.advanceTimersByTimeAsync(1)
-      await vi.advanceTimersByTimeAsync(100)
-      r.setInterest({ task: false, calendar: [], mail: [] })
-      r.setInterest({
-        task: false,
-        calendar: [],
-        mail: [{ account: 'account-a', query: 'in:inbox' }],
-      })
-      await vi.advanceTimersByTimeAsync(1)
-      pending.resolve(page([thread('base'), thread('stale')]))
-      await vi.advanceTimersByTimeAsync(1)
-      expect(r.emitted.filter((event) => event.type === 'happened')).toEqual([])
-      r.setInterest({
-        task: false,
-        calendar: [],
-        mail: [{ account: 'account-a', query: 'in:inbox' }],
-      })
-      threads.mockResolvedValue(page([thread('fresh-base'), thread('new')]))
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted.filter((event) => event.type === 'happened')).toEqual([
-        expect.objectContaining({ id: 'new' }),
-      ])
-    } finally {
-      await stop()
-    }
+    const box = r.connect('a', 1)
+    box.add('baseline', { minute: 10 })
+    box.add('old-outside-query', { minute, labels: [] })
+    r.watch(['a'])
+    await r.flush()
+
+    box.label('old-outside-query', 'INBOX')
+    await r.poll()
+    expect(r.arrivals()).toEqual([])
+
+    box.add('new-inbound', { minute })
+    await r.poll(2)
+    expect(r.arrivals()).toEqual([arrival('new-inbound')])
   })
 
-  it('drops an old account response that finishes after unlinking, including its baseline', async () => {
-    vi.useFakeTimers()
+  it('does not deliver an addition outside the query or replay it on label-only reentry', async () => {
     const r = rig()
-    const pending = deferred<{ threads: MailThreadSummary[] }>()
-    const first = {
-      threads: vi
-        .fn()
-        .mockResolvedValueOnce({ threads: [thread('a')] })
-        .mockReturnValueOnce(pending.promise),
-    } as unknown as GoogleData
-    let current: GoogleData | null = first
-    const stop = startGoogleTriggers(r.ctx, {
-      bind: async () =>
-        current ? { data: current, isCurrent: async () => current !== null } : null,
-      overrides: async () => ({}),
-      pollMs: 100,
-    })
-    try {
-      r.announce()
-      await vi.advanceTimersByTimeAsync(1)
-      await vi.advanceTimersByTimeAsync(100)
-      current = null
-      pending.resolve({ threads: [thread('a'), thread('stale')] })
-      await vi.advanceTimersByTimeAsync(1)
-      expect(r.emitted.filter((event) => event.type === 'happened')).toEqual([])
-    } finally {
-      stop()
-    }
+    const box = r.connect()
+    r.watch(['a'])
+    await r.flush()
+
+    box.add('outside-inbox', { labels: ['UNREAD'] })
+    await r.poll()
+    box.label('outside-inbox', 'UNREAD', 'INBOX')
+    await r.poll()
+    expect(r.arrivals()).toEqual([])
+
+    box.add('matching-reply', { threadId: 'outside-inbox' })
+    await r.poll(2)
+    expect(r.arrivals()).toEqual([arrival('outside-inbox', 'matching-reply')])
   })
 })
 
-describe('watch leases and independent account progress', () => {
-  const interest = (accounts: string[], calendar: string[] = []): TriggerInterest => ({
-    task: false,
-    calendar,
-    mail: accounts.map((account) => ({ account, query: 'in:inbox' })),
-  })
-  const page = (rows: MailThreadSummary[]) => ({
-    threads: rows,
-    nextPageToken: null,
-    syncedAt: '2026-11-13T12:00:00Z',
+describe('watch ownership and lifecycle', () => {
+  it('starts fresh baselines when the vault switches accounts and back', async () => {
+    const r = rig()
+    const a = r.connect('a')
+    const b = r.connect('b')
+    a.add('old-a')
+    r.watch(['a'])
+    await r.flush()
+    a.add('live-a')
+    b.add('while-not-watching-b')
+    await r.poll()
+    expect(r.arrivals()).toEqual([arrival('live-a')])
+
+    r.watch(['b'])
+    await r.flush()
+    a.add('while-not-watching-a')
+    b.add('live-b')
+    await r.poll()
+    expect(r.arrivals()).toEqual([arrival('live-a'), arrival('live-b', 'live-b', 'b')])
+
+    r.watch(['a'])
+    await r.flush()
+    expect(r.arrivals()).toHaveLength(2)
+    a.add('after-return')
+    await r.poll()
+    expect(r.arrivals().slice(2)).toEqual([arrival('after-return')])
   })
 
-  it('lets B keep receiving mail while A waits, without redirecting a missing A to B', async () => {
-    vi.useFakeTimers()
+  it('keeps same-query watches isolated even when Gmail message and thread IDs coincide', async () => {
     const r = rig()
-    const waiting = deferred<ReturnType<typeof page>>()
-    let rows = [thread('base')]
-    let aPresent = true
-    const a = { threads: () => waiting.promise } as unknown as GoogleData
-    const b = { threads: async () => page(rows) } as unknown as GoogleData
-    const stop = startGoogleTriggers(r.ctx, {
-      bind: async (account) =>
-        account === 'a'
-          ? aPresent
-            ? { data: a, isCurrent: async () => aPresent }
-            : null
-          : account === 'b'
-            ? { data: b, isCurrent: async () => true }
-            : null,
-      overrides: async () => ({}),
-      pollMs: 100,
-    })
-    try {
-      r.setInterest(interest(['a', 'b']))
-      await vi.advanceTimersByTimeAsync(1)
-      rows = [thread('base'), thread('new')]
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted).toEqual([
-        expect.objectContaining({ source: 'mail', account: 'b', id: 'new' }),
-      ])
-      aPresent = false
-      waiting.resolve(page([thread('old-a')]))
-      await vi.advanceTimersByTimeAsync(1)
-      rows = [...rows, thread('later')]
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted).toEqual([
-        expect.objectContaining({ account: 'b', id: 'new' }),
-        expect.objectContaining({ account: 'b', id: 'later' }),
-      ])
-    } finally {
-      waiting.resolve(page([]))
-      await stop()
-    }
+    const a = r.connect('a')
+    const b = r.connect('b')
+    a.add('before-a')
+    b.add('before-b')
+    r.watch(['a', 'b'])
+    await r.flush()
+
+    a.add('same-id')
+    await r.poll()
+    expect(r.arrivals()).toEqual([arrival('same-id')])
+    b.add('same-id')
+    await r.poll()
+    expect(r.arrivals()).toEqual([arrival('same-id'), arrival('same-id', 'same-id', 'b')])
   })
 
-  it('retains the original query baseline when a sibling watch is added and removed', async () => {
-    vi.useFakeTimers()
+  it('drops a delayed response for a removed and re-added watch and baselines the replacement', async () => {
     const r = rig()
-    let rows = [thread('base')]
-    const data = { threads: async () => page(rows) } as unknown as GoogleData
-    const stop = startGoogleTriggers(r.ctx, {
-      bind: async () => ({ data, isCurrent: async () => true }),
-      overrides: async () => ({}),
-      pollMs: 100,
-    })
-    try {
-      r.setInterest(interest(['a']))
-      await vi.advanceTimersByTimeAsync(1)
-      rows = [thread('base'), thread('new')]
-      r.setInterest({
-        ...interest(['a']),
-        mail: [...interest(['a']).mail, { account: 'a', query: 'other' }],
-      })
-      await vi.advanceTimersByTimeAsync(1)
-      expect(r.emitted).toEqual([
-        expect.objectContaining({ account: 'a', query: 'in:inbox', id: 'new' }),
-      ])
-      r.setInterest(interest(['a']))
-      rows = [...rows, thread('later')]
-      await vi.advanceTimersByTimeAsync(100)
-      expect(r.emitted.slice(1)).toEqual([
-        expect.objectContaining({ account: 'a', query: 'in:inbox', id: 'later' }),
-      ])
-    } finally {
-      await stop()
-    }
+    const box = r.connect()
+    r.watch(['a'])
+    await r.flush()
+
+    box.add('stale')
+    const pending = box.pause(history)
+    await r.poll()
+    expect(pending.started).toBe(true)
+    r.watch([])
+    box.add('between-watches')
+    r.watch(['a'])
+    await r.flush()
+    box.add('new-watch-arrival')
+    await r.poll()
+    expect(r.arrivals()).toEqual([arrival('new-watch-arrival')])
+
+    pending.release()
+    await r.poll(2)
+    expect(r.arrivals()).toEqual([arrival('new-watch-arrival')])
   })
 
-  it('withdraws a calendar lease while mail stays active and rejects its delayed agenda', async () => {
-    vi.useFakeTimers()
+  it('retires a delayed profile baseline when its account is unlinked', async () => {
     const r = rig()
-    const waiting = deferred<never[]>()
-    const fetchAgenda = vi
-      .fn<GoogleData['fetchAgenda']>()
-      .mockResolvedValueOnce([])
-      .mockReturnValueOnce(waiting.promise)
-    const data = { fetchAgenda, threads: async () => page([]) } as unknown as GoogleData
-    const stop = startGoogleTriggers(r.ctx, {
-      bind: async () => ({ data, isCurrent: async () => true }),
-      overrides: async () => ({}),
-      pollMs: 100,
-    })
-    try {
-      r.setInterest(interest(['a'], ['a']))
-      await vi.advanceTimersByTimeAsync(1)
-      expect(r.emitted).toEqual([
-        { type: 'upcoming', source: 'calendar', account: 'a', moments: [] },
+    const box = r.connect()
+    const pending = box.pause(profile)
+    r.watch(['a'])
+    await r.flush()
+    expect(pending.started).toBe(true)
+    r.unlink('a')
+    box.add('while-unlinked')
+    const reads = box.reads.length
+    pending.release()
+    await r.flush()
+    expect(box.reads).toHaveLength(reads)
+
+    r.link('a', box)
+    await r.poll()
+    expect(r.arrivals()).toEqual([])
+
+    box.add('after-relink')
+    await r.poll(2)
+    expect(r.arrivals()).toEqual([arrival('after-relink')])
+  })
+
+  it('rejects additions from a request made before unlinking, even after relinking', async () => {
+    const r = rig()
+    const box = r.connect()
+    r.watch(['a'])
+    await r.flush()
+
+    box.add('before-unlink')
+    const pending = box.pause(history)
+    await r.poll()
+    expect(pending.started).toBe(true)
+    r.unlink('a')
+    box.add('while-unlinked')
+    r.link('a', box)
+    pending.release()
+    await r.poll()
+    expect(r.arrivals()).toEqual([])
+
+    box.add('after-relink')
+    await r.poll(2)
+    expect(r.arrivals()).toEqual([arrival('after-relink')])
+  })
+
+  it('lets B receive mail while A is blocked and never falls back to B for missing A', async () => {
+    const r = rig()
+    const a = r.connect('a')
+    const b = r.connect('b')
+    const pending = a.pause(profile)
+    r.watch(['a', 'b'])
+    await r.flush()
+    expect(pending.started).toBe(true)
+
+    b.add('while-a-blocked')
+    await r.poll()
+    expect(r.arrivals()).toEqual([arrival('while-a-blocked', 'while-a-blocked', 'b')])
+    r.unlink('a')
+    pending.release()
+    await r.flush()
+    b.add('after-unlink')
+    await r.poll()
+    expect(r.arrivals().slice(1)).toEqual([arrival('after-unlink', 'after-unlink', 'b')])
+
+    r.watch(['a'])
+    const reads = b.reads.length
+    b.add('only-in-b')
+    await r.poll(2)
+    expect(b.reads).toHaveLength(reads)
+    expect(r.arrivals()).toHaveLength(2)
+  })
+
+  it('retains the original baseline when a sibling query is added and removed', async () => {
+    const r = rig()
+    const box = r.connect()
+    r.watch(['a'])
+    await r.flush()
+    box.add('before-sibling', { labels: ['INBOX', 'UNREAD'] })
+    r.watch(['a'], [], [{ account: 'a', query: 'is:unread' }])
+    await r.poll()
+    expect(r.arrivals()).toEqual([arrival('before-sibling')])
+
+    box.add('while-sibling-active', { labels: ['UNREAD'] })
+    await r.poll()
+    expect(r.arrivals()).toEqual([
+      arrival('before-sibling'),
+      arrival('while-sibling-active', 'while-sibling-active', 'a', 'is:unread'),
+    ])
+    r.watch(['a'])
+    box.add('after-sibling', { labels: ['INBOX', 'UNREAD'] })
+    await r.poll(2)
+    expect(r.arrivals().slice(2)).toEqual([arrival('after-sibling')])
+  })
+
+  it.each([200, 503])(
+    'withdraws calendar moments during mail and discards a late Calendar HTTP %i',
+    async (status) => {
+      const r = rig()
+      const box = r.connect()
+      const at = new Date(epoch + 60 * 60_000).toISOString()
+      box.setEvents([
+        {
+          id: 'meeting',
+          summary: 'Meeting',
+          start: { dateTime: at },
+          end: { dateTime: new Date(epoch + 2 * 60 * 60_000).toISOString() },
+        },
       ])
-      await vi.advanceTimersByTimeAsync(100)
-      r.setInterest(interest(['a']))
+      r.watch(['a'], ['a'])
+      await r.flush()
+      expect(r.emitted).toEqual([
+        {
+          type: 'upcoming',
+          source: 'calendar',
+          account: 'a',
+          moments: [{ id: 'meeting', kind: 'starts', at, account: 'a' }],
+        },
+      ])
+
+      if (status !== 200) box.fail(calendarEvents, status)
+      const pending = box.pause(calendarEvents)
+      await r.poll()
+      expect(pending.started).toBe(true)
+      r.watch(['a'])
       expect(r.emitted.at(-1)).toEqual({
         type: 'upcoming',
         source: 'calendar',
         account: 'a',
         moments: null,
       })
-      waiting.resolve([])
-      await vi.advanceTimersByTimeAsync(1)
-      expect(r.emitted).toHaveLength(2)
-    } finally {
-      waiting.resolve([])
-      await stop()
-    }
-  })
+      box.add('while-calendar-waits')
+      await r.poll()
+      expect(r.emitted.slice(2)).toEqual([arrival('while-calendar-waits')])
 
-  it('revokes on abort immediately and joins all outstanding work on repeated disposal', async () => {
-    vi.useFakeTimers()
+      pending.release()
+      await r.poll()
+      expect(r.emitted).toHaveLength(3)
+    },
+  )
+
+  it('revokes on abort and drains all outstanding requests on repeated stops', async () => {
     const r = rig()
-    const waiting = deferred<ReturnType<typeof page>>()
-    const data = { threads: () => waiting.promise } as unknown as GoogleData
-    const stop = startGoogleTriggers(r.ctx, {
-      bind: async () => ({ data, isCurrent: async () => true }),
-      overrides: async () => ({}),
-      pollMs: 100,
-    })
-    r.setInterest(interest(['a']))
-    await vi.advanceTimersByTimeAsync(1)
+    const a = r.connect('a')
+    const b = r.connect('b')
+    r.watch(['a', 'b'])
+    await r.flush()
+    a.add('late-a')
+    b.add('late-b')
+    const pendingA = a.pause(history)
+    const pendingB = b.pause('/messages/late-b')
+    await r.poll()
+    expect([pendingA.started, pendingB.started]).toEqual([true, true])
     r.controller.abort()
-    let drained = false
-    const first = Promise.resolve(stop()).then(() => {
-      drained = true
-    })
-    const second = Promise.resolve(stop())
-    await vi.advanceTimersByTimeAsync(100)
-    expect(drained).toBe(false)
-    waiting.resolve(page([thread('late')]))
+
+    const drained: string[] = []
+    const first = Promise.resolve(r.stop()).then(() => drained.push('first'))
+    const second = Promise.resolve(r.stop()).then(() => drained.push('second'))
+    await r.poll()
+    expect(drained).toEqual([])
+    pendingA.release()
+    await r.poll()
+    expect(drained).toEqual([])
+    expect(r.emitted).toEqual([])
+
+    pendingB.release()
     await Promise.all([first, second])
-    expect(drained).toBe(true)
+    expect(drained).toEqual(expect.arrayContaining(['first', 'second']))
     expect(r.emitted).toEqual([])
   })
 })

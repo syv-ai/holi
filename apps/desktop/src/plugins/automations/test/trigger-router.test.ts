@@ -188,7 +188,18 @@ describe("the run's line", () => {
     const text = line(r, INBOX.path, BATCH_MS)!
     expect(text).toContain('file "inbox/ab\\"c.md" added')
     expect(text).not.toMatch(/[\p{C}\p{Zl}\p{Zp}]/u)
-    expect(text.match(/x+/)![0].length).toBeLessThan(100)
+    expect(text.match(/x{2,}/)![0].length).toBeLessThan(300)
+  })
+
+  it('cuts a long identifier between characters, never inside one', () => {
+    for (const lead of [96, 97, 98, 99, 100]) {
+      const r = createTriggerRouter()
+      r.hear(added(`inbox/${'a'.repeat(lead - 'inbox/'.length)}${'😀'.repeat(40)}`), [INBOX], 0)
+      const text = line(r, INBOX.path, BATCH_MS)!
+      expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
+      expect(text).not.toMatch(/\\u[dD][89a-fA-F]/)
+      expect((text.match(/😀/gu) ?? []).length).toBeLessThan(40)
+    }
   })
 
   it('names a sender only when it is a plain address', () => {

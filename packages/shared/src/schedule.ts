@@ -10,8 +10,10 @@ import {
 import { parseDateTime } from './dates'
 import { splitFrontmatter } from './frontmatter'
 import { normalizeText } from './normalize-md'
-import { SCHEDULES_SURFACE_DIR } from './path-safety'
+import { SCHEDULES_SURFACE_DIR, vaultRelPath } from './path-safety'
+import { readAllowList } from './run-rules'
 import { describeTriggers, parseTriggers, triggerYaml, type Trigger } from './triggers'
+import { isWholeIdentifier } from './untrusted'
 
 export const SCHEDULES_DIR = SCHEDULES_SURFACE_DIR
 
@@ -30,8 +32,8 @@ const closerThanTheGap = (a: number, b: number): boolean =>
   Math.abs(clockMinute(b) - clockMinute(a)) < MIN_SCHEDULE_GAP_MINUTES
 
 const startedOnTime = (at: number, moment: number): boolean => {
-  const late = clockMinute(at) - clockMinute(moment)
-  return late >= 0 && late < ON_TIME_START_MINUTES
+  const late = at - moment
+  return late >= 0 && late < ON_TIME_START_MINUTES * 60_000
 }
 
 export const runStart = (at: number, moment?: number): RunStart => ({
@@ -40,7 +42,10 @@ export const runStart = (at: number, moment?: number): RunStart => ({
 })
 
 export function startsTooSoon(previous: RunStart, next: RunStart): boolean {
-  return previous.moment !== null && next.moment !== null
+  return previous.moment !== null &&
+    next.moment !== null &&
+    startedOnTime(previous.at, previous.moment) &&
+    startedOnTime(next.at, next.moment)
     ? closerThanTheGap(previous.moment, next.moment)
     : closerThanTheGap(previous.at, next.at)
 }
@@ -65,6 +70,22 @@ export function isScheduleFilePath(path: string): boolean {
   if (!path.startsWith(`${SCHEDULES_DIR}/`)) return false
   const rest = path.slice(SCHEDULES_DIR.length + 1)
   return !rest.includes('/') && rest.endsWith('.local.md') && rest !== '.local.md'
+}
+
+function isVaultPath(path: string): boolean {
+  try {
+    return vaultRelPath(path) === path
+  } catch {
+    return false
+  }
+}
+
+export function scheduleFileNameError(path: string): string | null {
+  if (!isWholeIdentifier(path))
+    return 'its file name holds a line break or a character that does not show: rename the file'
+  if (!isVaultPath(path))
+    return 'its file name holds a backslash or is a path the vault does not allow: rename the file'
+  return null
 }
 
 export function scheduleSlug(path: string): string {
@@ -193,15 +214,9 @@ export function parseScheduleFile(text: string, path: string): ScheduleParse {
     return { ok: false, error: '`model` must be a model name like `sonnet` or `provider/model-id`' }
   }
 
-  const rawAllow = f['allow'] ?? []
-  if (!Array.isArray(rawAllow)) return { ok: false, error: '`allow` must be a list of rules' }
-  const allow: string[] = []
-  for (const rule of rawAllow) {
-    if (typeof rule !== 'string' || rule.trim() === '' || /[\n\r]/.test(rule)) {
-      return { ok: false, error: '`allow` holds one permission rule per item, as text' }
-    }
-    allow.push(rule.trim())
-  }
+  const read = readAllowList(f['allow'])
+  if (!read.ok) return read
+  const { allow } = read
 
   if (body === '')
     return { ok: false, error: 'the prompt (the body under the frontmatter) is empty' }
@@ -312,6 +327,19 @@ export function latestDueRun(
 export function nextRun(when: ScheduleWhen, now: Date): Date | null {
   if (when.kind === 'at') return when.local.getTime() > now.getTime() ? when.local : null
   return nextOfCrons(when.crons, now)
+}
+
+export function onTimeMoment(when: ScheduleWhen | undefined, start: Date): number | null {
+  if (when === undefined || Number.isNaN(start.getTime())) return null
+  let from = new Date((clockMinute(start.getTime()) - ON_TIME_START_MINUTES) * 60_000)
+  let found: number | null = null
+  for (let i = 0; i < ON_TIME_START_MINUTES; i++) {
+    const due = dueRun(when, from, start)
+    if (due === null) break
+    found = due.getTime()
+    from = due
+  }
+  return found
 }
 
 export type ScheduleTrigger =

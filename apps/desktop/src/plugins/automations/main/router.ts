@@ -3,6 +3,7 @@ import {
   isAppPrivatePath,
   isLocalOnlyPath,
   momentFireAt,
+  quoteIdentifier,
   triggerHears,
   type Moment,
   type Trigger,
@@ -250,10 +251,14 @@ export function createTriggerRouter(): TriggerRouter {
   }
 }
 
-function quote(id: string): string {
-  const bare = id.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').trim()
-  return JSON.stringify(bare.length > ID_MAX ? `${bare.slice(0, ID_MAX - 1)}…` : bare)
+function cut(id: string): string {
+  if (id.length <= ID_MAX) return id
+  const last = id.charCodeAt(ID_MAX - 2)
+  const end = last >= 0xd800 && last <= 0xdbff ? ID_MAX - 2 : ID_MAX - 1
+  return `${id.slice(0, end)}…`
 }
+
+const quote = (id: string): string => quoteIdentifier(cut(id))
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
