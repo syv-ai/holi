@@ -6,15 +6,15 @@ import { activeRemoteAtom } from '@/plugin-api'
 import { AutomationsView } from '../renderer/automations-view'
 import { automationMenuEntriesAtom } from '../renderer/command-menu'
 import type { ScheduleList } from '../main/scheduler'
-import { automationEvents, automationsVault } from '../renderer/state'
+import { automationEvents, automationsVault, loadAutomationsAtom } from '../renderer/state'
 
-const answers = vi.hoisted(() => ({ list: null as unknown }))
+const answers = vi.hoisted(() => ({ list: null as unknown, reads: [] as unknown[] }))
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     cap: {
       run: {
         mutate: async ({ name }: { name: string }) =>
-          name === 'schedules.list' ? answers.list : [],
+          name === 'schedules.list' ? (answers.reads.shift() ?? answers.list) : [],
       },
     },
   },
@@ -190,6 +190,41 @@ test.each(['answers', 'fails'])(
     expect(within(list).getByRole('button', { name: /Sort the inbox/ })).toBeInTheDocument()
   },
 )
+
+test('retired reads cannot replace or fail the same remote after re-entry', async () => {
+  const first = pending()
+  const retiredLoad = pending()
+  const other = pending()
+  const current = pending()
+  answers.reads = [first.answer, retiredLoad.answer, other.answer, current.answer]
+  const { store, leave, list } = open('list')
+  const oldLoad = store.set(loadAutomationsAtom)
+
+  leave()
+  store.set(activeRemoteAtom, OTHER)
+  const leaveOther = automationsVault(OTHER, store)
+  await act(async () => {
+    leaveOther()
+    store.set(activeRemoteAtom, REMOTE)
+  })
+  const leaveCurrent = automationsVault(REMOTE, store)
+  onTestFinished(leaveCurrent)
+
+  await act(async () => first.resolve(FAULTY))
+  expect(within(list).queryByRole('alert')).toBeNull()
+  expect(within(list).getByRole('status')).toBeInTheDocument()
+
+  await act(async () => retiredLoad.reject(new Error('retired vault failed')))
+  await oldLoad
+  expect(within(list).getByRole('status')).toBeInTheDocument()
+
+  await act(async () => {
+    other.resolve(FIXED)
+    current.resolve(FIXED)
+  })
+  expect(within(list).queryByRole('alert')).toBeNull()
+  expect(within(list).getByRole('button', { name: /Sort the inbox/ })).toBeInTheDocument()
+})
 
 test('the command menu offers a new automation only while the view does', async () => {
   const user = userEvent.setup()
