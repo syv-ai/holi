@@ -148,7 +148,7 @@ function activation(root: string, children: FixtureNative) {
         await mkdir(holi, { recursive: true })
         await writeFile(
           join(holi, 'holi.yaml'),
-          'name: Fixture\nmodel: sonnet\nallow: ["Edit(output.md)"]\n',
+          'name: Fixture\nmodel: sonnet\nallow: ["Edit(/output.md)"]\n',
         )
         await writeFile(join(holi, 'SOUL.md'), '# Soul\n\nWrite a fixture note.\n')
         commit(vault)

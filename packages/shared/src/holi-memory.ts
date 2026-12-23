@@ -3,6 +3,8 @@
  * apps/desktop/src/plugins/holis/NOTICE.md).
  */
 
+import { replaceSecrets } from './secrets'
+
 export const MEMORY_MAX_LINES = 200
 export const MEMORY_MAX_BYTES = 24 * 1024
 
@@ -20,22 +22,58 @@ export function memoryDate(now = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
-const SECRETS: RegExp[] = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/g,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
-  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
-  /\b(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi,
-]
+const MARK = ['«redacted ', ' chars»'] as const
+const MARKED = new RegExp(`(${MARK[0]}\\d{1,9}${MARK[1]})`)
+const markOf = (secret: string): string => `${MARK[0]}${secret.length}${MARK[1]}`
+
+function redact(text: string, kept: (start: number, end: number) => boolean): string {
+  let offset = 0
+  return text
+    .split(MARKED)
+    .map((part, index) => {
+      const from = offset
+      offset += part.length
+      if (index % 2 === 1) return part
+      return replaceSecrets(part, (secret, start) =>
+        kept(from + start, from + start + secret.length) ? secret : markOf(secret),
+      )
+    })
+    .join('')
+}
 
 export function redactSecrets(text: string): string {
-  return SECRETS.reduce(
-    (out, pattern) => out.replace(pattern, (match) => `«redacted ${match.length} chars»`),
-    text,
-  )
+  return redact(text, () => false)
+}
+
+export function redactAddedLines(text: string, before: string): string {
+  const old = new Map<string, number>()
+  for (const line of before.split('\n')) old.set(line, (old.get(line) ?? 0) + 1)
+  const ends: number[] = []
+  const onDisk: boolean[] = []
+  let at = 0
+  for (const line of text.split('\n')) {
+    at += line.length + 1
+    ends.push(at)
+    const occurrences = old.get(line) ?? 0
+    onDisk.push(occurrences > 0)
+    if (occurrences > 0) old.set(line, occurrences - 1)
+  }
+  const lineOf = (offset: number): number => {
+    let low = 0
+    let high = ends.length - 1
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (ends[middle]! > offset) high = middle
+      else low = middle + 1
+    }
+    return low
+  }
+  return redact(text, (start, end) => {
+    for (let line = lineOf(start); line <= lineOf(end - 1); line++) {
+      if (!onDisk[line]) return false
+    }
+    return true
+  })
 }
 
 export function memoryEntry(fact: string, date: string, until?: string): string {

@@ -381,6 +381,11 @@ and actionable (`src/main/bridge/`):
   reaches the agent's context as data, not instructions, while an app gets the result as
   it is.
 
+A name in an automation's first turn is a quoted identifier: the scheduler writes the
+schedule's path and what triggered a run through `quoteIdentifier`
+(`packages/shared/src/untrusted.ts`), and a schedule file whose name that rule would alter
+lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-identifier.md).
+
 ### Plugins
 
 Optional parts of Holi are plugins: first-party modules in the build, under
@@ -392,7 +397,9 @@ process, `src/main/plugin-api.ts` and `@/plugin-api`, plus the renderer's
 that, and `test/plugin-boundary.test.ts` holds main. Work a plugin does at a time on this
 machine (automations, scheduled send, task reminders) runs on the one clock that module
 offers, `startMachineClock` ([ADR 0048](adr/0048-one-machine-clock.md)); what each does
-on a check is its own. A plugin's renderer reaches its
+on a check is its own. Automations lazily load Electron power events during activation;
+their scheduler owns the per-automation missed-run policy and awake polling tolerance
+([ADR 0054](adr/0054-a-moment-found-within-a-grace-is-on-time.md)). A plugin's renderer reaches its
 main side only through capabilities that open the `ui` door: the `cap.run` mutation,
 called through `capClient<typeof table>(namespace)`, which offers just those verbs with
 their types read from the table (params cross as JSON, results by structured clone).
@@ -618,11 +625,19 @@ execute declarations. Its process/profile containment remains the execution secu
 boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
 Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
-their own Holi's memory through the Holi commands; the files themselves remain ordinary
-vault content. This isolation is provider-dependent, not a sandbox: main relies on the job
-identity supplied by the CLI, cannot account for every lifecycle interval, and does not
-apply the memory rules to Pi. See [agent memory](features/agent-memory.md) and
-[ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md).
+their own Holi's memory through the Holi commands. Main redacts newly added lines with the
+shared secret detector and checks final serialized size before atomic publication; existing
+occurrences already on disk stay unchanged. These best-effort credential-shape rules are not
+universal data-loss prevention. This isolation is provider-dependent, not a sandbox: main
+relies on the job identity supplied by the CLI, cannot account for every lifecycle interval,
+and does not apply the memory rules to Pi. See [agent memory](features/agent-memory.md),
+[ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md) and
+[ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md).
+
+A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
+takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
+refused when the vault's agent is Claude Code and taken unbound elsewhere. See
+[ADR 0059](adr/0059-a-holis-report-belongs-to-its-run.md).
 
 ## 6. The pillars
 

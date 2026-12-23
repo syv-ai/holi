@@ -175,17 +175,19 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         summary: "say what came of this Holi's run; --needs-you when the person must act",
         flags: ['needs-you'],
         stdin: 'text',
+        job: 'job',
       },
       params: (raw) => {
         const p = paramsObject(raw)
         return {
           holi: stringParam(p, 'holi'),
+          job: callingJob(p),
           text: stringParam(p, 'text'),
           needsYou: flagParam(p, 'needs-you'),
         }
       },
-      run: (ctx, { holi, text, needsYou }): Promise<HoliRun> =>
-        deps.holis.report(vaultOf(ctx), holi, text, needsYou),
+      run: (ctx, { holi, job, text, needsYou }): Promise<HoliRun> =>
+        deps.holis.report(vaultOf(ctx), holi, job, text, needsYou),
       text: () => 'reported',
     }),
 
