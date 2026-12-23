@@ -8,6 +8,7 @@ import { createCapabilityRegistry } from '../../../main/capabilities/registry'
 import { noCoreServices } from '../../../main/capabilities/services'
 import type { PluginEvent } from '../../../main/plugin-host/events'
 import { browserMain } from '../main/index'
+import { createPages } from '../main/pages'
 import { presentation } from './hint-presentation'
 import type { FrameAddress } from '../main/frame-addressing'
 import type { PageHintEvent } from '../shared/page'
@@ -220,7 +221,6 @@ describe('browser page activation', () => {
   })
 
   it('installs request filtering before creating the first guest', async () => {
-    const { createPages } = await import('../main/pages')
     const pages = createPages({
       window: () => win(),
       presentationLease: () => () => true,
@@ -237,7 +237,6 @@ describe('browser page activation', () => {
   })
 
   it('keeps ordinary navigation working without taking over an external debugger', async () => {
-    const { createPages } = await import('../main/pages')
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
     native.externalDebugger = true
     const pages = createPages({
@@ -261,7 +260,6 @@ describe('browser page activation', () => {
   })
 
   it('requires an exact live native capture before handing focus to a split pane', async () => {
-    const { createPages } = await import('../main/pages')
     const events: PageHintEvent[] = []
     const modes: { nonce: string; attachment: string }[] = []
     const pages = createPages({
@@ -323,7 +321,6 @@ describe('browser page activation', () => {
   })
 
   it('projects page-CSS targets through page and shell zoom into renderer coordinates', async () => {
-    const { createPages } = await import('../main/pages')
     native.pageZoom = 2
     native.shellZoom = 1.5
     const window = win()
@@ -369,7 +366,6 @@ describe('browser page activation', () => {
   })
 
   it('rejects a field target moved during insert-mode handoff and accepts a fresh discovery', async () => {
-    const { createPages } = await import('../main/pages')
     const window = win()
     const modes: { nonce: string; attachment: string }[] = []
     const pages = createPages({
@@ -438,7 +434,6 @@ describe('browser page activation', () => {
   })
 
   it('does not send input when the rounded native click point is occluded', async () => {
-    const { createPages } = await import('../main/pages')
     const window = win()
     const modes: { nonce: string; attachment: string }[] = []
     const pages = createPages({
@@ -484,7 +479,6 @@ describe('browser page activation', () => {
   })
 
   it('keeps root hints available when a child frame has no visible clip', async () => {
-    const { createPages } = await import('../main/pages')
     const window = win()
     const modes: { nonce: string; attachment: string }[] = []
     const pages = createPages({
@@ -536,7 +530,6 @@ describe('browser page activation', () => {
   })
 
   it('releases child key capture when discovery is cleared before its result arrives', async () => {
-    const { createPages } = await import('../main/pages')
     const window = win()
     const modes: { nonce: string; attachment: string }[] = []
     const pages = createPages({
@@ -594,7 +587,6 @@ describe('browser page activation', () => {
   })
 
   it('does not resurrect a discovery after its native request was cleared', async () => {
-    const { createPages } = await import('../main/pages')
     const window = win()
     const modes: { nonce: string; attachment: string }[] = []
     const pages = createPages({
@@ -634,7 +626,6 @@ describe('browser page activation', () => {
   })
 
   it('fences browser Vim configuration across A-B-A attachment changes', async () => {
-    const { createPages } = await import('../main/pages')
     const window = win()
     const snapshots: {
       nonce: string
@@ -693,7 +684,6 @@ describe('browser page activation', () => {
   it.each(['configuration', 'focus', 'document', 'native-view'] as const)(
     'retires queued Vim mode delivery after %s ownership changes',
     async (change) => {
-      const { createPages } = await import('../main/pages')
       const window = win()
       const emitted: { nonce: string; attachment: string; guard: () => boolean }[] = []
       const pages = createPages({
@@ -736,7 +726,6 @@ describe('browser page activation', () => {
   )
 
   it('rearms ownership in one page call only for top-document navigation', async () => {
-    const { createPages } = await import('../main/pages')
     const window = win()
     const snapshots = vi.fn()
     const pages = createPages({
@@ -772,7 +761,6 @@ describe('browser page activation', () => {
   })
 
   it('requires fresh placement after hide and binds delayed actions to the exact attachment', async () => {
-    const { createPages } = await import('../main/pages')
     let presentation = true
     const window = win()
     const reveal = vi.fn()
@@ -819,7 +807,6 @@ describe('browser page activation', () => {
   })
 
   it('does not revive queued popup reveal when the source tab is reattached', async () => {
-    const { createPages } = await import('../main/pages')
     const window = win()
     const guards: (() => boolean)[] = []
     const pages = createPages({
@@ -846,7 +833,6 @@ describe('browser page activation', () => {
   })
 
   it('starts loading a new tab without waiting for cookie banner registration', async () => {
-    const { createPages } = await import('../main/pages')
     const pages = createPages({
       window: () => null,
       changed: () => {},
@@ -866,7 +852,6 @@ describe('browser page activation', () => {
   })
 
   it('reads a native popup only after its initial navigation finishes', async () => {
-    const { createPages } = await import('../main/pages')
     const pages = createPages({
       window: () => null,
       changed: () => {},
@@ -896,7 +881,6 @@ describe('browser page activation', () => {
   })
 
   it('keeps hidden page popups vault-bound without granting presentation authority', async () => {
-    const { createPages } = await import('../main/pages')
     const reveal = vi.fn()
     const pages = createPages({
       window: () => null,
@@ -916,7 +900,6 @@ describe('browser page activation', () => {
   })
 
   it('invalidates presentation callbacks on departure and disposes only its own child view', async () => {
-    const { createPages } = await import('../main/pages')
     let display: ((remote: string | null) => void) | undefined
     let presentation = true
     const window = win()
