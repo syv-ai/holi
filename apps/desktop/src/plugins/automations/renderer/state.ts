@@ -6,13 +6,25 @@ import {
   type PluginEventHandler,
   type PluginStore,
 } from '@/plugin-api'
-import { schedulesCap, type ScheduleSummary } from './schedules-cap'
+import { schedulesCap, type ScheduleList, type ScheduleSummary } from './schedules-cap'
 
 export type { ScheduleSummary }
 
 const AUTOMATIONS_OWNER = 'automations'
 
-export const automationsAtom = atom<ScheduleSummary[]>([])
+const NO_AUTOMATIONS: ScheduleList = { schedules: [] }
+const automationListAtom = atom<ScheduleList>(NO_AUTOMATIONS)
+
+export const automationsAtom = atom((get): readonly ScheduleSummary[] => {
+  const list = get(automationListAtom)
+  return 'fault' in list ? [] : list.schedules
+})
+
+export const automationsFaultAtom = atom((get): string | null => {
+  const list = get(automationListAtom)
+  return 'fault' in list ? list.message : null
+})
+
 export const automationsLoadedAtom = atom<'loading' | 'ready' | 'error'>('loading')
 
 export const openAutomationAtom = atom((get) => {
@@ -50,7 +62,7 @@ export const automationSessionItemsAtom = atom((get): AgentsSessionItem[] =>
 async function reload(remote: string, store: PluginStore): Promise<void> {
   const list = await schedulesCap.list(remote)
   if (remote !== store.get(activeRemoteAtom)) return
-  store.set(automationsAtom, list)
+  store.set(automationListAtom, list)
   store.set(automationsLoadedAtom, 'ready')
 }
 
@@ -66,10 +78,12 @@ export const loadAutomationsAtom = atom(null, async (get, set) => {
   if (remote === null) return
   set(automationsLoadedAtom, 'loading')
   try {
-    set(automationsAtom, await schedulesCap.list(remote))
+    const list = await schedulesCap.list(remote)
+    if (remote !== get(activeRemoteAtom)) return
+    set(automationListAtom, list)
     set(automationsLoadedAtom, 'ready')
   } catch {
-    set(automationsLoadedAtom, 'error')
+    if (remote === get(activeRemoteAtom)) set(automationsLoadedAtom, 'error')
   }
 })
 
@@ -87,7 +101,7 @@ export function automationsVault(remote: string, store: PluginStore): () => void
   return () => {
     gone = true
     if (timer !== null) clearTimeout(timer)
-    store.set(automationsAtom, [])
+    store.set(automationListAtom, NO_AUTOMATIONS)
     store.set(automationsLoadedAtom, 'loading')
   }
 }

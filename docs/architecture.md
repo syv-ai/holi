@@ -398,13 +398,17 @@ The scheduler lists and saves in `.holi/schedules` only by that exact path (`sch
 `automations/main/schedule-path.ts`, on `exactPath`). It tells three faults apart: `linked`
 when a symbolic link is on the way, `spelled` when the disk stores the folder under another
 spelling (`.holi/Schedules` on a disk that ignores case), and `unreadable` when the vault
-folder is gone or the path is one the vault refuses. With a fault on the folder the list holds
-one invalid row for it with that `fault`, and for `spelled` the row's error names the spelling
-on disk. Every other call (`enable`, `disable`, `run`, `save`, `remove`) answers the fault
+folder is gone, the path is one the vault refuses, or the folder cannot be listed (its
+permissions, a file in its place). A folder that does not exist is no fault: it lists as empty.
+With a fault on the folder the list answers that `fault` and its message in place of the
+schedules, and for `spelled` the message names the spelling on disk. The automations view shows
+the message in a notice where its rows would be, and a Holi's habits show it in place of the
+habits, both with a Retry that reads the list again; the view's New automation button is off
+meanwhile, a new automation already being written stays open, and `holi schedules list` prints
+the message. Every other call (`enable`, `disable`, `run`, `save`, `remove`) answers the fault
 itself (`SchedulesFolderFault`, `UNAVAILABLE`) and writes nothing, in the vault or in
 `schedules.json`. The clock warns through the plugin's log once for each fault, and again when
-a fault that had cleared comes back. A folder that cannot be listed for another reason (its
-permissions, a file in its place) is no fault: it lists as empty.
+a fault that had cleared comes back.
 
 Inside the folder a file is listed only when `lstat` finds a regular file, so a file that is a
 symbolic link is not listed; `schedules.save` asks `schedulePath` for the file it writes and
