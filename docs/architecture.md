@@ -385,6 +385,10 @@ A name in an automation's first turn is a quoted identifier: the scheduler write
 schedule's path and what triggered a run through `quoteIdentifier`
 (`packages/shared/src/untrusted.ts`), and a schedule file whose name that rule would alter
 lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-identifier.md).
+`holi schedules list` writes a schedule's slug, `name` and error by the same rule, and so does
+an error that repeats a schedule file's name. Schedule files are read and written through
+`exactPath`, so a `.holi/schedules` folder or a schedule file that is a link is neither listed
+nor saved to.
 
 ### Plugins
 
