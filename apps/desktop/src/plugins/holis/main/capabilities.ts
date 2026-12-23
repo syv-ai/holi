@@ -121,12 +121,15 @@ function runParam(raw: unknown): { holi: string; args: HoliRunArgs } {
 const hitLine = (h: MemoryHit): string => `${h.file}\t${h.line}`
 
 const REDACTED_NEXT =
-  'What looked like a credential was replaced before the line was saved. If it was none, say it another way with revise.'
+  'What looked like a credential in your fact was replaced before the line was saved. If it was none, say it another way with revise.'
 
-const memoryWriteLines = ({ said, redacted }: MemoryWrite): string =>
-  redacted.length === 0
-    ? said
-    : [said, ...redacted.map((r) => `redacted\t${r.file}\t${r.line}`), REDACTED_NEXT].join('\n')
+const memoryWriteLines = ({ said, redacted, more }: MemoryWrite): string =>
+  [
+    said,
+    ...redacted.map((r) => ['redacted', r.given ? 'given' : 'older', r.file, r.line].join('\t')),
+    ...(more > 0 ? [`redacted\tmore\t${more}`] : []),
+    ...(redacted.some((r) => r.given) ? [REDACTED_NEXT] : []),
+  ].join('\n')
 
 export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
   const now = deps.now ?? (() => new Date())
