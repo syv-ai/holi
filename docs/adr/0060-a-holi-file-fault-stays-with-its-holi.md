@@ -197,10 +197,12 @@ topic notes, and `recall` prints them.
 
 **A run starts on the head of its memory.** `systemFor` reads `MEMORY.md` with `readHead`, and the
 prompt holds what `loadedMemory` keeps of that. When the file is longer than `FILE_MAX`, the
-prompt's note says that `MEMORY.md` is larger than Holi reads, that only its start is loaded and
+prompt's note says that `MEMORY.md` is larger than Holi reads, which part of it is loaded and
 that the commands refuse the file until a person shortens it, in place of the count of lines that
-did not load. Which lines `loadedMemory` keeps is in
-[ADR 0071](0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
+did not load. Which lines `loadedMemory` keeps, and so what the note says is loaded, is in
+[ADR 0071](0071-a-holis-memory-keeps-its-budget-and-its-dates.md). Since that record
+`revise` fits the budget too: what this one says of `remember` and the archive holds for a
+`revise` of `MEMORY.md` as well.
 
 ## Consequences
 

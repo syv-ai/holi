@@ -126,9 +126,13 @@ const hitLine = (h: MemoryHit): string => `${h.file}\t${h.line}`
 const REDACTED_NEXT =
   'What looked like a credential in your fact was replaced before the line was saved. If it was none, say it another way with revise.'
 
-const memoryWriteLines = ({ said, redacted, more, rephrase }: MemoryWrite): string =>
+const OVER_BUDGET =
+  'MEMORY.md is over its budget by lines these commands do not move, so nothing was archived and only its newest lines load. A person shortens it.'
+
+const memoryWriteLines = ({ said, redacted, more, rephrase, overBudget }: MemoryWrite): string =>
   [
     said,
+    ...(overBudget ? [OVER_BUDGET] : []),
     ...redacted.map((r) => ['redacted', r.given ? 'given' : 'older', r.file, r.line].join('\t')),
     ...(more > 0 ? [`redacted\tmore\t${more}`] : []),
     ...(rephrase === null

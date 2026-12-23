@@ -16,8 +16,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   archivedMemoryLine,
+  loadedMemory,
+  MEMORY_MAX_BYTES,
   MEMORY_MAX_LINES,
   memoryDate,
+  memoryDayAfter,
   memoryEntry,
   type VaultRun,
 } from '@holi/shared'
@@ -36,6 +39,7 @@ import { diskFiles, FILE_MAX } from '../main/files'
 import {
   forget,
   hashOf,
+  holiMemory,
   PROMPT_BLOCKS,
   readFiles,
   recall,
@@ -764,6 +768,137 @@ describe('memory', () => {
     },
   )
 
+  describe('under more of a person’s lines than load', () => {
+    const notes = Array.from({ length: MEMORY_MAX_LINES + 50 }, (_, n) => `- note ${n} of a person`)
+    const held = async (): Promise<string[]> =>
+      (await readFile(join(root, dir, 'MEMORY.md'), 'utf8')).trim().split('\n')
+    const loaded = async (): Promise<string[]> =>
+      loadedMemory((await held()).join('\n'), memoryDate(today)).text.split('\n')
+    const archive = (): boolean => existsSync(join(root, dir, 'memory/archive.md'))
+
+    it('loads the fact a revise wrote and the fact a remember confirmed, as each stands', async () => {
+      const offers = '- 2026-10-02 · Offers hold 30 days · until 2026-12-01'
+      await writeHoli({
+        yaml: PROPOSAL,
+        soul: SOUL,
+        memory: `- 2026-10-01 · Prices in DKK\n${offers}\n${notes.join('\n')}\n`,
+      })
+      const revised = await revise(
+        root,
+        dir,
+        { find: 'Prices in DKK', fact: 'Prices in EUR' },
+        today,
+      )
+      expect(revised.overBudget).toBe(true)
+      expect(await loaded()).toContain(memoryEntry('Prices in EUR', memoryDate(today)))
+      expect(await loaded()).not.toContain(offers)
+      await remember(root, dir, { fact: 'Offers hold 30 days' }, today)
+      expect(await loaded()).toContain(offers)
+      expect((await held()).filter((line) => line.includes('Offers hold'))).toEqual([offers])
+      await remember(root, dir, { fact: 'Prices in EUR' }, today)
+      expect((await held()).filter((line) => line.includes('Prices in EUR'))).toHaveLength(1)
+      expect(await held()).toEqual(expect.arrayContaining(notes))
+      expect(archive()).toBe(false)
+    })
+
+    it('archives no fact when that cannot bring the memory within its budget, and says so', async () => {
+      await writeHoli({ yaml: PROPOSAL, soul: SOUL, memory: `${notes.join('\n')}\n` })
+      const caps = holiCapabilities({ holis, vaultRun, changed: () => {}, now: () => today })
+      const first = await remember(root, dir, { fact: 'Prices in DKK' }, today)
+      const second = await remember(root, dir, { fact: 'Offers hold 30 days' }, today)
+      const third = await revise(
+        root,
+        dir,
+        { find: 'Offers hold', fact: 'Offers hold 14 days' },
+        today,
+      )
+      expect([first, second, third].map((answer) => answer.overBudget)).toEqual([true, true, true])
+      expect(await loaded()).toEqual(
+        expect.arrayContaining([
+          memoryEntry('Prices in DKK', memoryDate(today)),
+          memoryEntry('Offers hold 14 days', memoryDate(today)),
+        ]),
+      )
+      expect(archive()).toBe(false)
+      const told = caps['holis.remember'].text!(first).split('\n')
+      await writeHoli({ memory: '- 2026-10-01 · One fact\n' })
+      const calm = await remember(root, dir, { fact: 'Prices in DKK' }, today)
+      expect(calm.overBudget).toBe(false)
+      expect(told).toHaveLength(caps['holis.remember'].text!(calm).split('\n').length + 1)
+    })
+
+    it('archives no fact for one line of a person’s that is over the byte budget', async () => {
+      const facts = Array.from({ length: 20 }, (_, n) => `- 2026-09-01 · fact ${n}`)
+      await writeHoli({
+        yaml: PROPOSAL,
+        soul: SOUL,
+        memory: `- mine ${'w'.repeat(MEMORY_MAX_BYTES)}\n${facts.join('\n')}\n`,
+      })
+      const answer = await revise(root, dir, { find: 'fact 7', fact: 'Changed' }, today)
+      expect(answer.overBudget).toBe(true)
+      expect(await loaded()).toEqual(
+        expect.arrayContaining([
+          ...facts.filter((line) => !line.endsWith(' 7')),
+          memoryEntry('Changed', memoryDate(today)),
+        ]),
+      )
+      expect(archive()).toBe(false)
+    })
+  })
+
+  it('leaves the last day of a held fact alone unless another is given', async () => {
+    const line = '- 2026-10-01 · Deploys are frozen · until 2026-11-01'
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL, memory: `${line}\n` })
+    const again = await remember(root, dir, { fact: 'Deploys are frozen' }, today)
+    expect(again).toMatchObject({ redacted: [], overBudget: false })
+    expect(await readFile(join(root, dir, 'MEMORY.md'), 'utf8')).toBe(`${line}\n`)
+    const later = await remember(
+      root,
+      dir,
+      { fact: 'Deploys are frozen · until 2027-01-01' },
+      today,
+    )
+    expect(later.said).not.toBe(again.said)
+    expect(later.said).toContain('2027-01-01')
+    expect(await readFile(join(root, dir, 'MEMORY.md'), 'utf8')).toBe(
+      `${memoryEntry('Deploys are frozen', memoryDate(today), '2027-01-01')}\n`,
+    )
+  })
+
+  it('refuses a revise whose new fact ends in a day already gone, and writes nothing', async () => {
+    const text = '- 2026-10-01 · Deploys are frozen\n'
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL, memory: text })
+    await expect(
+      revise(root, dir, { find: 'Deploys', fact: 'Deploys are open · until 2026-10-19' }, today),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect(await readFile(join(root, dir, 'MEMORY.md'), 'utf8')).toBe(text)
+  })
+
+  it('answers one fixed sentence for an error that is no rule of the memory', async () => {
+    const secret = `/Users/ada/vault ${'q'.repeat(12)}`
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL, memory: '- 2026-10-01 · Prices in DKK\n' })
+    const broken = holiMemory({
+      ...diskFiles,
+      readText: async () => {
+        throw new Error(secret)
+      },
+    })
+    const refusals = await Promise.all(
+      [
+        () => broken.remember(root, dir, { fact: 'x' }, today),
+        () => broken.revise(root, dir, { find: 'Prices', fact: 'x' }, today),
+        () => broken.forget(root, dir, { find: 'Prices' }),
+        () => broken.recall(root, dir),
+        () => broken.search(root, dir, { query: 'Prices' }, today),
+      ].map((call) => call().catch((err: unknown) => err as Error)),
+    )
+    expect(new Set(refusals.map((refusal) => (refusal as Error).message)).size).toBe(1)
+    for (const refusal of refusals) {
+      expect(refusal).toMatchObject({ code: 'BAD_REQUEST' })
+      expect((refusal as Error).message).not.toContain(secret)
+    }
+  })
+
   it('refuses to revise or forget a line a person wrote, and leaves the file as it was', async () => {
     const text = '# Memory\n- My own note\n- 2026-10-01 · Prices in DKK\n'
     await writeHoli({ yaml: PROPOSAL, soul: SOUL, memory: text })
@@ -1098,6 +1233,44 @@ describe('memory', () => {
       expect(answer).toMatchObject({ redacted: [{ given: true }], rephrase: { topic: null } })
       await ask('holis.revise', { find: '~~was hunter~~', fact: 'The password is in the vault' })
       expect((await memory()).trim().split('\n')).toHaveLength(2)
+    })
+
+    it('redacts a key block that a revise on a full memory splits between the struck line and the new fact', async () => {
+      const halves = ['MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 'BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj']
+      const lines = Array.from({ length: MEMORY_MAX_LINES }, (_, n) =>
+        n === 3
+          ? `- 2026-01-02 · key starts -----BEGIN PRIVATE KEY----- ${halves[0]}`
+          : `- 2026-01-02 · fact ${n}`,
+      )
+      await approved()
+      await writeHoli({ memory: `${lines.join('\n')}\n` })
+      const { answer } = await ask('holis.revise', {
+        find: 'key starts',
+        fact: `${halves[1]} -----END PRIVATE KEY----- was the key`,
+      })
+      const written = await Promise.all(
+        [
+          'MEMORY.md',
+          ...(await readdir(join(root, dir, 'memory')).catch(() => [])).map(
+            (name) => `memory/${name}`,
+          ),
+        ].map((file) => readFile(join(root, dir, file), 'utf8')),
+      )
+      for (const half of halves) expect(written.join('\n')).not.toContain(half)
+      expect(answer.redacted.some((line) => line.given)).toBe(true)
+      await expectWritten(answer, halves)
+    })
+
+    it('gives no next step for a fact the write joined to a line revise does not change', async () => {
+      await approved()
+      await writeHoli({
+        memory:
+          '- 2026-10-01 · Prices in DKK\n- my own key note -----BEGIN PRIVATE KEY----- MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n',
+      })
+      const { answer } = await ask('holis.remember', {
+        fact: 'rest BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj -----END PRIVATE KEY----- was the key',
+      })
+      expect(answer).toMatchObject({ redacted: [{ given: true }], rephrase: null })
     })
 
     it('answers the line a revise gave where the budget left it', async () => {
@@ -1475,6 +1648,34 @@ describe('memory in a run', () => {
     expect(loaded).toContain(memoryEntry('Prices in DKK', memoryDate(today)))
     expect(loaded).toContain(lines.at(-1))
     expect(loaded).not.toContain(lines[0])
+  })
+
+  it('loads only whole lines of a memory larger than Holi reads', async () => {
+    const lines = Array.from(
+      { length: Math.ceil(FILE_MAX / 40) },
+      (_, n) => `- 2026-01-01 · fact ${String(n).padStart(6, '0')} ${'x'.repeat(40)}`,
+    )
+    const text = `${lines.join('\n')}\n`
+    expect(Buffer.from(text)[FILE_MAX - 1]).not.toBe(10)
+    await approved()
+    await writeHoli({ memory: text })
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const facts = memoryBlock(launched[0]!.system!)
+      .inside.split('\n')
+      .filter((line) => line.startsWith('- '))
+    expect(facts.length).toBeGreaterThan(0)
+    expect(lines).toEqual(expect.arrayContaining(facts))
+  })
+
+  it('gives a run an example of a last day that the commands take', async () => {
+    await approved()
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const until = /--until (\d{4}-\d{2}-\d{2})/.exec(launched[0]!.system!)![1]!
+    expect(until).toBe(memoryDayAfter(memoryDate(today)))
+    await remember(root, dir, { fact: 'Deploys are frozen', until }, today)
+    expect(await readFile(join(root, dir, 'MEMORY.md'), 'utf8')).toBe(
+      `${memoryEntry('Deploys are frozen', memoryDate(today), until)}\n`,
+    )
   })
 
   it('loads no line past its last day, by the clock it was given', async () => {

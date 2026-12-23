@@ -319,7 +319,7 @@ function valid(entry: Entry): ValidEntry {
 function unloaded(dropped: number, over: boolean): string[] {
   if (over) {
     return [
-      "[MEMORY.md is larger than Holi reads. Only its start is loaded, and Holi's commands refuse the file until a person shortens it.]",
+      "[MEMORY.md is larger than Holi reads. Of the part it reads, only the newest lines are loaded, and nothing after that part is. Holi's commands refuse the file until a person shortens it.]",
     ]
   }
   if (dropped === 0) return []
@@ -378,7 +378,9 @@ function holiSystemPrompt(args: {
       `Your standing instructions, from SOUL.md. Act on them rather than talk about them.\n${soul === '' ? '(Empty.)' : soul}`,
     ),
     '',
-    ...(reachesCommands ? [promptBlock('memory_rules', MEMORY_RULES(def.id, dir)), ''] : []),
+    ...(reachesCommands
+      ? [promptBlock('memory_rules', MEMORY_RULES(def.id, dir, args.date)), '']
+      : []),
     promptBlock('memory', memory, fence),
   ].join('\n')
 }
