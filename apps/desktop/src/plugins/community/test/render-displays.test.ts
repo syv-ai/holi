@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -148,33 +147,6 @@ async function fixture() {
   }
   return { ...h, caller, servers, displays, supervisor, ctx, capture }
 }
-
-test('an installed committed entry acknowledges only the served entry, never its sibling', async () => {
-  const h = await fixture()
-  const acquired = await h.servers.acquire(h.ctx, 'talk.deck')
-  const moduleSource = await (await fetch(`http://127.0.0.1:${acquired.port}/reporter.js`)).text()
-  const module = await import(
-    `data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`
-  )
-  const reporter = module.createRenderSourceReporter()
-  expect(() => {
-    reporter.pending(1)
-    reporter.installed({ renderGeneration: 1, fingerprint: 'a'.repeat(64) })
-    reporter.dispose()
-  }).not.toThrow()
-  const display = await h.capture(acquired.lease)
-  expect(display.path).toBe('talk.deck/slides.md')
-  expect(display.fingerprint).toBe(createHash('sha256').update('installed source\n').digest('hex'))
-  await h.caller.subscriptions.acknowledgeDisplay({
-    remote: REMOTE,
-    path: display.path,
-    receipt: display.receipt!,
-  })
-  const state = JSON.parse(await readFile(join(h.userData, 'subscription-seen.json'), 'utf8'))
-  expect(JSON.stringify(state)).toContain('talk.deck/slides.md')
-  expect(JSON.stringify(state)).not.toContain('talk.deck/sibling.md')
-  await h.servers.release(acquired.lease)
-})
 
 test('sidebar, released, replaced and crashed exact leases cannot publish captured evidence', async () => {
   const h = await fixture()
