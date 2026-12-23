@@ -15,8 +15,14 @@ const INBOX = {
 }
 const MIN = 60_000
 const floor = (since: number, approvedAt = 0): MomentFloor => ({ since: () => since, approvedAt })
-const line = (r: ReturnType<typeof createTriggerRouter>, path: string, now: number) => {
-  return r.due(path, now) ? describeBatch(r.take(path)) : null
+type Router = ReturnType<typeof createTriggerRouter>
+const take = (r: Router, path: string) => {
+  const batch = r.batch(path)
+  r.started(path, batch)
+  return batch
+}
+const line = (r: Router, path: string, now: number) => {
+  return r.due(path, now) ? describeBatch(take(r, path)) : null
 }
 const calendar = (id: string, at: number): VaultEvent => ({
   type: 'upcoming',
@@ -44,13 +50,17 @@ describe('the trigger router', () => {
     expect(r.due(INBOX.path, 10 * BATCH_MS)).toBe(false)
   })
 
-  it('hands over the batch it removes', () => {
+  it('keeps a batch until its run started, and then what was heard since', () => {
     const r = createTriggerRouter()
     r.hear(added('inbox/a.pdf'), [INBOX], 0)
-    expect(r.take(INBOX.path).causes).toEqual([
-      { source: 'file', kind: 'added', id: 'inbox/a.pdf' },
-    ])
-    expect(r.take(INBOX.path).causes).toEqual([])
+    const told = r.batch(INBOX.path)
+    expect(r.batch(INBOX.path)).toEqual(told)
+    r.hear(added('inbox/a.pdf', 'v2'), [INBOX], 1_000)
+    r.hear(added('inbox/b.pdf'), [INBOX], 1_000)
+    r.started(INBOX.path, told)
+    expect(r.batch(INBOX.path).causes.map((c) => c.id)).toEqual(['inbox/a.pdf', 'inbox/b.pdf'])
+    r.started(INBOX.path, r.batch(INBOX.path))
+    expect(r.due(INBOX.path, 10 * BATCH_MS)).toBe(false)
   })
 
   it('batches what arrives within the window into one run', () => {
@@ -114,7 +124,7 @@ describe('the trigger router', () => {
     r.hear(moment('b'), [a], 0)
     expect(r.sweep(a, floor(0), MIN)).toEqual({ 'calendar:a': MIN, 'calendar:b': MIN })
     expect(r.due('p', MIN + BATCH_MS)).toBe(true)
-    expect(r.take('p').causes).toEqual([
+    expect(take(r, 'p').causes).toEqual([
       { source: 'calendar', account: 'a', id: 'same', at: MIN },
       { source: 'calendar', account: 'b', id: 'same', at: MIN },
     ])
@@ -281,7 +291,7 @@ it('keeps identical thread versions from different accounts as separate causes',
       0,
     )
   expect(router.due(schedule.path, BATCH_MS)).toBe(true)
-  const batch = router.take(schedule.path)
+  const batch = take(router, schedule.path)
   expect(batch.causes).toEqual([
     { source: 'mail', account: 'a', id: 'same', from: 'ada@example.com' },
     { source: 'mail', account: 'b', id: 'same', from: 'ada@example.com' },
@@ -317,7 +327,7 @@ it('retains fired B moments when A has a later persisted watermark', () => {
   )
   router.sweep(schedule, floor, 110 * MIN)
   expect(router.due(schedule.path, 111 * MIN)).toBe(true)
-  expect(router.take(schedule.path).causes).toEqual([
+  expect(take(router, schedule.path).causes).toEqual([
     { source: 'calendar', account: 'b', id: 'late-b', at: 50 * MIN },
   ])
   router.sweep(schedule, floor, 111 * MIN)

@@ -444,13 +444,17 @@ field, including late runs; only legacy records missing the field reconstruct a 
 from the schedule. A present invalid value does not enable that fallback. Final admission
 rechecks the current schedule, provider, Holi and account readiness, approved state,
 fresh time, live sessions, ownership, awake continuity and clock eligibility after awaited
-prerequisites; it takes a held event batch only immediately before dispatch.
+prerequisites; it reads a held event batch only immediately before dispatch and the batch
+is removed once the run has started.
 Successful timestamps share that admission time, and power changes after dispatch do not
 cancel launch ownership. A temporary Google account lookup failure prevents routing,
 interest, sweeps and launches but retains already-held causes while the current schedule,
 provider and Holi identity still match the approved fingerprint. Verified removal,
 disablement, invalidity or approval changes discard them, as does detach; an unrelated
 approval update does not prune them. Only the same verified approval restores routing.
+A batch of events and a one-off `at` time come once, so a start of theirs that is refused
+waits for the next check instead of being skipped, and a batch whose launch failed is tried
+again ([ADR 0062](adr/0062-what-comes-once-waits-for-its-start.md)).
 A plugin's renderer reaches its main side only through capabilities that open the `ui`
 door: the `cap.run` mutation,
 called through `capClient<typeof table>(namespace)`, which offers just those verbs with
