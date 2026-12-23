@@ -44,3 +44,16 @@ export function isWholeIdentifier(id: string): boolean {
 export function quoteIdentifier(id: string): string {
   return JSON.stringify(seen(id))
 }
+
+export function oneLine(text: string): string {
+  return seen(text.replace(/\s+/gu, ' '))
+}
+
+export function quoteExactly(id: string): string {
+  return JSON.stringify(id).replace(UNSEEN, (unseen) =>
+    Array.from(
+      { length: unseen.length },
+      (_, unit) => `\\u${unseen.charCodeAt(unit).toString(16).padStart(4, '0')}`,
+    ).join(''),
+  )
+}

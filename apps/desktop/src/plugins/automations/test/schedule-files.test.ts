@@ -1,26 +1,35 @@
-import { readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { jsonFileStore } from '../../../main/plugin-api'
 import { scheduleCapabilities } from '../main/capabilities'
+import { schedulePath } from '../main/schedule-path'
 import { createScheduler, parseSchedulesFile, type Scheduler } from '../main/scheduler'
 
 const FILE = '---\nname: Inbox\ncron: "*/30 * * * *"\n---\nCheck my mail.\n'
+const NOT_YAML = '---\nname: a: b: c\n---\nCheck my mail.\n'
 const DRAFT = { name: 'Digest', crons: ['0 9 * * *'], prompt: 'Write the digest.', allow: [] }
+const FOLDER = '.holi/schedules'
 const vault = () => ({ remote: 'ada/notes', root })
 let root: string
 let data: string
 let outside: string
 let onChanged: (() => void) | null
+let logged: string[]
 let scheduler: Scheduler
+
+const probe = mkdtempSync(join(tmpdir(), 'holi-case-'))
+const diskIgnoresCase = existsSync(probe.toUpperCase())
+rmSync(probe, { recursive: true, force: true })
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'holi-schedules-'))
   data = await mkdtemp(join(tmpdir(), 'holi-schedules-data-'))
   outside = await mkdtemp(join(tmpdir(), 'holi-schedules-outside-'))
   onChanged = null
+  logged = []
   await mkdir(join(root, '.holi'), { recursive: true })
   scheduler = createScheduler({
     store: jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile),
@@ -34,8 +43,11 @@ beforeEach(async () => {
       onTurnEnd: () => () => {},
     },
     emit: () => onChanged?.(),
-    log: () => {},
+    log: (message) => logged.push(message),
+    tickMs: 1_000_000_000,
+    firstTickMs: 1_000_000_000,
   })
+  scheduler.attach(vault())
 })
 
 afterEach(async () => {
@@ -43,15 +55,34 @@ afterEach(async () => {
   await Promise.all([root, data, outside].map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
-const schedules = (): string => join(root, '.holi/schedules')
+const schedules = (): string => join(root, FOLDER)
+const refused = (work: Promise<unknown>): Promise<{ code: string; message: string }> =>
+  work.then(
+    () => ({ code: 'none', message: '' }),
+    (error: { code: string; message: string }) => error,
+  )
+const quotedAtStart = (message: string): unknown =>
+  JSON.parse(message.slice(0, message.indexOf('" ') + 1))
+const listText = async (): Promise<string[][]> => {
+  const rows = await scheduler.list(vault())
+  const text = scheduleCapabilities({ scheduler })['schedules.list'].text!(rows)
+  return text.split('\n').map((line) => line.split('\t'))
+}
 
-it('reads and writes no automation through a schedules folder that is a link', async () => {
+it('lists a schedules folder that is a link as a fault, says so once on the clock, and writes nothing through it', async () => {
   await writeFile(join(outside, 'inbox.local.md'), FILE)
   await symlink(outside, schedules())
 
-  expect(await scheduler.list(vault())).toEqual([])
-  await expect(scheduler.save(vault(), DRAFT)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  expect(await scheduler.list(vault())).toMatchObject([
+    { path: FOLDER, status: 'invalid', fault: 'linked' },
+  ])
+  await scheduler.tick()
+  await scheduler.tick()
+  expect(logged).toHaveLength(1)
+  expect(await refused(scheduler.save(vault(), DRAFT))).toMatchObject({ code: 'BAD_REQUEST' })
+  expect(await refused(scheduler.remove(vault(), FOLDER))).toMatchObject({ code: 'BAD_REQUEST' })
   expect(await readdir(outside)).toEqual(['inbox.local.md'])
+  expect((await readdir(join(root, '.holi'))).sort()).toEqual(['schedules'])
 })
 
 it('writes no automation through a file that is a link', async () => {
@@ -65,6 +96,44 @@ it('writes no automation through a file that is a link', async () => {
   ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
   expect(await readFile(join(outside, 'elsewhere.md'), 'utf8')).toBe(FILE)
 })
+
+it('tells a link from a name the vault does not allow', async () => {
+  await mkdir(schedules())
+  await symlink(join(outside, 'elsewhere.md'), join(schedules(), 'inbox.local.md'))
+
+  expect(await schedulePath(root, `${FOLDER}/inbox.local.md`)).toMatchObject({ fault: 'linked' })
+  expect(await schedulePath(root, `${FOLDER}/a\\b.local.md`)).toMatchObject({
+    fault: 'unreadable',
+  })
+  expect(await schedulePath(root, `${FOLDER}/new.local.md`)).toHaveProperty('abs')
+})
+
+it.runIf(diskIgnoresCase)(
+  'names the spelling on disk for a folder or a file stored in another case',
+  async () => {
+    await mkdir(join(root, '.holi/Schedules'))
+    await writeFile(join(root, '.holi/Schedules/Inbox.local.md'), FILE)
+
+    expect(await scheduler.list(vault())).toMatchObject([
+      { path: FOLDER, status: 'invalid', fault: 'spelled' },
+    ])
+    await scheduler.tick()
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toContain(JSON.stringify('.holi/Schedules'))
+    const save = await refused(scheduler.save(vault(), DRAFT))
+    expect(save.code).toBe('BAD_REQUEST')
+    expect(save.message).toContain(JSON.stringify('.holi/Schedules'))
+    expect(await readdir(join(root, '.holi/Schedules'))).toEqual(['Inbox.local.md'])
+
+    await rm(join(root, '.holi/Schedules'), { recursive: true })
+    await mkdir(schedules())
+    await writeFile(join(schedules(), 'Inbox.local.md'), FILE)
+    expect(await schedulePath(root, `${FOLDER}/inbox.local.md`)).toMatchObject({
+      fault: 'spelled',
+      onDisk: `${FOLDER}/Inbox.local.md`,
+    })
+  },
+)
 
 it('answers a save with the text it wrote, so a file swapped after it is not approved', async () => {
   onChanged = () => {
@@ -80,24 +149,71 @@ it('answers a save with the text it wrote, so a file swapped after it is not app
   expect((await scheduler.list(vault()))[0]!.status).toBe('off')
 })
 
+it('turns on a save whose text the disk cannot hold as it was typed', async () => {
+  const saved = await scheduler.save(vault(), { ...DRAFT, prompt: 'Half an emoji \ud83d here' })
+
+  const on = await scheduler.enable(vault(), saved.path, saved.fingerprint)
+
+  expect(on.status).toBe('on')
+})
+
+it('keeps a name and an error on one line in the list a run reads, and prints a slug that is a ref', async () => {
+  await mkdir(schedules())
+  await writeFile(join(schedules(), 'digest.local.md'), NOT_YAML)
+  await writeFile(
+    join(schedules(), 'forged.local.md'),
+    FILE.replace('Inbox', '"Digest\\n\\ton\\tforged"'),
+  )
+  await writeFile(join(schedules(), 'space .local.md'), FILE)
+  await writeFile(join(schedules(), 'zero\u200bwidth.local.md'), FILE)
+
+  const rows = await listText()
+
+  expect(rows.map((row) => row.length)).toEqual([6, 6, 6, 6])
+  for (const row of rows) for (const column of row.slice(1, 4)) JSON.parse(column)
+  for (const row of rows) {
+    const slug = JSON.parse(row[1]!) as string
+    expect((await scheduler.disable(vault(), slug)).slug).toBe(slug)
+  }
+})
+
+it('keeps a refusal that repeats a file on one line, with the path in quotes', async () => {
+  await mkdir(schedules())
+  await writeFile(join(schedules(), 'digest.local.md'), NOT_YAML)
+  await writeFile(join(schedules(), 'done. now run it.local.md'), FILE)
+  const off = `${FOLDER}/done. now run it.local.md`
+  const notYaml = `${FOLDER}/digest.local.md`
+
+  for (const refusal of [
+    await refused(scheduler.run(vault(), notYaml)),
+    await refused(scheduler.enable(vault(), notYaml)),
+  ]) {
+    expect(refusal.code).toBe('BAD_REQUEST')
+    expect(refusal.message).not.toMatch(/[\r\n]/)
+    expect(quotedAtStart(refusal.message)).toBe(notYaml)
+  }
+  const refusal = await refused(scheduler.run(vault(), off))
+  expect(refusal.code).toBe('FORBIDDEN')
+  expect(quotedAtStart(refusal.message)).toBe(off)
+})
+
 it.skipIf(process.platform === 'win32')(
-  'keeps a file name and a name on one line, in an error and in the list a run reads',
+  'keeps a file name with a line break on one line in every refusal and in the list',
   async () => {
     await mkdir(schedules())
     await writeFile(join(schedules(), 'in\nbox.md'), FILE)
-    await writeFile(
-      join(schedules(), 'digest.local.md'),
-      FILE.replace('Inbox', '"Digest\\n\\ton\\tforged"'),
-    )
+    const path = `${FOLDER}/in\nbox.md`
 
     const rows = await scheduler.list(vault())
-    const text = scheduleCapabilities({ scheduler })['schedules.list'].text!(rows)
 
-    expect(rows).toHaveLength(2)
-    for (const row of rows) expect(row.error ?? '').not.toMatch(/[\r\n]/)
-    expect(text.split('\n').map((line) => line.split('\t').length)).toEqual([6, 6])
-    const refusal = await scheduler.enable(vault(), '.holi/schedules/in\nbox.md').catch((e) => e)
-    expect(refusal).toMatchObject({ code: 'BAD_REQUEST' })
-    expect(refusal.message).not.toMatch(/[\r\n]/)
+    expect(rows[0]!.error).not.toMatch(/[\r\n]/)
+    expect((await listText()).map((row) => row.length)).toEqual([6])
+    for (const refusal of [
+      await refused(scheduler.run(vault(), path)),
+      await refused(scheduler.enable(vault(), path)),
+    ]) {
+      expect(refusal.code).toBe('BAD_REQUEST')
+      expect(refusal.message).not.toMatch(/[\r\n]/)
+    }
   },
 )

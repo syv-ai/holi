@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgentProviderId } from '@holi/shared'
-import { exactPath } from '@holi/shared/path-safety-node'
 import {
   describeSchedule,
   dueRun,
   holiSlug,
+  oneLine,
   interestOf,
   NO_INTEREST,
   isScheduleFilePath,
@@ -39,6 +39,7 @@ import {
   type MomentSource,
   type RoutedSchedule,
 } from './router'
+import { schedulePath, type SchedulePathFault } from './schedule-path'
 
 export interface SessionSummary {
   id: string
@@ -134,6 +135,7 @@ export interface ScheduleSummary {
   lastRun?: string
   runs: RunRecord[]
   live?: { id: string; state: SessionSummary['state'] }
+  fault?: SchedulePathFault
 }
 
 const storedTime = (raw: unknown): raw is string =>
@@ -281,6 +283,7 @@ interface FileEntry {
   provider?: AgentProviderId
   holi?: HoliContext | { error: string }
   accountsUnavailable?: boolean
+  fault?: SchedulePathFault
 }
 
 type ValidEntry = FileEntry & {
@@ -342,8 +345,12 @@ function latestDue(when: ScheduleWhen, since: Date, now: Date): Date | null {
 }
 
 async function readSchedules(root: string): Promise<FileEntry[]> {
-  const dir = await exactPath(root, SCHEDULES_DIR)
-  if (dir === null) return []
+  const folder = await schedulePath(root, SCHEDULES_DIR)
+  if ('fault' in folder) {
+    const { fault, message } = folder
+    return [{ path: SCHEDULES_DIR, parsed: { ok: false, error: message }, fault }]
+  }
+  const dir = folder.abs
   const names = await readdir(dir).catch(() => [] as string[])
   const out: FileEntry[] = []
   for (const name of names.sort()) {
@@ -365,6 +372,9 @@ async function readSchedules(root: string): Promise<FileEntry[]> {
   }
   return out
 }
+
+const cannotRun = (entry: FileEntry, error: string): CapabilityError =>
+  new CapabilityError('BAD_REQUEST', `${quoteIdentifier(entry.path)} cannot run: ${oneLine(error)}`)
 
 function statusOf(entry: FileEntry, state: ScheduleState | undefined): ScheduleStatus {
   if (errorOf(entry) !== null) return 'invalid'
@@ -470,6 +480,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const router = createTriggerRouter()
   let routed: RoutedSchedule[] = []
   let lastScan: VaultSnapshot | null = null
+  let faultSaid: string | null = null
   const turnEnds = new Map<string, number>()
   const settling = new Map<
     string,
@@ -568,6 +579,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       runs,
       ...(state?.lastRun === undefined ? {} : { lastRun: state.lastRun }),
       ...(session === undefined ? {} : { live: { id: session.id, state: session.state } }),
+      ...(entry.fault === undefined ? {} : { fault: entry.fault }),
     }
     if (!entry.parsed.ok)
       return { ...base, name: scheduleSlug(entry.path), error: entry.parsed.error }
@@ -956,6 +968,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const continuouslyAwake = (): boolean => awake && continuity === admittedContinuity
     const [entries, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
     if (!valid(epoch) || attached !== vault || !continuouslyAwake()) return
+    const fault = entries.find((entry) => entry.fault !== undefined)
+    const faultNow = fault === undefined ? null : errorOf(fault)
+    if (faultNow !== null && faultNow !== faultSaid) log(`no automation runs: ${faultNow}`)
+    faultSaid = faultNow
     const at = now()
     await closeMissed(vault, state, at).catch((err: unknown) =>
       log(`closing missed runs failed: ${String(err)}`),
@@ -1205,17 +1221,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const entry = find(await readAll(vault), ref)
       const error = errorOf(entry)
       if (error !== null) {
-        throw new CapabilityError(
-          'BAD_REQUEST',
-          `${quoteIdentifier(entry.path)} cannot run: ${error}`,
-        )
+        throw cannotRun(entry, error)
       }
       const ok = entry as ValidEntry
       const def = ok.parsed.def
       if (seen !== undefined && seen !== fingerprint(ok)) {
         throw new CapabilityError(
           'BAD_REQUEST',
-          `${def.name} changed since you looked. Read it again before turning it on.`,
+          `${quoteIdentifier(def.name)} changed since you looked. Read it again before turning it on.`,
         )
       }
       const previousApproval = (await stateOf(vault.remote))[entry.path]?.approved
@@ -1233,7 +1246,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (def.when?.kind === 'at' && def.when.local.getTime() <= at.getTime()) {
         throw new CapabilityError(
           'BAD_REQUEST',
-          `${entry.path} was for ${def.when.stamp}, which has passed`,
+          `${quoteIdentifier(entry.path)} was for ${def.when.stamp}, which has passed`,
         )
       }
       assertActive(epoch)
@@ -1285,21 +1298,21 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const status = statusOf(entry, (await stateOf(vault.remote))[entry.path])
       const error = errorOf(entry)
       if (error !== null) {
-        throw new CapabilityError(
-          'BAD_REQUEST',
-          `${quoteIdentifier(entry.path)} cannot run: ${error}`,
-        )
+        throw cannotRun(entry, error)
       }
       if (status !== 'on') {
         throw new CapabilityError(
           'FORBIDDEN',
           status === 'changed'
-            ? `${entry.path} changed since it was turned on. Turn it on again to approve it.`
-            : `${entry.path} is off on this machine. Turn it on first.`,
+            ? `${quoteIdentifier(entry.path)} changed since it was turned on. Turn it on again to approve it.`
+            : `${quoteIdentifier(entry.path)} is off on this machine. Turn it on first.`,
         )
       }
       if (firing.has(entry.path)) {
-        throw new CapabilityError('BAD_REQUEST', `${entry.path} is starting a run already.`)
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          `${quoteIdentifier(entry.path)} is starting a run already.`,
+        )
       }
       if (
         !valid(epoch) ||
@@ -1335,19 +1348,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         for (let n = 2; taken.has(name); n++) name = `${slug}-${n}`
         target = `${SCHEDULES_DIR}/${name}.local.md`
       }
-      const file = await exactPath(vault.root, target)
-      if (file === null) {
-        throw new CapabilityError(
-          'BAD_REQUEST',
-          'The schedules folder or this file is a link to somewhere else. An automation is a plain file inside the vault.',
-        )
-      }
+      const folder = await schedulePath(vault.root, SCHEDULES_DIR)
+      const found = 'fault' in folder ? folder : await schedulePath(vault.root, target)
+      if ('fault' in found) throw new CapabilityError('BAD_REQUEST', found.message)
+      const file = found.abs
       const before =
         path === undefined ? undefined : await readFile(file, 'utf8').catch(() => undefined)
       if (path !== undefined && before === undefined) {
         throw new CapabilityError('NOT_FOUND', `${target} is gone`)
       }
-      const text = scheduleFileText(draft, before)
+      const text = Buffer.from(scheduleFileText(draft, before)).toString()
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
       assertActive(epoch)
@@ -1374,6 +1384,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     async remove(vault, ref) {
       const epoch = activation
       const entry = find(await readSchedules(vault.root), ref)
+      if (!entry.parsed.ok && entry.fault !== undefined) {
+        throw new CapabilityError('BAD_REQUEST', entry.parsed.error)
+      }
       await deps.store.read()
       assertActive(epoch)
       generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
