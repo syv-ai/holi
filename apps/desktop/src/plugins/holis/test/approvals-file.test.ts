@@ -90,7 +90,9 @@ it('says it cannot when a damaged file cannot be set aside', async () => {
 it('removes no Holi while its approvals cannot be read', async () => {
   await writeFile(file, JSON.stringify({ version: 2, vaults: OTHER_VAULT }))
 
-  await expect(holis.remove(vault(), 'proposal')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+  await expect(holis.remove(vault(), 'proposal', false)).rejects.toMatchObject({
+    code: 'UNAVAILABLE',
+  })
 
   expect((await stat(join(root, '.holi/holis/proposal/holi.yaml'))).isFile()).toBe(true)
 })
