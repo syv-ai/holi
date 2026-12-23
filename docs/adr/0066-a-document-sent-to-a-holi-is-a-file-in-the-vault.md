@@ -145,13 +145,16 @@ Known limits:
 - The path in the first turn is relative to the vault and the turn does not say so. A
   folder named `~` is told as `"~/…"`.
 
+Decided by the owner on 2026-12-23: a file that stays on this machine can be sent, and must
+never become tracked. A `.local.` file, `.env`, and any other regular file the Holi's `accepts`
+takes start a run, and a Holi with no `accepts` takes every one of them. Sending changes nothing
+about what git tracks: the vault's ignore rules keep those names out, and Holi never adds a file
+past them. A run that copies what it read into an ordinary note, or adds the file to git with its
+own shell, is not stopped by this change.
+
 Not changed here, and left for the owner:
 
-- Any regular file under the vault's root that the Holi's `accepts` takes can be sent. A
-  Holi with no `accepts` takes every one of them: `.git/config`, a file under
-  `.holi/state/`, `.env`, a `.local.` file and a Holi's own files included.
-  `isInIgnoredDir`, `isMachineStatePath` and `isSecretPath` are in `path-safety.ts` if the
-  answer is to refuse them.
+- `.git/config`, a file under `.holi/state/` and a Holi's own files can be sent in the same way.
 - The other half of the session's name is the Holi's `name`, which is not checked.
 - The document menu does not show a refused send.
 - `accepts` globs match by the path's case as it is on disk.
