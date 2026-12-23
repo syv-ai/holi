@@ -302,11 +302,18 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     const movedLines = fit === undefined ? [] : redactedLines(budget.moved)
     const archivedLines =
       fit === undefined ? [] : await archiveMoved(root, fit.dir, movedLines, fit.date)
-    const archived = archivedLines.filter((line) => line.includes('«redacted '))
+    const plain = new Map<string, number>()
+    for (const line of fit === undefined
+      ? []
+      : budget.moved.map((l) => archivedMemoryLine(l, fit.date))) {
+      plain.set(line, (plain.get(line) ?? 0) + 1)
+    }
     await writeText(root, path, written)
     const changed = written === text ? [] : linesNotIn(written, text)
     const own =
-      place === undefined || budget.kept === undefined
+      place === undefined ||
+      budget.kept === undefined ||
+      written.split('\n').length !== budget.text.split('\n').length
         ? undefined
         : written.split('\n')[budget.kept]
     const told = own !== undefined && (added?.redacted === true || own !== built)
@@ -316,7 +323,12 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
         line,
         given: told && line === own,
       })),
-      archived,
+      archived: archivedLines.filter((line) => {
+        const count = plain.get(line) ?? 0
+        if (count === 0) return true
+        plain.set(line, count - 1)
+        return false
+      }),
       moved: budget.moved.length,
       over: budget.over,
     }
