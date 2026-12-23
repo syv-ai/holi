@@ -333,7 +333,7 @@ async function readSchedules(root: string): Promise<FileEntry[]> {
     if (info === null || !info.isFile()) continue
     if (shared) {
       const local = name.replace(/\.md$/, '.local.md')
-      const error = `Not a schedule: a schedule is one person's and never syncs. Rename it to ${local}.`
+      const error = `Not a schedule: a schedule is one person's and never syncs. Rename it to ${quoteIdentifier(local)}.`
       out.push({ path, parsed: { ok: false, error } })
       continue
     }
@@ -1178,7 +1178,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const entry = find(await readAll(vault), ref)
       const error = errorOf(entry)
       if (error !== null) {
-        throw new CapabilityError('BAD_REQUEST', `${entry.path} cannot run: ${error}`)
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          `${quoteIdentifier(entry.path)} cannot run: ${error}`,
+        )
       }
       const ok = entry as ValidEntry
       const def = ok.parsed.def
@@ -1255,7 +1258,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const status = statusOf(entry, (await stateOf(vault.remote))[entry.path])
       const error = errorOf(entry)
       if (error !== null) {
-        throw new CapabilityError('BAD_REQUEST', `${entry.path} cannot run: ${error}`)
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          `${quoteIdentifier(entry.path)} cannot run: ${error}`,
+        )
       }
       if (status !== 'on') {
         throw new CapabilityError(

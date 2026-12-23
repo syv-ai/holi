@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { jsonFileStore } from '../../../main/plugin-api'
+import { scheduleCapabilities } from '../main/capabilities'
 import { createScheduler, parseSchedulesFile, type Scheduler } from '../main/scheduler'
 
 const FILE = '---\nname: Inbox\ncron: "*/30 * * * *"\n---\nCheck my mail.\n'
@@ -78,3 +79,25 @@ it('answers a save with the text it wrote, so a file swapped after it is not app
   })
   expect((await scheduler.list(vault()))[0]!.status).toBe('off')
 })
+
+it.skipIf(process.platform === 'win32')(
+  'keeps a file name and a name on one line, in an error and in the list a run reads',
+  async () => {
+    await mkdir(schedules())
+    await writeFile(join(schedules(), 'in\nbox.md'), FILE)
+    await writeFile(
+      join(schedules(), 'digest.local.md'),
+      FILE.replace('Inbox', '"Digest\\n\\ton\\tforged"'),
+    )
+
+    const rows = await scheduler.list(vault())
+    const text = scheduleCapabilities({ scheduler })['schedules.list'].text!(rows)
+
+    expect(rows).toHaveLength(2)
+    for (const row of rows) expect(row.error ?? '').not.toMatch(/[\r\n]/)
+    expect(text.split('\n').map((line) => line.split('\t').length)).toEqual([6, 6])
+    const refusal = await scheduler.enable(vault(), '.holi/schedules/in\nbox.md').catch((e) => e)
+    expect(refusal).toMatchObject({ code: 'BAD_REQUEST' })
+    expect(refusal.message).not.toMatch(/[\r\n]/)
+  },
+)
