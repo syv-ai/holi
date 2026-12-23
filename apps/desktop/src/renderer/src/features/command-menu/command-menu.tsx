@@ -381,7 +381,7 @@ export function CommandMenu({
       : [
           {
             id: 'app.new',
-            label: 'New app…',
+            label: 'New app',
             keywords: ['vault app', 'html', 'create', 'build', 'agent'],
             icon: AppWindowMacIcon,
             run: () => newApp(),

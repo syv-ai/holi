@@ -1,0 +1,21 @@
+import { atom } from 'jotai'
+
+import { surfacesAtom } from '@/state/plugins'
+import { activeRemoteAtom } from '@/state/vaults'
+
+export interface NewAppRequest {
+  remote: string
+  parent: string
+}
+
+export const newAppRequestAtom = atom<NewAppRequest | null>(null)
+
+export const newAppOfferedAtom = atom(
+  (get): boolean =>
+    get(activeRemoteAtom) !== null && get(surfacesAtom).get('app')?.newPrompt !== undefined,
+)
+
+export const askNewAppAtom = atom(null, (get, set, parent: string) => {
+  const remote = get(activeRemoteAtom)
+  if (remote !== null && get(newAppOfferedAtom)) set(newAppRequestAtom, { remote, parent })
+})

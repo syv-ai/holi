@@ -23,7 +23,7 @@ import { SidebarProvider } from '@/components/ui/sidebar'
 // eslint-disable-next-line no-restricted-imports
 import { tasksRenderer } from '../../../../../plugins/tasks/renderer'
 import { FilesSection } from '../files-section'
-import { newAppRequestAtom } from '@/features/apps/use-new-app'
+import { newAppRequestAtom } from '@/features/apps/new-app-request'
 import { ShareConfirm } from '../../shell/share-confirm'
 import { installFakeHoli } from '@/test/fake-holi'
 import { subscribeToUnread } from '@/state/unread'
@@ -1334,8 +1334,8 @@ test("a note's menu creates a vault app from it once the agent can, and opens th
   })
 })
 
-function offerNewApp(store: ReturnType<typeof createStore>, startable: boolean) {
-  act(() => {
+function offerNewApp(store: ReturnType<typeof createStore>) {
+  act(() =>
     store.set(coreContributionAtom, {
       ...store.get(coreContributionAtom),
       surfaces: [
@@ -1344,37 +1344,29 @@ function offerNewApp(store: ReturnType<typeof createStore>, startable: boolean) 
           label: 'App',
           icon: () => null,
           render: () => null,
-          newPrompt: ({ ask }: { ask: string }) => ask,
+          newPrompt: { maxLength: 100, make: vi.fn() },
         },
       ],
-    } as never)
-    store.set(installedPluginsAtom, [
-      tasksRenderer,
-      {
-        info: { id: 'stand-in', label: 'Stand-in', default: true },
-        agent: { name: 'Helper', startable: atom(startable) },
-      },
-    ] as never)
-  })
+    } as never),
+  )
 }
 
 test("New app on a folder's menu asks what the app should do, for that folder", async () => {
   const { run, store } = mount()
-  offerNewApp(store, true)
+  offerNewApp(store)
   fireEvent.contextMenu(await screen.findByText('kunder'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: /^New app/ }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
   await waitFor(() =>
     expect(store.get(newAppRequestAtom)).toEqual({ remote: 'mara/notes', parent: 'kunder' }),
   )
   expect(run).not.toHaveBeenCalled()
 })
 
-test('the New menu has no New app until a session can start', async () => {
-  const { store } = mount()
-  offerNewApp(store, false)
+test('the New menu has no New app while the apps plugin gives no prompt', async () => {
+  mount()
   fireEvent.contextMenu(await screen.findByText('kunder'))
   await screen.findByRole('menuitem', { name: 'New bundle' })
-  expect(screen.queryByRole('menuitem', { name: /^New app/ })).toBeNull()
+  expect(screen.queryByRole('menuitem', { name: 'New app' })).toBeNull()
 })
 
 test("a folder's menu has no Create vault app", async () => {

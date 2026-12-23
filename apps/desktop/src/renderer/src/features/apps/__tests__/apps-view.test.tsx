@@ -13,7 +13,7 @@ import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 import { useSessionTabs } from '../../../hooks/use-session-tabs'
 import { AppsView } from '../apps-view'
-import { newAppRequestAtom } from '../use-new-app'
+import { newAppRequestAtom } from '../new-app-request'
 
 const toasts = vi.hoisted(() => {
   const toast = Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() })
@@ -40,13 +40,13 @@ function withApps({
   apps = APPS,
   describe,
   loaded = true,
-  startable,
+  newApp = false,
   extra = {},
 }: {
   apps?: string[]
   describe?: (remote: string, id: string) => Promise<string | null>
   loaded?: boolean
-  startable?: boolean
+  newApp?: boolean
   extra?: Record<string, unknown>
 } = {}) {
   const store = createStore()
@@ -71,19 +71,11 @@ function withApps({
         render: () => null,
         instances: atom(apps),
         describe,
-        ...(startable === undefined ? {} : { newPrompt: ({ ask }: { ask: string }) => ask }),
+        ...(newApp ? { newPrompt: { maxLength: 100, make: vi.fn() } } : {}),
         ...extra,
       },
     ],
   } as never)
-  if (startable !== undefined) {
-    store.set(installedPluginsAtom, [
-      {
-        info: { id: 'stand-in', label: 'Stand-in', default: true },
-        agent: { name: 'Helper', startable: atom(startable) },
-      },
-    ] as never)
-  }
   return store
 }
 
@@ -158,16 +150,10 @@ test('while the vault loads, the page shows card skeletons', () => {
 })
 
 test('with no apps, the empty state offers New app, which asks what the app should do', async () => {
-  const store = withApps({ apps: [], startable: true })
+  const store = withApps({ apps: [], newApp: true })
   renderView(store)
   await userEvent.click(screen.getByRole('button', { name: 'New app' }))
   expect(store.get(newAppRequestAtom)).toEqual({ remote: 'syv-ai/site', parent: '' })
-})
-
-test('the empty state has no New app until a session can start', () => {
-  renderView(withApps({ apps: [], startable: false }))
-  expect(screen.queryByRole('list')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'New app' })).toBeNull()
 })
 
 test('with the plugin off, the page says how to turn it on', () => {

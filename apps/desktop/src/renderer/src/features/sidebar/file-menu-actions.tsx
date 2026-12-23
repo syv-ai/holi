@@ -249,7 +249,7 @@ export function newActions({
     })),
     ...(on.newApp === undefined
       ? []
-      : [{ kind: 'item' as const, label: 'New app…', run: on.newApp }]),
+      : [{ kind: 'item' as const, label: 'New app', run: on.newApp }]),
   ]
 }
 

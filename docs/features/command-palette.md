@@ -11,8 +11,8 @@ goes to the views, and runs the shell's actions with the same handlers their key
   - **Go to:** Board, Apps (while the vault apps plugin runs), Today's note, the Inbox, the Vault
     and Agents sidebars, Mail and Calendar (while they are listed), and Settings.
   - **Actions:** the shell's live actions (Terminal and Output among them), then New task, New
-    session, New app… (while the vault apps plugin runs and an agent can start a session; it asks
-    what the app should do, [vault apps](vault-apps.md)), Sync now, Add vault, and one "Switch to" row per other vault.
+    session, New app (while the vault apps plugin runs; it asks what the app should do,
+    [vault apps](vault-apps.md)), Sync now, Add vault, and one "Switch to" row per other vault.
 - **Typed**, it ranks with `command-score`:
   - **Documents:** every visible vault path and vault app, scored on its name, then on its path at
     half weight, so a folder name still finds the file inside it. The list is capped at 50 rows.

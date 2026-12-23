@@ -1,8 +1,9 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { isAppBundlePath, vaultRelPath } from '@holi/shared'
+import { isAppBundlePath, isWholeIdentifier, vaultRelPath } from '@holi/shared'
 import { APP_MANIFEST_FILE, appManifestText } from '../shared/manifest'
 import { appName } from '../shared/bundle'
+import { NEW_APP_ASK_MAX, newAppPrompt } from '../shared/new-app-prompt'
 import { writeAtomic } from '../../../main/plugin-api'
 
 const ENTRY_FILE = 'index.html'
@@ -52,6 +53,45 @@ export async function initAppOp(root: string, path: string): Promise<AppInitResu
     created.push(rel)
   }
   return { ok: true, created }
+}
+
+type NewAppRefusal =
+  'ask-empty' | 'ask-too-long' | 'folder-not-for-apps' | 'folder-name' | 'folder-missing'
+
+export type NewAppPromptResult =
+  { ok: true; prompt: string } | { ok: false; code: NewAppRefusal; message: string }
+
+export async function newAppPromptOp(
+  root: string,
+  { parent, ask }: { parent: string; ask: string },
+): Promise<NewAppPromptResult> {
+  const refuse = (code: NewAppRefusal, message: string) => ({ ok: false as const, code, message })
+  const said = ask.trim()
+  if (said === '') return refuse('ask-empty', 'Say what the app should do first.')
+  if (said.length > NEW_APP_ASK_MAX) {
+    return refuse(
+      'ask-too-long',
+      `That is longer than ${NEW_APP_ASK_MAX} characters. Shorten it; the rest can go to the agent in its session.`,
+    )
+  }
+  if (parent !== '') {
+    if (!isAppBundlePath(`${parent}/New.app`)) {
+      return refuse(
+        'folder-not-for-apps',
+        `An app cannot live in ${parent}. Pick a folder outside any app and outside the agent's own folders.`,
+      )
+    }
+    if (!isWholeIdentifier(parent)) {
+      return refuse(
+        'folder-name',
+        'That folder’s name holds a character that does not show, so the agent could not be told it exactly. Rename the folder, then try again.',
+      )
+    }
+    if (!(await isDir(join(root, parent)))) {
+      return refuse('folder-missing', `There is no folder ${parent} in this vault any more.`)
+    }
+  }
+  return { ok: true, prompt: newAppPrompt({ parent, ask: said }) }
 }
 
 function entryFor(rawName: string): string {

@@ -87,17 +87,22 @@ The plugin boundary and capability rationale is recorded in
   Holi writes no file itself. It has four doors, all one hook (`useNewApp`, `features/apps/`):
   the Apps page's empty state, the + in the Apps sidebar, ⌘K, and the Files menu's New, which
   asks for the folder the menu was opened on (a file row's folder) where the others ask for the
-  vault's root. The one dialog (`NewAppDialog`, mounted in the shell) has one field; an empty
+  vault's root. It is offered whenever a vault is open and the plugin runs, whatever the state
+  of the agent. The one dialog (`NewAppDialog`, mounted in the shell) has one field; an empty
   one starts nothing, Enter starts and Shift+Enter breaks the line, and Cancel, Esc or a vault
-  switch leaves nothing behind. Starting goes through the agent's service (`AgentService.start`),
-  so the session runs on this machine's default agent and keeps that agent's own permission
-  prompts. A start the agent refuses stays in the dialog with the reason and the text. The first
-  turn is the plugin's (`Surface.newPrompt`, `newAppPrompt` in `shared/new-app-prompt.ts`): the
-  person's words are data inside a `<request>` block with a random id, a tag of that name inside
-  them defused, and the folder is a quoted identifier (`quoteIdentifier`). New app is offered
-  only while a vault is open, the plugin runs, and the agent says a session can start
-  (`AgentServiceSource.startable`: main's `agent.providers` has answered and that agent is
-  installed), so it is absent while that answer loads and where the default agent is missing
+  switch leaves nothing behind. Main decides everything else, at the moment of the start, in
+  two steps. First `apps.newPrompt` (the UI door only) checks the request and the folder and
+  answers the first turn or a refusal with a code: the text is not empty and no longer than
+  `NEW_APP_ASK_MAX` (the field carries the same bound), and the folder is one an app may live
+  in (a vault path as the vault writes it, outside any `.app` folder and the agent's own
+  folders, the rule `apps.init` applies), exists, and has a name `quoteIdentifier` leaves whole.
+  Then the agent's service (`AgentService.start`) asks `agent.start` for this machine's default
+  agent, which main reads from the vault's settings (`defaultAgent`), not the renderer; the
+  session keeps that agent's own permission prompts. A refusal from either step, or a start
+  that throws, shows in the dialog's footer with the text kept, so the person can fix what it
+  names and start again. The first turn (`newAppPrompt` in `shared/new-app-prompt.ts`) holds
+  the person's words as data inside a `<request>` block with a random id, a tag of that name
+  inside them defused, and the folder as a quoted identifier
   ([ADR 0070](../adr/0070-new-app-is-a-request-to-the-agent.md)). `holi apps init` still
   scaffolds a bundle for the agent; its page takes the theme's `--background` and
   `--foreground`, so it reads in either mode.

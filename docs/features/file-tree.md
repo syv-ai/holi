@@ -24,8 +24,8 @@ The sidebar explorer shows the vault as the folders and files on disk. It reads 
 **+**, Search and ⋯. The bell subscribes this person to the vault: Holi records where they are and,
 from then on, which changes others make in it (a row's own bell does the same for a folder or a
 file; nothing reads the changes back to them yet). It is in the brand colour while on, and its
-tooltip says what it does. **+** unfolds into the New menu (New document, New folder and what enabled claims
-make: New Task, New Link, New App). ⋯ holds what is about the tree, not a file: the same New items,
+tooltip says what it does. **+** unfolds into the New menu (New document, New folder, what enabled claims
+make, New task, New link and New meeting, and New app). ⋯ holds what is about the tree, not a file: the same New items,
 then Show task files, Show hidden files, Collapse all and Mark all as read. What acts on a file is in
 its row menu only.
 
@@ -41,12 +41,12 @@ its row menu only.
   for a whole drop. A dropped file with no extension cannot carry
   the marker and is refused by name. The agent is asked to name the files it creates the same
   way, by a personal memory Holi keeps while the setting is on
-  ([agent memory](agent-memory.md)); nothing enforces it. Folders, and what a claim makes (a task, a link, an app), are
+  ([agent memory](agent-memory.md)); nothing enforces it. Folders, and what a claim makes (a task, a link, a meeting), are
   made as ever, the mobile app's new note is shared at once, and a shared note still shows the
   names of the local files it links
   ([ADR 0047](../adr/0047-new-files-start-local.md)).
 - **A task** is named by its title; the tasks plugin names the file, and it opens pinned, as ⌘⇧T's does, whether
-  or not the tree shows task files. **An app** is not made by the tree: New app… asks what it should do and starts an agent
+  or not the tree shows task files. **An app** is not made by the tree: New app asks what it should do and starts an agent
   session that builds it in that folder ([vault apps](vault-apps.md)).
 - **A row lands in view.** Whatever the tree makes, moves, renames, reorders, drops in or is
   asked to reveal goes through one place (`land` in `files-section.tsx`): once the snapshot
@@ -61,7 +61,7 @@ its row menu only.
   request the shell and the tree both hear; the tree keeps the last one it answered, since it
   may mount after the ask).
 
-**Row menu.** Right-click on a row offers (`features/sidebar/file-menu-actions.tsx`): Open in split view (a file or an app, not a folder); Start session with this context, or with these files for a selection the row is part of, while an agent is running ([agent sessions](agent-sessions.md)); Open in Finder (Explorer on Windows, the file manager elsewhere), Copy relative path (⌥⇧⌘C), Copy absolute path (⌥⌘C), and Copy Holi link on a file that is not local; Share with the vault on a file whose own name carries `.local.` (the rename that takes the marker out, `keptInVaultPath`, with links rewritten as any move does; there is no way back, since history keeps a shared file); Rename (F2), Move up, Move down and Move to a folder or the vault root; what a claim adds, each item shown when its `when` holds (Finish this app on an unfinished app); and Delete. A markdown note's row also has Create vault app, the document menu's own ([editor](editor.md)): it and Copy Holi link are one definition with the document menu's (`NOTE_ACTIONS`, `state/document-runs.ts`), with the same enable rule and the agent's mark on the agentic one; Create vault app opens the note, whose pill follows the run. Main resolves the absolute path and does the revealing (`files.absolutePath`, `files.reveal`), inside the vault and in the platform's separators, so no absolute path crosses from the renderer. Below the row's items, and alone on empty space, comes the New menu: New folder, New task, each claim's New item, made where a new item goes (above), and New app… while an agent can start a session; then Show task files, Show hidden files and Collapse all.
+**Row menu.** Right-click on a row offers (`features/sidebar/file-menu-actions.tsx`): Open in split view (a file or an app, not a folder); Start session with this context, or with these files for a selection the row is part of, while an agent is running ([agent sessions](agent-sessions.md)); Open in Finder (Explorer on Windows, the file manager elsewhere), Copy relative path (⌥⇧⌘C), Copy absolute path (⌥⌘C), and Copy Holi link on a file that is not local; Share with the vault on a file whose own name carries `.local.` (the rename that takes the marker out, `keptInVaultPath`, with links rewritten as any move does; there is no way back, since history keeps a shared file); Rename (F2), Move up, Move down and Move to a folder or the vault root; what a claim adds, each item shown when its `when` holds (Finish this app on an unfinished app); and Delete. A markdown note's row also has Create vault app, the document menu's own ([editor](editor.md)): it and Copy Holi link are one definition with the document menu's (`NOTE_ACTIONS`, `state/document-runs.ts`), with the same enable rule and the agent's mark on the agentic one; Create vault app opens the note, whose pill follows the run. Main resolves the absolute path and does the revealing (`files.absolutePath`, `files.reveal`), inside the vault and in the platform's separators, so no absolute path crosses from the renderer. Below the row's items, and alone on empty space, comes the New menu: New folder, New task, each claim's New item, made where a new item goes (above), and New app while the vault apps plugin runs; then Show task files, Show hidden files and Collapse all.
 
 - A move that would share a local file asks first, whatever started it: Share with the vault, a rename that drops `.local.`, a drag or a rename out of a `.local.` folder, a task moved out of one. The confirm (`state/share-confirm.ts`, mounted in the shell) names the files, belongs to the vault it was asked in and answers no when the vault changes. Declined, nothing moves, and the name and the order stay. A taken name is reported before anything is asked. Main's move primitives (`renameNote`, `moveNotes`, which carries the folders too) refuse such a move that was not confirmed, judging by what is on disk (`main/vault/share-guard.ts`).
 - Rename, cut-and-paste and drag are one batch move: a single-pass link rewrite over the whole `from → to` map, open tabs retargeted, and a commit before and after. A move that would change nothing, or put a folder inside itself, is refused.

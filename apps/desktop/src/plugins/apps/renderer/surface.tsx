@@ -3,7 +3,7 @@ import { Logs, RotateCw } from 'lucide-react'
 import { APP_LOG_FILE, appSuffix, isAppBundlePath } from '@holi/shared'
 import { APP_MANIFEST_FILE } from '../shared/manifest'
 import { appName } from '../shared/bundle'
-import { newAppPrompt } from '../shared/new-app-prompt'
+import { NEW_APP_ASK_MAX } from '../shared/new-app-prompt'
 import {
   openPathAtom,
   snapshotAtom,
@@ -63,7 +63,10 @@ export const APP_SURFACE: Surface = {
   preview: (remote, id) => appsCap.preview(remote, { bundle: id }).then((r) => r.dataUrl),
   previewVersions: previewVersionsAtom,
   refreshPreview: refreshPreviewAtom,
-  newPrompt: newAppPrompt,
+  newPrompt: {
+    maxLength: NEW_APP_ASK_MAX,
+    make: (remote, ask) => appsCap.newPrompt(remote, ask),
+  },
   archived: archivedAppsAtom,
   archive: archiveAppAtom,
   headerActions: AppHeaderActions,

@@ -381,6 +381,10 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         const resume = optionalStringParam(p, 'resume')
         const documentPath = optionalStringParam(p, 'documentPath')
         const provider = providerParam(p)
+        const defaultAgent = p['defaultAgent'] === true
+        if (defaultAgent && provider !== undefined) {
+          throw new CapabilityError('BAD_REQUEST', 'defaultAgent names no provider')
+        }
         return {
           ...geometry(p),
           ...(name === undefined ? {} : { name }),
@@ -388,12 +392,17 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(resume === undefined ? {} : { resume }),
           ...(documentPath === undefined ? {} : { documentPath }),
           ...(provider === undefined ? {} : { provider }),
+          ...(defaultAgent ? { defaultAgent } : {}),
         }
       },
-      run: async (ctx, { provider, resume, documentPath, ...args }): Promise<StartResult> => {
+      run: async (
+        ctx,
+        { provider: named, defaultAgent, resume, documentPath, ...args },
+      ): Promise<StartResult> => {
         if (!live(ctx)) return notOpen
         const lease = deps.presentationLease()
         if (!lease()) return notOpen
+        const provider = named ?? (defaultAgent ? await deps.defaultProvider() : undefined)
         if (documentPath !== undefined) {
           const selectedId = provider ?? (await deps.defaultProvider())
           const selected = deps.providers().find((item) => item.id === selectedId)

@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseAppManifest } from '../shared/manifest'
-import { initAppOp, openAppOp } from '../main/ops'
+import { initAppOp, newAppPromptOp, openAppOp } from '../main/ops'
+import { NEW_APP_ASK_MAX } from '../shared/new-app-prompt'
 
 let root: string
 const dirs: string[] = []
@@ -109,5 +110,55 @@ describe('initAppOp', () => {
       ok: true,
       created: ['Retro.app/app.yaml'],
     })
+  })
+})
+
+describe('newAppPromptOp', () => {
+  const code = async (parent: string, ask = 'a burndown') => {
+    const result = await newAppPromptOp(root, { parent, ask })
+    return result.ok ? 'ok' : result.code
+  }
+
+  it('answers a first turn for the vault root and for a folder that exists', async () => {
+    await mkdir(join(root, 'Finance/2026'), { recursive: true })
+    expect(await code('')).toBe('ok')
+    expect(await code('Finance/2026')).toBe('ok')
+    const made = await newAppPromptOp(root, { parent: 'Finance/2026', ask: '  a burndown  ' })
+    expect(made.ok && made.prompt).toContain('>a burndown<')
+    expect(made.ok && made.prompt).toContain(JSON.stringify('Finance/2026'))
+  })
+
+  it('refuses a folder inside an app, an app folder, and the agent surface', async () => {
+    await app('Budget.app/data', { 'rows.json': '[]' })
+    await mkdir(join(root, 'Draft.app'), { recursive: true })
+    await mkdir(join(root, '.claude/skills'), { recursive: true })
+    expect(await code('Budget.app')).toBe('folder-not-for-apps')
+    expect(await code('Budget.app/data')).toBe('folder-not-for-apps')
+    expect(await code('Draft.app')).toBe('folder-not-for-apps')
+    expect(await code('.claude/skills')).toBe('folder-not-for-apps')
+  })
+
+  it('refuses a path that leaves the vault or is not written as the vault writes it', async () => {
+    expect(await code('../outside')).toBe('folder-not-for-apps')
+    expect(await code('/etc')).toBe('folder-not-for-apps')
+    expect(await code('Finance/')).toBe('folder-not-for-apps')
+  })
+
+  it('refuses a folder whose name could not be told to the agent exactly', async () => {
+    const joined = '\u{1F469}\u200D\u{1F4BB} Projects'
+    await mkdir(join(root, joined), { recursive: true })
+    expect(await code(joined)).toBe('folder-name')
+  })
+
+  it('refuses a folder that is not there, and a file', async () => {
+    await writeFile(join(root, 'notes.md'), '')
+    expect(await code('Gone')).toBe('folder-missing')
+    expect(await code('notes.md')).toBe('folder-missing')
+  })
+
+  it('refuses an empty request and one past the bound, and takes one at it', async () => {
+    expect(await code('', '   ')).toBe('ask-empty')
+    expect(await code('', 'x'.repeat(NEW_APP_ASK_MAX + 1))).toBe('ask-too-long')
+    expect(await code('', 'x'.repeat(NEW_APP_ASK_MAX))).toBe('ok')
   })
 })
