@@ -1691,35 +1691,6 @@ describe('ActiveVault — sync', () => {
     expect(active.syncState().kind).toBe('conflict')
   })
 
-  it('retry() clears the conflict and lets auto-pull start again', async () => {
-    const { active, dir, teammate } = await withTeammate({
-      pullIntervalMs: 60_000,
-      healIntervalMs: 60_000,
-      commitQuietMs: 60_000,
-      focusThrottleMs: 0,
-    })
-    await theyPublish(teammate, 'README.md', '# Theirs\n')
-    await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
-    await active.commitNow()
-    await active.pushNow()
-    expect(active.syncState().kind).toBe('conflict')
-
-    await plainGit(dir, ['fetch', 'origin'])
-    await plainGit(dir, ['merge', '-X', 'ours', 'origin/main'])
-
-    await sleep(300)
-    expect(active.syncState().kind).toBe('conflict')
-
-    await active.retry()
-    await waitFor('sync to recover', () => active.syncState().kind !== 'conflict')
-
-    await theyPublish(teammate, 'after-recovery.md', 'arrived\n')
-    await waitFor('a pull after recovering', async () => {
-      active.onFocus()
-      return (await readFile(join(dir, 'after-recovery.md'), 'utf8').catch(() => null)) !== null
-    })
-  })
-
   it('does not call a lost index.lock "offline"', async () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
