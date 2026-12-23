@@ -402,3 +402,71 @@ test(
     }
   },
 )
+
+test(
+  'Pi RPC binding admits only the pinned no-tools pipe process',
+  { skip, timeout: 15000 },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-pi-rpc-binding-'), { mode: 0o700 })
+    const config = join(root, 'config')
+    const script = join(root, 'fixture.mjs')
+    const executable = await realpath(process.execPath)
+    const conversation = '046ccca7-e0ce-4a2a-a2c2-1442822fac47'
+    await mkdir(config, { mode: 0o700 })
+    await writeFile(
+      script,
+      "process.stdout.write('ready\n'); await new Promise((resolve) => process.stdin.once('data', resolve))\n",
+    )
+    const api = await preparePiProcessBinding({ root, executable, script, config, mode: 'rpc' })
+    const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
+    const launcher = join(root, 'pi-launcher')
+    const command = [executable, ...api.nodeArgs, script].map(quote).join(' ')
+    await writeFile(launcher, `#!/bin/sh\nexec ${command} "$@"\n`, { mode: 0o700 })
+    const child = spawn(
+      launcher,
+      [
+        '--mode',
+        'rpc',
+        '--no-tools',
+        '--no-extensions',
+        '--no-skills',
+        '--no-prompt-templates',
+        '--no-context-files',
+        '--no-mcp',
+        '--no-approve',
+      ],
+      {
+        cwd: root,
+        env: { HOME: root, PATH: '/usr/bin:/bin', PI_CODING_AGENT_DIR: config },
+        stdio: ['pipe', 'pipe', 'pipe'],
+        detached: true,
+      },
+    )
+    const exited = once(child, 'exit')
+    try {
+      await Promise.race([
+        once(child.stdout, 'data'),
+        exited.then(() => {
+          throw new Error('Pi RPC fixture exited before readiness')
+        }),
+      ])
+      const identity = await api.bind({
+        ppid: process.pid,
+        cwd: root,
+        signal: new AbortController().signal,
+      })
+      assert.equal(identity.pid, child.pid)
+      assert.equal(identity.tty, 0)
+      assert.match(identity.stdin, /^pipe:\[/)
+      assert.equal(identity.conversation, undefined)
+      assert.equal(identity.proof, 'node-signal-report')
+      child.stdin.end('done\n')
+      await exited
+      assert.equal((await api.list({ binding: true })).length, 0)
+    } finally {
+      if (child.exitCode === null) child.kill('SIGTERM')
+      await exited.catch(() => {})
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)

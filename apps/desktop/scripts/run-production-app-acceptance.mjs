@@ -269,6 +269,7 @@ export async function runProductionAppAcceptance({
       'pi-inbox-resume',
       'codex-banner',
       'codex-job-banner',
+      'pi-rpc-job',
       'pi-banner',
       'desktop-bootstrap',
     ].includes(scenario)
@@ -280,6 +281,7 @@ export async function runProductionAppAcceptance({
       'claude-inbox',
       'claude-banner',
       'claude-print-job',
+      'pi-rpc-job',
       'codex-inbox',
       'codex-inbox-competing',
       'pi-inbox',
@@ -302,6 +304,7 @@ export async function runProductionAppAcceptance({
       'pi-inbox-resume',
       'codex-banner',
       'codex-job-banner',
+      'pi-rpc-job',
       'pi-banner',
       'desktop-bootstrap',
     ].includes(scenario) &&
@@ -379,12 +382,24 @@ export async function runProductionAppAcceptance({
               { prompt: 'Holi resume acceptance second turn', reply: 'Second local reply.' },
             ],
           }
-        : undefined
+        : scenario === 'pi-rpc-job'
+          ? {
+              provider: 'pi',
+              hold: true,
+              turns: [
+                {
+                  prompt: 'Holi synthetic Pi RPC job notification fixture',
+                  reply: 'Synthetic local Pi RPC completed.',
+                },
+              ],
+            }
+          : undefined
   let claude
   let claudeConsentPort
   let codex
   let pi
   let piNodePath
+  let piRpcLauncher
   let desktop
   let nativeCancellation
   const liveCancellation = new AbortController()
@@ -445,13 +460,15 @@ export async function runProductionAppAcceptance({
       const stageRoot = dirname(await realpath(tmpdir()))
       const installation = join(
         stageRoot,
-        ['pi-inbox', 'pi-banner', 'pi-inbox-resume'].includes(scenario)
+        ['pi-inbox', 'pi-banner', 'pi-inbox-resume', 'pi-rpc-job'].includes(scenario)
           ? 'pi-install'
           : ['claude-inbox', 'claude-banner', 'claude-print-job'].includes(scenario)
             ? 'claude-install'
             : 'codex-install',
       )
-      const installVariable = ['pi-inbox', 'pi-banner', 'pi-inbox-resume'].includes(scenario)
+      const installVariable = ['pi-inbox', 'pi-banner', 'pi-inbox-resume', 'pi-rpc-job'].includes(
+        scenario,
+      )
         ? 'HOLI_PI_INSTALL'
         : ['claude-inbox', 'claude-banner', 'claude-print-job'].includes(scenario)
           ? 'HOLI_CLAUDE_INSTALL'
@@ -476,7 +493,7 @@ export async function runProductionAppAcceptance({
           signal: runSignal,
           ...(completion ? { completion } : {}),
         })
-      else if (['pi-inbox', 'pi-banner', 'pi-inbox-resume'].includes(scenario)) {
+      else if (['pi-inbox', 'pi-banner', 'pi-inbox-resume', 'pi-rpc-job'].includes(scenario)) {
         const nodeBin = join(runtime, 'pi-node-bin')
         await mkdir(nodeBin, { mode: 0o700 })
         await symlink(process.execPath, join(nodeBin, 'node'))
@@ -488,7 +505,16 @@ export async function runProductionAppAcceptance({
           port,
           signal: runSignal,
           ...(completion ? { completion } : {}),
+          rpc: scenario === 'pi-rpc-job',
         })
+        if (scenario === 'pi-rpc-job') {
+          const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
+          piRpcLauncher = join(runtime, 'pi-rpc-launcher')
+          const command = [process.execPath, ...pi.processBinding.nodeArgs, pi.script]
+            .map(quote)
+            .join(' ')
+          await writeFile(piRpcLauncher, `#!/bin/sh\nexec ${command} "$@"\n`, { mode: 0o700 })
+        }
       } else
         codex = await prepareProductionCodex({
           root: runtime,
@@ -519,11 +545,12 @@ export async function runProductionAppAcceptance({
               ...harness,
               command: pi
                 ? {
-                    bin: process.execPath,
+                    bin: piRpcLauncher ?? process.execPath,
                     args: [
                       ...pi.processBinding.nodeArgs,
                       pi.script,
                       ...(pi.sessionDir ? ['--session-dir', pi.sessionDir] : []),
+                      ...(scenario === 'pi-rpc-job' ? ['--preset-ignored-fixture'] : []),
                       '--no-tools',
                       '--no-extensions',
                       '--no-skills',
@@ -580,6 +607,7 @@ export async function runProductionAppAcceptance({
         'codex-banner',
         'codex-job-banner',
         'pi-banner',
+        'pi-rpc-job',
         'codex-inbox-resume',
         'pi-inbox-resume',
       ].includes(scenario)
@@ -740,12 +768,13 @@ export async function runProductionAppAcceptance({
       const native = claude ?? codex ?? pi
       receipt.interaction = {}
       try {
-        const scenarioRunner =
-          scenario === 'claude-print-job' || scenario === 'codex-job-banner'
-            ? runProductionJobScenario
-            : scenario === 'codex-inbox-competing'
-              ? runProductionAppCompetingInboxScenario
-              : runProductionInboxScenario
+        const scenarioRunner = ['claude-print-job', 'codex-job-banner', 'pi-rpc-job'].includes(
+          scenario,
+        )
+          ? runProductionJobScenario
+          : scenario === 'codex-inbox-competing'
+            ? runProductionAppCompetingInboxScenario
+            : runProductionInboxScenario
         await scenarioRunner({
           page: client.page,
           inspector: launched.inspector,
@@ -778,21 +807,27 @@ export async function runProductionAppAcceptance({
               trigger:
                 scenario === 'claude-print-job'
                   ? 'held-claude-generation'
-                  : scenario === 'codex-inbox-competing'
-                    ? 'two-native-sessions-and-held-navigation-response'
-                    : 'live-native-trust-prompt',
+                  : scenario === 'pi-rpc-job'
+                    ? 'held-pi-rpc-generation'
+                    : scenario === 'codex-inbox-competing'
+                      ? 'two-native-sessions-and-held-navigation-response'
+                      : 'live-native-trust-prompt',
               ...ready,
             }
             receipt.interaction.capture.fallback =
               scenario === 'claude-print-job'
                 ? 'Captured the held Claude generation before intentional cancellation'
-                : scenario === 'codex-inbox-competing'
-                  ? 'Captured both native prompts before intentional cancellation'
-                  : 'Captured the native prompt before intentional cancellation'
+                : scenario === 'pi-rpc-job'
+                  ? 'Captured the held Pi RPC generation before intentional cancellation'
+                  : scenario === 'codex-inbox-competing'
+                    ? 'Captured both native prompts before intentional cancellation'
+                    : 'Captured the native prompt before intentional cancellation'
             nativeCancellation = new Error(
               scenario === 'claude-print-job'
                 ? 'intentional cancellation with a held native Claude generation'
-                : 'intentional cancellation with a live native Codex PTY',
+                : scenario === 'pi-rpc-job'
+                  ? 'intentional cancellation with a held Pi RPC generation'
+                  : 'intentional cancellation with a live native Codex PTY',
             )
             liveCancellation.abort(nativeCancellation)
           },
@@ -943,6 +978,25 @@ export async function runProductionAppAcceptance({
             !allowed[0]?.admitted)
         )
           cleanupError ??= new Error('Claude job did not consume exactly one authorized completion')
+      } else if (scenario === 'pi-rpc-job') {
+        const allowed = observation.generationRequests
+        observation.generationReceipt = {
+          completedCount: native.completedCount,
+          validationOutcome: native.validationOutcome,
+        }
+        const expectedGeneration = cancelWhenNativeReady ? 'cancelled' : 'completed'
+        if (
+          allowed.length !== 1 ||
+          native.pendingCompletionCount !== 0 ||
+          native.completedCount !== (cancelWhenNativeReady ? 0 : 1) ||
+          allowed[0]?.method !== 'POST' ||
+          allowed[0]?.path !== '/v1/chat/completions' ||
+          allowed[0]?.generation !== expectedGeneration ||
+          !allowed[0]?.admitted
+        )
+          cleanupError ??= new Error(
+            `Pi RPC job did not consume its one ${expectedGeneration} local completion`,
+          )
       } else if (scenario === 'codex-job-banner') {
         const allowed = observation.generationRequests
         if (primaryError) observation.completionValidation = 'not reached'

@@ -901,3 +901,41 @@ test('Pi responses are real parseable SSE and wrong endpoint refuses', async () 
     await transport.close()
   }
 })
+
+test('held Pi RPC fixture admits one exact local chat completion before release', async () => {
+  const completion = {
+    provider: 'pi',
+    hold: true,
+    cwd: '/synthetic/alpha',
+    turns: [
+      {
+        prompt: 'Holi synthetic Pi RPC job notification fixture',
+        reply: 'Synthetic local Pi RPC completed.',
+      },
+    ],
+  }
+  const transport = await prepareProductionModelTransport({ port: 0, completion })
+  try {
+    const result = send(transport.port, {
+      path: '/v1/chat/completions',
+      value: {
+        model: 'fixture-model',
+        stream: true,
+        messages: [{ role: 'user', content: completion.turns[0].prompt }],
+      },
+    })
+    const deadline = Date.now() + 5000
+    while (transport.pendingCompletionCount === 0 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(transport.requests.length, 1)
+    assert.equal(transport.requests[0].generation, 'pending')
+    assert.equal(transport.pendingCompletionCount, 1)
+    assert.equal(transport.completedCount, 0)
+    await transport.releaseNextCompletion()
+    assert.equal((await result).status, 200)
+    assert.equal(transport.completedCount, 1)
+    assert.equal(transport.validationOutcome, 'complete')
+  } finally {
+    await transport.close()
+  }
+})
