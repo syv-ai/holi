@@ -549,6 +549,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
       root = nextRoot
     },
     sessions,
+    ran: (id: string): boolean => jobs.has(id) || retired.has(id),
     async stopOwned(id: string) {
       if (retired.get(id) === remote) return { ok: true as const }
       const job = jobs.get(id)

@@ -121,11 +121,11 @@ Known limits, the first three shared with ADR 0049:
 - On Pi, and on any agent other than Claude Code and Codex, a run names no job. Its report is
   taken unbound and lands on the Holi's latest run, and a second run's report still replaces a
   first run's there. Any session without a job can report in a Holi's name in such a vault.
-  [ADR 0069](0069-holi-names-the-job-of-a-run-it-starts-on-pi.md) gives a Pi run a job to name.
+  [ADR 0069](0069-holi-names-the-job-of-a-run-it-starts-on-pi.md) gives a Pi run a job to name and
+  refuses a report that names none in a Pi vault too.
 - On Codex a run cannot reach `holi` at all, because its sandbox has no network. This decision
   changes nothing there. A Codex run that could reach it would name no job and report unbound,
   as on Pi.
 
-Open points for the owner: whether a Pi run should be given a job to name, which would bind both
-its memory writes and its reports, and whether an automation's run of a Holi should have a record
-a report can land on.
+Open point for the owner: whether an automation's run of a Holi should have a record a report can
+land on. Whether a Pi run should be given a job to name is settled in ADR 0069.

@@ -100,6 +100,7 @@ export interface AgentCapabilitiesDeps {
   pi?: {
     stopOwned(id: string): Promise<ActionResult | null>
     sessions(): SessionSummary[]
+    ran(id: string): boolean
     launch(args: {
       name: string
       prompt: string
@@ -347,10 +348,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           return started.ok ? { ok: true, terminalId: started.terminalId } : started
         }
         if (args.attach !== undefined && deps.jobs.has(args.attach)) return jobOnly
-        if (
-          args.attach !== undefined &&
-          deps.pi?.sessions().some((session) => session.id === args.attach)
-        ) {
+        if (args.attach !== undefined && deps.pi?.ran(args.attach) === true) {
           return { ok: false, message: 'Pi background sessions have no TUI to attach to.' }
         }
         if (args.attach !== undefined && deps.own.has(args.attach)) {

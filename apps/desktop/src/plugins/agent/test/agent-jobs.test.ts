@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ownedProcessDrain } from '../../../main/plugin-api'
+import { JOB_ENV, ownedProcessDrain } from '../../../main/plugin-api'
 import type { CapabilityContext } from '../../../main/capabilities/registry'
 import { markPosixNonAdmission } from '../../../main/posix-ownership-journal'
 import { codexProvider, fenceArgs, jobArgs, readJobEvent } from '../main/codex'
@@ -579,8 +579,13 @@ describe('the Codex job command', () => {
         CODEX_HOME: person,
         HOLI_BIN: '/inherited/holi',
         HOLI_AGENT_SESSION: 'inherited',
+        [JOB_ENV]: 'ffff0000',
       },
-      env: () => ({ HOLI_BIN: '/preset/holi', HOLI_AGENT_SESSION: 'preset' }),
+      env: () => ({
+        HOLI_BIN: '/preset/holi',
+        HOLI_AGENT_SESSION: 'preset',
+        [JOB_ENV]: 'eeee0000',
+      }),
     }) as JobsProvider
     const cmd = codex.capabilities.jobs.command({
       cwd: '/scratch/j1',
@@ -591,6 +596,7 @@ describe('the Codex job command', () => {
     expect(cmd?.env.PATH?.split(':')).not.toContain('/holi/bin')
     expect(cmd?.env.HOLI_BIN).toBeUndefined()
     expect(cmd?.env.HOLI_AGENT_SESSION).toBeUndefined()
+    expect(cmd?.env[JOB_ENV]).toBeUndefined()
     expect(cmd?.env.CODEX_HOME).toBe(join(state, 'codex-home'))
     const config = await readFile(join(state, 'codex-home/config.toml'), 'utf8')
     expect(config).not.toContain('mcp_servers')

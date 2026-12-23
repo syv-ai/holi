@@ -130,6 +130,14 @@ function request(endpoint, fields) {
 })().catch(() => fail('could not reach the running Holi app.'));
 `
 
+/** @public */
+export function windowsClient(descriptor: string, scoped: boolean): string {
+  const filled = { DESCRIPTOR: descriptor, SCOPED: scoped, JOB_ENV }
+  return CLIENT.replace(/DESCRIPTOR|SCOPED|JOB_ENV/g, (placeholder) =>
+    JSON.stringify(filled[placeholder as keyof typeof filled]),
+  )
+}
+
 export async function installWindowsCli(
   userDataDir: string,
   binding?: { descriptorPath: string; binDir: string },
@@ -153,11 +161,9 @@ export async function installWindowsCli(
     join(bin, 'holi-runtime.txt'),
     Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(runtime, 'utf16le')]),
   )
-  const filled = { DESCRIPTOR: descriptor, SCOPED: !!binding, JOB_ENV }
-  const client = CLIENT.replace(/DESCRIPTOR|SCOPED|JOB_ENV/g, (placeholder) =>
-    JSON.stringify(filled[placeholder as keyof typeof filled]),
-  )
-  await writeFile(join(bin, 'holi-client.cjs'), client, { mode: 0o600 })
+  await writeFile(join(bin, 'holi-client.cjs'), windowsClient(descriptor, !!binding), {
+    mode: 0o600,
+  })
   await writeFile(join(bin, 'holi'), `#!/bin/sh\nexec "$(dirname "$0")/holi.exe" "$@"\n`, {
     mode: 0o755,
   })

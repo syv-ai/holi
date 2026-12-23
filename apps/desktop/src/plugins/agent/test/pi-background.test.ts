@@ -672,6 +672,7 @@ describe('Pi background runs', () => {
       pi: {
         stopOwned: async (id) => (id === 'pi' ? { ok: true } : null),
         sessions: () => [],
+        ran: () => false,
         launch: async () => {
           calls.push('pi')
           return { ok: true, sessionId: 'pi' }
@@ -695,12 +696,52 @@ describe('Pi background runs', () => {
     })
     expect(calls).toEqual(['claude', 'pi'])
   })
+  it('hands no Pi run to another agent to attach, also once it has left the list', async () => {
+    const opened: unknown[] = []
+    const table = agentCapabilities({
+      presentationLease: () => () => true,
+      sessions: {
+        open: async (args: unknown) => (opened.push(args), { ok: true, terminalId: 't1' }),
+      } as never,
+      own: { has: () => false, hasPast: async () => false } as never,
+      jobs: { has: () => false, sessions: () => [] } as never,
+      fenced: {} as never,
+      defaultProvider: async () => 'pi',
+      providers: [] as never,
+      terminals: {} as never,
+      liveRemote: () => 'owner/vault',
+      commitNow: async () => {},
+      pi: {
+        stopOwned: async () => null,
+        sessions: () => [],
+        ran: (id: string) => id === 'aaaa1111',
+        launch: async () => ({ ok: false as const, message: '' }),
+        message: async () => {},
+        reply: () => null,
+      },
+    })
+    const open = table['agent.open'] as {
+      params(raw: unknown): unknown
+      run(ctx: CapabilityContext, args: never): Promise<unknown>
+    }
+    const ctx = { remote: 'owner/vault' } as CapabilityContext
+    expect(await open.run(ctx, open.params({ attach: 'aaaa1111' }) as never)).toMatchObject({
+      ok: false,
+    })
+    expect(opened).toEqual([])
+    expect(await open.run(ctx, open.params({ attach: 'bbbb2222' }) as never)).toMatchObject({
+      ok: true,
+    })
+    expect(opened).toEqual([{ attach: 'bbbb2222' }])
+  })
+
   it('refuses TUI attach, restart, and duplicate for managed Pi sessions', async () => {
     const pi = {
       stopOwned: async (id: string) => (id === 'pi123456' ? { ok: true as const } : null),
       sessions: () => [
         { id: 'pi123456', provider: 'pi' as const, name: 'run', state: 'working' as const },
       ],
+      ran: (id: string) => id === 'pi123456',
       launch: async () => ({ ok: true as const, sessionId: 'pi123456' }),
       message: async () => {},
       reply: () => null,
@@ -1120,6 +1161,7 @@ describe('Pi background runs', () => {
         sessions: () => [
           { id: 'pi123456', provider: 'pi' as const, name: 'run', state: 'idle' as const },
         ],
+        ran: () => false,
         launch: async (args) => {
           launches.push(args)
           return { ok: true, sessionId: 'pi123456' }
@@ -1200,7 +1242,13 @@ describe('Pi background runs', () => {
     manager.setVault('owner/vault', '/vault')
     const started = await manager.launch({ name: 'x', prompt: 'x' })
     expect(started).toMatchObject({ ok: true })
-    expect(childEnv?.[JOB_ENV]).toBe(started.ok ? started.sessionId : undefined)
+    const id = started.ok ? started.sessionId : ''
+    expect(childEnv?.[JOB_ENV]).toBe(id)
+    expect(manager.ran(id)).toBe(true)
+    expect(manager.ran('ffff0000')).toBe(false)
+    await manager.stopOwned(id)
+    expect(manager.sessions()).toEqual([])
+    expect(manager.ran(id)).toBe(true)
     await manager.leave()
   })
 

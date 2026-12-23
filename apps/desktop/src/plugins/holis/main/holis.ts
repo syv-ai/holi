@@ -192,13 +192,17 @@ export interface HoliEdits {
   allow?: string[]
 }
 
+const NAMES_ITS_RUNS: ReadonlySet<AgentProviderId> = new Set(['claude', 'pi'])
+
+type MemoryWriter = { by: 'person' } | { by: 'run'; job: string | null }
+
 export interface Holis {
   stop(): Promise<void>
   reading<T>(vault: HolisVault, ref: string, work: (dir: string) => Promise<T>): Promise<T>
   writing<T>(
     vault: HolisVault,
     ref: string,
-    job: string | null,
+    writer: MemoryWriter,
     work: (dir: string) => Promise<T>,
   ): Promise<T>
   run(vault: HolisVault, ref: string, args: HoliRunArgs): Promise<Launched>
@@ -472,13 +476,20 @@ export function createHolis(deps: HolisDeps): Holis {
   const writing = <T>(
     vault: HolisVault,
     ref: string,
-    job: string | null,
+    writer: MemoryWriter,
     work: (dir: string) => Promise<T>,
   ): Promise<T> =>
     admit(async () => {
       const holi = await holiOf(vault, ref)
-      if (job !== null) {
-        const caller = callerOf(await stateOf(vault.remote), job)
+      if (writer.by === 'run') {
+        if (writer.job === null) {
+          throw new CapabilityError(
+            'FORBIDDEN',
+            `Only a run of the Holi ${holi.id} writes its memory with this command, and this call names no run.`,
+            `A person edits the memory on the Holi's page or in ${holi.dir}/MEMORY.md. Do not retry.`,
+          )
+        }
+        const caller = callerOf(await stateOf(vault.remote), writer.job)
         if (caller.retired) {
           throw new CapabilityError(
             'FORBIDDEN',
@@ -486,7 +497,14 @@ export function createHolis(deps: HolisDeps): Holis {
           )
         }
         const { owners } = caller
-        if (owners.length > 0 && !owners.includes(holi.id)) {
+        if (owners.length === 0) {
+          throw new CapabilityError(
+            'FORBIDDEN',
+            `Holi has no record of this session as a run of ${holi.id}, so it does not write its memory.`,
+            `If this run has only just started, try once more. If it is refused again, say in your reply what you would have remembered, and do not retry.`,
+          )
+        }
+        if (!owners.includes(holi.id)) {
           throw new CapabilityError(
             'FORBIDDEN',
             `This run is the Holi ${owners[0]}: it keeps its own memory, not ${holi.id}'s.`,
@@ -736,7 +754,7 @@ export function createHolis(deps: HolisDeps): Holis {
       if (clean === '') throw new CapabilityError('BAD_REQUEST', 'Say what came of the run.')
       const entry = find(await readHolis(vault.root), ref)
       const id = holiIdOf(entry.path)
-      if (job === null && (await deps.provider(vault.root)) === 'claude') {
+      if (job === null && NAMES_ITS_RUNS.has(await deps.provider(vault.root))) {
         throw new CapabilityError(
           'FORBIDDEN',
           `Only a run of the Holi ${id} reports for it, and this call names no run.`,

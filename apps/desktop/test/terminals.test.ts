@@ -6,6 +6,7 @@ import {
   type TerminalEvent,
   type TerminalsDeps,
 } from '../src/main/terminal/terminals'
+import { JOB_ENV } from '../src/main/bridge/env-file'
 
 class FakePty implements PtyProcess {
   static nextPid = 1000
@@ -330,5 +331,9 @@ describe('shellEnv', () => {
       TERM_PROGRAM: 'Holi',
     })
     expect(shellEnv({}, '/b').PATH).toBe('/b')
+  })
+
+  it('names no job, whatever job Holi itself was started in', () => {
+    expect(shellEnv({ [JOB_ENV]: 'ffff0000' }, '/b')[JOB_ENV]).toBeUndefined()
   })
 })

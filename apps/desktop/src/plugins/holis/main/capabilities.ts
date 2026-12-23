@@ -253,7 +253,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         }
       },
       run: async (ctx, { holi, file, text, expected }) => {
-        return deps.holis.writing(vaultOf(ctx), holi, null, async (dir) => {
+        return deps.holis.writing(vaultOf(ctx), holi, { by: 'person' }, async (dir) => {
           const res = await saveFile(ctx.root, dir, file, text, expected)
           if (res.ok) deps.changed(ctx.remote)
           return res
@@ -282,7 +282,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         }
       },
       run: async (ctx, { holi, job, ...args }): Promise<string> => {
-        return deps.holis.writing(vaultOf(ctx), holi, job, async (dir) => {
+        return deps.holis.writing(vaultOf(ctx), holi, { by: 'run', job }, async (dir) => {
           const out = await remember(ctx.root, dir, args, now())
           deps.changed(ctx.remote)
           return out
@@ -311,7 +311,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         }
       },
       run: async (ctx, { holi, job, ...args }): Promise<string> => {
-        return deps.holis.writing(vaultOf(ctx), holi, job, async (dir) => {
+        return deps.holis.writing(vaultOf(ctx), holi, { by: 'run', job }, async (dir) => {
           const out = await revise(ctx.root, dir, args, now())
           deps.changed(ctx.remote)
           return out
@@ -339,7 +339,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         }
       },
       run: async (ctx, { holi, job, ...args }): Promise<string> => {
-        return deps.holis.writing(vaultOf(ctx), holi, job, async (dir) => {
+        return deps.holis.writing(vaultOf(ctx), holi, { by: 'run', job }, async (dir) => {
           const out = await forget(ctx.root, dir, args)
           deps.changed(ctx.remote)
           return out

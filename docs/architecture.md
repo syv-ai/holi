@@ -642,13 +642,14 @@ bounded tool declarations as metadata and returns only fixed synthetic text; it 
 execute declarations. Its process/profile containment remains the execution security
 boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
-Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
-their own Holi's memory through the Holi commands. Main redacts newly added lines with the
+Holi memory is presented to runs as fenced notes, and the memory commands that write answer
+only a run main has on record, for that run's own Holi; a person writes on the Holi's page or in
+the file. Main redacts newly added lines with the
 shared secret detector and checks final serialized size before atomic publication; existing
 occurrences already on disk stay unchanged. These best-effort credential-shape rules are not
 universal data-loss prevention. This isolation is provider-dependent, not a sandbox: main
-relies on the job identity supplied by the CLI, cannot account for every lifecycle interval,
-and does not apply the memory rules to Pi. The `holi` script takes that identity from `HOLI_JOB`,
+relies on the job identity supplied by the CLI, refuses a run in a lifecycle interval it cannot
+account for, and sends Pi no allow rules. The `holi` script takes that identity from `HOLI_JOB`,
 which Holi sets for a run it starts on Pi, and otherwise from Claude Code's `$CLAUDE_JOB_DIR`; a
 Codex run reaches no Holi command. See [agent memory](features/agent-memory.md),
 [ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md),
@@ -657,7 +658,7 @@ Codex run reaches no Holi command. See [agent memory](features/agent-memory.md),
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
-refused when the vault's agent is Claude Code and taken unbound elsewhere. See
+refused when the vault's agent is Claude Code or Pi and taken unbound elsewhere. See
 [ADR 0059](adr/0059-a-holis-report-belongs-to-its-run.md).
 
 ## 6. The pillars

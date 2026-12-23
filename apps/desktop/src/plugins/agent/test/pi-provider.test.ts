@@ -280,6 +280,8 @@ describe('the Pi provider', () => {
 
   it('names no job for a session Holi did not start as a run', () => {
     expect(buildPiEnv({ PATH: '/usr/bin', [JOB_ENV]: 'ffff0000' })[JOB_ENV]).toBeUndefined()
+    const tab = piProvider({ resolveBin: () => '/pi', env: () => ({ [JOB_ENV]: 'ffff0000' }) })
+    expect(tab.terminal(TARGET)?.env[JOB_ENV]).toBeUndefined()
   })
 
   it('strips inherited Pi session state but preserves user config and Holi PATH', () => {

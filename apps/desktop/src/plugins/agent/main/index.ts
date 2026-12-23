@@ -363,7 +363,7 @@ export const agentMain: MainPlugin = {
           killAgentSessionWhenClosing: async () =>
             (await readVaultSettings(ctx.root)).killAgentSessionWhenClosing,
         }),
-        ...inboxCapabilities({ inbox, liveRemote, trackMutation }),
+        ...inboxCapabilities({ inbox, liveRemote, trackMutation, opensNothing: pi.ran }),
         ...harnessCapabilities({
           registry: harnesses,
           probes,

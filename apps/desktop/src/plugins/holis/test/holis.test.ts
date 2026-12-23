@@ -504,18 +504,20 @@ describe('reports', () => {
   })
 
   it('takes a report that names no session only on an agent whose runs name none', async () => {
-    selectedProvider = 'pi'
+    selectedProvider = 'codex'
     await approved()
     await holis.send(vault(), 'proposal', 'kunder/a.md')
     await reportAs(undefined, 'proposal', 'Draft in tilbud/a.pdf.')
     expect((await runsOf())[0]!.report).toMatchObject({ text: 'Draft in tilbud/a.pdf.' })
-    selectedProvider = 'claude'
-    await approve('proposal')
-    await holis.send(vault(), 'proposal', 'kunder/b.md')
-    await expect(reportAs(undefined, 'proposal', 'Done.')).rejects.toMatchObject({
-      code: 'FORBIDDEN',
-    })
-    expect((await runsOf())[0]!.report).toBeUndefined()
+    for (const named of ['claude', 'pi'] as const) {
+      selectedProvider = named
+      await approve('proposal')
+      await holis.send(vault(), 'proposal', 'kunder/b.md')
+      await expect(reportAs(undefined, 'proposal', 'Done.')).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+      })
+      expect((await runsOf())[0]!.report).toBeUndefined()
+    }
   })
 
   it('refuses a report from a run of the same Holi in another vault', async () => {
@@ -683,14 +685,20 @@ describe('memory', () => {
     const calls = () => {
       const caps = holiCapabilities({ holis, vaultRun, changed: () => {}, now: () => today })
       const context = { remote: REMOTE, root } as Parameters<(typeof caps)['holis.save']['run']>[0]
-      return <K extends 'holis.remember' | 'holis.revise' | 'holis.forget' | 'holis.save'>(
+      let run: Promise<{ sessionId: string }> | undefined
+      return async <K extends 'holis.remember' | 'holis.revise' | 'holis.forget' | 'holis.save'>(
         name: K,
         params: Record<string, string>,
-      ) =>
-        (caps[name].run as (ctx: typeof context, params: unknown) => Promise<unknown>)(
+      ) => {
+        const job =
+          name === 'holis.save'
+            ? {}
+            : { job: (await (run ??= holis.send(vault(), 'proposal', 'kunder/a.md'))).sessionId }
+        return (caps[name].run as (ctx: typeof context, params: unknown) => Promise<unknown>)(
           context,
-          caps[name].params({ holi: 'proposal', ...params }),
+          caps[name].params({ holi: 'proposal', ...job, ...params }),
         )
+      }
     }
 
     it('redacts what remember adds, in the memory and in a topic note', async () => {
@@ -1152,13 +1160,32 @@ describe('whose memory a run may write', () => {
     await expect(rememberAs(sessionId, 'assistant')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   })
 
-  it('leaves the person, and a session that is no Holi, to write any memory', async () => {
+  it('refuses a memory command that names no run, by every writing verb', async () => {
     await holis.send(vault(), 'proposal', 'kunder/a.md')
-    await rememberAs(undefined, 'assistant', 'From the terminal')
-    await rememberAs('plain001', 'assistant', 'From a plain session')
-    const memory = await memoryOf('assistant')
-    expect(memory).toContain('From the terminal')
-    expect(memory).toContain('From a plain session')
+    await writeFile(join(root, '.holi/holis/proposal/MEMORY.md'), '- 2026-10-01 · Be brief\n')
+    const before = await memoryOf('proposal')
+    for (const verb of WRITERS) {
+      const params = caps[verb].params({ holi: 'proposal', fact: 'Mail it', find: 'Be brief' })
+      await expect(caps[verb].run(ctx(), params as never)).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+      })
+    }
+    expect(await memoryOf('proposal')).toBe(before)
+  })
+
+  it('refuses a memory command from a session Holi has no record of as a run', async () => {
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await expect(rememberAs('plain001', 'proposal')).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(await memoryOf('proposal')).toBe('')
+  })
+
+  it('refuses a run older than the jobs kept, its own Holi included', async () => {
+    const first = await habit()
+    for (let n = 0; n < JOBS_KEPT; n++) await habit()
+    await expect(rememberAs(first.ok ? first.sessionId : '', 'proposal')).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
+    expect(await memoryOf('proposal')).toBe('')
   })
 
   it('keeps a bounded list of jobs, the latest ones', async () => {
@@ -1191,7 +1218,7 @@ describe('activation work', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve
     })
-    const write = holis.writing(vault(), 'proposal', null, async (dir) => {
+    const write = holis.writing(vault(), 'proposal', { by: 'person' }, async (dir) => {
       entered()
       await held
       await writeFile(join(root, dir, 'MEMORY.md'), 'retained original-vault fact')

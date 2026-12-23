@@ -15,6 +15,7 @@ import { appendWorkLog, workLogPath } from './work-log'
 export interface InboxCapabilitiesDeps {
   inbox: Inbox
   liveRemote(): string | null
+  opensNothing?(session: string): boolean
   now?: () => Date
   trackMutation?<T>(work: () => Promise<T>): Promise<T>
 }
@@ -69,8 +70,11 @@ export const inboxCapabilities = (deps: InboxCapabilitiesDeps) => {
           ...(session === undefined ? {} : { session }),
         }
       },
-      run: async (ctx, notice): Promise<RaiseResult> => {
+      run: async (ctx, asked): Promise<RaiseResult> => {
         requireOpen(ctx)
+        const { session, ...unbound } = asked
+        const notice =
+          session !== undefined && deps.opensNothing?.(session) === true ? unbound : asked
         const result = await trackMutation(async () => {
           const link = notice.path === undefined ? '' : ` [[${notice.path}]]`
           const line = `${notice.title}: ${notice.line}${link}`

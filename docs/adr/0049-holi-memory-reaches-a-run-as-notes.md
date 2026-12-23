@@ -149,8 +149,10 @@ most `JOBS_KEPT` of them. A retired job is refused every memory write. A new Hol
 the same id starts with no jobs of its own, so the old run cannot write the new one's memory.
 
 A null job (the person's terminal, anything that is not a Claude Code job) and a job recorded
-nowhere (a plain agent session, an automation without a Holi) are not refused. Holi gives neither
-the memory rules.
+nowhere (a plain agent session, an automation without a Holi) were not refused by this decision.
+[ADR 0069](0069-holi-names-the-job-of-a-run-it-starts-on-pi.md) refuses both, by the owner's
+decision: the memory commands answer only a run main has on record, for that run's own Holi, and
+`writing` takes who is writing in place of a job that may be null.
 
 **Reads are not scoped in main.** A Holi's memory is committed vault content that a run's own file
 tools can open, so refusing `recall` for another Holi would protect nothing. What it prints is
@@ -187,10 +189,11 @@ Known limits:
   carries no `$CLAUDE_JOB_DIR`, so its `holi` commands name no job. A Pi run of one Holi can write
   another Holi's memory. This change does not alter Pi.
   [ADR 0069](0069-holi-names-the-job-of-a-run-it-starts-on-pi.md) gives a Pi run a job to name.
+- A run main does not know (the third limit above) was let through here. ADR 0069 refuses it.
 - On Codex the memory rules are passed over by `vaultSandbox` and any other `holi` command in a
   run's rules refuses the run, with the message that the sandbox has no network to reach Holi.
 - `holis.report` is unchanged: it is still allowed for any Holi id and lands on the Holi's latest
   run. [ADR 0059](0059-a-holis-report-belongs-to-its-run.md) changes that.
 
-Open points for the owner: whether a plain agent session should be refused rather than left to its
-own permission prompts, and what a Pi run of a Holi should be held to.
+Both open points this decision left, whether a plain agent session should be refused and what a
+Pi run of a Holi should be held to, are settled in ADR 0069.
