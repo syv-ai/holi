@@ -71,7 +71,9 @@ account ids and a sender's address, after its own cut to 100 characters, which i
 budget of its one line and never splits a character written as two code units.
 
 It is not Holi's only way of writing a path for a run: the vault's prompt hook has its
-own, described above, and a Holi's memory blocks percent-encode file names.
+own, described above, a Holi's memory blocks percent-encode file names, and a document
+sent to a Holi is written by `quoteExactIdentifier`
+([ADR 0066](0066-a-document-sent-to-a-holi-is-a-file-in-the-vault.md)).
 
 `isWholeIdentifier` beside it answers whether the rule would leave a value as it is.
 
@@ -117,6 +119,7 @@ Not changed here:
   is longer does not exist as told.
 - A Holi's send puts the document's path in its first turn as `Work on <path>.`, unquoted,
   and the path is taken from the UI door without `vaultRelPath`.
+  [ADR 0066](0066-a-document-sent-to-a-holi-is-a-file-in-the-vault.md) changes that.
 
 Changed since, and described in `docs/architecture.md`: `holi schedules list` writes each
 schedule's slug, `name` and error quoted and on one line, and the error for a schedule file

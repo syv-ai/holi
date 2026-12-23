@@ -388,7 +388,7 @@ lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-ident
 `holi schedules list` writes each row on one line: the slug as a JSON string that reads back
 to the exact slug, with every character of the categories that rule removes (control, format,
 surrogate, private-use, unassigned, and the line and paragraph separators) written as an
-escape, `name` by the rule above, and the error or the time as a JSON string of one line
+escape (`quoteExactIdentifier`), `name` by the rule above, and the error or the time as a JSON string of one line
 (`oneLine`). An error that repeats a stored schedule's path or `name` writes it by the rule
 above, and the reason after `cannot run:` is on one line. An error that repeats the path the
 caller sent (`No schedule`, and `is gone` and `is not an automation's file` from
@@ -415,6 +415,12 @@ them is written through, and `schedules.remove` deletes the listed file the same
 A time in `schedules.json` is read when it is an ISO 8601 date and time with its zone (`Z` or
 an offset); Holi writes `toISOString()`. A run whose own time, trigger or outcome cannot be
 read is dropped, and an optional field that cannot be read is left out of the run it is on.
+
+A document sent to a Holi is checked in main before anything reads it: `holis.send` starts
+a run only for a path that is exactly a vault path and a regular file reached through no
+link, and writes it into the first turn through `quoteExactIdentifier`, which escapes the
+characters `quoteIdentifier` removes and trims nothing. See
+[ADR 0066](adr/0066-a-document-sent-to-a-holi-is-a-file-in-the-vault.md).
 
 ### Plugins
 

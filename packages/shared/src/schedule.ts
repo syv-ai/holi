@@ -10,7 +10,7 @@ import {
 import { parseDateTime } from './dates'
 import { splitFrontmatter } from './frontmatter'
 import { normalizeText } from './normalize-md'
-import { SCHEDULES_SURFACE_DIR, vaultRelPath } from './path-safety'
+import { isVaultPath, SCHEDULES_SURFACE_DIR } from './path-safety'
 import { readAllowList } from './run-rules'
 import { describeTriggers, parseTriggers, triggerYaml, type Trigger } from './triggers'
 import { isWholeIdentifier } from './untrusted'
@@ -39,14 +39,6 @@ export function isScheduleFilePath(path: string): boolean {
   if (!path.startsWith(`${SCHEDULES_DIR}/`)) return false
   const rest = path.slice(SCHEDULES_DIR.length + 1)
   return !rest.includes('/') && rest.endsWith('.local.md') && rest !== '.local.md'
-}
-
-function isVaultPath(path: string): boolean {
-  try {
-    return vaultRelPath(path) === path
-  } catch {
-    return false
-  }
 }
 
 export function scheduleFileNameError(path: string): string | null {

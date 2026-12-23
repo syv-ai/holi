@@ -1,7 +1,7 @@
 import {
   oneLine,
   parseTriggers,
-  quoteExactly,
+  quoteExactIdentifier,
   quoteIdentifier,
   triggerYaml,
   type ScheduleDraft,
@@ -83,7 +83,7 @@ function short(iso: string | undefined): string {
 const line = (s: ScheduleSummary): string =>
   [
     s.status,
-    quoteExactly(s.slug),
+    quoteExactIdentifier(s.slug),
     quoteIdentifier(s.name),
     JSON.stringify(oneLine(s.error ?? s.when ?? '')),
     `next ${short(s.nextRun)}`,
