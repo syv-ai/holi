@@ -1,6 +1,6 @@
 import { FileText, Plus, ShieldCheck, StickyNote, X } from 'lucide-react'
 import { useState } from 'react'
-import { runRuleError } from '@holi/shared'
+import { runRuleError, runRuleReasonText } from '@holi/shared'
 import { type WizardDraft } from './draft'
 import { Badge } from '@/components/ui/badge'
 import { Frame } from '@/components/ui/frame'
@@ -38,7 +38,7 @@ function AddField({
     const rule = toRule(text)
     const refused = runRuleError(rule)
     if (refused !== null) {
-      setError(refused.replace(/`/g, ''))
+      setError(runRuleReasonText(refused))
       return
     }
     onAdd(rule)
