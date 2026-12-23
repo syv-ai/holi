@@ -1,8 +1,9 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Logs, RotateCw } from 'lucide-react'
-import { APP_LOG_FILE, APP_SUFFIX, appSuffix, isAppBundlePath } from '@holi/shared'
+import { APP_LOG_FILE, appSuffix, isAppBundlePath } from '@holi/shared'
 import { APP_MANIFEST_FILE } from '../shared/manifest'
 import { appName } from '../shared/bundle'
+import { newAppPrompt } from '../shared/new-app-prompt'
 import {
   openPathAtom,
   snapshotAtom,
@@ -62,6 +63,7 @@ export const APP_SURFACE: Surface = {
   preview: (remote, id) => appsCap.preview(remote, { bundle: id }).then((r) => r.dataUrl),
   previewVersions: previewVersionsAtom,
   refreshPreview: refreshPreviewAtom,
+  newPrompt: newAppPrompt,
   archived: archivedAppsAtom,
   archive: archiveAppAtom,
   headerActions: AppHeaderActions,
@@ -86,22 +88,6 @@ export const APP_CLAIM: PathClaim = {
         void appsCap.init(remote, { path }).catch((e: unknown) => console.warn('[apps]', e)),
     },
   ],
-  create: {
-    id: 'app',
-    label: 'New app',
-    placeholder: 'App name',
-    run: async ({ remote, parent, name }) => {
-      const file = name.endsWith(APP_SUFFIX) ? name : `${name}${APP_SUFFIX}`
-      const bundle = parent === '' ? file : `${parent}/${file}`
-      return appsCap.init(remote, { path: bundle }).then(
-        () => `${bundle}/${ENTRY}`,
-        (e: unknown) => {
-          console.warn('[apps]', e)
-          return null
-        },
-      )
-    },
-  },
 }
 
 export const APP_RAIL: RailItem = { surface: 'app', order: 20, label: 'Apps' }

@@ -98,6 +98,7 @@ import {
   SearchIcon,
 } from 'lucide-react'
 import { AskNameDialog } from './ask-name-dialog'
+import { useNewApp } from '@/features/apps/use-new-app'
 import {
   newActions,
   pluginRowActions,
@@ -205,6 +206,8 @@ export function FilesSection({
   const namingNext = useRef(false)
   const launchingSession = useRef(false)
   const askingNext = useRef<{ create: FileCreate; parent: string } | null>(null)
+  const newApp = useNewApp()
+  const newAppNext = useRef<string | null>(null)
   const [arrived, setArrived] = useState<ReadonlySet<string>>(new Set())
   const [landing, setLanding] = useState<{
     paths: string[]
@@ -872,6 +875,12 @@ export function FilesSection({
               ),
             )
         },
+        newApp:
+          newApp === undefined
+            ? undefined
+            : () => {
+                newAppNext.current = parent
+              },
       },
     })
   }
@@ -897,6 +906,13 @@ export function FilesSection({
       askingNext.current = null
       event.preventDefault()
       setAsking(ask)
+      return
+    }
+    const appParent = newAppNext.current
+    if (appParent !== null) {
+      newAppNext.current = null
+      event.preventDefault()
+      newApp?.(appParent)
       return
     }
     if (namingNext.current) {

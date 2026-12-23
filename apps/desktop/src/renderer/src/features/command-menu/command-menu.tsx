@@ -200,7 +200,7 @@ export function CommandMenu({
   const openSection = useSetAtom(openSettingsSectionAtom)
   const setTheme = useSetAtom(writeColorSchemeAtom)
   const signOut = useSetAtom(signOutAtom)
-  const newApp = useNewApp((path) => onOpen(path, false)).create
+  const newApp = useNewApp()
   const beside = useRef(false)
 
   const appSurface = surfaces.get('app')
@@ -381,10 +381,10 @@ export function CommandMenu({
       : [
           {
             id: 'app.new',
-            label: 'New app',
-            keywords: ['vault app', 'html', 'create'],
+            label: 'New app…',
+            keywords: ['vault app', 'html', 'create', 'build', 'agent'],
             icon: AppWindowMacIcon,
-            run: newApp,
+            run: () => newApp(),
           },
         ]),
     ...pluginRows('action'),

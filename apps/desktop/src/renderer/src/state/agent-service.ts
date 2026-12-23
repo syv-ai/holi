@@ -22,6 +22,11 @@ export function useAgentService(): AgentService | null {
   )
 }
 
+export const agentStartableAtom = atom((get): boolean => {
+  const source = get(agentSourceAtom)
+  return source !== null && get(source.startable)
+})
+
 export const showAgentSessionAtom = atom(
   null,
   (get, set, args: { session: string; live: boolean }): Promise<AskResult> => {

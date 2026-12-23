@@ -82,9 +82,24 @@ The plugin boundary and capability rationale is recorded in
   An app that never ran on this machine keeps the icon: nothing renders apps offscreen to
   fill in previews (see Rejected). It reads the registry's `app` surface, not the plugin, so it is
   there only while the plugin is on (`features/apps/`). The claim's Finish this app
-  is on the tree's row menu of a draft, and the Files menu's New app scaffolds a bundle and opens
-  it as the app: in the folder the menu was opened on (a file row's folder), at the root from
-  the empty space or the Apps page. The scaffold's page takes the theme's `--background` and
+  is on the tree's row menu of a draft.
+- **New app.** New app asks what the app should do and starts an agent session that builds it;
+  Holi writes no file itself. It has four doors, all one hook (`useNewApp`, `features/apps/`):
+  the Apps page's empty state, the + in the Apps sidebar, ⌘K, and the Files menu's New, which
+  asks for the folder the menu was opened on (a file row's folder) where the others ask for the
+  vault's root. The one dialog (`NewAppDialog`, mounted in the shell) has one field; an empty
+  one starts nothing, Enter starts and Shift+Enter breaks the line, and Cancel, Esc or a vault
+  switch leaves nothing behind. Starting goes through the agent's service (`AgentService.start`),
+  so the session runs on this machine's default agent and keeps that agent's own permission
+  prompts. A start the agent refuses stays in the dialog with the reason and the text. The first
+  turn is the plugin's (`Surface.newPrompt`, `newAppPrompt` in `shared/new-app-prompt.ts`): the
+  person's words are data inside a `<request>` block with a random id, a tag of that name inside
+  them defused, and the folder is a quoted identifier (`quoteIdentifier`). New app is offered
+  only while a vault is open, the plugin runs, and the agent says a session can start
+  (`AgentServiceSource.startable`: main's `agent.providers` has answered and that agent is
+  installed), so it is absent while that answer loads and where the default agent is missing
+  ([ADR 0070](../adr/0070-new-app-is-a-request-to-the-agent.md)). `holi apps init` still
+  scaffolds a bundle for the agent; its page takes the theme's `--background` and
   `--foreground`, so it reads in either mode.
 - **Tabs.** An app is the surface `app` with its bundle path as the tab's id, deduped across panes
   like a note (see [tabs and panes](tabs-panes.md)). The bundle is a folder document: the app's

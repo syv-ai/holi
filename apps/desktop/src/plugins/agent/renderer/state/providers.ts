@@ -41,6 +41,16 @@ export const newSessionProviderAtom = atom(
   (get): AgentProviderId => get(pickedProviderAtom) ?? get(agentProviderSettingAtom),
 )
 
+export const sessionStartableAtom = atom((get): boolean => {
+  const providers = get(providersAtom)
+  const wanted = get(newSessionProviderAtom)
+  return (
+    get(activeRemoteAtom) !== null &&
+    providers.kind === 'ready' &&
+    providers.providers.some((p) => p.id === wanted && p.installed)
+  )
+})
+
 const BUILT_IN_LABELS: Readonly<Record<string, string>> = {
   claude: 'Claude Code',
   codex: 'Codex',
