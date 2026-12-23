@@ -642,12 +642,14 @@ call says whether the row was a link, and main refuses when the entry is now the
 Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
 their own Holi's memory through the Holi commands. Main redacts newly added lines with the
 shared secret detector and checks final serialized size before atomic publication; existing
-occurrences already on disk stay unchanged. These best-effort credential-shape rules are not
+occurrences already on disk stay unchanged. A memory command answers the lines it redacted, as
+written, so a run can say a fact another way. These best-effort credential-shape rules are not
 universal data-loss prevention. This isolation is provider-dependent, not a sandbox: main
 relies on the job identity supplied by the CLI, cannot account for every lifecycle interval,
 and does not apply the memory rules to Pi. See [agent memory](features/agent-memory.md),
-[ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md) and
-[ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md).
+[ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md),
+[ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md) and
+[ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md).
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is

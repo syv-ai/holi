@@ -35,6 +35,7 @@ import {
   revise,
   saveFile,
   search,
+  type MemoryWrite,
 } from '../main/memory'
 
 const { readHead, readText } = diskFiles
@@ -688,8 +689,10 @@ describe('memory', () => {
 
   it('remembers a dated fact once, secrets redacted', async () => {
     await writeHoli({ yaml: PROPOSAL, soul: SOUL })
-    expect(await remember(root, dir, { fact: 'Prices in DKK' }, today)).toBe('remembered')
-    expect(await remember(root, dir, { fact: 'Prices in DKK' }, today)).toBe('already remembered')
+    expect((await remember(root, dir, { fact: 'Prices in DKK' }, today)).said).toBe('remembered')
+    expect((await remember(root, dir, { fact: 'Prices in DKK' }, today)).said).toBe(
+      'already remembered',
+    )
     await remember(root, dir, { fact: 'key: sk-abcdefghijklmnopqrstuvwxyz' }, today)
     const text = await readFile(join(root, dir, 'MEMORY.md'), 'utf8')
     expect(text).toContain('- 2026-10-20 · Prices in DKK')
@@ -746,6 +749,51 @@ describe('memory', () => {
       const archive = await readFile(join(root, dir, 'memory/archive.md'), 'utf8')
       expect(archive).toContain('2026-01-01')
       expect(archive).not.toContain(value(1))
+    })
+
+    it('answers the line a run gave with a credential in it, as it was written', async () => {
+      await approved()
+      const call = calls()
+      const written = async (file: string): Promise<string> =>
+        (await readFile(join(root, dir, file), 'utf8')).trimEnd().split('\n').at(-1)!
+      const first = await call('holis.remember', { fact: `password: ${value(1)}` })
+      expect(first).toMatchObject({ redacted: [{ file: 'MEMORY.md' }] })
+      expect((first as MemoryWrite).redacted[0]!.line).toContain(await written('MEMORY.md'))
+      expect(
+        await call('holis.remember', { fact: `password: ${value(2)}`, topic: 'nordlys' }),
+      ).toMatchObject({ redacted: [{ file: 'memory/nordlys.md' }] })
+      const revised = await call('holis.revise', { find: 'password', fact: `pwd: ${value(3)}` })
+      expect(revised).toMatchObject({ redacted: [{ file: 'MEMORY.md' }] })
+      expect((revised as MemoryWrite).redacted[0]!.line).toContain(await written('MEMORY.md'))
+      expect(
+        await call('holis.remember', { fact: `password: ${value(4)}`, topic: 'nordlys' }),
+      ).toMatchObject({ redacted: [{ file: 'memory/nordlys.md' }] })
+    })
+
+    it('answers no redacted line for a write that redacted nothing', async () => {
+      await approved()
+      const call = calls()
+      await call('holis.remember', { fact: `password: ${value(1)}` })
+      expect(await call('holis.remember', { fact: 'Offers are valid 30 days' })).toMatchObject({
+        redacted: [],
+      })
+      expect(
+        await call('holis.revise', { find: 'password', fact: 'The password is in the vault' }),
+      ).toMatchObject({ redacted: [] })
+      expect(await call('holis.forget', { find: 'Offers are valid' })).toMatchObject({
+        redacted: [],
+      })
+    })
+
+    it('answers a line it redacted on the way to the archive', async () => {
+      const lines = Array.from({ length: MEMORY_MAX_LINES }, (_, n) =>
+        n === 0 ? `- 2026-01-01 · password: ${value(1)}` : `- 2026-01-02 · fact ${n}`,
+      )
+      await approved()
+      await writeHoli({ memory: `${lines.join('\n')}\n` })
+      expect(await calls()('holis.remember', { fact: 'One more' })).toMatchObject({
+        redacted: [{ file: 'memory/archive.md' }],
+      })
     })
 
     it('refuses a save whose redaction would exceed the memory file limit', async () => {
@@ -872,7 +920,7 @@ describe('memory in a run', () => {
       const printed = [
         await recall(root, dir),
         ...(await search(root, dir, { query: 'Prices' }, today)).map((hit) => hit.line),
-        await forget(root, dir, { find: 'Prices' }),
+        (await forget(root, dir, { find: 'Prices' })).said,
       ]
       expect(printed).toHaveLength(3)
       for (const text of printed) {
@@ -1371,7 +1419,7 @@ describe('a file a Holi cannot read', () => {
     expect(all).toHaveLength(count)
     expect(new Set(all).size).toBe(count)
     const kept = (await memoryText()).split('\n').filter((line) => line.includes(' · fact '))
-    expect(answer).toContain(String(count - kept.length))
+    expect(answer.said).toContain(String(count - kept.length))
   })
 
   it('never writes over a dated archive that is already there', async () => {

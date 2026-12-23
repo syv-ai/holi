@@ -14,6 +14,7 @@ import {
   memoryDate,
   memoryEntry,
   redactAddedLines,
+  redactSecrets,
   removeMemoryEntry,
   searchMemory,
   sinceDate,
@@ -78,6 +79,37 @@ function serial<T>(key: string, step: () => Promise<T>): Promise<T> {
 
 const redactedLines = (lines: readonly string[]): string[] =>
   lines.length === 0 ? [] : redactAddedLines(lines.join('\n'), '').split('\n')
+
+function linesNotIn(text: string, before: string): string[] {
+  const held = new Map<string, number>()
+  for (const line of before.split('\n')) held.set(line, (held.get(line) ?? 0) + 1)
+  return text.split('\n').filter((line) => {
+    const count = held.get(line) ?? 0
+    if (count > 0) held.set(line, count - 1)
+    return count === 0
+  })
+}
+
+const redactedEntry = (fact: string, entry: string): string[] =>
+  redactSecrets(fact) === fact ? [] : [entry]
+
+export interface RedactedLine {
+  file: string
+  line: string
+}
+
+export interface MemoryWrite {
+  said: string
+  redacted: RedactedLine[]
+}
+
+const told = (file: string, lines: readonly string[]): RedactedLine[] =>
+  [...new Set(lines)].map((line) => ({
+    file: shownFile(file),
+    line: fenceNotes(line, file, ''),
+  }))
+
+const ARCHIVE_FILE = `${MEMORY_TOPICS_DIR}/${MEMORY_ARCHIVE}.md`
 
 const fail = (err: unknown): never => {
   if (err instanceof CapabilityError) throw err
@@ -159,10 +191,10 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     path: string,
     text: string,
     before: string,
-  ): Promise<string> {
-    const redacted = redactAddedLines(text, before)
-    await writeText(root, path, redacted)
-    return redacted
+  ): Promise<{ text: string; redacted: string[] }> {
+    const written = redactAddedLines(text, before)
+    await writeText(root, path, written)
+    return { text: written, redacted: written === text ? [] : linesNotIn(written, text) }
   }
 
   async function setArchiveAside(root: string, dir: string, date: string): Promise<void> {
@@ -240,29 +272,42 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     dir: string,
     args: { fact: string; until?: string; topic?: string },
     today: Date,
-  ): Promise<string> {
+  ): Promise<MemoryWrite> {
     return serial(`${root}/${dir}`, async () => {
       try {
         assertWritable(args.topic)
         const date = memoryDate(today)
         const entry = memoryEntry(args.fact, date, args.until)
+        const given = redactedEntry(args.fact, entry)
         const path = await fileFor(root, dir, args.topic)
+        const file = path.slice(dir.length + 1)
         const before = await readText(root, path)
         const { text, added } = addMemoryEntry(before, entry)
-        if (!added) return 'already remembered'
+        if (!added) return { said: 'already remembered', redacted: told(file, given) }
         if (args.topic !== undefined) {
-          await writeMemory(root, path, text, before)
-          return `remembered in ${args.topic}`
+          const written = await writeMemory(root, path, text, before)
+          return {
+            said: `remembered in ${args.topic}`,
+            redacted: told(file, [...given, ...written.redacted]),
+          }
         }
         const budget = fitMemoryBudget(text, entry, date)
         if (Buffer.byteLength(redactAddedLines(budget.text, before)) > FILE_MAX) {
           throw new HoliFileFault(path, 'full')
         }
-        await archiveMoved(root, dir, redactedLines(budget.moved), date)
-        await writeMemory(root, path, budget.text, before)
-        return budget.moved.length > 0
-          ? `remembered; ${budget.moved.length} older moved to the archive`
-          : 'remembered'
+        const moved = redactedLines(budget.moved)
+        await archiveMoved(root, dir, moved, date)
+        const written = await writeMemory(root, path, budget.text, before)
+        return {
+          said:
+            budget.moved.length > 0
+              ? `remembered; ${budget.moved.length} older moved to the archive`
+              : 'remembered',
+          redacted: [
+            ...told(file, [...given, ...written.redacted]),
+            ...told(ARCHIVE_FILE, linesNotIn(moved.join('\n'), budget.moved.join('\n'))),
+          ],
+        }
       } catch (err) {
         return fail(err)
       }
@@ -274,25 +319,27 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     dir: string,
     args: { find: string; fact: string; topic?: string },
     today: Date,
-  ): Promise<string> {
+  ): Promise<MemoryWrite> {
     return serial(`${root}/${dir}`, async () => {
       try {
         assertWritable(args.topic)
         const date = memoryDate(today)
+        const entry = memoryEntry(args.fact, date)
         const path = await fileFor(root, dir, args.topic)
         const text = await readText(root, path)
-        await writeMemory(
+        const written = await writeMemory(
           root,
           path,
-          supersedeMemoryEntry(
-            text,
-            asWritten(text, args.find),
-            memoryEntry(args.fact, date),
-            date,
-          ),
+          supersedeMemoryEntry(text, asWritten(text, args.find), entry, date),
           text,
         )
-        return 'revised'
+        return {
+          said: 'revised',
+          redacted: told(path.slice(dir.length + 1), [
+            ...redactedEntry(args.fact, entry),
+            ...written.redacted,
+          ]),
+        }
       } catch (err) {
         return fail(err)
       }
@@ -303,15 +350,19 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     root: string,
     dir: string,
     args: { find: string; topic?: string },
-  ): Promise<string> {
+  ): Promise<MemoryWrite> {
     return serial(`${root}/${dir}`, async () => {
       try {
         assertWritable(args.topic)
         const path = await fileFor(root, dir, args.topic)
+        const file = path.slice(dir.length + 1)
         const old = await readText(root, path)
         const { text, removed } = removeMemoryEntry(old, asWritten(old, args.find))
-        await writeMemory(root, path, text, old)
-        return `forgot: ${fenceNotes(removed, path.slice(dir.length + 1), '')}`
+        const written = await writeMemory(root, path, text, old)
+        return {
+          said: `forgot: ${fenceNotes(removed, file, '')}`,
+          redacted: told(file, written.redacted),
+        }
       } catch (err) {
         return fail(err)
       }
@@ -381,7 +432,7 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
       const now = await readText(root, path)
       if (hashOf(now) !== expected) return { ok: false, text: now, hash: hashOf(now) }
       if (file === 'memory')
-        return { ok: true, hash: hashOf(await writeMemory(root, path, text, now)) }
+        return { ok: true, hash: hashOf((await writeMemory(root, path, text, now)).text) }
       await writeText(root, path, text)
       return { ok: true, hash: hashOf(text) }
     })

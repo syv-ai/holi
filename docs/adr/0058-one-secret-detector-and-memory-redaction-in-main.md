@@ -180,9 +180,9 @@ Holi's memory.
 builds and the page's own preview are redacted before `writeMemory` sees them. Redacting twice
 changes nothing: a marker already in the text is left as it is.
 
-**What the caller is told is unchanged.** `remember` and `revise` answer as before and do not say
-that something was redacted. A run sees the marker when it next reads its memory; the page reloads
-the file after a save and shows it.
+**What the caller is told.** `remember`, `revise` and `forget` list the lines they redacted in
+their answer ([ADR 0068](0068-a-memory-command-says-what-it-redacted.md)); the page reloads the
+file after a save and shows it.
 
 ## Consequences
 
