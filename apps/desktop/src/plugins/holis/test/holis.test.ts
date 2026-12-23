@@ -767,7 +767,7 @@ describe('memory', () => {
       name: 'holis.remember' | 'holis.revise' | 'holis.forget',
       params: Record<string, string>,
     ): Promise<{ answer: MemoryWrite; printed: string[] }> => {
-      const texts = holiCapabilities({ holis, changed: () => {}, now: () => today })
+      const texts = holiCapabilities({ holis, vaultRun, changed: () => {}, now: () => today })
       const answer = (await calls()(name, params)) as MemoryWrite
       return { answer, printed: texts[name].text?.(answer).split('\n') ?? [] }
     }
@@ -865,6 +865,86 @@ describe('memory', () => {
       })
       expect(answer.redacted.map((line) => line.given)).toEqual([true])
       await expectWritten(answer, [value(1), body, tail])
+    })
+
+    it('answers the archive line as the archive holds it when the move closes a key block there', async () => {
+      const full = (first: string): string =>
+        `${[first, ...Array.from({ length: MEMORY_MAX_LINES - 1 }, (_, n) => `- 2026-01-02 · fact ${n}`)].join('\n')}\n`
+      await approved()
+      await writeHoli({ memory: full(`- 2026-01-01 · key starts ${begin} ${body}`) })
+      await ask('holis.remember', { fact: 'One more' })
+      await writeHoli({
+        memory: full(`- 2026-01-01 · ${tail} ${end} was the key, password: ${value(1)}`),
+      })
+      const { answer } = await ask('holis.remember', { fact: 'One more again' })
+      expect(answer.redacted).toMatchObject([{ file: 'memory/archive.md', given: false }])
+      await expectWritten(answer, [body, tail, value(1)])
+    })
+
+    it('answers the line a run gave when lines changed on both sides of it', async () => {
+      await approved()
+      await writeHoli({
+        memory: `- 2026-10-01 · key starts ${begin} ${body}\n- 2026-10-02 · Old ${tail} ${end} was it\n- 2026-10-03 · demo password: ${value(9)}  \n`,
+      })
+      const { answer } = await ask('holis.revise', {
+        find: 'Old',
+        fact: `staging password: ${value(1)}`,
+      })
+      const given = answer.redacted.filter((line) => line.given)
+      expect(given).toHaveLength(1)
+      expect(memoryBlock(given[0]!.line).inside).toContain('staging')
+      expect(answer.redacted.length).toBeGreaterThan(1)
+      await expectWritten(answer, [value(1), value(9), body, tail])
+    })
+
+    it('answers only lines the file holds when the place of the line a run gave is not known', async () => {
+      await approved()
+      await writeHoli({
+        memory: `- 2026-10-01 · key starts ${begin} ${body}\n- 2026-10-02 · Old ${tail} ${end} was it\n- 2026-10-03 · demo password: ${value(9)}  \n`,
+      })
+      const { answer } = await ask('holis.revise', {
+        find: 'Old',
+        fact: `key: ${key} and staging password:\n${value(1)}`,
+      })
+      expect(answer.redacted.length).toBeGreaterThan(1)
+      await expectWritten(answer, [key, value(1), value(9), body, tail])
+    })
+
+    it('answers the line a run gave when the write redacts it into the text of a line that was there', async () => {
+      const marked = '«' + 'redacted 10 chars»'
+      await approved()
+      await writeHoli({
+        memory: `- 2026-10-20 · A password: ${marked} key starts ${begin} ${body}\n- 2026-10-02 · ${tail} ${end} was it  \n`,
+      })
+      const { answer } = await ask('holis.remember', {
+        fact: `A password:\n${value(1)} key starts ${begin} ${body}`,
+      })
+      expect(answer.redacted.filter((line) => line.given)).toHaveLength(1)
+      await expectWritten(answer, [value(1), tail])
+    })
+
+    it('answers no line as given for a fact the write left as it was built', async () => {
+      const marked = '«' + 'redacted 13 chars»'
+      await approved()
+      await writeHoli({
+        memory: '- 2026-10-01 · Net 30\n- 2026-10-20 · password: hunter2hunter  \n',
+      })
+      const { answer } = await ask('holis.remember', { fact: `password: ${marked}` })
+      expect(answer.redacted.map((line) => line.given)).toEqual([false])
+      expect(answer.rephrase).toBeNull()
+    })
+
+    it('answers the line a run gave first among a struck line and a trimmed last line', async () => {
+      await approved()
+      await writeHoli({
+        memory: `- 2026-10-01 · demo password: ${value(1)}\n- 2026-10-02 · db password: ${value(2)}  \n`,
+      })
+      const { answer } = await ask('holis.revise', {
+        find: 'demo password',
+        fact: split(3),
+      })
+      expect(answer.redacted.map((line) => line.given)).toEqual([true, false, false])
+      await expectWritten(answer, [value(1), value(2), value(3)])
     })
 
     it('answers the line of a fact whose credential only the joined line shows', async () => {

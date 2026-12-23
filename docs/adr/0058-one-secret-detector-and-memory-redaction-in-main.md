@@ -166,8 +166,9 @@ alone only those that sit entirely on lines the old text already has. A key bloc
 redacted when it has a blank line inside it or when its `BEGIN` line is already on disk. Its
 callers:
 
-- `remember`: `MEMORY.md` or the topic note. The lines it moves to the archive are redacted the
-  same way, as one text with nothing on disk, and written by `archiveMoved`.
+- `remember`: `MEMORY.md` or the topic note. The lines it moves to the archive are redacted as one
+  text with nothing on disk, and `archiveMoved` redacts each archive text once more, with the
+  archive's old lines as on disk, before it writes it.
 - `revise`: the file with the old line struck and the new one added.
 - `forget`: the file without the line.
 - `saveFile` for `memory`, which is `holis.save` from the page. The hash it answers is of the text

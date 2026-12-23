@@ -244,9 +244,11 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     const written = redactAddedLines(text, before)
     await writeText(root, path, written)
     const changed = written === text ? [] : linesNotIn(written, text)
-    const own =
-      added === undefined ? undefined : lineAt(written.split('\n'), text.split('\n'), added.index)
-    const told = own !== undefined && (added?.redacted === true || changed.includes(own))
+    const lines = written.split('\n')
+    const built = added === undefined ? undefined : text.split('\n')[added.index]
+    const placed = added === undefined ? undefined : lineAt(lines, text.split('\n'), added.index)
+    const own = placed ?? (built !== undefined && lines.includes(built) ? built : undefined)
+    const told = own !== undefined && (added?.redacted === true || own !== built)
     return {
       text: written,
       redacted: [...new Set([...(told ? [own] : []), ...changed])].map((line) => ({
@@ -301,13 +303,13 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     dir: string,
     moved: readonly string[],
     date: string,
-  ): Promise<void> {
-    if (moved.length === 0) return
+  ): Promise<string[]> {
+    if (moved.length === 0) return []
     const path = notePath(dir)
     const { text, over } = await readHead(root, path)
     const held = new Set([...text.split('\n'), ...(await archivedToday(root, dir, date))])
     const rest = moved.filter((line) => !held.has(archivedMemoryLine(line, date)))
-    if (rest.length === 0) return
+    if (rest.length === 0) return []
     const groups = archiveGroups(over ? '' : text, rest, date)
     if (groups === null) throw new HoliFileFault(path, 'full')
     const [first = [], ...later] = over ? [[], ...groups] : groups
@@ -320,15 +322,24 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     ) {
       throw new HoliFileFault(path, 'full')
     }
+    const got = [
+      ...(firstText === undefined
+        ? []
+        : linesNotIn(firstText, archiveMemoryEntries(text, [], date))),
+      ...candidates.flatMap((candidate) =>
+        linesNotIn(candidate, archiveMemoryEntries('', [], date)),
+      ),
+    ]
     const last = candidates.pop()
     try {
       if (firstText !== undefined) await writeText(root, path, firstText)
-      if (last === undefined) return
+      if (last === undefined) return got
       await setArchiveAside(root, dir, date)
       for (const candidate of candidates) {
         await addArchiveAside(root, dir, date, candidate)
       }
       await writeText(root, path, last)
+      return got
     } catch (err) {
       throw err instanceof HoliFileFault ? err : new HoliFileFault(path, 'unwritable')
     }
@@ -377,8 +388,8 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
         if (Buffer.byteLength(redactAddedLines(budget.text, before)) > FILE_MAX) {
           throw new HoliFileFault(path, 'full')
         }
-        const moved = redactedLines(budget.moved)
-        await archiveMoved(root, dir, moved, date)
+        const archived = await archiveMoved(root, dir, redactedLines(budget.moved), date)
+        const plain = new Set(budget.moved.map((line) => archivedMemoryLine(line, date)))
         const written = await writeMemory(root, path, budget.text, before, {
           index: lastLine(budget.text),
           redacted,
@@ -389,11 +400,9 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
             : 'remembered',
           [
             ...written.redacted.map((line) => ({ file, ...line })),
-            ...linesNotIn(moved.join('\n'), budget.moved.join('\n')).map((line) => ({
-              file: ARCHIVE_FILE,
-              line: archivedMemoryLine(line, date),
-              given: false,
-            })),
+            ...archived
+              .filter((line) => !plain.has(line))
+              .map((line) => ({ file: ARCHIVE_FILE, line, given: false })),
           ],
         )
       } catch (err) {

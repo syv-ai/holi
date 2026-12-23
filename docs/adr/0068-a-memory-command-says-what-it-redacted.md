@@ -99,8 +99,8 @@ For the page's save (`holis.save`):
   `given` is true for the line of the written text that stands where this call put its fact. The
   list is empty when nothing was redacted.
 - `more`, how many redacted lines are not in the list.
-- `rephrase`, `null` or `{ topic }`: set when a `given` line is listed that `revise` can find
-  again, with the name of the topic note it is in, or `null` for `MEMORY.md`.
+- `rephrase`, `null` or `{ topic }`: set when a `given` line without `~~` in it is listed, with
+  the name of the topic note it is in, or `null` for `MEMORY.md`.
 
 **What is written does not change.** The three commands write the same bytes as before this
 record; only the answer is new.
@@ -109,16 +109,20 @@ record; only the answer is new.
 and the topic notes. It lists each line of the written text that the text it was given does not
 have. `remember` and `revise` also tell it where their new line is (last, or after the struck
 line) and whether the detector changed the fact as given. The line of the written text at that
-place is listed as `given` when the detector changed the fact or the write changed that line. The
-place is found by counting lines: from the end when the lines after it are unchanged, from the
-start when the lines before it are, so a line the write merged into a key block with its
-neighbours is still found. When lines changed on both sides of it and the number of lines with
-them, the place is not known and the changed lines are listed without a `given` one. A line is
-listed once.
+place is listed as `given` when the detector changed the fact or that line is no longer the line
+the command built. The place is found by counting lines: from the end when the lines after it are
+unchanged, from the start when the lines before it are, so a line the write merged into a key
+block with its neighbours is still found. When lines changed on both sides of it and the number of
+lines with them, the place is not known by counting. Then the built line is taken as the run's own
+if the written text holds it. If it does not, the changed lines are listed without a `given` one.
+A line is listed once.
 
-The archive is written by `archiveMoved`. `remember` lists each moved line that redaction changed,
-in the form the archive gets, ` · moved <date>` included; these are built by the function the
-archive is written with and not read back from it.
+**Every archive line listed is read off the text the archive got.** `archiveMoved` writes the
+archive. It redacts each archive text once more as one text, with the lines the archive already
+held as on disk, and hands back the lines it added, as written. `remember` lists those of them
+that are not a moved line in plain with ` · moved <date>` after it. A key block that a moved line
+closes in the archive is therefore listed as the one merged line the archive holds. Moved lines an
+archive already held are not written and not listed.
 
 **The list keeps to 8 KiB** of fenced lines (`REDACTED_MAX_BYTES`). The fact's own line comes
 first, then other lines of the same file, then the archive's. A line that does not fit is left out
@@ -126,13 +130,14 @@ and counted in `more`, and the lines after it are still tried.
 
 **What each door answers:**
 
-- `remember`: the new line when it holds something redacted, under `MEMORY.md`, `given`.
+- `remember`: the new line when it holds something redacted, under `MEMORY.md`, `given` unless
+  its place is not known as above.
 - `remember --topic`: the same, under `memory/<topic>.md`, with the topic in `rephrase`.
 - A fact that is already remembered, in its redacted form too: nothing is written, `redacted` is
   empty and `rephrase` is `null`.
-- `revise`: the new line when it holds something redacted, `given`, and the struck line when
-  striking it redacted a credential it still held in plain. A struck line that already held a
-  marker is not listed.
+- `revise`: the new line when it holds something redacted, `given` on the same terms, and the
+  struck line when striking it redacted a credential it still held in plain. A struck line that
+  already held a marker is not listed.
 - `forget`: nothing of its own. It lists a line only when its write changed one, which is the
   file's last line losing trailing space, as ADR 0058 describes. `remember` and `revise` list that
   line too when they trim it.
@@ -177,6 +182,9 @@ The same fact given twice is two lines when the write redacts more of it than `m
 
 `rephrase` can be set for a line `revise` still refuses: when another line of the file holds the
 same text, `revise` finds two and refuses.
+
+A `given` line that the write merged into a key block holds what is left of older lines as well as
+of the fact. A `revise` on it strikes all of that.
 
 The prompt's memory rules do not mention the `redacted` lines; the line the CLI prints is what a
 run is told.
