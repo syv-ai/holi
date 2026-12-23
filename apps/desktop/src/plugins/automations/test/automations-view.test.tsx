@@ -5,7 +5,7 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
 import { AutomationsView } from '../renderer/automations-view'
 import { automationMenuEntriesAtom } from '../renderer/command-menu'
-import type { ScheduleList } from '../renderer/schedules-cap'
+import type { ScheduleList } from '../main/scheduler'
 import { automationEvents, automationsVault } from '../renderer/state'
 
 const answers = vi.hoisted(() => ({ list: null as unknown }))

@@ -45,7 +45,7 @@ test("a Holi's habits show the fault of the schedules folder until a Retry reads
       local: false,
       folder: true,
       name: 'Proposal',
-      status: 'on',
+      status: 'approved',
       provider: 'claude',
       accepts: [],
       allow: [],
