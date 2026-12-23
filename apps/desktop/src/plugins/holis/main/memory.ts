@@ -295,15 +295,14 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     if (fit !== undefined && Buffer.byteLength(budget.text) > FILE_MAX) {
       throw new HoliFileFault(path, 'full')
     }
-    const archived =
-      fit === undefined
-        ? []
-        : await archiveMoved(root, fit.dir, redactedLines(budget.moved), fit.date)
-    const plain = new Map<string, number>()
-    for (const line of fit === undefined ? [] : given.map((l) => archivedMemoryLine(l, fit.date))) {
-      plain.set(line, (plain.get(line) ?? 0) + 1)
+    const written = fit === undefined ? budget.text : redactAddedLines(budget.text, before)
+    if (fit !== undefined && Buffer.byteLength(written) > FILE_MAX) {
+      throw new HoliFileFault(path, 'full')
     }
-    const written = budget.text
+    const movedLines = fit === undefined ? [] : redactedLines(budget.moved)
+    const archivedLines =
+      fit === undefined ? [] : await archiveMoved(root, fit.dir, movedLines, fit.date)
+    const archived = archivedLines.filter((line) => line.includes('«redacted '))
     await writeText(root, path, written)
     const changed = written === text ? [] : linesNotIn(written, text)
     const own =
@@ -317,12 +316,7 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
         line,
         given: told && line === own,
       })),
-      archived: archived.filter((line) => {
-        const count = plain.get(line) ?? 0
-        if (count === 0) return true
-        plain.set(line, count - 1)
-        return false
-      }),
+      archived,
       moved: budget.moved.length,
       over: budget.over,
     }

@@ -78,6 +78,9 @@ describe('a date a fact holds until', () => {
       text: 'Thawed',
       until: '2026-10-02',
     })
+    expect(withLineEdited('- My own note · until 2026-10-02\n', 0, 'Thawed', '2026-10-05')).toBe(
+      '- Thawed · until 2026-10-02\n',
+    )
   })
 
   it('gives an example in its refusal that it takes', () => {
@@ -165,6 +168,20 @@ describe('a date a fact holds until', () => {
 
 describe('the line revise and forget change', () => {
   const struck = '- ~~2026-10-01 · Prices in DKK~~ · superseded 2026-10-02'
+
+  it('keeps expiry on a superseded line and does not load it after expiry', () => {
+    const old = memoryEntry('Temporary fact', '2026-10-01', '2026-10-03')
+    const text = supersedeMemoryEntry(
+      `${old}\n`,
+      'Temporary fact',
+      memoryEntry('Replacement fact', '2026-10-04'),
+      '2026-10-04',
+    )
+    expect(memoryLines(text)[0]).toMatchObject({ until: '2026-10-03', struck: true })
+    expect(memoryLines(text)[1]).not.toHaveProperty('until')
+    expect(loadedMemory(text, '2026-10-04').text).not.toContain('Temporary fact')
+    expect(loadedMemory(text, '2026-10-04').text).toContain('Replacement fact')
+  })
 
   it('is found when its fact holds the strike marker', () => {
     const entry = memoryEntry('Write ~~old~~ for struck text', '2026-10-01')

@@ -18,7 +18,7 @@ export class MemoryRuleError extends Error {}
 
 const DATED = /^- (?:~~)?(\d{4}-\d{2}-\d{2}) · /
 const STRUCK = /^- ~~/
-const UNTIL = / · until (\d{4}-\d{2}-\d{2})\s*$/
+const UNTIL = / · until (\d{4}-\d{2}-\d{2})(?=~~ · superseded \d{4}-\d{2}-\d{2}$|\s*$)/
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/
 
 export const isMemoryFact = (line: string): boolean => DATED.test(line) && !STRUCK.test(line)
@@ -415,7 +415,9 @@ export function withLineEdited(text: string, index: number, fact: string, date: 
   } else {
     const clean = redactSecrets(fact).replace(/\s+/g, ' ').trim()
     if (clean === '') throw new MemoryRuleError('the fact is empty')
-    list[index] = `${/^\s*[-*]\s+/.exec(old)?.[0] ?? '- '}${clean}`
+    const until = untilOf(old.trim())
+    list[index] =
+      `${/^\s*[-*]\s+/.exec(old)?.[0] ?? '- '}${clean}${until === undefined ? '' : ` · until ${until}`}`
   }
   return list.join('\n')
 }

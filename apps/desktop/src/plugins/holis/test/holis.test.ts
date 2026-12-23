@@ -2319,6 +2319,43 @@ describe('a file a Holi cannot read', () => {
     expect(await memoryFiles()).toEqual(topics.map((topic) => `${topic}.md`).sort())
   })
 
+  it('refuses a credential that becomes detectable only after fitting', async () => {
+    const begin = '-----BEGIN ' + 'PRIVATE KEY-----'
+    const body = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'
+    const memory =
+      [
+        ...Array.from({ length: 198 }, (_, n) => `- 2026-01-01 · ordinary ${n}`),
+        `- 2026-01-01 · key starts ${begin} ${body}`,
+        '- ~~2026-01-01 · «redacted 1 chars»~~ · superseded 2026-01-02',
+      ].join('\n') + '\n'
+    await writeHoli({ memory })
+    await remember(
+      root,
+      dir,
+      { fact: `key closes BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj-----END PRIVATE KEY-----` },
+      today,
+    )
+    const written = await Promise.all(
+      ['MEMORY.md', ...(await memoryFiles()).map((name) => `memory/${name}`)].map((file) =>
+        readFile(join(root, dir, file), 'utf8'),
+      ),
+    )
+    expect(written.join('\\n')).not.toContain('MIIEvQIBADANBgkqhkiG9w0BAQEFAASC')
+    expect(written.join('\\n')).not.toContain('BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj')
+  })
+
+  it('reports an archived credential occurrence even when the marked duplicate remains in memory', async () => {
+    const marked = '- 2026-09-01 · password: «redacted 10 chars»'
+    const plain = '- 2026-09-01 · password: a1B2c3D4e1'
+    await writeHoli({ memory: `${plain}\n${marked}\n${crowded(198)}` })
+    const answer = await remember(root, dir, { fact: 'new fact' }, today)
+    expect(
+      answer.redacted.some(
+        ({ file, line }) => file === 'memory/archive.md' && line.includes('redacted'),
+      ),
+    ).toBe(true)
+  })
+
   it('moves no credential into an archive in plain, however many archives the move takes', async () => {
     const secret = 'postgres://app:hunter2@db.example/x'
     const line = (n: number) => `- 2026-09-01 · db ${n} ${secret}\n`
