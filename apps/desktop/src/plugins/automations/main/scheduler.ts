@@ -6,9 +6,11 @@ import {
   describeSchedule,
   dueRun,
   holiSlug,
+  oneLine,
   interestOf,
   NO_INTEREST,
   isScheduleFilePath,
+  latestDueRun,
   MIN_SCHEDULE_GAP_MINUTES,
   nextRun,
   onTimeMoment,
@@ -25,7 +27,6 @@ import {
   type ScheduleDef,
   type ScheduleDraft,
   type RunStart,
-  type ScheduleWhen,
   type Trigger,
   type VaultEvent,
   type VaultSnapshot,
@@ -45,6 +46,7 @@ import {
   type MomentSource,
   type RoutedSchedule,
 } from './router'
+import { schedulePath, SchedulesFolderFault, type SchedulePathFault } from './schedule-path'
 
 export interface SessionSummary {
   id: string
@@ -105,7 +107,7 @@ export interface RunRecord {
   message?: string
   cause?: string
   finishedAt?: string
-  scheduledAt?: string
+  scheduledAt?: string | null
   kept?: true
 }
 
@@ -143,6 +145,66 @@ export interface ScheduleSummary {
   lastRun?: string
   runs: RunRecord[]
   live?: { id: string; state: SessionSummary['state'] }
+  fault?: SchedulePathFault
+}
+
+const DATE_TIME =
+  /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/
+
+function storedTime(raw: unknown): raw is string {
+  const parts = typeof raw === 'string' ? DATE_TIME.exec(raw) : null
+  if (parts === null || Number.isNaN(Date.parse(parts[0]))) return false
+  const [year, month, day] = parts.slice(1).map(Number) as [number, number, number]
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day
+}
+
+const text = (raw: unknown): boolean => typeof raw === 'string'
+
+const RUN_TRIGGERS: Record<RunTrigger, true> = { schedule: true, manual: true, event: true }
+const RUN_OUTCOMES: Record<RunRecord['outcome'], true> = {
+  started: true,
+  skipped: true,
+  failed: true,
+}
+const named =
+  (names: Record<string, true>) =>
+  (raw: unknown): boolean =>
+    typeof raw === 'string' && Object.hasOwn(names, raw)
+
+type RequiredKey<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T]
+type Reads<K extends PropertyKey> = Record<K, (raw: unknown) => boolean>
+
+const RUN_NEEDS: Reads<RequiredKey<RunRecord>> = {
+  at: storedTime,
+  trigger: named(RUN_TRIGGERS),
+  outcome: named(RUN_OUTCOMES),
+}
+const RUN_MAY_HOLD: Reads<Exclude<keyof RunRecord, RequiredKey<RunRecord> | 'scheduledAt'>> = {
+  jobId: text,
+  message: text,
+  cause: text,
+  finishedAt: storedTime,
+  kept: (raw) => raw === true,
+}
+
+function storedMoment(raw: unknown): string | null {
+  const time = typeof raw === 'string' ? Date.parse(raw) : NaN
+  return Number.isFinite(time) && new Date(time).toISOString() === raw ? raw : null
+}
+
+function runRecordOf(raw: unknown): RunRecord | null {
+  if (raw === null || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (!Object.entries(RUN_NEEDS).every(([key, reads]) => reads(r[key]))) return null
+  const unread = new Set(
+    Object.entries(RUN_MAY_HOLD)
+      .filter(([key, reads]) => r[key] !== undefined && !reads(r[key]))
+      .map(([key]) => key),
+  )
+  return {
+    ...Object.fromEntries(Object.entries(r).filter(([key]) => !unread.has(key))),
+    ...(r['scheduledAt'] === undefined ? {} : { scheduledAt: storedMoment(r['scheduledAt']) }),
+  } as unknown as RunRecord
 }
 
 export function parseSchedulesFile(raw: unknown): SchedulesFile {
@@ -155,18 +217,12 @@ export function parseSchedulesFile(raw: unknown): SchedulesFile {
       if (value === null || typeof value !== 'object') continue
       const v = value as Record<string, unknown>
       const runs = Array.isArray(v['runs'])
-        ? (v['runs'] as unknown[]).filter(
-            (r): r is RunRecord =>
-              r !== null &&
-              typeof r === 'object' &&
-              typeof (r as RunRecord).at === 'string' &&
-              typeof (r as RunRecord).outcome === 'string',
-          )
+        ? (v['runs'] as unknown[]).flatMap((run) => runRecordOf(run) ?? [])
         : []
       schedules[path] = {
         ...(typeof v['approved'] === 'string' ? { approved: v['approved'] } : {}),
-        ...(typeof v['approvedAt'] === 'string' ? { approvedAt: v['approvedAt'] } : {}),
-        ...(typeof v['lastRun'] === 'string' ? { lastRun: v['lastRun'] } : {}),
+        ...(storedTime(v['approvedAt']) ? { approvedAt: v['approvedAt'] } : {}),
+        ...(storedTime(v['lastRun']) ? { lastRun: v['lastRun'] } : {}),
         ...momentsSinceOf(v['momentsSince']),
         runs,
       }
@@ -181,9 +237,9 @@ function momentsSinceOf(raw: unknown): Pick<ScheduleState, 'momentsSince'> {
   const r = raw as Record<string, unknown>
   const out: Partial<Record<MomentSource, string>> = {}
   const task = r['task']
-  if (typeof task === 'string') out['task'] = task
+  if (storedTime(task)) out['task'] = task
   for (const [source, value] of Object.entries(r)) {
-    if (source.startsWith('calendar:') && typeof value === 'string')
+    if (source.startsWith('calendar:') && storedTime(value))
       (out as Record<string, string>)[source] = value
   }
   return { momentsSince: out }
@@ -223,6 +279,7 @@ export interface SchedulerDeps {
   firstTickMs?: number
   closePollMs?: number
   log?: (msg: string) => void
+  warn?: (msg: string) => void
   onPowerChange(listener: (state: 'suspend' | 'resume') => void): () => void
 }
 
@@ -249,6 +306,7 @@ interface FileEntry {
   provider?: AgentProviderId
   holi?: HoliContext | { error: string }
   accountsUnavailable?: boolean
+  fault?: SchedulePathFault
 }
 
 type ValidEntry = FileEntry & {
@@ -285,32 +343,43 @@ const sessionOf = (
 const startOf = (trigger: RunTrigger, at: Date, moment: number | null): RunStart =>
   runStart(at.getTime(), trigger === 'schedule' ? (moment ?? undefined) : undefined)
 
+const askedAgain = (def: ScheduleDef, trigger: RunTrigger): boolean =>
+  trigger === 'event' || (trigger === 'schedule' && def.when?.kind === 'at')
+
 function refusalOf(
   def: ScheduleDef,
   previous: RunRecord | undefined,
   sessions: readonly SessionSummary[],
-  start: { trigger: RunTrigger; at: Date; due: Date; floored: boolean },
+  start: {
+    trigger: RunTrigger
+    at: Date
+    due: Date
+    floored: boolean
+    launchedAt: number | undefined
+  },
 ): string | null {
-  if (previous === undefined) return null
+  const next = startOf(start.trigger, start.at, start.due.getTime())
+  const tooSoon = `The previous run started less than ${MIN_SCHEDULE_GAP_MINUTES} minutes ago.`
+  const afterLaunch =
+    start.floored &&
+    start.launchedAt !== undefined &&
+    startsTooSoon(runStart(start.launchedAt), next)
+  if (previous === undefined) return afterLaunch ? tooSoon : null
   const prior = sessionOf(previous, sessions)
   if (prior !== undefined && prior.state !== 'idle')
     return prior.state === 'needs-you'
       ? 'The previous run is waiting on you.'
       : 'The previous run is still working.'
   const previousAt = new Date(previous.at)
-  let previousMoment: number | null = null
-  if (Object.hasOwn(previous, 'scheduledAt')) {
-    const parsed = typeof previous.scheduledAt === 'string' ? Date.parse(previous.scheduledAt) : NaN
-    if (Number.isFinite(parsed) && new Date(parsed).toISOString() === previous.scheduledAt)
-      previousMoment = parsed
-  } else {
-    previousMoment = onTimeMoment(def.when, previousAt)
-  }
+  const { scheduledAt } = previous
+  const previousMoment =
+    scheduledAt === undefined
+      ? onTimeMoment(def.when, previousAt)
+      : scheduledAt === null
+        ? null
+        : Date.parse(scheduledAt)
   const before = startOf(previous.trigger, previousAt, previousMoment)
-  return start.floored &&
-    startsTooSoon(before, startOf(start.trigger, start.at, start.due.getTime()))
-    ? `The previous run started less than ${MIN_SCHEDULE_GAP_MINUTES} minutes ago.`
-    : null
+  return afterLaunch || (start.floored && startsTooSoon(before, next)) ? tooSoon : null
 }
 
 function missedWindow(def: ScheduleDef, due: Date, at: Date, awakeSince: number): boolean {
@@ -320,6 +389,15 @@ function missedWindow(def: ScheduleDef, due: Date, at: Date, awakeSince: number)
       at.getTime() - due.getTime() >
         (def.catchUpMinutes === 0 ? ON_TIME_GRACE_MS : def.catchUpMinutes * 60_000))
   )
+}
+
+function withLateRun(state: ScheduleState, record: RunRecord): ScheduleState {
+  if (state.runs.some((r) => r.jobId === record.jobId)) return state
+  return {
+    ...state,
+    lastRun: state.lastRun !== undefined && state.lastRun > record.at ? state.lastRun : record.at,
+    runs: addRun(state.runs, record),
+  }
 }
 
 function keepRuns(runs: readonly RunRecord[]): RunRecord[] {
@@ -343,20 +421,13 @@ function addRunMergingRepeatedSkip(runs: readonly RunRecord[], record: RunRecord
   return addRun(repeatsSkip(head, record) ? rest : runs, record)
 }
 
-function latestDue(when: ScheduleWhen, since: Date, now: Date): Date | null {
-  let last: Date | null = null
-  let from = since
-  for (let i = 0; i < 5_000; i++) {
-    const due = dueRun(when, from, now)
-    if (due === null) break
-    last = due
-    from = due
-  }
-  return last
-}
-
 async function readSchedules(root: string): Promise<FileEntry[]> {
-  const dir = join(root, SCHEDULES_DIR)
+  const folder = await schedulePath(root, SCHEDULES_DIR)
+  if ('fault' in folder) {
+    const { fault, message } = folder
+    return [{ path: SCHEDULES_DIR, parsed: { ok: false, error: message }, fault }]
+  }
+  const dir = folder.abs
   const names = await readdir(dir).catch(() => [] as string[])
   const out: FileEntry[] = []
   for (const name of names.sort()) {
@@ -368,7 +439,7 @@ async function readSchedules(root: string): Promise<FileEntry[]> {
     if (info === null || !info.isFile()) continue
     if (shared) {
       const local = name.replace(/\.md$/, '.local.md')
-      const error = `Not a schedule: a schedule is one person's and never syncs. Rename it to ${local}.`
+      const error = `Not a schedule: a schedule is one person's and never syncs. Rename it to ${quoteIdentifier(local)}.`
       out.push({ path, parsed: { ok: false, error } })
       continue
     }
@@ -379,6 +450,9 @@ async function readSchedules(root: string): Promise<FileEntry[]> {
   return out
 }
 
+const cannotRun = (entry: FileEntry, error: string): CapabilityError =>
+  new CapabilityError('BAD_REQUEST', `${quoteIdentifier(entry.path)} cannot run: ${oneLine(error)}`)
+
 function statusOf(entry: FileEntry, state: ScheduleState | undefined): ScheduleStatus {
   if (errorOf(entry) !== null) return 'invalid'
   if (state?.approved === undefined) return 'off'
@@ -386,6 +460,9 @@ function statusOf(entry: FileEntry, state: ScheduleState | undefined): ScheduleS
 }
 
 function find(entries: readonly FileEntry[], ref: string): FileEntry {
+  for (const { fault, parsed } of entries) {
+    if (fault !== undefined && !parsed.ok) throw new SchedulesFolderFault(fault, parsed.error)
+  }
   const matches = entries.filter((e) => e.path === ref || scheduleSlug(e.path) === ref)
   const found = matches.find((e) => isScheduleFilePath(e.path)) ?? matches[0]
   if (found !== undefined) return found
@@ -412,6 +489,7 @@ function runPrompt(
 export function createScheduler(deps: SchedulerDeps): Scheduler {
   const now = deps.now ?? (() => new Date())
   const log = deps.log ?? ((msg: string) => console.log(`[schedules] ${msg}`))
+  const warn = deps.warn ?? log
   let attached: SchedulerVault | null = null
   let machineClock: MachineClock | null = null
   const firing = new Set<string>()
@@ -484,26 +562,36 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return failedLaunch(err)
     }
   }
-  const stopLate = async (id: string): Promise<void> => {
+  const launchedAt = new Map<string, number>()
+  const unrecorded = new Map<string, { record: RunRecord; writing?: Promise<void> }>()
+  const stopLate = async (id: string): Promise<boolean> => {
     try {
       const result = await deps.sessions.stop(id)
       if (!result.ok) throw new Error(result.message)
+      return true
     } catch (error) {
       cleanupFailures.push(error)
-      throw error
+      return false
     }
   }
   const router = createTriggerRouter()
   let routed: RoutedSchedule[] = []
   let lastScan: VaultSnapshot | null = null
+  let faultSaid: string | null = null
   const turnEnds = new Map<string, number>()
   const settling = new Map<
     string,
     { jobId: string; from: number; turnEnd: number | undefined; checks: number }
   >()
 
-  const stateOf = async (remote: string): Promise<Record<string, ScheduleState>> =>
-    (await deps.store.read())[remote] ?? {}
+  const stateOf = async (remote: string): Promise<Record<string, ScheduleState>> => {
+    const stored = (await deps.store.read())[remote] ?? {}
+    if (attached?.remote !== remote || unrecorded.size === 0) return stored
+    const seen = { ...stored }
+    for (const [path, { record }] of unrecorded)
+      seen[path] = withLateRun(seen[path] ?? { runs: [] }, record)
+    return seen
+  }
 
   const changeState = (
     remote: string,
@@ -526,8 +614,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   const changed = (remote: string): void => deps.emit(remote, 'schedules', null)
 
-  async function readAll(vault: SchedulerVault): Promise<FileEntry[]> {
-    const entries = await readSchedules(vault.root)
+  const readAll = async (vault: SchedulerVault): Promise<FileEntry[]> =>
+    resolveAll(vault, await readSchedules(vault.root))
+
+  async function resolveAll(
+    vault: SchedulerVault,
+    entries: readonly FileEntry[],
+  ): Promise<FileEntry[]> {
     const needsGoogle = entries.some(
       (entry) =>
         entry.parsed.ok &&
@@ -589,11 +682,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       runs,
       ...(state?.lastRun === undefined ? {} : { lastRun: state.lastRun }),
       ...(session === undefined ? {} : { live: { id: session.id, state: session.state } }),
+      ...(entry.fault === undefined ? {} : { fault: entry.fault }),
     }
     if (!entry.parsed.ok)
       return { ...base, name: scheduleSlug(entry.path), error: entry.parsed.error }
     const def = entry.parsed.def
-    const next = status === 'on' && def.when !== undefined ? nextRun(def.when, at) : null
+    const since = new Date(state?.lastRun ?? state?.approvedAt ?? at.toISOString())
+    const waiting = def.when?.kind === 'at' ? dueRun(def.when, since, at) : null
+    const next =
+      status === 'on' && def.when !== undefined ? (nextRun(def.when, at) ?? waiting) : null
     const error = errorOf(entry)
     return {
       ...base,
@@ -626,7 +723,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function one(vault: SchedulerVault, path: string): Promise<ScheduleSummary> {
     const found = (await list(vault)).find((s) => s.path === path)
-    if (found === undefined) throw new CapabilityError('NOT_FOUND', `${path} is gone`)
+    if (found === undefined)
+      throw new CapabilityError('NOT_FOUND', `${quoteIdentifier(path)} is gone`)
     return found
   }
 
@@ -656,6 +754,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         fingerprint(current as ValidEntry) === fingerprint(entry)
       )
     }
+    await recordLate(vault, entry.path)
     const state = (await stateOf(vault.remote))[entry.path]
     let at = now()
     if (!admittedNow())
@@ -666,6 +765,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         message: 'Schedule was cancelled.',
       }
     previous = latestStarted(state?.runs ?? [])
+    const kept = (started: RunRecord): RunRecord => {
+      launchedAt.delete(entry.path)
+      return started
+    }
+    const unstopped = (started: RunRecord): RunRecord | null => {
+      if (!valid(epoch) || attached?.remote !== vault.remote) return null
+      unrecorded.set(entry.path, { record: started })
+      router.running(entry.path, true)
+      log(`${entry.path}: run ${started.jobId} could not be stopped and is not recorded yet`)
+      return kept(started)
+    }
     const recordRun = async (record: RunRecord): Promise<RunRecord> => {
       try {
         await changeState(
@@ -681,9 +791,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           launchOwned,
         )
       } catch (error) {
-        if (record.outcome === 'started' && record.jobId !== undefined) await stopLate(record.jobId)
-        throw error
+        if (record.outcome !== 'started' || record.jobId === undefined) throw error
+        const taken = (await stopLate(record.jobId)) ? null : unstopped(record)
+        if (taken === null) throw error
+        return taken
       }
+      if (record.outcome === 'started') kept(record)
       log(`${entry.path}: ${record.outcome}${record.message ? ` (${record.message})` : ''}`)
       if (record.outcome === 'failed') {
         await logRun(vault.root, def.name, entry.path, `did not start: ${record.message}`)
@@ -691,12 +804,22 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       changed(vault.remote)
       return record
     }
-    const refuse = (message: string): Promise<RunRecord> => {
-      const record: RunRecord = { at: due.toISOString(), trigger, outcome: 'skipped', message }
-      return held === undefined ? recordRun(record) : Promise.resolve(record)
-    }
+    const skipped = (message: string): RunRecord => ({
+      at: due.toISOString(),
+      trigger,
+      outcome: 'skipped',
+      message,
+    })
+    const refuse = (message: string): Promise<RunRecord> =>
+      askedAgain(def, trigger) ? Promise.resolve(skipped(message)) : recordRun(skipped(message))
     const refusal = (live: readonly SessionSummary[]): string | null =>
-      refusalOf(def, previous, live, { trigger, at, due, floored })
+      refusalOf(def, previous, live, {
+        trigger,
+        at,
+        due,
+        floored,
+        launchedAt: held === undefined ? undefined : launchedAt.get(entry.path),
+      })
     const live = deps.sessions.sessions()
     const refused = refusal(live)
     if (refused !== null) return refuse(refused)
@@ -734,10 +857,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     at = now()
     const admissionLive = deps.sessions.sessions()
     if (scheduled !== undefined && missedWindow(def, due, at, awakeSince))
-      return refuse('Missed by more than its catch-up window.')
+      return recordRun(skipped('Missed by more than its catch-up window.'))
     const finalRefusal = refusal(admissionLive)
     if (finalRefusal !== null) return refuse(finalRefusal)
     const cause = held === undefined ? undefined : describeBatch(held())
+    if (held !== undefined) launchedAt.set(entry.path, at.getTime())
     const name = `${def.name} · ${clock(at)}`
     const prompt = runPrompt(
       def,
@@ -763,15 +887,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
             ...(model === undefined ? {} : { model }),
             allow: def.allow,
           })
-    if (!(await stillApproved().catch(() => false)) || !launchOwned()) {
-      if (res.ok) await stopLate(res.sessionId)
-      return {
-        at: at.toISOString(),
-        trigger,
-        outcome: 'skipped',
-        message: 'Schedule was cancelled.',
-      }
-    }
     const record: RunRecord = res.ok
       ? {
           at: at.toISOString(),
@@ -782,11 +897,43 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         }
       : { at: at.toISOString(), trigger, outcome: 'failed', message: res.message }
     if (cause !== undefined) record.cause = cause
+    if (!(await stillApproved().catch(() => false)) || !launchOwned()) {
+      const taken = res.ok && !(await stopLate(res.sessionId)) ? unstopped(record) : null
+      if (taken !== null) return taken
+      return {
+        at: at.toISOString(),
+        trigger,
+        outcome: 'skipped',
+        message: 'Schedule was cancelled.',
+      }
+    }
     if (res.ok) {
       if (settling.delete(entry.path)) router.settle(entry.path, null, at.getTime())
       router.running(entry.path, true)
     }
     return recordRun(record)
+  }
+
+  async function recordLate(vault: SchedulerVault, path: string): Promise<void> {
+    const waiting = unrecorded.get(path)
+    if (waiting === undefined) return
+    const file = await lstat(join(vault.root, path)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (file === null) {
+      if (unrecorded.get(path) === waiting) unrecorded.delete(path)
+      return
+    }
+    waiting.writing ??= changeState(vault.remote, path, (s) => withLateRun(s, waiting.record))
+      .then(() => {
+        if (unrecorded.get(path) === waiting) unrecorded.delete(path)
+        changed(vault.remote)
+      })
+      .finally(() => {
+        delete waiting.writing
+      })
+    await waiting.writing
   }
 
   async function runOf(remote: string, jobId: string): Promise<string | null> {
@@ -831,6 +978,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function finish(vault: SchedulerVault, path: string, jobId: string, kept: boolean) {
     const { remote } = vault
+    await recordLate(vault, path)
     const at = now().toISOString()
     const file = await changeState(remote, path, (s) => ({
       ...s,
@@ -864,6 +1012,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     jobId: string,
     error: string,
   ): Promise<void> {
+    await recordLate(vault, path)
     const at = now().toISOString()
     await changeState(vault.remote, path, (s) => ({
       ...s,
@@ -901,7 +1050,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         if (attached !== vault || !valid(epoch)) return
         const session = deps.sessions.sessions().find((s) => s.id === jobId)
         if (session?.outcome === 'failed' || session?.outcome === 'aborted') {
-          return await failRun(vault, path, jobId, session.error ?? `Pi session ${session.outcome}`)
+          return await failRun(
+            vault,
+            path,
+            jobId,
+            session.error ?? `The session ${session.outcome}.`,
+          )
         }
         if (session === undefined) return await finish(vault, path, jobId, false)
         if (session.state === 'needs-you') return
@@ -961,8 +1115,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const admittedAwakeSince = awakeSince
     if (!awake) return
     const continuouslyAwake = (): boolean => awake && continuity === admittedContinuity
+    for (const path of [...unrecorded.keys()])
+      await recordLate(vault, path).catch((err: unknown) =>
+        log(`${path}: run not recorded yet: ${String(err)}`),
+      )
     const [entries, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
     if (!valid(epoch) || attached !== vault || !continuouslyAwake()) return
+    const fault = entries.find((entry) => entry.fault !== undefined)
+    const faultNow = fault === undefined ? null : errorOf(fault)
+    if (faultNow !== null && faultNow !== faultSaid) warn(`No automation runs: ${faultNow}`)
+    faultSaid = faultNow
     const at = now()
     await closeMissed(vault, state, at).catch((err: unknown) =>
       log(`closing missed runs failed: ${String(err)}`),
@@ -985,7 +1147,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const due = dueRun(when, since, at)
       if (due === null) continue
       if (!continuouslyAwake() || attached !== vault) return
-      const late = latestDue(when, since, at) ?? due
+      const late = latestDueRun(when, since, at) ?? due
       if (missedWindow(def, late, at, admittedAwakeSince)) {
         const record: RunRecord = {
           at: late.toISOString(),
@@ -1064,35 +1226,39 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         },
         at.getTime(),
       )
-      if (Object.keys(moved).length > 0) {
-        const iso = Object.fromEntries(
-          Object.entries(moved)
-            .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
-            .map(([k, v]) => [k, new Date(v).toISOString()]),
-        )
-        await changeState(vault.remote, entry.path, (x) => ({
-          ...x,
-          momentsSince: { ...x.momentsSince, ...iso },
-        }))
+      if (router.due(entry.path, at.getTime()) && !firing.has(entry.path)) {
+        firing.add(entry.path)
+        const generation = admittedGenerations.get(entry.path) ?? 0
+        const told: { batch?: Batch } = {}
+        const held = (): Batch => (told.batch = router.batch(entry.path))
+        try {
+          const record = await fire(
+            vault,
+            entry,
+            { trigger: 'event', floored: true, due: at, held },
+            epoch,
+            generation,
+          )
+          if (record.outcome === 'started' && told.batch !== undefined)
+            router.started(entry.path, told.batch)
+        } catch (err) {
+          log(`${entry.path}: run failed: ${String(err)}`)
+        } finally {
+          firing.delete(entry.path)
+        }
+        if (attached !== vault || !valid(epoch) || !awake || continuity !== admittedContinuity)
+          return
       }
-
-      if (!router.due(entry.path, at.getTime()) || firing.has(entry.path)) continue
-      firing.add(entry.path)
-      const generation = admittedGenerations.get(entry.path) ?? 0
-      const held = (): Batch => router.take(entry.path)
-      try {
-        await fire(
-          vault,
-          entry,
-          { trigger: 'event', floored: true, due: at, held },
-          epoch,
-          generation,
-        )
-      } catch (err) {
-        log(`${entry.path}: run failed: ${String(err)}`)
-      } finally {
-        firing.delete(entry.path)
-      }
+      const iso = Object.fromEntries(
+        (Object.entries(moved) as [MomentSource, number][])
+          .filter(([source]) => !router.holds(entry.path, source))
+          .map(([source, v]) => [source, new Date(v).toISOString()]),
+      )
+      if (Object.keys(iso).length === 0) continue
+      await changeState(vault.remote, entry.path, (x) => ({
+        ...x,
+        momentsSince: { ...x.momentsSince, ...iso },
+      }))
     }
   }
 
@@ -1134,7 +1300,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       for (const wake of [...sleepers]) wake()
       attached = null
       lastScan = null
+      faultSaid = null
       routed = []
+      launchedAt.clear()
+      unrecorded.clear()
       settling.clear()
       router.keep(new Set())
       void machineClock?.stop()
@@ -1161,7 +1330,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
                 vault,
                 path,
                 session.id,
-                session.error ?? `Pi session ${session.outcome}`,
+                session.error ?? `The session ${session.outcome}.`,
               )
             })
             .catch((err: unknown) => log(`failing ${session.id} failed: ${String(err)}`))
@@ -1202,14 +1371,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const entry = find(await readAll(vault), ref)
       const error = errorOf(entry)
       if (error !== null) {
-        throw new CapabilityError('BAD_REQUEST', `${entry.path} cannot run: ${error}`)
+        throw cannotRun(entry, error)
       }
       const ok = entry as ValidEntry
       const def = ok.parsed.def
       if (seen !== undefined && seen !== fingerprint(ok)) {
         throw new CapabilityError(
           'BAD_REQUEST',
-          `${def.name} changed since you looked. Read it again before turning it on.`,
+          `${quoteIdentifier(def.name)} changed since you looked. Read it again before turning it on.`,
         )
       }
       const previousApproval = (await stateOf(vault.remote))[entry.path]?.approved
@@ -1220,13 +1389,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
         routed = routed.filter((route) => route.path !== entry.path)
         router.reset(entry.path)
+        launchedAt.delete(entry.path)
       }
       const approvalGeneration = generations.get(entry.path) ?? 0
       const at = now()
       if (def.when?.kind === 'at' && def.when.local.getTime() <= at.getTime()) {
         throw new CapabilityError(
           'BAD_REQUEST',
-          `${entry.path} was for ${def.when.stamp}, which has passed`,
+          `${quoteIdentifier(entry.path)} was for ${def.when.stamp}, which has passed`,
         )
       }
       assertActive(epoch)
@@ -1278,18 +1448,21 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const status = statusOf(entry, (await stateOf(vault.remote))[entry.path])
       const error = errorOf(entry)
       if (error !== null) {
-        throw new CapabilityError('BAD_REQUEST', `${entry.path} cannot run: ${error}`)
+        throw cannotRun(entry, error)
       }
       if (status !== 'on') {
         throw new CapabilityError(
           'FORBIDDEN',
           status === 'changed'
-            ? `${entry.path} changed since it was turned on. Turn it on again to approve it.`
-            : `${entry.path} is off on this machine. Turn it on first.`,
+            ? `${quoteIdentifier(entry.path)} changed since it was turned on. Turn it on again to approve it.`
+            : `${quoteIdentifier(entry.path)} is off on this machine. Turn it on first.`,
         )
       }
       if (firing.has(entry.path)) {
-        throw new CapabilityError('BAD_REQUEST', `${entry.path} is starting a run already.`)
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          `${quoteIdentifier(entry.path)} is starting a run already.`,
+        )
       }
       if (
         !valid(epoch) ||
@@ -1316,14 +1489,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
     async save(vault, draft, path) {
       const epoch = activation
+      const folder = await schedulePath(vault.root, SCHEDULES_DIR)
+      if ('fault' in folder) throw new SchedulesFolderFault(folder.fault, folder.message)
       let target = path
-      let before: string | undefined
       if (target !== undefined) {
         if (!isScheduleFilePath(target)) {
           throw new CapabilityError('BAD_REQUEST', `${target} is not an automation's file`)
         }
-        before = await readFile(join(vault.root, target), 'utf8').catch(() => undefined)
-        if (before === undefined) throw new CapabilityError('NOT_FOUND', `${target} is gone`)
       } else {
         const slug = holiSlug(draft.name)
         if (slug === '') {
@@ -1334,7 +1506,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         for (let n = 2; taken.has(name); n++) name = `${slug}-${n}`
         target = `${SCHEDULES_DIR}/${name}.local.md`
       }
-      const text = scheduleFileText(draft, before)
+      const found = await schedulePath(vault.root, target)
+      if ('fault' in found) throw new CapabilityError('BAD_REQUEST', found.message)
+      const file = found.abs
+      const before =
+        path === undefined ? undefined : await readFile(file, 'utf8').catch(() => undefined)
+      if (path !== undefined && before === undefined) {
+        throw new CapabilityError('NOT_FOUND', `${target} is gone`)
+      }
+      const text = Buffer.from(scheduleFileText(draft, before)).toString()
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
       assertActive(epoch)
@@ -1348,9 +1528,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       await mkdir(join(vault.root, SCHEDULES_DIR), { recursive: true })
       assertActive(epoch)
-      await writeFile(join(vault.root, target), text, before === undefined ? { flag: 'wx' } : {})
+      await writeFile(file, text, before === undefined ? { flag: 'wx' } : {})
       changed(vault.remote)
-      return one(vault, target)
+      const [[written], state] = await Promise.all([
+        resolveAll(vault, [{ path: target, parsed }]),
+        stateOf(vault.remote),
+      ])
+      const live = attached?.remote === vault.remote ? deps.sessions.sessions() : []
+      return summarise(written!, state[target], live, now())
     },
 
     async remove(vault, ref) {
@@ -1359,6 +1544,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       await deps.store.read()
       assertActive(epoch)
       generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
+      launchedAt.delete(entry.path)
+      unrecorded.delete(entry.path)
       await rm(join(vault.root, entry.path), { force: true })
       await deps.store.update((file) => {
         const { [entry.path]: _gone, ...rest } = file[vault.remote] ?? {}

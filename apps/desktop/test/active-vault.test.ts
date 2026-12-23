@@ -91,9 +91,13 @@ async function preparedRepo(dir: string) {
   return repo
 }
 
-async function vault(timings?: Parameters<typeof openActiveVault>[0]['timings']) {
+async function vault(
+  timings?: Parameters<typeof openActiveVault>[0]['timings'],
+  prepare?: (dir: string) => Promise<void>,
+) {
   const origin = await makeRemote()
   const dir = await makeClone(origin)
+  await prepare?.(dir)
   await sleep(QUIESCE)
   const snaps = snapshots()
   const committed: (string[] | null)[] = []
@@ -114,21 +118,28 @@ describe('ActiveVault — snapshot', () => {
   it.each(['Draft.local.md', 'private.local.notes/Draft.md'])(
     'rescans after %s changes without watching private runtime state',
     async (path) => {
-      const { snaps, dir } = await vault({
-        rescanDebounceMs: 40,
-        commitQuietMs: 60_000,
-        healIntervalMs: 60_000,
-        pullIntervalMs: 60_000,
-        pushQuietMs: 60_000,
-      })
+      const { active, snaps, dir } = await vault(
+        {
+          rescanDebounceMs: 40,
+          commitQuietMs: 60_000,
+          healIntervalMs: 60_000,
+          pullIntervalMs: 60_000,
+          pushQuietMs: 60_000,
+        },
+        async (dir) => {
+          await mkdir(join(dir, '.holi', 'state'), { recursive: true })
+          await mkdir(join(dir, path, '..'), { recursive: true })
+        },
+      )
       await waitFor('initial snapshot', () => snaps.count > 0)
-      await mkdir(join(dir, '.holi', 'state'), { recursive: true })
-      await sleep(250)
-      await mkdir(join(dir, path, '..'), { recursive: true })
-      await sleep(250)
       const initialCount = snaps.count
       await writeFile(join(dir, path), '# Draft\n')
-      await waitFor('local Markdown snapshot', () => snaps.count > initialCount, 5_000)
+      await waitFor(
+        'local Markdown snapshot',
+        () =>
+          snaps.count > initialCount && active.snapshot().files.some((file) => file.path === path),
+        5_000,
+      )
 
       const afterLocalNote = snaps.count
       await writeFile(join(dir, '.holi', 'state', 'private.local.json'), '{}')
