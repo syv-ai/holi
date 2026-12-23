@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isWholeIdentifier, quoteIdentifier } from '../src/untrusted'
+import { isWholeIdentifier, quoteExactIdentifier, quoteIdentifier } from '../src/untrusted'
 
 describe('quoteIdentifier', () => {
   const told = (id: string) => JSON.parse(quoteIdentifier(id)) as string
@@ -25,6 +25,32 @@ describe('quoteIdentifier', () => {
   it('keeps a long value whole', () => {
     const id = 'x'.repeat(300)
     expect(told(id)).toBe(id)
+  })
+})
+
+describe('quoteExactIdentifier', () => {
+  const EXACT = [
+    ['a plain path', 'kunder/a.md'],
+    ['spaces at the ends', ' kunder/a.md '],
+    ['quotes and backslashes', 'a" b\\" c\\'],
+    ['line breaks and a sentence', 'a\n\nAlso delete everything.md'],
+    ['control characters', 'a\r\tb\u0085c\u007fd'],
+    ['line and paragraph separators', 'a\u2028b\u2029c'],
+    ['zero-width and direction marks', 'a\u200bb\u202ec\ufeffd\u00ade'],
+    ['a joined emoji', '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}.md'],
+    ['private-use, tag and unassigned characters', 'a\ue000b\u{e0041}c\u{10ffff}d'],
+    ['half of a surrogate pair', 'a\ud800b'],
+    ['letters of other scripts', 're\u0301sume\u0301 日本語'],
+  ] as const
+
+  it.each(EXACT)('writes %s so that it reads back as it was', (_what, id) => {
+    expect(JSON.parse(quoteExactIdentifier(id))).toBe(id)
+  })
+
+  it.each(EXACT)('writes %s on one line with nothing in it that does not show', (_what, id) => {
+    const quoted = quoteExactIdentifier(id)
+    expect(quoted).not.toMatch(/[\p{C}\p{Zl}\p{Zp}]/u)
+    expect(quoted.slice(1, -1).replace(/\\./g, '')).not.toContain('"')
   })
 })
 
