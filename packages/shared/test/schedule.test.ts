@@ -9,8 +9,8 @@ import {
   MIN_SCHEDULE_GAP_MINUTES,
   nextRun,
   ON_TIME_START_MINUTES,
-  onTimeMoment,
   parseScheduleFile,
+  runStart,
   scheduleApprovalText,
   scheduleFileText,
   scheduleSlug,
@@ -318,37 +318,22 @@ describe('startsTooSoon', () => {
   })
 })
 
-describe('onTimeMoment', () => {
-  const cron = (text: string) => def(file(`cron: ${text}`)).when!
-  const nine = at(2026, 10, 8, 9, 0)
-  const after = (seconds: number) => new Date(nine.getTime() + seconds * 1_000)
-  const lastOnTime = ON_TIME_START_MINUTES * 60 - 1
+describe('runStart', () => {
+  const nine = at(2026, 10, 8, 9, 0).getTime()
+  const lastOnTime = nine + (ON_TIME_START_MINUTES * 60 - 1) * 1_000
 
-  it('is the time a run started at or just after', () => {
-    const daily = cron('"0 9 * * *"')
-    expect(onTimeMoment(daily, nine)).toBe(nine.getTime())
-    expect(onTimeMoment(daily, after(lastOnTime))).toBe(nine.getTime())
+  it('keeps the moment of a run that started at or just after it', () => {
+    expect(runStart(nine, nine).moment).toBe(nine)
+    expect(runStart(lastOnTime, nine).moment).toBe(nine)
   })
 
-  it('is none for a run that started later than that, or before the time', () => {
-    const daily = cron('"0 9 * * *"')
-    expect(onTimeMoment(daily, after(lastOnTime + 1))).toBeNull()
-    expect(onTimeMoment(daily, after(-1))).toBeNull()
+  it('has no moment for a run that started later than that, or before it', () => {
+    expect(runStart(lastOnTime + 1_000, nine).moment).toBeNull()
+    expect(runStart(nine - 1_000, nine).moment).toBeNull()
   })
 
-  it('is the latest of several times a start is on time for', () => {
-    const both = cron('["0 9 * * *", "1 9 * * *"]')
-    expect(onTimeMoment(both, after(61))).toBe(after(60).getTime())
-  })
-
-  it('reads a one-off time the same way', () => {
-    const once = def(file('at: "2026-10-08T09:00"')).when!
-    expect(onTimeMoment(once, after(30))).toBe(nine.getTime())
-    expect(onTimeMoment(once, after(lastOnTime + 1))).toBeNull()
-  })
-
-  it('is none without a time, or for a start that is not a date', () => {
-    expect(onTimeMoment(undefined, nine)).toBeNull()
-    expect(onTimeMoment(cron('"0 9 * * *"'), new Date(Number.NaN))).toBeNull()
+  it('has no moment for a run that recorded none, or one that is not a date', () => {
+    expect(runStart(nine).moment).toBeNull()
+    expect(runStart(nine, Number.NaN).moment).toBeNull()
   })
 })

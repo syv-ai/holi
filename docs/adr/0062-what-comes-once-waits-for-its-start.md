@@ -60,8 +60,7 @@ run. A batch of events and an `at` time come once.
   as its source still names it.
 - Which held events keep a watermark back: anything held, or a moment of that source. A
   mail or a file can wait for hours behind a working run. Holding every watermark back for
-  it would find a moment that already ran once more after a restart, or after one check
-  that could not read the Google connections.
+  it would find a moment that already ran once more after a restart.
 - An `at` time that is refused: skip it, or ask again. ADR 0057 skips a refused moment for
   three reasons, and none of them holds for an `at` time. It needs no new state, because
   `lastRun` left where it is keeps the time due. It has no later times to push back. And a
@@ -89,19 +88,20 @@ it. The check removes what the run was told (`started`) only when `fire` answers
 started record. Whatever was heard for the same automation while the launch was under way
 stays held, and so does a newer version of a file the run was told about.
 
-`fire` notes in memory when it launches for a batch, and forgets it when a run has started.
-For an event start, `refusalOf` measures the floor from that launch as well as from the
-previous start. So a batch whose launch failed, whose session was stopped because the
-approval could not be read again, or whose record could not be written, is launched again
-no sooner than five minutes later. Nothing changes for a clock moment or a Run now, and a
-run whose session failed later holds nothing.
+`fire` notes in memory when it launches for a batch, at the time of its last question, and
+forgets it when a run has started. For an event start, `refusalOf` measures the floor from
+that launch as well as from the previous start, at both of its questions. So a batch whose
+launch failed, whose session was stopped because the approval could not be read again, or
+whose record could not be written, is launched again no sooner than five minutes later.
+Nothing changes for a clock moment or a Run now, and a run whose session failed later holds
+nothing.
 
 A session that could not be kept and then could not be stopped is the run that started.
 `fire` answers with its started record, so the batch is removed, and keeps the record in
-memory. It is written at the next check or start that can write it, before anything else is
-decided for that automation, and a start that cannot write it does not launch. From then on
-the run is in Run history, holds the next start while it works, and is closed like any
-other.
+memory, with the time of its last question and, for a clock run, its moment. It is written
+at the next check or start that can write it, before anything else is decided for that
+automation, and a start that cannot write it does not launch. From then on the run is in Run
+history, holds the next start while it works, and is closed like any other.
 
 The watermark of a task or calendar source is written to `schedules.json` at a check that
 ends with no moment of that source held for the automation, after the start that check
@@ -145,12 +145,9 @@ Still lost:
 - A moment held when Holi quits whose source no longer names it afterwards. A calendar
   event is named until an hour after its start, and a task moment is looked for up to 24
   hours back. A calendar event that waited two hours behind a run is gone after a restart.
-- A batch held for an automation that is not routed at some check, because it was turned
-  off or changed, or because its Google connections could not be read at that check. The
-  router forgets everything about an automation it is not asked to keep. After a check
-  that could not read the connections, the moments its sources still name are found again
-  and the file and mail events are not. Turning an automation on starts its watermarks
-  afresh, as before.
+- A batch held for an automation that a check finds turned off, changed, deleted or with its
+  account disconnected. The router forgets everything about an automation it is not asked to
+  keep. Turning an automation on starts its watermarks afresh, as before.
 - An `at` time whose launch failed. It leaves a failed record and `lastRun` moves past it.
 - An `at` time that a Run now from the app overtakes: the run it starts moves `lastRun`
   past the time.

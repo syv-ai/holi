@@ -12,17 +12,16 @@ import {
   latestDueRun,
   MIN_SCHEDULE_GAP_MINUTES,
   nextRun,
-  onTimeMoment,
   parseScheduleFile,
   scheduleApprovalText,
   scheduleFileText,
   scheduleSlug,
   SCHEDULES_DIR,
+  runStart,
   startsTooSoon,
   triggerAccountError,
   type ScheduleDef,
   type ScheduleDraft,
-  type RunStart,
   type Trigger,
   type VaultEvent,
   type VaultSnapshot,
@@ -98,6 +97,7 @@ export interface RunRecord {
   jobId?: string
   message?: string
   cause?: string
+  moment?: string
   finishedAt?: string
   kept?: true
 }
@@ -273,32 +273,31 @@ const sessionOf = (
 ): SessionSummary | undefined =>
   run?.jobId === undefined ? undefined : sessions.find((s) => s.id === run.jobId)
 
-const startOf = (def: ScheduleDef, trigger: RunTrigger, at: Date): RunStart => ({
-  at: at.getTime(),
-  moment: trigger === 'schedule' ? onTimeMoment(def.when, at) : null,
-})
-
 const askedAgain = (def: ScheduleDef, trigger: RunTrigger): boolean =>
   trigger === 'event' || (trigger === 'schedule' && def.when?.kind === 'at')
 
 function refusalOf(
-  def: ScheduleDef,
-  runs: readonly RunRecord[],
+  previous: RunRecord | undefined,
   sessions: readonly SessionSummary[],
-  start: { trigger: RunTrigger; at: Date; floored: boolean; launchedAt: number | undefined },
+  start: { at: Date; moment?: Date; floored: boolean; launchedAt: number | undefined },
 ): string | null {
-  const previous = latestStarted(runs)
   const prior = sessionOf(previous, sessions)
   if (prior !== undefined && prior.state !== 'idle')
     return prior.state === 'needs-you'
       ? 'The previous run is waiting on you.'
       : 'The previous run is still working.'
   if (!start.floored) return null
-  const next = startOf(def, start.trigger, start.at)
+  const next = runStart(start.at.getTime(), start.moment?.getTime())
   const tooSoon =
     (previous !== undefined &&
-      startsTooSoon(startOf(def, previous.trigger, new Date(previous.at)), next)) ||
-    (start.launchedAt !== undefined && startsTooSoon({ at: start.launchedAt, moment: null }, next))
+      startsTooSoon(
+        runStart(
+          Date.parse(previous.at),
+          previous.moment === undefined ? undefined : Date.parse(previous.moment),
+        ),
+        next,
+      )) ||
+    (start.launchedAt !== undefined && startsTooSoon(runStart(start.launchedAt), next))
   return tooSoon
     ? `The previous run started less than ${MIN_SCHEDULE_GAP_MINUTES} minutes ago.`
     : null
@@ -464,6 +463,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   }
   const router = createTriggerRouter()
   let routed: RoutedSchedule[] = []
+  let unconfirmed: string[] = []
+  const keepRouted = (): void =>
+    router.keep(new Set([...routed.map((route) => route.path), ...unconfirmed]))
   let lastScan: VaultSnapshot | null = null
   const turnEnds = new Map<string, number>()
   const settling = new Map<
@@ -625,16 +627,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         fingerprint(current as ValidEntry) === fingerprint(entry)
       )
     }
-    const at = now()
-    await recordLate(vault, entry.path)
-    const state = (await stateOf(vault.remote))[entry.path]
-    if (!admittedNow())
-      return {
-        at: at.toISOString(),
-        trigger,
-        outcome: 'skipped',
-        message: 'Schedule was cancelled.',
-      }
+    const cancelled = (): RunRecord => ({
+      at: now().toISOString(),
+      trigger,
+      outcome: 'skipped',
+      message: 'Schedule was cancelled.',
+    })
     const kept = (started: RunRecord): RunRecord => {
       launchedAt.delete(entry.path)
       return started
@@ -645,43 +643,46 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       log(`${entry.path}: run ${started.jobId} could not be stopped and is not recorded yet`)
       return kept(started)
     }
-    const previous = latestStarted(state?.runs ?? [])
+    const ask = async () => {
+      const state = (await stateOf(vault.remote))[entry.path]
+      const at = now()
+      const previous = latestStarted(state?.runs ?? [])
+      const sessions = deps.sessions.sessions()
+      const moment = trigger === 'schedule' ? { moment: due } : {}
+      const launched = held === undefined ? undefined : launchedAt.get(entry.path)
+      return {
+        at,
+        previous,
+        prior: sessionOf(previous, sessions),
+        refused: refusalOf(previous, sessions, { at, floored, ...moment, launchedAt: launched }),
+      }
+    }
+    await recordLate(vault, entry.path)
+    let asked = await ask()
+    if (!admittedNow()) return cancelled()
+    if (asked.refused === null) {
+      const { prior } = asked
+      if (prior !== undefined && !(await deps.sessions.watched(prior.id))) {
+        if (!admittedNow()) return cancelled()
+        const stopped = await deps.sessions.stop(prior.id)
+        if (!admittedNow()) return cancelled()
+        if (!stopped.ok) throw new Error(stopped.message)
+      }
+      if (!(await stillApproved().catch(() => false)) || !admittedNow())
+        return { at: now().toISOString(), trigger, outcome: 'skipped' }
+      asked = await ask()
+      if (!admittedNow()) return cancelled()
+    }
+    const { at, previous, refused } = asked
     let record: RunRecord
-    const prior = sessionOf(previous, deps.sessions.sessions())
-    const refused = refusalOf(def, state?.runs ?? [], deps.sessions.sessions(), {
-      trigger,
-      at,
-      floored,
-      launchedAt: held === undefined ? undefined : launchedAt.get(entry.path),
-    })
     if (refused !== null) {
       record = { at: due.toISOString(), trigger, outcome: 'skipped', message: refused }
       if (askedAgain(def, trigger)) return record
     } else {
-      if (prior !== undefined && !(await deps.sessions.watched(prior.id))) {
-        if (!admittedNow())
-          return {
-            at: at.toISOString(),
-            trigger,
-            outcome: 'skipped',
-            message: 'Schedule was cancelled.',
-          }
-        const stopped = await deps.sessions.stop(prior.id)
-        if (!admittedNow())
-          return {
-            at: at.toISOString(),
-            trigger,
-            outcome: 'skipped',
-            message: 'Schedule was cancelled.',
-          }
-        if (!stopped.ok) throw new Error(stopped.message)
-      }
       const holi = entry.holi !== undefined && 'approval' in entry.holi ? entry.holi : undefined
       const { provider } = entry
       const requestedModel = def.model ?? holi?.model
       const model = provider === 'pi' && !requestedModel?.includes('/') ? undefined : requestedModel
-      if (!(await stillApproved().catch(() => false)) || !admittedNow())
-        return { at: at.toISOString(), trigger, outcome: 'skipped' }
       const cause = held === undefined ? undefined : describeBatch(held())
       if (held !== undefined) launchedAt.set(entry.path, at.getTime())
       const name = `${def.name} · ${clock(at)}`
@@ -713,6 +714,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         ? { at: at.toISOString(), trigger, outcome: 'started', jobId: res.sessionId }
         : { at: at.toISOString(), trigger, outcome: 'failed', message: res.message }
       if (cause !== undefined) record.cause = cause
+      if (trigger === 'schedule') record.moment = due.toISOString()
       if (!(await stillApproved().catch(() => false)) || !admittedNow()) {
         if (res.ok && !(await stopLate(res.sessionId))) return unstopped(record)
         return {
@@ -1019,7 +1021,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         (generations.get(e.path) ?? 0) === (admittedGenerations.get(e.path) ?? 0),
     )
     routed = on.map((e) => ({ path: e.path, on: e.parsed.def.on }))
-    router.keep(new Set(routed.map((r) => r.path)))
+    unconfirmed = entries
+      .filter((e) => e.accountsUnavailable === true && state[e.path]?.approved !== undefined)
+      .map((e) => e.path)
+    keepRouted()
     for (const path of settling.keys())
       if (!routed.some((r) => r.path === path)) settling.delete(path)
     for (const path of [...settling.keys()]) await settleRun(path)
@@ -1097,6 +1102,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       attached = null
       lastScan = null
       routed = []
+      unconfirmed = []
       launchedAt.clear()
       unrecorded.clear()
       settling.clear()
@@ -1183,7 +1189,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (previousApproval !== newApproval) {
         generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
         routed = routed.filter((route) => route.path !== entry.path)
-        router.keep(new Set(routed.map((route) => route.path)))
+        keepRouted()
         router.reset(entry.path)
         launchedAt.delete(entry.path)
       }
