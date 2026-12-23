@@ -97,7 +97,7 @@ it("tells a Holi's run about Holi commands on the agents whose runs reach them",
     }
     await vi.waitFor(async () => {
       const fresh = (await spawned()).filter(
-        (text) => !before.has(text) && text.includes('Work on note.md'),
+        (text) => !before.has(text) && text.includes('note.md'),
       )
       expect(fresh).toHaveLength(1)
       prompts[provider] = fresh[0]!
