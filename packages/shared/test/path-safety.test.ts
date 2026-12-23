@@ -15,6 +15,7 @@ import {
   movesThatShare,
   isSecretPath,
   isVaultConfigPath,
+  isVaultPath,
   vaultRelPath,
 } from '../src/path-safety'
 
@@ -125,6 +126,16 @@ describe('vaultRelPath (pure lexical validation)', () => {
     expect(vaultRelPath('.claude/settings.json')).toBe('.claude/settings.json')
     expect(vaultRelPath('AGENTS.md')).toBe('AGENTS.md')
     expect(vaultRelPath('nøter/æøå.md')).toBe('nøter/æøå.md')
+  })
+})
+
+describe('isVaultPath (a path that is already a vault path)', () => {
+  it('is true only for a path vaultRelPath leaves as it is', () => {
+    expect(isVaultPath('kunder/a.md')).toBe(true)
+    for (const path of ['kunder//a.md', './kunder/a.md', 'kunder/./a.md', 'kunder/a.md/'])
+      expect(isVaultPath(path)).toBe(false)
+    for (const path of ['', '../a.md', 'kunder/../a.md', '/etc/passwd', 'kunder\\a.md', 'C:a.md'])
+      expect(isVaultPath(path)).toBe(false)
   })
 })
 
