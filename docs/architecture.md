@@ -614,6 +614,12 @@ explicit Quit both use the confirmed all-vault shutdown flow; no vault holds Hol
 without a window. See [ADR 0034](adr/0034-opt-in-agent-tab-lifetimes.md) and
 [ADR 0038](adr/0038-quit-on-last-window.md).
 
+A provider declares what the run a Holi or an automation is started as on it can do (`vaultRun`
+in `main/provider.ts`, asked through `agent.vaultRun`): whether it can run a `holi` command. The
+Codex job cannot, because its sandbox has no network. A Holi's run there is not told to report or
+to keep memory, it reads its notes only, and the approval dialog and the Holi's memory page say so.
+See [ADR 0061](adr/0061-a-run-is-told-only-the-commands-its-agent-reaches.md).
+
 Only Claude Code receives a per-vault `CLAUDE_CONFIG_DIR`, so its process inherits the
 vault's committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's global
 configuration. Codex, Pi and custom harnesses use their ordinary provider configuration.
