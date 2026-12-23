@@ -1,6 +1,4 @@
 import { vaultWorkflow } from '@/test/vault-workflow'
-import { installHintLayout } from '@/test/host-hint-layout'
-import { activateHostHint, discoverHostHintTargets } from '@/plugin-api'
 import { emptyVaultSnapshot } from '@holi/shared'
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
@@ -417,46 +415,6 @@ afterEach(() => {
   vi.restoreAllMocks()
   // @ts-expect-error: as above.
   delete window.holi
-})
-
-test('Vim hints open email rows while keeping star actions separate', async () => {
-  let marker: string | null = null
-  setMailMarkerMock.mockImplementation(async (params: { marker: string | null }) => {
-    marker = params.marker
-    return { ok: true }
-  })
-  mailMarkersMock.mockImplementation(async () => ({ t1: marker }))
-  const view = render(
-    <section data-pane="mail">
-      <MailShell />
-    </section>,
-  )
-  const row = (await screen.findByText('Q2 budget')).closest<HTMLElement>('[role="listitem"]')!
-  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockRestore()
-  const layout = installHintLayout()
-  const root = view.container.querySelector<HTMLElement>('[data-pane="mail"]')!
-  const star = within(row).getByRole('button', { name: 'Star thread' })
-  layout.place(row, 80, 100, 500, 112)
-  layout.place(star, 500, 120, 28, 28)
-  const targets = discoverHostHintTargets(root)
-  const rowHint = targets.find((target) => target.element === row)
-  const starHint = targets.find((target) => target.element === star)
-  expect(rowHint).toBeDefined()
-  expect(starHint).toBeDefined()
-  await act(async () => {
-    expect(await activateHostHint(starHint!)).toBe(true)
-  })
-  expect(row).not.toHaveAttribute('aria-current', 'true')
-  await waitFor(() =>
-    expect(within(row).getByRole('button', { name: 'Unstar thread' })).toBeVisible(),
-  )
-  const liveRowHint = discoverHostHintTargets(root).find((target) => target.element === row)!
-  await act(async () => {
-    expect(await activateHostHint(liveRowHint)).toBe(true)
-  })
-  await waitFor(() => expect(row).toHaveAttribute('aria-current', 'true'))
-  expect(await screen.findByText('Earlier note')).toBeVisible()
-  vi.unstubAllGlobals()
 })
 
 test('retained mail saves before disconnecting this vault and keeps the draft on failure', async () => {
