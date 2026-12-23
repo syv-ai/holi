@@ -60,3 +60,7 @@ const escaped = (unseen: string): string =>
 export function quoteExactIdentifier(id: string): string {
   return JSON.stringify(id).replace(UNSEEN, escaped)
 }
+
+export function oneLine(text: string): string {
+  return shownIdentifier(text.replace(/\s+/gu, ' '))
+}
