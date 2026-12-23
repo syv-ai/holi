@@ -415,6 +415,9 @@ them is written through, and `schedules.remove` deletes the listed file the same
 A time in `schedules.json` is read when it is an ISO 8601 date and time with its zone (`Z` or
 an offset); Holi writes `toISOString()`. A run whose own time, trigger or outcome cannot be
 read is dropped, and an optional field that cannot be read is left out of the run it is on.
+`scheduledAt` is the exception: one that cannot be read is kept as `null`, a moment nobody
+knows, because a run without the field has its moment inferred. See
+[ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md).
 
 A document sent to a Holi is checked in main before anything reads it: `holis.send` starts
 a run only for a path that is exactly a vault path and a regular file reached through no

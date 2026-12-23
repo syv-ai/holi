@@ -105,7 +105,7 @@ export interface RunRecord {
   message?: string
   cause?: string
   finishedAt?: string
-  scheduledAt?: string
+  scheduledAt?: string | null
   kept?: true
 }
 
@@ -177,12 +177,17 @@ const RUN_NEEDS: Reads<RequiredKey<RunRecord>> = {
   trigger: named(RUN_TRIGGERS),
   outcome: named(RUN_OUTCOMES),
 }
-const RUN_MAY_HOLD: Reads<Exclude<keyof RunRecord, RequiredKey<RunRecord>>> = {
+const RUN_MAY_HOLD: Reads<Exclude<keyof RunRecord, RequiredKey<RunRecord> | 'scheduledAt'>> = {
   jobId: text,
   message: text,
   cause: text,
   finishedAt: storedTime,
   kept: (raw) => raw === true,
+}
+
+function storedMoment(raw: unknown): string | null {
+  const time = typeof raw === 'string' ? Date.parse(raw) : NaN
+  return Number.isFinite(time) && new Date(time).toISOString() === raw ? raw : null
 }
 
 function runRecordOf(raw: unknown): RunRecord | null {
@@ -194,10 +199,10 @@ function runRecordOf(raw: unknown): RunRecord | null {
       .filter(([key, reads]) => r[key] !== undefined && !reads(r[key]))
       .map(([key]) => key),
   )
-  if (unread.size === 0) return r as unknown as RunRecord
-  return Object.fromEntries(
-    Object.entries(r).filter(([key]) => !unread.has(key)),
-  ) as unknown as RunRecord
+  return {
+    ...Object.fromEntries(Object.entries(r).filter(([key]) => !unread.has(key))),
+    ...(r['scheduledAt'] === undefined ? {} : { scheduledAt: storedMoment(r['scheduledAt']) }),
+  } as unknown as RunRecord
 }
 
 export function parseSchedulesFile(raw: unknown): SchedulesFile {
@@ -364,14 +369,13 @@ function refusalOf(
       ? 'The previous run is waiting on you.'
       : 'The previous run is still working.'
   const previousAt = new Date(previous.at)
-  let previousMoment: number | null = null
-  if (Object.hasOwn(previous, 'scheduledAt')) {
-    const parsed = typeof previous.scheduledAt === 'string' ? Date.parse(previous.scheduledAt) : NaN
-    if (Number.isFinite(parsed) && new Date(parsed).toISOString() === previous.scheduledAt)
-      previousMoment = parsed
-  } else {
-    previousMoment = onTimeMoment(def.when, previousAt)
-  }
+  const { scheduledAt } = previous
+  const previousMoment =
+    scheduledAt === undefined
+      ? onTimeMoment(def.when, previousAt)
+      : scheduledAt === null
+        ? null
+        : Date.parse(scheduledAt)
   const before = startOf(previous.trigger, previousAt, previousMoment)
   return afterLaunch || (start.floored && startsTooSoon(before, next)) ? tooSoon : null
 }
