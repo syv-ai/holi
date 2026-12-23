@@ -35,16 +35,28 @@ export function fenceUntrusted(
 
 const UNSEEN = /[\p{C}\p{Zl}\p{Zp}]/gu
 
-const seen = (id: string): string => id.replace(UNSEEN, '').trim()
+export function shownIdentifier(id: string): string {
+  return id.replace(UNSEEN, '').trim()
+}
 
 export function showsNothing(text: string): boolean {
   return seen(text) === ''
 }
 
 export function isWholeIdentifier(id: string): boolean {
-  return id !== '' && seen(id) === id
+  return id !== '' && shownIdentifier(id) === id
 }
 
 export function quoteIdentifier(id: string): string {
-  return JSON.stringify(seen(id))
+  return JSON.stringify(shownIdentifier(id))
+}
+
+const escaped = (unseen: string): string =>
+  Array.from(
+    { length: unseen.length },
+    (_, i) => `\\u${unseen.charCodeAt(i).toString(16).padStart(4, '0')}`,
+  ).join('')
+
+export function quoteExactIdentifier(id: string): string {
+  return JSON.stringify(id).replace(UNSEEN, escaped)
 }
