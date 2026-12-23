@@ -70,12 +70,12 @@ export const communityMain: MainPlugin = {
         return { source: install.source, manifest, pin: row.pin, allow: row.agent.allow }
       },
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
-      launch: async (_owner, { provider, allow, ...args }) =>
+      launch: async (_owner, { provider, allow, deny, ...args }) =>
         (await ctx.call(provider === 'codex' ? 'agent.job' : 'agent.launch', {
           ...args,
           name: `[community:${_owner.split('\0')[2]}] ${args.name}`,
           provider,
-          ...(provider === 'claude' || provider === 'codex' ? { allow } : {}),
+          ...(provider === 'claude' ? { allow, deny } : provider === 'codex' ? { allow } : {}),
         })) as Awaited<ReturnType<AgentDelegationDeps['launch']>>,
       stop: async (_owner, id) => {
         if (ctx.activationSignal.aborted && !draining) await drainStarted

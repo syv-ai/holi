@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { readAllowList } from '@holi/shared'
+import { pluginRunDeny, readAllowList, readPluginAllowList } from '@holi/shared'
 import type { PrivateRouteHandler } from '../../../main/plugin-api'
 import { createCommunityAgentDelegation } from '../main/agent-delegation'
 
@@ -30,7 +30,7 @@ function setup(
   const disposed: string[] = []
   const launches: {
     owner: string
-    input: { provider: string; allow: string[]; prompt: string; name: string }
+    input: { provider: string; allow: string[]; deny: string[]; prompt: string; name: string }
   }[] = []
   const stops: { owner: string; sessionId: string }[] = []
   let unreadable = options.unreadable ?? 0
@@ -40,7 +40,7 @@ function setup(
     remote: 'owner/repo',
     snapshot: async (id) => {
       if (unreadable-- > 0) throw new Error('unreadable')
-      return { source: { id }, manifest: {}, pin: {}, allow: options.allow ?? ['read'] }
+      return { source: { id }, manifest: {}, pin: {}, allow: options.allow ?? ['Read'] }
     },
     provider: options.provider ?? (async () => 'claude'),
     launch: async (owner, input) => {
@@ -123,7 +123,7 @@ describe('community agent delegation', () => {
         source: { id: 'plugin-a' },
         manifest: {},
         pin: {},
-        allow: ['read'],
+        allow: ['Read'],
       }),
       provider: async () => 'claude',
       launch: async () => ({ ok: true, sessionId: 'other' }),
@@ -158,7 +158,7 @@ describe('community agent delegation', () => {
       await delegation.grant('plugin', (await delegation.approval('plugin')).token)
       const result = await routeCall('plugin', { method: 'start', prompt: 'do work' })
       expect(result.status).toBe(200)
-      expect(launches[0]?.input).toMatchObject({ provider, allow: ['read'], prompt: 'do work' })
+      expect(launches[0]?.input).toMatchObject({ provider, allow: ['Read'], prompt: 'do work' })
       await delegation.close()
     },
   )
@@ -199,6 +199,38 @@ describe('community agent delegation', () => {
     await delegation.grant('plugin', (await delegation.approval('plugin')).token)
     expect((await routeCall('plugin', { method: 'start', prompt: 'do work' })).status).toBe(200)
     expect(launches[0]?.input.allow).toEqual(['Edit(notes/**)', 'Bash(git log:*)'])
+    await delegation.close()
+  })
+
+  it('starts a run by file type on Claude Code with the files it must not reach denied', async () => {
+    const allow = ['Read', 'Edit(**/*.meeting)']
+    const { delegation, routeCall, launches } = setup(await directory(), { allow })
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    expect((await routeCall('plugin', { method: 'start', prompt: 'do work' })).status).toBe(200)
+    expect(launches[0]?.input).toMatchObject({ allow, deny: pluginRunDeny(allow) })
+    expect(launches[0]?.input.deny).toContain('Edit(**/.*)')
+    await delegation.close()
+  })
+
+  it.each([
+    ['codex', 'Edit(**/*.meeting)'],
+    ['codex', 'Edit(/Digest.md)'],
+    ['codex', 'Bash(git log:*)'],
+    ['pi', 'Edit(**/*.meeting)'],
+  ])('refuses at approval what a run on %s cannot start with: %s', async (provider, rule) => {
+    const allow = ['Read', rule]
+    const { delegation, routes, launches } = setup(await directory(), {
+      provider: async () => provider,
+      allow,
+    })
+    const refusal = readPluginAllowList(allow, provider)
+    const pending = await delegation.approval('plugin')
+    expect(pending).toMatchObject({ approved: false, refused: true, token: '' })
+    expect(pending.error).toBe(refusal.ok ? undefined : refusal.error)
+    await expect(delegation.grant('plugin', pending.token)).rejects.toThrow()
+    expect((await delegation.environment('plugin')).env).toEqual({})
+    expect(routes.size).toBe(0)
+    expect(launches).toHaveLength(0)
     await delegation.close()
   })
 

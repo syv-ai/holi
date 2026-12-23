@@ -85,6 +85,16 @@ describe('parsePluginManifest', () => {
     expect(problems({ ...dash, bin: ['bin/dashctl'] })).toHaveLength(1)
   })
 
+  it('refuses one-line text holding a line separator or a direction mark', () => {
+    for (const unseen of ['\u2028', '\u2029', '\u202e', '\u2066']) {
+      const text = `a${unseen}b`
+      expect(parsePluginManifest({ ...prezzi, agent: { allow: [text] } }).ok).toBe(false)
+      expect(
+        parsePluginManifest({ ...prezzi, check: { run: ['tool', 'version'], hint: text } }).ok,
+      ).toBe(false)
+    }
+  })
+
   it('reads a readiness check: an argv like setup, and a one-line hint', () => {
     const dash = { id: 'dash', name: 'Dash', version: '0.1.0', bin: { dashctl: 'bin/dashctl' } }
     const check = { run: ['dashctl', 'version'], hint: 'Switch it on in Dash' }

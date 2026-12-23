@@ -64,6 +64,17 @@ describe('runRuleError', () => {
     expectRefused(['Edit(tilbud/a\u0000/**)', 'Edit(tilbud/a\u0007b/**)', 'Read(a\u007f)'])
   })
 
+  it('refuses a rule holding a line separator or a character that reorders or hides text', () => {
+    expectRefused([
+      'Edit(notes/a\u2028b)',
+      'Edit(notes/a\u2029b)',
+      'Edit(notes/\u202egnp.md)',
+      'Edit(notes/a\u2066b/**)',
+      'Read(a\u200bb)',
+    ])
+    expectTaken(['Edit(Æbler/é/**)', 'Edit(møder ☀️/**)'])
+  })
+
   it('refuses a write rule with no path', () => {
     for (const tool of RUN_WRITE_TOOLS) {
       expectRefused([tool, `${tool}()`, `${tool}( )`, `${tool}(/)`, `${tool}(./)`])

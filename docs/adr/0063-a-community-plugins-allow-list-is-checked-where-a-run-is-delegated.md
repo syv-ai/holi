@@ -1,6 +1,7 @@
 # 0063: A community plugin's allow list is checked where a run is delegated
 
-- Status: Proposed
+- Status: Proposed; its folder-first write rule and what it says of Codex and Pi are amended by
+  [ADR 0073](0073-a-community-plugin-may-write-by-file-type.md)
 - Date: 2026-12-22
 
 ## Context

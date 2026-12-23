@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { readAllowList } from '@holi/shared'
+import { pluginRunDeny, readPluginAllowList } from '@holi/shared'
 import { jsonFileStore, type PrivateRouteHandler } from '../../../main/plugin-api'
 import { createCommunityAgentRuns } from './agent-runs'
 
@@ -25,7 +25,7 @@ export interface AgentDelegationDeps {
   provider(root: string): Promise<string>
   launch(
     owner: string,
-    input: { provider: string; allow: string[]; prompt: string; name: string },
+    input: { provider: string; allow: string[]; deny: string[]; prompt: string; name: string },
   ): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>
   stop(owner: string, sessionId: string): Promise<{ ok: true } | { ok: false; message: string }>
   privateRoute(
@@ -96,7 +96,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     const snap = await deps.snapshot(id)
     if (!snap) return null
     const provider = await deps.provider(deps.root)
-    const rules = readAllowList(snap.allow)
+    const rules = readPluginAllowList(snap.allow, provider)
     if (!rules.ok) return { ok: false as const, error: rules.error, provider }
     return {
       ok: true as const,
@@ -147,7 +147,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
         throw new Error('Community agent access is revoked.')
       return { provider: state.provider, allow: state.allow }
     },
-    launch: deps.launch,
+    launch: (owner, input) => deps.launch(owner, { ...input, deny: pluginRunDeny(input.allow) }),
     stop: deps.stop,
   })
   const active = async (id: string) => {

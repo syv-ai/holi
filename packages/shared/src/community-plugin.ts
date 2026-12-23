@@ -1,6 +1,7 @@
 import { PLUGINS_FILE, PLUGINS_LOCAL_FILE } from './plugin-settings'
 import { isPluginId } from './plugins'
 import type { FileMeta } from './types'
+import { isWholeIdentifier } from './untrusted'
 
 export const PLUGIN_MANIFEST_FILE = 'holi-plugin.json'
 
@@ -86,7 +87,7 @@ export const CHECK_HINT_MAX = 200
 const VERB_NAME = /^[a-z][a-z0-9-]*$/
 
 const isOneLine = (text: unknown, max: number): text is string =>
-  typeof text === 'string' && text.trim() !== '' && !/\p{Cc}/u.test(text) && text.length <= max
+  typeof text === 'string' && isWholeIdentifier(text.trim()) && text.length <= max
 
 export const PLUGIN_COMMANDS_DIR = '.holi/state/commands.local.d'
 

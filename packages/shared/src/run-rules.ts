@@ -1,4 +1,5 @@
 import { AGENT_INSTRUCTION_NAMES } from './path-safety'
+import { isWholeIdentifier } from './untrusted'
 
 export const RUN_WRITE_TOOLS: readonly string[] = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
 const SHELL_TOOLS: readonly string[] = ['Bash', 'PowerShell', 'Monitor']
@@ -10,7 +11,6 @@ const RUN_RULE_MAX_LENGTH = 1000
 
 const TOOL_NAME = /^[A-Za-z_][\w.-]*$/
 const MCP_TOOL_GLOB = /^mcp__[A-Za-z0-9.-]+(?:_[A-Za-z0-9.-]+)*__[\w.*-]+$/
-const CONTROL = /[\u0000-\u001f\u007f]/
 const GLOB = /[*?[\]{}]/
 const FILE_NAME = /^[\p{L}\p{N}][^.]*\../u
 
@@ -89,13 +89,28 @@ function writeRuleError(rule: string, spec: string | undefined): string | null {
   return null
 }
 
-export function runRuleError(raw: string): string | null {
+export interface WriteRule {
+  rule: string
+  tool: string
+  spec: string
+}
+
+type WriteCheck = (write: WriteRule) => string | null | undefined
+
+export function writeRuleOf(raw: string): WriteRule | null {
+  const rule = raw.trim()
+  const parts = ruleParts(rule)
+  if (typeof parts === 'string' || !RUN_WRITE_TOOLS.includes(parts.tool)) return null
+  return { rule, tool: parts.tool, spec: parts.spec ?? '' }
+}
+
+function ruleError(raw: string, checkFirst?: WriteCheck): string | null {
   if (raw.length > RUN_RULE_MAX_LENGTH) {
     return `A permission rule is at most ${RUN_RULE_MAX_LENGTH} characters.`
   }
   const rule = raw.trim()
   if (rule === '' || /[\n\r]/.test(rule)) return ONE_PER_ITEM
-  if (CONTROL.test(rule)) {
+  if (!isWholeIdentifier(rule)) {
     return 'A permission rule holds a character that cannot be shown. Type the rule again.'
   }
   const parts = ruleParts(rule)
@@ -105,26 +120,31 @@ export function runRuleError(raw: string): string | null {
   if (known !== parts.tool) {
     return `\`${parts.tool}\` is not a tool's name as agents spell it. Write \`${known}\`.`
   }
-  if (RUN_WRITE_TOOLS.includes(known)) return writeRuleError(rule, parts.spec)
+  if (RUN_WRITE_TOOLS.includes(known)) {
+    const checked = checkFirst?.({ rule, tool: known, spec: parts.spec ?? '' })
+    return checked === undefined ? writeRuleError(rule, parts.spec) : checked
+  }
   if (parts.spec === undefined || !/^[^*:]/.test(parts.spec)) {
     return `\`${rule}\` lets a run start any command, and a command can write any file. Name the command: \`Bash(holi tasks list:*)\`.`
   }
   return null
 }
 
+export const runRuleError = (raw: string): string | null => ruleError(raw)
+
 export function runRuleReasonText(reason: string): string {
   return reason.replace(/`/g, '')
 }
 
-export function readAllowList(
-  raw: unknown,
-): { ok: true; allow: string[] } | { ok: false; error: string } {
+export type AllowList = { ok: true; allow: string[] } | { ok: false; error: string }
+
+export function readAllowList(raw: unknown, checkFirst?: WriteCheck): AllowList {
   const list = raw ?? []
   if (!Array.isArray(list)) return { ok: false, error: '`allow` must be a list of rules' }
   const allow: string[] = []
   for (const rule of list) {
     if (typeof rule !== 'string') return { ok: false, error: ONE_PER_ITEM }
-    const error = runRuleError(rule)
+    const error = ruleError(rule, checkFirst)
     if (error !== null) return { ok: false, error }
     allow.push(rule.trim())
   }

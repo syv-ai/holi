@@ -105,6 +105,17 @@ test('approval submits the exact displayed token and refreshes the row', async (
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
+test('a file-type rule names its reach beside it, and a folder rule does not', async () => {
+  reset()
+  const row = baseRow()
+  row.agent = { allow: ['Edit(notes/**)', 'Edit(**/*.meeting)'] }
+  openSettings(row)
+  fireEvent.click(await screen.findByRole('button', { name: 'Allow agent…' }))
+  const [folder, type] = within(screen.getByRole('dialog')).getAllByRole('listitem')
+  expect(folder!.querySelector('p')).toBeNull()
+  expect(type!.querySelector('p')).toHaveTextContent('.meeting')
+})
+
 test('declining leaves agent delegation untouched and the plugin switch on', async () => {
   reset()
   openSettings()

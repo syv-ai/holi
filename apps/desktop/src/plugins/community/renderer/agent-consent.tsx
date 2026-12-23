@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai'
 import { useState } from 'react'
-import { runRuleReasonText } from '@holi/shared'
+import { fileTypeOf, runRuleReasonText } from '@holi/shared'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -77,9 +77,22 @@ export function AgentConsent({
           <div>
             <p>Declared agent rules:</p>
             <ul className="mt-1 grid gap-1 list-disc pl-5">
-              {row.agent?.allow.map((rule, index) => (
-                <li key={`${index}:${rule}`}>{rule}</li>
-              ))}
+              {row.agent?.allow.map((rule, index) => {
+                const type = row.agentApproval?.refused ? null : fileTypeOf(rule)
+                return (
+                  <li key={`${index}:${rule}`}>
+                    {rule}
+                    {type !== null && (
+                      <p className="text-muted-foreground">
+                        A run may create and change every .{type} file in this vault without asking,
+                        in any folder, and everything inside a folder whose name ends in .{type}.
+                        This rule does not reach hidden files, .local. files or agent instruction
+                        files.
+                      </p>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           </div>
           {provider === 'pi' && (

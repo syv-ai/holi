@@ -170,4 +170,5 @@ protects these files when a run starts is held in
 
 A community plugin's manifest `agent.allow` is read by this check where a run is delegated, not
 where the manifest is parsed: see
-[ADR 0063](0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md).
+[ADR 0063](0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md). It may also
+name a file type: see [ADR 0073](0073-a-community-plugin-may-write-by-file-type.md).
