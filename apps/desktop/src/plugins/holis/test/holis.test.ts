@@ -2344,6 +2344,18 @@ describe('a file a Holi cannot read', () => {
     expect(written.join('\\n')).not.toContain('BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj')
   })
 
+  it('reports an archived credential occurrence even when the marked duplicate remains in memory', async () => {
+    const marked = '- 2026-09-01 · password: «redacted 10 chars»'
+    const plain = '- 2026-09-01 · password: a1B2c3D4e1'
+    await writeHoli({ memory: `${plain}\n${marked}\n${crowded(198)}` })
+    const answer = await remember(root, dir, { fact: 'new fact' }, today)
+    expect(
+      answer.redacted.some(
+        ({ file, line }) => file === 'memory/archive.md' && line.includes('redacted'),
+      ),
+    ).toBe(true)
+  })
+
   it('does not report an unchanged marked archive line as newly redacted', async () => {
     const marked = '- 2026-09-01 · password: «redacted 10 chars»'
     const plain = '- 2026-09-01 · password: a1B2c3D4e1'
