@@ -3,6 +3,8 @@ import type { GoogleAccountsManager } from '../main/accounts'
 import { GoogleApiError } from '../main/api'
 import { holdScheduledOnAccountChange, scheduledMailboxes } from '../main/scheduled-mailbox'
 import { ScheduledSendNotDispatched } from '../main/scheduled-send'
+import { GoogleSession } from '../main/session'
+import type { StoredGoogleAuth } from '../main/token-store'
 
 type Binding = NonNullable<Awaited<ReturnType<GoogleAccountsManager['bindingFor']>>>
 
@@ -97,6 +99,125 @@ describe('the mailbox a scheduled send goes out through', () => {
     })
     const mailbox = (await mailboxes('ada/vault', 'sub-1'))!
     await expect(mailbox.sendDraft('r1', () => {})).rejects.toBeInstanceOf(GoogleApiError)
+  })
+})
+
+describe('stopping the vault a scheduled send belongs to', () => {
+  const stop = new Error('vault stopped')
+  const never = () => new Promise<never>(() => {})
+
+  async function over(
+    session: { getAccessToken(): Promise<string> },
+    fetch: typeof globalThis.fetch,
+  ) {
+    const mailboxes = scheduledMailboxes({
+      accounts: {
+        bindingFor: async () =>
+          ({
+            session: { accountSub: 'sub-1', getAccessToken: () => session.getAccessToken() },
+            isCurrent: () => true,
+          }) as unknown as Binding,
+      },
+      fetch,
+    })
+    return (await mailboxes('ada/vault', 'sub-1'))!
+  }
+
+  it('gives up on a refresh it shares, and leaves it to the others waiting on it', async () => {
+    let auth: StoredGoogleAuth = {
+      sub: 'sub-1',
+      email: 'ada@syv.ai',
+      refreshToken: 'refresh',
+      accessToken: 'old',
+      expiresAt: 0,
+      scopes: [],
+    }
+    let answer!: (response: Response) => void
+    let refreshSignal: AbortSignal | null | undefined
+    const refresh = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
+      refreshSignal = init?.signal
+      return new Promise<Response>((resolve) => (answer = resolve))
+    })
+    const session = new GoogleSession({
+      account: {
+        read: () => auth,
+        generation: () => 0,
+        write: async (next) => {
+          auth = next
+        },
+        remove: async () => {},
+        expire: async () => {},
+      },
+      client: () => ({ id: 'client' }),
+      fetch: refresh,
+    })
+    const requests = vi.fn(never)
+    const mailbox = await over(session, requests)
+    const vault = new AbortController()
+    const other = session.getAccessToken()
+    const reading = mailbox.readDraft('r1', vault.signal)
+    const sending = mailbox.sendDraft('r1', () => {}, vault.signal)
+
+    vault.abort(stop)
+    await expect(reading).rejects.toBe(stop)
+    await expect(sending).rejects.toBeInstanceOf(ScheduledSendNotDispatched)
+    expect(refreshSignal?.aborted).toBe(false)
+
+    answer(Response.json({ access_token: 'new', expires_in: 3600 }))
+    expect(await other).toBe('new')
+    expect(auth.accessToken).toBe('new')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(requests).not.toHaveBeenCalled()
+  })
+
+  it.each(['the draft', 'an attachment of the draft'])('cancels reading %s', async (part) => {
+    const message = {
+      id: 'm-1',
+      payload: {
+        mimeType: 'multipart/mixed',
+        parts: [
+          { mimeType: 'text/plain', filename: 'plan.txt', body: { attachmentId: 'a-1', size: 4 } },
+        ],
+      },
+    }
+    const signals: (AbortSignal | null | undefined)[] = []
+    let asked!: () => void
+    const waiting = new Promise<void>((resolve) => (asked = resolve))
+    const mailbox = await over({ getAccessToken: async () => 'token' }, async (url, init) => {
+      if (part !== 'the draft' && !String(url).includes('/attachments/'))
+        return Response.json({ id: 'r1', message })
+      signals.push(init?.signal)
+      asked()
+      return never()
+    })
+    const vault = new AbortController()
+    const reading = mailbox.readDraft('r1', vault.signal)
+    await waiting
+
+    vault.abort(stop)
+    await expect(reading).rejects.toBe(stop)
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true])
+  })
+
+  it('never aborts a send that has left', async () => {
+    let answer!: (response: Response) => void
+    let left!: () => void
+    const dispatched = new Promise<void>((resolve) => (left = resolve))
+    let sendSignal: AbortSignal | null | undefined
+    const mailbox = await over({ getAccessToken: async () => 'token' }, (_url, init) => {
+      sendSignal = init?.signal
+      left()
+      return new Promise<Response>((resolve) => (answer = resolve))
+    })
+    const vault = new AbortController()
+    const sending = mailbox.sendDraft('r1', () => {}, vault.signal)
+    await dispatched
+
+    vault.abort(stop)
+    expect(sendSignal?.aborted).toBe(false)
+    answer(Response.json({ id: 'm-1' }))
+    await expect(sending).resolves.toBeUndefined()
+    expect(sendSignal?.aborted).toBe(false)
   })
 })
 
