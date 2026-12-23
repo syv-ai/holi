@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { constants, createReadStream } from 'node:fs'
-import { copyFile, mkdir, open, readdir, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, lstat, mkdir, open, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   addMemoryEntry,
@@ -191,8 +191,11 @@ const fail = (err: unknown): never => {
 const archivePath = (dir: string, name: string = MEMORY_ARCHIVE): string =>
   `${dir}/${MEMORY_TOPICS_DIR}/${name}.md`
 
+const archiveText = (archive: string, moved: readonly string[], date: string): string =>
+  redactAddedLines(archiveMemoryEntries(archive, moved, date), archive)
+
 const archivedSize = (archive: string, moved: readonly string[], date: string): number =>
-  Buffer.byteLength(archiveMemoryEntries(archive, moved, date))
+  Buffer.byteLength(archiveText(archive, moved, date))
 
 function archiveGroups(archive: string, moved: readonly string[], date: string): string[][] | null {
   const none = archivedSize('', [], date)
@@ -220,24 +223,46 @@ function archiveGroups(archive: string, moved: readonly string[], date: string):
   return groups
 }
 
-async function digestOf(abs: string): Promise<string | null> {
+async function digestOf(
+  abs: string,
+): Promise<{ digest: string; dev: number; ino: number } | 'occupied' | null> {
   try {
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(abs)) hash.update(chunk as Buffer)
-    return hash.digest('hex')
+    const entry = await lstat(abs)
+    if (!entry.isFile()) return 'occupied'
+    const file = await open(abs, READ_ONLY)
+    try {
+      const info = await file.stat()
+      if (!info.isFile() || info.dev !== entry.dev || info.ino !== entry.ino) return 'occupied'
+      const hash = createHash('sha256')
+      for await (const chunk of file.createReadStream({ autoClose: false })) {
+        hash.update(chunk as Buffer)
+      }
+      return { digest: hash.digest('hex'), dev: info.dev, ino: info.ino }
+    } finally {
+      await file.close()
+    }
   } catch (err) {
     if (codeOf(err) === 'ENOENT') return null
+    if (codeOf(err) === 'ELOOP') return 'occupied'
     throw err
   }
 }
 
 async function setArchiveAside(root: string, dir: string, date: string): Promise<void> {
   const archive = join(root, archivePath(dir))
-  const digest = await digestOf(archive)
+  const source = await digestOf(archive)
+  if (source === null || source === 'occupied')
+    throw new HoliFileFault(archivePath(dir), 'unwritable')
   for (let n = 1; ; n++) {
     const aside = join(root, archivePath(dir, memoryArchiveAside(date, n)))
     const taken = await digestOf(aside)
-    if (taken === digest) return
+    if (
+      taken !== null &&
+      taken !== 'occupied' &&
+      taken.digest === source.digest &&
+      (taken.dev !== source.dev || taken.ino !== source.ino)
+    )
+      return
     if (taken !== null) continue
     try {
       return await copyFile(archive, aside, constants.COPYFILE_EXCL)
@@ -286,15 +311,24 @@ async function archiveMoved(
   const groups = archiveGroups(over ? '' : text, rest, date)
   if (groups === null) throw new HoliFileFault(path, 'full')
   const [first = [], ...later] = over ? [[], ...groups] : groups
-  const last = later.pop()
+  const firstText = first.length > 0 ? archiveText(text, first, date) : undefined
+  const candidates = later.map((group) => archiveText('', group, date))
+  if (
+    [firstText, ...candidates].some(
+      (candidate) => candidate !== undefined && Buffer.byteLength(candidate) > FILE_MAX,
+    )
+  ) {
+    throw new HoliFileFault(path, 'full')
+  }
+  const last = candidates.pop()
   try {
-    if (first.length > 0) await write(root, path, archiveMemoryEntries(text, first, date))
+    if (firstText !== undefined) await write(root, path, firstText)
     if (last === undefined) return
     await setArchiveAside(root, dir, date)
-    for (const group of later) {
-      await addArchiveAside(root, dir, date, archiveMemoryEntries('', group, date))
+    for (const candidate of candidates) {
+      await addArchiveAside(root, dir, date, candidate)
     }
-    await write(root, path, archiveMemoryEntries('', last, date))
+    await write(root, path, last)
   } catch (err) {
     throw err instanceof HoliFileFault ? err : new HoliFileFault(path, 'unwritable')
   }

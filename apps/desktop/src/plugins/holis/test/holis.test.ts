@@ -1,5 +1,7 @@
 import {
   chmod,
+  link,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -1479,6 +1481,63 @@ describe('a file a Holi cannot read', () => {
       'archive.md',
     ])
     expect(await sizeOf(`memory/archive-${DATE}-2.md`)).toBe(Buffer.byteLength(oversized))
+  })
+
+  it('reuses an independent complete copy left by an interrupted rollover', async () => {
+    const line = '- 2026-01-01 · Nordlys pays in EUR\n'
+    const held = line.repeat(Math.ceil(FILE_MAX / Buffer.byteLength(line)))
+    expect(Buffer.byteLength(held)).toBeGreaterThan(FILE_MAX)
+    await writeFile(join(root, dir, 'memory/archive.md'), held)
+    await writeFile(join(root, dir, `memory/archive-${DATE}.md`), held)
+    await writeHoli({ memory: crowded(OVER_BUDGET) })
+
+    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+
+    expect(await memoryFiles()).toEqual([`archive-${DATE}.md`, 'archive.md'])
+    expect(await readFile(join(root, dir, `memory/archive-${DATE}.md`), 'utf8')).toBe(held)
+    expect(await readFile(join(root, dir, 'memory/archive.md'), 'utf8')).toContain('fact 0')
+    expect(await memoryText()).toContain('Prices in DKK')
+  })
+
+  it.each(['symlink', 'hardlink', 'directory'] as const)(
+    'retains all old facts in a regular independent archive when today’s name is a %s',
+    async (kind) => {
+      const filler = '- 2026-01-02 · filler\n'
+      const full = `- 2026-01-01 · Nordlys pays in EUR\n${filler.repeat((FILE_MAX - 64) / Buffer.byteLength(filler))}`
+      const archive = join(root, dir, 'memory/archive.md')
+      const aside = join(root, dir, `memory/archive-${DATE}.md`)
+      await writeFile(archive, full)
+      if (kind === 'symlink') await symlink('archive.md', aside)
+      else if (kind === 'hardlink') await link(archive, aside)
+      else await mkdir(aside)
+      await writeHoli({ memory: crowded(OVER_BUDGET) })
+
+      await remember(root, dir, { fact: 'Prices in DKK' }, today)
+
+      const retained = join(root, dir, `memory/archive-${DATE}-2.md`)
+      expect((await lstat(retained)).isFile()).toBe(true)
+      expect(await readFile(retained, 'utf8')).toContain(full.trimEnd())
+      expect((await stat(retained)).ino).not.toBe((await stat(archive)).ino)
+      expect(await readFile(archive, 'utf8')).not.toContain('Nordlys')
+      expect(await memoryText()).toContain('Prices in DKK')
+    },
+  )
+
+  it('redacts a legacy credential only when appending changes its serialized line', async () => {
+    const unchanged = '- 2026-01-01 · db postgres://app:legacy123@db.example/unchanged'
+    const changed = '- 2026-01-02 · db postgres://app:changed123@db.example/changed'
+    await writeFile(join(root, dir, 'memory/archive.md'), `${unchanged}\n${changed}   \n`)
+    await writeHoli({ memory: crowded(OVER_BUDGET) })
+
+    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+
+    const archive = await readFile(join(root, dir, 'memory/archive.md'), 'utf8')
+    expect(archive).toContain(unchanged)
+    expect(archive).not.toContain('changed123')
+    expect(archive).toContain('postgres://app:«redacted')
+    expect(archive).toContain('fact 0')
+    expect(Buffer.byteLength(archive)).toBeLessThanOrEqual(FILE_MAX)
+    expect(await memoryText()).toContain('Prices in DKK')
   })
 
   it('keeps an archive that was set aside read only to the commands that write a topic', async () => {
