@@ -11,9 +11,8 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MEMORY_MAX_LINES } from '@holi/shared'
+import { archivedMemoryLine, MEMORY_MAX_LINES } from '@holi/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { MEMORY_MAX_LINES } from '@holi/shared'
 import { jsonFileStore } from '../../../main/plugin-api'
 import { holiCapabilities } from '../main/capabilities'
 import {
@@ -1167,7 +1166,8 @@ describe('a file a Holi cannot read', () => {
       })
 
       it('archives no line twice when a refused remember is tried again', async () => {
-        await writeHoli({ memory: crowded(OVER_BUDGET) })
+        const twice = '- 2026-08-01 · db postgres://app:hunter2@db.example/x\n'.repeat(2)
+        await writeHoli({ memory: `${twice}${crowded(OVER_BUDGET)}` })
         const refused = () =>
           expect(remember(root, dir, { fact: 'Prices in DKK' }, today)).rejects.toMatchObject(
             fault('unwritable', `${dir}/MEMORY.md`),
@@ -1183,6 +1183,10 @@ describe('a file a Holi cannot read', () => {
         const all = await facts()
         expect(all).toHaveLength(OVER_BUDGET)
         expect(new Set(all).size).toBe(OVER_BUDGET)
+        const archive = await readFile(join(root, dir, 'memory/archive.md'), 'utf8')
+        const credentials = archive.split('\n').filter((line) => line.includes(' · db '))
+        expect(credentials).toHaveLength(2)
+        expect(credentials.filter((line) => line.includes('hunter2'))).toEqual([])
       })
     },
   )
@@ -1379,6 +1383,67 @@ describe('a file a Holi cannot read', () => {
       expect(await recall(root, dir, topic)).toContain('Nordlys')
     }
     expect(await memoryFiles()).toEqual(topics.map((topic) => `${topic}.md`).sort())
+  })
+
+  it('moves no credential into an archive in plain, however many archives the move takes', async () => {
+    const secret = 'postgres://app:hunter2@db.example/x'
+    const line = (n: number) => `- 2026-09-01 · db ${n} ${secret}\n`
+    const count = Math.floor((0.9 * FILE_MAX) / Buffer.byteLength(line(1000)))
+    const filler = '- 2026-01-02 · filler\n'
+    await writeFile(
+      join(root, dir, 'memory/archive.md'),
+      filler.repeat((FILE_MAX - 64) / Buffer.byteLength(filler)),
+    )
+    await writeHoli({ memory: Array.from({ length: count }, (_, n) => line(n)).join('') })
+    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+    const names = await memoryFiles()
+    expect(names.length).toBeGreaterThan(1)
+    const archived = (
+      await Promise.all(names.map((name) => readFile(join(root, dir, 'memory', name), 'utf8')))
+    )
+      .flatMap((text) => text.split('\n'))
+      .filter((text) => text.includes(' · db '))
+    const kept = (await memoryText()).split('\n').filter((text) => text.includes(' · db '))
+    expect(archived).toHaveLength(count - kept.length)
+    expect(archived.filter((text) => text.includes('hunter2'))).toEqual([])
+    expect(archived.filter((text) => !text.includes('«redacted'))).toEqual([])
+  })
+
+  it('measures a move as it will be written, when a mark is longer than its secret', async () => {
+    const lines = Array.from({ length: OVER_BUDGET }, (_, n) => `- 2026-09-01 · fact ${n} token=a`)
+    const moved = lines.slice(0, OVER_BUDGET + 1 - MEMORY_MAX_LINES)
+    const plain = Buffer.byteLength(
+      moved.map((text) => `${archivedMemoryLine(text, DATE)}\n`).join(''),
+    )
+    const filler = '- 2026-01-02 · filler\n'
+    const start = '- 2026-01-03 · '
+    const target = FILE_MAX - plain - 8
+    const fillers = Math.floor((target - 64) / Buffer.byteLength(filler))
+    const pad = target - fillers * Buffer.byteLength(filler) - Buffer.byteLength(start) - 1
+    const held = `${filler.repeat(fillers)}${start}${'z'.repeat(pad)}\n`
+    expect(Buffer.byteLength(held)).toBe(target)
+    await writeFile(join(root, dir, 'memory/archive.md'), held)
+    await writeHoli({ memory: `${lines.join('\n')}\n` })
+    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+    const names = await memoryFiles()
+    expect(names.length).toBeGreaterThan(1)
+    for (const name of names) {
+      const text = await readFile(join(root, dir, 'memory', name), 'utf8')
+      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(FILE_MAX)
+      expect(text).not.toContain('token=a')
+    }
+    const all = await facts()
+    expect(all).toHaveLength(OVER_BUDGET)
+    expect(new Set(all).size).toBe(OVER_BUDGET)
+  })
+
+  it('still takes a report from the run of a Holi whose soul has since grown too large', async () => {
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await writeHoli({ soul: oversized })
+    expect((await statuses())['proposal']).toBe('invalid')
+    await expect(holis.report(vault(), 'proposal', 'job1', 'Done', false)).resolves.toMatchObject({
+      jobId: 'job1',
+    })
   })
 })
 

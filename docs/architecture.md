@@ -619,11 +619,11 @@ execute declarations. Its process/profile containment remains the execution secu
 boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
 Holi's memory commands and a Holi's page refuse a `SOUL.md`, `MEMORY.md` or note over 256 KB and
-write no text over it; the refusal names the file by its vault-relative path. A soul that cannot
-be read lists that Holi as invalid with the reason and leaves the others as they are. A run
-starts on what its prompt keeps of the first 256 KB of a larger memory and is told the file is
-over. A full `memory/archive.md` is kept as a dated note the commands only read. See
-[ADR 0060](adr/0060-a-holi-file-fault-stays-with-its-holi.md).
+write no text over it, measured after redaction; the refusal names the file by its
+vault-relative path. A soul that cannot be read lists that Holi as invalid with the reason and
+leaves the others as they are. A run starts on what its prompt keeps of the first 256 KB of a
+larger memory and is told the file is over. A full `memory/archive.md` is kept as a dated note
+the commands only read. See [ADR 0060](adr/0060-a-holi-file-fault-stays-with-its-holi.md).
 
 Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
 their own Holi's memory through the Holi commands. Main redacts newly added lines with the

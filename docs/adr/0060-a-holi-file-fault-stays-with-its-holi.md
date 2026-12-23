@@ -148,6 +148,14 @@ its own reason, and its soul is not read. Every other Holi lists and runs as bef
 **`write` refuses text over `FILE_MAX`.** It refuses with kind `full` before it writes, so
 `remember --topic` and `revise` leave a topic note as it was when the new text would not fit.
 
+**Redaction comes before the size is measured.** `writeMemory` redacts the added lines
+([ADR 0058](0058-one-secret-detector-and-memory-redaction-in-main.md)) and hands the result to
+`write`, which holds the one size refusal: `writeMemory` and `holis.save` have none of their own.
+`remember` redacts the lines it moves (`redactedLines`) before `archiveMoved` measures, groups and
+writes them, so no moved line reaches an archive in plain and a mark longer than its secret is
+counted. It measures what stays in `MEMORY.md` as `writeMemory` will write it. A retry recognises
+a moved line by its redacted, archived form.
+
 **`remember` decides its refusals before its first write.** With the lines to move known, it
 refuses with kind `full` for `MEMORY.md` when what stays would not fit, and `archiveMoved` refuses
 with kind `full` for `memory/archive.md` when one of the lines would not fit an empty archive.
@@ -222,9 +230,3 @@ Known limits:
 - A `MEMORY.md` with a dated line that fits no archive refuses every `remember` that has to move
   that line, until a person shortens it.
 - A `holi.yaml` that cannot be opened is still left out of the list, as before.
-- `holis.save` keeps its own refusal for a text over the limit, ahead of the one in `write`.
-- Redaction of memory writes (the open change that adds `redactAddedLines`) has to reach the moved
-  lines before `archiveMoved` gets them. `archiveMoved` measures the lines it is given and writes
-  them with `write`, so lines redacted afterwards would be written to the dated archives in
-  plain, and a mark longer than its secret would make a group that was measured to fit refuse.
-  The same goes for what stays in `MEMORY.md`, which is measured before it is written.
