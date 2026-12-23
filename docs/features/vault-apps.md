@@ -91,7 +91,8 @@ The plugin boundary and capability rationale is recorded in
   of the agent; the Files menu leaves it out on a row whose folder an app cannot be made in
   (`appParentRefusal` in `packages/shared/src/app-bundle.ts`: inside a `.app` folder or the
   agent's own folders, or a name that could not be told to the agent exactly), the same function
-  main refuses by. The one dialog (`NewAppDialog`, mounted in the shell) has one field. Text
+  main refuses by. The + and ⋯ above the tree are not about a row: with such a folder selected
+  they ask for the vault's root. The one dialog (`NewAppDialog`, mounted in the shell) has one field. Text
   that shows nothing starts nothing, Enter starts and Shift+Enter breaks the line. What is
   written is a draft kept in memory for the vault: Cancel, Esc and a later New app from any
   door keep it, a second New app while the dialog is open changes nothing, and it goes when the
@@ -105,7 +106,10 @@ The plugin boundary and capability rationale is recorded in
   reads this machine's default from the vault's settings
   ([agent sessions](agent-sessions.md)); the session keeps that agent's own permission
   prompts. A refusal from either call, or a start that throws, shows on the dialog's footer
-  with the text kept. The first turn (`newAppPrompt` in `shared/new-app-prompt.ts`, called in
+  with the text kept. The field is read-only while a start is under way. When the vault was
+  switched during the start and stopping the session could not be confirmed, a toast in the
+  vault it was started in says it may still be running and offers to open it, until it is
+  opened or the toast is closed. The first turn (`newAppPrompt` in `shared/new-app-prompt.ts`, called in
   main) holds the person's words as data inside a `<request>` block with a random id, a tag of
   that name inside them defused, and the folder as a quoted identifier
   ([ADR 0070](../adr/0070-new-app-is-a-request-to-the-agent.md)). `holi apps init` still

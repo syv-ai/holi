@@ -3,6 +3,7 @@ import { expect, test, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { act, fireEvent, render, screen, within } from '@/test/render'
 import type { AskResult, RendererPlugin } from '@/plugin-api/types'
+import { Toaster } from '@/components/ui/sonner'
 import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
 import { NewAppDialog } from '../new-app-dialog'
@@ -15,7 +16,9 @@ type Make = (remote: string, ask: { parent: string; ask: string }) => Promise<Ma
 
 const MAX = 120
 
-function agent(start: Start): RendererPlugin {
+type Show = (args: { session: string; live: boolean }) => Promise<AskResult>
+
+function agent(start: Start, show: Show): RendererPlugin {
   return {
     info: { id: 'stand-in', label: 'Stand-in', default: true },
     agent: {
@@ -24,7 +27,7 @@ function agent(start: Start): RendererPlugin {
       targets: atom({ sessions: [], default: 'new' }),
       ask: atom(null, async () => ({ ok: true as const })),
       start: atom(null, (_get, _set, args) => start(args)),
-      show: atom(null, async () => ({ ok: true as const })),
+      show: atom(null, (_get, _set, args) => show(args)),
       runs: {
         files: atom({}),
         reviewed: atom({}),
@@ -53,16 +56,18 @@ function mount({
   plugin = true,
   parent,
   start = vi.fn<Start>(async () => ({ ok: true })),
+  show = vi.fn<Show>(async () => ({ ok: true })),
   make = vi.fn<Make>(async (remote, ask) => ({ ok: true, prompt: promptOf(remote, ask) })),
 }: {
   plugin?: boolean
   parent?: string
   start?: ReturnType<typeof vi.fn<Start>>
+  show?: ReturnType<typeof vi.fn<Show>>
   make?: ReturnType<typeof vi.fn<Make>>
 } = {}) {
   const store = createStore()
   store.set(activeRemoteAtom, 'syv-ai/site')
-  store.set(installedPluginsAtom, [agent(start)])
+  store.set(installedPluginsAtom, [agent(start, show)])
   store.set(coreContributionAtom, {
     rail: [],
     claims: [],
@@ -80,9 +85,10 @@ function mount({
     <Provider store={store}>
       <Door parent={parent} />
       <NewAppDialog />
+      <Toaster />
     </Provider>,
   )
-  return { store, start, make }
+  return { store, start, show, make }
 }
 
 async function open() {
@@ -137,7 +143,7 @@ test('a text past the bound is kept whole, says so, and cannot start', async () 
   expect(make).not.toHaveBeenCalled()
 
   await userEvent.clear(field())
-  await userEvent.paste('x'.repeat(MAX))
+  await userEvent.paste(`${'x'.repeat(MAX)}   `)
   expect(within(dialog).queryByRole('alert')).toBeNull()
   expect(within(dialog).getByRole('button', { name: 'Start session' })).toBeEnabled()
 })
@@ -267,7 +273,7 @@ test('a start that throws stays open with the text', async () => {
   expect(field()).toHaveValue('a burndown')
 })
 
-test('while the session starts, a second Enter starts no other and Escape does not close', async () => {
+test('while the session starts, the field takes no text it would lose, a second Enter starts no other and Escape does not close', async () => {
   let done: (result: AskResult) => void = () => {}
   const start = vi.fn<Start>(
     () =>
@@ -279,21 +285,71 @@ test('while the session starts, a second Enter starts no other and Escape does n
   const dialog = await open()
   await userEvent.type(field(), 'a burndown{Enter}')
   await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1))
-  await userEvent.type(field(), '{Enter}')
+  await userEvent.type(field(), ' and two{Enter}')
   await userEvent.keyboard('{Escape}')
   expect(start).toHaveBeenCalledTimes(1)
+  expect(field()).toHaveValue('a burndown')
+  expect(field()).toHaveFocus()
   expect(dialog).toBeInTheDocument()
   await act(async () => done({ ok: true }))
   await vi.waitFor(() => expect(dialog).not.toBeInTheDocument())
 })
 
-test('a vault switch closes the dialog and drops the request', async () => {
+test('a vault switch closes the dialog, drops the request and keeps the text for its vault', async () => {
   const { store } = mount()
   const dialog = await open()
   await userEvent.type(field(), 'a burndown')
   act(() => store.set(activeRemoteAtom, 'syv-ai/other'))
   await vi.waitFor(() => expect(dialog).not.toBeInTheDocument())
   expect(store.get(newAppRequestAtom)).toBeNull()
+
+  act(() => store.set(activeRemoteAtom, 'syv-ai/site'))
+  await open()
+  expect(field()).toHaveValue('a burndown')
+})
+
+const toasts = () =>
+  [...document.querySelectorAll<HTMLElement>('[data-sonner-toast]')].filter(
+    (toast) => toast.dataset.removed !== 'true',
+  )
+
+test('a session that may still run after a vault switch is told in its own vault until it is opened', async () => {
+  let done: (result: AskResult) => void = () => {}
+  const start = vi.fn<Start>(
+    () =>
+      new Promise<AskResult>((resolve) => {
+        done = resolve
+      }),
+  )
+  const { store, show } = mount({ start })
+  const dialog = await open()
+  await userEvent.type(field(), 'a burndown{Enter}')
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1))
+  act(() => store.set(activeRemoteAtom, 'syv-ai/other'))
+  await vi.waitFor(() => expect(dialog).not.toBeInTheDocument())
+  await act(async () =>
+    done({ ok: false, message: 'unconfirmed', cleanupUnconfirmed: true, sessionId: 'survivor' }),
+  )
+  expect(toasts()).toHaveLength(0)
+
+  act(() => store.set(activeRemoteAtom, 'syv-ai/site'))
+  await vi.waitFor(() => expect(toasts()).toHaveLength(1))
+  act(() => store.set(activeRemoteAtom, 'syv-ai/other'))
+  await vi.waitFor(() => expect(toasts()).toHaveLength(0))
+  act(() => store.set(activeRemoteAtom, 'syv-ai/site'))
+  await vi.waitFor(() => expect(toasts()).toHaveLength(1))
+
+  show.mockResolvedValueOnce({ ok: false, message: 'refused' })
+  const action = () => toasts().flatMap((t) => [...t.querySelectorAll('[data-action]')])
+  fireEvent.click(action()[0]!)
+  await vi.waitFor(() => expect(toasts()).toHaveLength(2))
+  expect(show).toHaveBeenCalledWith({ session: 'survivor', live: true })
+
+  fireEvent.click(action()[0]!)
+  await vi.waitFor(() => expect(action()).toHaveLength(0))
+  act(() => store.set(activeRemoteAtom, 'syv-ai/other'))
+  act(() => store.set(activeRemoteAtom, 'syv-ai/site'))
+  expect(action()).toHaveLength(0)
 })
 
 test("an answer for a vault that was left says nothing in the next vault's dialog", async () => {

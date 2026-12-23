@@ -107,12 +107,21 @@ a real folder at exactly that path; a link and another spelling of its case are 
 
 **The door does not offer what main would refuse without the disk.** The Files menu reads
 the same `appParentRefusal` and leaves New app out on such a row, so the person is not
-asked to write a request that cannot start. Main keeps every check.
+asked to write a request that cannot start. The + and ⋯ menus above the tree are not about a
+row: with such a folder selected they ask for the vault's root, as the other doors do. Main
+keeps every check.
 
 **What is written is kept until it starts.** The text is a draft per vault, in memory.
 Cancel, Esc and reopening from any door keep it; a second New app while the dialog is open
-changes nothing; a started session clears it. The dialog says when the text is past the
+changes nothing; a started session clears it. The field is read-only while a start is under
+way, so nothing is typed that the session did not get. The dialog says when the text is past the
 bound and by how much, and does not cut it.
+
+**A session that may still run is told in its vault.** A vault switch during the start makes the
+agent's service stop the session. When it cannot confirm the stop, the answer is kept for the
+vault it was started in, in memory, and a toast there says so and offers to open the session,
+as Mail's catch-up does. Unlike catch-up, another start is not held back: New app can be asked
+for many apps, and the dialog has no way to stop a session.
 
 **The person's text is data.** `newAppPrompt` (`src/plugins/apps/shared/new-app-prompt.ts`)
 puts it in a `<request>` block whose opening and closing tags carry the same random id
@@ -137,8 +146,8 @@ Cancel; it does not survive the restart some of the agents' own words ask for.
 A refusal that needs the disk (the folder was removed, or is a link) still comes after the
 writing. The way on is Cancel and New app from another row; the draft comes along.
 
-A folder whose name holds a character that does not show, or starts or ends with a space,
-has no New app in the Files menu until it is renamed.
+A row whose folder's path holds a character that does not show, or as a whole starts or ends
+with a space, has no New app in the Files menu until the folder is renamed.
 
 `agent.start` with no agent named now starts the vault's default, for every caller. The
 callers that name none are the agent's service: New app, the skills update, Google's mail

@@ -1368,21 +1368,54 @@ test('New app is not offered on a folder an app cannot live in', async () => {
   act(() =>
     store.set(snapshotAtom, {
       ...store.get(snapshotAtom)!,
-      dirs: ['kunder', 'Draft.app'],
+      dirs: ['kunder', 'Draft.app', 'Q3\u200Bplan'],
       docs: [
         ...store.get(snapshotAtom)!.docs,
         { path: 'Draft.app/notes.md', title: 'notes', updatedAt: '2026-10-23T10:00:00Z' },
       ] as never,
     }),
   )
-  fireEvent.contextMenu(await screen.findByText('Draft.app'))
-  await screen.findByRole('menuitem', { name: 'New folder' })
-  expect(screen.queryByRole('menuitem', { name: 'New app' })).toBeNull()
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+  for (const refused of ['Draft.app', 'Q3\u200Bplan']) {
+    fireEvent.contextMenu(await screen.findByText(refused))
+    await screen.findByRole('menuitem', { name: 'New folder' })
+    expect(screen.queryByRole('menuitem', { name: 'New app' })).toBeNull()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  }
 
   fireEvent.contextMenu(await screen.findByText('kunder'))
   expect(await screen.findByRole('menuitem', { name: 'New app' })).toBeInTheDocument()
 })
+
+test.each(['New', 'More file actions'])(
+  'New app in the header menu %s asks for the selected folder, or the vault root where no app can live',
+  async (menu) => {
+    const { store } = mount()
+    offerNewApp(store)
+    act(() =>
+      store.set(snapshotAtom, {
+        ...store.get(snapshotAtom)!,
+        dirs: ['kunder', 'Draft.app'],
+        docs: [
+          ...store.get(snapshotAtom)!.docs,
+          { path: 'Draft.app/notes.md', title: 'notes', updatedAt: '2026-10-23T10:00:00Z' },
+        ] as never,
+      }),
+    )
+    for (const [selected, parent] of [
+      ['kunder', 'kunder'],
+      ['Draft.app', ''],
+    ] as const) {
+      fireEvent.click(await screen.findByText(selected))
+      await userEvent.click(screen.getByRole('button', { name: menu }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
+      await waitFor(() =>
+        expect(store.get(newAppRequestAtom)).toEqual({ remote: 'mara/notes', parent }),
+      )
+      act(() => store.set(newAppRequestAtom, null))
+    }
+  },
+)
 
 test('the New menu has no New app while the apps plugin gives no prompt', async () => {
   mount()

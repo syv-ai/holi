@@ -1,5 +1,5 @@
 import { showsNothing } from '@holi/shared'
-import { useAtom, useAtomValue } from 'jotai'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -20,11 +20,18 @@ import { useVimField } from '@/hooks/use-vim-field'
 import { useAgentService } from '@/state/agent-service'
 import { surfacesAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
-import { newAppDraftAtom, newAppRequestAtom, type NewAppRequest } from './new-app-request'
+import {
+  newAppDraftAtom,
+  newAppRequestAtom,
+  newAppSurvivorsAtom,
+  type NewAppRequest,
+} from './new-app-request'
+import { useSurvivingSessionToast } from './use-surviving-session-toast'
 
 export function NewAppDialog(): React.JSX.Element {
   const [request, setRequest] = useAtom(newAppRequestAtom)
   const [drafts, setDraft] = useAtom(newAppDraftAtom)
+  const setSurvivor = useSetAtom(newAppSurvivorsAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const newPrompt = useAtomValue(surfacesAtom).get('app')?.newPrompt
   const agent = useAgentService()
@@ -33,6 +40,7 @@ export function NewAppDialog(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [sent, setSent] = useState<string | null>(null)
   const live = useRef<NewAppRequest | null>(null)
+  useSurvivingSessionToast()
   const asking = request !== null && request.remote === remote ? request : null
   const stale = request !== null && request.remote !== remote
   const text = sent ?? (shown === null ? '' : (drafts[shown.remote] ?? ''))
@@ -65,7 +73,14 @@ export function NewAppDialog(): React.JSX.Element {
       if (!made.ok) return made.message
       if (live.current !== asked) return null
       const started = await agent.start({ name: ask, prompt: made.prompt })
-      return started.ok ? null : `Couldn't start the session. ${started.message}`
+      if (started.ok) return null
+      if (started.cleanupUnconfirmed) {
+        setSurvivor({
+          remote: asked.remote,
+          survivor: { message: started.message, sessionId: started.sessionId },
+        })
+      }
+      return `Couldn't start the session. ${started.message}`
     } catch (err) {
       return `Couldn't start the session. ${err instanceof Error ? err.message : String(err)}`
     }
@@ -114,6 +129,7 @@ export function NewAppDialog(): React.JSX.Element {
             <Textarea
               id="new-app-ask"
               autoFocus
+              readOnly={busy || sent !== null}
               value={text}
               placeholder="A dashboard of this month's spending, by category"
               {...vim.vimFieldProps}

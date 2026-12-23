@@ -856,8 +856,10 @@ export function FilesSection({
     return item.isFolder() && !browsable.has(target) ? target : parentOf(target)
   }
 
-  const newActionsOf = (target: string | null): MenuAction[] => {
+  const newActionsOf = (target: string | null, from: 'row' | 'header'): MenuAction[] => {
     const parent = newParent(target)
+    const appParent =
+      appParentRefusal(parent) === null ? parent : from === 'header' ? '' : undefined
     return newActions({
       creates,
       remote: files.remote,
@@ -883,10 +885,10 @@ export function FilesSection({
             )
         },
         newApp:
-          newApp === undefined || appParentRefusal(parent) !== null
+          newApp === undefined || appParent === undefined
             ? undefined
             : () => {
-                newAppNext.current = parent
+                newAppNext.current = appParent
               },
       },
     })
@@ -1006,7 +1008,7 @@ export function FilesSection({
             <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={openRenameOnClose}>
               <DropdownMenuActions
                 actions={[
-                  ...newActionsOf(focused?.getId() ?? null),
+                  ...newActionsOf(focused?.getId() ?? null, 'header'),
                   ...(hasAgents
                     ? ([
                         {
@@ -1040,7 +1042,7 @@ export function FilesSection({
             <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={openRenameOnClose}>
               <DropdownMenuActions
                 actions={[
-                  ...newActionsOf(focused?.getId() ?? null),
+                  ...newActionsOf(focused?.getId() ?? null, 'header'),
                   { kind: 'separator' },
                   ...viewMenu,
                   { kind: 'item', label: 'Catch up', run: () => onOpen(CATCH_UP_KEY) },
@@ -1314,7 +1316,7 @@ export function FilesSection({
           <ContextMenuContent className="w-52" onCloseAutoFocus={openRenameOnClose}>
             {menuTarget !== null ? <ContextMenuActions actions={rowActionsOf(menuTarget)} /> : null}
             <ContextMenuActions
-              actions={[...newActionsOf(menuTarget), { kind: 'separator' }, ...viewMenu]}
+              actions={[...newActionsOf(menuTarget, 'row'), { kind: 'separator' }, ...viewMenu]}
             />
           </ContextMenuContent>
         </ContextMenu>
