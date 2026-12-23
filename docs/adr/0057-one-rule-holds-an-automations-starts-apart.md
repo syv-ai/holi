@@ -67,6 +67,10 @@ and how it went. Older records do not hold the clock moment a run was started fo
   schedule. New successful clock runs instead record their actual due occurrence in the
   additive `scheduledAt` field, including late runs. Only older records missing that field
   use reconstruction from the current schedule as a compatibility fallback.
+- Treat every older record without a stored moment as a late run. This avoids inferring
+  whether it was on time, but can cost an automation written for every five minutes one
+  moment after the update. The compatibility fallback is retained only for records missing
+  `scheduledAt`; a new record never reinterprets its occurrence after an edit.
 - Milliseconds or clock minutes. The check runs every 30 seconds, so a moment is found some
   seconds after its time. A `cron` line names minutes, so gaps are counted in whole minutes.
 - Run now: let it through, or hold it to the floor. Every capability is told which door it was
@@ -126,7 +130,13 @@ use the separate, strictly-less-than-120-seconds spacing rule.
 One function in `automations/main/scheduler.ts`, `refusalOf`, answers whether an automation may
 start now, and why not: the previous run is working, it is waiting on the person, or the floor.
 `fire`, which every start goes through, asks it before it stops an idle previous session, so a
-refused start stops nothing. The router no longer holds any part of the rule.
+refused start stops nothing. Stopping that session and confirming approval take time, and
+an idle session can go back to work or the clock can move meanwhile. After those awaited
+prerequisites, `fire` reads the current automation, provider, Holi and account readiness,
+approved state and sessions again. It asks the refusal rule with one fresh admission time;
+nothing is awaited between that final question and launch. That time is the run record's
+`at`, the automation's `lastRun`, the time in the session name and prompt, and the basis
+for the next start. The router no longer holds any part of the rule.
 
 A batch of events is asked about in that one place too. The check only asks the trigger router
 whether a batch is due and hands the start to `fire`. `fire` asks `refusalOf` with a fresh read of
@@ -135,9 +145,9 @@ after that answer, the stop of an idle previous session and the approval check h
 right before it launches. After awaited prerequisites, final admission samples fresh time and
 live sessions, checks ownership and awake continuity, rechecks missed-run eligibility for
 clock starts, and asks the refusal rule again. A successful record's `at` and `lastRun` use
-that same admission time. Suspension after dispatch does not cancel launch ownership. An event start that `fire` refuses changes nothing: no record, no
-`lastRun`, and the batch stays held with whatever was heard since. It is asked about again at
-every check.
+that same admission time. Suspension after dispatch does not cancel launch ownership.
+An event start that `fire` refuses changes nothing: no record, no `lastRun`, and the batch
+stays held with whatever was heard since. It is asked about again at every check.
 
 The parser's check of one `cron` line stays as it was, as early feedback.
 
@@ -209,9 +219,9 @@ unconfirmed automation receives no new events or interest, does not sweep or mov
 watermark, and cannot launch. Its batch becomes routable only when the same account approval
 is verified again. Confirmed missing accounts, disabled or invalid schedules, changed provider
 or Holi approval, and detach discard held causes. Changing another automation's approval
-resets only that automation and does not prune an unrelated unconfirmed batch. For an unchanged, verified approval, a batch is lost only with a start that got as far as
-launching. A launch that failed leaves a failed record that
-names the events. A start cancelled while it launched, by turning the automation off or changing
+resets only that automation and does not prune an unrelated unconfirmed batch. For an
+unchanged, verified approval, a batch is lost only with a start that got as far as launching.
+A launch that failed leaves a failed record that names the events. A start cancelled while it launched, by turning the automation off or changing
 its approval, discards them as that change does anyway. So does a start whose approval could not
 be read again after the launch, and a started run whose record could not be written.
 

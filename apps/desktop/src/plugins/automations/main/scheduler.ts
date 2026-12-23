@@ -14,6 +14,7 @@ import {
   onTimeMoment,
   parseScheduleFile,
   quoteIdentifier,
+  runStart,
   scheduleApprovalText,
   scheduleFileNameError,
   scheduleFileText,
@@ -279,10 +280,8 @@ const sessionOf = (
 ): SessionSummary | undefined =>
   run?.jobId === undefined ? undefined : sessions.find((s) => s.id === run.jobId)
 
-const startOf = (trigger: RunTrigger, at: Date, moment: number | null): RunStart => ({
-  at: at.getTime(),
-  moment: trigger === 'schedule' ? moment : null,
-})
+const startOf = (trigger: RunTrigger, at: Date, moment: number | null): RunStart =>
+  runStart(at.getTime(), trigger === 'schedule' ? (moment ?? undefined) : undefined)
 
 function refusalOf(
   def: ScheduleDef,
@@ -643,11 +642,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const admittedNow = (): boolean =>
       launchOwned() && (scheduled === undefined || (awake && continuity === scheduled.continuity))
     const def = entry.parsed.def
+    let previous: RunRecord | undefined
     const stillApproved = async (): Promise<boolean> => {
-      if (!def.on.some((trigger) => trigger.source === 'mail' || trigger.source === 'calendar'))
-        return true
       const current = (await readAll(vault)).find((candidate) => candidate.path === entry.path)
       const state = (await stateOf(vault.remote))[entry.path]
+      previous = latestStarted(state?.runs ?? [])
       return (
         launchOwned() &&
         current !== undefined &&
@@ -655,8 +654,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         fingerprint(current as ValidEntry) === fingerprint(entry)
       )
     }
-    let at = now()
     const state = (await stateOf(vault.remote))[entry.path]
+    let at = now()
     if (!admittedNow())
       return {
         at: at.toISOString(),
@@ -664,7 +663,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         outcome: 'skipped',
         message: 'Schedule was cancelled.',
       }
-    const previous = latestStarted(state?.runs ?? [])
+    previous = latestStarted(state?.runs ?? [])
     const recordRun = async (record: RunRecord): Promise<RunRecord> => {
       try {
         await changeState(
