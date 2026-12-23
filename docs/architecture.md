@@ -667,14 +667,16 @@ Holi memory is presented to runs as fenced notes, and the memory commands that w
 only a run main has on record, for that run's own Holi; a person writes on the Holi's page or in
 the file. Main redacts newly added lines with the
 shared secret detector and checks final serialized size before atomic publication; existing
-occurrences already on disk stay unchanged. These best-effort credential-shape rules are not
+occurrences already on disk stay unchanged. A memory command answers the lines it redacted, as
+written, so a run can say a fact another way. These best-effort credential-shape rules are not
 universal data-loss prevention. This isolation is provider-dependent, not a sandbox: main
 relies on the job identity supplied by the CLI, refuses a run in a lifecycle interval it cannot
 account for, and sends Pi no allow rules. The `holi` script takes that identity from `HOLI_JOB`,
 which Holi sets for a run it starts on Pi, and otherwise from Claude Code's `$CLAUDE_JOB_DIR`; a
 Codex run reaches no Holi command. See [agent memory](features/agent-memory.md),
 [ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md),
-[ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md) and
+[ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md),
+[ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md) and
 [ADR 0069](adr/0069-holi-names-the-job-of-a-run-it-starts-on-pi.md).
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main

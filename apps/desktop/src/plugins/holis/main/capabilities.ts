@@ -27,6 +27,7 @@ import {
   saveFile,
   search,
   type HoliFiles,
+  type MemoryWrite,
 } from './memory'
 
 export const HOLI_NAMESPACES = ['holis'] as const
@@ -121,6 +122,23 @@ function runParam(raw: unknown): { holi: string; args: HoliRunArgs } {
 }
 
 const hitLine = (h: MemoryHit): string => `${h.file}\t${h.line}`
+
+const REDACTED_NEXT =
+  'What looked like a credential in your fact was replaced before the line was saved. If it was none, say it another way with revise.'
+
+const memoryWriteLines = ({ said, redacted, more, rephrase }: MemoryWrite): string =>
+  [
+    said,
+    ...redacted.map((r) => ['redacted', r.given ? 'given' : 'older', r.file, r.line].join('\t')),
+    ...(more > 0 ? [`redacted\tmore\t${more}`] : []),
+    ...(rephrase === null
+      ? []
+      : [
+          rephrase.topic === null
+            ? REDACTED_NEXT
+            : `${REDACTED_NEXT} Add --topic "${rephrase.topic}".`,
+        ]),
+  ].join('\n')
 
 export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
   const now = deps.now ?? (() => new Date())
@@ -284,14 +302,14 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
           ...(topic === undefined ? {} : { topic }),
         }
       },
-      run: async (ctx, { holi, job, ...args }): Promise<string> => {
+      run: async (ctx, { holi, job, ...args }): Promise<MemoryWrite> => {
         return deps.holis.writing(vaultOf(ctx), holi, { by: 'run', job }, async (dir) => {
           const out = await remember(ctx.root, dir, args, now())
           deps.changed(ctx.remote)
           return out
         })
       },
-      text: (s: string) => s,
+      text: memoryWriteLines,
     }),
 
     'holis.revise': cap({
@@ -313,14 +331,14 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
           ...(topic === undefined ? {} : { topic }),
         }
       },
-      run: async (ctx, { holi, job, ...args }): Promise<string> => {
+      run: async (ctx, { holi, job, ...args }): Promise<MemoryWrite> => {
         return deps.holis.writing(vaultOf(ctx), holi, { by: 'run', job }, async (dir) => {
           const out = await revise(ctx.root, dir, args, now())
           deps.changed(ctx.remote)
           return out
         })
       },
-      text: (s: string) => s,
+      text: memoryWriteLines,
     }),
 
     'holis.forget': cap({
@@ -341,14 +359,14 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
           ...(topic === undefined ? {} : { topic }),
         }
       },
-      run: async (ctx, { holi, job, ...args }): Promise<string> => {
+      run: async (ctx, { holi, job, ...args }): Promise<MemoryWrite> => {
         return deps.holis.writing(vaultOf(ctx), holi, { by: 'run', job }, async (dir) => {
           const out = await forget(ctx.root, dir, args)
           deps.changed(ctx.remote)
           return out
         })
       },
-      text: (s: string) => s,
+      text: memoryWriteLines,
     }),
 
     'holis.recall': cap({
