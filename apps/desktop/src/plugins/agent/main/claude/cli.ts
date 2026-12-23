@@ -4,6 +4,7 @@ import {
   delimiterFor,
   execProgram,
   isRunnable,
+  JOB_ENV,
   nodeFallbackDir,
   resolveBin,
   toolPath,
@@ -17,8 +18,11 @@ export interface AgentEnvOpts {
   binDir?: string | null
   commandsDir?: string | null
   configDir?: string | null
+  job?: string
   platform?: NodeJS.Platform
 }
+
+const HOLI_OWNED_ENV = new Set(['HOLI_BIN', JOB_ENV])
 
 export function buildAgentEnv(
   base: NodeJS.ProcessEnv,
@@ -42,14 +46,14 @@ export function buildAgentEnv(
   delete env.HOLI_BRIDGE_TOKEN
   for (const key of Object.keys(env)) {
     if (
-      key === 'HOLI_BIN' ||
-      ((opts.platform ?? process.platform) === 'win32' && key.toUpperCase() === 'HOLI_BIN')
+      HOLI_OWNED_ENV.has((opts.platform ?? process.platform) === 'win32' ? key.toUpperCase() : key)
     )
       delete env[key]
   }
   delete env.CLAUDE_CONFIG_DIR
   if (opts.configDir) env.CLAUDE_CONFIG_DIR = opts.configDir
   if (opts.binDir) env.HOLI_BIN = join(opts.binDir, 'holi')
+  if (opts.job) env[JOB_ENV] = opts.job
   const platform = opts.platform ?? process.platform
   return withPath(
     env,

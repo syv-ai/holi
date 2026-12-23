@@ -13,7 +13,7 @@ const PARENT_SESSION_ENV = [
 
 export function buildPiEnv(
   base: NodeJS.ProcessEnv,
-  opts: { binDir?: string | null } = {},
+  opts: { binDir?: string | null; job?: string } = {},
 ): Record<string, string> {
   const env = buildAgentEnv(base, opts)
   for (const key of PARENT_SESSION_ENV) delete env[key]

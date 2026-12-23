@@ -291,7 +291,7 @@ export { readVaultEnv } from './vault/dotenv'
 import type { SafeStorageLike } from './github/token-store'
 export type { SafeStorageLike } from './github/token-store'
 export { installedInfos } from './plugin-host/installed'
-export { shellJobId, shellReadBridgeEnv } from './bridge/env-file'
+export { JOB_ENV, shellJobId, shellReadBridgeEnv } from './bridge/env-file'
 export { mimeFor, webMimeFor } from './vault/asset-protocol'
 
 export { createSplitFocusInput } from './split-focus-input'

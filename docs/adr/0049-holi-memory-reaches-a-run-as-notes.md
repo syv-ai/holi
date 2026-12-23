@@ -186,6 +186,7 @@ Known limits:
 - On Pi neither half applies. Holi sends a Pi run no allow rules, and the Pi run's environment
   carries no `$CLAUDE_JOB_DIR`, so its `holi` commands name no job. A Pi run of one Holi can write
   another Holi's memory. This change does not alter Pi.
+  [ADR 0069](0069-holi-names-the-job-of-a-run-it-starts-on-pi.md) gives a Pi run a job to name.
 - On Codex the memory rules are passed over by `vaultSandbox` and any other `holi` command in a
   run's rules refuses the run, with the message that the sandbox has no network to reach Holi.
 - `holis.report` is unchanged: it is still allowed for any Holi id and lands on the Holi's latest

@@ -21,7 +21,7 @@ import { admitAgentSessions, createOwnedOperationTracker } from '../main/host/se
 import { createCommunityAgentDelegation } from '../../community/main/agent-delegation'
 import type { PrivateRouteHandler } from '../../../main/plugin-api'
 import type { CapabilityContext } from '../../../main/capabilities/registry'
-import { inspectPosixOwnership, ownedProcessDrain } from '../../../main/plugin-api'
+import { inspectPosixOwnership, JOB_ENV, ownedProcessDrain } from '../../../main/plugin-api'
 import { posixFixtureLedger } from '../../../../test/fixtures/posix-fixture-ledger'
 import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
@@ -1182,6 +1182,26 @@ describe('Pi background runs', () => {
       if (previousModel === undefined) delete process.env.PI_MODEL
       else process.env.PI_MODEL = previousModel
     }
+  })
+
+  it('names each run its own job, whatever job Holi itself was started in', async () => {
+    const rpc = fake()
+    let childEnv: NodeJS.ProcessEnv | undefined
+    const manager = createPiBackground({
+      bin: () => '/usr/bin/pi',
+      env: () => ({ PATH: '/usr/bin', [JOB_ENV]: 'ffff0000' }),
+      spawn: (_bin, _args, options) => {
+        childEnv = options.env
+        return rpc.child
+      },
+      bracket: () => {},
+      changed: () => {},
+    })
+    manager.setVault('owner/vault', '/vault')
+    const started = await manager.launch({ name: 'x', prompt: 'x' })
+    expect(started).toMatchObject({ ok: true })
+    expect(childEnv?.[JOB_ENV]).toBe(started.ok ? started.sessionId : undefined)
+    await manager.leave()
   })
 
   it('reports process startup failures and aborts live jobs when the vault leaves', async () => {

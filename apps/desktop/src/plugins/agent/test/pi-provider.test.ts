@@ -3,6 +3,7 @@ import { NOT_INSTALLED, piProvider } from '../main/pi'
 import { withPreset } from '../main/harness/registry'
 import type { Harness } from '../main/harness/record'
 import { buildPiEnv } from '../main/pi/env'
+import { JOB_ENV } from '../../../main/plugin-api'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
@@ -275,6 +276,10 @@ describe('the Pi provider', () => {
       'Review this vault',
     ])
     expect(pi.terminal(TARGET, { prompt: '--help' })?.args.slice(-2)).toEqual(['--', '--help'])
+  })
+
+  it('names no job for a session Holi did not start as a run', () => {
+    expect(buildPiEnv({ PATH: '/usr/bin', [JOB_ENV]: 'ffff0000' })[JOB_ENV]).toBeUndefined()
   })
 
   it('strips inherited Pi session state but preserves user config and Holi PATH', () => {

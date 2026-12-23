@@ -392,7 +392,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     try {
       if (invalidated) return { ok: false as const, message: 'No vault is open.' }
       const binDir = deps.binDir?.()
-      env = buildPiEnv(deps.env?.(binDir) ?? process.env, { binDir })
+      env = buildPiEnv(deps.env?.(binDir) ?? process.env, { binDir, job: id })
     } catch (error) {
       return refused(error)
     }
