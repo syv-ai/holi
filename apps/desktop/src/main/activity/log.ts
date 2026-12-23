@@ -1,3 +1,5 @@
+import { replaceSecrets, replaceUrlUserinfo } from '@holi/shared'
+
 export type ActivityChannel = 'git' | 'sync' | 'agent' | 'plugins' | 'app'
 
 export type ActivityLevel = 'info' | 'warn' | 'error'
@@ -36,9 +38,8 @@ const ACTIVITY_CAPACITY = 2000
 
 const MAX_DETAIL = 4000
 
-export function scrubSecrets(text: string): string {
-  return text
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, '$1***@')
+function scrubLogRules(text: string): string {
+  return replaceUrlUserinfo(text, () => '***')
     .replace(
       /([?&](?:access_token|refresh_token|client_secret|api_key|token|code)=)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^&#\s]+)/gi,
       '$1***',
@@ -62,6 +63,10 @@ export function scrubSecrets(text: string): string {
         return scrubbedQuery ? match : `${key}=***`
       },
     )
+}
+
+export function scrubSecrets(text: string): string {
+  return replaceSecrets(scrubLogRules(text), () => '***')
 }
 
 export function createActivityLog(

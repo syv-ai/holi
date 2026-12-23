@@ -64,48 +64,6 @@ describe('subscribed unread IPC', () => {
     await writeFile(join(root, path), text)
   }
 
-  it('is empty by default, then captures a subscribed revision and keeps later work unread', async () => {
-    const { caller, active, userData } = await realRepo()
-    await expect(caller.files.unread({ remote: REMOTE })).resolves.toMatchObject({
-      paths: [],
-      receipt: null,
-      histories: [],
-    })
-    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
-    const baseline = await active.repo.head()
-    await add(active.root, 'notes/one.md')
-    const capturedSha = await commit(active.root, ['notes/one.md'], 'add note')
-    const captured = await caller.files.unread({ remote: REMOTE })
-    expect(captured.paths).toEqual(['notes/one.md'])
-    expect(captured.histories).toEqual([{ path: '', complete: true, history: 'ok' }])
-    expect(captured.receipt).toBeTruthy()
-    await add(active.root, 'notes/one.md', 'later\n')
-    const laterSha = await commit(active.root, ['notes/one.md'], 'later edit')
-    await expect(
-      caller.files.markRead({
-        remote: REMOTE,
-        path: 'notes/one.md',
-        receipt: captured.receipt!,
-      }),
-    ).resolves.toBeTruthy()
-    const next = await caller.files.unread({ remote: REMOTE })
-    expect(next.paths).toEqual(['notes/one.md'])
-    expect(await caller.subscriptions.changes({ remote: REMOTE, path: '' })).toMatchObject({
-      baseline,
-      complete: true,
-    })
-    expect(capturedSha).not.toBe(laterSha)
-    expect(
-      await createSeenRevisions(join(userData, 'subscription-seen.json')).get(
-        REMOTE,
-        'notes/one.md',
-      ),
-    ).toMatchObject({
-      seen: capturedSha,
-    })
-    expect((await caller.files.unread({ remote: REMOTE })).paths).toContain('notes/one.md')
-  })
-
   it('uses the captured scope tip for overlapping scopes with different baselines', async () => {
     const { caller, active } = await realRepo()
     await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })

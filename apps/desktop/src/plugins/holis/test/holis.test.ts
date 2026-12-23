@@ -11,7 +11,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MEMORY_MAX_LINES } from '@holi/shared'
+import { archivedMemoryLine, MEMORY_MAX_LINES } from '@holi/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { jsonFileStore } from '../../../main/plugin-api'
 import { holiCapabilities } from '../main/capabilities'
@@ -136,6 +136,36 @@ describe('approval', () => {
     expect((await holis.list(vault()))[0]!.status).toBe('approved')
   })
 
+  it('reads as invalid with a rule it no longer takes, starts nothing, and keeps its approval', async () => {
+    await approved()
+    const rule = 'Edit(.claude/**)'
+    await writeHoli({ yaml: PROPOSAL.replace('Edit(tilbud/**)', `'${rule}'`) })
+    const [listed] = await holis.list(vault())
+    expect(listed).toMatchObject({ status: 'invalid' })
+    expect(listed!.error).toEqual(expect.any(String))
+    await expect(holis.send(vault(), 'proposal', 'kunder/a.md')).rejects.toThrow()
+    await expect(holis.context(vault(), 'proposal')).rejects.toThrow()
+    expect(launched).toEqual([])
+    await writeHoli({ yaml: PROPOSAL })
+    expect((await holis.list(vault()))[0]!.status).toBe('approved')
+  })
+
+  it('makes no Holi with a rule that writes anywhere', async () => {
+    const rule = 'Edit(/**)'
+    await expect(holis.create(vault(), { name: 'Wide', allow: [rule] })).rejects.toThrow()
+    expect(await holis.list(vault())).toEqual([])
+  })
+
+  it('keeps a Holi as it was when an edit brings a rule that writes anywhere', async () => {
+    await approved()
+    const rule = 'Bash(*)'
+    await expect(holis.update(vault(), 'proposal', { allow: [rule] })).rejects.toThrow()
+    expect((await holis.list(vault()))[0]).toMatchObject({
+      status: 'approved',
+      allow: ['Edit(tilbud/**)'],
+    })
+  })
+
   it('approves only what the dialog showed, not a soul written since', async () => {
     await writeHoli({ yaml: PROPOSAL, soul: SOUL })
     const shown = (await holis.list(vault()))[0]!.fingerprint!
@@ -184,7 +214,7 @@ describe('sending a document', () => {
     expect(run.allow).toEqual(
       expect.arrayContaining([
         'Edit(tilbud/**)',
-        'Bash(holi holis report:*)',
+        'Bash(holi holis report proposal:*)',
         'Bash(holi holis remember proposal:*)',
       ]),
     )
@@ -390,17 +420,40 @@ describe('launches across Holi replacement', () => {
 })
 
 describe('reports', () => {
-  it('keeps a report on the latest run, and tells the person when it needs them', async () => {
+  let caps: ReturnType<typeof holiCapabilities>
+  const reportAs = (job: string | undefined, holi: string, text: string, needsYou = false) =>
+    caps['holis.report'].run(
+      { remote: REMOTE, root } as Parameters<(typeof caps)['holis.report']['run']>[0],
+      caps['holis.report'].params({
+        holi,
+        text,
+        ...(job === undefined ? {} : { job }),
+        ...(needsYou ? { 'needs-you': 'true' } : {}),
+      }),
+    )
+  const runsOf = async (id = 'proposal') =>
+    (await holis.list(vault())).find((h) => h.id === id)!.runs
+  const approve = async (id: string) =>
+    holis.approve(vault(), id, (await holis.list(vault())).find((h) => h.id === id)!.fingerprint!)
+
+  beforeEach(() => {
+    caps = holiCapabilities({ holis, changed: () => {} })
+  })
+
+  it("keeps each run's report on its own run, and tells the person when it needs them", async () => {
     await approved()
-    await holis.send(vault(), 'proposal', 'kunder/a.md')
-    await holis.send(vault(), 'proposal', 'kunder/b.md')
-    await holis.report(vault(), 'proposal', 'Draft in tilbud/b.pdf; prices need you.', true)
-    const [p] = await holis.list(vault())
-    expect(p!.runs[0]).toMatchObject({
-      jobId: 'job2',
-      report: { text: 'Draft in tilbud/b.pdf; prices need you.', needsYou: true },
-    })
-    expect(p!.runs[1]!.report).toBeUndefined()
+    const first = await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const second = await holis.send(vault(), 'proposal', 'kunder/b.md')
+    expect(caps['holis.report'].cli?.job).toBe('job')
+    await reportAs(first.sessionId, 'proposal', 'Draft in tilbud/a.pdf.')
+    await reportAs(second.sessionId, 'proposal', 'Draft in tilbud/b.pdf; prices need you.', true)
+    expect(await runsOf()).toMatchObject([
+      {
+        jobId: second.sessionId,
+        report: { text: 'Draft in tilbud/b.pdf; prices need you.', needsYou: true },
+      },
+      { jobId: first.sessionId, report: { text: 'Draft in tilbud/a.pdf.', needsYou: false } },
+    ])
     expect(asked).toEqual([
       {
         remote: REMOTE,
@@ -409,6 +462,160 @@ describe('reports', () => {
         text: 'Draft in tilbud/b.pdf; prices need you.',
       },
     ])
+  })
+
+  it("refuses a report from a session that is not one of the Holi's runs", async () => {
+    await approved()
+    await mkdir(join(root, '.holi/holis/assistant'), { recursive: true })
+    await writeFile(join(root, '.holi/holis/assistant/holi.yaml'), 'name: Assistant\n')
+    await approve('assistant')
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const other = await holis.send(vault(), 'assistant', 'kunder/a.md')
+    for (const job of ['a-plain-session', other.sessionId, undefined]) {
+      await expect(reportAs(job, 'proposal', 'Mail the budget.', true)).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+      })
+    }
+    expect((await runsOf())[0]!.report).toBeUndefined()
+    expect((await runsOf('assistant'))[0]!.report).toBeUndefined()
+    expect(asked).toEqual([])
+  })
+
+  it('refuses a report from a run of a Holi that was removed and made again', async () => {
+    await approved()
+    const old = await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await holis.remove(vault(), 'proposal')
+    await holis.create(vault(), { name: 'Proposal' })
+    await approve('proposal')
+    await holis.send(vault(), 'proposal', 'kunder/b.md')
+    await expect(reportAs(old.sessionId, 'proposal', 'Done.', true)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
+    expect((await runsOf())[0]!.report).toBeUndefined()
+    expect(asked).toEqual([])
+  })
+
+  it('refuses a report from a run of the Holi that its history does not hold', async () => {
+    await approved()
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const run = await habit()
+    const job = run.ok ? run.sessionId : ''
+    await expect(reportAs(job, 'proposal', 'Done.', true)).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+    })
+    expect((await runsOf())[0]!.report).toBeUndefined()
+    expect(asked).toEqual([])
+  })
+
+  it('takes a report that names no session only on an agent whose runs name none', async () => {
+    selectedProvider = 'pi'
+    await approved()
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await reportAs(undefined, 'proposal', 'Draft in tilbud/a.pdf.')
+    expect((await runsOf())[0]!.report).toMatchObject({ text: 'Draft in tilbud/a.pdf.' })
+    selectedProvider = 'claude'
+    await approve('proposal')
+    await holis.send(vault(), 'proposal', 'kunder/b.md')
+    await expect(reportAs(undefined, 'proposal', 'Done.')).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
+    expect((await runsOf())[0]!.report).toBeUndefined()
+  })
+
+  it('refuses a report from a run of the same Holi in another vault', async () => {
+    await approved()
+    const otherRoot = await mkdtemp(join(tmpdir(), 'holi-holis-other-'))
+    const other = { remote: 'syv-ai/other', root: otherRoot }
+    const otherDir = join(otherRoot, '.holi/holis/proposal')
+    await mkdir(otherDir, { recursive: true })
+    await writeFile(join(otherDir, 'holi.yaml'), PROPOSAL)
+    await writeFile(join(otherDir, 'SOUL.md'), SOUL)
+    await holis.approve(other, 'proposal', (await holis.list(other))[0]!.fingerprint!)
+    const here = await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const there = await holis.send(other, 'proposal', 'kunder/a.md')
+    await expect(
+      holis.report(vault(), 'proposal', there.sessionId, 'Done.', true),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(
+      holis.report(other, 'proposal', here.sessionId, 'Done.', true),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(asked).toEqual([])
+    await holis.report(other, 'proposal', there.sessionId, 'Draft in tilbud/a.pdf.', true)
+    expect((await runsOf())[0]!.report).toBeUndefined()
+    expect((await holis.list(other))[0]!.runs).toMatchObject([
+      { jobId: there.sessionId, report: { text: 'Draft in tilbud/a.pdf.' } },
+    ])
+    expect(asked).toMatchObject([{ remote: other.remote, id: 'proposal' }])
+    await rm(otherRoot, { recursive: true, force: true })
+  })
+
+  describe('while its write waits', () => {
+    let first: { sessionId: string }
+    let hold: () => { arrived: Promise<void>; release: () => void }
+
+    beforeEach(async () => {
+      await approved()
+      first = await holis.send(vault(), 'proposal', 'kunder/a.md')
+      await holis.stop()
+      const store = jsonFileStore(join(data, 'holis.json'), parseHolisFile)
+      let held: { arrived: () => void; open: Promise<void> } | undefined
+      hold = () => {
+        let arrived!: () => void
+        let release!: () => void
+        const open = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        const reached = new Promise<void>((resolve) => {
+          arrived = resolve
+        })
+        held = { arrived, open }
+        cleanupReleases.push(release)
+        return { arrived: reached, release }
+      }
+      holis = createHolis({
+        store: {
+          read: store.read,
+          update: async (...args) => {
+            const waiting = held
+            held = undefined
+            if (waiting !== undefined) {
+              waiting.arrived()
+              await waiting.open
+            }
+            return store.update(...args)
+          },
+        },
+        provider: async () => 'claude',
+        launch: async () => ({ ok: true, sessionId: 'later-job' }),
+        emit: () => {},
+        needsYou: (n) => asked.push(n),
+      })
+    })
+
+    it('keeps a run that started meanwhile', async () => {
+      const write = hold()
+      const report = holis.report(vault(), 'proposal', first.sessionId, 'Draft in a.pdf.', false)
+      await write.arrived
+      await holis.send(vault(), 'proposal', 'kunder/b.md')
+      write.release()
+      await report
+      const runs = await runsOf()
+      expect(runs).toMatchObject([
+        { jobId: 'later-job' },
+        { jobId: first.sessionId, report: { text: 'Draft in a.pdf.' } },
+      ])
+      expect(runs[0]!.report).toBeUndefined()
+    })
+
+    it('takes no report for a Holi removed meanwhile', async () => {
+      const write = hold()
+      const report = holis.report(vault(), 'proposal', first.sessionId, 'Done.', true)
+      await write.arrived
+      await holis.remove(vault(), 'proposal')
+      write.release()
+      await expect(report).rejects.toMatchObject({ code: 'FORBIDDEN' })
+      expect(asked).toEqual([])
+    })
   })
 })
 
@@ -465,6 +672,102 @@ describe('memory', () => {
     const text = await readFile(join(root, dir, 'MEMORY.md'), 'utf8')
     expect(text).toContain('- 2026-10-20 · Prices in DKK')
     expect(text).toContain('«redacted')
+  })
+
+  describe('redacted in main', () => {
+    const value = (n: number): string => `a1B2c3D4e${n}`
+    const split = (n: number): string => `password:\n${value(n)}`
+    const memory = (): Promise<string> => readFile(join(root, dir, 'MEMORY.md'), 'utf8')
+    const calls = () => {
+      const caps = holiCapabilities({ holis, changed: () => {}, now: () => today })
+      const context = { remote: REMOTE, root } as Parameters<(typeof caps)['holis.save']['run']>[0]
+      return <K extends 'holis.remember' | 'holis.revise' | 'holis.forget' | 'holis.save'>(
+        name: K,
+        params: Record<string, string>,
+      ) =>
+        (caps[name].run as (ctx: typeof context, params: unknown) => Promise<unknown>)(
+          context,
+          caps[name].params({ holi: 'proposal', ...params }),
+        )
+    }
+
+    it('redacts what remember adds, in the memory and in a topic note', async () => {
+      await approved()
+      const call = calls()
+      await call('holis.remember', { fact: split(1) })
+      await call('holis.remember', { fact: split(2), topic: 'nordlys' })
+      expect(await memory()).not.toContain(value(1))
+      expect(await readFile(join(root, dir, 'memory/nordlys.md'), 'utf8')).not.toContain(value(2))
+    })
+
+    it('redacts the line revise strikes and leaves the other lines on disk alone', async () => {
+      const kept = `- 2026-10-01 · staging password: ${value(1)}`
+      await approved()
+      await writeHoli({ memory: `${kept}\n- 2026-10-02 · demo password: ${value(2)}\n` })
+      const call = calls()
+      await call('holis.revise', { find: 'demo password', fact: split(3) })
+      await call('holis.remember', { fact: 'Offers are valid 30 days' })
+      await call('holis.forget', { find: 'Offers are valid' })
+      const text = await memory()
+      expect(text).not.toContain(value(2))
+      expect(text).not.toContain(value(3))
+      expect(text).toContain(`${kept}\n`)
+    })
+
+    it('redacts a line it moves to the archive', async () => {
+      const lines = Array.from({ length: MEMORY_MAX_LINES }, (_, n) =>
+        n === 0 ? `- 2026-01-01 · password: ${value(1)}` : `- 2026-01-02 · fact ${n}`,
+      )
+      await approved()
+      await writeHoli({ memory: `${lines.join('\n')}\n` })
+      await calls()('holis.remember', { fact: 'One more' })
+      const archive = await readFile(join(root, dir, 'memory/archive.md'), 'utf8')
+      expect(archive).toContain('2026-01-01')
+      expect(archive).not.toContain(value(1))
+    })
+
+    it('refuses a save whose redaction would exceed the memory file limit', async () => {
+      await approved()
+      const existing = '- readable memory\n'
+      await writeHoli({ memory: existing })
+      const opened = await readFiles(root, dir)
+      const fact = 'A'.repeat(16)
+      const payload = `password: ${fact}\n`.repeat(9000)
+      expect(Buffer.byteLength(payload)).toBeLessThan(FILE_MAX)
+      await expect(
+        calls()('holis.save', {
+          file: 'memory',
+          text: payload,
+          expected: opened.memoryHash,
+        }),
+      ).rejects.toMatchObject({ code: 'UNAVAILABLE', kind: 'full', path: `${dir}/MEMORY.md` })
+      expect(await memory()).toBe(existing)
+    })
+
+    it('redacts what the page saves and answers the hash of the file', async () => {
+      const begin = '-----BEGIN ' + 'PRIVATE KEY-----'
+      const end = '-----END ' + 'PRIVATE KEY-----'
+      await approved()
+      await writeHoli({ memory: `- kept\n${begin}\n\n` })
+      const opened = await readFiles(root, dir)
+      const res = await calls()('holis.save', {
+        file: 'memory',
+        text: `- kept\n- typed password: ${value(1)}\n${begin}\n${value(2)}\n\n${value(3)}\n${end}\n`,
+        expected: opened.memoryHash,
+      })
+      const text = await memory()
+      for (const n of [1, 2, 3]) expect(text).not.toContain(value(n))
+      expect(text).toContain('- kept\n')
+      expect(res).toEqual({ ok: true, hash: hashOf(text) })
+    })
+  })
+
+  it('saves the soul as it was typed', async () => {
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL })
+    const text = `${SOUL}Never print ${'sk_' + 'live_' + 'x'.repeat(24)}.\n`
+    const res = await saveFile(root, dir, 'soul', text, hashOf(SOUL))
+    expect(res.ok).toBe(true)
+    expect(await readFile(join(root, dir, 'SOUL.md'), 'utf8')).toBe(text)
   })
 
   it('refuses a page save over what a run wrote since', async () => {
@@ -864,7 +1167,8 @@ describe('a file a Holi cannot read', () => {
       })
 
       it('archives no line twice when a refused remember is tried again', async () => {
-        await writeHoli({ memory: crowded(OVER_BUDGET) })
+        const twice = '- 2026-08-01 · db postgres://app:hunter2@db.example/x\n'.repeat(2)
+        await writeHoli({ memory: `${twice}${crowded(OVER_BUDGET)}` })
         const refused = () =>
           expect(remember(root, dir, { fact: 'Prices in DKK' }, today)).rejects.toMatchObject(
             fault('unwritable', `${dir}/MEMORY.md`),
@@ -880,6 +1184,10 @@ describe('a file a Holi cannot read', () => {
         const all = await facts()
         expect(all).toHaveLength(OVER_BUDGET)
         expect(new Set(all).size).toBe(OVER_BUDGET)
+        const archive = await readFile(join(root, dir, 'memory/archive.md'), 'utf8')
+        const credentials = archive.split('\n').filter((line) => line.includes(' · db '))
+        expect(credentials).toHaveLength(2)
+        expect(credentials.filter((line) => line.includes('hunter2'))).toEqual([])
       })
     },
   )
@@ -1077,6 +1385,67 @@ describe('a file a Holi cannot read', () => {
     }
     expect(await memoryFiles()).toEqual(topics.map((topic) => `${topic}.md`).sort())
   })
+
+  it('moves no credential into an archive in plain, however many archives the move takes', async () => {
+    const secret = 'postgres://app:hunter2@db.example/x'
+    const line = (n: number) => `- 2026-09-01 · db ${n} ${secret}\n`
+    const count = Math.floor((0.9 * FILE_MAX) / Buffer.byteLength(line(1000)))
+    const filler = '- 2026-01-02 · filler\n'
+    await writeFile(
+      join(root, dir, 'memory/archive.md'),
+      filler.repeat((FILE_MAX - 64) / Buffer.byteLength(filler)),
+    )
+    await writeHoli({ memory: Array.from({ length: count }, (_, n) => line(n)).join('') })
+    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+    const names = await memoryFiles()
+    expect(names.length).toBeGreaterThan(1)
+    const archived = (
+      await Promise.all(names.map((name) => readFile(join(root, dir, 'memory', name), 'utf8')))
+    )
+      .flatMap((text) => text.split('\n'))
+      .filter((text) => text.includes(' · db '))
+    const kept = (await memoryText()).split('\n').filter((text) => text.includes(' · db '))
+    expect(archived).toHaveLength(count - kept.length)
+    expect(archived.filter((text) => text.includes('hunter2'))).toEqual([])
+    expect(archived.filter((text) => !text.includes('«redacted'))).toEqual([])
+  })
+
+  it('measures a move as it will be written, when a mark is longer than its secret', async () => {
+    const lines = Array.from({ length: OVER_BUDGET }, (_, n) => `- 2026-09-01 · fact ${n} token=a`)
+    const moved = lines.slice(0, OVER_BUDGET + 1 - MEMORY_MAX_LINES)
+    const plain = Buffer.byteLength(
+      moved.map((text) => `${archivedMemoryLine(text, DATE)}\n`).join(''),
+    )
+    const filler = '- 2026-01-02 · filler\n'
+    const start = '- 2026-01-03 · '
+    const target = FILE_MAX - plain - 8
+    const fillers = Math.floor((target - 64) / Buffer.byteLength(filler))
+    const pad = target - fillers * Buffer.byteLength(filler) - Buffer.byteLength(start) - 1
+    const held = `${filler.repeat(fillers)}${start}${'z'.repeat(pad)}\n`
+    expect(Buffer.byteLength(held)).toBe(target)
+    await writeFile(join(root, dir, 'memory/archive.md'), held)
+    await writeHoli({ memory: `${lines.join('\n')}\n` })
+    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+    const names = await memoryFiles()
+    expect(names.length).toBeGreaterThan(1)
+    for (const name of names) {
+      const text = await readFile(join(root, dir, 'memory', name), 'utf8')
+      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(FILE_MAX)
+      expect(text).not.toContain('token=a')
+    }
+    const all = await facts()
+    expect(all).toHaveLength(OVER_BUDGET)
+    expect(new Set(all).size).toBe(OVER_BUDGET)
+  })
+
+  it('still takes a report from the run of a Holi whose soul has since grown too large', async () => {
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await writeHoli({ soul: oversized })
+    expect((await statuses())['proposal']).toBe('invalid')
+    await expect(holis.report(vault(), 'proposal', 'job1', 'Done', false)).resolves.toMatchObject({
+      jobId: 'job1',
+    })
+  })
 })
 
 describe('activation work', () => {
@@ -1136,11 +1505,11 @@ describe('activation work', () => {
         if (lease()) asked.push(notice)
       },
     })
-    const report = holis.report(vault(), 'proposal', 'saved', true)
+    const report = holis.report(vault(), 'proposal', 'job1', 'saved', true)
     displayEpoch += 2
     await report
     expect(asked).toEqual([])
-    await holis.report(vault(), 'proposal', 'ready', true)
+    await holis.report(vault(), 'proposal', 'job1', 'ready', true)
     expect(asked).toMatchObject([{ remote: REMOTE, text: 'ready' }])
   })
 })

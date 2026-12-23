@@ -41,27 +41,17 @@ jobs:
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/holi-desktop-deps"
-          mkdir -p "$root/packages" "$root/extracted" "$root/lists/partial" "$root/cache/archives/partial"
+          mkdir -p "$root/packages/partial" "$root/extracted" "$root/lists/partial" "$root/cache"
           printf 'Dir::State::lists "%s/lists"; Dir::Cache "%s/cache"; Debug::NoLocking "true";' "$root" "$root" > "$root/apt.conf"
           export APT_CONFIG="$root/apt.conf"
           apt-get update
-          (
-            cd "$root/packages"
-            apt-get download xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libxres1 libx11-dev libx11-6 libxcb1 gcc iproute2 libstartup-notification0 libobrender32v5 libobt2v5 libimlib2 libxdo3 libpangoxft-1.0-0 xterm libutempter0 libxaw7 libxmu6
-            dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' | awk '$1 == "ii" {sub(/:.*/, "", $2); print $2}' | sort -u > "$root/installed-packages"
-            apt-cache depends --recurse --no-recommends --no-suggests --no-breaks --no-conflicts --no-replaces --no-enhances xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libxres1 libx11-dev libx11-6 libxcb1 gcc iproute2 libstartup-notification0 libobrender32v5 libobt2v5 libimlib2 libxdo3 libpangoxft-1.0-0 xterm libutempter0 libxaw7 libxmu6 | awk '/^[[:alnum:]][[:alnum:]+.-]*$/ {print}' | sort -u > "$root/dependency-names"
-            : > "$root/missing-packages"
-            while IFS= read -r package; do
-              grep -Fxq "$package" "$root/installed-packages" || printf '%s\n' "$package" >> "$root/missing-packages"
-            done < "$root/dependency-names"
-            while IFS= read -r package; do
-              apt-cache show "$package" >/dev/null 2>&1 || { printf 'Unresolved dependency package: %s\n' "$package" >&2; exit 1; }
-            done < "$root/missing-packages"
-            if [ -s "$root/missing-packages" ]; then xargs -r apt-get download < "$root/missing-packages"; fi
-          )
-          for package in "$root"/packages/*.deb; do dpkg-deb -x "$package" "$root/extracted"; done
-          printf '%s\n' "$root/extracted/usr/bin" "$root/extracted/usr/sbin" >> "$GITHUB_PATH"
-          printf 'LD_LIBRARY_PATH=%s/extracted/usr/lib/x86_64-linux-gnu:%s/extracted/lib/x86_64-linux-gnu:%s/extracted/usr/lib/x86_64-linux-gnu/pulseaudio\n' "$root" "$root" "$root" >> "$GITHUB_ENV"
+          apt-get --download-only --yes --no-install-recommends -o Dir::Cache::archives="$root/packages" install xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libxres1 libx11-dev libx11-6 libxcb1 gcc iproute2 libstartup-notification0 libobrender32v5 libobt2v5 libimlib2 libxdo3 libpangoxft-1.0-0 xterm libutempter0 libxaw7 libxmu6
+          for package in "$root"/packages/*.deb; do
+            [ -f "$package" ] || continue
+            dpkg-deb -x "$package" "$root/extracted"
+          done
+          printf '%s\n' "$root/extracted/usr/bin" "$root/extracted/usr/sbin" "$root/extracted/bin" "$root/extracted/sbin" >> "$GITHUB_PATH"
+          printf 'LD_LIBRARY_PATH=%s/extracted/usr/lib/x86_64-linux-gnu:%s/extracted/lib/x86_64-linux-gnu:%s/extracted/usr/lib/x86_64-linux-gnu/pulseaudio:%s/extracted/usr/lib/x86_64-linux-gnu/blas:%s/extracted/usr/lib/x86_64-linux-gnu/lapack\n' "$root" "$root" "$root" "$root" "$root" >> "$GITHUB_ENV"
           printf 'PKG_CONFIG_PATH=%s/extracted/usr/lib/x86_64-linux-gnu/pkgconfig\n' "$root" >> "$GITHUB_ENV"
           printf 'XDG_DATA_DIRS=%s/extracted/usr/share:/usr/local/share:/usr/share\n' "$root" >> "$GITHUB_ENV"
           printf 'HOLI_DEP_ROOT=%s/extracted\n' "$root" >> "$GITHUB_ENV"
