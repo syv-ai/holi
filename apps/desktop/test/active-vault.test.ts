@@ -617,19 +617,35 @@ describe('ActiveVault — commit', () => {
   it('still pulls after a resume when a settle commit runs right behind its commit', async () => {
     const { active, dir } = await vault({ commitQuietMs: 60_000, healIntervalMs: 60_000 })
     const repo = active.repo
+    const commit = repo.commitAll.bind(repo)
+    let started!: () => void
+    let release!: () => void
+    const entered = new Promise<void>((resolve) => (started = resolve))
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    repo.commitAll = async (...args) => {
+      started()
+      await gate
+      return commit(...args)
+    }
     const pull = repo.pull.bind(repo)
-    let pulls = 0
+    let finished!: (result: Awaited<ReturnType<typeof pull>>) => void
+    const pulled = new Promise<Awaited<ReturnType<typeof pull>>>((resolve) => (finished = resolve))
     repo.pull = async (...args) => {
-      pulls += 1
-      return pull(...args)
+      const result = await pull(...args)
+      finished(result)
+      return result
     }
     active.pause('the assistant is working')
     await writeFile(join(dir, 'turn.md'), 'the work\n', 'utf8')
 
     active.resume()
-    await active.commitNow()
+    await entered
+    const settling = active.commitNow()
+    release()
+    expect(await settling).not.toBeNull()
 
-    await vi.waitFor(() => expect(pulls).toBeGreaterThan(0))
+    expect(await pulled).toMatchObject({ kind: 'up-to-date' })
+    await active.drainSync()
   })
 
   it('commitNow() during a commit already running answers with that commit', async () => {
