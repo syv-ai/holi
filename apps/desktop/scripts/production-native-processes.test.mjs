@@ -415,7 +415,7 @@ test(
     await mkdir(config, { mode: 0o700 })
     await writeFile(
       script,
-      "process.stdout.write('ready\n'); await new Promise((resolve) => process.stdin.once('data', resolve))\n",
+      "process.stdout.write('ready\\n'); await new Promise((resolve) => process.stdin.once('data', resolve))\n",
     )
     const api = await preparePiProcessBinding({ root, executable, script, config, mode: 'rpc' })
     const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
@@ -457,7 +457,7 @@ test(
       })
       assert.equal(identity.pid, child.pid)
       assert.equal(identity.tty, 0)
-      assert.match(identity.stdin, /^pipe:\[/)
+      assert.match(identity.stdin, /^socket:\[\d+\]$/)
       assert.equal(identity.conversation, undefined)
       assert.equal(identity.proof, 'node-signal-report')
       child.stdin.end('done\n')

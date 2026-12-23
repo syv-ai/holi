@@ -314,7 +314,7 @@ export async function preparePiProcessBinding({ root, executable, script, config
       (mode === 'pty'
         ? !candidate.stdin?.startsWith('/dev/pts/')
         : mode === 'rpc'
-          ? !candidate.stdin?.startsWith('pipe:[') || candidate.tty !== 0
+          ? !/^socket:\[\d+\]$/.test(candidate.stdin) || candidate.tty !== 0
           : true) ||
       candidate.networkNamespace !== (await readlink('/proc/self/ns/net'))
     )

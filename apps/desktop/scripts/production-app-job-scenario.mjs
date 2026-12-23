@@ -254,7 +254,7 @@ export async function runProductionJobScenario({
       assert.equal(identity.networkNamespace, await readlink('/proc/self/ns/net'))
       assert.equal(identity.group, identity.pid)
       assert.equal(identity.sid, identity.pid)
-      assert.match(identity.stdin ?? '', /^pipe:\[/)
+      assert.match(identity.stdin ?? '', /^socket:\[\d+\]$/)
       const scope = createHash('sha256')
         .update(JSON.stringify([vault.remote.toLowerCase(), await realpath(vault.clone)]))
         .digest('hex')
@@ -509,7 +509,9 @@ export async function runProductionJobScenario({
       const { entries } = await cap('inbox', undefined, vault.remote)
       return entries.find((entry) => entry.title === title && entry.session === jobId)
     })
-  const refusalText = isPi ? 'Could not open agent session' : 'A job runs with no terminal'
+  const refusalText = isPi
+    ? 'Pi background sessions have no TUI to attach to.'
+    : 'A job runs with no terminal'
   const clickNotice = async (vault, entry, title, baselineProcesses) => {
     const selector = `li[data-inbox-entry=${JSON.stringify(entry.id)}] > button`
     await wait('exact rendered Codex job notice', () =>
@@ -657,9 +659,12 @@ export async function runProductionJobScenario({
       assert.equal(native.validationOutcome, 'complete')
     }
     result.jobs[0].completed = alphaCompleted
-    await wait(
-      `alpha ${native.provider} process drainage`,
-      async () => (await processes()).length === 0,
+    if (isPi) await checkNoTerminal(alpha, alphaNativeBeforeClick)
+    else await wait('alpha native process drainage', async () => (await processes()).length === 0)
+    await wait('active refusal toast dismissed', () =>
+      evaluate(
+        `![...document.querySelectorAll('[data-sonner-toast]')].some(e => e.checkVisibility() && e.innerText.includes(${JSON.stringify(refusalText)}))`,
+      ),
     )
     assert.equal(native.pendingCompletionCount, 0)
     const completedTitle = `Alpha completed job ${randomUUID()}`
