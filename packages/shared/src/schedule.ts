@@ -10,8 +10,10 @@ import {
 import { parseDateTime } from './dates'
 import { splitFrontmatter } from './frontmatter'
 import { normalizeText } from './normalize-md'
-import { SCHEDULES_SURFACE_DIR } from './path-safety'
+import { SCHEDULES_SURFACE_DIR, vaultRelPath } from './path-safety'
+import { readAllowList } from './run-rules'
 import { describeTriggers, parseTriggers, triggerYaml, type Trigger } from './triggers'
+import { isWholeIdentifier } from './untrusted'
 
 export const SCHEDULES_DIR = SCHEDULES_SURFACE_DIR
 
@@ -37,6 +39,22 @@ export function isScheduleFilePath(path: string): boolean {
   if (!path.startsWith(`${SCHEDULES_DIR}/`)) return false
   const rest = path.slice(SCHEDULES_DIR.length + 1)
   return !rest.includes('/') && rest.endsWith('.local.md') && rest !== '.local.md'
+}
+
+function isVaultPath(path: string): boolean {
+  try {
+    return vaultRelPath(path) === path
+  } catch {
+    return false
+  }
+}
+
+export function scheduleFileNameError(path: string): string | null {
+  if (!isWholeIdentifier(path))
+    return 'its file name holds a line break or a character that does not show: rename the file'
+  if (!isVaultPath(path))
+    return 'its file name holds a backslash or is a path the vault does not allow: rename the file'
+  return null
 }
 
 export function scheduleSlug(path: string): string {
@@ -165,15 +183,9 @@ export function parseScheduleFile(text: string, path: string): ScheduleParse {
     return { ok: false, error: '`model` must be a model name like `sonnet` or `provider/model-id`' }
   }
 
-  const rawAllow = f['allow'] ?? []
-  if (!Array.isArray(rawAllow)) return { ok: false, error: '`allow` must be a list of rules' }
-  const allow: string[] = []
-  for (const rule of rawAllow) {
-    if (typeof rule !== 'string' || rule.trim() === '' || /[\n\r]/.test(rule)) {
-      return { ok: false, error: '`allow` holds one permission rule per item, as text' }
-    }
-    allow.push(rule.trim())
-  }
+  const read = readAllowList(f['allow'])
+  if (!read.ok) return read
+  const { allow } = read
 
   if (body === '')
     return { ok: false, error: 'the prompt (the body under the frontmatter) is empty' }

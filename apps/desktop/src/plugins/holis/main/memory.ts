@@ -16,6 +16,7 @@ import {
   memoryArchiveAsideDate,
   memoryDate,
   memoryEntry,
+  redactAddedLines,
   removeMemoryEntry,
   searchMemory,
   sinceDate,
@@ -168,6 +169,20 @@ async function write(root: string, path: string, text: string): Promise<void> {
   }
 }
 
+async function writeMemory(
+  root: string,
+  path: string,
+  text: string,
+  before: string,
+): Promise<string> {
+  const redacted = redactAddedLines(text, before)
+  await write(root, path, redacted)
+  return redacted
+}
+
+const redactedLines = (lines: readonly string[]): string[] =>
+  lines.length === 0 ? [] : redactAddedLines(lines.join('\n'), '').split('\n')
+
 const fail = (err: unknown): never => {
   if (err instanceof CapabilityError) throw err
   throw new CapabilityError('BAD_REQUEST', 'Could not read or update this Holi memory file.')
@@ -311,16 +326,19 @@ export function remember(
       const date = memoryDate(today)
       const entry = memoryEntry(args.fact, date, args.until)
       const path = fileFor(dir, args.topic)
-      const { text, added } = addMemoryEntry(await readText(root, path), entry)
+      const before = await readText(root, path)
+      const { text, added } = addMemoryEntry(before, entry)
       if (!added) return 'already remembered'
       if (args.topic !== undefined) {
-        await write(root, path, text)
+        await writeMemory(root, path, text, before)
         return `remembered in ${args.topic}`
       }
       const budget = fitMemoryBudget(text, entry, date)
-      if (Buffer.byteLength(budget.text) > FILE_MAX) throw new HoliFileFault(path, 'full')
-      await archiveMoved(root, dir, budget.moved, date)
-      await write(root, path, budget.text)
+      if (Buffer.byteLength(redactAddedLines(budget.text, before)) > FILE_MAX) {
+        throw new HoliFileFault(path, 'full')
+      }
+      await archiveMoved(root, dir, redactedLines(budget.moved), date)
+      await writeMemory(root, path, budget.text, before)
       return budget.moved.length > 0
         ? `remembered; ${budget.moved.length} older moved to the archive`
         : 'remembered'
@@ -342,10 +360,11 @@ export function revise(
       const date = memoryDate(today)
       const path = fileFor(dir, args.topic)
       const text = await readText(root, path)
-      await write(
+      await writeMemory(
         root,
         path,
         supersedeMemoryEntry(text, asWritten(text, args.find), memoryEntry(args.fact, date), date),
+        text,
       )
       return 'revised'
     } catch (err) {
@@ -365,7 +384,7 @@ export function forget(
       const path = fileFor(dir, args.topic)
       const old = await readText(root, path)
       const { text, removed } = removeMemoryEntry(old, asWritten(old, args.find))
-      await write(root, path, text)
+      await writeMemory(root, path, text, old)
       return `forgot: ${fenceNotes(removed, path.slice(dir.length + 1), '')}`
     } catch (err) {
       return fail(err)
@@ -443,9 +462,8 @@ export function saveFile(
     const path = `${dir}/${file === 'soul' ? SOUL_FILE : MEMORY_FILE}`
     const now = await readText(root, path)
     if (hashOf(now) !== expected) return { ok: false, text: now, hash: hashOf(now) }
-    if (Buffer.byteLength(text) > FILE_MAX) {
-      throw new CapabilityError('BAD_REQUEST', 'That is more than a Holi can keep.')
-    }
+    if (file === 'memory')
+      return { ok: true, hash: hashOf(await writeMemory(root, path, text, now)) }
     await write(root, path, text)
     return { ok: true, hash: hashOf(text) }
   })
