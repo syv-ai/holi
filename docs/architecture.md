@@ -519,7 +519,9 @@ iframe; see [ADR 0020](adr/0020-community-render-source-displays.md). Its backen
 owned runs through the configured agent only after separate vault/install/provider-bound approval.
 A private route lease on the existing bridge supplies a serve-generation credential, never a
 vault CLI token or privileged frame API. Server closure revokes that route; plugin disablement,
-installation replacement and approval revocation also drain owned runs. See
+installation replacement and approval revocation also drain owned runs. The rules a plugin
+declares are read by the shared allow-list check before approval and before every launch
+([ADR 0063](adr/0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md)). See
 [ADR 0008](adr/0008-community-plugin-agent-delegation.md) and
 [community plugins](features/community-plugins.md#delegating-agent-runs). A seed
 contribution can own a path prefix (`owns`): the agent owns `.claude/`. Another plugin
