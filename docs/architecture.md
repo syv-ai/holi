@@ -385,6 +385,45 @@ A name in an automation's first turn is a quoted identifier: the scheduler write
 schedule's path and what triggered a run through `quoteIdentifier`
 (`packages/shared/src/untrusted.ts`), and a schedule file whose name that rule would alter
 lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-identifier.md).
+`holi schedules list` writes each row on one line: the slug as a JSON string that reads back
+to the exact slug, with every character of the categories that rule removes (control, format,
+surrogate, private-use, unassigned, and the line and paragraph separators) written as an
+escape (`quoteExactIdentifier`), `name` by the rule above, and the error or the time as a JSON string of one line
+(`oneLine`). An error that repeats a stored schedule's path or `name` writes it by the rule
+above, and the reason after `cannot run:` is on one line. An error that repeats the path the
+caller sent (`No schedule`, and `is gone` and `is not an automation's file` from
+`schedules.save`) repeats it as it came.
+
+The scheduler lists and saves in `.holi/schedules` only by that exact path (`schedulePath` in
+`automations/main/schedule-path.ts`, on `exactPath`). It tells three faults apart: `linked`
+when a symbolic link is on the way, `spelled` when the disk stores the folder under another
+spelling (`.holi/Schedules` on a disk that ignores case), and `unreadable` when the vault
+folder is gone or the path is one the vault refuses. With a fault on the folder the list holds
+one invalid row for it with that `fault`, and for `spelled` the row's error names the spelling
+on disk. Every other call (`enable`, `disable`, `run`, `save`, `remove`) answers the fault
+itself (`SchedulesFolderFault`, `UNAVAILABLE`) and writes nothing, in the vault or in
+`schedules.json`. The clock warns through the plugin's log once for each fault, and again when
+a fault that had cleared comes back. A folder that cannot be listed for another reason (its
+permissions, a file in its place) is no fault: it lists as empty.
+
+Inside the folder a file is listed only when `lstat` finds a regular file, so a file that is a
+symbolic link is not listed; `schedules.save` asks `schedulePath` for the file it writes and
+refuses with the same three reasons. A hard link is a regular file and is read and written
+like one. The check and the write are two steps: a folder or file swapped for a link between
+them is written through, and `schedules.remove` deletes the listed file the same way.
+
+A time in `schedules.json` is read when it is an ISO 8601 date and time with its zone (`Z` or
+an offset); Holi writes `toISOString()`. A run whose own time, trigger or outcome cannot be
+read is dropped, and an optional field that cannot be read is left out of the run it is on.
+`scheduledAt` is the exception: one that cannot be read is kept as `null`, a moment nobody
+knows, because a run without the field has its moment inferred. See
+[ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md).
+
+A document sent to a Holi is checked in main before anything reads it: `holis.send` starts
+a run only for a path that is exactly a vault path and a regular file reached through no
+link, and writes it into the first turn through `quoteExactIdentifier`, which escapes the
+characters `quoteIdentifier` removes and trims nothing. See
+[ADR 0066](adr/0066-a-document-sent-to-a-holi-is-a-file-in-the-vault.md).
 
 ### Plugins
 

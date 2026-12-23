@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { createScheduler, type Scheduler } from '../main/scheduler'
+import { createScheduler, parseSchedulesFile, type Scheduler } from '../main/scheduler'
 import { schedulesStore } from '../main/store'
 
 const vault = () => ({ remote: 'ada/notes', root })
@@ -10,7 +10,7 @@ const OTHER_VAULT = {
   'ada/other': {
     '.holi/schedules/digest.md': {
       approved: 'a1b2',
-      runs: [{ at: '2026-12-21T08:00:00.000Z', outcome: 'ran' }],
+      runs: [{ at: '2026-12-21T08:00:00.000Z', trigger: 'schedule', outcome: 'started' }],
     },
   },
 }
@@ -105,4 +105,73 @@ it('removes no automation while its approvals cannot be read', async () => {
   await expect(scheduler.remove(vault(), 'inbox')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
 
   expect((await stat(join(root, '.holi/schedules/inbox.local.md'))).isFile()).toBe(true)
+})
+
+it('keeps of a stored automation the runs and times it can read, in the form Holi writes', () => {
+  const run = {
+    at: '2026-12-21T08:00:00.000Z',
+    trigger: 'manual',
+    outcome: 'started',
+    jobId: 'job1',
+    message: 'said',
+    cause: 'file "a.md" added',
+    finishedAt: '2026-12-21T08:04:00.000Z',
+    kept: true,
+  }
+  const without = (key: keyof typeof run) =>
+    Object.fromEntries(Object.entries(run).filter(([name]) => name !== key))
+  const parsed = parseSchedulesFile({
+    'ada/notes': {
+      'a.local.md': {
+        approved: 'a1b2',
+        approvedAt: 'Dec 25',
+        lastRun: '2026-12-23T06:12:00Z',
+        momentsSince: {
+          task: '1',
+          'calendar:a': run.at,
+          'calendar:b': '2026-12-21',
+        },
+        runs: [
+          run,
+          { ...run, at: '2026-12-23T04:13:00Z' },
+          { ...run, at: '2026-12-23T05:13+01:00', finishedAt: '2026-12-23T04:53:00.5Z' },
+          { ...run, at: 'not a time' },
+          { ...run, at: '2026-12-21' },
+          { ...run, at: '1' },
+          { ...run, at: 'Dec 25' },
+          { ...run, at: '2026-12-23T04:13:00' },
+          { ...run, at: '2026-02-30T00:00:00.000Z' },
+          { ...run, trigger: 'whim' },
+          { ...run, outcome: 'ran' },
+          { ...run, outcome: 'toString' },
+          [run],
+          { ...run, jobId: 5 },
+          { ...run, cause: null },
+          { ...run, message: { text: 'no' } },
+          { ...run, finishedAt: 'later' },
+          { ...run, kept: 'yes' },
+        ],
+      },
+    },
+  })
+
+  expect(parsed).toEqual({
+    'ada/notes': {
+      'a.local.md': {
+        approved: 'a1b2',
+        momentsSince: { 'calendar:a': run.at },
+        lastRun: '2026-12-23T06:12:00Z',
+        runs: [
+          run,
+          { ...run, at: '2026-12-23T04:13:00Z' },
+          { ...run, at: '2026-12-23T05:13+01:00', finishedAt: '2026-12-23T04:53:00.5Z' },
+          without('jobId'),
+          without('cause'),
+          without('message'),
+          without('finishedAt'),
+          without('kept'),
+        ],
+      },
+    },
+  })
 })

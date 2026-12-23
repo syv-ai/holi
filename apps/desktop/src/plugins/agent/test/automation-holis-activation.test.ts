@@ -59,6 +59,8 @@ describe('automation and Holi activation contexts', () => {
     adapters.run.mockImplementation(async (_bin, args) =>
       args.includes('--bg') ? 'backgrounded · abc12345 · Scout' : '[]',
     )
+    await writeVaultNote(roots[A], 'A')
+    await writeVaultNote(roots[B], 'B')
     const [sentA, sentB] = await Promise.all([
       call(A, 'holis.send', { holi: a.id, path: 'note.md' }),
       call(B, 'holis.send', { holi: b.id, path: 'note.md' }),
@@ -67,8 +69,6 @@ describe('automation and Holi activation contexts', () => {
     const job = (sentA as { sessionId: string }).sessionId
     expect(sentB).toEqual({ sessionId: 'abc12345' })
 
-    await writeVaultNote(roots[A], 'A')
-    await writeVaultNote(roots[B], 'B')
     await Promise.all(
       (
         [
@@ -251,6 +251,8 @@ describe('retained asynchronous launches', () => {
       }
       return '[]'
     })
+    await writeVaultNote(roots[A], 'A')
+    await writeVaultNote(roots[B], 'B')
     const launching = call(A, 'holis.send', { holi: 'scout', path: 'note.md' }).catch(
       (error: unknown) => error,
     )
@@ -393,8 +395,10 @@ it.each(['approve', 'send'] as const)(
     const entered = deferred()
     const release = deferred()
     adapters.cleanupReleases.push(release.resolve)
-    if (operation === 'send')
+    if (operation === 'send') {
       await call(A, 'holis.approve', { holi: holi.id, fingerprint: holi.fingerprint })
+      await writeVaultNote(roots[A], 'A')
+    }
     adapters.writeGates.push({
       fragment: join(userData, 'holis.json.tmp'),
       entered: entered.resolve,
@@ -432,12 +436,8 @@ it.each(['approve', 'send'] as const)(
 )
 
 it('uses the original host presentation lease and immutable notification navigation', async () => {
-  const { enter, call, runCall, setActive, notifications, navigations, userData } = await rig(
-    undefined,
-    undefined,
-    true,
-    { retainedContexts: true },
-  )
+  const { enter, call, runCall, setActive, notifications, navigations, roots, userData } =
+    await rig(undefined, undefined, true, { retainedContexts: true })
   await enter(A)
   await enter(B)
   const holi = (await call(A, 'holis.create', { name: 'Scout' })) as {
@@ -445,6 +445,7 @@ it('uses the original host presentation lease and immutable notification navigat
     fingerprint: string
   }
   await call(A, 'holis.approve', { holi: holi.id, fingerprint: holi.fingerprint })
+  await writeVaultNote(roots[A], 'A')
   const sent = (await call(A, 'holis.send', { holi: holi.id, path: 'note.md' })) as {
     sessionId: string
   }

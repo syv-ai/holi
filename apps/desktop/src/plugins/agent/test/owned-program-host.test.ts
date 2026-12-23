@@ -924,7 +924,7 @@ describe.skipIf(process.platform !== 'win32')(
         const launch = scopedLaunches[0]!
         expect(launch.config).toBe(configFor(remote))
         expect(launch.args).toContain('--allowedTools=Read(same.md)')
-        expect(launch.args.slice(-2)).toEqual(['--', `Work on ${path}.`])
+        expect(launch.args.slice(-2)).toEqual(['--', expect.stringContaining(JSON.stringify(path))])
         safeArgs(launch.args)
         expect(await httpRows(f, remote)).toEqual(claudeRows(name))
         await cliRefuses(f, remote, 'agent', 'stop', claudeId)
