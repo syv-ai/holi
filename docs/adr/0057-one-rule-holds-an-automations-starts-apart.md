@@ -201,10 +201,11 @@ Starts that are closer than five minutes all the same:
 - A gap measured from a start can be up to 59 seconds short of five minutes, because whole
   minutes are compared: an event run started at 09:00:59 and a clock run at 09:05:00.
 - Run now in the app starts at once, however recent the previous start.
-- A start that failed to launch, and a run whose session failed, is not a previous start for a
-  clock moment or a Run now. So an automation whose session fails each time can still start once
-  a minute from a list of times a minute apart, and `holi schedules run` can start it again right
-  away.
+- A run whose session failed is not a previous start for any start, and neither is a start that
+  failed to launch, except that a batch waits five minutes after a launch made for it
+  ([ADR 0062](0062-what-comes-once-waits-for-its-start.md)). So an automation whose session
+  fails each time can still start once a minute from a list of times a minute apart, and
+  `holi schedules run` can start it again right away.
 
 A batch of events starts at the first check after the floor that finds the automation free. A
 clock moment that comes due first takes the start, and the batch waits another floor. Beside a

@@ -209,6 +209,7 @@ describe('latestDueRun', () => {
 
   it('asks for a next time about once per halving of the time away, for each line', () => {
     const YEARS_AWAY = 3
+    const QUESTIONS_IN_A_REPEATED_HOUR = 14
     const lines = ['*/5 * * 1-6 *', '*/5 * * * *', '0 9 * * 1', '0 0 29 2 *', '30 6 1 * *']
     const when = whenOf(...lines)
     const since = at(2026, 7, 1, 10, 1)
@@ -221,7 +222,7 @@ describe('latestDueRun', () => {
     const found = latestDueRun(when, since, now, counting)
     const halvings = Math.ceil(Math.log2((now.getTime() - since.getTime()) / MINUTE))
     expect(found).toEqual(at(2026 + YEARS_AWAY, 12, 31, 22, 0))
-    expect(asked).toBeLessThanOrEqual(lines.length * (halvings + 2))
+    expect(asked).toBeLessThanOrEqual(lines.length * (halvings + 2 + QUESTIONS_IN_A_REPEATED_HOUR))
   })
 })
 

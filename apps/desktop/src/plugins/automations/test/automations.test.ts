@@ -1027,7 +1027,21 @@ describe('a start that launched and could not be kept', () => {
   let unwritable: boolean
   let refusingStop: boolean
   let accounts: Set<string> | null
-  let duringLaunch: (() => void) | null
+  let duringLaunch: (() => unknown) | null
+  let gate: Promise<void> | null
+  let reads: number
+
+  const mail = (id: string) =>
+    scheduler.hear({
+      type: 'happened',
+      source: 'mail',
+      kind: 'new',
+      id,
+      version: '1',
+      query: 'from:@acme.com',
+      account: 'a',
+      from: 'ada@acme.com',
+    })
 
   const check = async (times: number, before?: () => void) => {
     for (let i = 0; i < times; i++) {
@@ -1040,20 +1054,26 @@ describe('a start that launched and could not be kept', () => {
   const hearOneMail = async () => {
     await writeSchedule('inbox.local.md', MAIL)
     await scheduler.enable(vault(), 'inbox')
-    scheduler.hear({
-      type: 'happened',
-      source: 'mail',
-      kind: 'new',
-      id: 'once',
-      version: '1',
-      query: 'from:@acme.com',
-      account: 'a',
-      from: 'ada@acme.com',
-    })
+    mail('once')
     clock = at(10, 2)
   }
 
+  const neitherRecordedNorStopped = async () => {
+    await hearOneMail()
+    unwritable = true
+    refusingStop = true
+    await check(1)
+    expect(launched).toHaveLength(1)
+  }
+
+  const disposeWithItsUnstoppedSession = async () => {
+    await scheduler.dispose().catch(() => {})
+    scheduler = make()
+  }
+
   beforeEach(async () => {
+    gate = null
+    reads = 0
     unwritable = false
     refusingStop = false
     accounts = new Set(['a'])
@@ -1063,10 +1083,11 @@ describe('a start that launched and could not be kept', () => {
     scheduler = make(
       {
         async launch(args) {
+          if (launchFails !== null) return { ok: false, message: launchFails }
           launched.push(args)
           const id = `job${launched.length}`
           live.push({ id, name: args.name, state: 'working' })
-          duringLaunch?.()
+          await duringLaunch?.()
           return { ok: true, sessionId: id }
         },
         async stop(id) {
@@ -1080,8 +1101,15 @@ describe('a start that launched and could not be kept', () => {
         googleAccounts: async () => accounts,
         store: {
           ...store,
-          update: (...args) =>
-            unwritable ? Promise.reject(new Error('disk full')) : store.update(...args),
+          read: () => {
+            reads++
+            return store.read()
+          },
+          update: async (...args) => {
+            if (unwritable) throw new Error('disk full')
+            await gate
+            return store.update(...args)
+          },
         },
       },
     )
@@ -1118,6 +1146,10 @@ describe('a start that launched and could not be kept', () => {
     refusingStop = true
     await check(CHECKS_INSIDE_THE_GAP * 4)
     expect(launched).toHaveLength(1)
+    expect((await scheduler.list(vault()))[0]).toMatchObject({
+      runs: [{ outcome: 'started', jobId: 'job1' }],
+      live: { id: 'job1' },
+    })
     unwritable = false
     await check(1)
     const [entry] = await scheduler.list(vault())
@@ -1129,6 +1161,152 @@ describe('a start that launched and could not be kept', () => {
     expect(launched).toHaveLength(1)
     await scheduler.dispose().catch(() => {})
     scheduler = make()
+  })
+
+  it('is recorded once when a check and a Run now both find it waiting', async () => {
+    await neitherRecordedNorStopped()
+    unwritable = false
+    let open!: () => void
+    gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    reads = 0
+    const checking = scheduler.tick()
+    const running = scheduler.run(vault(), 'inbox', 'ui').catch(() => null)
+    await vi.waitFor(() => expect(reads).toBeGreaterThan(0))
+    await new Promise((resolve) => setImmediate(resolve))
+    gate = null
+    open()
+    await Promise.all([checking, running])
+    const [entry] = await scheduler.list(vault())
+    expect(entry!.runs.filter((r) => r.jobId === 'job1')).toHaveLength(1)
+    await disposeWithItsUnstoppedSession()
+  })
+
+  it('has what it writes set aside while its record waits', async () => {
+    const scan = (...paths: string[]) => ({
+      ...emptyVaultSnapshot(),
+      files: paths.map((path) => ({ path, updatedAt: '2026-10-08T08:00:00.000Z' })),
+    })
+    await writeSchedule('inbox.local.md', 'on:\n  - file: inbox/**')
+    await scheduler.enable(vault(), 'inbox')
+    scheduler.snapshot(scan())
+    scheduler.snapshot(scan('inbox/a.md'))
+    clock = at(10, 2)
+    unwritable = true
+    refusingStop = true
+    await check(2)
+    expect(launched).toHaveLength(1)
+    scheduler.snapshot(scan('inbox/a.md', 'inbox/b.md'))
+    await check(2)
+    unwritable = false
+    refusingStop = false
+    await check(1)
+    idleAll()
+    await check(CHECKS_INSIDE_THE_GAP * 2)
+    expect(launched).toHaveLength(1)
+    await disposeWithItsUnstoppedSession()
+  })
+
+  it('keeps nothing for a vault that was switched away from while it launched', async () => {
+    const other = { remote: 'syv-ai/other', root }
+    await hearOneMail()
+    refusingStop = true
+    duringLaunch = () => {
+      scheduler.detach()
+      scheduler.attach(other)
+    }
+    await check(2)
+    expect(launched).toHaveLength(1)
+    expect((await scheduler.list(other))[0]!.runs).toEqual([])
+    await disposeWithItsUnstoppedSession()
+  })
+
+  it.each([
+    [
+      'after it launched',
+      async () => {
+        await neitherRecordedNorStopped()
+        unwritable = false
+        await scheduler.remove(vault(), 'inbox')
+      },
+    ],
+    [
+      'while it launches',
+      async () => {
+        await hearOneMail()
+        refusingStop = true
+        duringLaunch = () => scheduler.remove(vault(), 'inbox')
+        await check(1)
+        duringLaunch = null
+      },
+    ],
+  ])('is forgotten when its automation is removed %s', async (_, remove) => {
+    await remove()
+    await check(1)
+    await writeSchedule('inbox.local.md', MAIL)
+    expect((await scheduler.list(vault()))[0]!.runs).toEqual([])
+    await disposeWithItsUnstoppedSession()
+  })
+
+  it('leaves the last run where a later change put it when its record is written', async () => {
+    await hearOneMail()
+    refusingStop = true
+    duringLaunch = () => scheduler.disable(vault(), 'inbox')
+    await check(1)
+    duringLaunch = null
+    const turnedOn = minutesAfter(at(10, 2), 2)
+    clock = turnedOn
+    await scheduler.enable(vault(), 'inbox')
+    const [entry] = await scheduler.list(vault())
+    expect(entry!.runs[0]).toMatchObject({ outcome: 'started', jobId: 'job1' })
+    expect(entry!.lastRun).toBe(turnedOn.toISOString())
+    await disposeWithItsUnstoppedSession()
+  })
+
+  it('is the run its batch went to when the approval could not be read after its launch', async () => {
+    await hearOneMail()
+    refusingStop = true
+    duringLaunch = () => {
+      accounts = null
+    }
+    await check(1)
+    accounts = new Set(['a'])
+    duringLaunch = null
+    refusingStop = false
+    await check(1)
+    idleAll()
+    await check(CHECKS_INSIDE_THE_GAP * 2 + 2)
+    expect(launched.filter((run) => run.prompt.includes('"once"'))).toHaveLength(1)
+    await disposeWithItsUnstoppedSession()
+  })
+
+  it.each([
+    [
+      'the automation is turned off and on',
+      async () => {
+        await scheduler.disable(vault(), 'inbox')
+        await scheduler.enable(vault(), 'inbox')
+      },
+    ],
+    [
+      'the vault is closed and opened',
+      async () => {
+        scheduler.detach()
+        scheduler.attach(vault())
+        await scheduler.tick()
+      },
+    ],
+  ])('does not hold a new batch after a failed launch once %s', async (_, forget) => {
+    await hearOneMail()
+    launchFails = 'no agent'
+    await check(1)
+    launchFails = null
+    await forget()
+    mail('again')
+    clock = minutesAfter(at(10, 2), 2)
+    await check(1)
+    expect(launched).toHaveLength(1)
   })
 
   it('keeps the start and the moment of a clock run it could neither record nor stop', async () => {

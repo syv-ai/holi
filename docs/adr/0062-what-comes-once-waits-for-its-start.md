@@ -65,14 +65,15 @@ run. A batch of events and an `at` time come once.
   three reasons, and none of them holds for an `at` time. It needs no new state, because
   `lastRun` left where it is keeps the time due. It has no later times to push back. And a
   `catch-up` window that judges it late is what the window is for.
-- The newest missed moment: walk back from now, walk forward from closer to now, or
-  bisect. A walk back is a second copy of the walk in `packages/shared/src/cron.ts`, which
-  has faults of its own on the nights the clock changes
+- The newest missed moment: walk back from now, walk forward from closer to now, or bisect.
+  A walk back is a second copy of the walk in `packages/shared/src/cron.ts`, which has
+  faults of its own on the nights the clock changes
   ([#1469](https://github.com/syv-ai/holi/issues/1469)). A forward walk is as long as the
   moments it passes, and a `cron` for every five minutes of half the year passes tens of
-  thousands of them. Whether a line has a moment between some time and now only changes
-  once as that time moves forward, so halving finds the newest one with the one walk there
-  is.
+  thousands of them. Whether a line has a moment between some time and now changes once as
+  that time moves forward, except in the hour a clock change repeats, where the walk answers
+  a question with a time before it. So halving finds the newest moment with the one walk
+  there is, as long as an answer that does not move forward is not taken for an answer.
 
 ## Decision
 
@@ -89,19 +90,25 @@ started record. Whatever was heard for the same automation while the launch was 
 stays held, and so does a newer version of a file the run was told about.
 
 `fire` notes in memory when it launches for a batch, at the time of its last question, and
-forgets it when a run has started. For an event start, `refusalOf` measures the floor from
-that launch as well as from the previous start, at both of its questions. So a batch whose
-launch failed, whose session was stopped because the approval could not be read again, or
-whose record could not be written, is launched again no sooner than five minutes later.
-Nothing changes for a clock moment or a Run now, and a run whose session failed later holds
-nothing.
+forgets it when a run has started, when the automation is turned on again or removed, and
+when the vault is closed. For an event start, `refusalOf` measures the floor from that
+launch as well as from the previous start, at both of its questions. So a batch whose launch
+failed, whose session was stopped because the approval could not be read again, or whose
+record could not be written, is launched again no sooner than five minutes later. Nothing
+changes for a clock moment or a Run now, and a run whose session failed later holds no start
+of any kind.
 
 A session that could not be kept and then could not be stopped is the run that started.
 `fire` answers with its started record, so the batch is removed, and keeps the record in
-memory, with the time of its last question and, for a clock run, its moment. It is written
-at the next check or start that can write it, before anything else is decided for that
-automation, and a start that cannot write it does not launch. From then on the run is in Run
-history, holds the next start while it works, and is closed like any other.
+memory, with the time of its last question and, for a clock run, its moment. While it waits
+there it counts as a run of the automation wherever the stored state is read: the summary
+shows it with its session, the next start is asked against it, the next clock moment is
+looked for from it, and what the run writes is set aside as its own. It is written at the
+next check, start or close of a run that can write it, one write at a time, and a start that
+cannot write it does not launch. From then on the run is in Run history and is closed like
+any other. The record is dropped when its automation is removed or its file is gone at the
+time it would be written, and none is kept for a vault that was closed while the session
+launched.
 
 The watermark of a task or calendar source is written to `schedules.json` at a check that
 ends with no moment of that source held for the automation, after the start that check
@@ -110,7 +117,10 @@ made. Mail and file events that are held do not keep it back.
 `latestDueRun`, beside `dueRun` in `packages/shared/src/schedule.ts`, finds the newest
 moment between the last check and now. For each `cron` line that has a moment in that time
 it halves the time between the newest moment found and now, asking the walk for the next
-moment after the middle, until less than a minute is left.
+moment after the middle, until less than a minute is left. An answer at or before its
+question means the middle fell in a repeated hour. From that answer it walks forward to the
+middle, which is at most the line's moments of one hour, and goes on from what it finds. Its
+answer is the one a walk from the last check ends on, on the nights the clock changes too.
 
 A waiting `at` time stays the automation's next run in its summary until it has started or
 been skipped.
@@ -130,9 +140,11 @@ clock moment in the same place is still launched at every check.
 The time of a batch's last launch is in memory. After a restart the batch is gone with it,
 and a moment found again waits its minute and is launched.
 
-The record of a session that could not be stopped is in memory until it is written. If
-Holi quits or the vault is switched before that, the session runs on with no record, as it
-did before this decision.
+The record of a session that could not be stopped is in memory until it is written. If Holi
+quits or the vault is switched before that, the session runs on with no record, as it did
+before this decision. So does one whose automation is removed, also when the removal lands
+while the session is still launching. A Run now while the record cannot be written fails
+with the store's own error, as any start that cannot be recorded does.
 
 A moment can still start two runs in one case: the run's record and the watermark are two
 writes in the same check, a few milliseconds apart, and a quit between them finds the
@@ -157,5 +169,6 @@ An `at` time that is waiting leaves nothing in Run history, like a waiting batch
 
 A time that falls in the hour a clock change skips, and the times of the hour it repeats,
 are not part of this decision. They belong to the walk in `cron.ts`. On the night the clock
-goes back that walk can answer with a time before the one it was asked about, and
-`latestDueRun` treats such an answer as no moment.
+goes back that walk passes over the second pass of the repeated hour, and answers a question
+asked inside it with a time before it. `latestDueRun` ends where that walk ends, so a time
+in the second pass is not found, as before this decision.
