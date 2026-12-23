@@ -134,7 +134,8 @@ run pass it on as it is.
 **The readers take the vault root and the vault-relative path**, and open the file once, read
 only, with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them. They then ask the open
 handle what it is and read only a regular file, at most `FILE_MAX` bytes and one byte more. A
-missing file, a folder, a link and a named pipe read as empty, which is what main did for them.
+missing file reads as empty. A folder, a link and a named pipe are refused
+([ADR 0065](0065-holi-follows-no-link-in-a-holi-folder.md)).
 `readHead` answers the first `FILE_MAX` bytes and whether there were more; `readText` is
 `readHead` that refuses with kind `too-large` when there were.
 
@@ -211,8 +212,6 @@ Known limits:
   of `archive.md` is not recognised as its copy, so another is made.
 - The exclusive copy and the exclusive create were tried on macOS only. Node documents both flags
   for every platform it runs on.
-- Where Node has no `O_NOFOLLOW`, which is expected on Windows and was not tried there, a link in
-  a Holi's folder is followed and its target read, where main read it as empty.
 - `remember`, `revise`, `forget`, `recall` and `search` refuse a `MEMORY.md` or a topic note over
   the limit and name it, and so do `holis.files` and `holis.save` for `SOUL.md` and `MEMORY.md`.
   Only a person can shorten such a file, in the vault. The Holi's Soul and Memory tabs show that

@@ -618,6 +618,12 @@ starts on what its prompt keeps of the first 256 KB of a larger memory and is to
 over. A full `memory/archive.md` is kept as a dated note the commands only read. See
 [ADR 0060](adr/0060-a-holi-file-fault-stays-with-its-holi.md).
 
+Holi reaches a Holi's files only by a path with no symbolic link in it, checked with `exactPath`
+where the file is opened, listed or written. A link at `.holi/holis`, at a Holi's folder, at
+`memory`, or at a file refuses with the same typed fault, kind `linked`; a `SOUL.md` that is a link
+or a folder lists its Holi as invalid. See
+[ADR 0065](adr/0065-holi-follows-no-link-in-a-holi-folder.md).
+
 Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
 their own Holi's memory through the Holi commands; the files themselves remain ordinary
 vault content. This isolation is provider-dependent, not a sandbox: main relies on the job

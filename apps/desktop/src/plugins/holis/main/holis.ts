@@ -33,6 +33,7 @@ import {
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
 import {
   HoliFileFault,
+  holiPath,
   isTopicName,
   MEMORY_RULES,
   memoryTopics,
@@ -235,7 +236,7 @@ const isFile = async (abs: string): Promise<boolean> =>
   (await lstat(abs).catch(() => null))?.isFile() === true
 
 async function readHolis(root: string): Promise<Entry[]> {
-  const names = await readdir(join(root, HOLIS_DIR)).catch(() => [] as string[])
+  const names = await readdir(await holiPath(root, HOLIS_DIR)).catch(() => [] as string[])
   const out: Entry[] = []
   for (const name of names.sort()) {
     const info = await lstat(join(root, HOLIS_DIR, name)).catch(() => null)
@@ -247,7 +248,7 @@ async function readHolis(root: string): Promise<Entry[]> {
     const soulPath = `${HOLIS_DIR}/${name}/${SOUL_FILE}`
     const parsed = parseHoliFile(text, path)
     const soul =
-      parsed.ok && info.isDirectory() && (await isFile(join(root, soulPath)))
+      parsed.ok && info.isDirectory()
         ? await readText(root, soulPath).catch((err: unknown) => {
             if (err instanceof HoliFileFault) return err
             throw err
