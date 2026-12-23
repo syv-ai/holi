@@ -653,15 +653,31 @@ leaves the others as they are. A run starts on what its prompt keeps of the firs
 larger memory and is told the file is over. A full `memory/archive.md` is kept as a dated note
 the commands only read. See [ADR 0060](adr/0060-a-holi-file-fault-stays-with-its-holi.md).
 
+The Holis plugin reaches a Holi's files through one module, `holis/main/files.ts`, which takes
+every path from `exactPath`: a path with a symbolic link in it, or one the disk spells otherwise,
+is not used. The checks are on the path, before a call and again after an open or a listing, so a
+link that comes and goes between two of them is not seen. What a link costs depends on where it
+is: `.holi/holis` refuses the list and every call that starts from it; a Holi's folder,
+`holi.yaml` or `SOUL.md` lists that Holi as invalid with the reason; `MEMORY.md` or `memory`
+refuses that Holi's sends and runs, its page's Soul and Memory tabs, and each memory command or
+save that touches the linked path, with a typed fault of kind `linked` that names it, while a
+command that reaches only the other one still works; a single note that is a link is left out of
+the topic list and of `search`, and `recall` of it refuses. Removing a row removes the entry of
+`.holi/holis` it was listed from: for a link that is the link, and what it points to stays. The
+call says whether the row was a link, and main refuses when the entry is now the other kind. See
+[ADR 0065](adr/0065-holi-follows-no-link-in-a-holi-folder.md).
+
 Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
 their own Holi's memory through the Holi commands. Main redacts newly added lines with the
 shared secret detector and checks final serialized size before atomic publication; existing
-occurrences already on disk stay unchanged. These best-effort credential-shape rules are not
+occurrences already on disk stay unchanged. A memory command answers the lines it redacted, as
+written, so a run can say a fact another way. These best-effort credential-shape rules are not
 universal data-loss prevention. This isolation is provider-dependent, not a sandbox: main
 relies on the job identity supplied by the CLI, cannot account for every lifecycle interval,
 and does not apply the memory rules to Pi. See [agent memory](features/agent-memory.md),
-[ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md) and
-[ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md).
+[ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md),
+[ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md) and
+[ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md).
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
