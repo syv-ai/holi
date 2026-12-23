@@ -6,7 +6,7 @@ import type { AskResult, RendererPlugin } from '@/plugin-api/types'
 import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
 import { NewAppDialog } from '../new-app-dialog'
-import { newAppRequestAtom } from '../new-app-request'
+import { askNewAppAtom, newAppRequestAtom } from '../new-app-request'
 import { useNewApp } from '../use-new-app'
 
 type Start = (args: { name?: string; prompt: string }) => Promise<AskResult>
@@ -124,10 +124,89 @@ test('nothing starts from an empty field', async () => {
   expect(screen.getByRole('dialog')).toBeInTheDocument()
 })
 
-test('the field takes no more than the plugin says main accepts', async () => {
+test('a text past the bound is kept whole, says so, and cannot start', async () => {
+  const { make } = mount()
+  const dialog = await open()
+  const long = 'x'.repeat(MAX + 5)
+  await userEvent.click(field())
+  await userEvent.paste(long)
+  expect(field()).toHaveValue(long)
+  expect(within(dialog).getByRole('alert')).toBeInTheDocument()
+  expect(within(dialog).getByRole('button', { name: 'Start session' })).toBeDisabled()
+  await userEvent.type(field(), '{Enter}')
+  expect(make).not.toHaveBeenCalled()
+
+  await userEvent.clear(field())
+  await userEvent.paste('x'.repeat(MAX))
+  expect(within(dialog).queryByRole('alert')).toBeNull()
+  expect(within(dialog).getByRole('button', { name: 'Start session' })).toBeEnabled()
+})
+
+test('a text of characters that do not show starts nothing', async () => {
+  const { make } = mount()
+  const dialog = await open()
+  await userEvent.click(field())
+  await userEvent.paste('\u200B\u2060\u00AD')
+  expect(within(dialog).getByRole('button', { name: 'Start session' })).toBeDisabled()
+  await userEvent.type(field(), '{Enter}')
+  expect(make).not.toHaveBeenCalled()
+})
+
+test('a closed dialog keeps what was written for the vault, and a started one does not', async () => {
   mount()
+  const first = await open()
+  await userEvent.type(field(), 'a burndown')
+  await userEvent.keyboard('{Escape}')
+  await vi.waitFor(() => expect(first).not.toBeInTheDocument())
+
+  const second = await open()
+  expect(field()).toHaveValue('a burndown')
+  await userEvent.type(field(), '{Enter}')
+  await vi.waitFor(() => expect(second).not.toBeInTheDocument())
+
   await open()
-  expect(field()).toHaveAttribute('maxlength', String(MAX))
+  expect(field()).toHaveValue('')
+})
+
+test('a second New app while the dialog is open changes nothing in it', async () => {
+  const { store } = mount({ parent: 'Finance' })
+  await open()
+  await userEvent.type(field(), 'a burndown')
+  act(() => store.set(askNewAppAtom, 'Other'))
+  expect(field()).toHaveValue('a burndown')
+  expect(store.get(newAppRequestAtom)).toEqual({ remote: 'syv-ai/site', parent: 'Finance' })
+})
+
+test('reopening after a refusal shows the text and not the old reason', async () => {
+  const start = vi.fn<Start>(async () => ({ ok: false, message: 'refused' }))
+  mount({ start })
+  const first = await open()
+  await userEvent.type(field(), 'a burndown{Enter}')
+  expect(await within(first).findByRole('alert')).toBeInTheDocument()
+  await userEvent.click(within(first).getByRole('button', { name: 'Cancel' }))
+  await vi.waitFor(() => expect(first).not.toBeInTheDocument())
+
+  const second = await open()
+  expect(within(second).queryByRole('alert')).toBeNull()
+  expect(field()).toHaveValue('a burndown')
+})
+
+test('a vault switch while main checks the request starts no session in the next vault', async () => {
+  let done: (made: Made) => void = () => {}
+  const make = vi.fn<Make>(
+    () =>
+      new Promise<Made>((resolve) => {
+        done = resolve
+      }),
+  )
+  const { store, start } = mount({ make })
+  const dialog = await open()
+  await userEvent.type(field(), 'a burndown{Enter}')
+  await vi.waitFor(() => expect(make).toHaveBeenCalledTimes(1))
+  act(() => store.set(activeRemoteAtom, 'syv-ai/other'))
+  await vi.waitFor(() => expect(dialog).not.toBeInTheDocument())
+  await act(async () => done({ ok: true, prompt: 'built for the first vault' }))
+  expect(start).not.toHaveBeenCalled()
 })
 
 test('Escape closes the dialog and starts nothing', async () => {

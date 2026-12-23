@@ -346,3 +346,16 @@ test('an explicit new-session pick overrides the machine default for the shared 
   })
   fixture.expectStarted()
 })
+
+test("the shared service starts on the default main reads, not the renderer's", async () => {
+  const fixture = await setup('codex')
+  const loaded = fixture.store.get(vaultSettingsAtom)!
+  fixture.store.set(vaultSettingsAtom, {
+    ...loaded,
+    settings: { ...loaded.settings, agentProvider: 'claude' },
+  })
+  await act(async () => {
+    await expect(fixture.service.start(REQUEST)).resolves.toEqual({ ok: true })
+  })
+  fixture.expectStarted()
+})

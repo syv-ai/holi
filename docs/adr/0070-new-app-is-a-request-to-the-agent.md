@@ -75,39 +75,55 @@ For the dialog:
 **New app asks and starts a session.** `useNewApp` (`features/apps/use-new-app.ts`) is the
 one door: it answers a function that takes the folder. The Apps page, the Apps sidebar, ⌘K
 and the Files menu's New all call it; the Files menu passes the folder its menu was opened
-on. `NewAppDialog` has one field. An empty field starts nothing; Cancel, Esc and a vault
-switch clear the request and nothing was written. The vault apps claim no longer has a
-`create`.
+on. `NewAppDialog` has one field. A field that shows nothing starts nothing; Cancel, Esc
+and a vault switch close the request and no file was written. The vault apps claim no
+longer has a `create`.
 
 **New app is always offered.** It is there whenever a vault is open and the vault apps
-plugin runs. Nothing in the renderer decides beforehand whether a session can start.
+plugin runs, except on a Files row whose folder cannot take an app (below). Nothing in the
+renderer decides beforehand whether a session can start.
 
-**Main decides at the moment of the start, and a refusal stays in the dialog.** The start
-is two calls. `apps.newPrompt` checks the request and answers the first turn or a refusal
-with a code. `AgentService.start` then asks `agent.start` for the default agent
-(`defaultAgent`), and main reads which agent that is from the vault's settings, so the
-renderer's own idea of the default is not used (a provider picked for new sessions,
-`pickedProviderAtom`, which nothing sets today, is still passed by name). That agent's own start is what refuses
-when it is not installed or cannot run, with its own words. A refusal from either call, or
-a start that throws, shows on the footer's status line with the text kept, and the person
-can start again once it is fixed. The session keeps the agent's own permission prompts; no
-flag is added.
+**Main decides when Start is pressed, and a refusal stays in the dialog.** The start is
+two calls. `apps.newPrompt` checks the request and answers the first turn or a refusal
+with a code. `AgentService.start` then calls `agent.start` naming no agent, and main reads
+which agent the default is from the vault's settings. That is now the rule of `agent.start`
+itself: no agent named means the default main reads, where it used to mean Claude Code. The
+service names an agent only when one was picked for new sessions (`pickedProviderAtom`,
+which nothing sets today). That agent's own start is what refuses when it is not installed
+or cannot run, with its own words. A refusal from either call, or a start that throws,
+shows on the footer's status line with the text kept. The session keeps the agent's own
+permission prompts; no flag is added. Main builds the turn and the renderer carries it to
+`agent.start`, which takes any first turn on the UI door as it always has; the order of
+the two calls is the dialog's, not something main enforces.
 
 **The request is checked in main.** `newAppPromptOp` (`src/plugins/apps/main/ops.ts`)
-refuses an empty text, a text longer than `NEW_APP_ASK_MAX` (the field carries the same
-number), and a folder that is not one an app may live in: it must be a vault path as the
-vault writes it, outside any `.app` folder and the agent's own folders (the rule
-`isAppBundlePath` gives `apps.init`), and it must exist and be a folder.
+refuses a text that shows nothing (`showsNothing`), a text longer than `NEW_APP_ASK_MAX`
+after trimming, and a folder an app cannot be made in. The folder rule that needs no disk
+is one function, `appParentRefusal` in `packages/shared/src/app-bundle.ts`: the folder
+must be a vault path as the vault writes it, outside any `.app` folder and the agent's own
+folders (`isAppBundlePath`, the rule `apps.init` has), and its name must be one that can
+be told exactly (below). Main then asks the disk through `exactPath`, so the folder must be
+a real folder at exactly that path; a link and another spelling of its case are refused.
+
+**The door does not offer what main would refuse without the disk.** The Files menu reads
+the same `appParentRefusal` and leaves New app out on such a row, so the person is not
+asked to write a request that cannot start. Main keeps every check.
+
+**What is written is kept until it starts.** The text is a draft per vault, in memory.
+Cancel, Esc and reopening from any door keep it; a second New app while the dialog is open
+changes nothing; a started session clears it. The dialog says when the text is past the
+bound and by how much, and does not cut it.
 
 **The person's text is data.** `newAppPrompt` (`src/plugins/apps/shared/new-app-prompt.ts`)
 puts it in a `<request>` block whose opening and closing tags carry the same random id
 (`fenceId`), with any tag of that name inside it defused (`defuseTags`).
 
-**The folder is named exactly or not at all.** It is written with `quoteIdentifier` and
-called an identifier, since a folder's name in a shared vault is someone else's text, and a
-tag named `request` in it is defused too. Main refuses a folder whose name that rule would
-alter (`isWholeIdentifier`) and says to rename it. This moves to `quoteExactIdentifier`,
-which writes such a name exactly, once that function is on main; the refusal then goes.
+**The folder is named exactly or refused.** It is written with `quoteIdentifier` and
+called an identifier, since a folder's name in a shared vault is someone else's text.
+`appParentRefusal` refuses a folder that rule would alter (`isWholeIdentifier`) and one
+whose path holds a `request` tag, which the prompt would defuse; the words say to rename
+it. A quoting that writes such a name exactly would make the first refusal unnecessary;
+one is proposed in pull request 1490 (`quoteExactIdentifier`) and is not on main.
 
 ## Consequences
 
@@ -115,13 +131,20 @@ Nobody can make an empty app from the UI. `holi apps init` and Finish this app s
 scaffold.
 
 On a machine whose default agent cannot start, New app opens, and the person learns why
-only after writing the request. The text is kept, so nothing is lost.
+only after writing the request. The draft is kept while Holi runs, so the text survives
+Cancel; it does not survive the restart some of the agents' own words ask for.
 
-A folder whose name holds a character that does not show cannot take a new app from the
-Files menu until it is renamed, or until the exact quoting lands.
+A refusal that needs the disk (the folder was removed, or is a link) still comes after the
+writing. The way on is Cancel and New app from another row; the draft comes along.
 
-Every start through the agent's service (New app, and Google's mail actions, which shared
-it already) now runs on the default main reads, not the one the renderer read.
+A folder whose name holds a character that does not show, or starts or ends with a space,
+has no New app in the Files menu until it is renamed.
+
+`agent.start` with no agent named now starts the vault's default, for every caller. The
+callers that name none are the agent's service: New app, the skills update, Google's mail
+actions and Start another session. New session, a document's session and an Ask sent to a
+new session still name the agent the renderer read, so two readings of the default remain
+outside this flow.
 
 The request block and the label tell the agent the text is a description. The person is
 still the one the agent works for, and nothing makes a model unable to follow what the

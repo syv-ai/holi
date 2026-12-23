@@ -126,7 +126,7 @@ export const startSessionAtom = atom(
     const res = await inVault(get, (origin) =>
       agentCap.start(origin, {
         ...opts,
-        ...(picked === null ? { defaultAgent: true as const } : { provider: picked }),
+        ...(picked === null ? {} : { provider: picked }),
         ...geometry(get),
       }),
     )

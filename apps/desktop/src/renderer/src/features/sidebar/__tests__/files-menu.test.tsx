@@ -1362,6 +1362,28 @@ test("New app on a folder's menu asks what the app should do, for that folder", 
   expect(run).not.toHaveBeenCalled()
 })
 
+test('New app is not offered on a folder an app cannot live in', async () => {
+  const { store } = mount()
+  offerNewApp(store)
+  act(() =>
+    store.set(snapshotAtom, {
+      ...store.get(snapshotAtom)!,
+      dirs: ['kunder', 'Draft.app'],
+      docs: [
+        ...store.get(snapshotAtom)!.docs,
+        { path: 'Draft.app/notes.md', title: 'notes', updatedAt: '2026-10-23T10:00:00Z' },
+      ] as never,
+    }),
+  )
+  fireEvent.contextMenu(await screen.findByText('Draft.app'))
+  await screen.findByRole('menuitem', { name: 'New folder' })
+  expect(screen.queryByRole('menuitem', { name: 'New app' })).toBeNull()
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+  fireEvent.contextMenu(await screen.findByText('kunder'))
+  expect(await screen.findByRole('menuitem', { name: 'New app' })).toBeInTheDocument()
+})
+
 test('the New menu has no New app while the apps plugin gives no prompt', async () => {
   mount()
   fireEvent.contextMenu(await screen.findByText('kunder'))

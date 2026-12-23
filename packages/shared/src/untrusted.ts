@@ -37,6 +37,10 @@ const UNSEEN = /[\p{C}\p{Zl}\p{Zp}]/gu
 
 const seen = (id: string): string => id.replace(UNSEEN, '').trim()
 
+export function showsNothing(text: string): boolean {
+  return seen(text) === ''
+}
+
 export function isWholeIdentifier(id: string): boolean {
   return id !== '' && seen(id) === id
 }

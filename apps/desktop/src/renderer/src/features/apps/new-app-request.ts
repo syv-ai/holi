@@ -10,6 +10,18 @@ export interface NewAppRequest {
 
 export const newAppRequestAtom = atom<NewAppRequest | null>(null)
 
+const draftsAtom = atom<Readonly<Record<string, string>>>({})
+
+export const newAppDraftAtom = atom(
+  (get) => get(draftsAtom),
+  (get, set, draft: { remote: string; text: string }) => {
+    const next = { ...get(draftsAtom) }
+    if (draft.text === '') delete next[draft.remote]
+    else next[draft.remote] = draft.text
+    set(draftsAtom, next)
+  },
+)
+
 export const newAppOfferedAtom = atom(
   (get): boolean =>
     get(activeRemoteAtom) !== null && get(surfacesAtom).get('app')?.newPrompt !== undefined,
@@ -17,5 +29,7 @@ export const newAppOfferedAtom = atom(
 
 export const askNewAppAtom = atom(null, (get, set, parent: string) => {
   const remote = get(activeRemoteAtom)
-  if (remote !== null && get(newAppOfferedAtom)) set(newAppRequestAtom, { remote, parent })
+  if (remote === null || !get(newAppOfferedAtom)) return
+  if (get(newAppRequestAtom)?.remote === remote) return
+  set(newAppRequestAtom, { remote, parent })
 })

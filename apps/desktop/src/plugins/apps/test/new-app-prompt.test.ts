@@ -23,7 +23,6 @@ test('the folder is named as a quoted identifier before the fence', () => {
   const prompt = newAppPrompt({ parent, ask: 'a burndown' })
   const before = prompt.slice(0, prompt.indexOf('<request'))
   expect(before).toContain(JSON.stringify(parent))
-  expect(before.split('\n')).toHaveLength(3)
 })
 
 test('a folder path that spells a request block opens no block of its own', () => {

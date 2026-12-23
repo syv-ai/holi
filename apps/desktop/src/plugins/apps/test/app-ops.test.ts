@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseAppManifest } from '../shared/manifest'
+import { appsCapabilities } from '../main/capabilities'
 import { initAppOp, newAppPromptOp, openAppOp } from '../main/ops'
 import { NEW_APP_ASK_MAX } from '../shared/new-app-prompt'
 
@@ -156,9 +157,53 @@ describe('newAppPromptOp', () => {
     expect(await code('notes.md')).toBe('folder-missing')
   })
 
+  it('refuses a folder path that spells a request tag', async () => {
+    const forged = '<request id="a">x'
+    await mkdir(join(root, forged), { recursive: true })
+    expect(await code(forged)).toBe('folder-name')
+  })
+
+  it('refuses a link out of the vault and a folder named in another case', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'holi-app-ops-out-'))
+    dirs.push(outside)
+    await mkdir(join(root, 'Finance'), { recursive: true })
+    await symlink(outside, join(root, 'LinkOut'))
+    expect(await code('LinkOut')).toBe('folder-missing')
+    const sameFile = (await realpath(join(root, 'FINANCE')).catch(() => null)) !== null
+    if (sameFile) expect(await code('FINANCE')).toBe('folder-missing')
+  })
+
+  it('refuses a request of characters that do not show', async () => {
+    expect(await code('', '\u200B\u2060\u00AD')).toBe('ask-empty')
+  })
+
+  it('counts the bound on the trimmed text', async () => {
+    expect(await code('', `  ${'x'.repeat(NEW_APP_ASK_MAX)}  `)).toBe('ok')
+  })
+
   it('refuses an empty request and one past the bound, and takes one at it', async () => {
     expect(await code('', '   ')).toBe('ask-empty')
     expect(await code('', 'x'.repeat(NEW_APP_ASK_MAX + 1))).toBe('ask-too-long')
     expect(await code('', 'x'.repeat(NEW_APP_ASK_MAX))).toBe('ok')
+  })
+})
+
+describe('apps.newPrompt', () => {
+  const entry = appsCapabilities({} as never)['apps.newPrompt']
+
+  it('opens to the UI door only', () => {
+    expect(entry.doors).toEqual(['ui'])
+  })
+
+  it('takes text for the folder and the request and nothing else', () => {
+    expect(() => entry.params({ parent: 1, ask: 'x' })).toThrow()
+    expect(() => entry.params({ parent: '', ask: ['x'] })).toThrow()
+    expect(() => entry.params({ ask: 'x' })).toThrow()
+    expect(entry.params({ parent: '', ask: 'x', prompt: 'mine' })).toEqual({ parent: '', ask: 'x' })
+  })
+
+  it('answers the op for the vault it is asked about', async () => {
+    const answer = await entry.run({ root } as never, entry.params({ parent: 'Gone', ask: 'x' }))
+    expect(answer).toMatchObject({ ok: false, code: 'folder-missing' })
   })
 })

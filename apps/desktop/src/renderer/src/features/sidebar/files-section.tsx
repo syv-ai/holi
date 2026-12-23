@@ -20,7 +20,14 @@ import {
 } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
 import { toast } from 'sonner'
-import { holiWebLink, isSecretPath, TASKS_CLAIM, unreadFolders, vaultPathIndex } from '@holi/shared'
+import {
+  appParentRefusal,
+  holiWebLink,
+  isSecretPath,
+  TASKS_CLAIM,
+  unreadFolders,
+  vaultPathIndex,
+} from '@holi/shared'
 import { cn } from '@/lib/cn'
 
 import { ConfirmDialog } from '@/composites/confirm-dialog'
@@ -876,7 +883,7 @@ export function FilesSection({
             )
         },
         newApp:
-          newApp === undefined
+          newApp === undefined || appParentRefusal(parent) !== null
             ? undefined
             : () => {
                 newAppNext.current = parent

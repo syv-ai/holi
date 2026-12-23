@@ -1,3 +1,4 @@
+import { showsNothing } from '@holi/shared'
 import { useAtom, useAtomValue } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 
@@ -19,26 +20,30 @@ import { useVimField } from '@/hooks/use-vim-field'
 import { useAgentService } from '@/state/agent-service'
 import { surfacesAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
-import { newAppRequestAtom, type NewAppRequest } from './new-app-request'
+import { newAppDraftAtom, newAppRequestAtom, type NewAppRequest } from './new-app-request'
 
 export function NewAppDialog(): React.JSX.Element {
   const [request, setRequest] = useAtom(newAppRequestAtom)
+  const [drafts, setDraft] = useAtom(newAppDraftAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const newPrompt = useAtomValue(surfacesAtom).get('app')?.newPrompt
   const agent = useAgentService()
   const [shown, setShown] = useState<NewAppRequest | null>(null)
-  const [text, setText] = useState('')
-  const vim = useVimField('new-app', text)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [sent, setSent] = useState<string | null>(null)
   const live = useRef<NewAppRequest | null>(null)
   const asking = request !== null && request.remote === remote ? request : null
   const stale = request !== null && request.remote !== remote
+  const text = sent ?? (shown === null ? '' : (drafts[shown.remote] ?? ''))
+  const vim = useVimField('new-app', text)
   const ask = text.trim()
+  const over = newPrompt === undefined ? 0 : ask.length - newPrompt.maxLength
+  const startable = !busy && !showsNothing(ask) && over <= 0
 
   if (asking !== null && asking !== shown) {
     setShown(asking)
-    setText('')
+    setSent(null)
     setError(null)
     setBusy(false)
   }
@@ -67,15 +72,25 @@ export function NewAppDialog(): React.JSX.Element {
   }
 
   async function submit() {
-    if (asking === null || ask === '' || busy) return
+    if (asking === null || !startable) return
     setBusy(true)
     setError(null)
     const failure = await start(asking)
     if (live.current !== asking) return
     setBusy(false)
-    if (failure === null) setRequest(null)
-    else setError(failure)
+    if (failure !== null) {
+      setError(failure)
+      return
+    }
+    setSent(text)
+    setRequest(null)
+    setDraft({ remote: asking.remote, text: '' })
   }
+
+  const status =
+    over > 0
+      ? `That is ${over} ${over === 1 ? 'character' : 'characters'} too long. Shorten it; the rest can go to the agent in its session.`
+      : error
 
   return (
     <Dialog
@@ -100,10 +115,11 @@ export function NewAppDialog(): React.JSX.Element {
               id="new-app-ask"
               autoFocus
               value={text}
-              maxLength={newPrompt?.maxLength}
               placeholder="A dashboard of this month's spending, by category"
               {...vim.vimFieldProps}
-              onChange={(event) => setText(event.target.value)}
+              onChange={(event) => {
+                if (shown !== null) setDraft({ remote: shown.remote, text: event.target.value })
+              }}
               onKeyDown={(event) => {
                 vim.vimFieldProps.onKeyDown?.(event)
                 if (
@@ -122,9 +138,9 @@ export function NewAppDialog(): React.JSX.Element {
         </DialogBody>
         <DialogFooter
           status={
-            error !== null && (
+            status !== null && (
               <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
+                <AlertDescription>{status}</AlertDescription>
               </Alert>
             )
           }
@@ -132,7 +148,7 @@ export function NewAppDialog(): React.JSX.Element {
           <Button type="button" variant="ghost" disabled={busy} onClick={() => setRequest(null)}>
             Cancel
           </Button>
-          <Button type="button" disabled={busy || ask === ''} onClick={() => void submit()}>
+          <Button type="button" disabled={!startable} onClick={() => void submit()}>
             {busy ? 'Starting…' : 'Start session'}
           </Button>
         </DialogFooter>

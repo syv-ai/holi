@@ -1,6 +1,6 @@
-import { defuseTags, fenceId, quoteIdentifier } from '@holi/shared'
+import { defuseTags, fenceId, NEW_APP_REQUEST_TAG, quoteIdentifier } from '@holi/shared'
 
-const ASK_TAG = 'request'
+const ASK_TAG = NEW_APP_REQUEST_TAG
 
 export const NEW_APP_ASK_MAX = 4000
 
