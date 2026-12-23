@@ -125,11 +125,12 @@ the file's vault-relative `path` and a `kind`: `too-large` (a file over `FILE_MA
 `unwritable` (a write, or a step of setting an archive aside, failed).
 [ADR 0065](0065-holi-follows-no-link-in-a-holi-folder.md) adds `linked` and `spelled`, and moves
 the readers and the one write, now `writeText`, to `holis/main/files.ts`. Its message is the path and
-one sentence for the kind, and its `next` is a step for the kind. The CLI prints its usage line
+one sentence for the kind, and its `next` is a step for the kind, which ADR 0065 lets `full`
+choose by the file. The CLI prints its usage line
 only under `BAD_REQUEST`, so none follows these. In the message each path segment is
 percent-encoded, as file names shown to a run are
 ([ADR 0049](0049-holi-memory-reaches-a-run-as-notes.md)), so a file name cannot put a line break or
-a tag into it. `readText` and `readHead` throw it for a read and `write` for a write. Because it is
+a tag into it. `readText` and `readHead` throw it for a read and `writeText` for a write. Because it is
 already the refusal, the memory commands, `holis.files`, `holis.save`, a send and an automation's
 run pass it on as it is.
 
@@ -148,12 +149,12 @@ in `HoliSummary.error`. The calls that need a valid Holi (approve, send, run, co
 kept fault, so they name `SOUL.md` and not `holi.yaml`. A `holi.yaml` that does not parse keeps
 its own reason, and its soul is not read. Every other Holi lists and runs as before.
 
-**`write` refuses text over `FILE_MAX`.** It refuses with kind `full` before it writes, so
+**`writeText` refuses text over `FILE_MAX`.** It refuses with kind `full` before it writes, so
 `remember --topic` and `revise` leave a topic note as it was when the new text would not fit.
 
 **Redaction comes before the size is measured.** `writeMemory` redacts the added lines
 ([ADR 0058](0058-one-secret-detector-and-memory-redaction-in-main.md)) and hands the result to
-`write`, which holds the one size refusal: `writeMemory` and `holis.save` have none of their own.
+`writeText`, which holds the one size refusal: `writeMemory` and `holis.save` have none of their own.
 `remember` redacts the lines it moves (`redactedLines`) before `archiveMoved` measures, groups and
 writes them, so no moved line reaches an archive in plain and a mark longer than its secret is
 counted. It measures what stays in `MEMORY.md` as `writeMemory` will write it. A retry recognises

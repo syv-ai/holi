@@ -24,7 +24,7 @@ import {
   type Holis,
   type NeedsYou,
 } from '../main/holis'
-import { FILE_MAX, readHead, readText } from '../main/files'
+import { diskFiles, FILE_MAX } from '../main/files'
 import {
   forget,
   hashOf,
@@ -37,6 +37,7 @@ import {
   search,
 } from '../main/memory'
 
+const { readHead, readText } = diskFiles
 const REMOTE = 'syv-ai/notes'
 const cleanupReleases: (() => void)[] = []
 let root: string
@@ -633,6 +634,23 @@ describe('making and editing one', () => {
     const next = await holis.create(vault())
     expect(next.mascot).toBe('strategist')
     expect((await holis.create(vault(), { name: 'Captain' })).id).toBe('captain-2')
+  })
+
+  it('makes no Holi in a folder that is already there', async () => {
+    const kept = join(root, '.holi/holis/ada-holm/memory')
+    await mkdir(kept, { recursive: true })
+    await expect(holis.create(vault(), { name: 'Ada Holm' })).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    })
+    expect(await readdir(join(root, '.holi/holis/ada-holm'))).toEqual(['memory'])
+  })
+
+  it('makes no Holi whose soul is over the file limit', async () => {
+    const soul = 'x'.repeat(FILE_MAX + 1)
+    await expect(holis.create(vault(), { name: 'Ada Holm', soul })).rejects.toMatchObject(
+      fault('full', '.holi/holis/ada-holm/SOUL.md'),
+    )
+    expect(existsSync(join(root, '.holi/holis/ada-holm'))).toBe(false)
   })
 
   it('edits its settings in place, keeping a person’s comments', async () => {
@@ -1658,6 +1676,19 @@ describe.skipIf(process.platform === 'win32')('a Holi file reached through a lin
     expect(await outsideFiles()).toEqual(['assistant', 'assistant/holi.yaml'])
   })
 
+  it('removes a link in the Holis folder as the link it is', async () => {
+    await mkdir(outside('stray'))
+    await writeFile(outside('stray', 'holi.yaml'), 'name: Stray\n')
+    await symlink(outside('stray'), join(root, '.holi/holis/stray'))
+    await symlink(outside('stray', 'holi.yaml'), join(root, '.holi/holis/loose.yaml'))
+    const listed = await holis.list(vault())
+    expect(listed.filter((holi) => holi.link).map((holi) => holi.id)).toEqual(['loose', 'stray'])
+    await holis.remove(vault(), 'stray')
+    await holis.remove(vault(), 'loose')
+    expect((await holis.list(vault())).map((holi) => holi.id)).toEqual(['proposal'])
+    expect(await outsideFiles()).toEqual(['stray', 'stray/holi.yaml'])
+  })
+
   it('lists a Holi whose soul is a link or a folder as invalid', async () => {
     const soul = join(root, dir, 'SOUL.md')
     await writeFile(outside('soul.md'), SOUL)
@@ -1760,6 +1791,19 @@ describe('a note under another spelling', () => {
     await remember(root, dir, { fact: 'Nordlys pays in EUR', topic: 'PRICES' }, today)
     expect(await notes()).toEqual(['prices.md'])
     expect(await readFile(join(root, dir, 'memory', 'prices.md'), 'utf8')).toContain('Nordlys')
+  })
+
+  it('matches no note whose name only lowercases into the topic', async () => {
+    await writeFile(join(root, dir, 'memory', '\u212Aeys.md'), PRICES)
+    const read = await recall(root, dir, 'keys').catch(() => 'refused')
+    expect(read).not.toContain('Prices in DKK')
+  })
+
+  it('answers a path that is no vault path as unreadable', async () => {
+    await expect(readText(root, `${dir}/../../../../outside.md`)).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+      kind: 'unreadable',
+    })
   })
 
   it.skipIf(!caseBlind)('names the spelling on disk of a file it does not read', async () => {

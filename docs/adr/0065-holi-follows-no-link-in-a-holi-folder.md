@@ -78,6 +78,18 @@ For a refused path:
   `HoliFileFault` on as it is.
 - More kinds of `HoliFileFault`.
 
+For a link in `.holi/holis` when a person removes its row:
+
+- Refuse, as every other call on it does. The row stays until someone deletes the link by hand,
+  and the app offers no way to.
+- Remove the link itself and leave what it points to.
+
+For how a test puts a link in place while a call runs:
+
+- Replace `node:fs/promises` for the test. The test then names the Node function the module
+  calls, and breaks when the module lists with another call or core's atomic write skips a step.
+- Hand the module its calls to the disk as one object, with the real one as the default.
+
 For a definition or a Holi folder that is a link:
 
 - Leave it out of the list, as before. The Holi vanishes without a reason.
@@ -122,12 +134,20 @@ system that the Holis plugin makes for a Holi's files: `readHead`, `readFound` a
 and `removeTree`. Each takes the vault root and a vault-relative path. `memory.ts` and `holis.ts`
 import nothing from `node:fs`.
 
+**The module's calls to the disk are one object.** `HoliDisk` names what `files.ts` asks of the
+disk (`exact`, `resolve`, `look`, `list`, `open`, `bytes`, `replace`, `create`, `copy`,
+`makeFolder`, `remove`) and `nodeDisk` answers with `exactPath`, `node:fs` and `writeAtomic`.
+`holiFiles(disk)` builds the functions above on it, `holiMemory(files)` the memory commands and
+`createHolis({ files })` the rest, each with the real disk when given none. A test wraps
+`nodeDisk` and acts before or after one of those steps.
+
 **A Holi file is reached only by a path with no link in it.** `holiPath` in that module asks
 `exactPath` and throws a `HoliFileFault` when it answers nothing. Every function above takes its
-absolute path from `holiPath`. Three of them, `entryKind`, `createText` and `copyExclusive` for
-its target, take the folder from `holiPath` and add the last name themselves, because they are
-asked about a name that may be anything: `lstat` and the two exclusive creates do not follow a
-link at their own name. A link whose target is inside the vault is refused like any other.
+absolute path from `holiPath`. Four of them, `entryKind`, `createText`, `copyExclusive` for its
+target and `removeTree`, take the folder from `holiPath` and add the last name themselves,
+because they are asked about a name that may be anything: `lstat`, the two exclusive creates and
+`rm` do not follow a link at their own name. A link whose target is inside the vault is refused
+like any other.
 
 **The path is checked again where it is used.** `readHead` checks it after the open and before it
 reads, and `listEntries` after it listed. `writeText` hands the folder and the name of the path it
@@ -138,15 +158,24 @@ their call. An open that fails with `ELOOP` is the refusal of a link.
 
 **Two more kinds, `linked` and `spelled`.** When `exactPath` answers nothing, `holiPath` walks the
 path once to say why. A segment that is a link, or a path it cannot explain, is `linked`. A
-segment the disk spells otherwise is `spelled`: the fault carries the path as the disk has it in
-`onDisk`, its message ends in that path and its next step says to use that spelling or to have
-the file renamed. A path that is no vault path is `unreadable`. The walk decides the wording
-only; whether a path is used is `exactPath`'s answer alone.
+segment the disk spells otherwise is `spelled`: the fault carries the path in `onDisk` with
+every segment the walk reached as the disk has it, its message ends in that path and its next
+step says to have it renamed. The walk stops at a link and at a name that is not there, and the
+segments after that stay as they were asked. A path that is no vault path is `unreadable`. The
+walk decides the wording only; whether a path is used is `exactPath`'s answer alone.
+
+**A next step is one the caller can take.** `full` answers by the file: another topic note for a
+topic note, a topic note for `MEMORY.md`, and less text for a definition, a soul or the archive.
+`spelled` says to have the name changed in the vault, since no command takes another spelling of
+a file Holi names itself.
 
 **A topic is matched to its note without case.** The four commands that take `--topic` or a topic
 list the notes first. A note of exactly that name is used. Otherwise, when exactly one note has
 the name in another case, that note is used, under its name on disk, and its path is checked like
-any other. With none or several, the name is used as given.
+any other. With none or several, the name is used as given. Only a note whose name `topicName`
+accepts is matched, so a name that lowercases into a topic's letters without being made of them
+(the Kelvin sign for `k`) is not, and the commands still name only the notes
+[ADR 0049](0049-holi-memory-reaches-a-run-as-notes.md) lets them.
 
 **The listings hold what can be read.** `listEntries` leaves out an entry whose name is no vault
 path. `memoryTopics` keeps regular files only, so a note that is a link or a folder is not named
@@ -161,8 +190,16 @@ Holi whose definition parses without asking first whether the file is there. A f
 takes the route ADR 0060 gave a soul that is too large: status `invalid`, the fault's message in
 `error`, and the fault itself from every call that needs a valid Holi. A link in `.holi/holis`
 whose name does not end in `.yaml` is taken for a Holi folder and listed the same way, with the
-fault of its `holi.yaml`, unless a Holi that is not a link already has its id: the folder beside
-a one-file Holi holds that Holi's memory and is not a Holi of its own.
+fault of its `holi.yaml`, unless an entry read before it already has its id. Entries that are not
+links are read first, so the folder beside a one-file Holi holds that Holi's memory and is not a
+Holi of its own. The links follow in the order of the listing, so of two links with one id
+(`twin` and `twin.yaml`) the first listed is shown. A link's row carries `link` in its summary.
+
+**Remove takes a link away as a link.** `removeTree` checks the folder that holds the name and
+removes the name itself: a folder with all in it, a file, or a link, whose target it does not
+touch. So the row of a link in `.holi/holis` is removed like any other, and so is the row a
+memory folder that is a link leaves behind when its one-file Holi is removed. The Holi's settings
+say for such a row that only the link leaves the vault.
 
 **A Holis folder that is a link refuses the list.** `readHolis` throws the fault for
 `.holi/holis`, and list, approve, send, run, context, create, update, remove and every memory
@@ -179,7 +216,9 @@ link at a dated name refuses a `remember`, so the paths that can refuse (`MEMORY
 `archive.md` and `memory`) are all read before the first write.
 
 **Update writes through the one `writeText`.** A definition is replaced by a rename and held to
-`FILE_MAX`, as every other Holi file is.
+`FILE_MAX`. `createText` holds the same limit, and `create` measures its three files before it
+makes the folder, so a soul over the limit makes no Holi. `update` reads the definition with
+`readFound` and answers that there is no such Holi when the file is gone since the listing.
 
 ## Consequences
 
@@ -188,7 +227,7 @@ loses that: the commands, the page and a run refuse until a real file or folder 
 
 A Holi with a link at `SOUL.md`, at `holi.yaml` or at its folder shows as one with a broken
 `holi.yaml` does, with the path and the reason. A link in `.holi/holis` that was never a Holi
-shows the same way. A Holi with a link at `MEMORY.md` or `memory` stays listed as approved, its
+shows the same way, until a person removes it. A Holi with a link at `MEMORY.md` or `memory` stays listed as approved, its
 sends and runs refuse and name the path, and its Soul and Memory tabs show that the files could
 not be read, since `holis.files` reads all three together.
 
@@ -204,7 +243,13 @@ A definition over `FILE_MAX`, or one that is a folder or a named pipe, is listed
 it was read whole or left out. Creating and removing a Holi refuse with a `HoliFileFault` of kind
 `unwritable` where the system's own error came through.
 
-On a platform without `O_NOFOLLOW` a link is refused by the path check.
+On a platform without `O_NOFOLLOW`, which is expected on Windows, the open follows a link in the
+last segment. The path check comes before the open and is meant to refuse it there too. That was
+not tried on such a platform.
+
+A note Holi did not name can match differently than before. macOS folds more letters than
+`toLowerCase` does: with a hand-made `straße.md`, `recall strasse` and `remember --topic strasse`
+read and wrote that note through the disk, and are now refused as `spelled`.
 
 Still refused though nothing is a link, each with the kind `spelled` and the spelling on disk:
 
@@ -228,11 +273,14 @@ Known limits:
   and `mkdir` leaves the missing folders, empty, where it leads. One that appears before the
   temporary file is written and is gone before the rename leaves that temporary file, with the
   note's text, where it led. One that is there for the temporary file and for the rename, and
-  gone at each check, writes the note there.
+  gone at each check, writes the note there. Measured in review: with three timed swaps `update`
+  wrote the definition where the link led and still answered `linked`.
 - `removeTree`, `createText` and `copyExclusive` check immediately before their call and not
   after. A link that appears between that check and the call is followed: a remove deletes where
   it leads. `copyExclusive` and `digestOf` read their source by its path, so a source swapped for
-  a link after the check is read.
+  a link after the check is read. Measured in review: with `memory` a link around the copy and
+  a folder again after it, `remember` succeeds, the vault's full `archive.md` is replaced and its
+  dated copy exists only where the link led.
 - `entryKind` answers for the name it is asked about without checking it, and `readHolis` reads
   each definition and soul after the listing, each with its own check.
 - A hard link to a file elsewhere is a regular file. A read returns that file's text. A write

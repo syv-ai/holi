@@ -1,20 +1,34 @@
 import { createHash } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
+import type { FileHandle } from 'node:fs/promises'
 import { copyFile, lstat, mkdir, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { vaultRelPath } from '@holi/shared'
+import { MEMORY_ARCHIVE, MEMORY_FILE, MEMORY_TOPICS_DIR, vaultRelPath } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
 import { CapabilityError, writeAtomic } from '../../../main/plugin-api'
 
-/** @public */
 export const FILE_MAX = 256 * 1024
 
 type HoliFileFaultKind = 'too-large' | 'unreadable' | 'full' | 'unwritable' | 'linked' | 'spelled'
 
-const FAULTS: Record<HoliFileFaultKind, { says: string; next: string }> = {
+const SHORTEN = 'tell the person to shorten the file in the vault'
+
+function roomFor(path: string): string {
+  const [name = '', folder] = path.split('/').reverse()
+  if (name === MEMORY_FILE) return `put the detail in a topic note with --topic, or ${SHORTEN}`
+  if (folder === MEMORY_TOPICS_DIR && name !== `${MEMORY_ARCHIVE}.md`) {
+    return `put it in another topic note, or ${SHORTEN}`
+  }
+  return `write less, or ${SHORTEN}`
+}
+
+const FAULTS: Record<
+  HoliFileFaultKind,
+  { says: string; next: string | ((path: string) => string) }
+> = {
   'too-large': {
     says: `is larger than ${FILE_MAX / 1024} KB`,
-    next: 'these commands cannot shorten it; tell the person to shorten the file in the vault',
+    next: `these commands cannot shorten it; ${SHORTEN}`,
   },
   unreadable: {
     says: 'could not be read',
@@ -22,7 +36,7 @@ const FAULTS: Record<HoliFileFaultKind, { says: string; next: string }> = {
   },
   full: {
     says: `has no room for this: a file holds ${FILE_MAX / 1024} KB`,
-    next: 'put it in another topic note, or tell the person to shorten the file in the vault',
+    next: roomFor,
   },
   unwritable: {
     says: 'could not be written',
@@ -34,7 +48,7 @@ const FAULTS: Record<HoliFileFaultKind, { says: string; next: string }> = {
   },
   spelled: {
     says: 'has another spelling on disk',
-    next: 'use the spelling on disk, or tell the person to rename it in the vault',
+    next: 'Holi reads it under the first name only; tell the person to rename it in the vault',
   },
 }
 
@@ -46,12 +60,17 @@ export class HoliFileFault extends CapabilityError {
     readonly kind: HoliFileFaultKind,
     readonly onDisk?: string,
   ) {
+    const { says, next } = FAULTS[kind]
     const spelling = onDisk === undefined ? '' : `: ${shownFile(onDisk)}`
-    super('UNAVAILABLE', `${shownFile(path)} ${FAULTS[kind].says}${spelling}.`, FAULTS[kind].next)
+    super(
+      'UNAVAILABLE',
+      `${shownFile(path)} ${says}${spelling}.`,
+      typeof next === 'string' ? next : next(path),
+    )
   }
 }
 
-export type HoliEntryKind = 'file' | 'folder' | 'link' | 'other'
+type HoliEntryKind = 'file' | 'folder' | 'link' | 'other'
 
 const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? ''
 const NO_FILE = new Set(['ENOENT', 'ENOTDIR'])
@@ -78,35 +97,52 @@ function validPath(path: string): string | null {
   }
 }
 
-async function refusal(root: string, path: string): Promise<HoliFileFault> {
-  const valid = validPath(path)
-  let at = await realpath(root).catch(() => null)
-  if (valid === null || at === null) return new HoliFileFault(path, 'unreadable')
-  const parts = valid.split('/')
-  for (const [n, part] of parts.entries()) {
-    const next = join(at, part)
-    const info = await lstat(next).catch(() => null)
-    if (info === null || info.isSymbolicLink()) break
-    const real = await realpath(next).catch(() => null)
-    if (real === null) break
-    if (basename(real) !== part) {
-      const onDisk = [...parts.slice(0, n), basename(real), ...parts.slice(n + 1)]
-      return new HoliFileFault(path, 'spelled', onDisk.join('/'))
-    }
-    at = next
-  }
-  return new HoliFileFault(path, 'linked')
+interface HoliEntry {
+  name: string
+  kind: HoliEntryKind
 }
 
-async function holiPath(root: string, path: string): Promise<string> {
-  const abs = await exactPath(root, path)
-  if (abs === null) throw await refusal(root, path)
-  return abs
+export interface HoliDisk {
+  exact(root: string, path: string): Promise<string | null>
+  resolve(path: string): Promise<string>
+  look(path: string): Promise<HoliEntryKind | null>
+  list(path: string): Promise<HoliEntry[]>
+  open(path: string): Promise<Pick<FileHandle, 'stat' | 'read' | 'close'>>
+  bytes(path: string): AsyncIterable<Uint8Array>
+  replace(folder: string, name: string, text: string, check: () => Promise<void>): Promise<void>
+  create(path: string, text: string): Promise<void>
+  copy(from: string, to: string): Promise<void>
+  makeFolder(path: string): Promise<void>
+  remove(path: string): Promise<void>
 }
 
-async function entryPath(root: string, path: string): Promise<string> {
-  const cut = path.lastIndexOf('/')
-  return join(await holiPath(root, path.slice(0, cut)), path.slice(cut + 1))
+/** @public */
+export const nodeDisk: HoliDisk = {
+  exact: exactPath,
+  resolve: (path) => realpath(path),
+  look: (path) =>
+    lstat(path).then(
+      (info) => kindOf(info),
+      () => null,
+    ),
+  list: async (path) =>
+    (await readdir(path, { withFileTypes: true })).map((entry) => ({
+      name: entry.name,
+      kind: kindOf(entry),
+    })),
+  open: (path) => open(path, READ_ONLY),
+  bytes: (path) => createReadStream(path),
+  replace: (folder, name, text, check) => writeAtomic(folder, vaultRelPath(name), text, check),
+  create: (path, text) => writeFile(path, text, { flag: 'wx' }),
+  copy: (from, to) => copyFile(from, to, constants.COPYFILE_EXCL),
+  makeFolder: async (path) => {
+    await mkdir(path, { recursive: true })
+  },
+  remove: (path) => rm(path, { recursive: true, force: true }),
+}
+
+export function assertRoom(path: string, text: string): void {
+  if (Buffer.byteLength(text) > FILE_MAX) throw new HoliFileFault(path, 'full')
 }
 
 const unless =
@@ -115,108 +151,154 @@ const unless =
     throw err instanceof HoliFileFault ? err : new HoliFileFault(path, kind)
   }
 
-export async function entryKind(root: string, path: string): Promise<HoliEntryKind | null> {
-  const info = await lstat(await entryPath(root, path)).catch(() => null)
-  return info === null ? null : kindOf(info)
-}
+export type HoliFileAccess = ReturnType<typeof holiFiles>
 
-export async function listEntries(
-  root: string,
-  path: string,
-): Promise<{ name: string; kind: HoliEntryKind }[]> {
-  const abs = await holiPath(root, path)
-  const entries = await readdir(abs, { withFileTypes: true }).catch(() => [])
-  await holiPath(root, path)
-  return entries
-    .filter((entry) => validPath(`${path}/${entry.name}`) !== null)
-    .map((entry) => ({ name: entry.name, kind: kindOf(entry) }))
-}
-
-async function head(root: string, path: string): Promise<{ text: string; over: boolean } | null> {
-  const abs = await holiPath(root, path)
-  const file = await open(abs, READ_ONLY).catch((err: unknown) => {
-    if (NO_FILE.has(codeOf(err))) return null
-    throw new HoliFileFault(path, codeOf(err) === 'ELOOP' ? 'linked' : 'unreadable')
-  })
-  if (file === null) return null
-  try {
-    await holiPath(root, path)
-    const info = await file.stat()
-    if (!info.isFile()) throw new HoliFileFault(path, 'unreadable')
-    const buffer = Buffer.alloc(Math.min(info.size, FILE_MAX) + 1)
-    let held = 0
-    for (let read = -1; read !== 0 && held < buffer.length; held += read) {
-      read = (await file.read(buffer, held, buffer.length - held, held)).bytesRead
+/** @public */
+export function holiFiles(disk: HoliDisk = nodeDisk) {
+  async function refusal(root: string, path: string): Promise<HoliFileFault> {
+    const valid = validPath(path)
+    let at = await disk.resolve(root).catch(() => null)
+    if (valid === null || at === null) return new HoliFileFault(path, 'unreadable')
+    const onDisk = valid.split('/')
+    for (const [n, part] of onDisk.entries()) {
+      const next = join(at, part)
+      const kind = await disk.look(next)
+      if (kind === null || kind === 'link') break
+      const real = await disk.resolve(next).catch(() => null)
+      if (real === null) break
+      onDisk[n] = basename(real)
+      at = real
     }
-    return { text: buffer.toString('utf8', 0, Math.min(held, FILE_MAX)), over: held > FILE_MAX }
-  } catch (err) {
-    return unless(path, 'unreadable')(err)
-  } finally {
-    await file.close()
+    const spelled = onDisk.join('/')
+    return spelled === valid
+      ? new HoliFileFault(path, 'linked')
+      : new HoliFileFault(path, 'spelled', spelled)
   }
-}
 
-export async function readHead(
-  root: string,
-  path: string,
-): Promise<{ text: string; over: boolean }> {
-  return (await head(root, path)) ?? { text: '', over: false }
-}
-
-export async function readFound(root: string, path: string): Promise<string | null> {
-  const found = await head(root, path)
-  if (found?.over === true) throw new HoliFileFault(path, 'too-large')
-  return found?.text ?? null
-}
-
-export async function readText(root: string, path: string): Promise<string> {
-  return (await readFound(root, path)) ?? ''
-}
-
-export async function digestOf(root: string, path: string): Promise<string | null> {
-  const abs = await holiPath(root, path)
-  try {
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(abs)) hash.update(chunk as Buffer)
-    return hash.digest('hex')
-  } catch (err) {
-    if (codeOf(err) === 'ENOENT') return null
-    return unless(path, 'unreadable')(err)
+  async function holiPath(root: string, path: string): Promise<string> {
+    const abs = await disk.exact(root, path)
+    if (abs === null) throw await refusal(root, path)
+    return abs
   }
-}
 
-export async function writeText(root: string, path: string, text: string): Promise<void> {
-  if (Buffer.byteLength(text) > FILE_MAX) throw new HoliFileFault(path, 'full')
-  const abs = await holiPath(root, path)
-  await writeAtomic(dirname(abs), vaultRelPath(basename(abs)), text, async () => {
+  async function entryPath(root: string, path: string): Promise<string> {
+    const cut = path.lastIndexOf('/')
+    return join(await holiPath(root, path.slice(0, cut)), path.slice(cut + 1))
+  }
+
+  async function entryKind(root: string, path: string): Promise<HoliEntryKind | null> {
+    return disk.look(await entryPath(root, path))
+  }
+
+  async function listEntries(root: string, path: string): Promise<HoliEntry[]> {
+    const abs = await holiPath(root, path)
+    const entries = await disk.list(abs).catch(() => [])
     await holiPath(root, path)
-  }).catch(unless(path, 'unwritable'))
+    return entries.filter((entry) => validPath(`${path}/${entry.name}`) !== null)
+  }
+
+  async function head(root: string, path: string): Promise<{ text: string; over: boolean } | null> {
+    const abs = await holiPath(root, path)
+    const file = await disk.open(abs).catch((err: unknown) => {
+      if (NO_FILE.has(codeOf(err))) return null
+      throw new HoliFileFault(path, codeOf(err) === 'ELOOP' ? 'linked' : 'unreadable')
+    })
+    if (file === null) return null
+    try {
+      await holiPath(root, path)
+      const info = await file.stat()
+      if (!info.isFile()) throw new HoliFileFault(path, 'unreadable')
+      const buffer = Buffer.alloc(Math.min(info.size, FILE_MAX) + 1)
+      let held = 0
+      for (let read = -1; read !== 0 && held < buffer.length; held += read) {
+        read = (await file.read(buffer, held, buffer.length - held, held)).bytesRead
+      }
+      return { text: buffer.toString('utf8', 0, Math.min(held, FILE_MAX)), over: held > FILE_MAX }
+    } catch (err) {
+      return unless(path, 'unreadable')(err)
+    } finally {
+      await file.close()
+    }
+  }
+
+  async function readHead(root: string, path: string): Promise<{ text: string; over: boolean }> {
+    return (await head(root, path)) ?? { text: '', over: false }
+  }
+
+  async function readFound(root: string, path: string): Promise<string | null> {
+    const found = await head(root, path)
+    if (found?.over === true) throw new HoliFileFault(path, 'too-large')
+    return found?.text ?? null
+  }
+
+  async function readText(root: string, path: string): Promise<string> {
+    return (await readFound(root, path)) ?? ''
+  }
+
+  async function digestOf(root: string, path: string): Promise<string | null> {
+    const abs = await holiPath(root, path)
+    try {
+      const hash = createHash('sha256')
+      for await (const chunk of disk.bytes(abs)) hash.update(chunk)
+      return hash.digest('hex')
+    } catch (err) {
+      if (codeOf(err) === 'ENOENT') return null
+      return unless(path, 'unreadable')(err)
+    }
+  }
+
+  async function writeText(root: string, path: string, text: string): Promise<void> {
+    assertRoom(path, text)
+    const abs = await holiPath(root, path)
+    await disk
+      .replace(dirname(abs), basename(abs), text, async () => {
+        await holiPath(root, path)
+      })
+      .catch(unless(path, 'unwritable'))
+  }
+
+  async function createText(root: string, path: string, text: string): Promise<boolean> {
+    assertRoom(path, text)
+    const abs = await entryPath(root, path)
+    return disk.create(abs, text).then(
+      () => true,
+      (err: unknown) => codeOf(err) !== 'EEXIST' && unless(path, 'unwritable')(err),
+    )
+  }
+
+  async function copyExclusive(root: string, from: string, to: string): Promise<boolean> {
+    const source = await holiPath(root, from)
+    const abs = await entryPath(root, to)
+    return disk.copy(source, abs).then(
+      () => true,
+      (err: unknown) => codeOf(err) !== 'EEXIST' && unless(to, 'unwritable')(err),
+    )
+  }
+
+  async function makeFolder(root: string, path: string): Promise<void> {
+    const abs = await holiPath(root, path)
+    await disk.makeFolder(abs).catch(unless(path, 'unwritable'))
+    await holiPath(root, path)
+  }
+
+  async function removeTree(root: string, path: string): Promise<void> {
+    const abs = await entryPath(root, path)
+    await disk.remove(abs).catch(unless(path, 'unwritable'))
+  }
+
+  return {
+    entryKind,
+    listEntries,
+    readHead,
+    readFound,
+    readText,
+    digestOf,
+    writeText,
+    createText,
+    copyExclusive,
+    makeFolder,
+    removeTree,
+  }
 }
 
-export async function createText(root: string, path: string, text: string): Promise<boolean> {
-  const abs = await entryPath(root, path)
-  return writeFile(abs, text, { flag: 'wx' }).then(
-    () => true,
-    (err: unknown) => codeOf(err) !== 'EEXIST' && unless(path, 'unwritable')(err),
-  )
-}
-
-export async function copyExclusive(root: string, from: string, to: string): Promise<boolean> {
-  const source = await holiPath(root, from)
-  const abs = await entryPath(root, to)
-  return copyFile(source, abs, constants.COPYFILE_EXCL).then(
-    () => true,
-    (err: unknown) => codeOf(err) !== 'EEXIST' && unless(to, 'unwritable')(err),
-  )
-}
-
-export async function makeFolder(root: string, path: string): Promise<void> {
-  const abs = await holiPath(root, path)
-  await mkdir(abs, { recursive: true }).catch(unless(path, 'unwritable'))
-  await holiPath(root, path)
-}
-
-export async function removeTree(root: string, path: string): Promise<void> {
-  const abs = await holiPath(root, path)
-  await rm(abs, { recursive: true, force: true }).catch(unless(path, 'unwritable'))
-}
+export const diskFiles = holiFiles()

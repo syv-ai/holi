@@ -631,9 +631,11 @@ is not used. The checks are on the path, before a call and again after an open o
 link that comes and goes between two of them is not seen. What a link costs depends on where it
 is: `.holi/holis` refuses the list and every call that starts from it; a Holi's folder,
 `holi.yaml` or `SOUL.md` lists that Holi as invalid with the reason; `MEMORY.md` or `memory`
-refuses that Holi's sends, runs, page and memory commands, with a typed fault of kind `linked`
-that names the path; a single note that is a link is left out of the topic list and of `search`,
-and `recall` of it refuses. See
+refuses that Holi's sends and runs, its page's Soul and Memory tabs, and each memory command or
+save that touches the linked path, with a typed fault of kind `linked` that names it, while a
+command that reaches only the other one still works; a single note that is a link is left out of
+the topic list and of `search`, and `recall` of it refuses. Removing the row of a link in
+`.holi/holis` removes the link and leaves what it points to. See
 [ADR 0065](adr/0065-holi-follows-no-link-in-a-holi-folder.md).
 
 Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
