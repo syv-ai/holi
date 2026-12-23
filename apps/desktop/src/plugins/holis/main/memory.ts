@@ -6,6 +6,7 @@ import {
   archivedMemoryLine,
   archiveMemoryEntries,
   fitMemoryBudget,
+  isStruckMemoryLine,
   MEMORY_ARCHIVE,
   MEMORY_FILE,
   MEMORY_TOPICS_DIR,
@@ -13,6 +14,7 @@ import {
   memoryArchiveAsideDate,
   memoryDate,
   memoryEntry,
+  MemoryRuleError,
   redactAddedLines,
   redactSecrets,
   removeMemoryEntry,
@@ -133,7 +135,7 @@ function memoryWrite(
     }
     size += bytes
     redacted.push({ file: shownFile(file), line: shown, given })
-    if (given && !line.includes('~~')) rephrase = { topic }
+    if (given && !isStruckMemoryLine(line)) rephrase = { topic }
   }
   return { said, redacted, more, rephrase }
 }
@@ -154,6 +156,9 @@ function lineAt(
 
 const lastLine = (text: string): number => text.split('\n').length - 2
 
+const movedSaid = (said: string, moved: number): string =>
+  moved > 0 ? `${said}; ${moved} older moved to the archive` : said
+
 const noteOf = (file: string): string => {
   const name = file.slice(MEMORY_TOPICS_DIR.length + 1)
   const stem = name.slice(0, -'.md'.length)
@@ -162,6 +167,7 @@ const noteOf = (file: string): string => {
 
 const fail = (err: unknown): never => {
   if (err instanceof CapabilityError) throw err
+  if (err instanceof MemoryRuleError) throw new CapabilityError('BAD_REQUEST', err.message)
   throw new CapabilityError('BAD_REQUEST', 'Could not read or update this Holi memory file.')
 }
 
@@ -367,6 +373,45 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     return notePath(dir, same.length === 1 && only !== undefined ? only : name)
   }
 
+  async function writeFitted(
+    root: string,
+    dir: string,
+    text: string,
+    before: string,
+    added: AddedLine,
+    date: string,
+  ): Promise<{ moved: number; lines: RedactedLine[] }> {
+    const path = `${dir}/${MEMORY_FILE}`
+    const budget = fitMemoryBudget(text, added.index, date)
+    if (Buffer.byteLength(redactAddedLines(budget.text, before)) > FILE_MAX) {
+      throw new HoliFileFault(path, 'full')
+    }
+    const archived = await archiveMoved(root, dir, redactedLines(budget.moved), date)
+    const plain = new Map<string, number>()
+    for (const line of budget.moved) {
+      const written = archivedMemoryLine(line, date)
+      plain.set(written, (plain.get(written) ?? 0) + 1)
+    }
+    const written = await writeMemory(root, path, budget.text, before, {
+      ...added,
+      index: budget.kept ?? added.index,
+    })
+    return {
+      moved: budget.moved.length,
+      lines: [
+        ...written.redacted.map((line) => ({ file: MEMORY_FILE, ...line })),
+        ...archived
+          .filter((line) => {
+            const count = plain.get(line) ?? 0
+            if (count === 0) return true
+            plain.set(line, count - 1)
+            return false
+          })
+          .map((line) => ({ file: ARCHIVE_FILE, line, given: false })),
+      ],
+    }
+  }
+
   function remember(
     root: string,
     dir: string,
@@ -382,49 +427,33 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
         const path = await fileFor(root, dir, args.topic)
         const file = path.slice(dir.length + 1)
         const before = await readText(root, path)
-        const { text, added } = addMemoryEntry(before, entry)
+        const { text, added, replaced } = addMemoryEntry(before, entry)
         if (!added) return memoryWrite('already remembered', [])
+        const said = !replaced
+          ? 'remembered'
+          : args.until === undefined
+            ? 'already remembered; it no longer expires'
+            : `already remembered; now until ${args.until}`
         if (args.topic !== undefined) {
           const written = await writeMemory(root, path, text, before, {
             index: lastLine(text),
             redacted,
           })
           return memoryWrite(
-            `remembered in ${args.topic}`,
+            replaced ? `${said}, in ${args.topic}` : `remembered in ${args.topic}`,
             written.redacted.map((line) => ({ file, ...line })),
             noteOf(file),
           )
         }
-        const budget = fitMemoryBudget(text, entry, date)
-        if (Buffer.byteLength(redactAddedLines(budget.text, before)) > FILE_MAX) {
-          throw new HoliFileFault(path, 'full')
-        }
-        const archived = await archiveMoved(root, dir, redactedLines(budget.moved), date)
-        const plain = new Map<string, number>()
-        for (const line of budget.moved) {
-          const written = archivedMemoryLine(line, date)
-          plain.set(written, (plain.get(written) ?? 0) + 1)
-        }
-        const written = await writeMemory(root, path, budget.text, before, {
-          index: lastLine(budget.text),
-          redacted,
-        })
-        return memoryWrite(
-          budget.moved.length > 0
-            ? `remembered; ${budget.moved.length} older moved to the archive`
-            : 'remembered',
-          [
-            ...written.redacted.map((line) => ({ file, ...line })),
-            ...archived
-              .filter((line) => {
-                const count = plain.get(line) ?? 0
-                if (count === 0) return true
-                plain.set(line, count - 1)
-                return false
-              })
-              .map((line) => ({ file: ARCHIVE_FILE, line, given: false })),
-          ],
+        const fitted = await writeFitted(
+          root,
+          dir,
+          text,
+          before,
+          { index: lastLine(text), redacted },
+          date,
         )
+        return memoryWrite(movedSaid(said, fitted.moved), fitted.lines)
       } catch (err) {
         return fail(err)
       }
@@ -451,14 +480,19 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
           date,
         )
         const old = text.split('\n')
-        const written = await writeMemory(root, path, next, text, {
+        const added = {
           index: next.split('\n').findIndex((line, n) => line !== old[n]) + 1,
           redacted: redactSecrets(args.fact) !== args.fact,
-        })
+        }
+        if (args.topic === undefined) {
+          const fitted = await writeFitted(root, dir, next, text, added, date)
+          return memoryWrite(movedSaid('revised', fitted.moved), fitted.lines)
+        }
+        const written = await writeMemory(root, path, next, text, added)
         return memoryWrite(
           'revised',
           written.redacted.map((line) => ({ file, ...line })),
-          args.topic === undefined ? null : noteOf(file),
+          noteOf(file),
         )
       } catch (err) {
         return fail(err)

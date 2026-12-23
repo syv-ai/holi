@@ -199,7 +199,8 @@ topic notes, and `recall` prints them.
 prompt holds what `loadedMemory` keeps of that. When the file is longer than `FILE_MAX`, the
 prompt's note says that `MEMORY.md` is larger than Holi reads, that only its start is loaded and
 that the commands refuse the file until a person shortens it, in place of the count of lines that
-did not load.
+did not load. Which lines `loadedMemory` keeps is in
+[ADR 0071](0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
 
 ## Consequences
 

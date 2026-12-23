@@ -154,6 +154,8 @@ and counted in `more`, and the lines after it are still tried.
 
 **`rephrase` is `null` for a `given` line with `~~` in it.** `revise` and `forget` pass over every
 line that holds `~~`, so the next step would lead nowhere.
+[ADR 0071](0071-a-holis-memory-keeps-its-budget-and-its-dates.md) replaces this paragraph: a
+struck line is one that starts `- ~~`.
 
 **The CLI prints it.** After `said` comes one line for each entry: `redacted`, then `given` or
 `older`, the file and the fenced line, separated by tabs. A `more` above zero adds a line of

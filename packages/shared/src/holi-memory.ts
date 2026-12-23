@@ -14,8 +14,29 @@ export const MEMORY_FILE = 'MEMORY.md'
 export const MEMORY_TOPICS_DIR = 'memory'
 export const MEMORY_ARCHIVE = 'archive'
 
+export class MemoryRuleError extends Error {}
+
 const DATED = /^- (?:~~)?(\d{4}-\d{2}-\d{2}) · /
+const LIVE = /^- \d{4}-\d{2}-\d{2} · /
+const STRUCK = /^- ~~/
 const UNTIL = / · until (\d{4}-\d{2}-\d{2})\s*$/
+const DAY = /^(\d{4})-(\d{2})-(\d{2})$/
+
+export const isStruckMemoryLine = (line: string): boolean => STRUCK.test(line)
+
+function isDay(value: string): boolean {
+  const [year, month, day] = (DAY.exec(value) ?? []).slice(1).map(Number)
+  if (year === undefined || month === undefined || day === undefined) return false
+  const at = new Date(Date.UTC(year, month - 1, day))
+  return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day
+}
+
+const untilOf = (line: string): string | undefined => UNTIL.exec(line)?.[1]
+
+function expired(line: string, date: string): boolean {
+  const until = untilOf(line)
+  return until !== undefined && until < date
+}
 
 export function memoryDate(now = new Date()): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
@@ -76,16 +97,22 @@ export function redactAddedLines(text: string, before: string): string {
   })
 }
 
-export function memoryEntry(fact: string, date: string, until?: string): string {
+function entryLine(fact: string, date: string, until?: string): string {
   const text = redactSecrets(fact).replace(/\s+/g, ' ').trim()
-  if (text === '') throw new Error('the fact is empty')
+  if (text === '') throw new MemoryRuleError('the fact is empty')
   if (text.length > MEMORY_ENTRY_MAX) {
-    throw new Error(`a fact is at most ${MEMORY_ENTRY_MAX} characters`)
-  }
-  if (until !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(until)) {
-    throw new Error('`until` is a date like 2026-10-31')
+    throw new MemoryRuleError(`a fact is at most ${MEMORY_ENTRY_MAX} characters`)
   }
   return `- ${date} · ${text}${until === undefined ? '' : ` · until ${until}`}`
+}
+
+export function memoryEntry(fact: string, date: string, until?: string): string {
+  const line = entryLine(fact, date, until)
+  const ends = until ?? untilOf(line)
+  if (ends !== undefined && (!isDay(ends) || ends < date)) {
+    throw new MemoryRuleError('`until` is a day on the calendar, today or later, like 2026-10-31')
+  }
+  return line
 }
 
 function lines(text: string): string[] {
@@ -97,32 +124,43 @@ function join(list: readonly string[]): string {
 }
 
 function factOf(line: string): string {
-  return line
-    .replace(DATED, '')
-    .replace(/^- /, '')
-    .replace(UNTIL, '')
-    .replace(/~~/g, '')
-    .replace(/ · superseded \d{4}-\d{2}-\d{2}$/, '')
-    .trim()
+  return line.replace(DATED, '').replace(/^- /, '').replace(UNTIL, '').trim()
 }
 
-export function addMemoryEntry(text: string, entry: string): { text: string; added: boolean } {
+export function addMemoryEntry(
+  text: string,
+  entry: string,
+): { text: string; added: boolean; replaced: boolean } {
   const list = lines(text)
   const fact = factOf(entry)
-  if (list.some((line) => !line.includes('~~') && factOf(line) === fact)) {
-    return { text: join(list), added: false }
+  const until = untilOf(entry)
+  const same = list.filter((line) => !isStruckMemoryLine(line) && factOf(line) === fact)
+  if (same.some((line) => untilOf(line) === until)) {
+    return { text: join(list), added: false, replaced: false }
   }
-  return { text: join([...list, entry]), added: true }
+  const old = new Set(same.filter((line) => LIVE.test(line)))
+  return {
+    text: join([...list.filter((line) => !old.has(line)), entry]),
+    added: true,
+    replaced: old.size > 0,
+  }
 }
 
 function findLine(list: readonly string[], find: string): number {
   const needle = find.trim()
-  if (needle === '') throw new Error('`find` is empty')
-  const hits = list.flatMap((line, i) => (line.includes(needle) && !line.includes('~~') ? [i] : []))
+  if (needle === '') throw new MemoryRuleError('`find` is empty')
+  const hits = list.flatMap((line, i) => (LIVE.test(line) && line.includes(needle) ? [i] : []))
+  if (hits.length === 0 && list.some((line) => line.includes(needle))) {
+    throw new MemoryRuleError(
+      'only a struck line or a line without a date contains that text; these commands change dated facts only',
+    )
+  }
   if (hits.length === 0)
-    throw new Error('no memory entry contains that text; read the memory first')
+    throw new MemoryRuleError('no memory entry contains that text; read the memory first')
   if (hits.length > 1) {
-    throw new Error(`${hits.length} entries contain that text; quote more of the one you mean`)
+    throw new MemoryRuleError(
+      `${hits.length} entries contain that text; quote more of the one you mean`,
+    )
   }
   return hits[0]!
 }
@@ -135,11 +173,7 @@ export function supersedeMemoryEntry(
 ): string {
   const list = lines(text)
   const index = findLine(list, find)
-  const old = list[index]!
-  const struck = old.startsWith('- ')
-    ? `- ~~${old.slice(2)}~~ · superseded ${date}`
-    : `~~${old}~~ · superseded ${date}`
-  list.splice(index, 1, struck, entry)
+  list.splice(index, 1, `- ~~${list[index]!.slice(2)}~~ · superseded ${date}`, entry)
   return join(list)
 }
 
@@ -158,29 +192,27 @@ function overBudget(list: readonly string[]): boolean {
 
 export function fitMemoryBudget(
   text: string,
-  keep: string | undefined,
+  keep: number | undefined,
   date: string,
-): { text: string; moved: string[] } {
-  const list = lines(text)
+): { text: string; moved: string[]; kept: number | undefined } {
+  type Row = { line: string; kept: boolean }
+  const rows: Row[] = lines(text).map((line, index) => ({ line, kept: index === keep }))
   const moved: string[] = []
-  const movable = (line: string): boolean => DATED.test(line) && line !== keep
-  const expired = (line: string): boolean => {
-    const until = UNTIL.exec(line)?.[1]
-    return until !== undefined && until < date
-  }
+  const movable = (row: Row): boolean => DATED.test(row.line) && !row.kept
   const passes = [
-    (line: string) => movable(line) && line.includes('~~'),
-    (line: string) => movable(line) && expired(line),
+    (row: Row) => movable(row) && isStruckMemoryLine(row.line),
+    (row: Row) => movable(row) && expired(row.line, date),
     movable,
   ]
   for (const pick of passes) {
-    while (overBudget(list)) {
-      const index = list.findIndex(pick)
+    while (overBudget(rows.map((row) => row.line))) {
+      const index = rows.findIndex(pick)
       if (index < 0) break
-      moved.push(...list.splice(index, 1))
+      moved.push(...rows.splice(index, 1).map((row) => row.line))
     }
   }
-  return { text: join(list), moved }
+  const kept = rows.findIndex((row) => row.kept)
+  return { text: join(rows.map((row) => row.line)), moved, kept: kept < 0 ? undefined : kept }
 }
 
 export const archivedMemoryLine = (line: string, date: string): string => `${line} · moved ${date}`
@@ -194,17 +226,16 @@ export function archiveMemoryEntries(
   return join([...header, ...moved.map((line) => archivedMemoryLine(line, date))])
 }
 
-export function loadedMemory(text: string): { text: string; dropped: number } {
-  const list = lines(text)
-  const kept: string[] = []
+export function loadedMemory(text: string, date: string): { text: string; dropped: number } {
+  const list = lines(text).filter((line) => !expired(line, date))
+  let from = list.length
   let bytes = 0
-  for (const line of list) {
-    const size = bytesOf(line) + 1
-    if (kept.length >= MEMORY_MAX_LINES || bytes + size > MEMORY_MAX_BYTES) break
-    kept.push(line)
-    bytes += size
+  while (from > 0 && list.length - from < MEMORY_MAX_LINES) {
+    bytes += bytesOf(list[from - 1]!) + 1
+    if (bytes > MEMORY_MAX_BYTES) break
+    from--
   }
-  return { text: join(kept), dropped: list.length - kept.length }
+  return { text: join(list.slice(from)), dropped: from }
 }
 
 const ARCHIVE_ASIDE = new RegExp(`^${MEMORY_ARCHIVE}-(\\d{4}-\\d{2}-\\d{2})(?:-\\d+)?$`, 'i')
@@ -224,7 +255,7 @@ export function topicName(value: string): string {
     name.toLowerCase() === MEMORY_ARCHIVE ||
     !/^[A-Za-z0-9 ._-]+$/.test(name)
   ) {
-    throw new Error('a topic is a short name of letters, digits, spaces, dots and dashes')
+    throw new MemoryRuleError('a topic is a short name of letters, digits, spaces, dots and dashes')
   }
   return name
 }
@@ -261,7 +292,7 @@ export function sinceDate(value: string, today: Date): string {
     return memoryDate(new Date(today.getTime() - hours * 3_600_000))
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim()
-  throw new Error('`since` is a date like 2026-10-01 or a span like 7d')
+  throw new MemoryRuleError('`since` is a date like 2026-10-01 or a span like 7d')
 }
 
 export function searchMemory(
@@ -271,7 +302,7 @@ export function searchMemory(
 ): MemoryHit[] {
   const words = queryWords(query)
   if (words.length === 0 && options.since === undefined) {
-    throw new Error('the query needs a word of three letters or more')
+    throw new MemoryRuleError('the query needs a word of three letters or more')
   }
   const needed = words.length >= 4 ? 2 : words.length > 0 ? 1 : 0
   const hits: (MemoryHit & { score: number })[] = []
@@ -305,12 +336,13 @@ export function memoryLines(text: string): MemoryLine[] {
   text.split('\n').forEach((raw, index) => {
     const line = raw.trim()
     if (line === '' || /^#{1,6}\s/.test(line)) return
-    const struck = /^- ~~/.test(line)
+    const struck = isStruckMemoryLine(line)
     const date = DATED.exec(line)?.[1]
-    const until = UNTIL.exec(line)?.[1]
-    const fact = line
-      .replace(/^[-*]\s+/, '')
-      .replace(/~~/g, '')
+    const until = untilOf(line)
+    const body = line.replace(/^[-*]\s+/, '')
+    const fact = (
+      struck ? body.replace(/^~~/, '').replace(/~~(?= · superseded \d{4}-\d{2}-\d{2}|$)/, '') : body
+    )
       .replace(/^\d{4}-\d{2}-\d{2} · /, '')
       .replace(UNTIL, '')
       .replace(/ · (?:superseded|moved) \d{4}-\d{2}-\d{2}.*$/, '')
@@ -337,10 +369,10 @@ export function withLineEdited(text: string, index: number, fact: string, date: 
   const list = text.split('\n')
   const old = list[index] ?? ''
   if (DATED.test(old.trim())) {
-    list[index] = memoryEntry(fact, date, UNTIL.exec(old)?.[1])
+    list[index] = entryLine(fact, date, untilOf(old))
   } else {
     const clean = redactSecrets(fact).replace(/\s+/g, ' ').trim()
-    if (clean === '') throw new Error('the fact is empty')
+    if (clean === '') throw new MemoryRuleError('the fact is empty')
     list[index] = `${/^\s*[-*]\s+/.exec(old)?.[0] ?? '- '}${clean}`
   }
   return list.join('\n')
