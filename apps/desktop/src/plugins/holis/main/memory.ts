@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto'
-import { constants, createReadStream } from 'node:fs'
-import { copyFile, open, readdir, writeFile } from 'node:fs/promises'
 import {
   addMemoryEntry,
   defuseTags,
@@ -22,50 +20,22 @@ import {
   SOUL_FILE,
   supersedeMemoryEntry,
   topicName,
-  vaultRelPath,
   type MemoryHit,
 } from '@holi/shared'
-import { exactPath } from '@holi/shared/path-safety-node'
-import { CapabilityError, writeAtomic } from '../../../main/plugin-api'
-
-/** @public */
-export const FILE_MAX = 256 * 1024
-
-type HoliFileFaultKind = 'too-large' | 'unreadable' | 'full' | 'unwritable' | 'linked'
-
-const FAULTS: Record<HoliFileFaultKind, { says: string; next: string }> = {
-  'too-large': {
-    says: `is larger than ${FILE_MAX / 1024} KB`,
-    next: 'these commands cannot shorten it; tell the person to shorten the file in the vault',
-  },
-  unreadable: {
-    says: 'could not be read',
-    next: 'tell the person that Holi cannot open this file; do not retry',
-  },
-  full: {
-    says: `has no room for this: a file holds ${FILE_MAX / 1024} KB`,
-    next: 'put it in another topic note, or tell the person to shorten the file in the vault',
-  },
-  unwritable: {
-    says: 'could not be written',
-    next: 'tell the person that Holi cannot write this file; do not retry',
-  },
-  linked: {
-    says: 'is reached through a link, or is spelled differently on disk',
-    next: 'use a name as the topic list spells it; if it is a link, tell the person to put a real file or folder there',
-  },
-}
-
-const shownFile = (file: string): string => file.split('/').map(encodeURIComponent).join('/')
-
-export class HoliFileFault extends CapabilityError {
-  constructor(
-    readonly path: string,
-    readonly kind: HoliFileFaultKind,
-  ) {
-    super('UNAVAILABLE', `${shownFile(path)} ${FAULTS[kind].says}.`, FAULTS[kind].next)
-  }
-}
+import { CapabilityError } from '../../../main/plugin-api'
+import {
+  copyExclusive,
+  createText,
+  digestOf,
+  entryKind,
+  FILE_MAX,
+  HoliFileFault,
+  listEntries,
+  readHead,
+  readText,
+  shownFile,
+  writeText,
+} from './files'
 
 export const MEMORY_RULES = (id: string, dir: string): string =>
   [
@@ -100,56 +70,9 @@ const asWritten = (text: string, find: string): string =>
 /** @public */
 export const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex')
 
-const READ_ONLY = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
-const NO_FILE = new Set(['ENOENT', 'ENOTDIR'])
-const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? ''
-
-export async function holiPath(root: string, path: string, held?: string): Promise<string> {
-  const abs = await exactPath(root, path)
-  if (abs === null || (held !== undefined && abs !== held)) throw new HoliFileFault(path, 'linked')
-  return abs
-}
-
-export async function readHead(
-  root: string,
-  path: string,
-): Promise<{ text: string; over: boolean }> {
-  const abs = await holiPath(root, path)
-  const file = await open(abs, READ_ONLY).catch((err: unknown) => {
-    if (NO_FILE.has(codeOf(err))) return null
-    throw new HoliFileFault(path, codeOf(err) === 'ELOOP' ? 'linked' : 'unreadable')
-  })
-  if (file === null) return { text: '', over: false }
-  try {
-    await holiPath(root, path, abs)
-    const info = await file.stat()
-    if (!info.isFile()) throw new HoliFileFault(path, 'unreadable')
-    const buffer = Buffer.alloc(Math.min(info.size, FILE_MAX) + 1)
-    let held = 0
-    for (let read = -1; read !== 0 && held < buffer.length; held += read) {
-      read = (await file.read(buffer, held, buffer.length - held, held)).bytesRead
-    }
-    return { text: buffer.toString('utf8', 0, Math.min(held, FILE_MAX)), over: held > FILE_MAX }
-  } catch (err) {
-    throw err instanceof HoliFileFault ? err : new HoliFileFault(path, 'unreadable')
-  } finally {
-    await file.close()
-  }
-}
-
-export async function readText(root: string, path: string): Promise<string> {
-  const { text, over } = await readHead(root, path)
-  if (over) throw new HoliFileFault(path, 'too-large')
-  return text
-}
-
 export async function memoryTopics(root: string, dir: string): Promise<string[]> {
-  const path = `${dir}/${MEMORY_TOPICS_DIR}`
-  const abs = await holiPath(root, path)
-  const entries = await readdir(abs, { withFileTypes: true }).catch(() => [])
-  await holiPath(root, path, abs)
-  return entries
-    .filter((entry) => entry.isFile())
+  return (await listEntries(root, `${dir}/${MEMORY_TOPICS_DIR}`))
+    .filter((entry) => entry.kind === 'file')
     .map((entry) => entry.name)
     .filter((n) => n.endsWith('.md') && n !== `${MEMORY_ARCHIVE}.md`)
     .map((n) => n.slice(0, -3))
@@ -174,20 +97,6 @@ function serial<T>(key: string, step: () => Promise<T>): Promise<T> {
   return next
 }
 
-const rel = (path: string) => vaultRelPath(path)
-
-async function write(root: string, path: string, text: string): Promise<void> {
-  if (Buffer.byteLength(text) > FILE_MAX) throw new HoliFileFault(path, 'full')
-  const abs = await holiPath(root, path)
-  try {
-    await writeAtomic(root, rel(path), text, async () => {
-      await holiPath(root, path, abs)
-    })
-  } catch (err) {
-    throw err instanceof HoliFileFault ? err : new HoliFileFault(path, 'unwritable')
-  }
-}
-
 async function writeMemory(
   root: string,
   path: string,
@@ -195,7 +104,7 @@ async function writeMemory(
   before: string,
 ): Promise<string> {
   const redacted = redactAddedLines(text, before)
-  await write(root, path, redacted)
+  await writeText(root, path, redacted)
   return redacted
 }
 
@@ -207,7 +116,7 @@ const fail = (err: unknown): never => {
   throw new CapabilityError('BAD_REQUEST', 'Could not read or update this Holi memory file.')
 }
 
-const archivePath = (dir: string, name: string = MEMORY_ARCHIVE): string =>
+const notePath = (dir: string, name: string = MEMORY_ARCHIVE): string =>
   `${dir}/${MEMORY_TOPICS_DIR}/${name}.md`
 
 const archivedSize = (archive: string, moved: readonly string[], date: string): number =>
@@ -239,30 +148,14 @@ function archiveGroups(archive: string, moved: readonly string[], date: string):
   return groups
 }
 
-async function digestOf(abs: string): Promise<string | null> {
-  try {
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(abs)) hash.update(chunk as Buffer)
-    return hash.digest('hex')
-  } catch (err) {
-    if (codeOf(err) === 'ENOENT') return null
-    throw err
-  }
-}
-
 async function setArchiveAside(root: string, dir: string, date: string): Promise<void> {
-  const archive = await holiPath(root, archivePath(dir))
-  const digest = await digestOf(archive)
+  const archive = notePath(dir)
+  const digest = await digestOf(root, archive)
   for (let n = 1; ; n++) {
-    const aside = await holiPath(root, archivePath(dir, memoryArchiveAside(date, n)))
-    const taken = await digestOf(aside)
-    if (taken === digest) return
-    if (taken !== null) continue
-    try {
-      return await copyFile(archive, aside, constants.COPYFILE_EXCL)
-    } catch (err) {
-      if (codeOf(err) !== 'EEXIST') throw err
-    }
+    const aside = notePath(dir, memoryArchiveAside(date, n))
+    const kind = await entryKind(root, aside)
+    if (kind === 'file' && (await digestOf(root, aside).catch(() => undefined)) === digest) return
+    if (kind === null && (await copyExclusive(root, archive, aside))) return
   }
 }
 
@@ -273,12 +166,7 @@ async function addArchiveAside(
   text: string,
 ): Promise<void> {
   for (let n = 1; ; n++) {
-    try {
-      const aside = await holiPath(root, archivePath(dir, memoryArchiveAside(date, n)))
-      return await writeFile(aside, text, { flag: 'wx' })
-    } catch (err) {
-      if (codeOf(err) !== 'EEXIST') throw err
-    }
+    if (await createText(root, notePath(dir, memoryArchiveAside(date, n)), text)) return
   }
 }
 
@@ -286,7 +174,7 @@ async function archivedToday(root: string, dir: string, date: string): Promise<s
   const asides = (await memoryTopics(root, dir)).filter(
     (name) => memoryArchiveAsideDate(name) === date,
   )
-  const heads = await Promise.all(asides.map((name) => readHead(root, archivePath(dir, name))))
+  const heads = await Promise.all(asides.map((name) => readHead(root, notePath(dir, name))))
   return heads.flatMap((head) => (head.over ? [] : head.text.split('\n')))
 }
 
@@ -297,7 +185,7 @@ async function archiveMoved(
   date: string,
 ): Promise<void> {
   if (moved.length === 0) return
-  const path = archivePath(dir)
+  const path = notePath(dir)
   const { text, over } = await readHead(root, path)
   const held = new Set([...text.split('\n'), ...(await archivedToday(root, dir, date))])
   const rest = moved.filter((line) => !held.has(archivedMemoryLine(line, date)))
@@ -307,13 +195,13 @@ async function archiveMoved(
   const [first = [], ...later] = over ? [[], ...groups] : groups
   const last = later.pop()
   try {
-    if (first.length > 0) await write(root, path, archiveMemoryEntries(text, first, date))
+    if (first.length > 0) await writeText(root, path, archiveMemoryEntries(text, first, date))
     if (last === undefined) return
     await setArchiveAside(root, dir, date)
     for (const group of later) {
       await addArchiveAside(root, dir, date, archiveMemoryEntries('', group, date))
     }
-    await write(root, path, archiveMemoryEntries('', last, date))
+    await writeText(root, path, archiveMemoryEntries('', last, date))
   } catch (err) {
     throw err instanceof HoliFileFault ? err : new HoliFileFault(path, 'unwritable')
   }
@@ -328,10 +216,14 @@ function assertWritable(topic: string | undefined): void {
   )
 }
 
-const fileFor = (dir: string, topic?: string): string =>
-  topic === undefined
-    ? `${dir}/${MEMORY_FILE}`
-    : `${dir}/${MEMORY_TOPICS_DIR}/${topicName(topic)}.md`
+async function fileFor(root: string, dir: string, topic?: string): Promise<string> {
+  if (topic === undefined) return `${dir}/${MEMORY_FILE}`
+  const name = topicName(topic)
+  const notes = await memoryTopics(root, dir).catch(() => [])
+  const same = notes.filter((note) => note.toLowerCase() === name.toLowerCase())
+  const [only] = same
+  return notePath(dir, same.length === 1 && only !== undefined ? only : name)
+}
 
 export function remember(
   root: string,
@@ -344,7 +236,7 @@ export function remember(
       assertWritable(args.topic)
       const date = memoryDate(today)
       const entry = memoryEntry(args.fact, date, args.until)
-      const path = fileFor(dir, args.topic)
+      const path = await fileFor(root, dir, args.topic)
       const before = await readText(root, path)
       const { text, added } = addMemoryEntry(before, entry)
       if (!added) return 'already remembered'
@@ -377,7 +269,7 @@ export function revise(
     try {
       assertWritable(args.topic)
       const date = memoryDate(today)
-      const path = fileFor(dir, args.topic)
+      const path = await fileFor(root, dir, args.topic)
       const text = await readText(root, path)
       await writeMemory(
         root,
@@ -400,7 +292,7 @@ export function forget(
   return serial(`${root}/${dir}`, async () => {
     try {
       assertWritable(args.topic)
-      const path = fileFor(dir, args.topic)
+      const path = await fileFor(root, dir, args.topic)
       const old = await readText(root, path)
       const { text, removed } = removeMemoryEntry(old, asWritten(old, args.find))
       await writeMemory(root, path, text, old)
@@ -413,7 +305,7 @@ export function forget(
 
 export async function recall(root: string, dir: string, topic?: string): Promise<string> {
   try {
-    const path = fileFor(dir, topic)
+    const path = await fileFor(root, dir, topic)
     const text = await readText(root, path)
     return text.trim() === ''
       ? '(nothing remembered here yet)'
@@ -483,7 +375,7 @@ export function saveFile(
     if (hashOf(now) !== expected) return { ok: false, text: now, hash: hashOf(now) }
     if (file === 'memory')
       return { ok: true, hash: hashOf(await writeMemory(root, path, text, now)) }
-    await write(root, path, text)
+    await writeText(root, path, text)
     return { ok: true, hash: hashOf(text) }
   })
 }

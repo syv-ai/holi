@@ -6,11 +6,12 @@
 ## Context
 
 A Holi's files are vault content: `.holi/holis/<id>/holi.yaml`, `SOUL.md`, `MEMORY.md` and the
-notes in `memory/`. Git carries symbolic links, so a pull can put a link at any of those names.
-Main reads and writes these files for a run that is held to its own memory
+notes in `memory/`, or a single `.holi/holis/<id>.yaml` with its memory in the folder beside it.
+Git carries symbolic links, so a pull can put a link at any of those names. Main reads and writes
+these files for a run that is held to its own memory
 ([ADR 0049](0049-holi-memory-reaches-a-run-as-notes.md)), and for the Holi's page.
 
-The readers in `holis/main/memory.ts` open a file with `O_NOFOLLOW`
+The readers opened a file with `O_NOFOLLOW`
 ([ADR 0060](0060-a-holi-file-fault-stays-with-its-holi.md)). That flag refuses a link in the last
 segment of the path only. With a link in an earlier segment:
 
@@ -21,13 +22,14 @@ segment of the path only. With a link in an earlier segment:
 - `.holi/holis/<id>` a link beside a single-file Holi `<id>.yaml`: the same for `MEMORY.md`, by
   the commands, the page's save and the prompt.
 - `.holi/holis` or `.holi` a link: every Holi was listed, approved and run from the folder it
-  led to, and create wrote there.
-
-A folder Holi's own folder was not affected: `readHolis` asks `lstat` what each name is and
-takes a link for a single file, which a folder name is not.
+  led to, and create, update and remove acted there.
 
 In the last segment, a link and a folder read as empty. For `SOUL.md` that listed the Holi as
-changed with an empty soul, which a person could approve and run without its instructions.
+changed with an empty soul, which a person could approve and run without its instructions. A
+`holi.yaml` that was a link, and a Holi folder that was one, left the list without a reason.
+
+The paths were built in two modules: `memory.ts` for the soul, the memory and the notes, and
+`holis.ts` for the definition and for creating, updating and removing a Holi.
 
 ## Options considered
 
@@ -41,37 +43,70 @@ For which paths a Holi file may be reached by:
 
 For where the check sits:
 
-- In each command. Seven commands and the prompt reach these files, and the next one would have
-  to remember it.
-- In the places that touch the disk: the reader, the one `write`, the topic listing, the archive
-  copies and the listing of Holis.
+- In each command. Seven commands, the prompt and the four calls that list, create, update and
+  remove a Holi reach these files, and the next one would have to remember it.
+- In `memory.ts`, with `holis.ts` calling it for the listing only. The definition and the
+  folder's life cycle would keep paths of their own.
+- In one module that owns every file call of the plugin, so that neither `memory.ts` nor
+  `holis.ts` imports `node:fs`.
 
-For what a refused path is:
+For a name that `exactPath` refuses because the disk spells it differently (`Memory.md` for
+`MEMORY.md` on a disk that ignores case):
+
+- The same refusal as a link. It says a link is there when none is.
+- Read it, as the disk does. The check would have to compare names without their case, which is
+  a second rule beside `exactPath`, and a link could sit behind either spelling.
+- Keep the refusal, give it a kind of its own and name the spelling on disk.
+
+For a topic a run names in another case than its note has:
+
+- Refuse it like any other spelling. `recall Prices` read `prices.md` on a disk that ignores
+  case, and a run does not always repeat a name as it was written.
+- Take the note of the listing whose name matches without case, when exactly one does, and check
+  that exact path.
+
+For a note whose file name is no vault path (a backslash in it):
+
+- Refuse the listing. One such file would stop every `search` of that Holi.
+- Leave it out of the listing, as a folder or a link in `memory/` is.
+
+For a refused path:
 
 - Empty, as a link in the last segment was. A soul would read as empty and a write would still
   need a refusal of its own.
 - A refusal of its own class. The memory commands, the page and a run already pass a
   `HoliFileFault` on as it is.
-- One more `kind` of `HoliFileFault`.
+- More kinds of `HoliFileFault`.
+
+For a definition or a Holi folder that is a link:
+
+- Leave it out of the list, as before. The Holi vanishes without a reason.
+- List it as invalid with the fault, as a soul that cannot be read is.
 
 For a memory folder that is a link, at the start of a run:
 
-- Start the run without the list of topic notes. The run would then meet the refusal at its
-  first `recall`, and a person would not learn of it.
+- Start the run without the list of topic notes. The run would meet the refusal at its first
+  `recall`, and a person would not learn of it.
 - Refuse the run and name the folder, as a `MEMORY.md` that cannot be opened does.
 
 For a Holis folder that is a link:
 
 - List no Holi. Every Holi would vanish without a reason.
-- Refuse the list and every call that starts from it, and name the folder.
+- Refuse the list and every call that starts from it.
 
-For a file that changes between the check and the open:
+For a dated archive name that is a link when an archive is set aside:
+
+- Refuse. The refusal would come after `archive.md` was already rewritten, against ADR 0060's
+  rule that `remember` decides its refusals before its first write.
+- Take it for a name that is taken, as a file with other content is, and use the next one.
+
+For a file that changes between the check and the call:
 
 - Check once. A folder swapped for a link after the check is followed.
 - Compare the opened file's inode with the path's afterwards. Every memory write replaces its
   file by a rename, so a `recall` during a `remember` would be refused for no reason.
-- Check the path again after the open and before each step of a write, as the Google plugin's
-  task writes do through `writeAtomic`'s `assertCurrent`.
+- Check the path again after an open and a listing, and immediately before each call that
+  creates, writes or removes.
 
 For `SOUL.md` when it is a folder:
 
@@ -81,28 +116,53 @@ For `SOUL.md` when it is a folder:
 
 ## Decision
 
-**A Holi file is reached only by a path with no link in it.** `holiPath(root, path)` in
-`holis/main/memory.ts` asks `exactPath` and throws a `HoliFileFault` of kind `linked` when it
-answers nothing. `readHead` (and so `readText`), `write`, `memoryTopics`, the two exclusive
-creates of a dated archive and `readHolis` take their absolute path from it and from nowhere
-else. The fault carries the vault-relative path that was asked for, not the segment that is the
-link. A link whose target is inside the vault is refused like any other.
+**One module owns the plugin's file calls.** `holis/main/files.ts` holds every call to the file
+system that the Holis plugin makes for a Holi's files: `readHead`, `readFound` and `readText`,
+`listEntries`, `entryKind`, `digestOf`, `writeText`, `createText`, `copyExclusive`, `makeFolder`
+and `removeTree`. Each takes the vault root and a vault-relative path. `memory.ts` and `holis.ts`
+import nothing from `node:fs`.
 
-**The path is checked again where it is used.** `readHead` checks it after the open and before
-it reads, `memoryTopics` after it listed, and `write` hands the check to `writeAtomic`, which
-runs it before it makes the folder, before it writes the temporary file and before the rename.
-An open that fails with `ELOOP` is the same refusal.
+**A Holi file is reached only by a path with no link in it.** `holiPath` in that module asks
+`exactPath` and throws a `HoliFileFault` when it answers nothing. Every function above takes its
+absolute path from `holiPath`. Three of them, `entryKind`, `createText` and `copyExclusive` for
+its target, take the folder from `holiPath` and add the last name themselves, because they are
+asked about a name that may be anything: `lstat` and the two exclusive creates do not follow a
+link at their own name. A link whose target is inside the vault is refused like any other.
+
+**The path is checked again where it is used.** `readHead` checks it after the open and before it
+reads, and `listEntries` after it listed. `writeText` hands the folder and the name of the path it
+got to `writeAtomic` with the check as its `assertCurrent`, which runs before the folder is made,
+before the temporary file is written and before the rename. `makeFolder` checks before and after
+it makes the folder, and `removeTree`, `createText` and `copyExclusive` check immediately before
+their call. An open that fails with `ELOOP` is the refusal of a link.
+
+**Two more kinds, `linked` and `spelled`.** When `exactPath` answers nothing, `holiPath` walks the
+path once to say why. A segment that is a link, or a path it cannot explain, is `linked`. A
+segment the disk spells otherwise is `spelled`: the fault carries the path as the disk has it in
+`onDisk`, its message ends in that path and its next step says to use that spelling or to have
+the file renamed. A path that is no vault path is `unreadable`. The walk decides the wording
+only; whether a path is used is `exactPath`'s answer alone.
+
+**A topic is matched to its note without case.** The four commands that take `--topic` or a topic
+list the notes first. A note of exactly that name is used. Otherwise, when exactly one note has
+the name in another case, that note is used, under its name on disk, and its path is checked like
+any other. With none or several, the name is used as given.
+
+**The listings hold what can be read.** `listEntries` leaves out an entry whose name is no vault
+path. `memoryTopics` keeps regular files only, so a note that is a link or a folder is not named
+in the prompt or on the page and `search` does not read it. `recall` of such a name refuses.
 
 **What exists and is not a regular file is `unreadable`.** `readHead` refuses a folder or a named
-pipe at the path where it read them as empty. A missing file still reads as empty.
+pipe at the path, where it read them as empty. A missing file still reads as empty.
 
-**The topic list holds regular files only.** `memoryTopics` leaves out a note that is a link or
-a folder, so the prompt and the page do not name it and `search` does not read it. `recall` of
-such a name refuses.
-
-**A Holi whose `SOUL.md` is a link or a folder is listed as invalid.** `readHolis` reads the soul
-of every folder Holi whose `holi.yaml` parses, without asking first whether the file is there,
-and a fault takes the route ADR 0060 gave a soul that is too large.
+**A Holi whose definition, folder or soul cannot be read is listed as invalid.** `readHolis`
+reads `holi.yaml` and a one-file Holi's `.yaml` through `readFound`, and the soul of every folder
+Holi whose definition parses without asking first whether the file is there. A fault from either
+takes the route ADR 0060 gave a soul that is too large: status `invalid`, the fault's message in
+`error`, and the fault itself from every call that needs a valid Holi. A link in `.holi/holis`
+whose name does not end in `.yaml` is taken for a Holi folder and listed the same way, with the
+fault of its `holi.yaml`, unless a Holi that is not a link already has its id: the folder beside
+a one-file Holi holds that Holi's memory and is not a Holi of its own.
 
 **A Holis folder that is a link refuses the list.** `readHolis` throws the fault for
 `.holi/holis`, and list, approve, send, run, context, create, update, remove and every memory
@@ -111,30 +171,72 @@ command start from it.
 **A memory that leads out refuses the run.** `systemFor` passes the fault of `MEMORY.md` or of
 `memory` on, so a send and an automation's run do not start.
 
+**A dated archive name that is anything but free is taken.** `setArchiveAside` asks `entryKind`
+for each name in turn. A regular file with the same bytes as `archive.md` is its copy and ends
+the search, any other entry, a link included, moves it to the next suffix, and a free name gets
+the exclusive copy. `addArchiveAside` creates exclusively and moves on when the name exists. No
+link at a dated name refuses a `remember`, so the paths that can refuse (`MEMORY.md`,
+`archive.md` and `memory`) are all read before the first write.
+
+**Update writes through the one `writeText`.** A definition is replaced by a rename and held to
+`FILE_MAX`, as every other Holi file is.
+
 ## Consequences
 
 A vault that used a link on purpose, to share notes between Holis or to keep them elsewhere,
 loses that: the commands, the page and a run refuse until a real file or folder is there.
 
-A Holi with a link at `SOUL.md` shows as one with a broken `holi.yaml` does, with the path and
-the reason. A Holi with a link at `MEMORY.md` or `memory` stays listed as approved, its sends
-and runs refuse and name the path, and its Soul and Memory tabs show that the files could not be
-read, since `holis.files` reads all three together.
+A Holi with a link at `SOUL.md`, at `holi.yaml` or at its folder shows as one with a broken
+`holi.yaml` does, with the path and the reason. A link in `.holi/holis` that was never a Holi
+shows the same way. A Holi with a link at `MEMORY.md` or `memory` stays listed as approved, its
+sends and runs refuse and name the path, and its Soul and Memory tabs show that the files could
+not be read, since `holis.files` reads all three together.
 
-On a platform without `O_NOFOLLOW` a link is now refused by the path check.
+With `.holi/holis` a link, main's refusal names the folder, but the Holis screen shows only that
+the Holis could not be read, with Retry: the renderer drops the refusal's text
+([issue 1475](https://github.com/syv-ai/holi/issues/1475)).
+
+A topic is matched without case on every disk. Where the disk tells case apart,
+`remember --topic Prices` used to start a second note beside `prices.md` and now adds to
+`prices.md`.
+
+A definition over `FILE_MAX`, or one that is a folder or a named pipe, is listed as invalid where
+it was read whole or left out. Creating and removing a Holi refuse with a `HoliFileFault` of kind
+`unwritable` where the system's own error came through.
+
+On a platform without `O_NOFOLLOW` a link is refused by the path check.
+
+Still refused though nothing is a link, each with the kind `spelled` and the spelling on disk:
+
+- `SOUL.md`, `MEMORY.md` or `holi.yaml` kept under another case (`soul.md`, `Memory.md`), and a
+  `memory` folder kept as `Memory`. Holi writes these names itself and a vault that carries
+  another spelling was edited by hand. On a disk that tells case apart the same vault has no
+  such file at all, so reading it here would make one vault behave as two.
+- `.holi/Holis`. The whole list refuses.
+- `memory/Archive.md`. `remember` refuses when it has to archive, and every `search` of that Holi
+  refuses, since `search` reads `archive.md` by that name.
 
 Known limits:
 
-- Node cannot open a file relative to an open folder, so the checks are on the path. A folder
-  swapped for a link after a check and swapped back before the next is followed once. For a
-  write, a link that appears between the check and `mkdir` gets the missing folders made where
-  it leads before the next check refuses.
-- The exclusive creates of a dated archive are checked before the create and not after. The
-  create itself refuses a link at its own name.
-- `exactPath` compares names as the disk spells them. On a disk that ignores case, `recall Prices`
-  of a note kept as `prices.md`, or a soul kept as `soul.md`, is refused with the kind `linked`
-  though nothing is a link, where it was read before. The refusal's sentence names both causes,
-  and its next step says to use the name as the topic list spells it.
-- A hard link to a file outside the Holi's folder is a regular file and is read and written.
-- A `holi.yaml` that is a link is left out of the list without a reason, as before.
-- `update` and `remove` act on the path `readHolis` just listed and do not check it again.
+- Node cannot open a file relative to an open folder, so every check is on the path and a link
+  that comes and goes between two checks is not seen. Who can do that: a run, which is confined
+  to the vault but may make links there when its allow list lets it run a shell, and a pull that
+  lands in the middle of a call. A run that loops `recall` while it swaps `memory` for a link and
+  back reads the outside note now and then: a review of this change measured 1.2% of the reads,
+  with a slow swap.
+- For a write the same swaps cost more the more there are. A link that appears between the check
+  and `mkdir` leaves the missing folders, empty, where it leads. One that appears before the
+  temporary file is written and is gone before the rename leaves that temporary file, with the
+  note's text, where it led. One that is there for the temporary file and for the rename, and
+  gone at each check, writes the note there.
+- `removeTree`, `createText` and `copyExclusive` check immediately before their call and not
+  after. A link that appears between that check and the call is followed: a remove deletes where
+  it leads. `copyExclusive` and `digestOf` read their source by its path, so a source swapped for
+  a link after the check is read.
+- `entryKind` answers for the name it is asked about without checking it, and `readHolis` reads
+  each definition and soul after the listing, each with its own check.
+- A hard link to a file elsewhere is a regular file. A read returns that file's text. A write
+  does not reach it: `writeText` replaces the entry by a rename and the other name keeps the old
+  text.
+- A topic that matches two notes without case and neither exactly is used as given: on a disk
+  that tells case apart it starts a third note.

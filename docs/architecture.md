@@ -625,10 +625,15 @@ leaves the others as they are. A run starts on what its prompt keeps of the firs
 larger memory and is told the file is over. A full `memory/archive.md` is kept as a dated note
 the commands only read. See [ADR 0060](adr/0060-a-holi-file-fault-stays-with-its-holi.md).
 
-Holi reaches a Holi's files only by a path with no symbolic link in it, checked with `exactPath`
-where the file is opened, listed or written. A link at `.holi/holis`, at a Holi's folder, at
-`memory`, or at a file refuses with the same typed fault, kind `linked`; a `SOUL.md` that is a link
-or a folder lists its Holi as invalid. See
+The Holis plugin reaches a Holi's files through one module, `holis/main/files.ts`, which takes
+every path from `exactPath`: a path with a symbolic link in it, or one the disk spells otherwise,
+is not used. The checks are on the path, before a call and again after an open or a listing, so a
+link that comes and goes between two of them is not seen. What a link costs depends on where it
+is: `.holi/holis` refuses the list and every call that starts from it; a Holi's folder,
+`holi.yaml` or `SOUL.md` lists that Holi as invalid with the reason; `MEMORY.md` or `memory`
+refuses that Holi's sends, runs, page and memory commands, with a typed fault of kind `linked`
+that names the path; a single note that is a link is left out of the topic list and of `search`,
+and `recall` of it refuses. See
 [ADR 0065](adr/0065-holi-follows-no-link-in-a-holi-folder.md).
 
 Holi memory is presented to runs as fenced notes, and known runs are restricted to writing

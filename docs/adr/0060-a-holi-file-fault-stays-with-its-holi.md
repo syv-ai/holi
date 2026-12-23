@@ -122,7 +122,9 @@ For the code of the refusal:
 **One refusal, `HoliFileFault`.** It is a `CapabilityError` with code `UNAVAILABLE` that carries
 the file's vault-relative `path` and a `kind`: `too-large` (a file over `FILE_MAX` was asked for),
 `unreadable` (the file could not be opened or read), `full` (a write would pass `FILE_MAX`) or
-`unwritable` (a write, or a step of setting an archive aside, failed). Its message is the path and
+`unwritable` (a write, or a step of setting an archive aside, failed).
+[ADR 0065](0065-holi-follows-no-link-in-a-holi-folder.md) adds `linked` and `spelled`, and moves
+the readers and the one write, now `writeText`, to `holis/main/files.ts`. Its message is the path and
 one sentence for the kind, and its `next` is a step for the kind. The CLI prints its usage line
 only under `BAD_REQUEST`, so none follows these. In the message each path segment is
 percent-encoded, as file names shown to a run are
@@ -228,4 +230,5 @@ Known limits:
   `full` and the fact has to go under another topic.
 - A `MEMORY.md` with a dated line that fits no archive refuses every `remember` that has to move
   that line, until a person shortens it.
-- A `holi.yaml` that cannot be opened is still left out of the list, as before.
+- A `holi.yaml` that cannot be opened was left out of the list. ADR 0065 lists its Holi as
+  invalid.
