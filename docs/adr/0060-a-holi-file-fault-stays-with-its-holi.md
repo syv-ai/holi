@@ -122,19 +122,23 @@ For the code of the refusal:
 **One refusal, `HoliFileFault`.** It is a `CapabilityError` with code `UNAVAILABLE` that carries
 the file's vault-relative `path` and a `kind`: `too-large` (a file over `FILE_MAX` was asked for),
 `unreadable` (the file could not be opened or read), `full` (a write would pass `FILE_MAX`) or
-`unwritable` (a write, or a step of setting an archive aside, failed). Its message is the path and
-one sentence for the kind, and its `next` is a step for the kind. The CLI prints its usage line
+`unwritable` (a write, or a step of setting an archive aside, failed).
+[ADR 0065](0065-holi-follows-no-link-in-a-holi-folder.md) adds `linked` and `spelled`, and moves
+the readers and the one write, now `writeText`, to `holis/main/files.ts`. Its message is the path and
+one sentence for the kind, and its `next` is a step for the kind, which ADR 0065 lets `full`
+choose by the file. The CLI prints its usage line
 only under `BAD_REQUEST`, so none follows these. In the message each path segment is
 percent-encoded, as file names shown to a run are
 ([ADR 0049](0049-holi-memory-reaches-a-run-as-notes.md)), so a file name cannot put a line break or
-a tag into it. `readText` and `readHead` throw it for a read and `write` for a write. Because it is
+a tag into it. `readText` and `readHead` throw it for a read and `writeText` for a write. Because it is
 already the refusal, the memory commands, `holis.files`, `holis.save`, a send and an automation's
 run pass it on as it is.
 
 **The readers take the vault root and the vault-relative path**, and open the file once, read
 only, with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them. They then ask the open
 handle what it is and read only a regular file, at most `FILE_MAX` bytes and one byte more. A
-missing file, a folder, a link and a named pipe read as empty, which is what main did for them.
+missing file reads as empty. A folder, a link and a named pipe are refused
+([ADR 0065](0065-holi-follows-no-link-in-a-holi-folder.md)).
 `readHead` answers the first `FILE_MAX` bytes and whether there were more; `readText` is
 `readHead` that refuses with kind `too-large` when there were.
 
@@ -145,12 +149,12 @@ in `HoliSummary.error`. The calls that need a valid Holi (approve, send, run, co
 kept fault, so they name `SOUL.md` and not `holi.yaml`. A `holi.yaml` that does not parse keeps
 its own reason, and its soul is not read. Every other Holi lists and runs as before.
 
-**`write` refuses text over `FILE_MAX`.** It refuses with kind `full` before it writes, so
+**`writeText` refuses text over `FILE_MAX`.** It refuses with kind `full` before it writes, so
 `remember --topic` and `revise` leave a topic note as it was when the new text would not fit.
 
 **Redaction comes before the size is measured.** `writeMemory` redacts the added lines
 ([ADR 0058](0058-one-secret-detector-and-memory-redaction-in-main.md)) and hands the result to
-`write`, which holds the one size refusal: `writeMemory` and `holis.save` have none of their own.
+`writeText`, which holds the one size refusal: `writeMemory` and `holis.save` have none of their own.
 `remember` redacts the lines it moves (`redactedLines`) before `archiveMoved` groups them.
 The complete serialized archive candidate then goes through occurrence-aware changed-line
 redaction against its previous text, including an old final line changed by trimming trailing
@@ -226,8 +230,6 @@ Known limits:
   of `archive.md` is not recognised as its copy, so another is made.
 - The exclusive copy and the exclusive create were tried on macOS only. Node documents both flags
   for every platform it runs on.
-- Where Node has no `O_NOFOLLOW`, which is expected on Windows and was not tried there, a link in
-  a Holi's folder is followed and its target read, where main read it as empty.
 - `remember`, `revise`, `forget`, `recall` and `search` refuse a `MEMORY.md` or a topic note over
   the limit and name it, and so do `holis.files` and `holis.save` for `SOUL.md` and `MEMORY.md`.
   Only a person can shorten such a file, in the vault. The Holi's Soul and Memory tabs show that
@@ -236,4 +238,5 @@ Known limits:
   `full` and the fact has to go under another topic.
 - A `MEMORY.md` with a dated line that fits no archive refuses every `remember` that has to move
   that line, until a person shortens it.
-- A `holi.yaml` that cannot be opened is still left out of the list, as before.
+- A `holi.yaml` that cannot be opened was left out of the list. ADR 0065 lists its Holi as
+  invalid.

@@ -217,7 +217,11 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
       <Group title="Remove">
         <Row
           label={`Remove ${holi.name}`}
-          hint="Its folder leaves the vault, soul and memory with it. Git keeps the history."
+          hint={
+            holi.link
+              ? 'It is a link. Only the link leaves the vault, and what it points to stays.'
+              : 'Its folder leaves the vault, soul and memory with it. Git keeps the history.'
+          }
           control={
             removing ? (
               <div className="flex items-center gap-1">
@@ -229,7 +233,7 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
                   variant="destructive"
                   onClick={() => {
                     if (remote === null) return
-                    void holiCap.remove(remote, { holi: holi.id }).then(
+                    void holiCap.remove(remote, { holi: holi.id, link: holi.link === true }).then(
                       () => close(null),
                       (err: unknown) => onError(failed(err).message),
                     )
