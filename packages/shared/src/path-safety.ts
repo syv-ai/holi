@@ -32,6 +32,14 @@ export function vaultRelPath(raw: string): VaultRelPath {
   return segments.join('/') as VaultRelPath
 }
 
+export function isVaultPath(path: string): boolean {
+  try {
+    return vaultRelPath(path) === path
+  } catch {
+    return false
+  }
+}
+
 export const IGNORED_DIRS: ReadonlySet<string> = new Set(['.git', 'node_modules'])
 
 export function isInIgnoredDir(path: string): boolean {
