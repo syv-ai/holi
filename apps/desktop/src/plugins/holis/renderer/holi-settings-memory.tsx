@@ -50,7 +50,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex items-center gap-2">
-        {holi.reachesCommands === false ? (
+        {holi.agentRun?.holiCommands === false ? (
           <p className="min-w-0 flex-1 type-caption" role="note">
             What it has learned, one fact a line. On this machine&apos;s agent its runs read it and
             cannot add to it; nothing here is an instruction.

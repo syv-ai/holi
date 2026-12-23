@@ -9,14 +9,15 @@ import {
   StickyNote,
   Terminal,
 } from 'lucide-react'
-import { HOLI_COLOURS, HOLI_MASCOTS } from '@holi/shared'
+import { HOLI_COLOURS, HOLI_MASCOTS, type VaultRun } from '@holi/shared'
+import { beyondRulesWords } from '../agent-run-words'
 import { PixelPersona } from '@/composites/pixel-persona/pixel-persona'
 import { Badge } from '@/components/ui/badge'
 import { Frame, FramePanel } from '@/components/ui/frame'
 import { IconTile } from '@/components/ui/icon-tile'
 import { Fact } from './step-parts'
 
-export function WhatStep(): React.JSX.Element {
+export function WhatStep({ agentRun }: { agentRun: VaultRun | undefined }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-6">
       <div aria-hidden="true" className="flex items-end justify-center gap-3">
@@ -33,16 +34,17 @@ export function WhatStep(): React.JSX.Element {
       </div>
       <Frame stacked spacing="sm">
         <Fact icon={IdCard} title="A name and a face" file="holi.yaml">
-          What it is called and how it looks, which documents it takes, and what it may do without
-          asking you.
+          What it is called and how it looks, which documents it takes, and the rules for what it
+          may do.
         </Fact>
         <Fact icon={Sparkles} title="A soul" file="SOUL.md">
           Its standing instructions: who it is and what it always keeps in mind. Every run reads it
           first.
         </Fact>
         <Fact icon={StickyNote} title="A memory" file="MEMORY.md">
-          What it learns, one dated fact a line. Its runs keep it; it reaches them as notes, never
-          as instructions.
+          {agentRun?.holiCommands === false
+            ? "What it should remember, one fact a line. On this machine's agent its runs read it and cannot add to it; it reaches them as notes, never as instructions."
+            : 'What it learns, one dated fact a line. Its runs keep it; it reaches them as notes, never as instructions.'}
         </Fact>
       </Frame>
       <p className="type-caption">
@@ -93,7 +95,7 @@ function Stop({ icon: Glyph, label }: { icon: typeof Clock; label: string }): Re
   )
 }
 
-export function WorkStep(): React.JSX.Element {
+export function WorkStep({ agentRun }: { agentRun: VaultRun | undefined }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-6">
       <Frame spacing="sm" className="grid grid-cols-2">
@@ -111,11 +113,11 @@ export function WorkStep(): React.JSX.Element {
         <ol aria-label="Every run" className="flex items-start gap-1">
           <Stop icon={Sparkles} label="Its soul, memory and rules" />
           <ArrowRight className="size-3.5 text-muted-foreground mt-1.5 shrink-0" />
-          <Stop icon={Terminal} label="Claude Code in the vault" />
+          <Stop icon={Terminal} label="This machine's agent in the vault" />
           <ArrowRight className="size-3.5 text-muted-foreground mt-1.5 shrink-0" />
-          <Stop icon={ShieldCheck} label="Asks you what its rules do not allow" />
+          <Stop icon={ShieldCheck} label={beyondRulesWords(agentRun).step} />
           <ArrowRight className="size-3.5 text-muted-foreground mt-1.5 shrink-0" />
-          <Stop icon={MessageSquareReply} label="Reports what came of it" />
+          <Stop icon={MessageSquareReply} label="Reports back on a document you sent" />
         </ol>
       </div>
       <p className="type-caption text-pretty">

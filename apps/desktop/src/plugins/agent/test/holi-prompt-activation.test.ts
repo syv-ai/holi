@@ -15,6 +15,7 @@ save();
 const emit = (record) => process.stdout.write(JSON.stringify(record) + '\\n');
 if (seen.argv[0] === 'exec') {
   emit({ type: 'turn.started' });
+  emit({ type: 'item.completed', item: { type: 'agent_message', text: 'Draft in tilbud/note.md.' } });
   emit({ type: 'turn.completed' });
   process.exit(0);
 }
@@ -81,10 +82,10 @@ it("tells a Holi's run about Holi commands on the agents whose runs reach them",
     const [listed] = (await call(A, 'holis.list')) as {
       provider: string
       fingerprint: string
-      reachesCommands?: boolean
+      agentRun?: { holiCommands: boolean }
     }[]
     expect(listed!.provider).toBe(provider)
-    shown[provider] = listed!.reachesCommands
+    shown[provider] = listed!.agentRun?.holiCommands
     await call(A, 'holis.approve', { holi: holi.id, fingerprint: listed!.fingerprint })
     const before = new Set(await spawned())
     await call(A, 'holis.send', { holi: holi.id, path: 'note.md' })
@@ -103,6 +104,17 @@ it("tells a Holi's run about Holi commands on the agents whose runs reach them",
       prompts[provider] = fresh[0]!
     })
   }
+
+  await vi.waitFor(async () => {
+    const [listed] = (await call(A, 'holis.list')) as { runs: Record<string, unknown>[] }[]
+    expect(listed!.runs).toEqual([
+      expect.objectContaining({
+        report: expect.objectContaining({ text: 'Draft in tilbud/note.md.', needsYou: false }),
+      }),
+      expect.not.objectContaining({ report: expect.anything() }),
+      expect.not.objectContaining({ report: expect.anything() }),
+    ])
+  }, 15_000)
 
   const onCodex = (await call(A, 'holis.context', { holi: holi.id })) as {
     approval: string

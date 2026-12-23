@@ -142,13 +142,13 @@ const memoryWriteLines = ({ said, redacted, more, rephrase }: MemoryWrite): stri
 
 export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
   const now = deps.now ?? (() => new Date())
-  const reach = async (provider: AgentProviderId): Promise<{ reachesCommands?: boolean }> => {
+  const runOn = async (provider: AgentProviderId): Promise<{ agentRun?: VaultRun }> => {
     const run = await deps.vaultRun(provider).catch(() => null)
-    return run === null ? {} : { reachesCommands: run.holiCommands }
+    return run === null ? {} : { agentRun: run }
   }
   const shown = async (summary: HoliSummary): Promise<HoliSummary> => ({
     ...summary,
-    ...(await reach(summary.provider)),
+    ...(await runOn(summary.provider)),
   })
   return {
     'holis.list': cap({
@@ -159,8 +159,8 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         const all = await deps.holis.list(vaultOf(ctx))
         const first = all[0]
         if (first === undefined) return all
-        const reached = await reach(first.provider)
-        return all.map((summary) => ({ ...summary, ...reached }))
+        const run = await runOn(first.provider)
+        return all.map((summary) => ({ ...summary, ...run }))
       },
       text: (all: HoliSummary[]) =>
         all.length === 0 ? 'No Holis in .holi/holis/.' : all.map(line).join('\n'),

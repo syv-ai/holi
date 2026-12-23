@@ -421,8 +421,10 @@ Jobs above),
 `agent.scoped` (the same, as a session the person can watch; Fenced sessions above),
 `agent.providers` (the agents a session can run, and which are installed),
 `agent.vaultRun` (what the run a Holi or an automation is started as on an agent can do: whether
-it can run a `holi` command, which the Codex job cannot; nothing for an agent that starts no such
-run; [ADR 0061](../adr/0061-a-run-is-told-only-the-commands-its-agent-reaches.md)),
+it can run a `holi` command, what happens to an action its rules do not allow, and how it reports;
+nothing for an agent that starts no such run;
+[ADR 0061](../adr/0061-a-run-is-told-only-the-commands-its-agent-reaches.md),
+[ADR 0074](../adr/0074-a-codex-jobs-last-message-is-the-holis-report.md)),
 and the session verbs.
 The turn bracket's outside driver is the agent's own
 sessions Holi runs: the listing never names their ids, so its reconcile forgets only the turns of

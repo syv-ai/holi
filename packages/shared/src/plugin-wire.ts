@@ -17,6 +17,8 @@ export const HOLIS_READY = false
 
 export interface VaultRun {
   holiCommands: boolean
+  beyondRules: 'asks' | 'refused' | 'unchecked'
+  reports: 'command' | 'last-message'
 }
 
 export interface PickableHoli {

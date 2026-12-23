@@ -44,6 +44,9 @@ export const holisMain: MainPlugin = {
       emit: ctx.emit,
       needsYou: notify,
       presentationLease: ctx.presentationLease,
+      lastMessage: async (session) =>
+        ((await ctx.call('agent.reply', { session })) as { output: string | null }).output,
+      log: (message) => ctx.log('warn', message),
       cleanupLaunch: async (_vault, sessionId) => {
         if (ctx.activationSignal.aborted && !draining) await drainStarted
         const result = (await ctx.call('agent.stop', { id: sessionId })) as
@@ -52,14 +55,27 @@ export const holisMain: MainPlugin = {
       },
       activationSignal: ctx.activationSignal,
     })
+    const vault = { remote: ctx.remote, root: ctx.root }
+    let received = false
+    const hear = (list: unknown): void => {
+      if (ctx.activationSignal.aborted || !Array.isArray(list)) return
+      received = true
+      void holis.hearSessions(vault, list as Parameters<typeof holis.hearSessions>[1])
+    }
+    ctx.hear('agent', 'sessions', hear)
+    const firstSessions = ctx
+      .call('agent.sessions', {})
+      .then((list) => (received ? undefined : hear(list)))
+      .catch((error: unknown) => ctx.log('warn', `no agent sessions yet: ${String(error)}`))
     ctx.register(
       HOLI_NAMESPACES,
       holiCapabilities({ holis, vaultRun, changed: (remote) => ctx.emit(remote, 'holis', null) }),
     )
-    return () => {
+    return async () => {
       draining = true
       beginDrain()
-      return holis.stop()
+      const [stopped] = await Promise.allSettled([holis.stop(), firstSessions])
+      if (stopped.status === 'rejected') throw stopped.reason
     }
   },
 }

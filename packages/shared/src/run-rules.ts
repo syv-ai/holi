@@ -89,6 +89,9 @@ function writeRuleError(rule: string, spec: string | undefined): string | null {
   return null
 }
 
+export const isRunWriteRule = (rule: string): boolean =>
+  RUN_WRITE_TOOLS.includes(rule.trim().split('(', 1)[0]!)
+
 export function runRuleError(raw: string): string | null {
   if (raw.length > RUN_RULE_MAX_LENGTH) {
     return `A permission rule is at most ${RUN_RULE_MAX_LENGTH} characters.`

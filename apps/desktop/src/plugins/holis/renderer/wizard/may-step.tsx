@@ -1,6 +1,7 @@
 import { FileText, Plus, ShieldCheck, StickyNote, X } from 'lucide-react'
 import { useState } from 'react'
-import { runRuleError, runRuleReasonText } from '@holi/shared'
+import { runRuleError, runRuleReasonText, type VaultRun } from '@holi/shared'
+import { beyondRulesWords } from '../agent-run-words'
 import { type WizardDraft } from './draft'
 import { Badge } from '@/components/ui/badge'
 import { Frame } from '@/components/ui/frame'
@@ -77,28 +78,36 @@ function AddField({
 export function MayStep({
   draft,
   set,
+  agentRun,
 }: {
   draft: WizardDraft
   set: (patch: Partial<WizardDraft>) => void
+  agentRun: VaultRun | undefined
 }): React.JSX.Element {
+  const words = beyondRulesWords(agentRun)
   const add = (rule: string) => {
     if (!draft.allow.includes(rule)) set({ allow: [...draft.allow, rule] })
   }
   return (
     <div className="flex flex-col gap-6">
       <Frame stacked spacing="sm">
-        <Fact icon={ShieldCheck} title="Everything else asks you">
-          A run uses Claude Code's own permission prompts. What is not listed here, it asks you
-          first, in the Agents view or the Inbox when you are away.
+        <Fact icon={ShieldCheck} title={words.title}>
+          {words.detail}
         </Fact>
         <Fact icon={FileText} title="Name the folders it writes">
           A write rule begins with a folder's name, as Edit(tilbud/**), and a command rule names its
           command.
         </Fact>
-        <Fact icon={StickyNote} title="Its memory is always allowed">
-          Keeping its own memory never asks: those commands redact anything that looks like a
-          credential.
-        </Fact>
+        {agentRun?.holiCommands === false ? (
+          <Fact icon={StickyNote} title="It reads its memory">
+            On this machine's agent a run cannot add to its memory. You keep it, in its settings.
+          </Fact>
+        ) : (
+          <Fact icon={StickyNote} title="Its memory is always allowed">
+            Keeping its own memory never asks: those commands redact anything that looks like a
+            credential.
+          </Fact>
+        )}
       </Frame>
       <AddField
         label="A folder it may write"
@@ -115,11 +124,11 @@ export function MayStep({
         onAdd={add}
       />
       <div className="flex flex-col gap-2">
-        <span className="type-caption">Allowed without asking</span>
+        <span className="type-caption">{words.rules}</span>
         {draft.allow.length === 0 ? (
-          <p className="type-label">Nothing yet: it asks before each action.</p>
+          <p className="type-label">{words.noRules}</p>
         ) : (
-          <ul aria-label="Allowed without asking" className="flex flex-wrap gap-2">
+          <ul aria-label={words.rules} className="flex flex-wrap gap-2">
             {draft.allow.map((rule) => (
               <li key={rule}>
                 <Badge variant="secondary" className="font-mono">

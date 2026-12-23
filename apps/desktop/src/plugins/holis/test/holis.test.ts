@@ -48,7 +48,12 @@ let data: string
 let launched: Parameters<HolisDeps['launch']>[0][]
 let selectedProvider: 'claude' | 'codex' | 'pi'
 let onProviderRead: (() => void) | undefined
-const REACHING: VaultRun = { holiCommands: true }
+const REACHING: VaultRun = { holiCommands: true, beyondRules: 'asks', reports: 'command' }
+const ON_CODEX: VaultRun = {
+  holiCommands: false,
+  beyondRules: 'refused',
+  reports: 'last-message',
+}
 const vaultRuns = new Map<string, VaultRun | null>()
 const vaultRun = async (provider: string): Promise<VaultRun | null> =>
   vaultRuns.has(provider) ? vaultRuns.get(provider)! : REACHING
@@ -442,7 +447,7 @@ describe('sending a document', () => {
     holis = createHolis({
       store: { ...real, update: () => Promise.reject(new Error('disk full')) },
       provider: async () => 'claude',
-      vaultRun: async () => ({ holiCommands: true }),
+      vaultRun: async () => REACHING,
       launch: async (args) => {
         launched.push(args)
         if (stopOnLaunch) void holis.stop()
@@ -492,7 +497,7 @@ describe('launches across Holi replacement', () => {
     holis = createHolis({
       store: realStore,
       provider: async () => 'claude',
-      vaultRun: async () => ({ holiCommands: true }),
+      vaultRun: async () => REACHING,
       launch: async () => pending,
       cleanupLaunch: async (_vault, id) => void cleaned.push(id),
       emit: () => {},
@@ -524,7 +529,7 @@ describe('launches across Holi replacement', () => {
       holis = createHolis({
         store: realStore,
         provider: async () => 'claude',
-        vaultRun: async () => ({ holiCommands: true }),
+        vaultRun: async () => REACHING,
         launch: async () => {
           entered()
           return pending
@@ -1383,6 +1388,146 @@ const FORGED = [
   '',
 ].join('\n')
 
+describe('the last message of a run as its report', () => {
+  type Session = Parameters<Holis['hearSessions']>[1][number]
+  const working = (id: string): Session => ({ id, state: 'working' })
+  const ended = (id: string): Session => ({ id, state: 'idle', outcome: 'completed' })
+  let said: Map<string, string | null>
+  let duringLaunch: ((sessionId: string) => void) | undefined
+
+  const open = () =>
+    createHolis({
+      store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
+      provider: async () => 'codex',
+      vaultRun: async () => ON_CODEX,
+      async launch(args) {
+        launched.push(args)
+        const sessionId = `j${launched.length}`
+        duringLaunch?.(sessionId)
+        return { ok: true, sessionId }
+      },
+      lastMessage: async (id) => said.get(id) ?? null,
+      emit: (_remote, name) => emitted.push(name),
+      needsYou: (n) => asked.push(n),
+      now: () => today,
+    })
+  const send = async (path = 'kunder/a.md') =>
+    (await holis.send(vault(), 'proposal', path)).sessionId
+  const runs = async () => (await holis.list(vault()))[0]!.runs
+
+  beforeEach(async () => {
+    await holis.stop()
+    said = new Map()
+    duringLaunch = undefined
+    holis = open()
+    await approved()
+  })
+
+  it('lands on the run that said it, once, and asks nobody', async () => {
+    const [first, second] = [await send(), await send('kunder/b.md')]
+    said.set(first, 'Draft in tilbud/a.md.')
+    await holis.hearSessions(vault(), [ended(first), working(second)])
+    expect(await runs()).toEqual([
+      expect.objectContaining({ jobId: second, awaitsReport: true }),
+      {
+        jobId: first,
+        path: 'kunder/a.md',
+        at: today.toISOString(),
+        report: { text: 'Draft in tilbud/a.md.', at: today.toISOString(), needsYou: false },
+      },
+    ])
+    said.set(first, 'A later answer.')
+    const told = emitted.length
+    await holis.hearSessions(vault(), [ended(first), working(second)])
+    expect((await runs())[1]!.report?.text).toBe('Draft in tilbud/a.md.')
+    expect(emitted).toHaveLength(told)
+    expect(asked).toEqual([])
+  })
+
+  it('lands when the run ended before it was recorded', async () => {
+    duringLaunch = (id) => {
+      said.set(id, 'Done at once.')
+      void holis.hearSessions(vault(), [ended(id)])
+    }
+    const id = await send()
+    await holis.hearSessions(vault(), [ended(id)])
+    expect((await runs())[0]).toMatchObject({ jobId: id, report: { text: 'Done at once.' } })
+  })
+
+  it('waits for the turn a queued message starts', async () => {
+    const id = await send()
+    const hearing = holis.hearSessions(vault(), [ended(id)])
+    void holis.hearSessions(vault(), [working(id)])
+    await hearing
+    expect((await runs())[0]!.awaitsReport).toBe(true)
+    said.set(id, 'Both done.')
+    await holis.hearSessions(vault(), [ended(id)])
+    expect((await runs())[0]!.report?.text).toBe('Both done.')
+  })
+
+  it('keeps why a run failed apart from a report, and an empty message as neither', async () => {
+    const [failed, silent] = [await send(), await send('kunder/b.md')]
+    said.set(failed, 'Half of it.')
+    said.set(silent, ' \n')
+    await holis.hearSessions(vault(), [
+      { id: failed, state: 'idle', outcome: 'failed', error: 'Stopped.' },
+      ended(silent),
+    ])
+    const [quiet, stopped] = await runs()
+    expect(stopped).toMatchObject({ jobId: failed, failure: { reason: 'Stopped.' } })
+    expect(stopped!.report).toBeUndefined()
+    expect(quiet).toEqual({ jobId: silent, path: 'kunder/b.md', at: today.toISOString() })
+  })
+
+  it('settles after a restart: a run still listed by its message, a lost one as failed', async () => {
+    const [kept, lost] = [await send(), await send('kunder/b.md')]
+    await holis.stop()
+    holis = open()
+    said.set(kept, 'Draft in tilbud/a.md.')
+    expect((await runs()).every((run) => run.awaitsReport)).toBe(true)
+    await holis.hearSessions(vault(), [ended(kept)])
+    const [gone, landed] = await runs()
+    expect(landed).toMatchObject({ jobId: kept, report: { text: 'Draft in tilbud/a.md.' } })
+    expect(gone).toMatchObject({ jobId: lost, failure: { at: today.toISOString() } })
+    expect(gone!.report).toBeUndefined()
+  })
+
+  it.each(['here', 'by hand'])('gives a new Holi no report of one removed %s', async (how) => {
+    const id = await send()
+    said.set(id, 'Draft in tilbud/a.md.')
+    if (how === 'here') await holis.remove(vault(), 'proposal', false)
+    else await rm(join(root, '.holi/holis/proposal'), { recursive: true })
+    await holis.create(vault(), { name: 'Proposal' })
+    await holis.hearSessions(vault(), [ended(id)])
+    expect((await runs()).some((run) => run.report ?? run.failure)).toBe(false)
+  })
+
+  it('follows a Holi to a new name', async () => {
+    const id = await send()
+    said.set(id, 'Draft in tilbud/a.md.')
+    await holis.update(vault(), 'proposal', { name: 'Offers' })
+    await holis.hearSessions(vault(), [ended(id)])
+    expect((await holis.list(vault()))[0]).toMatchObject({
+      name: 'Offers',
+      runs: [{ report: { text: 'Draft in tilbud/a.md.' } }],
+    })
+  })
+
+  it('is held to the same text rules as a report a run sends', async () => {
+    const secret = `ghp_${'a1B2c3D4e5'.repeat(4)}`
+    const text = `\u001b[31mDraft\u0000 ready\n${secret}\n${'x'.repeat(5_000)}`
+    const [first, second] = [await send(), await send('kunder/b.md')]
+    said.set(first, text)
+    await holis.hearSessions(vault(), [ended(first), working(second)])
+    await holis.report(vault(), 'proposal', second, text, false)
+    const [sent, last] = await runs()
+    expect(last!.report!.text).toBe(sent!.report!.text)
+    expect(last!.report!.text).not.toMatch(/[^\P{Cc}\n\t]/u)
+    expect(last!.report!.text).not.toContain(secret)
+    expect(last!.report!.text.length).toBeLessThan(text.length)
+  })
+})
+
 const ORDINARY = '- 2026-10-03 · see <memory_limit>, <soulmate> and Vec<MemoryRules>'
 
 describe('a run on an agent whose runs do not reach Holi commands', () => {
@@ -1404,11 +1549,11 @@ describe('a run on an agent whose runs do not reach Holi commands', () => {
     for (const run of launched)
       expect(blockTags(run.system!)).toEqual(expect.arrayContaining(COMMAND_BLOCKS))
     expect(launched[0]!.system).toContain('holi holis report proposal')
-    expect(await listed()).toMatchObject({ reachesCommands: true })
+    expect(await listed()).toMatchObject({ agentRun: REACHING })
   })
 
   it.each([
-    ['cannot reach them', { holiCommands: false }, { reachesCommands: false }],
+    ['cannot reach them', ON_CODEX, { agentRun: ON_CODEX }],
     ['starts no such run', null, {}],
   ] as const)('names no Holi command to a run whose agent %s', async (_case, answer, shown) => {
     vaultRuns.set('codex', answer)
@@ -1428,11 +1573,11 @@ describe('a run on an agent whose runs do not reach Holi commands', () => {
     }
     const holi = await listed()
     expect(holi).toMatchObject(shown)
-    expect('reachesCommands' in holi!).toBe('reachesCommands' in shown)
+    expect('agentRun' in holi!).toBe('agentRun' in shown)
   })
 
   it('asks about the agent an automation names, not the one in settings', async () => {
-    vaultRuns.set('codex', { holiCommands: false })
+    vaultRuns.set('codex', ON_CODEX)
     await approved()
     const { approval } = await holis.context(vault(), 'proposal')
     selectedProvider = 'codex'
@@ -1450,7 +1595,7 @@ describe('a run on an agent whose runs do not reach Holi commands', () => {
   })
 
   it('asks about the agent a send launches on, even if settings change mid-send', async () => {
-    vaultRuns.set('codex', { holiCommands: false })
+    vaultRuns.set('codex', ON_CODEX)
     selectedProvider = 'codex'
     await approved()
     onProviderRead = () => {
@@ -2217,7 +2362,7 @@ describe('activation work', () => {
     holis = createHolis({
       store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
       provider: async () => 'claude',
-      vaultRun: async () => ({ holiCommands: true }),
+      vaultRun: async () => REACHING,
       launch: async () => {
         throw new Error('report must not launch')
       },
