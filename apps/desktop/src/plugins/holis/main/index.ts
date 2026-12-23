@@ -1,3 +1,4 @@
+import type { AgentProviderId, VaultRun } from '@holi/shared'
 import { readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
@@ -22,9 +23,12 @@ export const holisMain: MainPlugin = {
         navigate: { name: 'holi-open', payload: { holi: n.id } },
       })
     }
+    const vaultRun = async (provider: AgentProviderId): Promise<VaultRun | null> =>
+      (await ctx.call('agent.vaultRun', { provider })) as VaultRun | null
     const holis = createHolis({
       store: holisStore(ctx.userData, ctx.log),
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
+      vaultRun,
       launch: async ({ provider, allow, ...args }) =>
         (await (provider === 'codex'
           ? ctx.call('agent.job', {
@@ -50,7 +54,7 @@ export const holisMain: MainPlugin = {
     })
     ctx.register(
       HOLI_NAMESPACES,
-      holiCapabilities({ holis, changed: (remote) => ctx.emit(remote, 'holis', null) }),
+      holiCapabilities({ holis, vaultRun, changed: (remote) => ctx.emit(remote, 'holis', null) }),
     )
     return () => {
       draining = true
