@@ -13,7 +13,8 @@ import { writePluginSettings } from '../../../main/vault/settings'
 import { createGoogleAccounts, type GoogleAccountsManager } from '../main/accounts'
 import { createClientStore } from '../main/credentials'
 import { createGoogleAccountsManager } from '../main/electron'
-import { googleMain } from '../main/index'
+import { googleMain, SCHEDULED_SEND_TICK_MS } from '../main/index'
+import { getGoogleOwner } from '../main/owner'
 import { GOOGLE_SCOPES } from '../main/session'
 import { GoogleTokenStore } from '../main/token-store'
 import { createVaultAccounts } from '../main/vault-accounts'
@@ -35,6 +36,7 @@ const storage = {
 }
 const A = 'test/a'
 const B = 'test/b'
+const STOP_SETTLE_MS = 250
 const WINDOW = { from: '2026-11-13T00:00:00Z', to: '2026-11-14T00:00:00Z' }
 
 function deferred<T>() {
@@ -134,7 +136,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-async function rig() {
+async function rig(activation?: AbortSignal) {
   const roots: Record<string, string> = { [A]: join(dir, 'a'), [B]: join(dir, 'b') }
   await Promise.all(Object.values(roots).map((root) => mkdir(root)))
   const contexts = new Map<string, PluginCtx>()
@@ -142,7 +144,11 @@ async function rig() {
     ...googleMain,
     async activate(ctx) {
       contexts.set(ctx.remote, ctx)
-      return googleMain.activate!(ctx)
+      return googleMain.activate!(
+        activation === undefined
+          ? ctx
+          : { ...ctx, activationSignal: AbortSignal.any([ctx.activationSignal, activation]) },
+      )
     },
   }
   install([{ info: { id: 'agent', label: 'Agent', default: true, builtIn: true } }, google])
@@ -214,6 +220,77 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     expect(await r.call(B, 'agendaCached', WINDOW)).toEqual(other)
     await r.enter(A)
     expect(await r.call(A, 'agendaCached', WINDOW)).toEqual(agenda)
+  })
+
+  it('checks scheduled sends at activation and each interval until the vault stops', async () => {
+    const r = await rig()
+    const owner = await getGoogleOwner(dir, testCredentials)
+    const runDue = vi.spyOn(owner.scheduledSends, 'runDue')
+    const checks = () => runDue.mock.calls.filter(([remote]) => remote === A).length
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    await r.enter(A)
+    expect(checks()).toBe(1)
+    await vi.advanceTimersByTimeAsync(SCHEDULED_SEND_TICK_MS - 1)
+    expect(checks()).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(checks()).toBe(2)
+    await r.host.stop(A)
+    await vi.advanceTimersByTimeAsync(SCHEDULED_SEND_TICK_MS)
+    expect(checks()).toBe(2)
+  })
+
+  it('logs a scheduled send check that fails and checks again at the next interval', async () => {
+    const r = await rig()
+    const owner = await getGoogleOwner(dir, testCredentials)
+    const failure = new Error('the scheduled sends cannot be read')
+    const runDue = vi.spyOn(owner.scheduledSends, 'runDue').mockRejectedValueOnce(failure)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      await r.enter(A)
+      expect(runDue).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls.flat().some((said) => String(said).includes(failure.message))).toBe(
+        true,
+      )
+      await vi.advanceTimersByTimeAsync(SCHEDULED_SEND_TICK_MS)
+      expect(runDue).toHaveBeenCalledTimes(2)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('stops checking scheduled sends when its activation is aborted before it is disposed', async () => {
+    const activation = new AbortController()
+    const r = await rig(activation.signal)
+    const owner = await getGoogleOwner(dir, testCredentials)
+    const runDue = vi.spyOn(owner.scheduledSends, 'runDue')
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    await r.enter(A)
+    expect(runDue).toHaveBeenCalledTimes(1)
+    activation.abort()
+    await vi.advanceTimersByTimeAsync(SCHEDULED_SEND_TICK_MS)
+    expect(runDue).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells a running scheduled send check to stop and waits for it before a vault has stopped', async () => {
+    const r = await rig()
+    const owner = await getGoogleOwner(dir, testCredentials)
+    const sweep = deferred<void>()
+    const runDue = vi.spyOn(owner.scheduledSends, 'runDue').mockReturnValue(sweep.promise)
+    await r.enter(A)
+    let stopped = false
+    const stopping = r.host.stop(A).then(() => {
+      stopped = true
+    })
+    try {
+      await Promise.race([stopping, new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_MS))])
+      expect(stopped).toBe(false)
+      expect(runDue.mock.calls[0]?.[1]?.aborted).toBe(true)
+    } finally {
+      sweep.resolve()
+    }
+    await stopping
+    expect(stopped).toBe(true)
   })
 
   it('preserves unlinked markers and purges only an owned connection', async () => {
