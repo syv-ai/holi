@@ -7,7 +7,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
 import { NewAppDialog } from '../new-app-dialog'
-import { askNewAppAtom, newAppRequestAtom } from '../new-app-request'
+import { askNewAppAtom, newAppRequestAtom, newAppSurvivorsAtom } from '../new-app-request'
 import { useNewApp } from '../use-new-app'
 
 type Start = (args: { name?: string; prompt: string }) => Promise<AskResult>
@@ -197,6 +197,26 @@ test('reopening after a refusal shows the text and not the old reason', async ()
   expect(field()).toHaveValue('a burndown')
 })
 
+test('a vault round trip before validation resolves cannot launch the old request', async () => {
+  let done: (made: Made) => void = () => {}
+  const make = vi.fn<Make>(
+    () =>
+      new Promise<Made>((resolve) => {
+        done = resolve
+      }),
+  )
+  const { store, start } = mount({ make })
+  await open()
+  await userEvent.type(field(), 'a burndown{Enter}')
+  await vi.waitFor(() => expect(make).toHaveBeenCalledTimes(1))
+  act(() => {
+    store.set(activeRemoteAtom, 'syv-ai/other')
+    store.set(activeRemoteAtom, 'syv-ai/site')
+  })
+  await act(async () => done({ ok: true, prompt: 'built for the first vault' }))
+  expect(start).not.toHaveBeenCalled()
+})
+
 test('a vault switch while main checks the request starts no session in the next vault', async () => {
   let done: (made: Made) => void = () => {}
   const make = vi.fn<Make>(
@@ -330,6 +350,7 @@ test('a session that may still run after a vault switch is told in its own vault
   await act(async () =>
     done({ ok: false, message: 'unconfirmed', cleanupUnconfirmed: true, sessionId: 'survivor' }),
   )
+  expect(store.get(newAppSurvivorsAtom)['syv-ai/site']).toHaveLength(1)
   expect(toasts()).toHaveLength(0)
 
   act(() => store.set(activeRemoteAtom, 'syv-ai/site'))
@@ -350,6 +371,50 @@ test('a session that may still run after a vault switch is told in its own vault
   act(() => store.set(activeRemoteAtom, 'syv-ai/other'))
   act(() => store.set(activeRemoteAtom, 'syv-ai/site'))
   expect(action()).toHaveLength(0)
+})
+
+test('uncertain sessions in one vault keep independent recovery actions', async () => {
+  let calls = 0
+  const start = vi.fn<Start>(async () => {
+    calls += 1
+    return {
+      ok: false,
+      message: `unconfirmed ${calls}`,
+      cleanupUnconfirmed: true,
+      ...(calls === 1 ? { sessionId: 'survivor-one' } : {}),
+    }
+  })
+  const { store, show } = mount({ start })
+  await open()
+  await userEvent.type(field(), 'first app{Enter}')
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1))
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await open()
+  await userEvent.clear(field())
+  await userEvent.type(field(), 'second app{Enter}')
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(toasts()).toHaveLength(2))
+  expect(toasts().some((toast) => toast.textContent?.includes('unconfirmed 1'))).toBe(true)
+  expect(toasts().some((toast) => toast.textContent?.includes('unconfirmed 2'))).toBe(true)
+  expect(toasts().flatMap((toast) => [...toast.querySelectorAll('[data-action]')])).toHaveLength(1)
+
+  act(() => store.set(activeRemoteAtom, 'syv-ai/other'))
+  await vi.waitFor(() => expect(toasts()).toHaveLength(0))
+  act(() => store.set(activeRemoteAtom, 'syv-ai/site'))
+  await vi.waitFor(() => expect(toasts()).toHaveLength(2))
+  const unopenable = toasts().find((toast) => toast.textContent?.includes('unconfirmed 2'))!
+  fireEvent.click(unopenable.querySelector('button[aria-label*="close" i]')!)
+  await vi.waitFor(() =>
+    expect(toasts().some((toast) => toast.textContent?.includes('unconfirmed 2'))).toBe(false),
+  )
+  expect(toasts().some((toast) => toast.textContent?.includes('unconfirmed 1'))).toBe(true)
+  const action = toasts().flatMap((toast) => [...toast.querySelectorAll('[data-action]')])[0]!
+  fireEvent.click(action)
+  await vi.waitFor(() =>
+    expect(toasts().some((toast) => toast.textContent?.includes('unconfirmed 1'))).toBe(false),
+  )
+  expect(show).toHaveBeenCalledWith({ session: 'survivor-one', live: true })
 })
 
 test("an answer for a vault that was left says nothing in the next vault's dialog", async () => {

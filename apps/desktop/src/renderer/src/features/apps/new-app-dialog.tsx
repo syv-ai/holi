@@ -1,6 +1,6 @@
 import { showsNothing } from '@holi/shared'
-import { useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { useEffect, useRef, useState } from 'react'
+import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
+import { useEffect, useState } from 'react'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -19,7 +19,7 @@ import { VimFieldMode } from '@/composites/vim-field-mode'
 import { useVimField } from '@/hooks/use-vim-field'
 import { useAgentService } from '@/state/agent-service'
 import { surfacesAtom } from '@/state/plugins'
-import { activeRemoteAtom } from '@/state/vaults'
+import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/state/vaults'
 import {
   newAppDraftAtom,
   newAppRequestAtom,
@@ -39,7 +39,7 @@ export function NewAppDialog(): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sent, setSent] = useState<string | null>(null)
-  const live = useRef<NewAppRequest | null>(null)
+  const store = useStore()
   useSurvivingSessionToast()
   const asking = request !== null && request.remote === remote ? request : null
   const stale = request !== null && request.remote !== remote
@@ -57,27 +57,32 @@ export function NewAppDialog(): React.JSX.Element {
   }
 
   useEffect(() => {
-    live.current = asking
-  }, [asking])
-
-  useEffect(() => {
     if (stale) setRequest(null)
   }, [stale, setRequest])
 
-  async function start(asked: NewAppRequest): Promise<string | null> {
+  async function start(asked: NewAppRequest, revision: number): Promise<string | null> {
     if (newPrompt === undefined || agent === null) {
       return 'No agent can build an app in this vault right now.'
     }
     try {
       const made = await newPrompt.make(asked.remote, { parent: asked.parent, ask })
       if (!made.ok) return made.message
-      if (live.current !== asked) return null
+      if (
+        store.get(activeRemoteAtom) !== asked.remote ||
+        store.get(activeRemoteRevisionValueAtom) !== revision ||
+        store.get(newAppRequestAtom) !== asked
+      )
+        return null
       const started = await agent.start({ name: ask, prompt: made.prompt })
       if (started.ok) return null
       if (started.cleanupUnconfirmed) {
         setSurvivor({
           remote: asked.remote,
-          survivor: { message: started.message, sessionId: started.sessionId },
+          survivor: {
+            id: crypto.randomUUID(),
+            message: started.message,
+            sessionId: started.sessionId,
+          },
         })
       }
       return `Couldn't start the session. ${started.message}`
@@ -87,11 +92,25 @@ export function NewAppDialog(): React.JSX.Element {
   }
 
   async function submit() {
-    if (asking === null || !startable) return
+    if (
+      asking === null ||
+      !startable ||
+      store.get(activeRemoteAtom) !== asking.remote ||
+      store.get(newAppRequestAtom) !== asking
+    )
+      return
+    const revision = store.get(activeRemoteRevisionValueAtom)
     setBusy(true)
     setError(null)
-    const failure = await start(asking)
-    if (live.current !== asking) return
+    const failure = await start(asking, revision)
+    const current =
+      store.get(activeRemoteAtom) === asking.remote &&
+      store.get(activeRemoteRevisionValueAtom) === revision &&
+      store.get(newAppRequestAtom) === asking
+    if (!current) {
+      if (store.get(newAppRequestAtom) === asking) setBusy(false)
+      return
+    }
     setBusy(false)
     if (failure !== null) {
       setError(failure)

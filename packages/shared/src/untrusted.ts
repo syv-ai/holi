@@ -40,7 +40,7 @@ export function shownIdentifier(id: string): string {
 }
 
 export function showsNothing(text: string): boolean {
-  return seen(text) === ''
+  return shownIdentifier(text) === ''
 }
 
 export function isWholeIdentifier(id: string): boolean {

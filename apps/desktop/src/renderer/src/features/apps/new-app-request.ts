@@ -23,18 +23,26 @@ export const newAppDraftAtom = atom(
 )
 
 export interface NewAppSurvivor {
+  id: string
   message: string
   sessionId?: string
 }
 
-const survivorsAtom = atom<Readonly<Record<string, NewAppSurvivor>>>({})
+const survivorsAtom = atom<Readonly<Record<string, readonly NewAppSurvivor[]>>>({})
 
 export const newAppSurvivorsAtom = atom(
   (get) => get(survivorsAtom),
-  (get, set, { remote, survivor }: { remote: string; survivor: NewAppSurvivor | null }) => {
+  (
+    get,
+    set,
+    { remote, survivor, id }: { remote: string; survivor: NewAppSurvivor | null; id?: string },
+  ) => {
     const next = { ...get(survivorsAtom) }
-    if (survivor === null) delete next[remote]
-    else next[remote] = survivor
+    const current = next[remote] ?? []
+    const updated =
+      survivor === null ? current.filter((entry) => entry.id !== id) : [...current, survivor]
+    if (updated.length === 0) delete next[remote]
+    else next[remote] = updated
     set(survivorsAtom, next)
   },
 )
