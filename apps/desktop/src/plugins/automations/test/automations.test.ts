@@ -52,6 +52,7 @@ let emitted: string[]
 let lastTurn: number | null
 let workLog: string[]
 let ownedAccounts: Set<string>
+let powerChange: ((state: 'suspend' | 'resume') => void) | null
 
 const vault = () => ({ remote: REMOTE, root })
 
@@ -100,6 +101,12 @@ function make(
       },
     },
     lastTurnAt: async () => lastTurn,
+    onPowerChange(listener) {
+      powerChange = listener
+      return () => {
+        if (powerChange === listener) powerChange = null
+      }
+    },
     workLog: async (_root, _at, text) => {
       workLog.push(text)
     },
@@ -137,6 +144,7 @@ beforeEach(async () => {
   lastTurn = null
   workLog = []
   ownedAccounts = new Set(['a', 'b'])
+  powerChange = null
   scheduler = make()
   scheduler.attach(vault())
 })
@@ -586,6 +594,166 @@ describe('running on schedule', () => {
     await scheduler.tick()
     expect(stopped).toEqual(['job1'])
     expect(launched).toHaveLength(3)
+  })
+
+  describe('a moment found a little after its time', () => {
+    const ON_TIME_GRACE_MS = 60_000
+    const nine = new Date(2026, 9, 9, 9, 0)
+    const after = (from: Date, ms: number) => new Date(from.getTime() + ms)
+    const digestRuns = async () =>
+      (await scheduler.list(vault())).find((entry) => entry.slug === 'digest')!.runs
+
+    const enableDigest = async (catchUp: string, rest = '') => {
+      await writeSchedule('digest.local.md', `cron: '0 9 * * *'\ncatch-up: ${catchUp}${rest}`)
+      await scheduler.enable(vault(), 'digest')
+    }
+
+    const checkEveryHalfGrace = async (from: Date, to: Date) => {
+      for (let t = from; t.getTime() <= to.getTime(); t = after(t, ON_TIME_GRACE_MS / 2)) {
+        clock = t
+        await scheduler.tick()
+      }
+    }
+
+    it('runs a moment that comes due between two checks, whatever its window', async () => {
+      await enableDigest('none')
+      await checkEveryHalfGrace(after(nine, -1_000), after(nine, ON_TIME_GRACE_MS))
+      expect(launched).toHaveLength(1)
+      expect((await digestRuns())[0]).toMatchObject({ outcome: 'started' })
+    })
+
+    it('skips a moment missed before the vault was opened', async () => {
+      await enableDigest('none')
+      scheduler.detach()
+      clock = after(nine, 20_000)
+      scheduler.attach(vault())
+      await scheduler.tick()
+      expect(launched).toHaveLength(0)
+    })
+
+    it('does not launch from a schedule read that finishes after suspension', async () => {
+      await scheduler.dispose()
+      let release!: () => void
+      let blocked = false
+      scheduler = make(undefined, {
+        provider: async () => {
+          if (blocked) await new Promise<void>((resolve) => (release = resolve))
+          return selectedProvider
+        },
+      })
+      scheduler.attach(vault())
+      await enableDigest('none')
+      blocked = true
+      clock = after(nine, 20_000)
+      const ticking = scheduler.tick()
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+      powerChange?.('suspend')
+      release()
+      await ticking
+      expect(launched).toHaveLength(0)
+    })
+
+    it('skips an occurrence spanned by a short suspension and runs a later awake one', async () => {
+      await writeSchedule('digest.local.md', `cron: '0,5 9 * * *'\ncatch-up: none`)
+      await scheduler.enable(vault(), 'digest')
+      clock = after(nine, 30_000)
+      powerChange?.('suspend')
+      clock = after(nine, 80_000)
+      powerChange?.('resume')
+      await scheduler.tick()
+      expect(launched).toHaveLength(0)
+      clock = after(nine, 300_000)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+    })
+
+    it('runs an unlimited moment missed before the vault was opened', async () => {
+      await writeSchedule('digest.local.md', "cron: '0 9 * * *'")
+      await scheduler.enable(vault(), 'digest')
+      scheduler.detach()
+      clock = after(nine, 61_000)
+      scheduler.attach(vault())
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+    })
+
+    it.each(['none', '0m'])('runs a %s moment found 59,999ms late', async (catchUp) => {
+      await enableDigest(catchUp)
+      clock = after(nine, 59_999)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+    })
+
+    it.each(['none', '0m'])('runs a %s moment found exactly one grace late', async (catchUp) => {
+      await enableDigest(catchUp)
+      clock = after(nine, ON_TIME_GRACE_MS)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+    })
+
+    it.each(['none', '0m'])('skips a %s moment found later than the grace', async (catchUp) => {
+      await enableDigest(catchUp)
+      clock = after(nine, ON_TIME_GRACE_MS + 1)
+      await scheduler.tick()
+      expect(launched).toEqual([])
+      expect((await digestRuns())[0]).toMatchObject({ outcome: 'skipped', at: nine.toISOString() })
+    })
+
+    it('skips none after its grace expires before prerequisite admission', async () => {
+      const assistant: HoliContext = {
+        id: 'assistant',
+        name: 'Assistant',
+        provider: 'claude',
+        approval: '{"instructions":"Be brief."}',
+      }
+      holis['assistant'] = assistant
+      await enableDigest('none', '\nholi: assistant')
+      delete holis['assistant']
+      await checkEveryHalfGrace(after(nine, -1_000), after(nine, 60_001))
+      holis['assistant'] = assistant
+      clock = after(nine, 61_000)
+      await scheduler.tick()
+      expect(holiLaunched).toEqual([])
+      expect((await digestRuns())[0]).toMatchObject({ outcome: 'skipped' })
+    })
+
+    it('starts an unlimited moment after a prerequisite is delayed over a minute', async () => {
+      const assistant: HoliContext = {
+        id: 'assistant',
+        name: 'Assistant',
+        provider: 'claude',
+        approval: '{"instructions":"Be brief."}',
+      }
+      holis['assistant'] = assistant
+      await writeSchedule('digest.local.md', "cron: '0 9 * * *'\nholi: assistant")
+      await scheduler.enable(vault(), 'digest')
+      delete holis['assistant']
+      await checkEveryHalfGrace(after(nine, -1_000), after(nine, 60_001))
+      expect(holiLaunched).toEqual([])
+      holis['assistant'] = assistant
+      clock = after(nine, 61_000)
+      await scheduler.tick()
+      expect(holiLaunched).toHaveLength(1)
+    })
+
+    it('skips a moment the checks saw but could not start until its window had passed', async () => {
+      const assistant: HoliContext = {
+        id: 'assistant',
+        name: 'Assistant',
+        provider: 'claude',
+        approval: '{"instructions":"Be brief."}',
+      }
+      holis['assistant'] = assistant
+      await enableDigest('10m', '\nholi: assistant')
+      delete holis['assistant']
+      await checkEveryHalfGrace(after(nine, -1_000), at(9, 30, 9))
+      expect(await digestRuns()).toEqual([])
+      holis['assistant'] = assistant
+      clock = after(clock, ON_TIME_GRACE_MS / 2)
+      await scheduler.tick()
+      expect(launched).toEqual([])
+      expect((await digestRuns())[0]).toMatchObject({ outcome: 'skipped', at: nine.toISOString() })
+    })
   })
 })
 
