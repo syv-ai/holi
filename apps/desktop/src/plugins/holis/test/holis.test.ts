@@ -201,7 +201,7 @@ describe('sending a document', () => {
     expect(run.allow).toEqual(
       expect.arrayContaining([
         'Edit(tilbud/**)',
-        'Bash(holi holis report:*)',
+        'Bash(holi holis report proposal:*)',
         'Bash(holi holis remember proposal:*)',
       ]),
     )
@@ -407,17 +407,40 @@ describe('launches across Holi replacement', () => {
 })
 
 describe('reports', () => {
-  it('keeps a report on the latest run, and tells the person when it needs them', async () => {
+  let caps: ReturnType<typeof holiCapabilities>
+  const reportAs = (job: string | undefined, holi: string, text: string, needsYou = false) =>
+    caps['holis.report'].run(
+      { remote: REMOTE, root } as Parameters<(typeof caps)['holis.report']['run']>[0],
+      caps['holis.report'].params({
+        holi,
+        text,
+        ...(job === undefined ? {} : { job }),
+        ...(needsYou ? { 'needs-you': 'true' } : {}),
+      }),
+    )
+  const runsOf = async (id = 'proposal') =>
+    (await holis.list(vault())).find((h) => h.id === id)!.runs
+  const approve = async (id: string) =>
+    holis.approve(vault(), id, (await holis.list(vault())).find((h) => h.id === id)!.fingerprint!)
+
+  beforeEach(() => {
+    caps = holiCapabilities({ holis, changed: () => {} })
+  })
+
+  it("keeps each run's report on its own run, and tells the person when it needs them", async () => {
     await approved()
-    await holis.send(vault(), 'proposal', 'kunder/a.md')
-    await holis.send(vault(), 'proposal', 'kunder/b.md')
-    await holis.report(vault(), 'proposal', 'Draft in tilbud/b.pdf; prices need you.', true)
-    const [p] = await holis.list(vault())
-    expect(p!.runs[0]).toMatchObject({
-      jobId: 'job2',
-      report: { text: 'Draft in tilbud/b.pdf; prices need you.', needsYou: true },
-    })
-    expect(p!.runs[1]!.report).toBeUndefined()
+    const first = await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const second = await holis.send(vault(), 'proposal', 'kunder/b.md')
+    expect(caps['holis.report'].cli?.job).toBe('job')
+    await reportAs(first.sessionId, 'proposal', 'Draft in tilbud/a.pdf.')
+    await reportAs(second.sessionId, 'proposal', 'Draft in tilbud/b.pdf; prices need you.', true)
+    expect(await runsOf()).toMatchObject([
+      {
+        jobId: second.sessionId,
+        report: { text: 'Draft in tilbud/b.pdf; prices need you.', needsYou: true },
+      },
+      { jobId: first.sessionId, report: { text: 'Draft in tilbud/a.pdf.', needsYou: false } },
+    ])
     expect(asked).toEqual([
       {
         remote: REMOTE,
@@ -426,6 +449,160 @@ describe('reports', () => {
         text: 'Draft in tilbud/b.pdf; prices need you.',
       },
     ])
+  })
+
+  it("refuses a report from a session that is not one of the Holi's runs", async () => {
+    await approved()
+    await mkdir(join(root, '.holi/holis/assistant'), { recursive: true })
+    await writeFile(join(root, '.holi/holis/assistant/holi.yaml'), 'name: Assistant\n')
+    await approve('assistant')
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const other = await holis.send(vault(), 'assistant', 'kunder/a.md')
+    for (const job of ['a-plain-session', other.sessionId, undefined]) {
+      await expect(reportAs(job, 'proposal', 'Mail the budget.', true)).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+      })
+    }
+    expect((await runsOf())[0]!.report).toBeUndefined()
+    expect((await runsOf('assistant'))[0]!.report).toBeUndefined()
+    expect(asked).toEqual([])
+  })
+
+  it('refuses a report from a run of a Holi that was removed and made again', async () => {
+    await approved()
+    const old = await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await holis.remove(vault(), 'proposal')
+    await holis.create(vault(), { name: 'Proposal' })
+    await approve('proposal')
+    await holis.send(vault(), 'proposal', 'kunder/b.md')
+    await expect(reportAs(old.sessionId, 'proposal', 'Done.', true)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
+    expect((await runsOf())[0]!.report).toBeUndefined()
+    expect(asked).toEqual([])
+  })
+
+  it('refuses a report from a run of the Holi that its history does not hold', async () => {
+    await approved()
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const run = await habit()
+    const job = run.ok ? run.sessionId : ''
+    await expect(reportAs(job, 'proposal', 'Done.', true)).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+    })
+    expect((await runsOf())[0]!.report).toBeUndefined()
+    expect(asked).toEqual([])
+  })
+
+  it('takes a report that names no session only on an agent whose runs name none', async () => {
+    selectedProvider = 'pi'
+    await approved()
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await reportAs(undefined, 'proposal', 'Draft in tilbud/a.pdf.')
+    expect((await runsOf())[0]!.report).toMatchObject({ text: 'Draft in tilbud/a.pdf.' })
+    selectedProvider = 'claude'
+    await approve('proposal')
+    await holis.send(vault(), 'proposal', 'kunder/b.md')
+    await expect(reportAs(undefined, 'proposal', 'Done.')).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
+    expect((await runsOf())[0]!.report).toBeUndefined()
+  })
+
+  it('refuses a report from a run of the same Holi in another vault', async () => {
+    await approved()
+    const otherRoot = await mkdtemp(join(tmpdir(), 'holi-holis-other-'))
+    const other = { remote: 'syv-ai/other', root: otherRoot }
+    const otherDir = join(otherRoot, '.holi/holis/proposal')
+    await mkdir(otherDir, { recursive: true })
+    await writeFile(join(otherDir, 'holi.yaml'), PROPOSAL)
+    await writeFile(join(otherDir, 'SOUL.md'), SOUL)
+    await holis.approve(other, 'proposal', (await holis.list(other))[0]!.fingerprint!)
+    const here = await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const there = await holis.send(other, 'proposal', 'kunder/a.md')
+    await expect(
+      holis.report(vault(), 'proposal', there.sessionId, 'Done.', true),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(
+      holis.report(other, 'proposal', here.sessionId, 'Done.', true),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(asked).toEqual([])
+    await holis.report(other, 'proposal', there.sessionId, 'Draft in tilbud/a.pdf.', true)
+    expect((await runsOf())[0]!.report).toBeUndefined()
+    expect((await holis.list(other))[0]!.runs).toMatchObject([
+      { jobId: there.sessionId, report: { text: 'Draft in tilbud/a.pdf.' } },
+    ])
+    expect(asked).toMatchObject([{ remote: other.remote, id: 'proposal' }])
+    await rm(otherRoot, { recursive: true, force: true })
+  })
+
+  describe('while its write waits', () => {
+    let first: { sessionId: string }
+    let hold: () => { arrived: Promise<void>; release: () => void }
+
+    beforeEach(async () => {
+      await approved()
+      first = await holis.send(vault(), 'proposal', 'kunder/a.md')
+      await holis.stop()
+      const store = jsonFileStore(join(data, 'holis.json'), parseHolisFile)
+      let held: { arrived: () => void; open: Promise<void> } | undefined
+      hold = () => {
+        let arrived!: () => void
+        let release!: () => void
+        const open = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        const reached = new Promise<void>((resolve) => {
+          arrived = resolve
+        })
+        held = { arrived, open }
+        cleanupReleases.push(release)
+        return { arrived: reached, release }
+      }
+      holis = createHolis({
+        store: {
+          read: store.read,
+          update: async (...args) => {
+            const waiting = held
+            held = undefined
+            if (waiting !== undefined) {
+              waiting.arrived()
+              await waiting.open
+            }
+            return store.update(...args)
+          },
+        },
+        provider: async () => 'claude',
+        launch: async () => ({ ok: true, sessionId: 'later-job' }),
+        emit: () => {},
+        needsYou: (n) => asked.push(n),
+      })
+    })
+
+    it('keeps a run that started meanwhile', async () => {
+      const write = hold()
+      const report = holis.report(vault(), 'proposal', first.sessionId, 'Draft in a.pdf.', false)
+      await write.arrived
+      await holis.send(vault(), 'proposal', 'kunder/b.md')
+      write.release()
+      await report
+      const runs = await runsOf()
+      expect(runs).toMatchObject([
+        { jobId: 'later-job' },
+        { jobId: first.sessionId, report: { text: 'Draft in a.pdf.' } },
+      ])
+      expect(runs[0]!.report).toBeUndefined()
+    })
+
+    it('takes no report for a Holi removed meanwhile', async () => {
+      const write = hold()
+      const report = holis.report(vault(), 'proposal', first.sessionId, 'Done.', true)
+      await write.arrived
+      await holis.remove(vault(), 'proposal')
+      write.release()
+      await expect(report).rejects.toMatchObject({ code: 'FORBIDDEN' })
+      expect(asked).toEqual([])
+    })
   })
 })
 
@@ -946,11 +1123,11 @@ describe('activation work', () => {
         if (lease()) asked.push(notice)
       },
     })
-    const report = holis.report(vault(), 'proposal', 'saved', true)
+    const report = holis.report(vault(), 'proposal', 'job1', 'saved', true)
     displayEpoch += 2
     await report
     expect(asked).toEqual([])
-    await holis.report(vault(), 'proposal', 'ready', true)
+    await holis.report(vault(), 'proposal', 'job1', 'ready', true)
     expect(asked).toMatchObject([{ remote: REMOTE, text: 'ready' }])
   })
 })

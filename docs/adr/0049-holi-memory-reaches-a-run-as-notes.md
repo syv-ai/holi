@@ -189,7 +189,7 @@ Known limits:
 - On Codex the memory rules are passed over by `vaultSandbox` and any other `holi` command in a
   run's rules refuses the run, with the message that the sandbox has no network to reach Holi.
 - `holis.report` is unchanged: it is still allowed for any Holi id and lands on the Holi's latest
-  run.
+  run. [ADR 0059](0059-a-holis-report-belongs-to-its-run.md) changes that.
 
 Open points for the owner: whether a plain agent session should be refused rather than left to its
 own permission prompts, and what a Pi run of a Holi should be held to.

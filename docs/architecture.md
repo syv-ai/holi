@@ -628,6 +628,11 @@ and does not apply the memory rules to Pi. See [agent memory](features/agent-mem
 [ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md) and
 [ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md).
 
+A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
+takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
+refused when the vault's agent is Claude Code and taken unbound elsewhere. See
+[ADR 0059](adr/0059-a-holis-report-belongs-to-its-run.md).
+
 ## 6. The pillars
 
 | Page                                           | What it covers                                                     |
