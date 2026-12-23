@@ -523,7 +523,9 @@ iframe; see [ADR 0020](adr/0020-community-render-source-displays.md). Its backen
 owned runs through the configured agent only after separate vault/install/provider-bound approval.
 A private route lease on the existing bridge supplies a serve-generation credential, never a
 vault CLI token or privileged frame API. Server closure revokes that route; plugin disablement,
-installation replacement and approval revocation also drain owned runs. See
+installation replacement and approval revocation also drain owned runs. The rules a plugin
+declares are read by the shared allow-list check before approval and before every launch
+([ADR 0063](adr/0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md)). See
 [ADR 0008](adr/0008-community-plugin-agent-delegation.md) and
 [community plugins](features/community-plugins.md#delegating-agent-runs). A seed
 contribution can own a path prefix (`owns`): the agent owns `.claude/`. Another plugin
@@ -643,6 +645,13 @@ a turn as the commit range it produced. The production Codex fixture transport t
 bounded tool declarations as metadata and returns only fixed synthetic text; it does not
 execute declarations. Its process/profile containment remains the execution security
 boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
+
+Holi's memory commands and a Holi's page refuse a `SOUL.md`, `MEMORY.md` or note over 256 KB and
+write no text over it, measured after redaction; the refusal names the file by its
+vault-relative path. A soul that cannot be read lists that Holi as invalid with the reason and
+leaves the others as they are. A run starts on what its prompt keeps of the first 256 KB of a
+larger memory and is told the file is over. A full `memory/archive.md` is kept as a dated note
+the commands only read. See [ADR 0060](adr/0060-a-holi-file-fault-stays-with-its-holi.md).
 
 Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
 their own Holi's memory through the Holi commands. Main redacts newly added lines with the

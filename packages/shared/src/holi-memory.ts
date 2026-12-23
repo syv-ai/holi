@@ -183,13 +183,15 @@ export function fitMemoryBudget(
   return { text: join(list), moved }
 }
 
+export const archivedMemoryLine = (line: string, date: string): string => `${line} · moved ${date}`
+
 export function archiveMemoryEntries(
   archive: string,
   moved: readonly string[],
   date: string,
 ): string {
   const header = lines(archive).length > 0 ? lines(archive) : ['# Archive', '']
-  return join([...header, ...moved.map((line) => `${line} · moved ${date}`)])
+  return join([...header, ...moved.map((line) => archivedMemoryLine(line, date))])
 }
 
 export function loadedMemory(text: string): { text: string; dropped: number } {
@@ -204,6 +206,14 @@ export function loadedMemory(text: string): { text: string; dropped: number } {
   }
   return { text: join(kept), dropped: list.length - kept.length }
 }
+
+const ARCHIVE_ASIDE = new RegExp(`^${MEMORY_ARCHIVE}-(\\d{4}-\\d{2}-\\d{2})(?:-\\d+)?$`, 'i')
+
+export const memoryArchiveAside = (date: string, n: number): string =>
+  n === 1 ? `${MEMORY_ARCHIVE}-${date}` : `${MEMORY_ARCHIVE}-${date}-${n}`
+
+export const memoryArchiveAsideDate = (name: string): string | undefined =>
+  ARCHIVE_ASIDE.exec(name)?.[1]
 
 export function topicName(value: string): string {
   const name = value.trim().replace(/\.md$/i, '')

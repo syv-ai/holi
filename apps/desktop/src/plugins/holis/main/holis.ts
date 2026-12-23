@@ -34,11 +34,13 @@ import {
 } from '@holi/shared'
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
 import {
+  HoliFileFault,
   isTopicName,
   MEMORY_RULES,
   memoryTopics,
   PROMPT_BLOCKS,
   promptBlock,
+  readHead,
   readText,
 } from './memory'
 
@@ -222,6 +224,7 @@ interface Entry {
   path: string
   parsed: HoliParse
   soulText: string | null
+  fault?: HoliFileFault
 }
 
 type ValidEntry = Entry & { parsed: { ok: true; def: HoliDef } }
@@ -249,10 +252,20 @@ async function readHolis(root: string): Promise<Entry[]> {
     if (!isHoliFilePath(path) || !(await isFile(join(root, path)))) continue
     const text = await readFile(join(root, path), 'utf8').catch(() => null)
     if (text === null) continue
-    const soulPath = join(root, HOLIS_DIR, name, SOUL_FILE)
-    const soulText =
-      info.isDirectory() && (await isFile(soulPath)) ? await readText(soulPath) : null
-    out.push({ path, parsed: parseHoliFile(text, path), soulText })
+    const soulPath = `${HOLIS_DIR}/${name}/${SOUL_FILE}`
+    const parsed = parseHoliFile(text, path)
+    const soul =
+      parsed.ok && info.isDirectory() && (await isFile(join(root, soulPath)))
+        ? await readText(root, soulPath).catch((err: unknown) => {
+            if (err instanceof HoliFileFault) return err
+            throw err
+          })
+        : null
+    out.push(
+      soul instanceof HoliFileFault
+        ? { path, parsed: { ok: false, error: soul.message }, soulText: null, fault: soul }
+        : { path, parsed, soulText: soul },
+    )
   }
   return out
 }
@@ -282,10 +295,23 @@ function find(entries: readonly Entry[], ref: string): Entry {
 }
 
 function valid(entry: Entry): ValidEntry {
+  if (entry.fault !== undefined) throw entry.fault
   if (!entry.parsed.ok) {
     throw new CapabilityError('BAD_REQUEST', `${entry.path} does not parse: ${entry.parsed.error}`)
   }
   return entry as ValidEntry
+}
+
+function unloaded(dropped: number, over: boolean): string[] {
+  if (over) {
+    return [
+      "[MEMORY.md is larger than Holi reads. Only its start is loaded, and Holi's commands refuse the file until a person shortens it.]",
+    ]
+  }
+  if (dropped === 0) return []
+  return [
+    `[${dropped} more line${dropped === 1 ? '' : 's'} in MEMORY.md did not load; move older detail into topic notes.]`,
+  ]
 }
 
 function holiSystemPrompt(args: {
@@ -293,6 +319,7 @@ function holiSystemPrompt(args: {
   dir: string
   soul: string
   memory: string
+  over: boolean
   topics: readonly string[]
   sent: boolean
   reachesCommands: boolean
@@ -310,11 +337,7 @@ function holiSystemPrompt(args: {
     loaded.trim() === ''
       ? '(Empty. Nothing has been remembered yet.)'
       : defuseTags(loaded.trim(), PROMPT_BLOCKS),
-    ...(dropped > 0
-      ? [
-          `[${dropped} more line${dropped === 1 ? '' : 's'} in MEMORY.md did not load; move older detail into topic notes.]`,
-        ]
-      : []),
+    ...unloaded(dropped, args.over),
     ...(args.topics.length > 0
       ? [
           reachesCommands
@@ -580,14 +603,15 @@ export function createHolis(deps: HolisDeps): Holis {
   ): Promise<string> {
     const dir = dirOf(entry.path)
     const [memory, topics] = await Promise.all([
-      readText(join(vault.root, dir, MEMORY_FILE)),
+      readHead(vault.root, `${dir}/${MEMORY_FILE}`),
       memoryTopics(vault.root, dir),
     ])
     return holiSystemPrompt({
       def: entry.parsed.def,
       dir,
       soul: soulOf(entry),
-      memory,
+      memory: memory.text,
+      over: memory.over,
       topics: topics.filter(isTopicName),
       sent,
       reachesCommands: (await deps.vaultRun(provider))?.holiCommands === true,
