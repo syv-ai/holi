@@ -57,10 +57,13 @@ eight lower-case hex digits, the test it already applied to the job folder's nam
 that is set and is not eight hex digits sends no job at all, and the job folder is not read in
 its place.
 
-**Nothing Holi starts inherits the variable.** `buildAgentEnv` removes `HOLI_JOB` from the
-environment it is given before it sets its own, so a Claude Code or Codex session, a Codex job
-and a Pi session a person drives in a terminal tab never carry the job of whatever Holi itself
-was started from. Holi's plain terminal drops it too (`shellEnv` in `main/terminal/terminals.ts`).
+**No agent and no terminal Holi starts inherits the variable.** `buildAgentEnv` removes
+`HOLI_JOB` from the environment it is given before it sets its own, so a Claude Code or Codex
+session, a Codex job and a Pi session a person drives in a terminal tab never carry the job of
+whatever Holi itself was started from. Holi's plain terminal drops it too (`shellEnv` in
+`main/terminal/terminals.ts`). Git, its hooks and community plugin processes take Holi's own
+environment as it is, the variable included when Holi was started with one. Holi puts no `holi`
+on their `PATH`.
 
 **The memory commands answer only a run main has on record, and only for that run's own Holi
 (the owner's decision).** `holis.remember`, `holis.revise` and `holis.forget` reach the files
@@ -94,9 +97,12 @@ moment between its start and Holis recording its job, a run older than the `JOBS
 for its Holi is recorded nowhere, and a Claude Code run resumed into a new job names a job Holis
 never recorded. Each is a job recorded for no Holi. The refusal's next step tells
 the run to try once more if it has only just started, and otherwise to say in its reply what it
-would have remembered and not to retry. A Pi process has to take its prompt, ask its model and run
-a tool before it can call, against one local file write, so the first is not expected in
-practice.
+would have remembered and not to retry. It also says where a person edits the memory, because a
+plain Claude Code session names a job too and gets the same refusal. The first moment is one local
+file write on Pi. On Claude Code it also spans one `claude agents --json --all` call, which Holi
+makes after the run has started and before Holis records the job; how long that takes in practice
+was not measured. A run has to take its prompt, ask its model and run a tool before it can call,
+so the first is not expected on either.
 
 **A report that names no job is refused where the vault's agent names every run**, which is now
 Claude Code and Pi (`NAMES_ITS_RUNS` in `holis/main/holis.ts`). ADR 0059 refused it for Claude
@@ -106,8 +112,10 @@ Code only, because a Pi run could name none. On any other agent it is taken as b
 notice whose session is a Pi run of this activation (`opensNothing`, answered by the Pi
 launcher's `ran`), so the Inbox row is not offered as something to open, as before this change.
 The write is the clean side: the entry is kept on disk, and after a restart nothing remembers
-that an id was a Pi run's. `agent.open` asks the same `ran`, which also knows a run that has
-left the session list, and so never hands a Pi run's id to Claude Code's session manager.
+that an id was a Pi run's. `agent.open`, `agent.message`, `agent.respawn` and `agent.duplicate`
+ask the same `ran`, which also knows a run that has left the session list, and so hand no Pi
+run's id to Claude Code's session manager within the activation that started it. After the vault
+is opened again or Holi restarts, an old Pi id is not known to be Pi's and is handed over.
 
 ## Consequences
 
@@ -118,6 +126,12 @@ A report from a Pi run names its job, so it lands on that run's own record and n
 latest. ADR 0059's refusals now reach Pi: a Pi run of another Holi, a Pi run that is no Holi's
 and a Pi run older than the jobs kept are refused, and an automation's Pi run of a Holi is
 answered `UNAVAILABLE` because it has no record to carry a report.
+
+A run loses the memory commands once 200 later runs of the same Holi are recorded (`JOBS_KEPT`),
+an automation's runs included, even if it is still open.
+
+A Pi run can no longer name another session in `holi agent notify --session`: the command is
+always the calling run's own, as it already was inside a Claude Code job.
 
 The meeting commands that take the calling session receive a Pi run's id where they received
 none. A Pi run that is not the meeting's scribe is refused as any other session is.
