@@ -79,7 +79,8 @@ export function shellEnv(
 ): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(base)) {
-    if (value !== undefined && !DROP_ENV.has(key)) env[key] = value
+    const normalized = platform === 'win32' ? key.toUpperCase() : key
+    if (value !== undefined && !DROP_ENV.has(key) && normalized !== JOB_ENV) env[key] = value
   }
   env.TERM = 'xterm-256color'
   env.COLORTERM = 'truecolor'

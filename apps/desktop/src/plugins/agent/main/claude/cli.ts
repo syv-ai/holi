@@ -76,8 +76,8 @@ export function bindAgentBinEnv(
 ): Record<string, string> {
   const env = { ...base }
   for (const key of Object.keys(env)) {
-    if (key === 'HOLI_BIN' || (platform === 'win32' && key.toUpperCase() === 'HOLI_BIN'))
-      delete env[key]
+    const normalized = platform === 'win32' ? key.toUpperCase() : key
+    if (normalized === 'HOLI_BIN' || normalized === JOB_ENV) delete env[key]
   }
   if (!binDir) return env
   env.HOLI_BIN = join(binDir, 'holi')

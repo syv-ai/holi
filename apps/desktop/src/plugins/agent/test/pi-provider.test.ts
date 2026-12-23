@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NOT_INSTALLED, piProvider } from '../main/pi'
+import { bindAgentBinEnv } from '../main/claude/cli'
 import { withPreset } from '../main/harness/registry'
 import type { Harness } from '../main/harness/record'
 import { buildPiEnv } from '../main/pi/env'
@@ -150,6 +151,34 @@ describe('the Pi provider', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+  it('keeps an explicitly assigned background job while dropping the inherited job', () => {
+    expect(buildPiEnv({ HOLI_JOB: 'parent' }, { job: 'run' })).toMatchObject({
+      HOLI_JOB: 'run',
+    })
+  })
+
+  it('does not let a Pi preset restore the parent Holi job', () => {
+    const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi', env: () => ({}) })
+    const preset = {
+      id: 'pi',
+      label: 'Pi',
+      command: { bin: 'pi', args: [] },
+      env: { HOLI_JOB: 'ffff0000', holi_job: 'ffff0001' },
+    } as Harness
+    const command = withPreset(pi, () => preset).terminal(TARGET)
+    expect(command?.env).not.toHaveProperty('HOLI_JOB')
+  })
+
+  it('drops mixed-case parent job names on Windows when binding the Holi bin', () => {
+    const env = bindAgentBinEnv(
+      { HOLI_JOB: 'ffff0000', hOlI_jOb: 'ffff0001', PATH: 'C:\\Windows' },
+      '/holi/bin',
+      'win32',
+    )
+    expect(env).not.toHaveProperty('HOLI_JOB')
+    expect(env).not.toHaveProperty('hOlI_jOb')
+  })
+
   it('preserves preset-native system prompt values and adds guidance before the prompt', () => {
     const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi' })
     const preset = {

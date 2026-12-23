@@ -333,7 +333,10 @@ describe('shellEnv', () => {
     expect(shellEnv({}, '/b').PATH).toBe('/b')
   })
 
-  it('names no job, whatever job Holi itself was started in', () => {
+  it('drops the job Holi was started in without changing POSIX case sensitivity', () => {
     expect(shellEnv({ [JOB_ENV]: 'ffff0000' }, '/b')[JOB_ENV]).toBeUndefined()
+    expect(shellEnv({ holi_job: 'ffff0000' }, '/b', 'win32')).not.toHaveProperty('holi_job')
+    expect(shellEnv({ HoLi_JoB: 'ffff0000' }, '/b', 'win32')).not.toHaveProperty('HoLi_JoB')
+    expect(shellEnv({ holi_job: 'ffff0000' }, '/b', 'linux')).toHaveProperty('holi_job', 'ffff0000')
   })
 })
