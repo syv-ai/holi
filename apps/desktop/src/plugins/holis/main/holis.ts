@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import type { AgentProviderId, VaultRun } from '@holi/shared'
 import {
   defuseTags,
@@ -33,14 +31,8 @@ import {
   type HoliParse,
 } from '@holi/shared'
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
-import {
-  isTopicName,
-  MEMORY_RULES,
-  memoryTopics,
-  PROMPT_BLOCKS,
-  promptBlock,
-  readText,
-} from './memory'
+import { assertRoom, diskFiles, HoliFileFault, type HoliFileAccess } from './files'
+import { holiMemory, isTopicName, MEMORY_RULES, PROMPT_BLOCKS, promptBlock } from './memory'
 
 const RUNS_KEPT = 20
 /** @public */
@@ -82,6 +74,7 @@ export interface HoliSummary {
   provider: AgentProviderId
   reachesCommands?: boolean
   error?: string
+  link?: true
   mascot?: HoliMascot
   color?: string
   description?: string
@@ -164,6 +157,7 @@ export interface NeedsYou {
 
 export interface HolisDeps {
   store: JsonFileStore<HolisFile>
+  files?: HoliFileAccess
   provider(root: string): Promise<AgentProviderId>
   vaultRun(provider: AgentProviderId): Promise<VaultRun | null>
   launch(args: {
@@ -214,14 +208,17 @@ export interface Holis {
   ): Promise<HoliRun>
   create(vault: HolisVault, draft?: Partial<HoliDraft>): Promise<HoliSummary>
   update(vault: HolisVault, ref: string, edits: HoliEdits): Promise<HoliSummary>
-  remove(vault: HolisVault, ref: string): Promise<void>
+  remove(vault: HolisVault, ref: string, link: boolean): Promise<void>
   context(vault: HolisVault, ref: string): Promise<HoliContext>
 }
 
 interface Entry {
   path: string
+  listed: string
   parsed: HoliParse
   soulText: string | null
+  fault?: HoliFileFault
+  link?: true
 }
 
 type ValidEntry = Entry & { parsed: { ok: true; def: HoliDef } }
@@ -236,25 +233,51 @@ const fingerprintOf = (entry: ValidEntry, provider: AgentProviderId): string =>
 
 const dirOf = (path: string): string => holiFolder(holiIdOf(path))
 
-const isFile = async (abs: string): Promise<boolean> =>
-  (await lstat(abs).catch(() => null))?.isFile() === true
+const faulted = (path: string, listed: string, fault: HoliFileFault, link = false): Entry => ({
+  path,
+  listed,
+  parsed: { ok: false, error: fault.message },
+  soulText: null,
+  fault,
+  ...(link ? { link } : {}),
+})
 
-async function readHolis(root: string): Promise<Entry[]> {
-  const names = await readdir(join(root, HOLIS_DIR)).catch(() => [] as string[])
-  const out: Entry[] = []
-  for (const name of names.sort()) {
-    const info = await lstat(join(root, HOLIS_DIR, name)).catch(() => null)
-    if (info === null) continue
-    const path = info.isDirectory() ? `${HOLIS_DIR}/${name}/${HOLI_FILE}` : `${HOLIS_DIR}/${name}`
-    if (!isHoliFilePath(path) || !(await isFile(join(root, path)))) continue
-    const text = await readFile(join(root, path), 'utf8').catch(() => null)
-    if (text === null) continue
-    const soulPath = join(root, HOLIS_DIR, name, SOUL_FILE)
-    const soulText =
-      info.isDirectory() && (await isFile(soulPath)) ? await readText(soulPath) : null
-    out.push({ path, parsed: parseHoliFile(text, path), soulText })
+async function holisOn(files: HoliFileAccess, root: string): Promise<Entry[]> {
+  const readOrFault = (path: string): Promise<string | null | HoliFileFault> =>
+    files.readFound(root, path).catch((err: unknown) => {
+      if (err instanceof HoliFileFault) return err
+      throw err
+    })
+  const found = (await files.listEntries(root, HOLIS_DIR)).map(({ name, kind }) => {
+    const folder = kind === 'folder' || (kind === 'link' && !name.endsWith('.yaml'))
+    const listed = `${HOLIS_DIR}/${name}`
+    return { name, kind, listed, path: folder ? `${listed}/${HOLI_FILE}` : listed }
+  })
+  const read = new Map<string, Entry>()
+  const ids = new Set<string>()
+  for (const linked of [false, true]) {
+    for (const { name, kind, listed, path } of found) {
+      if ((kind === 'link') !== linked || !isHoliFilePath(path)) continue
+      if (linked && ids.has(holiIdOf(path))) continue
+      const text = await readOrFault(path)
+      if (text === null) continue
+      ids.add(holiIdOf(path))
+      if (text instanceof HoliFileFault) {
+        read.set(name, faulted(path, listed, text, linked))
+        continue
+      }
+      const parsed = parseHoliFile(text, path)
+      const soul =
+        parsed.ok && kind === 'folder' ? await readOrFault(`${listed}/${SOUL_FILE}`) : null
+      read.set(
+        name,
+        soul instanceof HoliFileFault
+          ? faulted(path, listed, soul)
+          : { path, listed, parsed, soulText: soul },
+      )
+    }
   }
-  return out
+  return [...read.keys()].sort().map((name) => read.get(name)!)
 }
 
 function statusOf(
@@ -267,6 +290,9 @@ function statusOf(
   return state.approved === fingerprintOf(entry as ValidEntry, provider) ? 'approved' : 'changed'
 }
 
+const noHoli = (ref: string): CapabilityError =>
+  new CapabilityError('NOT_FOUND', `No Holi ${ref} in ${HOLIS_DIR}/`)
+
 function find(entries: readonly Entry[], ref: string): Entry {
   const byPath = entries.find((e) => e.path === ref)
   if (byPath !== undefined) return byPath
@@ -278,14 +304,27 @@ function find(entries: readonly Entry[], ref: string): Entry {
       `${ref} names ${byId.map((e) => e.path).join(' and ')}: give the path`,
     )
   }
-  throw new CapabilityError('NOT_FOUND', `No Holi ${ref} in ${HOLIS_DIR}/`)
+  throw noHoli(ref)
 }
 
 function valid(entry: Entry): ValidEntry {
+  if (entry.fault !== undefined) throw entry.fault
   if (!entry.parsed.ok) {
     throw new CapabilityError('BAD_REQUEST', `${entry.path} does not parse: ${entry.parsed.error}`)
   }
   return entry as ValidEntry
+}
+
+function unloaded(dropped: number, over: boolean): string[] {
+  if (over) {
+    return [
+      "[MEMORY.md is larger than Holi reads. Only its start is loaded, and Holi's commands refuse the file until a person shortens it.]",
+    ]
+  }
+  if (dropped === 0) return []
+  return [
+    `[${dropped} more line${dropped === 1 ? '' : 's'} in MEMORY.md did not load; move older detail into topic notes.]`,
+  ]
 }
 
 function holiSystemPrompt(args: {
@@ -293,6 +332,7 @@ function holiSystemPrompt(args: {
   dir: string
   soul: string
   memory: string
+  over: boolean
   topics: readonly string[]
   sent: boolean
   reachesCommands: boolean
@@ -310,11 +350,7 @@ function holiSystemPrompt(args: {
     loaded.trim() === ''
       ? '(Empty. Nothing has been remembered yet.)'
       : defuseTags(loaded.trim(), PROMPT_BLOCKS),
-    ...(dropped > 0
-      ? [
-          `[${dropped} more line${dropped === 1 ? '' : 's'} in MEMORY.md did not load; move older detail into topic notes.]`,
-        ]
-      : []),
+    ...unloaded(dropped, args.over),
     ...(args.topics.length > 0
       ? [
           reachesCommands
@@ -361,6 +397,10 @@ const faceName = (mascot: HoliMascot): string => HOLI_MASCOT_LABELS[mascot]
 
 export function createHolis(deps: HolisDeps): Holis {
   const now = deps.now ?? (() => new Date())
+  const files = deps.files ?? diskFiles
+  const { createText, entryKind, makeFolder, readFound, readHead, removeTree, writeText } = files
+  const { memoryTopics } = holiMemory(files)
+  const readHolis = (root: string): Promise<Entry[]> => holisOn(files, root)
   const sending = new Set<string>()
   let stopping = false
   const owned = new Set<Promise<unknown>>()
@@ -518,6 +558,7 @@ export function createHolis(deps: HolisDeps): Holis {
         folder: entry.path.endsWith(`/${HOLI_FILE}`),
         name: id,
         error: entry.parsed.error,
+        ...(entry.link ? { link: entry.link } : {}),
       }
     }
     const def = entry.parsed.def
@@ -580,14 +621,15 @@ export function createHolis(deps: HolisDeps): Holis {
   ): Promise<string> {
     const dir = dirOf(entry.path)
     const [memory, topics] = await Promise.all([
-      readText(join(vault.root, dir, MEMORY_FILE)),
+      readHead(vault.root, `${dir}/${MEMORY_FILE}`),
       memoryTopics(vault.root, dir),
     ])
     return holiSystemPrompt({
       def: entry.parsed.def,
       dir,
       soul: soulOf(entry),
-      memory,
+      memory: memory.text,
+      over: memory.over,
       topics: topics.filter(isTopicName),
       sent,
       reachesCommands: (await deps.vaultRun(provider))?.holiCommands === true,
@@ -809,14 +851,19 @@ export function createHolis(deps: HolisDeps): Holis {
       const text = serializeHoliFile({ ...draft, name, mascot, color })
       const parsed = parseHoliFile(text, path)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
-      if ((await lstat(join(vault.root, dir)).catch(() => null)) !== null) {
-        throw new CapabilityError('BAD_REQUEST', `There is already a Holi called ${id}.`)
-      }
+      const exists = new CapabilityError('BAD_REQUEST', `There is already a Holi called ${id}.`)
+      const made = [
+        [path, text],
+        [`${dir}/${SOUL_FILE}`, soulText(draft.soul)],
+        [`${dir}/${MEMORY_FILE}`, ''],
+      ] as const
+      for (const [file, body] of made) assertRoom(file, body)
+      if ((await entryKind(vault.root, dir)) !== null) throw exists
       assertActive()
-      await mkdir(join(vault.root, dir), { recursive: true })
-      await writeFile(join(vault.root, path), text, { flag: 'wx' })
-      await writeFile(join(vault.root, dir, SOUL_FILE), soulText(draft.soul), { flag: 'wx' })
-      await writeFile(join(vault.root, dir, MEMORY_FILE), '', { flag: 'wx' })
+      await makeFolder(vault.root, dir)
+      for (const [file, body] of made) {
+        if (!(await createText(vault.root, file, body))) throw exists
+      }
       await deps.store.update((file) => ({
         ...file,
         [vault.remote]: Object.fromEntries(
@@ -832,8 +879,8 @@ export function createHolis(deps: HolisDeps): Holis {
 
     async update(vault, ref, edits) {
       const entry = find(await readHolis(vault.root), ref)
-      const abs = join(vault.root, entry.path)
-      const text = await readFile(abs, 'utf8')
+      const text = await readFound(vault.root, entry.path)
+      if (text === null) throw noHoli(ref)
       const keys: Record<string, unknown> = {}
       const clean = (v: string | undefined): string | undefined =>
         v === undefined || v.trim() === '' ? undefined : v.trim()
@@ -848,19 +895,24 @@ export function createHolis(deps: HolisDeps): Holis {
       const parsed = parseHoliFile(next, entry.path)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
       assertActive()
-      await writeFile(abs, next)
+      await writeText(vault.root, entry.path, next)
       changed(vault.remote)
       return one(vault, entry.path)
     },
 
-    async remove(vault, ref) {
+    async remove(vault, ref, link) {
       const entry = find(await readHolis(vault.root), ref)
-      const target = entry.path.endsWith(`/${HOLI_FILE}`) ? dirOf(entry.path) : entry.path
+      if ((entry.link === true) !== link) {
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          `${holiIdOf(entry.path)} changed since you looked. Read it again before removing it.`,
+        )
+      }
       await deps.store.read()
       assertActive()
       const key = `${vault.remote}\0${entry.path}`
       identities.set(key, Symbol(key))
-      await rm(join(vault.root, target), { recursive: true, force: true })
+      await removeTree(vault.root, entry.listed)
       await deps.store.update((file) => {
         const { [entry.path]: gone, ...rest } = file[vault.remote] ?? {}
         const { retired } = retire(gone ?? { runs: [] })
