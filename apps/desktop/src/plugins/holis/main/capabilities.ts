@@ -210,9 +210,12 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
     'holis.remove': cap({
       doors: ['ui'],
       writes: true,
-      params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
-      run: async (ctx, { holi }): Promise<{ ok: true }> => {
-        await deps.holis.remove(vaultOf(ctx), holi)
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { holi: stringParam(p, 'holi'), link: flagParam(p, 'link') }
+      },
+      run: async (ctx, { holi, link }): Promise<{ ok: true }> => {
+        await deps.holis.remove(vaultOf(ctx), holi, link)
         return { ok: true }
       },
     }),

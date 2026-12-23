@@ -11,6 +11,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { archivedMemoryLine, MEMORY_MAX_LINES, type VaultRun } from '@holi/shared'
@@ -25,14 +26,12 @@ import {
   type Holis,
   type NeedsYou,
 } from '../main/holis'
+import { diskFiles, FILE_MAX } from '../main/files'
 import {
-  FILE_MAX,
   forget,
   hashOf,
   PROMPT_BLOCKS,
   readFiles,
-  readHead,
-  readText,
   recall,
   remember,
   revise,
@@ -40,6 +39,7 @@ import {
   search,
 } from '../main/memory'
 
+const { readHead, readText } = diskFiles
 const REMOTE = 'syv-ai/notes'
 const cleanupReleases: (() => void)[] = []
 let root: string
@@ -55,7 +55,12 @@ let emitted: string[]
 let asked: NeedsYou[]
 let holis: Holis
 const vault = () => ({ remote: REMOTE, root })
+const fault = (kind: string, path: string) => ({ code: 'UNAVAILABLE', kind, path })
+const linked = (path: string) => fault('linked', path)
 const today = new Date(2026, 9, 20, 10, 0)
+const caseProbe = mkdtempSync(join(tmpdir(), 'holi-case-'))
+const caseBlind = existsSync(caseProbe.toUpperCase())
+rmSync(caseProbe, { recursive: true })
 
 const PROPOSAL = `name: Proposal
 model: sonnet
@@ -382,7 +387,7 @@ describe('launches across Holi replacement', () => {
     })
     const { approval, provider } = await holis.context(otherVault, 'proposal')
     const launch = holis.run(otherVault, 'proposal', { ...HABIT, approval, provider })
-    await holis.remove(vault(), 'proposal')
+    await holis.remove(vault(), 'proposal', false)
     release({ ok: true, sessionId: 'other-vault-job' })
     await expect(launch).resolves.toMatchObject({ ok: true, sessionId: 'other-vault-job' })
     expect(cleaned).toEqual([])
@@ -420,7 +425,7 @@ describe('launches across Holi replacement', () => {
           ? holis.send(vault(), 'proposal', 'kunder/a.md')
           : holis.run(vault(), 'proposal', { ...HABIT, approval, provider })
       await starting
-      await holis.remove(vault(), 'proposal')
+      await holis.remove(vault(), 'proposal', false)
       await holis.create(vault(), { name: 'Proposal' })
       release({ ok: true, sessionId: 'stale-job' })
       await expect(launchedPromise).rejects.toThrow(/removed/)
@@ -495,7 +500,7 @@ describe('reports', () => {
   it('refuses a report from a run of a Holi that was removed and made again', async () => {
     await approved()
     const old = await holis.send(vault(), 'proposal', 'kunder/a.md')
-    await holis.remove(vault(), 'proposal')
+    await holis.remove(vault(), 'proposal', false)
     await holis.create(vault(), { name: 'Proposal' })
     await approve('proposal')
     await holis.send(vault(), 'proposal', 'kunder/b.md')
@@ -625,7 +630,7 @@ describe('reports', () => {
       const write = hold()
       const report = holis.report(vault(), 'proposal', first.sessionId, 'Done.', true)
       await write.arrived
-      await holis.remove(vault(), 'proposal')
+      await holis.remove(vault(), 'proposal', false)
       write.release()
       await expect(report).rejects.toMatchObject({ code: 'FORBIDDEN' })
       expect(asked).toEqual([])
@@ -643,6 +648,23 @@ describe('making and editing one', () => {
     const next = await holis.create(vault())
     expect(next.mascot).toBe('strategist')
     expect((await holis.create(vault(), { name: 'Captain' })).id).toBe('captain-2')
+  })
+
+  it('makes no Holi in a folder that is already there', async () => {
+    const kept = join(root, '.holi/holis/ada-holm/memory')
+    await mkdir(kept, { recursive: true })
+    await expect(holis.create(vault(), { name: 'Ada Holm' })).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    })
+    expect(await readdir(join(root, '.holi/holis/ada-holm'))).toEqual(['memory'])
+  })
+
+  it('makes no Holi whose soul is over the file limit', async () => {
+    const soul = 'x'.repeat(FILE_MAX + 1)
+    await expect(holis.create(vault(), { name: 'Ada Holm', soul })).rejects.toMatchObject(
+      fault('full', '.holi/holis/ada-holm/SOUL.md'),
+    )
+    expect(existsSync(join(root, '.holi/holis/ada-holm'))).toBe(false)
   })
 
   it('edits its settings in place, keeping a person’s comments', async () => {
@@ -1137,7 +1159,7 @@ describe('whose memory a run may write', () => {
 
   it('still refuses a run whose own Holi has been removed, a new Holi of that id included', async () => {
     const { sessionId } = await holis.send(vault(), 'proposal', 'kunder/a.md')
-    await holis.remove(vault(), 'proposal')
+    await holis.remove(vault(), 'proposal', false)
     await expect(rememberAs(sessionId, 'assistant')).rejects.toMatchObject({ code: 'FORBIDDEN' })
     expect(await memoryOf('assistant')).toBe('')
     expect((await holis.list(vault())).map((h) => h.id)).toEqual(['assistant'])
@@ -1205,10 +1227,10 @@ describe('whose memory a run may write', () => {
     expect(kept).toHaveLength(JOBS_KEPT)
     expect(kept).not.toContain(first.ok ? first.sessionId : '')
     await expect(rememberAs(kept[0], 'assistant')).rejects.toMatchObject({ code: 'FORBIDDEN' })
-    await holis.remove(vault(), 'proposal')
+    await holis.remove(vault(), 'proposal', false)
     await holis.create(vault(), { name: 'Proposal' })
     await habit()
-    await holis.remove(vault(), 'proposal')
+    await holis.remove(vault(), 'proposal', false)
     expect((await stateKept()).retired).toHaveLength(JOBS_KEPT)
   })
 
@@ -1225,7 +1247,6 @@ describe('a file a Holi cannot read', () => {
   const oversized = 'x'.repeat(FILE_MAX + 1)
   const crowded = (count: number, from = 0) =>
     Array.from({ length: count }, (_, n) => `- 2026-09-01 · fact ${from + n}\n`).join('')
-  const fault = (kind: string, path: string) => ({ code: 'UNAVAILABLE', kind, path })
   const statuses = async () =>
     Object.fromEntries((await holis.list(vault())).map((h) => [h.id, h.status]))
   const memoryFiles = async () => (await readdir(join(root, dir, 'memory'))).sort()
@@ -1300,12 +1321,13 @@ describe('a file a Holi cannot read', () => {
         expect(launched).toEqual([])
       })
 
-      it('reads a memory that is a link as empty', async () => {
+      it('refuses a memory that is a link', async () => {
         await writeFile(join(data, 'outside.md'), '- 2026-10-01 · Kept outside the vault\n')
         await rm(join(root, dir, 'MEMORY.md'), { force: true })
         await symlink(join(data, 'outside.md'), join(root, dir, 'MEMORY.md'))
-        expect(await readHead(root, `${dir}/MEMORY.md`)).toEqual({ text: '', over: false })
-        expect(await readText(root, `${dir}/MEMORY.md`)).toBe('')
+        const refusal = fault('linked', `${dir}/MEMORY.md`)
+        await expect(readHead(root, `${dir}/MEMORY.md`)).rejects.toMatchObject(refusal)
+        await expect(readText(root, `${dir}/MEMORY.md`)).rejects.toMatchObject(refusal)
       })
 
       it('archives no line twice when a refused remember is tried again', async () => {
@@ -1747,4 +1769,300 @@ it('refuses approval queued behind another real store update after stop', async 
   expect(await approval).toBeInstanceOf(Error)
   await stopped
   expect((await store.read())[REMOTE]?.['.holi/holis/proposal/holi.yaml']?.approved).toBeUndefined()
+})
+
+describe.skipIf(process.platform === 'win32')('a Holi file reached through a link', () => {
+  const dir = '.holi/holis/proposal'
+  const FLAT = '.holi/holis/flat'
+  const KEPT = '- 2026-10-01 · Kept outside the vault\n'
+  const outside = (...parts: string[]) => join(data, 'outside', ...parts)
+  const outsideFiles = async () => (await readdir(outside(), { recursive: true })).sort()
+
+  beforeEach(async () => {
+    await approved()
+    await mkdir(outside(), { recursive: true })
+  })
+
+  const linkMemoryFolder = async () => {
+    await writeFile(outside('secret.md'), KEPT)
+    await symlink(outside(), join(root, dir, 'memory'))
+  }
+
+  it('writes no topic note through a memory folder that is a link', async () => {
+    await linkMemoryFolder()
+    await expect(
+      remember(root, dir, { fact: 'Prices in DKK', topic: 'note' }, today),
+    ).rejects.toMatchObject(linked(`${dir}/memory/note.md`))
+    const secret = linked(`${dir}/memory/secret.md`)
+    await expect(
+      remember(root, dir, { fact: 'Prices in DKK', topic: 'secret' }, today),
+    ).rejects.toMatchObject(secret)
+    await expect(
+      revise(root, dir, { find: 'Kept outside', fact: 'Changed', topic: 'secret' }, today),
+    ).rejects.toMatchObject(secret)
+    await expect(
+      forget(root, dir, { find: 'Kept outside', topic: 'secret' }),
+    ).rejects.toMatchObject(secret)
+    expect(await outsideFiles()).toEqual(['secret.md'])
+    expect(await readFile(outside('secret.md'), 'utf8')).toBe(KEPT)
+  })
+
+  it('reads no topic note through a memory folder that is a link', async () => {
+    await linkMemoryFolder()
+    await expect(recall(root, dir, 'secret')).rejects.toMatchObject(
+      linked(`${dir}/memory/secret.md`),
+    )
+    const folder = linked(`${dir}/memory`)
+    await expect(search(root, dir, { query: 'Kept' }, today)).rejects.toMatchObject(folder)
+    await expect(readFiles(root, dir)).rejects.toMatchObject(folder)
+    await expect(holis.send(vault(), 'proposal', 'kunder/a.md')).rejects.toMatchObject(folder)
+    await expect(habit()).rejects.toMatchObject(folder)
+    expect(launched).toEqual([])
+  })
+
+  it('archives nothing through a memory folder that is a link', async () => {
+    const memory = Array.from(
+      { length: MEMORY_MAX_LINES * 2 },
+      (_, n) => `- 2026-09-01 · fact ${n}\n`,
+    ).join('')
+    await writeHoli({ memory })
+    await linkMemoryFolder()
+    await expect(remember(root, dir, { fact: 'Prices in DKK' }, today)).rejects.toMatchObject(
+      linked(`${dir}/memory/archive.md`),
+    )
+    expect(await outsideFiles()).toEqual(['secret.md'])
+    expect(await readFile(join(root, dir, 'MEMORY.md'), 'utf8')).toBe(memory)
+  })
+
+  it('lists no topic note that is a link', async () => {
+    await mkdir(join(root, dir, 'memory'))
+    await writeFile(join(root, dir, 'memory', 'prices.md'), '- 2026-10-01 · Prices in DKK\n')
+    await writeFile(outside('secret.md'), KEPT)
+    await symlink(outside('secret.md'), join(root, dir, 'memory', 'secret.md'))
+    expect((await readFiles(root, dir)).topics).toEqual(['prices'])
+    expect(await search(root, dir, { query: 'Kept' }, today)).toEqual([])
+    await expect(recall(root, dir, 'secret')).rejects.toMatchObject(
+      linked(`${dir}/memory/secret.md`),
+    )
+  })
+
+  it('keeps the memory of a Holi whose folder is a link out of reach', async () => {
+    await writeFile(join(root, `${FLAT}.yaml`), 'name: Flat\ninstructions: Answer briefly.\n')
+    await writeFile(outside('MEMORY.md'), KEPT)
+    await symlink(outside(), join(root, FLAT))
+    const memory = linked(`${FLAT}/MEMORY.md`)
+    await expect(remember(root, FLAT, { fact: 'Prices in DKK' }, today)).rejects.toMatchObject(
+      memory,
+    )
+    await expect(recall(root, FLAT)).rejects.toMatchObject(memory)
+    await expect(saveFile(root, FLAT, 'memory', 'Changed', hashOf(''))).rejects.toMatchObject(
+      memory,
+    )
+    await expect(
+      remember(root, FLAT, { fact: 'Prices in DKK', topic: 'note' }, today),
+    ).rejects.toMatchObject(linked(`${FLAT}/memory/note.md`))
+    expect(await outsideFiles()).toEqual(['MEMORY.md'])
+    expect(await readFile(outside('MEMORY.md'), 'utf8')).toBe(KEPT)
+  })
+
+  it('lists no Holi through a Holis folder that is a link', async () => {
+    await mkdir(outside('assistant'))
+    await writeFile(outside('assistant', 'holi.yaml'), 'name: Assistant\n')
+    await rm(join(root, '.holi/holis'), { recursive: true })
+    await symlink(outside(), join(root, '.holi/holis'))
+    const refusal = linked('.holi/holis')
+    await expect(holis.list(vault())).rejects.toMatchObject(refusal)
+    await expect(holis.create(vault(), { name: 'Ada Holm' })).rejects.toMatchObject(refusal)
+    await expect(holis.remove(vault(), 'assistant', false)).rejects.toMatchObject(refusal)
+    expect(await outsideFiles()).toEqual(['assistant', 'assistant/holi.yaml'])
+  })
+
+  it('removes a link in the Holis folder as the link it is', async () => {
+    await mkdir(outside('stray'))
+    await writeFile(outside('stray', 'holi.yaml'), 'name: Stray\n')
+    await symlink(outside('stray'), join(root, '.holi/holis/stray'))
+    await symlink(outside('stray', 'holi.yaml'), join(root, '.holi/holis/loose.yaml'))
+    await mkdir(join(root, '.holi/holis/broken'))
+    await symlink(outside('stray', 'holi.yaml'), join(root, '.holi/holis/broken/holi.yaml'))
+    await rm(join(root, dir, 'SOUL.md'))
+    await symlink(outside('stray', 'holi.yaml'), join(root, dir, 'SOUL.md'))
+    const listed = await holis.list(vault())
+    expect(listed.map((holi) => [holi.id, holi.status])).toEqual(
+      ['broken', 'loose', 'proposal', 'stray'].map((id) => [id, 'invalid']),
+    )
+    expect(listed.filter((holi) => holi.link).map((holi) => holi.id)).toEqual(['loose', 'stray'])
+    await holis.remove(vault(), 'stray', true)
+    await holis.remove(vault(), 'loose', true)
+    expect((await holis.list(vault())).map((holi) => holi.id)).toEqual(['broken', 'proposal'])
+    expect(await outsideFiles()).toEqual(['stray', 'stray/holi.yaml'])
+  })
+
+  it('removes the entry that was listed and no folder its id names', async () => {
+    const kept = join(root, '.holi/holis/holis/memory')
+    await mkdir(kept, { recursive: true })
+    await writeFile(join(kept, 'keep.md'), KEPT)
+    await writeFile(outside('holi.yaml'), 'name: Elsewhere\n')
+    await symlink(outside('holi.yaml'), join(root, '.holi/holis/holi.yaml'))
+    const row = (await holis.list(vault())).find((holi) => holi.link)
+    expect(row).toMatchObject({ path: '.holi/holis/holi.yaml', status: 'invalid' })
+    await holis.remove(vault(), row!.path, true)
+    expect((await readdir(join(root, '.holi/holis'))).sort()).toEqual(['holis', 'proposal'])
+    expect(await readFile(join(kept, 'keep.md'), 'utf8')).toBe(KEPT)
+    expect(await outsideFiles()).toEqual(['holi.yaml'])
+  })
+
+  it('removes nothing that is no longer what the person was shown', async () => {
+    const stray = join(root, '.holi/holis/stray')
+    await symlink(outside(), stray)
+    expect((await holis.list(vault())).find((holi) => holi.id === 'stray')).toMatchObject({
+      link: true,
+    })
+    await rm(stray)
+    await mkdir(stray)
+    await writeFile(join(stray, 'holi.yaml'), 'name: Stray\n')
+    await writeFile(join(stray, 'SOUL.md'), SOUL)
+    const changed = { code: 'BAD_REQUEST' }
+    await expect(holis.remove(vault(), 'stray', true)).rejects.toMatchObject(changed)
+    expect(await readFile(join(stray, 'SOUL.md'), 'utf8')).toBe(SOUL)
+    await rm(stray, { recursive: true })
+    await symlink(outside(), stray)
+    await expect(holis.remove(vault(), 'stray', false)).rejects.toMatchObject(changed)
+    expect((await readdir(join(root, '.holi/holis'))).sort()).toEqual(['proposal', 'stray'])
+  })
+
+  it('lists a Holi whose soul is a link or a folder as invalid', async () => {
+    const soul = join(root, dir, 'SOUL.md')
+    await writeFile(outside('soul.md'), SOUL)
+    await rm(soul)
+    await symlink(outside('soul.md'), soul)
+    expect((await holis.list(vault()))[0]).toMatchObject({ status: 'invalid' })
+    const link = linked(`${dir}/SOUL.md`)
+    await expect(holis.context(vault(), 'proposal')).rejects.toMatchObject(link)
+    await expect(holis.approve(vault(), 'proposal', 'seen')).rejects.toMatchObject(link)
+    await rm(soul)
+    await mkdir(soul)
+    expect((await holis.list(vault()))[0]).toMatchObject({ status: 'invalid' })
+    const folder = fault('unreadable', `${dir}/SOUL.md`)
+    await expect(holis.context(vault(), 'proposal')).rejects.toMatchObject(folder)
+    await expect(holis.approve(vault(), 'proposal', 'seen')).rejects.toMatchObject(folder)
+    expect(launched).toEqual([])
+  })
+
+  it('follows no link from one Holi to the memory of another', async () => {
+    const other = '.holi/holis/other'
+    await mkdir(join(root, other, 'memory'), { recursive: true })
+    await writeFile(join(root, other, 'holi.yaml'), 'name: Other\n')
+    await writeFile(join(root, other, 'memory', 'secret.md'), KEPT)
+    await symlink('../other/memory', join(root, dir, 'memory'))
+    await expect(
+      remember(root, dir, { fact: 'Prices in DKK', topic: 'note' }, today),
+    ).rejects.toMatchObject(linked(`${dir}/memory/note.md`))
+    await expect(recall(root, dir, 'secret')).rejects.toMatchObject(
+      linked(`${dir}/memory/secret.md`),
+    )
+    expect(await readdir(join(root, other, 'memory'))).toEqual(['secret.md'])
+    expect(await readFile(join(root, other, 'memory', 'secret.md'), 'utf8')).toBe(KEPT)
+  })
+
+  it('takes a dated archive that is a link for a taken name', async () => {
+    const date = '2026-10-20'
+    const memory = Array.from(
+      { length: MEMORY_MAX_LINES * 2 },
+      (_, n) => `- 2026-09-01 · fact ${n}\n`,
+    ).join('')
+    await writeHoli({ memory })
+    await mkdir(join(root, dir, 'memory'))
+    await writeFile(join(root, dir, 'memory/archive.md'), 'x'.repeat(FILE_MAX + 1))
+    await writeFile(outside('kept.md'), KEPT)
+    await symlink(outside('kept.md'), join(root, dir, `memory/archive-${date}.md`))
+    await remember(root, dir, { fact: 'Prices in DKK' }, today)
+    expect((await readdir(join(root, dir, 'memory'))).sort()).toEqual([
+      `archive-${date}-2.md`,
+      `archive-${date}.md`,
+      'archive.md',
+    ])
+    expect(await outsideFiles()).toEqual(['kept.md'])
+    expect(await readFile(outside('kept.md'), 'utf8')).toBe(KEPT)
+  })
+
+  it('lists a Holi whose definition or folder is a link as invalid', async () => {
+    await mkdir(outside('away'))
+    await writeFile(outside('away', 'holi.yaml'), 'name: Away\n')
+    await symlink(outside('away'), join(root, '.holi/holis/away'))
+    await mkdir(join(root, '.holi/holis/assistant'))
+    await symlink(outside('away', 'holi.yaml'), join(root, '.holi/holis/assistant/holi.yaml'))
+    await symlink(outside('away', 'holi.yaml'), join(root, '.holi/holis/single.yaml'))
+    const listed = Object.fromEntries((await holis.list(vault())).map((h) => [h.id, h.status]))
+    expect(listed).toEqual({
+      assistant: 'invalid',
+      away: 'invalid',
+      proposal: 'approved',
+      single: 'invalid',
+    })
+    for (const [id, path] of [
+      ['assistant', '.holi/holis/assistant/holi.yaml'],
+      ['away', '.holi/holis/away/holi.yaml'],
+      ['single', '.holi/holis/single.yaml'],
+    ] as const) {
+      await expect(holis.context(vault(), id)).rejects.toMatchObject(linked(path))
+    }
+  })
+
+  it('leaves a one-file Holi its id when the folder beside it is a link', async () => {
+    await writeFile(join(root, `${FLAT}.yaml`), 'name: Flat\ninstructions: Answer briefly.\n')
+    await symlink(outside(), join(root, FLAT))
+    const flat = (await holis.list(vault())).filter((h) => h.id === 'flat')
+    expect(flat.map((h) => h.path)).toEqual([`${FLAT}.yaml`])
+  })
+})
+
+describe('a note under another spelling', () => {
+  const dir = '.holi/holis/proposal'
+  const PRICES = '- 2026-10-01 · Prices in DKK\n'
+  const notes = async () => (await readdir(join(root, dir, 'memory'))).sort()
+
+  beforeEach(async () => {
+    await approved()
+    await mkdir(join(root, dir, 'memory'))
+    await writeFile(join(root, dir, 'memory', 'prices.md'), PRICES)
+  })
+
+  it('reads and writes the one note whose name differs only in case', async () => {
+    expect(await recall(root, dir, 'Prices')).toContain('Prices in DKK')
+    await remember(root, dir, { fact: 'Nordlys pays in EUR', topic: 'PRICES' }, today)
+    expect(await notes()).toEqual(['prices.md'])
+    expect(await readFile(join(root, dir, 'memory', 'prices.md'), 'utf8')).toContain('Nordlys')
+  })
+
+  it('matches no note whose name only lowercases into the topic', async () => {
+    await writeFile(join(root, dir, 'memory', '\u212Aeys.md'), PRICES)
+    const read = await recall(root, dir, 'keys').catch(() => 'refused')
+    expect(read).not.toContain('Prices in DKK')
+  })
+
+  it('answers a path that is no vault path as unreadable', async () => {
+    await expect(readText(root, `${dir}/../../../../outside.md`)).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+      kind: 'unreadable',
+    })
+  })
+
+  it.skipIf(!caseBlind)('names the spelling on disk of a file it does not read', async () => {
+    await rm(join(root, dir, 'MEMORY.md'), { force: true })
+    await writeFile(join(root, dir, 'Memory.md'), PRICES)
+    await expect(readText(root, `${dir}/MEMORY.md`)).rejects.toMatchObject({
+      ...fault('spelled', `${dir}/MEMORY.md`),
+      onDisk: `${dir}/Memory.md`,
+    })
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'searches past a note whose name is no vault path',
+    async () => {
+      await writeFile(join(root, dir, 'memory', 'we\\ird.md'), PRICES)
+      expect((await readFiles(root, dir)).topics).toEqual(['prices'])
+      const hits = await search(root, dir, { query: 'Prices' }, today)
+      expect(hits.map((hit) => hit.file)).toEqual(['memory/prices.md'])
+    },
+  )
 })
