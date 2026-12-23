@@ -91,9 +91,13 @@ async function preparedRepo(dir: string) {
   return repo
 }
 
-async function vault(timings?: Parameters<typeof openActiveVault>[0]['timings']) {
+async function vault(
+  timings?: Parameters<typeof openActiveVault>[0]['timings'],
+  prepare?: (dir: string) => Promise<void>,
+) {
   const origin = await makeRemote()
   const dir = await makeClone(origin)
+  await prepare?.(dir)
   await sleep(QUIESCE)
   const snaps = snapshots()
   const committed: (string[] | null)[] = []
@@ -114,21 +118,28 @@ describe('ActiveVault — snapshot', () => {
   it.each(['Draft.local.md', 'private.local.notes/Draft.md'])(
     'rescans after %s changes without watching private runtime state',
     async (path) => {
-      const { snaps, dir } = await vault({
-        rescanDebounceMs: 40,
-        commitQuietMs: 60_000,
-        healIntervalMs: 60_000,
-        pullIntervalMs: 60_000,
-        pushQuietMs: 60_000,
-      })
+      const { active, snaps, dir } = await vault(
+        {
+          rescanDebounceMs: 40,
+          commitQuietMs: 60_000,
+          healIntervalMs: 60_000,
+          pullIntervalMs: 60_000,
+          pushQuietMs: 60_000,
+        },
+        async (dir) => {
+          await mkdir(join(dir, '.holi', 'state'), { recursive: true })
+          await mkdir(join(dir, path, '..'), { recursive: true })
+        },
+      )
       await waitFor('initial snapshot', () => snaps.count > 0)
-      await mkdir(join(dir, '.holi', 'state'), { recursive: true })
-      await sleep(250)
-      await mkdir(join(dir, path, '..'), { recursive: true })
-      await sleep(250)
       const initialCount = snaps.count
       await writeFile(join(dir, path), '# Draft\n')
-      await waitFor('local Markdown snapshot', () => snaps.count > initialCount, 5_000)
+      await waitFor(
+        'local Markdown snapshot',
+        () =>
+          snaps.count > initialCount && active.snapshot().files.some((file) => file.path === path),
+        5_000,
+      )
 
       const afterLocalNote = snaps.count
       await writeFile(join(dir, '.holi', 'state', 'private.local.json'), '{}')
@@ -617,19 +628,35 @@ describe('ActiveVault — commit', () => {
   it('still pulls after a resume when a settle commit runs right behind its commit', async () => {
     const { active, dir } = await vault({ commitQuietMs: 60_000, healIntervalMs: 60_000 })
     const repo = active.repo
+    const commit = repo.commitAll.bind(repo)
+    let started!: () => void
+    let release!: () => void
+    const entered = new Promise<void>((resolve) => (started = resolve))
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    repo.commitAll = async (...args) => {
+      started()
+      await gate
+      return commit(...args)
+    }
     const pull = repo.pull.bind(repo)
-    let pulls = 0
+    let finished!: (result: Awaited<ReturnType<typeof pull>>) => void
+    const pulled = new Promise<Awaited<ReturnType<typeof pull>>>((resolve) => (finished = resolve))
     repo.pull = async (...args) => {
-      pulls += 1
-      return pull(...args)
+      const result = await pull(...args)
+      finished(result)
+      return result
     }
     active.pause('the assistant is working')
     await writeFile(join(dir, 'turn.md'), 'the work\n', 'utf8')
 
     active.resume()
-    await active.commitNow()
+    await entered
+    const settling = active.commitNow()
+    release()
+    expect(await settling).not.toBeNull()
 
-    await vi.waitFor(() => expect(pulls).toBeGreaterThan(0))
+    expect(await pulled).toMatchObject({ kind: 'up-to-date' })
+    await active.drainSync()
   })
 
   it('commitNow() during a commit already running answers with that commit', async () => {

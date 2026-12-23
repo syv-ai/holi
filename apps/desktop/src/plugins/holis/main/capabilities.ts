@@ -1,9 +1,11 @@
 import {
   holiMascotOf,
   isAgentId,
+  type AgentProviderId,
   type HoliDraft,
   type HoliMascot,
   type MemoryHit,
+  type VaultRun,
 } from '@holi/shared'
 import {
   cap,
@@ -32,6 +34,7 @@ export const HOLI_NAMESPACES = ['holis'] as const
 
 export interface HoliCapabilitiesDeps {
   holis: Holis
+  vaultRun(provider: AgentProviderId): Promise<VaultRun | null>
   changed(remote: string): void
   now?: () => Date
 }
@@ -139,12 +142,26 @@ const memoryWriteLines = ({ said, redacted, more, rephrase }: MemoryWrite): stri
 
 export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
   const now = deps.now ?? (() => new Date())
+  const reach = async (provider: AgentProviderId): Promise<{ reachesCommands?: boolean }> => {
+    const run = await deps.vaultRun(provider).catch(() => null)
+    return run === null ? {} : { reachesCommands: run.holiCommands }
+  }
+  const shown = async (summary: HoliSummary): Promise<HoliSummary> => ({
+    ...summary,
+    ...(await reach(summary.provider)),
+  })
   return {
     'holis.list': cap({
       doors: ['ui', 'cli'],
       cli: { args: [], summary: "the vault's Holis, and whether each is approved here" },
       params: noParams,
-      run: (ctx): Promise<HoliSummary[]> => deps.holis.list(vaultOf(ctx)),
+      run: async (ctx): Promise<HoliSummary[]> => {
+        const all = await deps.holis.list(vaultOf(ctx))
+        const first = all[0]
+        if (first === undefined) return all
+        const reached = await reach(first.provider)
+        return all.map((summary) => ({ ...summary, ...reached }))
+      },
       text: (all: HoliSummary[]) =>
         all.length === 0 ? 'No Holis in .holi/holis/.' : all.map(line).join('\n'),
     }),
@@ -155,8 +172,8 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         const p = paramsObject(raw)
         return { holi: stringParam(p, 'holi'), fingerprint: stringParam(p, 'fingerprint') }
       },
-      run: (ctx, { holi, fingerprint }): Promise<HoliSummary> =>
-        deps.holis.approve(vaultOf(ctx), holi, fingerprint),
+      run: async (ctx, { holi, fingerprint }): Promise<HoliSummary> =>
+        shown(await deps.holis.approve(vaultOf(ctx), holi, fingerprint)),
     }),
 
     'holis.send': cap({
@@ -196,15 +213,16 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       doors: ['ui'],
       writes: true,
       params: draftParam,
-      run: (ctx, draft): Promise<HoliSummary> => deps.holis.create(vaultOf(ctx), draft),
+      run: async (ctx, draft): Promise<HoliSummary> =>
+        shown(await deps.holis.create(vaultOf(ctx), draft)),
     }),
 
     'holis.update': cap({
       doors: ['ui'],
       writes: true,
       params: editsParam,
-      run: (ctx, { holi, edits }): Promise<HoliSummary> =>
-        deps.holis.update(vaultOf(ctx), holi, edits),
+      run: async (ctx, { holi, edits }): Promise<HoliSummary> =>
+        shown(await deps.holis.update(vaultOf(ctx), holi, edits)),
     }),
 
     'holis.remove': cap({

@@ -1,4 +1,4 @@
-import { isAgentId, type AgentProviderId } from '@holi/shared'
+import { isAgentId, type AgentProviderId, type VaultRun } from '@holi/shared'
 import type { BridgeRoute, SeedContribution } from '../../../main/plugin-api'
 import type { ClaudeCli, VaultCliTarget } from './claude/cli'
 import type { ClaudeRow, SessionSummary, StatusReading } from './claude/listing'
@@ -111,6 +111,7 @@ interface ProviderCapabilities {
   fenced?: 'sandbox' | 'folder'
   turns?: { routes(server: RouteServer, deps: TurnRouteDeps): () => void }
   documentContext?: boolean
+  vaultRun?: VaultRun
   status?: {
     contextPercent(status: unknown): number | null
     model(status: unknown): string | null
@@ -156,3 +157,6 @@ export type JobsProvider = AgentProvider & {
 }
 
 export const hasJobs = (p: AgentProvider): p is JobsProvider => p.capabilities.jobs !== undefined
+
+export const vaultRunOf = (p: AgentProvider | undefined): VaultRun | null =>
+  p?.capabilities.vaultRun ?? null

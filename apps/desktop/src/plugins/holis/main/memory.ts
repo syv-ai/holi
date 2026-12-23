@@ -164,8 +164,11 @@ const fail = (err: unknown): never => {
 const notePath = (dir: string, name: string = MEMORY_ARCHIVE): string =>
   `${dir}/${MEMORY_TOPICS_DIR}/${name}.md`
 
+const archiveText = (archive: string, moved: readonly string[], date: string): string =>
+  redactAddedLines(archiveMemoryEntries(archive, moved, date), archive)
+
 const archivedSize = (archive: string, moved: readonly string[], date: string): number =>
-  Buffer.byteLength(archiveMemoryEntries(archive, moved, date))
+  Buffer.byteLength(archiveText(archive, moved, date))
 
 function archiveGroups(archive: string, moved: readonly string[], date: string): string[][] | null {
   const none = archivedSize('', [], date)
@@ -255,11 +258,21 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
 
   async function setArchiveAside(root: string, dir: string, date: string): Promise<void> {
     const archive = notePath(dir)
-    const digest = await digestOf(root, archive)
+    const source = await digestOf(root, archive)
+    if (source === null || source === 'occupied') throw new HoliFileFault(archive, 'unwritable')
     for (let n = 1; ; n++) {
       const aside = notePath(dir, memoryArchiveAside(date, n))
       const kind = await entryKind(root, aside)
-      if (kind === 'file' && (await digestOf(root, aside).catch(() => undefined)) === digest) return
+      if (kind === 'file') {
+        const taken = await digestOf(root, aside).catch(() => null)
+        if (
+          taken !== null &&
+          taken !== 'occupied' &&
+          taken.digest === source.digest &&
+          (taken.dev !== source.dev || taken.ino !== source.ino)
+        )
+          return
+      }
       if (kind === null && (await copyExclusive(root, archive, aside))) return
     }
   }
@@ -298,15 +311,24 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     const groups = archiveGroups(over ? '' : text, rest, date)
     if (groups === null) throw new HoliFileFault(path, 'full')
     const [first = [], ...later] = over ? [[], ...groups] : groups
-    const last = later.pop()
+    const firstText = first.length > 0 ? archiveText(text, first, date) : undefined
+    const candidates = later.map((group) => archiveText('', group, date))
+    if (
+      [firstText, ...candidates].some(
+        (candidate) => candidate !== undefined && Buffer.byteLength(candidate) > FILE_MAX,
+      )
+    ) {
+      throw new HoliFileFault(path, 'full')
+    }
+    const last = candidates.pop()
     try {
-      if (first.length > 0) await writeText(root, path, archiveMemoryEntries(text, first, date))
+      if (firstText !== undefined) await writeText(root, path, firstText)
       if (last === undefined) return
       await setArchiveAside(root, dir, date)
-      for (const group of later) {
-        await addArchiveAside(root, dir, date, archiveMemoryEntries('', group, date))
+      for (const candidate of candidates) {
+        await addArchiveAside(root, dir, date, candidate)
       }
-      await writeText(root, path, archiveMemoryEntries('', last, date))
+      await writeText(root, path, last)
     } catch (err) {
       throw err instanceof HoliFileFault ? err : new HoliFileFault(path, 'unwritable')
     }

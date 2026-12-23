@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { constants, createReadStream } from 'node:fs'
+import { constants, type Stats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import { copyFile, lstat, mkdir, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -115,8 +115,9 @@ export interface HoliDisk {
   resolve(path: string): Promise<string>
   look(path: string): Promise<HoliEntryKind | null>
   list(path: string): Promise<HoliEntry[]>
-  open(path: string): Promise<Pick<FileHandle, 'stat' | 'read' | 'close'>>
-  bytes(path: string): AsyncIterable<Uint8Array>
+  identity(path: string): Promise<Pick<Stats, 'isFile' | 'dev' | 'ino'>>
+  open(path: string): Promise<Pick<FileHandle, 'stat' | 'read' | 'close' | 'createReadStream'>>
+  bytes(path: string, file: Pick<FileHandle, 'createReadStream'>): AsyncIterable<Uint8Array>
   replace(folder: string, name: string, text: string, check: () => Promise<void>): Promise<void>
   create(path: string, text: string): Promise<void>
   copy(from: string, to: string): Promise<void>
@@ -138,8 +139,9 @@ export const nodeDisk: HoliDisk = {
       name: entry.name,
       kind: kindOf(entry),
     })),
+  identity: (path) => lstat(path),
   open: (path) => open(path, READ_ONLY),
-  bytes: (path) => createReadStream(path),
+  bytes: (_path, file) => file.createReadStream({ autoClose: false }),
   replace: (folder, name, text, check) => writeAtomic(folder, vaultRelPath(name), text, check),
   create: (path, text) => writeFile(path, text, { flag: 'wx' }),
   copy: (from, to) => copyFile(from, to, constants.COPYFILE_EXCL),
@@ -243,14 +245,28 @@ export function holiFiles(disk: HoliDisk = nodeDisk) {
     return (await readFound(root, path)) ?? ''
   }
 
-  async function digestOf(root: string, path: string): Promise<string | null> {
+  async function digestOf(
+    root: string,
+    path: string,
+  ): Promise<{ digest: string; dev: number; ino: number } | 'occupied' | null> {
     const abs = await holiPath(root, path)
     try {
-      const hash = createHash('sha256')
-      for await (const chunk of disk.bytes(abs)) hash.update(chunk)
-      return hash.digest('hex')
+      const entry = await disk.identity(abs)
+      if (!entry.isFile()) return 'occupied'
+      const file = await disk.open(abs)
+      try {
+        await holiPath(root, path)
+        const info = await file.stat()
+        if (!info.isFile() || info.dev !== entry.dev || info.ino !== entry.ino) return 'occupied'
+        const hash = createHash('sha256')
+        for await (const chunk of disk.bytes(abs, file)) hash.update(chunk)
+        return { digest: hash.digest('hex'), dev: info.dev, ino: info.ino }
+      } finally {
+        await file.close()
+      }
     } catch (err) {
       if (codeOf(err) === 'ENOENT') return null
+      if (codeOf(err) === 'ELOOP') return 'occupied'
       return unless(path, 'unreadable')(err)
     }
   }

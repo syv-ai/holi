@@ -155,10 +155,14 @@ its own reason, and its soul is not read. Every other Holi lists and runs as bef
 **Redaction comes before the size is measured.** `writeMemory` redacts the added lines
 ([ADR 0058](0058-one-secret-detector-and-memory-redaction-in-main.md)) and hands the result to
 `writeText`, which holds the one size refusal: `writeMemory` and `holis.save` have none of their own.
-`remember` redacts the lines it moves (`redactedLines`) before `archiveMoved` measures, groups and
-writes them, so no moved line reaches an archive in plain and a mark longer than its secret is
-counted. It measures what stays in `MEMORY.md` as `writeMemory` will write it. A retry recognises
-a moved line by its redacted, archived form.
+`remember` redacts the lines it moves (`redactedLines`) before `archiveMoved` groups them.
+The complete serialized archive candidate then goes through occurrence-aware changed-line
+redaction against its previous text, including an old final line changed by trimming trailing
+spaces. Unchanged legacy occurrences stay untouched. Group sizes account for that redaction,
+and every complete candidate is measured before the first write. No moved line reaches an
+archive in plain, and a mark longer than its secret is counted. It measures what stays in
+`MEMORY.md` as `writeMemory` will write it. A retry recognises a moved line by its redacted,
+archived form.
 
 **`remember` decides its refusals before its first write.** With the lines to move known, it
 refuses with kind `full` for `MEMORY.md` when what stays would not fit, and `archiveMoved` refuses
@@ -174,7 +178,10 @@ all. With more:
 
 1. the first group, when it has lines, is written into `archive.md`;
 2. `archive.md` is copied to `memory/archive-<date>.md` (`-2`, `-3` and so on when that name is
-   taken) with an exclusive copy, unless one of today's dated archives already has the same bytes;
+   taken) with an exclusive copy, unless one of today's dated archives is a verified regular
+   file with the same bytes and a different filesystem identity. Links and nonregular entries
+   occupy a name but never count as a preserved copy; hashing opens without following a link
+   where supported and checks the opened file against its directory entry;
 3. every group but the last is created as a dated archive of its own, exclusively;
 4. the last group replaces `archive.md` in one atomic write.
 

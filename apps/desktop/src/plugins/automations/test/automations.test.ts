@@ -4,8 +4,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { emptyVaultSnapshot, type AgentProviderId } from '@holi/shared'
-import { jsonFileStore, ownedProcessDrain } from '../../../main/plugin-api'
+import {
+  emptyVaultSnapshot,
+  MIN_SCHEDULE_GAP_MINUTES,
+  ON_TIME_START_MINUTES,
+  type AgentProviderId,
+} from '@holi/shared'
+import {
+  jsonFileStore,
+  ownedProcessDrain,
+  type CapabilityContext,
+  type Door,
+} from '../../../main/plugin-api'
 import { readJobEvent } from '../../agent/main/codex'
 import { createJobs } from '../../agent/main/host/jobs'
 import { scheduleCapabilities } from '../main/capabilities'
@@ -156,8 +166,199 @@ afterEach(async () => {
 })
 
 const at = (h: number, m: number, day = 8) => new Date(2026, 9, day, h, m)
+const minutesAfter = (from: Date, minutes: number) => new Date(from.getTime() + minutes * 60_000)
+const INSIDE_THE_GAP = MIN_SCHEDULE_GAP_MINUTES - 1
+const idleAll = () => {
+  for (const session of live) session.state = 'idle'
+}
+const secondsAfter = (from: Date, seconds: number) => new Date(from.getTime() + seconds * 1_000)
+const runNowThrough = (door: Door, schedule: string) =>
+  scheduleCapabilities({ scheduler })['schedules.run'].run(
+    { door, remote: REMOTE, root } as CapabilityContext,
+    { schedule },
+  )
 
 describe('approval', () => {
+  it.each(['unchanged', 'enable another', 'disable another'])(
+    'retains held mail across account lookup failures and %s approval',
+    async (operation) => {
+      let unavailable = false
+      const store = jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile)
+      await scheduler.dispose()
+      scheduler = make(undefined, {
+        store,
+        async googleAccounts() {
+          if (unavailable) throw new Error('Temporary account lookup failure')
+          return ownedAccounts
+        },
+      })
+      scheduler.attach(vault())
+      await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
+      await writeSchedule('other.local.md', "cron: '0 * * * *'")
+      await scheduler.enable(vault(), 'inbox')
+      if (operation === 'disable another') await scheduler.enable(vault(), 'other')
+      await scheduler.run(vault(), 'inbox', 'ui')
+      clock = at(10, 10)
+      scheduler.hear({
+        type: 'happened',
+        source: 'mail',
+        kind: 'new',
+        account: 'a',
+        id: 'original-held-message',
+        version: '1',
+        query: 'from:@example.com',
+        from: 'sender@example.com',
+      })
+      clock = at(10, 11)
+      await scheduler.tick()
+      const before = (await scheduler.list(vault())).find((row) => row.slug === 'inbox')!
+      const beforeState = (await store.read())[REMOTE]!['.holi/schedules/inbox.local.md']!
+      unavailable = true
+      await scheduler.tick()
+      scheduler.hear({
+        type: 'happened',
+        source: 'mail',
+        kind: 'new',
+        account: 'a',
+        id: 'unconfirmed-message',
+        version: '1',
+        query: 'from:@example.com',
+        from: 'sender@example.com',
+      })
+      if (operation === 'enable another') await scheduler.enable(vault(), 'other')
+      if (operation === 'disable another') await scheduler.disable(vault(), 'other')
+      idleAll()
+      await scheduler.turnEnded('job1', 0)
+      for (let check = 0; check < 3; check++) {
+        clock = secondsAfter(clock, 30)
+        await scheduler.tick()
+      }
+      expect(launched).toHaveLength(1)
+      const unconfirmed = (await scheduler.list(vault())).find((row) => row.slug === 'inbox')!
+      expect(unconfirmed.runs).toMatchObject([
+        { ...before.runs[0], finishedAt: expect.any(String) },
+      ])
+      expect(unconfirmed.lastRun).toBe(before.lastRun)
+      const unconfirmedState = (await store.read())[REMOTE]!['.holi/schedules/inbox.local.md']!
+      expect({ ...unconfirmedState, runs: [] }).toEqual({ ...beforeState, runs: [] })
+      unavailable = false
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+      expect(launched[1]!.prompt).toContain('original-held-message')
+      expect(launched[1]!.prompt).not.toContain('unconfirmed-message')
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+    },
+  )
+
+  it.each([
+    'missing account',
+    'disabled',
+    'changed config',
+    'invalid config',
+    'changed provider',
+    'changed holi approval',
+    'missing holi',
+    'holis off',
+    'detached',
+  ])('discards held mail after %s even during account lookup failure', async (invalidation) => {
+    let unavailable = false
+    const usesHoli = invalidation.includes('holi')
+    const assistant: HoliContext = {
+      id: 'assistant',
+      name: 'Assistant',
+      provider: 'claude',
+      approval: 'original approval',
+    }
+    holis['assistant'] = assistant
+    const holi: NonNullable<SchedulerDeps['holi']> = {
+      context: async (_vault, id) => holis[id] ?? { error: `No Holi ${id}` },
+      async launch(_vault, id, args) {
+        holiLaunched.push({ id, args })
+        const sessionId = `holi${holiLaunched.length}`
+        live.push({ id: sessionId, name: args.name, state: 'working' })
+        return { ok: true, sessionId }
+      },
+    }
+    let holisOff = false
+    await scheduler.dispose()
+    scheduler = make(undefined, {
+      async googleAccounts() {
+        if (unavailable) throw new Error('Temporary account lookup failure')
+        return ownedAccounts
+      },
+      holi: {
+        ...holi,
+        context: async (...args) => (holisOff ? { error: 'Holis are off' } : holi.context(...args)),
+      },
+    })
+    scheduler.attach(vault())
+    const config =
+      "on:\n  - mail: 'from:@example.com'\n    account: a" + (usesHoli ? '\nholi: assistant' : '')
+    await writeSchedule('inbox.local.md', config)
+    await scheduler.enable(vault(), 'inbox')
+    const started = await scheduler.run(vault(), 'inbox', 'ui')
+    clock = at(10, 10)
+    scheduler.hear({
+      type: 'happened',
+      source: 'mail',
+      kind: 'new',
+      account: 'a',
+      id: 'discarded-message',
+      version: '1',
+      query: 'from:@example.com',
+      from: 'sender@example.com',
+    })
+    clock = at(10, 11)
+    await scheduler.tick()
+    unavailable = true
+    await scheduler.tick()
+    switch (invalidation) {
+      case 'missing account':
+        unavailable = false
+        ownedAccounts.delete('a')
+        break
+      case 'disabled':
+        await scheduler.disable(vault(), 'inbox')
+        break
+      case 'changed config':
+        await writeSchedule('inbox.local.md', config, 'A different instruction.')
+        break
+      case 'invalid config':
+        await writeSchedule('inbox.local.md', 'on: invalid')
+        break
+      case 'changed provider':
+        selectedProvider = 'codex'
+        break
+      case 'changed holi approval':
+        holis['assistant'] = { ...assistant, approval: 'different approval' }
+        break
+      case 'missing holi':
+        delete holis['assistant']
+        break
+      case 'holis off':
+        holisOff = true
+        break
+      case 'detached':
+        scheduler.detach()
+        scheduler.attach(vault())
+        break
+    }
+    await scheduler.tick()
+    await writeSchedule('inbox.local.md', config)
+    selectedProvider = 'claude'
+    holis['assistant'] = assistant
+    holisOff = false
+    ownedAccounts.add('a')
+    unavailable = false
+    idleAll()
+    await scheduler.turnEnded(started.jobId!, 0)
+    await scheduler.tick()
+    await scheduler.tick()
+    expect(launched.length + holiLaunched.length).toBe(1)
+    expect((await scheduler.list(vault()))[0]!.runs).toHaveLength(1)
+  })
+
   it('discards held causes on an account edit and rejects removed connections until reapproved', async () => {
     await writeSchedule('inbox.local.md', 'on:\n  - calendar: 0\n    account: a')
     await scheduler.enable(vault(), 'inbox')
@@ -617,6 +818,294 @@ describe('running on schedule', () => {
     })
   })
 
+  describe('the shortest time between two runs', () => {
+    it('skips the moments of a list of times that fall inside it', async () => {
+      const minutes = [0, 1, INSIDE_THE_GAP, MIN_SCHEDULE_GAP_MINUTES]
+      const crons = minutes.map((minute) => `'${minute} 11 * * *'`).join(', ')
+      await writeSchedule('inbox.local.md', `cron: [${crons}]`)
+      await scheduler.enable(vault(), 'inbox')
+      for (const minute of minutes) {
+        clock = at(11, minute)
+        await scheduler.tick()
+        idleAll()
+      }
+      expect(launched).toHaveLength(2)
+      const runs = await inboxRuns()
+      expect(runs.map((r) => r.outcome)).toEqual(['started', 'skipped', 'started'])
+      expect(runs[1]!.at).toBe(at(11, INSIDE_THE_GAP).toISOString())
+    })
+
+    it('keeps every run of times the gap apart when checks find them late', async () => {
+      await writeSchedule('inbox.local.md', `cron: '*/${MIN_SCHEDULE_GAP_MINUTES} * * * *'`)
+      await scheduler.enable(vault(), 'inbox')
+      const stillOnTime = ON_TIME_START_MINUTES * 60 - 1
+      clock = secondsAfter(at(11, 0), stillOnTime)
+      await scheduler.tick()
+      idleAll()
+      clock = secondsAfter(at(11, MIN_SCHEDULE_GAP_MINUTES), 1)
+      await scheduler.tick()
+      idleAll()
+      clock = secondsAfter(at(11, 2 * MIN_SCHEDULE_GAP_MINUTES), stillOnTime)
+      await scheduler.tick()
+      expect(launched).toHaveLength(3)
+    })
+
+    it('measures from the start, not the moment, for a moment found late', async () => {
+      await writeSchedule('inbox.local.md', `cron: ['0 11 * * *', '${INSIDE_THE_GAP} 11 * * *']`)
+      await scheduler.enable(vault(), 'inbox')
+      clock = at(11, 0)
+      await scheduler.tick()
+      idleAll()
+      clock = at(11, INSIDE_THE_GAP + ON_TIME_START_MINUTES)
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+    })
+
+    it('keeps a late run late after its clock is edited and its history is reloaded', async () => {
+      await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+      await scheduler.enable(vault(), 'inbox')
+      clock = secondsAfter(at(10, 36), 59)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      idleAll()
+      await writeSchedule('inbox.local.md', 'cron: "*/5 * * * *"')
+      await scheduler.enable(vault(), 'inbox')
+      await scheduler.dispose()
+      scheduler = make()
+      scheduler.attach(vault())
+      clock = at(10, 40)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      expect((await inboxRuns())[0]).toMatchObject({
+        at: at(10, 40).toISOString(),
+        trigger: 'schedule',
+        outcome: 'skipped',
+      })
+      expect((await inboxRuns())[1]).toMatchObject({
+        at: secondsAfter(at(10, 36), 59).toISOString(),
+        scheduledAt: at(10, 30).toISOString(),
+        outcome: 'started',
+      })
+    })
+
+    it.each([
+      { name: 'legacy missing moment', fields: {}, starts: true },
+      {
+        name: 'persisted on-time moment',
+        fields: { scheduledAt: at(10, 35).toISOString() },
+        starts: true,
+      },
+      {
+        name: 'persisted late moment',
+        fields: { scheduledAt: at(10, 30).toISOString() },
+        starts: false,
+      },
+      { name: 'invalid date', fields: { scheduledAt: 'not-a-date' }, starts: false },
+      { name: 'null moment', fields: { scheduledAt: null }, starts: false },
+      { name: 'numeric moment', fields: { scheduledAt: at(10, 35).getTime() }, starts: false },
+      { name: 'object moment', fields: { scheduledAt: {} }, starts: false },
+      { name: 'non-ISO moment', fields: { scheduledAt: '2026-10-08 10:35' }, starts: false },
+    ])('handles $name safely when reloading history', async ({ fields, starts }) => {
+      await writeSchedule('inbox.local.md', 'cron: "*/5 * * * *"')
+      await scheduler.enable(vault(), 'inbox')
+      await scheduler.dispose()
+      const store = jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile)
+      const state = await store.read()
+      await writeFile(
+        join(data, 'schedules.json'),
+        JSON.stringify({
+          ...state,
+          [REMOTE]: {
+            ...state[REMOTE],
+            '.holi/schedules/inbox.local.md': {
+              ...state[REMOTE]!['.holi/schedules/inbox.local.md'],
+              lastRun: secondsAfter(at(10, 36), 59).toISOString(),
+              runs: [
+                {
+                  at: secondsAfter(at(10, 36), 59).toISOString(),
+                  trigger: 'schedule',
+                  outcome: 'started',
+                  ...fields,
+                },
+              ],
+            },
+          },
+        }),
+      )
+      scheduler = make()
+      scheduler.attach(vault())
+      clock = at(10, 40)
+      await scheduler.tick()
+      expect(launched).toHaveLength(starts ? 1 : 0)
+      expect((await inboxRuns())[0]!.outcome).toBe(starts ? 'started' : 'skipped')
+    })
+
+    it('skips the moment that follows a run made up for a missed one', async () => {
+      await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+      await scheduler.enable(vault(), 'inbox')
+      clock = minutesAfter(at(11, 0), -INSIDE_THE_GAP)
+      await scheduler.tick()
+      idleAll()
+      clock = at(11, 0)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      expect((await inboxRuns())[0]).toMatchObject({ trigger: 'schedule', outcome: 'skipped' })
+      clock = at(11, 30)
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+    })
+
+    it('refuses a Run now from the holi command inside it, and starts one after it', async () => {
+      await startInbox()
+      idleAll()
+      clock = minutesAfter(at(10, 30), INSIDE_THE_GAP)
+      expect(await runNowThrough('cli', 'inbox')).toMatchObject({ outcome: 'skipped' })
+      expect(launched).toHaveLength(1)
+      expect(stopped).toEqual([])
+      clock = minutesAfter(at(10, 30), MIN_SCHEDULE_GAP_MINUTES)
+      expect(await runNowThrough('cli', 'inbox')).toMatchObject({ outcome: 'started' })
+    })
+
+    it("starts a person's Run now from the app inside it, unless the previous run is in the way", async () => {
+      await startInbox()
+      clock = minutesAfter(at(10, 30), 1)
+      expect(await runNowThrough('ui', 'inbox')).toMatchObject({ outcome: 'skipped' })
+      idleAll()
+      expect(await runNowThrough('ui', 'inbox')).toMatchObject({ outcome: 'started' })
+      expect(launched).toHaveLength(2)
+    })
+
+    it.each([undefined, 'app', 'cli'] as const)(
+      'holds a Run now through every door but the app window: %s',
+      async (door) => {
+        await startInbox()
+        idleAll()
+        clock = minutesAfter(at(10, 30), INSIDE_THE_GAP)
+        expect(await scheduler.run(vault(), 'inbox', door)).toMatchObject({ outcome: 'skipped' })
+        expect(launched).toHaveLength(1)
+      },
+    )
+
+    it('does not run a refused moment later', async () => {
+      await writeSchedule('inbox.local.md', `cron: ['0 11 * * *', '${INSIDE_THE_GAP} 11 * * *']`)
+      await scheduler.enable(vault(), 'inbox')
+      clock = at(11, 0)
+      await scheduler.tick()
+      idleAll()
+      clock = at(11, INSIDE_THE_GAP)
+      await scheduler.tick()
+      clock = at(11, INSIDE_THE_GAP + ON_TIME_START_MINUTES)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+    })
+
+    const everyGap = `cron: '*/${MIN_SCHEDULE_GAP_MINUTES} * * * *'`
+    const justAfterATime = secondsAfter(at(11, 0), ON_TIME_START_MINUTES * 60 - 1)
+
+    it('measures from the start of a Run now that started just after one of the times', async () => {
+      await writeSchedule('inbox.local.md', everyGap)
+      await scheduler.enable(vault(), 'inbox')
+      clock = justAfterATime
+      await runNowThrough('cli', 'inbox')
+      idleAll()
+      clock = at(11, MIN_SCHEDULE_GAP_MINUTES)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      expect((await inboxRuns())[0]).toMatchObject({ trigger: 'schedule', outcome: 'skipped' })
+    })
+
+    it('measures a Run now just after one of the times from the previous start', async () => {
+      await writeSchedule('inbox.local.md', everyGap)
+      await scheduler.enable(vault(), 'inbox')
+      clock = justAfterATime
+      await scheduler.tick()
+      idleAll()
+      clock = secondsAfter(at(11, MIN_SCHEDULE_GAP_MINUTES), 30)
+      expect(await runNowThrough('cli', 'inbox')).toMatchObject({ outcome: 'skipped' })
+      expect(launched).toHaveLength(1)
+    })
+
+    it('keeps the moment a Run now that failed to launch came after', async () => {
+      await writeSchedule('inbox.local.md', "cron: '0 11 * * *'")
+      await scheduler.enable(vault(), 'inbox')
+      clock = secondsAfter(at(11, 0), 10)
+      launchFails = 'no agent'
+      expect(await scheduler.run(vault(), 'inbox', 'cli')).toMatchObject({ outcome: 'failed' })
+      launchFails = null
+      clock = secondsAfter(at(11, 0), 20)
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+    })
+
+    it('dates a start, and the next check, at the time it was let through', async () => {
+      let stopping!: () => void
+      let release!: () => void
+      const reached = new Promise<void>((resolve) => (stopping = resolve))
+      const released = new Promise<void>((resolve) => (release = resolve))
+      await scheduler.dispose()
+      scheduler = make({
+        async stop(id) {
+          stopping()
+          await released
+          live = live.filter((s) => s.id !== id)
+          return { ok: true }
+        },
+      })
+      scheduler.attach(vault())
+      await startInbox()
+      idleAll()
+      clock = secondsAfter(at(10, 30), 30)
+      const run = runNowThrough('ui', 'inbox')
+      await reached
+      clock = minutesAfter(clock, 3)
+      release()
+      expect(await run).toMatchObject({ outcome: 'started', at: clock.toISOString() })
+      expect((await scheduler.list(vault()))[0]!.lastRun).toBe(clock.toISOString())
+    })
+
+    it('still measures from the start of a late run after its times are edited to fit it', async () => {
+      await writeSchedule('inbox.local.md', "cron: '0 11 * * *'")
+      await scheduler.enable(vault(), 'inbox')
+      const late = at(11, ON_TIME_START_MINUTES + 1)
+      clock = late
+      await scheduler.tick()
+      idleAll()
+      const fitted = minutesAfter(late, -1)
+      const next = minutesAfter(fitted, MIN_SCHEDULE_GAP_MINUTES)
+      const saved = await scheduler.save(
+        vault(),
+        {
+          name: 'Inbox',
+          crons: [fitted, next].map((time) => `${time.getMinutes()} ${time.getHours()} * * *`),
+          prompt: 'Check my mail.',
+        },
+        '.holi/schedules/inbox.local.md',
+      )
+      expect(saved.status).toBe('on')
+      clock = next
+      await scheduler.tick()
+      expect(launched).toHaveLength(1)
+      expect((await inboxRuns())[0]).toMatchObject({ trigger: 'schedule', outcome: 'skipped' })
+    })
+
+    it.each(['idle', 'working'] as const)(
+      'keeps the moment a refused Run now came after, the previous run %s',
+      async (state) => {
+        await writeSchedule('inbox.local.md', "cron: '0 11 * * *'")
+        await scheduler.enable(vault(), 'inbox')
+        clock = secondsAfter(minutesAfter(at(11, 0), -INSIDE_THE_GAP), 30)
+        await runNowThrough('cli', 'inbox')
+        live[0]!.state = state
+        clock = secondsAfter(at(11, 0), 50)
+        expect(await runNowThrough('cli', 'inbox')).toMatchObject({ outcome: 'skipped' })
+        idleAll()
+        clock = secondsAfter(at(11, 1), 10)
+        await scheduler.tick()
+        expect(launched).toHaveLength(2)
+      },
+    )
+  })
+
   it('stops an idle previous run first, unless someone has a window on it', async () => {
     await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
     await scheduler.enable(vault(), 'inbox')
@@ -796,6 +1285,172 @@ describe('running on schedule', () => {
   })
 })
 
+describe('final launch admission', () => {
+  it.each([
+    { prerequisite: 'watched', resumed: 'working' },
+    { prerequisite: 'watched', resumed: 'needs-you' },
+    { prerequisite: 'approval', resumed: 'working' },
+    { prerequisite: 'approval', resumed: 'needs-you' },
+  ] as const)(
+    'keeps held mail when the prior run becomes $resumed during $prerequisite',
+    async ({ prerequisite, resumed }) => {
+      let armed = false
+      let approving = false
+      let entered!: () => void
+      let release!: () => void
+      const waiting = new Promise<void>((resolve) => (entered = resolve))
+      const blocked = new Promise<void>((resolve) => (release = resolve))
+      cleanupReleases.push(() => release())
+      await scheduler.dispose()
+      scheduler = make(
+        {
+          async watched() {
+            if (armed) {
+              if (prerequisite === 'watched') {
+                entered()
+                await blocked
+                return false
+              }
+              approving = true
+            }
+            return true
+          },
+        },
+        {
+          async googleAccounts() {
+            if (approving) {
+              entered()
+              await blocked
+            }
+            return ownedAccounts
+          },
+        },
+      )
+      scheduler.attach(vault())
+      await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
+      await scheduler.enable(vault(), 'inbox')
+      await scheduler.run(vault(), 'inbox', 'ui')
+      idleAll()
+      await scheduler.turnEnded('job1', 0)
+      const before = (await scheduler.list(vault()))[0]!
+      clock = at(10, 10)
+      scheduler.hear({
+        type: 'happened',
+        source: 'mail',
+        kind: 'new',
+        account: 'a',
+        id: 'held-message',
+        version: '1',
+        query: 'from:@example.com',
+        from: 'sender@example.com',
+      })
+      clock = at(10, 11)
+      armed = true
+      const checking = scheduler.tick()
+      await waiting
+      live[0]!.state = resumed
+      release()
+      await checking
+      expect(stopped).toEqual([])
+      expect(launched).toHaveLength(1)
+      const refused = (await scheduler.list(vault()))[0]!
+      expect(refused.runs).toEqual(before.runs)
+      expect(refused.lastRun).toBe(before.lastRun)
+      armed = false
+      approving = false
+      idleAll()
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+      expect(launched[1]!.prompt).toContain('held-message')
+      await scheduler.tick()
+      expect(launched).toHaveLength(2)
+    },
+  )
+
+  it('rechecks the non-ui floor when the clock changes while checking the prior session', async () => {
+    let delay = false
+    let entered!: () => void
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => (entered = resolve))
+    const blocked = new Promise<void>((resolve) => (release = resolve))
+    cleanupReleases.push(() => release())
+    await scheduler.dispose()
+    scheduler = make({
+      async watched() {
+        if (delay) {
+          entered()
+          await blocked
+        }
+        return true
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', 'cron: "*/5 * * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    await scheduler.run(vault(), 'inbox', 'ui')
+    idleAll()
+    await scheduler.turnEnded('job1', 0)
+    const before = (await scheduler.list(vault()))[0]!
+    clock = at(10, 10)
+    delay = true
+    const starting = scheduler.run(vault(), 'inbox', 'cli')
+    await waiting
+    clock = at(10, 4)
+    release()
+    expect(await starting).toMatchObject({ trigger: 'manual', outcome: 'skipped' })
+    expect(stopped).toEqual([])
+    expect(launched).toHaveLength(1)
+    expect((await scheduler.list(vault()))[0]!.lastRun).toBe(before.lastRun)
+    await scheduler.run(vault(), 'inbox', 'ui')
+    expect(launched).toHaveLength(2)
+  })
+
+  it('records the fresh start after waiting and spaces later runs from that admission', async () => {
+    let delay = false
+    let entered!: () => void
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => (entered = resolve))
+    const blocked = new Promise<void>((resolve) => (release = resolve))
+    cleanupReleases.push(() => release())
+    await scheduler.dispose()
+    scheduler = make({
+      async watched() {
+        if (delay) {
+          entered()
+          await blocked
+        }
+        return true
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', 'cron: "*/5 * * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    await scheduler.run(vault(), 'inbox', 'ui')
+    idleAll()
+    await scheduler.turnEnded('job1', 0)
+    clock = at(10, 10)
+    delay = true
+    const checking = scheduler.tick()
+    await waiting
+    clock = at(10, 13)
+    release()
+    await checking
+    const summary = (await scheduler.list(vault()))[0]!
+    expect(summary.runs[0]).toMatchObject({
+      at: at(10, 13).toISOString(),
+      scheduledAt: at(10, 10).toISOString(),
+      outcome: 'started',
+    })
+    expect(summary.lastRun).toBe(at(10, 13).toISOString())
+    expect(launched[1]!.name).toContain('10:13')
+    idleAll()
+    clock = at(10, 15)
+    await scheduler.tick()
+    expect(launched).toHaveLength(2)
+    expect((await scheduler.list(vault()))[0]!.runs[0]!.outcome).toBe('skipped')
+  })
+})
+
 describe('running on events', () => {
   const scan = (...paths: string[]) => ({
     ...emptyVaultSnapshot(),
@@ -859,6 +1514,352 @@ describe('running on events', () => {
     expect(launched[1]!.prompt).not.toContain('own-after-edit.md')
     const [entry] = await scheduler.list(vault())
     expect(entry!.runs.filter((r) => r.outcome === 'skipped')).toEqual([])
+  })
+
+  it('skips a scheduled moment inside the shortest time after an event run', async () => {
+    const moment = minutesAfter(at(10, 2), INSIDE_THE_GAP)
+    await writeSchedule(
+      'inbox.local.md',
+      `cron: '${moment.getMinutes()} ${moment.getHours()} * * *'\non:\n  - file: inbox/**`,
+    )
+    await scheduler.enable(vault(), 'inbox')
+    scheduler.snapshot(scan())
+    scheduler.snapshot(scan('inbox/a.pdf'))
+    clock = at(10, 2)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    idleAll()
+    clock = moment
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    const [entry] = await scheduler.list(vault())
+    expect(entry!.runs[0]).toMatchObject({ trigger: 'schedule', outcome: 'skipped' })
+  })
+})
+
+describe('events that arrive inside the shortest time between two runs', () => {
+  const MAIL = "on:\n  - mail: 'from:@acme.com'\n    account: a"
+  const mail = (id: string) =>
+    scheduler.hear({
+      type: 'happened',
+      source: 'mail',
+      kind: 'new',
+      id,
+      version: '1',
+      query: 'from:@acme.com',
+      account: 'a',
+      from: 'ada@acme.com',
+    })
+  const runsOf = async (slug: string) =>
+    (await scheduler.list(vault())).find((entry) => entry.slug === slug)!.runs
+
+  it('wait, and start together once it has passed', async () => {
+    await writeSchedule('inbox.local.md', MAIL)
+    await scheduler.enable(vault(), 'inbox')
+    mail('t1')
+    clock = at(10, 2)
+    await scheduler.tick()
+    idleAll()
+    mail('t2')
+    clock = minutesAfter(at(10, 2), 1)
+    mail('t3')
+    clock = minutesAfter(at(10, 2), INSIDE_THE_GAP)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    clock = minutesAfter(at(10, 2), MIN_SCHEDULE_GAP_MINUTES)
+    await scheduler.tick()
+    expect(launched).toHaveLength(2)
+    expect(launched[1]!.prompt).toContain('"t2"')
+    expect(launched[1]!.prompt).toContain('"t3"')
+    expect((await runsOf('inbox')).map((r) => r.outcome)).toEqual(['started', 'started'])
+  })
+
+  it('are not lost to a Run now that lands while the same check starts another automation', async () => {
+    let duringLaunch: (() => Promise<unknown>) | null = null
+    await scheduler.dispose()
+    scheduler = make({
+      async launch(args) {
+        launched.push(args)
+        const id = `job${launched.length}`
+        live.push({ id, name: args.name, state: 'idle' })
+        const landing = duringLaunch
+        duringLaunch = null
+        await landing?.()
+        return { ok: true, sessionId: id }
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('a.local.md', MAIL)
+    await writeSchedule('b.local.md', MAIL)
+    await scheduler.enable(vault(), 'a')
+    await scheduler.enable(vault(), 'b')
+    mail('t1')
+    clock = at(10, 2)
+    duringLaunch = () => runNowThrough('cli', 'b')
+    await scheduler.tick()
+    expect((await runsOf('b')).map((r) => r.trigger)).toEqual(['manual'])
+    clock = minutesAfter(at(10, 2), MIN_SCHEDULE_GAP_MINUTES)
+    await scheduler.tick()
+    const [followUp] = await runsOf('b')
+    expect(followUp).toMatchObject({ trigger: 'event', outcome: 'started' })
+    expect(launched.at(-1)!.prompt).toContain('"t1"')
+  })
+})
+
+describe('a batch of events and the start it is taken for', () => {
+  const MAIL = "on:\n  - mail: 'from:@acme.com'\n    account: a"
+  const mail = (id: string) =>
+    scheduler.hear({
+      type: 'happened',
+      source: 'mail',
+      kind: 'new',
+      id,
+      version: '1',
+      query: 'from:@acme.com',
+      account: 'a',
+      from: 'ada@acme.com',
+    })
+  let duringRead: (() => Promise<unknown>) | null
+  let waiting: { entered: () => void; released: Promise<void> } | null
+  let accountsDown: boolean
+  const pauseTheWindowCheck = () => {
+    let entered!: () => void
+    let release!: () => void
+    const reached = new Promise<void>((resolve) => (entered = resolve))
+    const released = new Promise<void>((resolve) => (release = resolve))
+    waiting = { entered, released }
+    return { reached, release }
+  }
+
+  beforeEach(async () => {
+    duringRead = null
+    waiting = null
+    accountsDown = false
+    await scheduler.dispose()
+    const store = jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile)
+    scheduler = make(
+      {
+        async launch(args) {
+          launched.push(args)
+          const id = `job${launched.length}`
+          live.push({ id, name: args.name, state: 'idle' })
+          return { ok: true, sessionId: id }
+        },
+        async watched() {
+          const pause = waiting
+          waiting = null
+          pause?.entered()
+          await pause?.released
+          return true
+        },
+      },
+      {
+        closePollMs: 0,
+        googleAccounts: async () => (accountsDown ? null : ownedAccounts),
+        store: {
+          ...store,
+          async read() {
+            const file = await store.read()
+            await duringRead?.()
+            return file
+          },
+        },
+      },
+    )
+    scheduler.attach(vault())
+  })
+
+  const holdABatchBehindAnIdleRun = async () => {
+    await writeSchedule('inbox.local.md', MAIL)
+    await scheduler.enable(vault(), 'inbox')
+    mail('first')
+    clock = at(10, 2)
+    await scheduler.tick()
+    idleAll()
+    clock = minutesAfter(clock, 2)
+    await scheduler.tick()
+    mail('kept')
+    clock = minutesAfter(clock, MIN_SCHEDULE_GAP_MINUTES)
+  }
+  const startsLaterWithTheBatch = async () => {
+    idleAll()
+    clock = minutesAfter(clock, 1)
+    await scheduler.tick()
+    expect(launched).toHaveLength(2)
+    expect(launched[1]!.prompt).toContain('"kept"')
+  }
+  const inboxRuns = async () => (await scheduler.list(vault()))[0]!.runs
+
+  it('refuses the start, with no record, when the previous run goes back to work while the start is prepared', async () => {
+    await holdABatchBehindAnIdleRun()
+    const pause = pauseTheWindowCheck()
+    const check = scheduler.tick()
+    await pause.reached
+    live[0]!.state = 'working'
+    pause.release()
+    await check
+    expect(launched).toHaveLength(1)
+    expect((await inboxRuns()).map((r) => r.outcome)).toEqual(['started'])
+    await startsLaterWithTheBatch()
+  })
+
+  it('keeps the batch when the connections cannot be read while the start is prepared', async () => {
+    await holdABatchBehindAnIdleRun()
+    const pause = pauseTheWindowCheck()
+    const check = scheduler.tick()
+    await pause.reached
+    accountsDown = true
+    pause.release()
+    await check
+    expect(launched).toHaveLength(1)
+    accountsDown = false
+    await startsLaterWithTheBatch()
+  })
+
+  it('keeps the batch, and starts nothing, at a check that cannot read the connections', async () => {
+    await holdABatchBehindAnIdleRun()
+    accountsDown = true
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    accountsDown = false
+    await startsLaterWithTheBatch()
+  })
+
+  it('discards the batch at a check that finds the account disconnected', async () => {
+    await holdABatchBehindAnIdleRun()
+    ownedAccounts = new Set(['b'])
+    await scheduler.tick()
+    ownedAccounts = new Set(['a', 'b'])
+    clock = minutesAfter(clock, 1)
+    await scheduler.tick()
+    expect((await scheduler.list(vault()))[0]!.status).toBe('on')
+    expect(launched).toHaveLength(1)
+  })
+
+  it.each([
+    [
+      'its previous run goes back to work',
+      async () => {
+        live.at(-1)!.state = 'working'
+      },
+    ],
+    ['a Run now from the app starts it', () => runNowThrough('ui', 'inbox').catch(() => null)],
+    ['its state cannot be read', () => Promise.reject(new Error('unreadable'))],
+  ])('keeps the batch and starts once when %s during any read of the check', async (_, lands) => {
+    await writeSchedule('inbox.local.md', MAIL)
+    await scheduler.enable(vault(), 'inbox')
+    mail('first')
+    clock = at(10, 2)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    let landed = true
+    for (let read = 1; landed; read++) {
+      idleAll()
+      const id = `during-read-${read}`
+      mail(id)
+      clock = minutesAfter(clock, MIN_SCHEDULE_GAP_MINUTES)
+      const before = launched.length
+      let reads = 0
+      landed = false
+      duringRead = async () => {
+        if (++reads !== read) return
+        duringRead = null
+        landed = true
+        await lands()
+      }
+      await scheduler.tick()
+      duringRead = null
+      expect(launched.length - before).toBeLessThanOrEqual(1)
+      idleAll()
+      clock = minutesAfter(clock, MIN_SCHEDULE_GAP_MINUTES)
+      await scheduler.tick()
+      expect(launched.filter((run) => run.prompt.includes(`"${id}"`))).toHaveLength(1)
+      clock = minutesAfter(clock, MIN_SCHEDULE_GAP_MINUTES)
+    }
+  })
+
+  it('keeps the batch when the idle previous run cannot be stopped', async () => {
+    let refusing = false
+    await scheduler.dispose()
+    scheduler = make({
+      async stop(id) {
+        if (refusing) return { ok: false, message: 'busy' }
+        live = live.filter((s) => s.id !== id)
+        return { ok: true }
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', MAIL)
+    await scheduler.enable(vault(), 'inbox')
+    mail('first')
+    clock = at(10, 2)
+    await scheduler.tick()
+    idleAll()
+    mail('kept')
+    refusing = true
+    clock = minutesAfter(clock, MIN_SCHEDULE_GAP_MINUTES)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    refusing = false
+    clock = minutesAfter(clock, 1)
+    await scheduler.tick()
+    expect(launched).toHaveLength(2)
+    expect(launched[1]!.prompt).toContain('"kept"')
+  })
+
+  it('records a launch that threw as a failed start, with its events, and asks no moment twice', async () => {
+    let attempts = 0
+    await scheduler.dispose()
+    scheduler = make({
+      async launch() {
+        attempts++
+        throw new Error('no agent')
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', `cron: '0 11 * * *'\n${MAIL}`)
+    await scheduler.enable(vault(), 'inbox')
+    mail('named')
+    clock = at(11, 0)
+    await scheduler.tick()
+    clock = secondsAfter(at(11, 0), 30)
+    await scheduler.tick()
+    expect(attempts).toBe(2)
+    const [entry] = await scheduler.list(vault())
+    expect(entry!.runs.map((r) => [r.trigger, r.outcome])).toEqual([
+      ['event', 'failed'],
+      ['schedule', 'failed'],
+    ])
+    expect(entry!.runs[0]!.cause).toContain('"named"')
+  })
+
+  it('keeps the moment an event start that failed to launch came after', async () => {
+    const moment = at(11, 0)
+    let slowAndFailing = true
+    await scheduler.dispose()
+    scheduler = make({
+      async launch(args) {
+        if (slowAndFailing) clock = secondsAfter(moment, 10)
+        if (slowAndFailing && args.name.startsWith('Late'))
+          return { ok: false, message: 'no agent' }
+        launched.push(args)
+        live.push({ id: `job${launched.length}`, name: args.name, state: 'idle' })
+        return { ok: true, sessionId: `job${launched.length}` }
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('early.local.md', `name: Early\n${MAIL}`)
+    await writeSchedule('late.local.md', `name: Late\ncron: '0 11 * * *'\n${MAIL}`)
+    await scheduler.enable(vault(), 'early')
+    await scheduler.enable(vault(), 'late')
+    mail('t1')
+    clock = secondsAfter(moment, -10)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    slowAndFailing = false
+    clock = secondsAfter(moment, 20)
+    await scheduler.tick()
+    expect(launched.map((run) => run.name.startsWith('Late'))).toEqual([false, true])
   })
 })
 
