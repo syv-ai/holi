@@ -1,5 +1,5 @@
 import { ChildProcess } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -30,7 +30,8 @@ import {
 } from '../main/scheduler'
 import { listed } from './listed'
 
-const statFault = vi.hoisted(() => ({ path: '', code: '' }))
+const statFault = vi.hoisted(() => ({ path: '', code: '', after: 0 }))
+const listingFault = vi.hoisted(() => ({ path: '', code: '', after: 0 }))
 
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>()
@@ -38,11 +39,27 @@ vi.mock('node:fs/promises', async (original) => {
     ...fs,
     lstat: (...args: Parameters<typeof fs.lstat>) => {
       if (statFault.code && args[0] === statFault.path) {
+        if (statFault.after > 0) {
+          statFault.after--
+          return fs.lstat(...args)
+        }
         const code = statFault.code
         statFault.code = ''
         return Promise.reject(Object.assign(new Error('Cannot inspect schedule'), { code }))
       }
       return fs.lstat(...args)
+    },
+    readdir: (...args: Parameters<typeof fs.readdir>) => {
+      if (listingFault.code && (listingFault.path === '' || args[0] === listingFault.path)) {
+        if (listingFault.after > 0) {
+          listingFault.after--
+          return fs.readdir(...args)
+        }
+        const code = listingFault.code
+        listingFault.code = ''
+        return Promise.reject(Object.assign(new Error('Cannot list schedules'), { code }))
+      }
+      return fs.readdir(...args)
     },
   }
 })
@@ -179,6 +196,9 @@ beforeEach(async () => {
 
 afterEach(async () => {
   statFault.code = ''
+  statFault.after = 0
+  listingFault.code = ''
+  listingFault.after = 0
   for (const release of cleanupReleases.splice(0)) release()
   await scheduler.dispose()
   await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
@@ -1522,6 +1542,49 @@ describe('final launch admission', () => {
     expect(launched).toHaveLength(2)
     expect((await listed(scheduler.list(vault())))[0]!.runs[0]!.outcome).toBe('skipped')
   })
+})
+
+it('emits schedule updates for folder fault transitions seen by ticks and mutations', async () => {
+  await writeSchedule('inbox.local.md', 'at: "2026-10-08T10:02"')
+  emitted = []
+  const folder = join(root, '.holi/schedules')
+  const moved = join(root, '.holi/schedules-original')
+  const target = join(data, 'linked-schedules')
+  await mkdir(target)
+  await rename(folder, moved)
+  await symlink(target, folder)
+
+  await scheduler.tick()
+  await scheduler.tick()
+  expect(emitted).toEqual(['schedules'])
+  await expect(scheduler.disable(vault(), 'inbox')).rejects.toThrow()
+  expect(emitted).toEqual(['schedules'])
+
+  await rm(folder)
+  await rename(moved, folder)
+  await scheduler.tick()
+  expect(emitted).toEqual(['schedules', 'schedules'])
+
+  await rename(folder, moved)
+  await symlink(target, folder)
+  emitted = []
+  await expect(scheduler.disable(vault(), 'inbox')).rejects.toThrow()
+  expect(emitted).toEqual(['schedules'])
+})
+
+it('chooses a create slug from the verified folder listing', async () => {
+  await writeSchedule('inbox.local.md', 'at: "2026-10-08T10:02"')
+  listingFault.path = ''
+  listingFault.code = 'EACCES'
+  listingFault.after = 1
+
+  const saved = await scheduler.save(vault(), {
+    name: 'Inbox',
+    crons: ['0 12 * * *'],
+    prompt: 'Check my mail.',
+  })
+
+  expect(saved.path).toBe('.holi/schedules/inbox-2.local.md')
 })
 
 describe('running on events', () => {

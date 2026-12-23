@@ -210,7 +210,9 @@ function askSoon(ask: () => Promise<void>): () => void {
 export function holisVault(remote: string, store: PluginStore): () => void {
   let stopRead = () => {}
   let giveUp: ReturnType<typeof setTimeout> | undefined
+  let generation = 0
   const invalidate = () => {
+    generation++
     stopRead()
     clearTimeout(giveUp)
     store.set(holisReadRevisionAtom, (n) => n + 1)
@@ -219,9 +221,11 @@ export function holisVault(remote: string, store: PluginStore): () => void {
     invalidate()
     if (remote !== store.get(activeRemoteAtom)) return
     store.set(holisLoadedAtom, 'loading')
+    const current = generation
     stopRead = askSoon(() => store.set(refreshHolisAtom, { remote }))
     giveUp = setTimeout(() => {
-      if (store.get(holisLoadedAtom) === 'loading') store.set(holisLoadedAtom, 'error')
+      if (generation === current && store.get(holisLoadedAtom) === 'loading')
+        store.set(holisLoadedAtom, 'error')
     }, 10_000)
   }
   const offProvider = store.sub(agentProviderSettingAtom, refresh)

@@ -107,6 +107,24 @@ test('unsaved edits of an automation survive a fault of the schedules folder', a
   }
 })
 
+test('a scheduler fault replaces stale rows and can be retried', async () => {
+  const user = userEvent.setup()
+  answers.list = FIXED
+  const { store, list } = open('list')
+  await within(list).findByRole('button', { name: /Sort the inbox/ })
+
+  answers.list = FAULTY
+  await act(async () => {
+    automationEvents['schedules']!({ remote: REMOTE, payload: null }, store)
+  })
+
+  const notice = await within(list).findByRole('alert')
+  expect(within(list).queryByRole('button', { name: /Sort the inbox/ })).toBeNull()
+  answers.list = FIXED
+  await user.click(within(notice).getByRole('button', { name: 'Retry' }))
+  expect(await within(list).findByRole('button', { name: /Sort the inbox/ })).toBeEnabled()
+})
+
 test('Retry keeps the notice and the focus while it reads', async () => {
   const user = userEvent.setup()
   answers.list = FAULTY

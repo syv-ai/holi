@@ -1,20 +1,22 @@
-import { render, screen, within } from '@/test/render'
+import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import type { HabitList } from '@holi/shared'
 import { activeRemoteAtom } from '@/plugin-api'
 import { HoliView } from '../renderer/holi-view'
-import { holisAtom } from '../renderer/state'
+import { holisAtom, holisLoadedAtom, holisVault, type HoliSummary } from '../renderer/state'
 
-const answers = vi.hoisted(() => ({ list: null as unknown }))
+const answers = vi.hoisted(() => ({ list: null as unknown, reads: [] as unknown[] }))
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     cap: {
       names: { query: async () => ['schedules.list'] },
       run: {
         mutate: async ({ name }: { name: string }) =>
-          name === 'schedules.list' ? answers.list : [],
+          name === 'holis.list' || name === 'schedules.list'
+            ? (answers.reads.shift() ?? answers.list)
+            : [],
       },
     },
   },
@@ -31,6 +33,62 @@ const FIXED: HabitList = {
     },
   ],
 }
+
+test('retired vault reads cannot replace a restart cache or mark it failed', async () => {
+  const deferred = () => {
+    let resolve!: (value: unknown) => void
+    let reject!: (error: Error) => void
+    const answer = new Promise<unknown>((yes, no) => {
+      resolve = yes
+      reject = no
+    })
+    return { answer, resolve, reject }
+  }
+  const store = createStore()
+  const first = deferred()
+  const second = deferred()
+  const current = deferred()
+  answers.reads = [first.answer, second.answer, current.answer]
+  store.set(activeRemoteAtom, 'syv/vault')
+  const leaveFirst = holisVault('syv/vault', store)
+  await act(async () => {
+    leaveFirst()
+    store.set(activeRemoteAtom, 'syv/other')
+  })
+  const leaveOther = holisVault('syv/other', store)
+  await act(async () => {
+    leaveOther()
+    store.set(activeRemoteAtom, 'syv/vault')
+  })
+  const leaveCurrent = holisVault('syv/vault', store)
+
+  await act(async () => current.resolve([]))
+  await act(async () => {
+    first.resolve([
+      {
+        id: 'stale',
+        path: '.holi/holis/stale/holi.yaml',
+        dir: '.holi/holis/stale',
+        local: false,
+        folder: true,
+        name: 'Stale',
+        status: 'approved',
+        provider: 'claude',
+        accepts: [],
+        allow: [],
+        soul: 'Stale response',
+        unknownKeys: [],
+        fingerprint: 'stale',
+        runs: [],
+      } satisfies HoliSummary,
+    ])
+    second.reject(new Error('retired vault failed'))
+  })
+
+  expect(store.get(holisAtom)).toEqual([])
+  expect(store.get(holisLoadedAtom)).toBe('ready')
+  leaveCurrent()
+})
 
 test("a Holi's habits show the fault of the schedules folder until a Retry reads them", async () => {
   const user = userEvent.setup()
