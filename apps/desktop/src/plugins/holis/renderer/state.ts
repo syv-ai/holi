@@ -2,6 +2,7 @@ import { atom } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
 import {
   activeRemoteAtom,
+  agentProviderSettingAtom,
   agentSessionRowsAtom,
   agentsSelectionAtom,
   appModeAtom,
@@ -148,18 +149,32 @@ export function sendableFor(
   return { takes, rest }
 }
 
-async function reload(remote: string, store: PluginStore): Promise<void> {
-  const list = await holiCap.list(remote)
-  if (remote !== store.get(activeRemoteAtom)) return
-  store.set(holisAtom, list)
-  store.set(holisLoadedAtom, 'ready')
-}
+const holisReadRevisionAtom = atom(0)
+
+const refreshHolisAtom = atom(
+  null,
+  async (get, set, { remote, reportError = false }: { remote: string; reportError?: boolean }) => {
+    const revision = get(holisReadRevisionAtom) + 1
+    set(holisReadRevisionAtom, revision)
+    const current = () =>
+      revision === get(holisReadRevisionAtom) && remote === get(activeRemoteAtom)
+    try {
+      const list = await holiCap.list(remote)
+      if (!current()) return
+      set(holisAtom, list)
+      set(holisLoadedAtom, 'ready')
+    } catch (error) {
+      if (reportError && current()) set(holisLoadedAtom, 'error')
+      throw error
+    }
+  },
+)
 
 export const holiEvents: Readonly<Record<string, PluginEventHandler>> = {
   holis: ({ remote }, store) => {
     if (remote !== store.get(activeRemoteAtom)) return
     store.set(holisEpochAtom, (n) => n + 1)
-    void reload(remote, store).catch(() => {})
+    void store.set(loadHolisAtom)
   },
   'holi-open': ({ remote, payload }, store) => {
     if (remote !== store.get(activeRemoteAtom)) return
@@ -173,27 +188,17 @@ export const loadHolisAtom = atom(null, async (get, set) => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return
   set(holisLoadedAtom, 'loading')
-  try {
-    set(holisAtom, await holiCap.list(remote))
-    set(holisLoadedAtom, 'ready')
-  } catch {
-    set(holisLoadedAtom, 'error')
-  }
+  await set(refreshHolisAtom, { remote, reportError: true }).catch(() => {})
 })
 
-function askSoon<T>(ask: () => Promise<T>, then: (value: T) => void): () => void {
+function askSoon(ask: () => Promise<void>): () => void {
   let gone = false
   let timer: ReturnType<typeof setTimeout> | null = null
   const attempt = (n: number): void => {
-    void ask().then(
-      (value) => {
-        if (!gone) then(value)
-      },
-      () => {
-        if (gone || n >= 5) return
-        timer = setTimeout(() => attempt(n + 1), 400 * (n + 1))
-      },
-    )
+    void ask().catch(() => {
+      if (gone || n >= 5) return
+      timer = setTimeout(() => attempt(n + 1), 400 * (n + 1))
+    })
   }
   attempt(0)
   return () => {
@@ -203,19 +208,29 @@ function askSoon<T>(ask: () => Promise<T>, then: (value: T) => void): () => void
 }
 
 export function holisVault(remote: string, store: PluginStore): () => void {
-  const off = askSoon(
-    () => holiCap.list(remote),
-    (list) => {
-      store.set(holisAtom, list)
-      store.set(holisLoadedAtom, 'ready')
-    },
-  )
-  const giveUp = setTimeout(() => {
-    if (store.get(holisLoadedAtom) === 'loading') store.set(holisLoadedAtom, 'error')
-  }, 10_000)
-  return () => {
-    off()
+  let stopRead = () => {}
+  let giveUp: ReturnType<typeof setTimeout> | undefined
+  const invalidate = () => {
+    stopRead()
     clearTimeout(giveUp)
+    store.set(holisReadRevisionAtom, (n) => n + 1)
+  }
+  const refresh = () => {
+    invalidate()
+    if (remote !== store.get(activeRemoteAtom)) return
+    store.set(holisLoadedAtom, 'loading')
+    stopRead = askSoon(() => store.set(refreshHolisAtom, { remote }))
+    giveUp = setTimeout(() => {
+      if (store.get(holisLoadedAtom) === 'loading') store.set(holisLoadedAtom, 'error')
+    }, 10_000)
+  }
+  const offProvider = store.sub(agentProviderSettingAtom, refresh)
+  const offRemote = store.sub(activeRemoteAtom, refresh)
+  refresh()
+  return () => {
+    offProvider()
+    offRemote()
+    invalidate()
     store.set(holisAtom, [])
     store.set(holisLoadedAtom, 'loading')
   }
@@ -230,7 +245,26 @@ export const failed = (err: unknown): { ok: false; message: string } => ({
   message: err instanceof Error ? err.message : String(err),
 })
 
-export const pendingApprovalAtom = atom<{ holi: HoliSummary; path?: string } | null>(null)
+const approvalRequestAtom = atom<{ holi: HoliSummary; path?: string } | null>(null)
+
+export const pendingApprovalAtom = atom(
+  (get) => {
+    const pending = get(approvalRequestAtom)
+    if (pending === null) return null
+    const current = get(holisAtom).find((h) => h.id === pending.holi.id)
+    if (current === undefined) return pending
+    return {
+      ...pending,
+      holi: {
+        ...pending.holi,
+        provider: current.provider,
+        reachesCommands: current.reachesCommands,
+      },
+    }
+  },
+  (_get, set, pending: { holi: HoliSummary; path?: string } | null) =>
+    set(approvalRequestAtom, pending),
+)
 
 export const sendToHoliAtom = atom(
   null,
