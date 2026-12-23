@@ -897,6 +897,21 @@ describe('memory', () => {
       await expectWritten(answer, [value(1), value(9), body, tail])
     })
 
+    it('does not attribute an older plaintext line when a revised line placement is ambiguous', async () => {
+      await approved()
+      await writeHoli({
+        memory: `- 2026-10-01 · pwd=«redacted 6 chars» password: abc789\n- 2026-10-02 · key starts ${begin} ${body}\n- 2026-10-03 · Old ${tail} ${end} was it\n- 2026-10-04 · demo password: ${value(9)}  \n`,
+      })
+
+      const { answer } = await ask('holis.revise', {
+        find: 'Old',
+        fact: 'pwd=abc123 password:\nabc789',
+      })
+
+      expect(JSON.stringify(answer)).not.toContain('abc789')
+      expect(answer.redacted.some((line) => line.given)).toBe(false)
+    })
+
     it('answers only lines the file holds when the place of the line a run gave is not known', async () => {
       await approved()
       await writeHoli({
@@ -989,6 +1004,25 @@ describe('memory', () => {
         topic: 'Kunde A',
       })
       expect(revised.answer.rephrase).toEqual({ topic: 'Kunde A' })
+    })
+
+    it('suggests a topic argument that resolves to the same double-extension note', async () => {
+      await approved()
+      const { answer } = await ask('holis.remember', {
+        fact: `password: ${value(1)}`,
+        topic: 'client.md.md',
+      })
+      const suggested = answer.rephrase!.topic!
+      expect(suggested).toBe('client.md.md')
+      await ask('holis.revise', {
+        find: 'password',
+        fact: 'password: changed',
+        topic: suggested,
+      })
+      expect(await readdir(join(root, dir, 'memory'))).toEqual(['client.md.md'])
+      expect(await readFile(join(root, dir, 'memory/client.md.md'), 'utf8')).toContain(
+        'password: changed',
+      )
     })
 
     it('gives no next step for a line revise cannot find again', async () => {
@@ -1086,6 +1120,25 @@ describe('memory', () => {
       expect(answer.redacted[0]!.given).toBe(false)
       await expectWritten(answer, [value(1), value(2)])
       expect(printed).toHaveLength(2)
+    })
+
+    it('reports a redacted occurrence when a plain moved line converges with a marked one', async () => {
+      const lines = Array.from({ length: 2 * MEMORY_MAX_LINES }, (_, n) =>
+        n === 0
+          ? '- 2026-01-01 · pwd=abc789'
+          : n === 1
+            ? '- 2026-01-01 · pwd=«redacted 6 chars»'
+            : `- 2026-01-02 · fact ${n}`,
+      )
+      await approved()
+      await writeHoli({ memory: `${lines.join('\n')}\n` })
+
+      const { answer } = await ask('holis.remember', { fact: 'One more' })
+
+      const archived = (await readFile(join(root, dir, 'memory/archive.md'), 'utf8')).split('\n')
+      expect(archived.filter((line) => line.includes('pwd=«redacted 6 chars»'))).toHaveLength(2)
+      expect(answer.redacted.filter((line) => line.file === 'memory/archive.md')).toHaveLength(1)
+      expect(JSON.stringify(answer)).not.toContain('abc789')
     })
 
     it('answers a line it redacted on the way to the archive as the archive holds it', async () => {

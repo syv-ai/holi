@@ -112,17 +112,19 @@ line) and whether the detector changed the fact as given. The line of the writte
 place is listed as `given` when the detector changed the fact or that line is no longer the line
 the command built. The place is found by counting lines: from the end when the lines after it are
 unchanged, from the start when the lines before it are, so a line the write merged into a key
-block with its neighbours is still found. When lines changed on both sides of it and the number of
-lines with them, the place is not known by counting. Then the built line is taken as the run's own
-if the written text holds it. If it does not, the changed lines are listed without a `given` one.
-A line is listed once.
+block with its neighbours is still found. When lines changed on both sides of it, or counting from
+the start and end gives different lines, the place is not known. As a fallback, the built line is
+used only when it was not already in the file and appears exactly once in the written text; an older
+occurrence cannot be claimed as the run's own. Otherwise changed lines are listed without a `given`
+one. A line is listed once.
 
 **Every archive line listed is read off the text the archive got.** `archiveMoved` writes the
 archive. It redacts each archive text once more as one text, with the lines the archive already
 held as on disk, and hands back the lines it added, as written. `remember` lists those of them
 that are not a moved line in plain with ` · moved <date>` after it. A key block that a moved line
-closes in the archive is therefore listed as the one merged line the archive holds. Moved lines an
-archive already held are not written and not listed.
+closes in the archive is therefore listed as the one merged line the archive holds. Matching plain
+moved lines are accounted for by occurrence, so one unredacted duplicate cannot hide another
+occurrence that was redacted. Moved lines an archive already held are not written and not listed.
 
 **The list keeps to 8 KiB** of fenced lines (`REDACTED_MAX_BYTES`). The fact's own line comes
 first, then other lines of the same file, then the archive's. A line that does not fit is left out
@@ -132,7 +134,9 @@ and counted in `more`, and the lines after it are still tried.
 
 - `remember`: the new line when it holds something redacted, under `MEMORY.md`, `given` unless
   its place is not known as above.
-- `remember --topic`: the same, under `memory/<topic>.md`, with the topic in `rephrase`.
+- `remember --topic`: the same, under `memory/<topic>.md`, with the topic in `rephrase`. The
+  suggested topic can be passed back through `topicName` to address the same note, including names
+  whose file has a double `.md` suffix.
 - A fact that is already remembered, in its redacted form too: nothing is written, `redacted` is
   empty and `rephrase` is `null`.
 - `revise`: the new line when it holds something redacted, `given` on the same terms, and the
