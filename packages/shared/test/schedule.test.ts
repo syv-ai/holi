@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest'
+import { nextCronTime, type Cron } from '../src/cron'
 import {
   cronOfTrigger,
   describeScheduleWhen,
   dueRun,
   isScheduleFilePath,
+  latestDueRun,
+  MIN_SCHEDULE_GAP_MINUTES,
   nextRun,
+  ON_TIME_START_MINUTES,
+  onTimeMoment,
   parseScheduleFile,
+  runStart,
   scheduleApprovalText,
   scheduleFileNameError,
   scheduleFileText,
   scheduleSlug,
+  startsTooSoon,
   triggerOfCron,
   type ScheduleDef,
 } from '../src/schedule'
@@ -149,6 +156,92 @@ describe('dueRun and nextRun', () => {
   })
 })
 
+describe('latestDueRun', () => {
+  const MINUTE = 60_000
+  const whenOf = (...lines: string[]) =>
+    def(file(`cron:\n${lines.map((line) => `  - '${line}'`).join('\n')}`)).when!
+  const crons = (when: ReturnType<typeof whenOf>): readonly Cron[] =>
+    when.kind === 'cron' ? when.crons : []
+
+  const onDay = (cron: Cron, d: Date): boolean => {
+    const byDate = cron.days.has(d.getDate())
+    const byWeekday = cron.weekdays.has(d.getDay())
+    if (cron.anyDay && cron.anyWeekday) return true
+    if (cron.anyDay) return byWeekday
+    if (cron.anyWeekday) return byDate
+    return byDate || byWeekday
+  }
+  const isMoment = (cron: Cron, d: Date): boolean =>
+    cron.minutes.has(d.getMinutes()) &&
+    cron.hours.has(d.getHours()) &&
+    cron.months.has(d.getMonth() + 1) &&
+    onDay(cron, d)
+  const scanned = (when: ReturnType<typeof whenOf>, since: Date, now: Date): Date | null => {
+    const last = Math.floor(now.getTime() / MINUTE) * MINUTE
+    for (let t = last; t > since.getTime(); t -= MINUTE) {
+      const d = new Date(t)
+      if (crons(when).some((cron) => isMoment(cron, d))) return d
+    }
+    return null
+  }
+
+  const SCHEDULES = [
+    ['*/5 * * * *'],
+    ['0 9 * * 1'],
+    ['0 9 * * *', '1 9 * * *', '30 17 * * 5'],
+    ['*/5 * 1 1 *'],
+    ['15 3 10 7 *', '0 0 29 2 *'],
+  ]
+  const WINDOWS: [string, Date, Date][] = [
+    ['under a minute', at(2026, 7, 14, 9, 0), new Date(2026, 6, 14, 9, 0, 40)],
+    ['an hour', at(2026, 7, 14, 8, 7), at(2026, 7, 14, 9, 7)],
+    ['up to a moment', at(2026, 7, 13, 9, 0), at(2026, 7, 14, 9, 0)],
+    ['from a moment', at(2026, 7, 14, 9, 0), at(2026, 7, 14, 9, 4)],
+    ['three weeks', at(2026, 1, 2, 23, 58), at(2026, 1, 23, 11, 13)],
+    ['half a year back to January', at(2026, 1, 1, 12, 0), at(2026, 7, 20, 3, 31)],
+  ]
+
+  it.each(SCHEDULES.flatMap((lines) => WINDOWS.map((window) => [lines, ...window] as const)))(
+    'finds what a scan of every minute finds: %j over %s',
+    (lines, _, since, now) => {
+      const when = whenOf(...lines)
+      expect(latestDueRun(when, since, now)).toEqual(scanned(when, since, now))
+    },
+  )
+
+  it('is nothing when no moment has passed, or the clock is behind the last check', () => {
+    const daily = whenOf('0 9 * * *')
+    expect(latestDueRun(daily, at(2026, 7, 14, 9, 0), at(2026, 7, 15, 8, 59))).toBeNull()
+    expect(latestDueRun(daily, at(2026, 7, 15, 10, 0), at(2026, 7, 14, 10, 0))).toBeNull()
+  })
+
+  it('is a one-off time once it has passed', () => {
+    const once = def(file('at: "2026-07-14T15:00"')).when!
+    expect(latestDueRun(once, at(2026, 7, 14, 14), at(2026, 7, 17, 15))).toEqual(
+      at(2026, 7, 14, 15),
+    )
+    expect(latestDueRun(once, at(2026, 7, 14, 15), at(2026, 7, 17, 15))).toBeNull()
+  })
+
+  it('asks for a next time about once per halving of the time away, for each line', () => {
+    const YEARS_AWAY = 3
+    const QUESTIONS_IN_A_REPEATED_HOUR = 14
+    const lines = ['*/5 * * 1-6 *', '*/5 * * * *', '0 9 * * 1', '0 0 29 2 *', '30 6 1 * *']
+    const when = whenOf(...lines)
+    const since = at(2026, 7, 1, 10, 1)
+    const now = at(2026 + YEARS_AWAY, 12, 31, 22, 0)
+    let asked = 0
+    const counting: typeof nextCronTime = (cron, after) => {
+      asked++
+      return nextCronTime(cron, after)
+    }
+    const found = latestDueRun(when, since, now, counting)
+    const halvings = Math.ceil(Math.log2((now.getTime() - since.getTime()) / MINUTE))
+    expect(found).toEqual(at(2026 + YEARS_AWAY, 12, 31, 22, 0))
+    expect(asked).toBeLessThanOrEqual(lines.length * (halvings + 2 + QUESTIONS_IN_A_REPEATED_HOUR))
+  })
+})
+
 describe('automations', () => {
   const read = (text: string) => {
     const res = parseScheduleFile(text, '.holi/schedules/a.md')
@@ -202,5 +295,113 @@ describe('automations', () => {
     expect(edited).toContain('retries: 2')
     expect(edited).not.toContain('holi:')
     expect(read(edited).prompt).toBe('New prompt.')
+  })
+})
+
+describe('startsTooSoon', () => {
+  const start = at(2026, 10, 8, 9, 0).getTime()
+  const later = (minutes: number, seconds = 0) => start + minutes * 60_000 + seconds * 1_000
+  const unclocked = (time: number) => ({ at: time, moment: null })
+
+  it('holds a start for the shortest gap after the previous one', () => {
+    const previous = unclocked(start)
+    expect(startsTooSoon(previous, unclocked(later(MIN_SCHEDULE_GAP_MINUTES - 1, 59)))).toBe(true)
+    expect(startsTooSoon(previous, unclocked(later(MIN_SCHEDULE_GAP_MINUTES)))).toBe(false)
+  })
+
+  it('counts clock minutes, not seconds', () => {
+    const next = unclocked(later(MIN_SCHEDULE_GAP_MINUTES, 1))
+    expect(startsTooSoon(unclocked(later(0, 29)), next)).toBe(false)
+  })
+
+  it('counts the gap either way round, for a clock that was set back', () => {
+    expect(startsTooSoon(unclocked(later(MIN_SCHEDULE_GAP_MINUTES - 1)), unclocked(start))).toBe(
+      true,
+    )
+    expect(startsTooSoon(unclocked(later(MIN_SCHEDULE_GAP_MINUTES)), unclocked(start))).toBe(false)
+  })
+
+  it('measures two on-time clock runs from moment to moment', () => {
+    const previous = { at: later(1, 59), moment: start }
+    const moment = later(MIN_SCHEDULE_GAP_MINUTES)
+    expect(startsTooSoon(previous, { at: moment, moment })).toBe(false)
+    expect(startsTooSoon(previous, { at: moment, moment: moment - 60_000 })).toBe(true)
+  })
+
+  it('measures from actual starts when either clock run is at least 120 seconds late', () => {
+    const nextMoment = later(5)
+    expect(
+      startsTooSoon({ at: later(2), moment: start }, { at: nextMoment, moment: nextMoment }),
+    ).toBe(true)
+    expect(startsTooSoon({ at: start, moment: start }, { at: later(6), moment: later(4) })).toBe(
+      false,
+    )
+  })
+
+  it('does not use a future or invalid moment for the on-time exception', () => {
+    const next = { at: later(5), moment: later(5) }
+    expect(startsTooSoon({ at: later(2), moment: later(10) }, next)).toBe(true)
+    expect(startsTooSoon({ at: later(2), moment: Number.NaN }, next)).toBe(true)
+  })
+
+  it('measures from the start when either run has no moment', () => {
+    const moment = later(MIN_SCHEDULE_GAP_MINUTES)
+    expect(startsTooSoon(unclocked(later(1)), { at: moment, moment })).toBe(true)
+    expect(startsTooSoon({ at: later(1), moment: start }, unclocked(moment))).toBe(true)
+  })
+})
+
+describe('onTimeMoment', () => {
+  const cron = (text: string) => def(file(`cron: ${text}`)).when!
+  const nine = at(2026, 10, 8, 9, 0)
+  const after = (seconds: number) => new Date(nine.getTime() + seconds * 1_000)
+  const lastOnTime = ON_TIME_START_MINUTES * 60 - 1
+
+  it('is the time a run started at or just after', () => {
+    const daily = cron('"0 9 * * *"')
+    expect(onTimeMoment(daily, nine)).toBe(nine.getTime())
+    expect(onTimeMoment(daily, after(lastOnTime))).toBe(nine.getTime())
+  })
+
+  it('is none for a run that started later than that, or before the time', () => {
+    const daily = cron('"0 9 * * *"')
+    expect(onTimeMoment(daily, after(lastOnTime + 1))).toBeNull()
+    expect(onTimeMoment(daily, after(-1))).toBeNull()
+  })
+
+  it('is the latest of several times a start is on time for', () => {
+    const both = cron('["0 9 * * *", "1 9 * * *"]')
+    expect(onTimeMoment(both, after(61))).toBe(after(60).getTime())
+  })
+
+  it('reads a one-off time the same way', () => {
+    const once = def(file('at: "2026-10-08T09:00"')).when!
+    expect(onTimeMoment(once, after(30))).toBe(nine.getTime())
+    expect(onTimeMoment(once, after(lastOnTime + 1))).toBeNull()
+  })
+
+  it('is none without a time, or for a start that is not a date', () => {
+    expect(onTimeMoment(undefined, nine)).toBeNull()
+    expect(onTimeMoment(cron('"0 9 * * *"'), new Date(Number.NaN))).toBeNull()
+  })
+})
+
+describe('runStart', () => {
+  const nine = at(2026, 10, 8, 9, 0).getTime()
+  const lastOnTime = nine + (ON_TIME_START_MINUTES * 60 - 1) * 1_000
+
+  it('keeps the moment of a run that started at or just after it', () => {
+    expect(runStart(nine, nine).moment).toBe(nine)
+    expect(runStart(lastOnTime, nine).moment).toBe(nine)
+  })
+
+  it('has no moment for a run that started later than that, or before it', () => {
+    expect(runStart(lastOnTime + 1_000, nine).moment).toBeNull()
+    expect(runStart(nine - 1_000, nine).moment).toBeNull()
+  })
+
+  it('has no moment for a run that recorded none, or one that is not a date', () => {
+    expect(runStart(nine).moment).toBeNull()
+    expect(runStart(nine, Number.NaN).moment).toBeNull()
   })
 })

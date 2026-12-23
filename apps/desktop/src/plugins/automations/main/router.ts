@@ -2,7 +2,6 @@ import {
   appBundleOf,
   isAppPrivatePath,
   isLocalOnlyPath,
-  MIN_SCHEDULE_GAP_MINUTES,
   momentFireAt,
   quoteIdentifier,
   triggerHears,
@@ -58,8 +57,10 @@ export interface TriggerRouter {
   ): Partial<Record<MomentSource, number>>
   running(path: string, working: boolean): void
   settle(path: string, span: { from: number; to: number } | null, now: number): number
-  due(path: string, now: number, lastStarted: number | null): Batch | null
-  take(path: string): void
+  due(path: string, now: number): boolean
+  holds(path: string, source: MomentSource): boolean
+  batch(path: string): Batch
+  started(path: string, batch: Batch): void
   reset(path: string): void
   keep(paths: ReadonlySet<string>): void
 }
@@ -205,17 +206,27 @@ export function createTriggerRouter(): TriggerRouter {
       return held
     },
 
-    due(path, now, lastStarted) {
+    due(path, now) {
       const batch = held.get(path)
-      if (batch === undefined || now - batch.first < BATCH_MS) return null
-      if (lastStarted !== null && now - lastStarted < MIN_SCHEDULE_GAP_MINUTES * 60_000) {
-        return null
-      }
-      return { causes: [...batch.causes.values()] }
+      return batch !== undefined && now - batch.first >= BATCH_MS
     },
 
-    take(path) {
-      held.delete(path)
+    holds(path, source) {
+      const prefix = `${source}\u0000`
+      for (const key of held.get(path)?.causes.keys() ?? []) if (key.startsWith(prefix)) return true
+      return false
+    },
+
+    batch(path) {
+      return { causes: [...(held.get(path)?.causes.values() ?? [])] }
+    },
+
+    started(path, batch) {
+      const waiting = held.get(path)
+      if (waiting === undefined) return
+      const told = new Set(batch.causes)
+      for (const [key, cause] of waiting.causes) if (told.has(cause)) waiting.causes.delete(key)
+      if (waiting.causes.size === 0) held.delete(path)
     },
 
     reset(path) {

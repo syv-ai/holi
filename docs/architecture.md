@@ -419,6 +419,9 @@ them is written through, and `schedules.remove` deletes the listed file the same
 A time in `schedules.json` is read when it is an ISO 8601 date and time with its zone (`Z` or
 an offset); Holi writes `toISOString()`. A run whose own time, trigger or outcome cannot be
 read is dropped, and an optional field that cannot be read is left out of the run it is on.
+`scheduledAt` is the exception: one that cannot be read is kept as `null`, a moment nobody
+knows, because a run without the field has its moment inferred. See
+[ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md).
 
 A document sent to a Holi is checked in main before anything reads it: `holis.send` starts
 a run only for a path that is exactly a vault path and a regular file reached through no
@@ -438,9 +441,29 @@ that, and `test/plugin-boundary.test.ts` holds main. Work a plugin does at a tim
 machine (automations, scheduled send, task reminders) runs on the one clock that module
 offers, `startMachineClock` ([ADR 0048](adr/0048-one-machine-clock.md)); what each does
 on a check is its own. Automations lazily load Electron power events during activation;
-their scheduler owns the per-automation missed-run policy and awake polling tolerance
-([ADR 0054](adr/0054-a-moment-found-within-a-grace-is-on-time.md)). A plugin's renderer reaches its
-main side only through capabilities that open the `ui` door: the `cap.run` mutation,
+their scheduler owns per-automation missed-run policy and awake polling tolerance
+([ADR 0054](adr/0054-a-moment-found-within-a-grace-is-on-time.md)). The independent start
+spacing rule is in [ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md).
+Its strictly-less-than-120-seconds on-time spacing classification is independent of
+ADR 0054's inclusive 60-second `none` eligibility within an uninterrupted awake attachment.
+Successful clock runs record their actual due occurrence in the additive `scheduledAt`
+field, including late runs; only legacy records missing the field reconstruct a moment
+from the schedule. A present invalid value does not enable that fallback. Final admission
+rechecks the current schedule, provider, Holi and account readiness, approved state,
+fresh time, live sessions, ownership, awake continuity and clock eligibility after awaited
+prerequisites; it reads a held event batch only immediately before dispatch and the batch
+is removed once the run has started.
+Successful timestamps share that admission time, and power changes after dispatch do not
+cancel launch ownership. A temporary Google account lookup failure prevents routing,
+interest, sweeps and launches but retains already-held causes while the current schedule,
+provider and Holi identity still match the approved fingerprint. Verified removal,
+disablement, invalidity or approval changes discard them, as does detach; an unrelated
+approval update does not prune them. Only the same verified approval restores routing.
+A batch of events and a one-off `at` time come once, so a start of theirs that is refused
+waits for the next check instead of being skipped, and a batch whose launch failed is tried
+again ([ADR 0062](adr/0062-what-comes-once-waits-for-its-start.md)).
+A plugin's renderer reaches its main side only through capabilities that open the `ui`
+door: the `cap.run` mutation,
 called through `capClient<typeof table>(namespace)`, which offers just those verbs with
 their types read from the table (params cross as JSON, results by structured clone).
 Plugins call each other the same way, each typing only the slice it calls, and a
@@ -543,7 +566,9 @@ iframe; see [ADR 0020](adr/0020-community-render-source-displays.md). Its backen
 owned runs through the configured agent only after separate vault/install/provider-bound approval.
 A private route lease on the existing bridge supplies a serve-generation credential, never a
 vault CLI token or privileged frame API. Server closure revokes that route; plugin disablement,
-installation replacement and approval revocation also drain owned runs. See
+installation replacement and approval revocation also drain owned runs. The rules a plugin
+declares are read by the shared allow-list check before approval and before every launch
+([ADR 0063](adr/0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md)). See
 [ADR 0008](adr/0008-community-plugin-agent-delegation.md) and
 [community plugins](features/community-plugins.md#delegating-agent-runs). A seed
 contribution can own a path prefix (`owns`): the agent owns `.claude/`. Another plugin
@@ -664,15 +689,38 @@ bounded tool declarations as metadata and returns only fixed synthetic text; it 
 execute declarations. Its process/profile containment remains the execution security
 boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
+Holi's memory commands and a Holi's page refuse a `SOUL.md`, `MEMORY.md` or note over 256 KB and
+write no text over it, measured after redaction; the refusal names the file by its
+vault-relative path. A soul that cannot be read lists that Holi as invalid with the reason and
+leaves the others as they are. A run starts on what its prompt keeps of the first 256 KB of a
+larger memory and is told the file is over. A full `memory/archive.md` is kept as a dated note
+the commands only read. See [ADR 0060](adr/0060-a-holi-file-fault-stays-with-its-holi.md).
+
+The Holis plugin reaches a Holi's files through one module, `holis/main/files.ts`, which takes
+every path from `exactPath`: a path with a symbolic link in it, or one the disk spells otherwise,
+is not used. The checks are on the path, before a call and again after an open or a listing, so a
+link that comes and goes between two of them is not seen. What a link costs depends on where it
+is: `.holi/holis` refuses the list and every call that starts from it; a Holi's folder,
+`holi.yaml` or `SOUL.md` lists that Holi as invalid with the reason; `MEMORY.md` or `memory`
+refuses that Holi's sends and runs, its page's Soul and Memory tabs, and each memory command or
+save that touches the linked path, with a typed fault of kind `linked` that names it, while a
+command that reaches only the other one still works; a single note that is a link is left out of
+the topic list and of `search`, and `recall` of it refuses. Removing a row removes the entry of
+`.holi/holis` it was listed from: for a link that is the link, and what it points to stays. The
+call says whether the row was a link, and main refuses when the entry is now the other kind. See
+[ADR 0065](adr/0065-holi-follows-no-link-in-a-holi-folder.md).
+
 Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
 their own Holi's memory through the Holi commands. Main redacts newly added lines with the
 shared secret detector and checks final serialized size before atomic publication; existing
-occurrences already on disk stay unchanged. These best-effort credential-shape rules are not
+occurrences already on disk stay unchanged. A memory command answers the lines it redacted, as
+written, so a run can say a fact another way. These best-effort credential-shape rules are not
 universal data-loss prevention. This isolation is provider-dependent, not a sandbox: main
 relies on the job identity supplied by the CLI, cannot account for every lifecycle interval,
 and does not apply the memory rules to Pi. See [agent memory](features/agent-memory.md),
-[ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md) and
-[ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md).
+[ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md),
+[ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md) and
+[ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md).
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is

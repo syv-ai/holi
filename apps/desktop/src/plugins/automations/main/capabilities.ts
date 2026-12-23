@@ -150,7 +150,7 @@ export const scheduleCapabilities = (deps: ScheduleCapabilitiesDeps) => ({
     cli: { args: ['schedule'], summary: 'start a run of a schedule that is on, now' },
     params: refParams,
     run: async (ctx, { schedule }): Promise<RunRecord> => {
-      const record = await deps.scheduler.run(vaultOf(ctx), schedule)
+      const record = await deps.scheduler.run(vaultOf(ctx), schedule, ctx.door)
       if (record.outcome === 'failed') {
         throw new CapabilityError('UNAVAILABLE', record.message ?? 'The run did not start.')
       }

@@ -63,21 +63,31 @@ describe('managed provenance lifecycle', () => {
       makeClone(await makeRemote()),
     ])
     const remotes = ['one/repo', 'one/repo', 'two/repo']
-    const oids = await Promise.all(
-      roots.map(async (root, i) => {
-        const remote = remotes[i]!
-        await plainGit(root, ['remote', 'set-url', 'origin', `https://github.com/${remote}.git`])
-        const recorder = createManagedCommitProvenance({
-          file,
-          remote,
-          identity: () => ({ accountId: i + 1, generation: 1 }),
-          subscribed: async () => true,
-          subscribedNow: () => true,
-        })
-        await writeFile(join(root, 'same.md'), 'private document content\n')
-        return openRepo(root, { commitProvenance: recorder }).commitAll('managed', ['same.md'])
-      }),
-    )
+    const oids: Array<string | null> = []
+    const publications: Array<() => Promise<void>> = []
+    for (const [i, root] of roots.entries()) {
+      const remote = remotes[i]!
+      await plainGit(root, ['remote', 'set-url', 'origin', `https://github.com/${remote}.git`])
+      const recorder = createManagedCommitProvenance({
+        file,
+        remote,
+        identity: () => ({ accountId: i + 1, generation: 1 }),
+        subscribed: async () => true,
+        subscribedNow: () => true,
+      })
+      await writeFile(join(root, 'same.md'), 'private document content\n')
+      const oid = await openRepo(root, {
+        commitProvenance: {
+          begin: (path) => recorder.begin(path),
+          record: async (ticket, path, exact) => {
+            publications.push(() => recorder.record(ticket, path, exact))
+          },
+        },
+      }).commitAll('managed', ['same.md'])
+      expect(oid).toMatch(/^[0-9a-f]{40}$/)
+      oids.push(oid)
+    }
+    await Promise.all(publications.map((publish) => publish()))
     const text = await readFile(file, 'utf8')
     const records = JSON.parse(text).records as Array<{ oid: string; root: string; remote: string }>
     expect(records).toHaveLength(3)

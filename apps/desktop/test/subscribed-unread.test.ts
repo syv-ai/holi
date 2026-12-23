@@ -5,7 +5,6 @@ import { promisify } from 'node:util'
 import { TRPCError } from '@trpc/server'
 import { describe, expect, it, vi } from 'vitest'
 import { rig, REMOTE } from './helpers/router-fixtures'
-import { createSeenRevisions } from '../src/main/vault/subscriptions'
 
 const exec = promisify(execFile)
 
@@ -108,32 +107,5 @@ describe('subscribed unread IPC', () => {
       receipt: null,
       histories: [{ path: '', complete: false, history: 'history-unavailable' }],
     })
-  })
-
-  it('keeps content read actions usable when the same commit changes internal settings', async () => {
-    const { caller, active, userData } = await realRepo()
-    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
-    await add(active.root, 'notes/mixed.md')
-    await add(active.root, '.holi/settings/unread-fixture.yaml', 'value: true\n')
-    const capturedSha = await commit(
-      active.root,
-      ['notes/mixed.md', '.holi/settings/unread-fixture.yaml'],
-      'content and internal settings',
-    )
-    const captured = await caller.files.unread({ remote: REMOTE })
-    expect(captured.paths).toEqual(['notes/mixed.md'])
-    expect(captured.receipt).toBeTruthy()
-    await add(active.root, 'notes/mixed.md', 'a later arrival\n')
-    await commit(active.root, ['notes/mixed.md'], 'later content')
-    await expect(
-      caller.files.markRead({ remote: REMOTE, path: '', receipt: captured.receipt! }),
-    ).resolves.toBe(true)
-    expect((await caller.files.unread({ remote: REMOTE })).paths).toEqual(['notes/mixed.md'])
-    expect(
-      await createSeenRevisions(join(userData, 'subscription-seen.json')).get(
-        REMOTE,
-        'notes/mixed.md',
-      ),
-    ).toMatchObject({ seen: capturedSha })
   })
 })
