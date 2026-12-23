@@ -112,6 +112,10 @@ export function runRuleError(raw: string): string | null {
   return null
 }
 
+export function runRuleReasonText(reason: string): string {
+  return reason.replace(/`/g, '')
+}
+
 export function readAllowList(
   raw: unknown,
 ): { ok: true; allow: string[] } | { ok: false; error: string } {

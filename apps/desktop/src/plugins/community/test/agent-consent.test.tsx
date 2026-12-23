@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@/test/render'
+import { act, fireEvent, render, screen, within } from '@/test/render'
 import { Provider, createStore, useAtomValue, useSetAtom } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
@@ -58,7 +58,7 @@ const baseRow = (): PluginRow => ({
   cli: null,
   commandsNote: null,
   check: null,
-  agent: { allow: ['Read project notes'] },
+  agent: { allow: ['Read', 'Edit(notes/**)'] },
   agentApproval: { provider: 'claude', token: 'safe-reference-123', approved: false },
 })
 
@@ -158,4 +158,33 @@ test('development-folder plugins expose consent while running', async () => {
   const row = baseRow()
   openSettings(row)
   expect(await screen.findByRole('button', { name: 'Allow agent…' })).toBeInTheDocument()
+})
+
+test('a plugin with refused rules says so on its row and cannot be approved', async () => {
+  reset()
+  const row = baseRow()
+  const reason = 'The rule Edit is refused.'
+  row.agentApproval = {
+    provider: 'claude',
+    token: '',
+    approved: false,
+    error: reason,
+    refused: true,
+  }
+  openSettings(row)
+  const open = await screen.findByRole('button', { name: 'Allow agent…' })
+  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  fireEvent.click(open)
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByRole('alert')).toHaveTextContent(reason)
+  expect(within(dialog).getByRole('button', { name: 'Allow agent access' })).toBeDisabled()
+  expect(within(dialog).queryByText(/Approval reference/)).toBeNull()
+  expect(mocks.agentGrant).not.toHaveBeenCalled()
+})
+
+test('a plugin whose rules pass has no note on its row', async () => {
+  reset()
+  openSettings()
+  await screen.findByRole('button', { name: 'Allow agent…' })
+  expect(screen.queryByRole('alert')).toBeNull()
 })

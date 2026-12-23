@@ -229,6 +229,13 @@ export function PluginsSettings({
                   {row.commandsNote !== null && (
                     <span className="text-destructive"> {row.commandsNote}</span>
                   )}
+                  {row.agentApproval?.refused && (
+                    <span role="alert" className="text-destructive">
+                      {' '}
+                      Holi refuses its agent rules, so its background runs do not start until the
+                      plugin is updated.
+                    </span>
+                  )}
                   {row.syncError !== undefined && (
                     <span role="alert" className="text-destructive">
                       {' '}

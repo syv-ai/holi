@@ -9,6 +9,7 @@ export interface AgentDelegationGrant {
   token: string
   approved: boolean
   error?: string
+  refused?: true
 }
 interface PersistedGrant {
   fingerprint: string
@@ -63,6 +64,16 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     },
   )
   const keyFor = (id: string) => JSON.stringify([deps.root, deps.remote, id])
+  const idOf = (key: string): string | null => {
+    try {
+      const parts: unknown = JSON.parse(key)
+      if (!Array.isArray(parts) || parts.length !== 3) return null
+      const [root, remote, id] = parts
+      return root === deps.root && remote === deps.remote && typeof id === 'string' ? id : null
+    } catch {
+      return null
+    }
+  }
   const ownerFor = (id: string, fingerprint: string, nonce: string) =>
     `${deps.root}\0${deps.remote}\0${id}\0${fingerprint}\0${nonce}`
   const states = new Map<
@@ -86,8 +97,9 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     if (!snap) return null
     const provider = await deps.provider(deps.root)
     const rules = readAllowList(snap.allow)
-    if (!rules.ok) return { refused: rules.error, provider }
+    if (!rules.ok) return { ok: false as const, error: rules.error, provider }
     return {
+      ok: true as const,
       value: createHash('sha256')
         .update(
           stable([
@@ -107,7 +119,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
   }
   const fingerprint = async (id: string) => {
     const current = await inspect(id)
-    return current === null || 'refused' in current ? null : current
+    return current?.ok ? current : null
   }
   const runs = createCommunityAgentRuns({
     validate: async (owner) => {
@@ -187,8 +199,14 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     const inspected = await inspect(id)
     if (closed || generation !== generationFor(id))
       return { provider: '', token: '', approved: false, error: 'Plugin is not authorized to run.' }
-    if (inspected !== null && 'refused' in inspected)
-      return { provider: inspected.provider, token: '', approved: false, error: inspected.refused }
+    if (inspected !== null && !inspected.ok)
+      return {
+        provider: inspected.provider,
+        token: '',
+        approved: false,
+        error: inspected.error,
+        refused: true,
+      }
     const current = inspected
     const stored = (await file.read())[keyFor(id)]
     if (closed || generation !== generationFor(id))
@@ -311,6 +329,12 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
         persisted.fingerprint !== state.fingerprint
       )
         await revoke(id)
+    }
+    for (const key of Object.keys(await file.read())) {
+      const id = idOf(key)
+      if (id === null || states.has(id)) continue
+      const current = await inspect(id).catch(() => null)
+      if (current !== null && !current.ok) await revoke(id)
     }
   }
   const drainInstall = (id: string) => revoke(id)
