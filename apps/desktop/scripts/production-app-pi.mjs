@@ -145,6 +145,10 @@ export async function prepareProductionPi({
     readCompletedHistory({ cwd, conversationId, markers }) {
       return readCompletedHistory({ provider: 'pi', config, cwd, conversationId, markers })
     },
+    get pendingCompletionCount() {
+      return transport.pendingCompletionCount
+    },
+    releaseNextCompletion: () => transport.releaseNextCompletion(),
     get completedCount() {
       return transport.completedCount
     },

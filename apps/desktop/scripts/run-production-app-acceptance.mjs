@@ -1168,11 +1168,12 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
       'codex-banner',
       'codex-job-banner',
       'pi-banner',
+      'pi-rpc-job',
       'desktop-bootstrap',
     ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|claude-print-job|codex-inbox|codex-inbox-competing|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|claude-print-job|codex-inbox|codex-inbox-competing|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner|pi-rpc-job [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {

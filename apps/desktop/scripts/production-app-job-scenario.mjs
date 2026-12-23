@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, readFile, readdir, readlink, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { encodeScreencast } from './native-smoke-recording.mjs'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
@@ -186,7 +186,7 @@ export async function runProductionJobScenario({
   }
   const processes = () =>
     isPi
-      ? native.processBinding.list({ binding: true })
+      ? native.processBinding.list()
       : listNativeProcesses(
           {
             executable: native.executable,
@@ -229,6 +229,10 @@ export async function runProductionJobScenario({
   }
   const observeNative = async (vault, sessionId, requestIndex) => {
     if (isPi) {
+      await wait(
+        'held Pi RPC generation',
+        () => native.requests[requestIndex]?.admitted && native.pendingCompletionCount === 1,
+      )
       const identity = await wait('Pi RPC process admission', async () => {
         const row = (await sessions(vault.remote)).find(({ id }) => id === sessionId)
         if (!row) return null
@@ -630,7 +634,8 @@ export async function runProductionJobScenario({
     assert.match(await notify(alpha, alphaId, alphaTitle), /^(notified|added to the inbox)$/)
     const alphaEntry = await notice(alpha, alphaId, alphaTitle)
     await capture('alpha-active-job-notice')
-    const alphaNativeBeforeClick = await processes()
+    const alphaNativeBeforeClick = isPi ? [alphaNative] : await processes()
+    if (isPi) await checkNoTerminal(alpha, alphaNativeBeforeClick)
     await openInbox()
     result.jobs[0].activeRefusal = await clickNotice(
       alpha,
@@ -671,7 +676,7 @@ export async function runProductionJobScenario({
     assert.match(await notify(alpha, alphaId, completedTitle), /^(notified|added to the inbox)$/)
     const completedEntry = await notice(alpha, alphaId, completedTitle)
     await capture('alpha-completed-job-notice')
-    const alphaBaseline = await processes()
+    const alphaBaseline = isPi ? [alphaNative] : await processes()
     await openInbox()
     result.jobs[0].completedRefusal = await clickNotice(
       alpha,
@@ -788,6 +793,7 @@ export async function runProductionJobScenario({
       )
       assert.deepEqual(await terminals(alpha.remote), [])
       await capture('alpha-cross-vault-refusal')
+      if (isPi) await checkNoTerminal(alpha, [alphaNative])
       await desktop.capture(`${native.provider}-job-alpha-banner.png`)
     }
 
