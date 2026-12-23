@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { nextCronTime, type Cron } from '../src/cron'
 import {
   cronOfTrigger,
   describeScheduleWhen,
   dueRun,
   isScheduleFilePath,
+  latestDueRun,
   MIN_SCHEDULE_GAP_MINUTES,
   nextRun,
   ON_TIME_START_MINUTES,
@@ -151,6 +153,92 @@ describe('dueRun and nextRun', () => {
     expect(dueRun(once, at(2026, 10, 9, 15), at(2026, 10, 9, 16))).toBeNull()
     expect(nextRun(once, at(2026, 10, 9, 16))).toBeNull()
     expect(nextRun(every30, at(2026, 10, 8, 10, 1))).toEqual(at(2026, 10, 8, 10, 30))
+  })
+})
+
+describe('latestDueRun', () => {
+  const MINUTE = 60_000
+  const whenOf = (...lines: string[]) =>
+    def(file(`cron:\n${lines.map((line) => `  - '${line}'`).join('\n')}`)).when!
+  const crons = (when: ReturnType<typeof whenOf>): readonly Cron[] =>
+    when.kind === 'cron' ? when.crons : []
+
+  const onDay = (cron: Cron, d: Date): boolean => {
+    const byDate = cron.days.has(d.getDate())
+    const byWeekday = cron.weekdays.has(d.getDay())
+    if (cron.anyDay && cron.anyWeekday) return true
+    if (cron.anyDay) return byWeekday
+    if (cron.anyWeekday) return byDate
+    return byDate || byWeekday
+  }
+  const isMoment = (cron: Cron, d: Date): boolean =>
+    cron.minutes.has(d.getMinutes()) &&
+    cron.hours.has(d.getHours()) &&
+    cron.months.has(d.getMonth() + 1) &&
+    onDay(cron, d)
+  const scanned = (when: ReturnType<typeof whenOf>, since: Date, now: Date): Date | null => {
+    const last = Math.floor(now.getTime() / MINUTE) * MINUTE
+    for (let t = last; t > since.getTime(); t -= MINUTE) {
+      const d = new Date(t)
+      if (crons(when).some((cron) => isMoment(cron, d))) return d
+    }
+    return null
+  }
+
+  const SCHEDULES = [
+    ['*/5 * * * *'],
+    ['0 9 * * 1'],
+    ['0 9 * * *', '1 9 * * *', '30 17 * * 5'],
+    ['*/5 * 1 1 *'],
+    ['15 3 10 7 *', '0 0 29 2 *'],
+  ]
+  const WINDOWS: [string, Date, Date][] = [
+    ['under a minute', at(2026, 7, 14, 9, 0), new Date(2026, 6, 14, 9, 0, 40)],
+    ['an hour', at(2026, 7, 14, 8, 7), at(2026, 7, 14, 9, 7)],
+    ['up to a moment', at(2026, 7, 13, 9, 0), at(2026, 7, 14, 9, 0)],
+    ['from a moment', at(2026, 7, 14, 9, 0), at(2026, 7, 14, 9, 4)],
+    ['three weeks', at(2026, 1, 2, 23, 58), at(2026, 1, 23, 11, 13)],
+    ['half a year back to January', at(2026, 1, 1, 12, 0), at(2026, 7, 20, 3, 31)],
+  ]
+
+  it.each(SCHEDULES.flatMap((lines) => WINDOWS.map((window) => [lines, ...window] as const)))(
+    'finds what a scan of every minute finds: %j over %s',
+    (lines, _, since, now) => {
+      const when = whenOf(...lines)
+      expect(latestDueRun(when, since, now)).toEqual(scanned(when, since, now))
+    },
+  )
+
+  it('is nothing when no moment has passed, or the clock is behind the last check', () => {
+    const daily = whenOf('0 9 * * *')
+    expect(latestDueRun(daily, at(2026, 7, 14, 9, 0), at(2026, 7, 15, 8, 59))).toBeNull()
+    expect(latestDueRun(daily, at(2026, 7, 15, 10, 0), at(2026, 7, 14, 10, 0))).toBeNull()
+  })
+
+  it('is a one-off time once it has passed', () => {
+    const once = def(file('at: "2026-07-14T15:00"')).when!
+    expect(latestDueRun(once, at(2026, 7, 14, 14), at(2026, 7, 17, 15))).toEqual(
+      at(2026, 7, 14, 15),
+    )
+    expect(latestDueRun(once, at(2026, 7, 14, 15), at(2026, 7, 17, 15))).toBeNull()
+  })
+
+  it('asks for a next time about once per halving of the time away, for each line', () => {
+    const YEARS_AWAY = 3
+    const QUESTIONS_IN_A_REPEATED_HOUR = 14
+    const lines = ['*/5 * * 1-6 *', '*/5 * * * *', '0 9 * * 1', '0 0 29 2 *', '30 6 1 * *']
+    const when = whenOf(...lines)
+    const since = at(2026, 7, 1, 10, 1)
+    const now = at(2026 + YEARS_AWAY, 12, 31, 22, 0)
+    let asked = 0
+    const counting: typeof nextCronTime = (cron, after) => {
+      asked++
+      return nextCronTime(cron, after)
+    }
+    const found = latestDueRun(when, since, now, counting)
+    const halvings = Math.ceil(Math.log2((now.getTime() - since.getTime()) / MINUTE))
+    expect(found).toEqual(at(2026 + YEARS_AWAY, 12, 31, 22, 0))
+    expect(asked).toBeLessThanOrEqual(lines.length * (halvings + 2 + QUESTIONS_IN_A_REPEATED_HOUR))
   })
 })
 
