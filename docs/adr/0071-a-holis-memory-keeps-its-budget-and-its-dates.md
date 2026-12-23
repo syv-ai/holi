@@ -114,24 +114,29 @@ first. A topic note has no budget and no archive, as before.
 **A line moves only when moving can bring the memory within its budget.** `fitMemoryBudget`
 first measures the lines it never moves: lines without a date and the line it keeps. When those
 alone are over the budget it moves nothing and answers `over`. Otherwise it moves struck lines,
-then expired ones, then the oldest, until the file is within the budget. A command's answer
-carries this as `overBudget`, and the CLI prints one line for it.
+then expired ones, then the oldest, until the file is within the budget.
+
+**An answer says when the memory is over its budget.** `overBudget` is true when `MEMORY.md` is
+over its budget after the command, and the CLI prints one line for it. That includes
+`already remembered` and `forget`, which measure the file and move nothing. It is false in the
+answers for a topic note, which has no budget.
 
 **A run loads the newest lines.** `loadedMemory` counts from the bottom and keeps whole lines
 while they fit both limits. The count of lines that did not load is of the lines above them.
 
-**The line a command wrote or confirmed is among the lines that load.** A memory within its
-budget loads whole. In one that is over, `fitMemoryBudget` puts the line it keeps last when it
-would not load where it is, which is the new line of a `revise` above more of a person's lines
-than load. `remember` of a fact whose dated line is in the file and does not load moves that line
-last, as it stands, and says so.
+**The line a command wrote or confirmed is among the lines that load**, except when the write merges
+the lines of a split key block (known limits). A memory within its budget loads every line that has
+not expired. In one that is over, `fitMemoryBudget` puts the line it keeps last when it would not
+load where it is, which is the new line of a `revise` above more of a person's lines than load.
+`remember` of a fact whose dated line is in the file and does not load moves that line last, as it
+stands, and says so.
 
 **An expired line does not load.** A line whose `until` is before today is left out of what
 `loadedMemory` keeps, and is not counted as a line that did not load. Today is the clock
 `createHolis` is given, as the day of this machine. The line stays in the file, and `search` and
 `recall` still show it. This holds for a person's line that ends in ` · until <date>` too. The
-budget moves an expired dated line to the archive ahead of live ones; a person's undated line it
-never moves.
+budget moves an expired dated line to the archive ahead of live ones. It never archives a person's
+undated line, and moves one last only when it takes that line for the run's own (known limits).
 
 **`until` is a day on the calendar, today or later.** `memoryEntry` refuses any other. It reads
 the date off the line it built, so a fact whose own text ends in ` · until <date>` is held to the
@@ -148,10 +153,10 @@ compares the fact, and looks at the lines of it that are not struck:
   the fact that is not struck is removed and the new line is added last, with today's date. The
   `until` may be the flag or the end of the fact's own text; the answer names the one the line
   got.
-- Without one, when no line of the fact loads: a dated line of it that is past its `until` is
-  removed and the fact is written anew, last and without an `until`. A dated line of it that is
-  only above the lines that load is moved last unchanged.
-- A person's undated line with the same fact is never removed or moved. When it does not hold
+- Without one, when no line of the fact loads: the last dated line of it that has not expired is
+  moved last unchanged, and an expired line of it stays where it is. When every dated line of it
+  is past its `until`, those are removed and the fact is written anew, last and without an `until`.
+- This rule never removes or moves a person's undated line with the same fact. When it does not hold
   the fact as above, the new line is added beside it.
 
 In a topic note nothing is loaded, so every line that is not struck counts as one that loads.
@@ -199,8 +204,8 @@ writes or confirms it.
 
 A memory that a person's lines hold over the budget is no longer emptied of its dated facts by
 each write. It grows by every fact remembered until it reaches the file limit, and then
-`remember` and `revise` refuse with kind `full`. Each answer says the memory is over its budget; only a
-person can shorten it.
+`remember` and `revise` refuse with kind `full`. Each answer for `MEMORY.md` says the memory is over
+its budget. `forget` shortens it by a dated line; only a person can bring it within the budget.
 
 An expired line that has not been archived takes a line of the file and none of the prompt. The
 page counts lines of the file, so it can show a memory as fuller than what loads. A memory whose
@@ -209,10 +214,11 @@ every line is expired reads as empty in the prompt.
 A fact that has expired is made to load again by remembering it: its expired dated line is
 removed, not struck and not archived. Git has it.
 
-A run can no longer change a line without a date, in `MEMORY.md` or a topic note. A person does
-that on the Holi's page or in the file. A dated line is a fact to the commands whoever typed it:
-`revise` and `forget` change it, the budget archives it, and a `remember` with another `until`
-replaces it.
+`revise` and `forget` no longer match a line without a date, in `MEMORY.md` or a topic note. A
+person changes one on the Holi's page or in the file. A run's write can still take one away: when it
+redacts a key block split over lines, the lines between the halves go into the marker. A dated line
+is a fact to the commands whoever typed it: `revise` and `forget` change it, the budget archives it,
+and a `remember` with another `until` replaces it.
 
 A fact that holds `~~` is shown with it on the Holi's page, where the page dropped every `~~`
 before, and a line a person struck by hand shows without its closing `~~` as before.
@@ -232,6 +238,14 @@ Known limits:
 - A dated line longer than the byte budget does not load wherever it stands, so moving it last
   does not make it load.
 - When the write's redaction changed lines on both sides of the run's own line, its place is not
-  known (ADR 0068). The budget then keeps the line at the place the command gave.
+  known (ADR 0068). This takes a write that merges the lines of a split key block. The budget then
+  keeps the line at the place the command gave, which can be another one: the run's own line may
+  then stay above the lines that load, or go to the archive, and a person's undated line may be
+  moved last.
+- A key block split over several lines is redacted as one text, with every line between its halves,
+  the run's new line among them. Key blocks split over lines are
+  [issue #1489](https://github.com/syv-ai/holi/issues/1489).
+- The budget is fitted after redaction. A credential already in plain on disk stays in its
+  untouched line, where one moved to the archive would have been redacted.
 - `isMemoryFact`, the pattern for a dated line and the pattern for a struck one each spell a part
   of the line's grammar. They are beside each other in `holi-memory.ts` and agree.

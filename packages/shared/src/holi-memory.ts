@@ -238,6 +238,8 @@ function overBudget(list: readonly string[]): boolean {
   return list.length > MEMORY_MAX_LINES || bytesOf(join(list)) > MEMORY_MAX_BYTES
 }
 
+export const memoryOverBudget = (text: string): boolean => overBudget(lines(text))
+
 export function fitMemoryBudget(
   text: string,
   keep: number | undefined,

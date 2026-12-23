@@ -127,7 +127,7 @@ const REDACTED_NEXT =
   'What looked like a credential in your fact was replaced before the line was saved. If it was none, say it another way with revise.'
 
 const OVER_BUDGET =
-  'MEMORY.md is over its budget by lines these commands do not move, so nothing was archived and only its newest lines load. A person shortens it.'
+  'MEMORY.md is over its budget, so a run loads only the newest lines that fit. This command archived nothing. When lines without a date hold it there, a person shortens it.'
 
 const memoryWriteLines = ({ said, redacted, more, rephrase, overBudget }: MemoryWrite): string =>
   [

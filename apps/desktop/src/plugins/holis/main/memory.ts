@@ -15,6 +15,7 @@ import {
   memoryDate,
   memoryDayAfter,
   memoryEntry,
+  memoryOverBudget,
   MemoryRuleError,
   redactAddedLines,
   redactSecrets,
@@ -470,7 +471,9 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
           args.topic === undefined ? date : undefined,
         )
         const said = SAID[outcome](until)
-        if (outcome === 'held') return memoryWrite(said, [])
+        if (outcome === 'held') {
+          return memoryWrite(said, [], null, args.topic === undefined && memoryOverBudget(before))
+        }
         const added = { index: lastLine(text), redacted: redacted && outcome !== 'moved' }
         if (args.topic !== undefined) {
           const written = await writeMemory(root, path, text, before, added)
@@ -546,6 +549,8 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
         return memoryWrite(
           `forgot: ${fenceNotes(removed, file, '')}`,
           written.redacted.map((line) => ({ file, ...line })),
+          null,
+          args.topic === undefined && memoryOverBudget(written.text),
         )
       } catch (err) {
         return fail(err)

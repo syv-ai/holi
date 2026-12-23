@@ -846,6 +846,15 @@ describe('memory', () => {
     })
   })
 
+  it('says the memory is over its budget when a fact is held or forgotten, until it is not', async () => {
+    const facts = Array.from({ length: MEMORY_MAX_LINES + 2 }, (_, n) => `- 2026-09-01 · fact ${n}`)
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL, memory: `${facts.join('\n')}\n` })
+    const held = await remember(root, dir, { fact: 'fact 150' }, today)
+    const over = await forget(root, dir, { find: 'fact 150' })
+    const within = await forget(root, dir, { find: 'fact 151' })
+    expect([held, over, within].map((answer) => answer.overBudget)).toEqual([true, true, false])
+  })
+
   it('leaves the last day of a held fact alone unless another is given', async () => {
     const line = '- 2026-10-01 · Deploys are frozen · until 2026-11-01'
     await writeHoli({ yaml: PROPOSAL, soul: SOUL, memory: `${line}\n` })
