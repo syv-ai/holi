@@ -109,6 +109,7 @@ describe('Holi files', () => {
     expect(holiAccepts(p, vaultRelPath('kunder/2026/nordlys.md'))).toBe(true)
     expect(holiAccepts(p, vaultRelPath('Notes/nordlys.md'))).toBe(false)
     expect(globToRegExp('*.md').test('a/b.md')).toBe(false)
+    expect(holiAccepts(p, vaultRelPath('kunder/sub\nfolder/a\u2028b.md'))).toBe(true)
     expect(globToRegExp('Meetings/*.md').test('Meetings/x.md')).toBe(true)
   })
 

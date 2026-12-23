@@ -71,7 +71,9 @@ account ids and a sender's address, after its own cut to 100 characters, which i
 budget of its one line and never splits a character written as two code units.
 
 It is not Holi's only way of writing a path for a run: the vault's prompt hook has its
-own, described above, and a Holi's memory blocks percent-encode file names.
+own, described above, a Holi's memory blocks percent-encode file names, and a document
+sent to a Holi is written by `quoteExactIdentifier`
+([ADR 0066](0066-a-document-sent-to-a-holi-is-a-file-in-the-vault.md)).
 
 `isWholeIdentifier` beside it answers whether the rule would leave a value as it is.
 

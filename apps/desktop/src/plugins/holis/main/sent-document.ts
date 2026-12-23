@@ -9,12 +9,12 @@ export type SentDocument = VaultRelPath & { readonly [sent]: true }
 
 const LONGEST_PATH = 4096
 
-const RENAME =
-  'send a path relative to the vault with / between folders; a file whose name holds a backslash, or starts with a letter and a colon at the top of the vault, has to be renamed first'
-
 export async function sentDocument(root: string, path: string): Promise<SentDocument> {
   if (path.length > LONGEST_PATH || !isVaultPath(path)) {
-    throw new CapabilityError('BAD_REQUEST', 'That is not a path this vault can hold.', RENAME)
+    throw new CapabilityError(
+      'BAD_REQUEST',
+      'That is not a path this vault can hold. If a file or folder on the way has a backslash in its name, or the top one starts with a letter and a colon, rename it and send again.',
+    )
   }
   const abs = await exactPath(root, path)
   const info = abs === null ? null : await lstat(abs).catch(() => null)

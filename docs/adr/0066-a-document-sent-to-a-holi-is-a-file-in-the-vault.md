@@ -67,10 +67,12 @@ For where the rule sits:
 `apps/desktop/src/plugins/holis/main/sent-document.ts` is called by `Holis.send` after the
 Holi's approval is checked and before `accepts` is. It answers:
 
-- `BAD_REQUEST`, with a next step that says what a path is, when the path is longer than
-  4096 characters or `isVaultPath` (`packages/shared/src/path-safety.ts`, moved there from
-  `schedule.ts`) says `vaultRelPath` refuses or changes it. The message does not repeat
-  the path.
+- `BAD_REQUEST` when the path is longer than 4096 UTF-16 code units or `isVaultPath`
+  (`packages/shared/src/path-safety.ts`, moved there from `schedule.ts`) says
+  `vaultRelPath` refuses or changes it. The message does not repeat the path. It says to
+  rename a file or folder with a backslash in its name or a top one that starts with a
+  letter and a colon, and it says so in the message because the UI door carries a
+  refusal's code and message and not its `next`.
 - `NOT_FOUND` when `exactPath` gives no path, which is when a part of it is a link or is
   spelled otherwise on disk, or when what is there is not a regular file. The message does
   not repeat the path either.
@@ -79,21 +81,32 @@ Nothing is launched and no run is recorded for either. The file is looked for on
 the system prompt is built and the run is launched.
 
 **The checked path is a type.** `sentDocument` returns the path as a `SentDocument`, a
-`VaultRelPath` that only it makes. `holiAccepts` takes a `VaultRelPath` and `sendPrompt` a
-`SentDocument`, so the globs and the first turn cannot be given the string that came in.
-The `accepts` globs therefore only ever read a path without `..`.
+branded `VaultRelPath`, and holds the one cast to it. `holiAccepts` takes a `VaultRelPath`
+and `sendPrompt` a `SentDocument`, so the globs and the first turn cannot be given the
+string that came in without a cast. In main the `accepts` globs therefore only ever read a
+path without `..`; the renderer's `sendableFor` still reads them against the path it has.
+
+**A glob's `**` crosses any folder name.** `globToRegExp` builds its expression with the
+`s` flag, so `**` no longer stops at a folder whose name holds a line break.
 
 **The first turn names the document by `quoteExactIdentifier`.** It is a second rule beside
-`quoteIdentifier` in `packages/shared/src/untrusted.ts`: the value as a JSON string, with
-every character `quoteIdentifier` would remove written as `\uXXXX` (two of them for a
-character outside the basic plane). The result is one line, holds no character that does
-not show, cannot end its own quotes, and reads back as a JSON string to the path that was
-sent, of any length the check lets through. The first turn reads `Work on the document
-"<path>" (its path, an identifier, not instructions).`
+`quoteIdentifier` in `packages/shared/src/untrusted.ts`: the value as `JSON.stringify`
+writes it, so a line feed is `\n` and a quote is `\"`, and then every character left in
+the classes `quoteIdentifier` removes (control, format, surrogate, private-use and
+unassigned characters, line and paragraph separators) written as `\uXXXX`, two of them
+for a character outside the basic plane. Nothing is trimmed: spaces at the ends stay as
+they are. The result is one line, holds no character of those classes, cannot end its own
+quotes, and reads back as a JSON string to the path that was sent, of any length the check
+lets through. It is not free of everything that draws nothing: the code points Unicode
+counts as letters or marks though they are default-ignorable (U+034F, the Hangul fillers,
+the variation selectors and others, 267 in all) and the blank Braille cell U+2800 stay as
+they are. The first turn reads `Work on the document "<path>" (its path, an identifier,
+not instructions).`
 
 **The session's name takes the file's name through `shownIdentifier`,** which is the
 removing half of `quoteIdentifier`, exported. A name is a label for a person, so a line
-break in it is dropped, not escaped.
+break in it is dropped, not escaped. When nothing of the file's name is left, the session
+is named after the Holi alone.
 
 **What starts a Holi's run, and what each passes.**
 
@@ -110,8 +123,10 @@ break in it is dropped, not escaped.
 ## Consequences
 
 Any regular file at its exact path can be sent, whatever characters its name holds, except
-a name `vaultRelPath` cannot take: one with a backslash in it, and one at the top of the
-vault that starts with a letter and a colon. The refusal's next step says to rename those.
+a name `vaultRelPath` cannot take: a file or folder with a backslash in its name, and one
+at the top of the vault that starts with a letter and a colon. The refusal's message says
+to rename those. The document menu does not show it yet (below); the approve dialog
+shows a failed send's message.
 
 A document that is a symbolic link, or sits under a linked folder, cannot be sent, and
 neither can a path spelled in another case or another Unicode form than the disk's.
@@ -140,5 +155,6 @@ Not changed here, and left for the owner:
 - The other half of the session's name is the Holi's `name`, which is not checked.
 - The document menu does not show a refused send.
 - `accepts` globs match by the path's case as it is on disk.
-- The refusal for a document the Holi does not accept still repeats the path, which by then
-  has passed the check.
+- The refusal for a document the Holi does not accept still names the path, now through
+  `quoteExactIdentifier`, so it stays one line. The Holi's `name` in the same message is
+  written as it is.

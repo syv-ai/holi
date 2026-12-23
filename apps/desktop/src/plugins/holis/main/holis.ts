@@ -611,7 +611,10 @@ export function createHolis(deps: HolisDeps): Holis {
       const identity = identityOf(vault.remote, entry.path)
       const path = await sentDocument(vault.root, sent)
       if (!holiAccepts(def, path)) {
-        throw new CapabilityError('BAD_REQUEST', `${def.name} does not take ${path}.`)
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          `${def.name} does not take ${quoteExactIdentifier(path)}.`,
+        )
       }
       if (sending.has(entry.path)) {
         throw new CapabilityError('BAD_REQUEST', `${def.name} is starting already.`)
@@ -625,7 +628,7 @@ export function createHolis(deps: HolisDeps): Holis {
           throw new CapabilityError('UNAVAILABLE', 'This Holi activation has stopped.')
         }
         const res = await deps.launch({
-          name: `${def.name} · ${base}`,
+          name: base === '' ? def.name : `${def.name} · ${base}`,
           prompt: sendPrompt(path),
           provider,
           ...(model === undefined ? {} : { model }),

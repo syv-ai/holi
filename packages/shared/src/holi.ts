@@ -275,7 +275,7 @@ export function globToRegExp(glob: string): RegExp {
     else if (c === '?') out += '[^/]'
     else out += c.replace(/[.+^${}()|[\]\\]/g, '\\$&')
   }
-  return new RegExp(`^${out}$`)
+  return new RegExp(`^${out}$`, 's')
 }
 
 export function holiSoul(def: HoliDef, soulText: string | null): string {

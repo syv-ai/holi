@@ -388,8 +388,8 @@ lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-ident
 
 A document sent to a Holi is checked in main before anything reads it: `holis.send` starts
 a run only for a path that is exactly a vault path and a regular file reached through no
-link, and writes it into the first turn through `quoteExactIdentifier`, which escapes what
-`quoteIdentifier` removes. See
+link, and writes it into the first turn through `quoteExactIdentifier`, which escapes the
+characters `quoteIdentifier` removes and trims nothing. See
 [ADR 0066](adr/0066-a-document-sent-to-a-holi-is-a-file-in-the-vault.md).
 
 ### Plugins
