@@ -2,7 +2,6 @@ import {
   appBundleOf,
   isAppPrivatePath,
   isLocalOnlyPath,
-  MIN_SCHEDULE_GAP_MINUTES,
   momentFireAt,
   quoteIdentifier,
   triggerHears,
@@ -58,8 +57,8 @@ export interface TriggerRouter {
   ): Partial<Record<MomentSource, number>>
   running(path: string, working: boolean): void
   settle(path: string, span: { from: number; to: number } | null, now: number): number
-  due(path: string, now: number, lastStarted: number | null): Batch | null
-  take(path: string): void
+  due(path: string, now: number): boolean
+  take(path: string): Batch
   reset(path: string): void
   keep(paths: ReadonlySet<string>): void
 }
@@ -205,17 +204,15 @@ export function createTriggerRouter(): TriggerRouter {
       return held
     },
 
-    due(path, now, lastStarted) {
+    due(path, now) {
       const batch = held.get(path)
-      if (batch === undefined || now - batch.first < BATCH_MS) return null
-      if (lastStarted !== null && now - lastStarted < MIN_SCHEDULE_GAP_MINUTES * 60_000) {
-        return null
-      }
-      return { causes: [...batch.causes.values()] }
+      return batch !== undefined && now - batch.first >= BATCH_MS
     },
 
     take(path) {
+      const batch = held.get(path)
       held.delete(path)
+      return { causes: [...(batch?.causes.values() ?? [])] }
     },
 
     reset(path) {
