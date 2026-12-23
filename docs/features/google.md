@@ -320,7 +320,8 @@ The mail-state and send-consent decisions are recorded in
   without sending it. Quitting Holi with mail scheduled asks nothing: what came due meanwhile is
   held as missed at the next start. Removing the vault, turning the Google plugin off or
   quitting while a check runs cancels its wait for a token and its draft read, and the message stays
-  scheduled. A token refresh other work shares still finishes and is stored. A send already
+  scheduled; one that was already due is then held as missed at the next start. A token refresh
+  other work shares goes on, and is stored if Holi keeps running; quitting does not wait for it. A send already
   handed to the network is never cancelled: stopping waits for its answer, up to its 20 second
   limit, and records the outcome. Scheduling stores a fingerprint of
   the draft (sender, recipients, subject, bodies, thread, attachments), and the draft is read
