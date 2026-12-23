@@ -325,6 +325,19 @@ too; installation consent never implies delegation consent. Native permission pr
 Claude Code receives these allow rules, Codex receives its existing job permission rules, and Pi
 does not enforce these declarations as tool restrictions; its approval dialog says so.
 
+The rules are read by the check a Holi's and a schedule's `allow` gets (`readAllowList`,
+[ADR 0051](../adr/0051-one-shared-check-for-allow-rules.md)): a write rule begins with a folder's
+name, as `Edit(digests/**)`, and a shell rule names its command, as `Bash(git log:*)`. A plugin
+cannot ask to write a file type wherever it lies (`Edit(*.meeting)`) or one file by a bare name
+(`Edit(Digest.md)`). A plugin with a rule the check refuses still installs and runs, but cannot be
+approved: its row in Settings says its rules are refused, the dialog shows the reason, its serve
+process gets no agent route and none of its runs start, whatever the provider. A grant stored for
+those rules is removed.
+
+Codex takes less: a job starts only with read tools and `Edit(folder/**)` rules. Any other rule,
+every shell rule included, is approved here and makes the run fail when it starts on Codex.
+See [ADR 0063](../adr/0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md).
+
 A machine-private grant in `userData/plugin-agent-consent.json` is bound to the vault, installation,
 manifest and pin snapshot, declaration and configured provider. A changed identity requires approval
 again. Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
@@ -335,9 +348,12 @@ An approved plugin's Holi-launched **serve process** receives `HOLI_AGENT_URL` a
 `HOLI_AGENT_TOKEN`. Setup and readiness checks do not. POST JSON to that URL with the token in
 `X-Holi-Plugin-Token`:
 
-- `{"method":"start","prompt":"Write today's digest into Digest.md","name":"Daily digest"}`
+- `{"method":"start","prompt":"Write today's digest into digests/","name":"Daily digest"}`
 - `{"method":"list"}`
 - `{"method":"stop","id":"<owned run id>"}`
+
+With `"agent": { "allow": ["Read", "Edit(digests/**)"] }` that run may read the vault and write
+under `digests/` without asking, and both rules are ones a Codex job starts with.
 
 The JSON reply is a run record, or an array for list: `id`, `provider`, `name`, `state` and an
 optional `error`. The ID is plugin-owned, not the underlying agent session ID. Requests cannot
