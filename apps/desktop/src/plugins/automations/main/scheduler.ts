@@ -135,6 +135,33 @@ export interface ScheduleSummary {
   live?: { id: string; state: SessionSummary['state'] }
 }
 
+const stamp = (raw: unknown): raw is string =>
+  typeof raw === 'string' && !Number.isNaN(Date.parse(raw))
+
+const textOrAbsent = (raw: unknown): boolean => raw === undefined || typeof raw === 'string'
+
+const RUN_TRIGGERS: readonly unknown[] = ['schedule', 'manual', 'event'] satisfies RunTrigger[]
+const RUN_OUTCOMES: readonly unknown[] = [
+  'started',
+  'skipped',
+  'failed',
+] satisfies RunRecord['outcome'][]
+
+function isRunRecord(raw: unknown): raw is RunRecord {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const r = raw as Record<string, unknown>
+  return (
+    stamp(r['at']) &&
+    RUN_TRIGGERS.includes(r['trigger']) &&
+    RUN_OUTCOMES.includes(r['outcome']) &&
+    textOrAbsent(r['jobId']) &&
+    textOrAbsent(r['message']) &&
+    textOrAbsent(r['cause']) &&
+    (r['finishedAt'] === undefined || stamp(r['finishedAt'])) &&
+    (r['kept'] === undefined || r['kept'] === true)
+  )
+}
+
 export function parseSchedulesFile(raw: unknown): SchedulesFile {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const out: SchedulesFile = {}
@@ -144,19 +171,11 @@ export function parseSchedulesFile(raw: unknown): SchedulesFile {
     for (const [path, value] of Object.entries(vault as Record<string, unknown>)) {
       if (value === null || typeof value !== 'object') continue
       const v = value as Record<string, unknown>
-      const runs = Array.isArray(v['runs'])
-        ? (v['runs'] as unknown[]).filter(
-            (r): r is RunRecord =>
-              r !== null &&
-              typeof r === 'object' &&
-              typeof (r as RunRecord).at === 'string' &&
-              typeof (r as RunRecord).outcome === 'string',
-          )
-        : []
+      const runs = Array.isArray(v['runs']) ? (v['runs'] as unknown[]).filter(isRunRecord) : []
       schedules[path] = {
         ...(typeof v['approved'] === 'string' ? { approved: v['approved'] } : {}),
-        ...(typeof v['approvedAt'] === 'string' ? { approvedAt: v['approvedAt'] } : {}),
-        ...(typeof v['lastRun'] === 'string' ? { lastRun: v['lastRun'] } : {}),
+        ...(stamp(v['approvedAt']) ? { approvedAt: v['approvedAt'] } : {}),
+        ...(stamp(v['lastRun']) ? { lastRun: v['lastRun'] } : {}),
         ...momentsSinceOf(v['momentsSince']),
         runs,
       }
@@ -171,9 +190,9 @@ function momentsSinceOf(raw: unknown): Pick<ScheduleState, 'momentsSince'> {
   const r = raw as Record<string, unknown>
   const out: Partial<Record<MomentSource, string>> = {}
   const task = r['task']
-  if (typeof task === 'string') out['task'] = task
+  if (stamp(task)) out['task'] = task
   for (const [source, value] of Object.entries(r)) {
-    if (source.startsWith('calendar:') && typeof value === 'string')
+    if (source.startsWith('calendar:') && stamp(value))
       (out as Record<string, string>)[source] = value
   }
   return { momentsSince: out }

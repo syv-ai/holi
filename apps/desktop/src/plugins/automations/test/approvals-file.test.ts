@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { createScheduler, type Scheduler } from '../main/scheduler'
+import { createScheduler, parseSchedulesFile, type Scheduler } from '../main/scheduler'
 import { schedulesStore } from '../main/store'
 
 const vault = () => ({ remote: 'ada/notes', root })
@@ -10,7 +10,7 @@ const OTHER_VAULT = {
   'ada/other': {
     '.holi/schedules/digest.md': {
       approved: 'a1b2',
-      runs: [{ at: '2026-12-21T08:00:00.000Z', outcome: 'ran' }],
+      runs: [{ at: '2026-12-21T08:00:00.000Z', trigger: 'schedule', outcome: 'started' }],
     },
   },
 }
@@ -105,4 +105,43 @@ it('removes no automation while its approvals cannot be read', async () => {
   await expect(scheduler.remove(vault(), 'inbox')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
 
   expect((await stat(join(root, '.holi/schedules/inbox.local.md'))).isFile()).toBe(true)
+})
+
+it('keeps of a stored automation only the runs and times it can read', () => {
+  const run = {
+    at: '2026-12-21T08:00:00.000Z',
+    trigger: 'manual',
+    outcome: 'started',
+    jobId: 'job1',
+    finishedAt: '2026-12-21T08:04:00.000Z',
+    kept: true,
+  }
+  const parsed = parseSchedulesFile({
+    'ada/notes': {
+      'a.local.md': {
+        approved: 'a1b2',
+        approvedAt: 'yesterday',
+        lastRun: 7,
+        momentsSince: { task: 'soon', 'calendar:a': run.at },
+        runs: [
+          run,
+          { ...run, at: 'not a time' },
+          { ...run, trigger: 'whim' },
+          { ...run, outcome: 'ran' },
+          { ...run, jobId: 5 },
+          { ...run, message: { text: 'no' } },
+          { ...run, cause: ['file'] },
+          { ...run, finishedAt: 'later' },
+          { ...run, kept: 'yes' },
+          [run],
+        ],
+      },
+    },
+  })
+
+  expect(parsed).toEqual({
+    'ada/notes': {
+      'a.local.md': { approved: 'a1b2', momentsSince: { 'calendar:a': run.at }, runs: [run] },
+    },
+  })
 })
