@@ -117,6 +117,7 @@ Not changed here:
   is longer does not exist as told.
 - A Holi's send puts the document's path in its first turn as `Work on <path>.`, unquoted,
   and the path is taken from the UI door without `vaultRelPath`.
-- `holi schedules list` prints each schedule's slug, `name` and error to a run that asks,
-  tab-separated and unquoted, for invalid files too.
-- The error for a schedule file without `.local.` repeats the file's name.
+
+Changed since, and described in `docs/architecture.md`: `holi schedules list` writes each
+schedule's slug, `name` and error quoted and on one line, and the error for a schedule file
+without `.local.` writes the file's name by this rule.

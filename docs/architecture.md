@@ -385,10 +385,24 @@ A name in an automation's first turn is a quoted identifier: the scheduler write
 schedule's path and what triggered a run through `quoteIdentifier`
 (`packages/shared/src/untrusted.ts`), and a schedule file whose name that rule would alter
 lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-identifier.md).
-`holi schedules list` writes a schedule's slug, `name` and error by the same rule, and so does
-an error that repeats a schedule file's name. Schedule files are read and written through
-`exactPath`, so a `.holi/schedules` folder or a schedule file that is a link is neither listed
-nor saved to.
+`holi schedules list` writes each row on one line: the slug as a JSON string that reads back
+to the exact slug, with every character that does not show written as an escape
+(`quoteExactly`), `name` by the rule above, and the error or the time as a JSON string of one
+line (`oneLine`). An error of `schedules.enable`, `schedules.run` or `schedules.remove` that
+repeats a schedule's path or `name` writes it by the rule above, and the reason after
+`cannot run:` on one line. An error that repeats the path the caller sent (`No schedule`,
+`is gone`, `is not an automation's file`) repeats it as it came.
+
+The scheduler reaches `.holi/schedules` only by that exact path (`schedulePath` in
+`automations/main/schedule-path.ts`, on `exactPath`). When a symbolic link is on the way, or
+the disk stores the folder under another spelling (`.holi/Schedules` on a disk that ignores
+case), the list holds one invalid row for the folder with a `fault` of `linked`, `spelled` or
+`unreadable`, the row's error names the spelling on disk, the clock logs once that no
+automation runs, and nothing is read, saved or removed there. Inside the folder a file is
+listed only when `lstat` finds a regular file, so a file that is a symbolic link is not listed;
+`schedules.save` asks `schedulePath` for the file it writes and refuses with the same three
+reasons. A hard link is a regular file and is read and written like one. The check and the
+write are two steps: a folder or file swapped for a link between them is written through.
 
 ### Plugins
 
