@@ -233,7 +233,7 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
                   variant="destructive"
                   onClick={() => {
                     if (remote === null) return
-                    void holiCap.remove(remote, { holi: holi.id }).then(
+                    void holiCap.remove(remote, { holi: holi.id, link: holi.link === true }).then(
                       () => close(null),
                       (err: unknown) => onError(failed(err).message),
                     )

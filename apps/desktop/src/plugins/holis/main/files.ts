@@ -3,7 +3,13 @@ import { constants, createReadStream } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import { copyFile, lstat, mkdir, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { MEMORY_ARCHIVE, MEMORY_FILE, MEMORY_TOPICS_DIR, vaultRelPath } from '@holi/shared'
+import {
+  HOLIS_DIR,
+  MEMORY_ARCHIVE,
+  MEMORY_FILE,
+  MEMORY_TOPICS_DIR,
+  vaultRelPath,
+} from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
 import { CapabilityError, writeAtomic } from '../../../main/plugin-api'
 
@@ -14,9 +20,11 @@ type HoliFileFaultKind = 'too-large' | 'unreadable' | 'full' | 'unwritable' | 'l
 const SHORTEN = 'tell the person to shorten the file in the vault'
 
 function roomFor(path: string): string {
-  const [name = '', folder] = path.split('/').reverse()
-  if (name === MEMORY_FILE) return `put the detail in a topic note with --topic, or ${SHORTEN}`
-  if (folder === MEMORY_TOPICS_DIR && name !== `${MEMORY_ARCHIVE}.md`) {
+  const [first, note] = path.split('/').slice(HOLIS_DIR.split('/').length + 1)
+  if (note === undefined && first === MEMORY_FILE) {
+    return `put the detail in a topic note with --topic, or ${SHORTEN}`
+  }
+  if (first === MEMORY_TOPICS_DIR && note !== undefined && note !== `${MEMORY_ARCHIVE}.md`) {
     return `put it in another topic note, or ${SHORTEN}`
   }
   return `write less, or ${SHORTEN}`

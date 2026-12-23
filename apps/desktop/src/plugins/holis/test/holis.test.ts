@@ -377,7 +377,7 @@ describe('launches across Holi replacement', () => {
     })
     const { approval, provider } = await holis.context(otherVault, 'proposal')
     const launch = holis.run(otherVault, 'proposal', { ...HABIT, approval, provider })
-    await holis.remove(vault(), 'proposal')
+    await holis.remove(vault(), 'proposal', false)
     release({ ok: true, sessionId: 'other-vault-job' })
     await expect(launch).resolves.toMatchObject({ ok: true, sessionId: 'other-vault-job' })
     expect(cleaned).toEqual([])
@@ -414,7 +414,7 @@ describe('launches across Holi replacement', () => {
           ? holis.send(vault(), 'proposal', 'kunder/a.md')
           : holis.run(vault(), 'proposal', { ...HABIT, approval, provider })
       await starting
-      await holis.remove(vault(), 'proposal')
+      await holis.remove(vault(), 'proposal', false)
       await holis.create(vault(), { name: 'Proposal' })
       release({ ok: true, sessionId: 'stale-job' })
       await expect(launchedPromise).rejects.toThrow(/removed/)
@@ -489,7 +489,7 @@ describe('reports', () => {
   it('refuses a report from a run of a Holi that was removed and made again', async () => {
     await approved()
     const old = await holis.send(vault(), 'proposal', 'kunder/a.md')
-    await holis.remove(vault(), 'proposal')
+    await holis.remove(vault(), 'proposal', false)
     await holis.create(vault(), { name: 'Proposal' })
     await approve('proposal')
     await holis.send(vault(), 'proposal', 'kunder/b.md')
@@ -616,7 +616,7 @@ describe('reports', () => {
       const write = hold()
       const report = holis.report(vault(), 'proposal', first.sessionId, 'Done.', true)
       await write.arrived
-      await holis.remove(vault(), 'proposal')
+      await holis.remove(vault(), 'proposal', false)
       write.release()
       await expect(report).rejects.toMatchObject({ code: 'FORBIDDEN' })
       expect(asked).toEqual([])
@@ -1035,7 +1035,7 @@ describe('whose memory a run may write', () => {
 
   it('still refuses a run whose own Holi has been removed, a new Holi of that id included', async () => {
     const { sessionId } = await holis.send(vault(), 'proposal', 'kunder/a.md')
-    await holis.remove(vault(), 'proposal')
+    await holis.remove(vault(), 'proposal', false)
     await expect(rememberAs(sessionId, 'assistant')).rejects.toMatchObject({ code: 'FORBIDDEN' })
     expect(await memoryOf('assistant')).toBe('')
     expect((await holis.list(vault())).map((h) => h.id)).toEqual(['assistant'])
@@ -1084,10 +1084,10 @@ describe('whose memory a run may write', () => {
     expect(kept).toHaveLength(JOBS_KEPT)
     expect(kept).not.toContain(first.ok ? first.sessionId : '')
     await expect(rememberAs(kept[0], 'assistant')).rejects.toMatchObject({ code: 'FORBIDDEN' })
-    await holis.remove(vault(), 'proposal')
+    await holis.remove(vault(), 'proposal', false)
     await holis.create(vault(), { name: 'Proposal' })
     await habit()
-    await holis.remove(vault(), 'proposal')
+    await holis.remove(vault(), 'proposal', false)
     expect((await stateKept()).retired).toHaveLength(JOBS_KEPT)
   })
 
@@ -1672,7 +1672,7 @@ describe.skipIf(process.platform === 'win32')('a Holi file reached through a lin
     const refusal = linked('.holi/holis')
     await expect(holis.list(vault())).rejects.toMatchObject(refusal)
     await expect(holis.create(vault(), { name: 'Ada Holm' })).rejects.toMatchObject(refusal)
-    await expect(holis.remove(vault(), 'assistant')).rejects.toMatchObject(refusal)
+    await expect(holis.remove(vault(), 'assistant', false)).rejects.toMatchObject(refusal)
     expect(await outsideFiles()).toEqual(['assistant', 'assistant/holi.yaml'])
   })
 
@@ -1681,12 +1681,52 @@ describe.skipIf(process.platform === 'win32')('a Holi file reached through a lin
     await writeFile(outside('stray', 'holi.yaml'), 'name: Stray\n')
     await symlink(outside('stray'), join(root, '.holi/holis/stray'))
     await symlink(outside('stray', 'holi.yaml'), join(root, '.holi/holis/loose.yaml'))
+    await mkdir(join(root, '.holi/holis/broken'))
+    await symlink(outside('stray', 'holi.yaml'), join(root, '.holi/holis/broken/holi.yaml'))
+    await rm(join(root, dir, 'SOUL.md'))
+    await symlink(outside('stray', 'holi.yaml'), join(root, dir, 'SOUL.md'))
     const listed = await holis.list(vault())
+    expect(listed.map((holi) => [holi.id, holi.status])).toEqual(
+      ['broken', 'loose', 'proposal', 'stray'].map((id) => [id, 'invalid']),
+    )
     expect(listed.filter((holi) => holi.link).map((holi) => holi.id)).toEqual(['loose', 'stray'])
-    await holis.remove(vault(), 'stray')
-    await holis.remove(vault(), 'loose')
-    expect((await holis.list(vault())).map((holi) => holi.id)).toEqual(['proposal'])
+    await holis.remove(vault(), 'stray', true)
+    await holis.remove(vault(), 'loose', true)
+    expect((await holis.list(vault())).map((holi) => holi.id)).toEqual(['broken', 'proposal'])
     expect(await outsideFiles()).toEqual(['stray', 'stray/holi.yaml'])
+  })
+
+  it('removes the entry that was listed and no folder its id names', async () => {
+    const kept = join(root, '.holi/holis/holis/memory')
+    await mkdir(kept, { recursive: true })
+    await writeFile(join(kept, 'keep.md'), KEPT)
+    await writeFile(outside('holi.yaml'), 'name: Elsewhere\n')
+    await symlink(outside('holi.yaml'), join(root, '.holi/holis/holi.yaml'))
+    const row = (await holis.list(vault())).find((holi) => holi.link)
+    expect(row).toMatchObject({ path: '.holi/holis/holi.yaml', status: 'invalid' })
+    await holis.remove(vault(), row!.path, true)
+    expect((await readdir(join(root, '.holi/holis'))).sort()).toEqual(['holis', 'proposal'])
+    expect(await readFile(join(kept, 'keep.md'), 'utf8')).toBe(KEPT)
+    expect(await outsideFiles()).toEqual(['holi.yaml'])
+  })
+
+  it('removes nothing that is no longer what the person was shown', async () => {
+    const stray = join(root, '.holi/holis/stray')
+    await symlink(outside(), stray)
+    expect((await holis.list(vault())).find((holi) => holi.id === 'stray')).toMatchObject({
+      link: true,
+    })
+    await rm(stray)
+    await mkdir(stray)
+    await writeFile(join(stray, 'holi.yaml'), 'name: Stray\n')
+    await writeFile(join(stray, 'SOUL.md'), SOUL)
+    const changed = { code: 'BAD_REQUEST' }
+    await expect(holis.remove(vault(), 'stray', true)).rejects.toMatchObject(changed)
+    expect(await readFile(join(stray, 'SOUL.md'), 'utf8')).toBe(SOUL)
+    await rm(stray, { recursive: true })
+    await symlink(outside(), stray)
+    await expect(holis.remove(vault(), 'stray', false)).rejects.toMatchObject(changed)
+    expect((await readdir(join(root, '.holi/holis'))).sort()).toEqual(['proposal', 'stray'])
   })
 
   it('lists a Holi whose soul is a link or a folder as invalid', async () => {

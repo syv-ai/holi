@@ -157,15 +157,18 @@ it makes the folder, and `removeTree`, `createText` and `copyExclusive` check im
 their call. An open that fails with `ELOOP` is the refusal of a link.
 
 **Two more kinds, `linked` and `spelled`.** When `exactPath` answers nothing, `holiPath` walks the
-path once to say why. A segment that is a link, or a path it cannot explain, is `linked`. A
-segment the disk spells otherwise is `spelled`: the fault carries the path in `onDisk` with
-every segment the walk reached as the disk has it, its message ends in that path and its next
-step says to have it renamed. The walk stops at a link and at a name that is not there, and the
-segments after that stay as they were asked. A path that is no vault path is `unreadable`. The
-walk decides the wording only; whether a path is used is `exactPath`'s answer alone.
+path once to say why. A segment the disk spells otherwise, anywhere before the walk stops, is
+`spelled`. Otherwise a segment that is a link, or a path the walk cannot explain, is `linked`, so a
+path with a respelled segment ahead of a link is `spelled` first. For `spelled` the fault carries
+the path in `onDisk` with every segment the walk reached as the disk has it, its message ends in
+that path and its next step says to have it renamed. The walk stops at a link and at a name that is
+not there, and the segments after that stay as they were asked. A path that is no vault path is
+`unreadable`. The walk decides the wording only; whether a path is used is `exactPath`'s answer
+alone.
 
-**A next step is one the caller can take.** `full` answers by the file: another topic note for a
-topic note, a topic note for `MEMORY.md`, and less text for a definition, a soul or the archive.
+**A next step is one the caller can take.** `full` answers by where the file sits in the Holi's
+folder: another topic note for a note in `memory/`, whatever its name, a topic note for the
+Holi's own `MEMORY.md`, and less text for a definition, a soul or the archive.
 `spelled` says to have the name changed in the vault, since no command takes another spelling of
 a file Holi names itself.
 
@@ -195,11 +198,16 @@ links are read first, so the folder beside a one-file Holi holds that Holi's mem
 Holi of its own. The links follow in the order of the listing, so of two links with one id
 (`twin` and `twin.yaml`) the first listed is shown. A link's row carries `link` in its summary.
 
-**Remove takes a link away as a link.** `removeTree` checks the folder that holds the name and
+**Remove takes away the entry that was listed, and a link as a link.** Each row remembers the
+entry of `.holi/holis` it was read from, and `remove` hands that entry to `removeTree`, never a
+folder worked out from the id: a link named `holi.yaml` in `.holi/holis` has the id `holis`, and
+a folder of that name is not its own. `removeTree` checks the folder that holds the name and
 removes the name itself: a folder with all in it, a file, or a link, whose target it does not
-touch. So the row of a link in `.holi/holis` is removed like any other, and so is the row a
-memory folder that is a link leaves behind when its one-file Holi is removed. The Holi's settings
-say for such a row that only the link leaves the vault.
+touch. The row a memory folder that is a link leaves behind when its one-file Holi is removed is
+such a link. The Holi's settings say for a link's row that only the link leaves the vault, and
+the call carries what the person was shown: `remove` takes `link`, lists again and refuses with
+`BAD_REQUEST` when the entry is now the other kind, so a folder that took a link's place is not
+removed under that sentence. A call that says nothing is taken for a real Holi.
 
 **A Holis folder that is a link refuses the list.** `readHolis` throws the fault for
 `.holi/holis`, and list, approve, send, run, context, create, update, remove and every memory
@@ -281,6 +289,14 @@ Known limits:
   a link after the check is read. Measured in review: with `memory` a link around the copy and
   a folder again after it, `remember` succeeds, the vault's full `archive.md` is replaced and its
   dated copy exists only where the link led.
+- `remove` compares what the person was shown with its own listing, not with the disk at the
+  moment of `rm`. A link swapped for a real folder between that listing and the call is removed
+  as the folder it now is. A link's row reaches `rm` like any other, so the window above, a link
+  at `.holi/holis` that appears before the call, is open for it too.
+- A `create` that fails after its folder was made leaves what it made: an empty folder when the
+  first file cannot be written, which then refuses the next `create` of that name, or a
+  definition without a soul when a later file fails or was put there by someone else. Only the
+  sizes are known before the folder is made.
 - `entryKind` answers for the name it is asked about without checking it, and `readHolis` reads
   each definition and soul after the listing, each with its own check.
 - A hard link to a file elsewhere is a regular file. A read returns that file's text. A write

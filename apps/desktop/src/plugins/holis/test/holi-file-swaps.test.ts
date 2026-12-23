@@ -142,7 +142,7 @@ describe.skipIf(process.platform === 'win32')('a link that appears while Holi wo
   it('removes nothing when the Holis folder became a link while the Holis were read', async () => {
     const before = tree(out)
     const swapped = holisSwapped((step, path) => step === 'open' && path.endsWith('SOUL.md'))
-    await expect(holis.remove(vault(), 'proposal')).rejects.toMatchObject(linked(HOLIS))
+    await expect(holis.remove(vault(), 'proposal', false)).rejects.toMatchObject(linked(HOLIS))
     expect(swapped()).toBe(true)
     expect(tree(out)).toEqual(before)
   })
@@ -269,12 +269,15 @@ describe('a Holi that changes while Holi works', () => {
 describe('a name the disk holds differently', () => {
   const respelled = (path: string) =>
     path.replace('/proposal/memory', '/proposal/Memory').replace('prices.md', 'Prices.md')
+  const asKept = (path: string) =>
+    path.replace('/proposal/Memory', '/proposal/memory').replace('Prices.md', 'prices.md')
 
   it('names every segment the disk spells otherwise, whatever the disk', async () => {
     const note = `${dir}/memory/prices.md`
     seam.disk = {
       exact: async () => null,
-      resolve: async (path) => respelled(await nodeDisk.resolve(path)),
+      look: (path) => nodeDisk.look(asKept(path)),
+      resolve: async (path) => respelled(await nodeDisk.resolve(asKept(path))),
     }
     await expect(files.readText(root, note)).rejects.toMatchObject({
       code: 'UNAVAILABLE',
