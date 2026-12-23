@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgentProviderId } from '@holi/shared'
+import { exactPath } from '@holi/shared/path-safety-node'
 import {
   describeSchedule,
   dueRun,
@@ -319,7 +320,8 @@ function latestDue(when: ScheduleWhen, since: Date, now: Date): Date | null {
 }
 
 async function readSchedules(root: string): Promise<FileEntry[]> {
-  const dir = join(root, SCHEDULES_DIR)
+  const dir = await exactPath(root, SCHEDULES_DIR)
+  if (dir === null) return []
   const names = await readdir(dir).catch(() => [] as string[])
   const out: FileEntry[] = []
   for (const name of names.sort()) {
@@ -1281,13 +1283,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     async save(vault, draft, path) {
       const epoch = activation
       let target = path
-      let before: string | undefined
       if (target !== undefined) {
         if (!isScheduleFilePath(target)) {
           throw new CapabilityError('BAD_REQUEST', `${target} is not an automation's file`)
         }
-        before = await readFile(join(vault.root, target), 'utf8').catch(() => undefined)
-        if (before === undefined) throw new CapabilityError('NOT_FOUND', `${target} is gone`)
       } else {
         const slug = holiSlug(draft.name)
         if (slug === '') {
@@ -1297,6 +1296,18 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         let name = slug
         for (let n = 2; taken.has(name); n++) name = `${slug}-${n}`
         target = `${SCHEDULES_DIR}/${name}.local.md`
+      }
+      const file = await exactPath(vault.root, target)
+      if (file === null) {
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          'The schedules folder or this file is a link to somewhere else. An automation is a plain file inside the vault.',
+        )
+      }
+      const before =
+        path === undefined ? undefined : await readFile(file, 'utf8').catch(() => undefined)
+      if (path !== undefined && before === undefined) {
+        throw new CapabilityError('NOT_FOUND', `${target} is gone`)
       }
       const text = scheduleFileText(draft, before)
       const parsed = parseScheduleFile(text, target)
@@ -1312,7 +1323,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       await mkdir(join(vault.root, SCHEDULES_DIR), { recursive: true })
       assertActive(epoch)
-      await writeFile(join(vault.root, target), text, before === undefined ? { flag: 'wx' } : {})
+      await writeFile(file, text, before === undefined ? { flag: 'wx' } : {})
       changed(vault.remote)
       return one(vault, target)
     },
