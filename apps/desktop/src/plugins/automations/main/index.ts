@@ -67,6 +67,7 @@ export const automationsMain: MainPlugin = {
           }),
       },
       emit: ctx.emit,
+      warn: (message) => ctx.log('warn', message),
       holi: {
         context: async (_vault, id) =>
           (await ctx.call('holis.context', { holi: id })) as HoliContext,
