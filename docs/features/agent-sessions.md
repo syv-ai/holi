@@ -419,7 +419,11 @@ appended system prompt and an MCP config; the UI door alone),
 `agent.job` (a prompt run unwatched on any provider that can, within a scope or under `allow`;
 Jobs above),
 `agent.scoped` (the same, as a session the person can watch; Fenced sessions above),
-`agent.providers` (the agents a session can run, and which are installed), and the session verbs.
+`agent.providers` (the agents a session can run, and which are installed),
+`agent.vaultRun` (what the run a Holi or an automation is started as on an agent can do: whether
+it can run a `holi` command, which the Codex job cannot; nothing for an agent that starts no such
+run; [ADR 0061](../adr/0061-a-run-is-told-only-the-commands-its-agent-reaches.md)),
+and the session verbs.
 The turn bracket's outside driver is the agent's own
 sessions Holi runs: the listing never names their ids, so its reconcile forgets only the turns of
 its own sessions.
