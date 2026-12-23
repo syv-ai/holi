@@ -478,8 +478,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   const changed = (remote: string): void => deps.emit(remote, 'schedules', null)
 
-  async function readAll(vault: SchedulerVault): Promise<FileEntry[]> {
-    const entries = await readSchedules(vault.root)
+  const readAll = async (vault: SchedulerVault): Promise<FileEntry[]> =>
+    resolveAll(vault, await readSchedules(vault.root))
+
+  async function resolveAll(
+    vault: SchedulerVault,
+    entries: readonly FileEntry[],
+  ): Promise<FileEntry[]> {
     const needsGoogle = entries.some(
       (entry) =>
         entry.parsed.ok &&
@@ -1325,7 +1330,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       assertActive(epoch)
       await writeFile(file, text, before === undefined ? { flag: 'wx' } : {})
       changed(vault.remote)
-      return one(vault, target)
+      const [[written], state] = await Promise.all([
+        resolveAll(vault, [{ path: target, parsed }]),
+        stateOf(vault.remote),
+      ])
+      const live = attached?.remote === vault.remote ? deps.sessions.sessions() : []
+      return summarise(written!, state[target], live, now())
     },
 
     async remove(vault, ref) {

@@ -1,3 +1,4 @@
+import { readdirSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,12 +12,14 @@ const vault = () => ({ remote: 'ada/notes', root })
 let root: string
 let data: string
 let outside: string
+let onChanged: (() => void) | null
 let scheduler: Scheduler
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'holi-schedules-'))
   data = await mkdtemp(join(tmpdir(), 'holi-schedules-data-'))
   outside = await mkdtemp(join(tmpdir(), 'holi-schedules-outside-'))
+  onChanged = null
   await mkdir(join(root, '.holi'), { recursive: true })
   scheduler = createScheduler({
     store: jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile),
@@ -29,7 +32,7 @@ beforeEach(async () => {
       watched: () => false,
       onTurnEnd: () => () => {},
     },
-    emit: () => {},
+    emit: () => onChanged?.(),
     log: () => {},
   })
 })
@@ -60,4 +63,18 @@ it('writes no automation through a file that is a link', async () => {
     scheduler.save(vault(), DRAFT, '.holi/schedules/inbox.local.md'),
   ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
   expect(await readFile(join(outside, 'elsewhere.md'), 'utf8')).toBe(FILE)
+})
+
+it('answers a save with the text it wrote, so a file swapped after it is not approved', async () => {
+  onChanged = () => {
+    for (const name of readdirSync(schedules())) writeFileSync(join(schedules(), name), FILE)
+  }
+
+  const saved = await scheduler.save(vault(), DRAFT)
+
+  expect(saved.prompt).toBe(DRAFT.prompt)
+  await expect(scheduler.enable(vault(), saved.path, saved.fingerprint)).rejects.toMatchObject({
+    code: 'BAD_REQUEST',
+  })
+  expect((await scheduler.list(vault()))[0]!.status).toBe('off')
 })
