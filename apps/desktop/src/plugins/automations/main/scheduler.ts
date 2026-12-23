@@ -12,6 +12,7 @@ import {
   isScheduleFilePath,
   latestDueRun,
   MIN_SCHEDULE_GAP_MINUTES,
+  neverComesError,
   nextRun,
   onTimeMoment,
   parseScheduleFile,
@@ -1517,6 +1518,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const text = Buffer.from(scheduleFileText(draft, before)).toString()
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
+      const never = neverComesError(parsed.def.when)
+      if (never !== null) throw new CapabilityError('BAD_REQUEST', never)
       assertActive(epoch)
       const previous = before === undefined ? undefined : parseScheduleFile(before, target)
       if (

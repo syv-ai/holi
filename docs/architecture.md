@@ -440,6 +440,9 @@ on a check is its own. Automations lazily load Electron power events during acti
 their scheduler owns per-automation missed-run policy and awake polling tolerance
 ([ADR 0054](adr/0054-a-moment-found-within-a-grace-is-on-time.md)). The independent start
 spacing rule is in [ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md).
+A `cron` line's times, on the nights the clock changes too, come from `nextCronTime` in
+`packages/shared/src/cron.ts`, which every check, list and editor asks
+([ADR 0075](adr/0075-a-cron-line-has-one-set-of-moments-over-a-clock-change.md)).
 Its strictly-less-than-120-seconds on-time spacing classification is independent of
 ADR 0054's inclusive 60-second `none` eligibility within an uninterrupted awake attachment.
 Successful clock runs record their actual due occurrence in the additive `scheduledAt`

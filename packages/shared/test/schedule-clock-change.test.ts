@@ -108,11 +108,9 @@ describe('latestDueRun on the nights the clock changes', () => {
     expect(differing).toEqual([])
   })
 
-  it('stays within a few questions per halving across a year of clock changes', () => {
+  it('asks about once per halving across a year of clock changes', () => {
     const lines = ['*/5 * * * *', '30 2 * * *', '15,45 1-3 * * *']
     const when = whenOf(...lines)
-    const CHANGES_IN_A_YEAR = 2
-    const QUESTIONS_PER_CHANGE = 14
     let most = 0
     for (const after of NOW_AFTER) {
       const since = new Date(FALL_BACK - 300 * DAY)
@@ -125,8 +123,6 @@ describe('latestDueRun on the nights the clock changes', () => {
       most = Math.max(most, asked)
     }
     const halvings = Math.ceil(Math.log2((300 * DAY + 12 * DAY) / MINUTE))
-    expect(most).toBeLessThanOrEqual(
-      lines.length * (halvings + 2 + CHANGES_IN_A_YEAR * QUESTIONS_PER_CHANGE),
-    )
+    expect(most).toBeLessThanOrEqual(lines.length * (halvings + 2))
   })
 })

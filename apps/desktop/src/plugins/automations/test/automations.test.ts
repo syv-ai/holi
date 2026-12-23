@@ -2830,6 +2830,20 @@ describe('automations a Holi carries out', () => {
     ])
   })
 
+  it('saves no line whose date never comes, and keeps running a file that has one', async () => {
+    const crons = ['0 0 31 2 *', '0 9 * * *']
+    await expect(
+      scheduler.save(vault(), { name: 'Digest', crons, prompt: 'Summarise.' }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect(await scheduler.list(vault())).toEqual([])
+
+    await writeSchedule('digest.local.md', `cron: ${JSON.stringify(crons)}`)
+    await scheduler.enable(vault(), 'digest')
+    clock = new Date(2026, 9, 9, 9, 0)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+  })
+
   it('writes a new automation from the editor, and edits one in place', async () => {
     holis['assistant'] = HOLI
     const made = await scheduler.save(vault(), {
