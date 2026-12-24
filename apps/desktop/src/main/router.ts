@@ -97,6 +97,7 @@ import {
 import { scanVault, type ScanClaim, type VaultSnapshot } from './vault/vault-store'
 import { holiTheme, readVaultTheme, resetVaultTheme, writeVaultTheme } from './vault/theme'
 import { readVaultSettings, writeVaultSettings } from './vault/settings'
+import { updateSettingsFile } from './vault/settings-file'
 import {
   knownTransforms,
   localDate,
@@ -1458,10 +1459,9 @@ export function createRouter(deps: RouterDeps) {
     setIcon: vaultMutation
       .input(fields({ remote: 'string', path: 'string', emoji: 'string?' }))
       .mutation(async ({ input }) => {
-        const root = await rootFor(input.remote)
-        const rel = safe(ICONS_FILE)
-        const existing = await readFile(join(root, ICONS_FILE), 'utf8').catch(() => null)
-        await writeAtomic(root, rel, withIcon(existing, input.path, input.emoji ?? null))
+        await updateSettingsFile(await rootFor(input.remote), ICONS_FILE, (text) =>
+          withIcon(text, input.path, input.emoji ?? null),
+        )
         return { ok: true as const }
       }),
 
