@@ -1,5 +1,6 @@
 import { atom, useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useRef } from 'react'
+import { toast } from 'sonner'
 import {
   PLUGINS_FILE,
   PLUGINS_LOCAL_FILE,
@@ -109,6 +110,12 @@ export function useSettingsFollowDisk(): void {
     }
     load({ force: true }).catch((e: unknown) => console.warn('[settings] re-read failed:', e))
   }, [files, load])
+}
+
+export function reportSettingNotSaved(error: unknown): void {
+  toast.error("Couldn't save the setting.", {
+    description: error instanceof Error ? error.message : 'The settings file could not be written.',
+  })
 }
 
 export const activeVaultSettingsAtom = atom((get): ResolvedVaultSettings | null => {

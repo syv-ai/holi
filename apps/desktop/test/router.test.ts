@@ -17,6 +17,7 @@ import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { parseTaskFile, privateTaskPath, sharedTaskPath, SCRATCHPAD_PATH } from '@holi/shared'
 import {
+  ICONS_FILE,
   localFaultMessage,
   SETTINGS_FILE,
   SETTINGS_LOCAL_FILE,
@@ -111,6 +112,16 @@ describe('settings', () => {
     >
     expect(onDisk).not.toHaveProperty('evil')
     expect(onDisk.dailyNotes).toBe(false)
+  })
+
+  it('leaves an icons file it cannot read as it is', async () => {
+    const { caller, root } = await rig()
+    const text = 'Notes/a.md: "x\nNotes/b.md: y\n'
+    await writeFile(join(root, ICONS_FILE), text, 'utf8')
+    await expect(
+      caller.notes.setIcon({ remote: REMOTE, path: 'Notes/c.md', emoji: '🌱' }),
+    ).rejects.toThrow(ICONS_FILE)
+    expect(await readFile(join(root, ICONS_FILE), 'utf8')).toBe(text)
   })
 
   it('reports a refused value rather than throwing', async () => {
