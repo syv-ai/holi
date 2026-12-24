@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, readFile, readdir, readlink, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { encodeScreencast } from './native-smoke-recording.mjs'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
@@ -80,10 +80,11 @@ export async function runProductionJobScenario({
   const beta = profile.vaults.find(({ remote }) => remote.endsWith('/beta'))
   assert(alpha && beta, 'Native job scenario requires alpha and beta vaults')
   const isClaude = native.provider === 'claude'
-  assert(isClaude || native.provider === 'codex')
+  const isPi = native.provider === 'pi'
+  assert(isClaude || isPi || native.provider === 'codex')
   assert(desktop, 'Job scenario requires an owned isolated desktop interaction')
-  if (isClaude) {
-    assert.equal(completion?.provider, 'claude')
+  if (isClaude || isPi) {
+    assert.equal(completion?.provider, native.provider)
     assert.equal(completion?.hold, true)
     assert.equal(completion?.turns?.length, 1)
   }
@@ -184,13 +185,15 @@ export async function runProductionJobScenario({
     result.capture.frames.push({ stage, filename, timestamp })
   }
   const processes = () =>
-    listNativeProcesses(
-      {
-        executable: native.executable,
-        configVariable: isClaude ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME',
-      },
-      { binding: true },
-    )
+    isPi
+      ? native.processBinding.list()
+      : listNativeProcesses(
+          {
+            executable: native.executable,
+            configVariable: isClaude ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME',
+          },
+          { binding: true },
+        )
   const listingObservations = new Map()
   const processKeys = (rows) => {
     const agents = []
@@ -225,6 +228,82 @@ export async function runProductionJobScenario({
     return agents.sort((a, b) => a.pid - b.pid)
   }
   const observeNative = async (vault, sessionId, requestIndex) => {
+    if (isPi) {
+      await wait(
+        'held Pi RPC generation',
+        () => native.requests[requestIndex]?.admitted && native.pendingCompletionCount === 1,
+      )
+      const identity = await wait('Pi RPC process admission', async () => {
+        const row = (await sessions(vault.remote)).find(({ id }) => id === sessionId)
+        if (!row) return null
+        try {
+          return await native.processBinding.bind({
+            ppid: appPid,
+            cwd: vault.clone,
+            ...(row.conversationId ? { conversation: row.conversationId } : {}),
+            signal,
+          })
+        } catch (error) {
+          if (/not eligible|ambiguous|startup identity/i.test(error.message)) return null
+          throw error
+        }
+      })
+      assert.equal(identity.executable, native.executable)
+      assert.equal(identity.script, native.script)
+      assert.equal(identity.PI_CODING_AGENT_DIR, native.config)
+      assert(!identity.args.includes('--preset-ignored-fixture'))
+      assert.equal(identity.conversation, undefined)
+      assert.equal(identity.ppid, appPid)
+      assert.equal(identity.cwd, await realpath(vault.clone))
+      assert.equal(identity.networkNamespace, await readlink('/proc/self/ns/net'))
+      assert.equal(identity.group, identity.pid)
+      assert.equal(identity.sid, identity.pid)
+      assert.match(identity.stdin ?? '', /^socket:\[\d+\]$/)
+      const scope = createHash('sha256')
+        .update(JSON.stringify([vault.remote.toLowerCase(), await realpath(vault.clone)]))
+        .digest('hex')
+      const ownership = join(profile.profile, 'agent-ownership', scope, 'pi')
+      const readOwned = async (path) => {
+        const info = await lstat(path)
+        assert(info.isFile() && !info.isSymbolicLink() && info.nlink === 1)
+        assert.equal(info.uid, process.getuid?.())
+        assert.equal(info.mode & 0o077, 0)
+        assert(info.size > 0 && info.size <= 2048)
+        return readFile(path, 'utf8')
+      }
+      const links = []
+      for (const nonce of await readdir(ownership)) {
+        const path = join(ownership, nonce, 'link')
+        const text = await readOwned(path).catch((error) => {
+          if (error.code === 'ENOENT') return ''
+          throw error
+        })
+        const match = /^HOLI-AGENT-1 ([0-9a-f-]{36})\n([0-9a-f-]{36}) native ([0-9a-f]{8})\n$/.exec(
+          text,
+        )
+        if (match?.[1] === nonce && match[3] === sessionId) links.push({ nonce, path, text })
+      }
+      assert.equal(links.length, 1, 'Expected one native Pi ownership link')
+      const journalPath = join(ownership, links[0].nonce, 'native', links[0].nonce, 'journal')
+      const journal = await readOwned(journalPath)
+      assert(journal.startsWith(`HOLI-POSIX-1 ${links[0].nonce}\nROOT ${identity.pid}\n`))
+      const request = native.requests[requestIndex]
+      assert(request?.admitted && request.path === '/v1/chat/completions')
+      return {
+        ...identity,
+        conversationId: identity.conversation,
+        remote: vault.remote,
+        proof: {
+          processStartTicks: identity.startTicks,
+          processCwd: identity.cwd,
+          config: identity.PI_CODING_AGENT_DIR,
+          ownershipLink: join(ownership, links[0].nonce, 'link'),
+          ownershipJournal: journalPath,
+          ownershipRootPid: identity.pid,
+          requestIndex,
+        },
+      }
+    }
     const vaultRoot = await realpath(vault.clone)
     const scope = createHash('sha256')
       .update(JSON.stringify([vault.remote.toLowerCase(), vaultRoot]))
@@ -379,19 +458,34 @@ export async function runProductionJobScenario({
   }
   const launch = async (vault, name) => {
     await readyProviders(vault.remote)
-    const started = await cap(
-      'job',
-      {
-        provider: native.provider,
-        ...(isClaude ? { tools: 'none' } : {}),
-        name,
-        scope: { read: [], write: [] },
-        prompt: isClaude ? completion.turns[0].prompt : 'Holi synthetic job notification fixture',
-      },
-      vault.remote,
-    )
-    assert(started?.ok, `${native.provider} job refused: ${started?.message ?? 'unknown reason'}`)
-    assert.match(started.sessionId, /^j[0-9a-f]{12}$/)
+    const started = isPi
+      ? await cap(
+          'launch',
+          {
+            provider: 'pi',
+            tools: 'none',
+            keep: true,
+            name,
+            prompt: completion.turns[0].prompt,
+          },
+          vault.remote,
+        )
+      : await cap(
+          'job',
+          {
+            provider: native.provider,
+            ...(isClaude ? { tools: 'none' } : {}),
+            name,
+            scope: { read: [], write: [] },
+            prompt: isClaude
+              ? completion.turns[0].prompt
+              : 'Holi synthetic job notification fixture',
+          },
+          vault.remote,
+        )
+    assert(started?.ok, `${native.provider} run refused: ${started?.message ?? 'unknown reason'}`)
+    assert.match(started.sessionId, isPi ? /^[0-9a-f]{8}$/ : /^j[0-9a-f]{12}$/)
+    if (isPi) result.launchRequest = { provider: 'pi', tools: 'none', keep: true }
     owned.push({ vault, id: started.sessionId })
     return started.sessionId
   }
@@ -419,6 +513,9 @@ export async function runProductionJobScenario({
       const { entries } = await cap('inbox', undefined, vault.remote)
       return entries.find((entry) => entry.title === title && entry.session === jobId)
     })
+  const refusalText = isPi
+    ? 'Pi background sessions have no TUI to attach to.'
+    : 'A job runs with no terminal'
   const clickNotice = async (vault, entry, title, baselineProcesses) => {
     const selector = `li[data-inbox-entry=${JSON.stringify(entry.id)}] > button`
     await wait('exact rendered Codex job notice', () =>
@@ -428,9 +525,9 @@ export async function runProductionJobScenario({
       })()`),
     )
     await click('actual rendered Codex job notice', { selector })
-    const refusal = await wait('visible no-terminal job refusal', () =>
+    const refusal = await wait('visible no-terminal run refusal', () =>
       evaluate(
-        `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))?.innerText`,
+        `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes(${JSON.stringify(refusalText)}))?.innerText`,
       ),
     )
     assert.equal(
@@ -462,7 +559,13 @@ export async function runProductionJobScenario({
         owned.filter(({ vault: owner }) => owner.remote === vault.remote).map(({ id }) => id),
       ),
     )
-    assert(rows.every((row) => row.provider === native.provider && /^j[0-9a-f]{12}$/.test(row.id)))
+    assert(
+      rows.every(
+        (row) =>
+          row.provider === native.provider &&
+          (isPi ? /^[0-9a-f]{8}$/.test(row.id) : /^j[0-9a-f]{12}$/.test(row.id)),
+      ),
+    )
     const now = await processes()
     assert.deepEqual(processKeys(now), processKeys(baselineProcesses))
   }
@@ -495,25 +598,32 @@ export async function runProductionJobScenario({
     result.jobs = [{ remote: alpha.remote, id: alphaId }]
     const alphaNative = await observeNative(alpha, alphaId, 0)
     result.jobs[0].nativeIdentity = alphaNative
+    if (isPi) {
+      const active = await inspectJob(alpha, alphaId)
+      assert.equal(active?.state, 'working')
+    }
     await wait(
       'admitted alpha Responses request',
       () => native.requests[0]?.admitted && native.pendingCompletionCount === 1,
     )
     assert.equal(native.requests.length, 1)
     assert.equal(native.requests[0].method, 'POST')
-    assert.equal(native.requests[0].path, isClaude ? '/v1/messages' : '/v1/responses')
+    assert.equal(
+      native.requests[0].path,
+      isClaude ? '/v1/messages' : isPi ? '/v1/chat/completions' : '/v1/responses',
+    )
     assert(native.requests[0].bytes > 0)
     assert.equal(native.requests[0].completion, 'complete')
     if (isClaude) assert.equal(native.requests[0].generation, 'pending')
     assert.equal(native.requests[0].admitted, true)
-    if (!isClaude) assert.match(native.requests[0].responseId, /^resp_[0-9a-f]{32}$/)
+    if (!isClaude && !isPi) assert.match(native.requests[0].responseId, /^resp_[0-9a-f]{32}$/)
     else {
       assert.equal(native.validationOutcome, 'pending')
       assert.equal(native.completedCount, 0)
     }
     assert.equal(native.pendingCompletionCount, 1)
     result.jobs[0].transport = { ...native.requests[0] }
-    if (isClaude) await capture('alpha-held-job-running')
+    if (isClaude || isPi) await capture('alpha-held-job-running')
     onNativeReady?.({
       provider: native.provider,
       jobId: alphaId,
@@ -524,7 +634,8 @@ export async function runProductionJobScenario({
     assert.match(await notify(alpha, alphaId, alphaTitle), /^(notified|added to the inbox)$/)
     const alphaEntry = await notice(alpha, alphaId, alphaTitle)
     await capture('alpha-active-job-notice')
-    const alphaNativeBeforeClick = await processes()
+    const alphaNativeBeforeClick = isPi ? [alphaNative] : await processes()
+    if (isPi) await checkNoTerminal(alpha, alphaNativeBeforeClick)
     await openInbox()
     result.jobs[0].activeRefusal = await clickNotice(
       alpha,
@@ -541,7 +652,11 @@ export async function runProductionJobScenario({
       return row?.outcome === 'completed' ? row : null
     })
     assert.equal(alphaCompleted.provider, native.provider)
-    if (isClaude) {
+    if (isPi) {
+      assert.equal(alphaCompleted.state, 'idle')
+      assert.equal(alphaCompleted.outcome, 'completed')
+    }
+    if (isClaude || isPi) {
       const reply = await cap('reply', { session: alphaId })
       assert.equal(typeof reply?.output, 'string')
       assert.equal(reply.output, completion.turns[0].reply)
@@ -549,16 +664,19 @@ export async function runProductionJobScenario({
       assert.equal(native.validationOutcome, 'complete')
     }
     result.jobs[0].completed = alphaCompleted
-    await wait(
-      `alpha ${native.provider} process drainage`,
-      async () => (await processes()).length === 0,
+    if (isPi) await checkNoTerminal(alpha, alphaNativeBeforeClick)
+    else await wait('alpha native process drainage', async () => (await processes()).length === 0)
+    await wait('active refusal toast dismissed', () =>
+      evaluate(
+        `![...document.querySelectorAll('[data-sonner-toast]')].some(e => e.checkVisibility() && e.innerText.includes(${JSON.stringify(refusalText)}))`,
+      ),
     )
     assert.equal(native.pendingCompletionCount, 0)
     const completedTitle = `Alpha completed job ${randomUUID()}`
     assert.match(await notify(alpha, alphaId, completedTitle), /^(notified|added to the inbox)$/)
     const completedEntry = await notice(alpha, alphaId, completedTitle)
     await capture('alpha-completed-job-notice')
-    const alphaBaseline = await processes()
+    const alphaBaseline = isPi ? [alphaNative] : await processes()
     await openInbox()
     result.jobs[0].completedRefusal = await clickNotice(
       alpha,
@@ -570,7 +688,7 @@ export async function runProductionJobScenario({
     await checkNoTerminal(alpha, alphaBaseline)
     await wait('completed refusal toast dismissed', () =>
       evaluate(
-        `![...document.querySelectorAll('[data-sonner-toast]')].some(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))`,
+        `![...document.querySelectorAll('[data-sonner-toast]')].some(e => e.checkVisibility() && e.innerText.includes(${JSON.stringify(refusalText)}))`,
       ),
     )
     await switchVault('alpha', 'beta')
@@ -626,7 +744,7 @@ export async function runProductionJobScenario({
                   .some((element) => element.children.length === 0 && element.checkVisibility() && element.innerText?.includes(${JSON.stringify(betaTitleFromAlpha)})),
                 visibleToastCount: visible.length,
                 visibleToasts: visible.map((element) => ({
-                  jobRefusal: element.innerText.includes('A job runs with no terminal'),
+                  jobRefusal: element.innerText.includes(${JSON.stringify(refusalText)}),
                   sessionOpenRefusal: element.innerText.includes('Could not open agent session'),
                 })),
               }
@@ -635,7 +753,7 @@ export async function runProductionJobScenario({
           try {
             result.crossVault.bannerRefusal = await wait('physical banner job refusal', () =>
               evaluate(
-                `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))?.innerText`,
+                `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes(${JSON.stringify(refusalText)}))?.innerText`,
               ),
             )
           } catch (error) {
@@ -670,15 +788,16 @@ export async function runProductionJobScenario({
       })
       await wait('banner refusal toast dismissed', () =>
         evaluate(
-          `![...document.querySelectorAll('[data-sonner-toast]')].some(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))`,
+          `![...document.querySelectorAll('[data-sonner-toast]')].some(e => e.checkVisibility() && e.innerText.includes(${JSON.stringify(refusalText)}))`,
         ),
       )
       assert.deepEqual(await terminals(alpha.remote), [])
       await capture('alpha-cross-vault-refusal')
+      if (isPi) await checkNoTerminal(alpha, [alphaNative])
       await desktop.capture(`${native.provider}-job-alpha-banner.png`)
     }
 
-    if (!isClaude) {
+    if (!isClaude && !isPi) {
       await switchVault('alpha', 'beta')
       const betaId = await launch(beta, `Synthetic beta ${randomUUID()}`)
       result.jobs.push({ remote: beta.remote, id: betaId })
@@ -757,7 +876,7 @@ export async function runProductionJobScenario({
               .length
           )
             return null
-          if (isClaude && native.pendingCompletionCount !== 0) return null
+          if ((isClaude || isPi) && native.pendingCompletionCount !== 0) return null
           return true
         },
         cleanupDeadline,
@@ -769,7 +888,7 @@ export async function runProductionJobScenario({
         native.pendingCompletionCount > 0 &&
         (native.completedCount !== 0 || native.validationOutcome === 'complete')
       )
-        throw new Error('Cancelled held Claude generation was counted as completed')
+        throw new Error(`Cancelled held ${native.provider} generation was counted as completed`)
     } catch (error) {
       cleanupErrors.push(error)
     }

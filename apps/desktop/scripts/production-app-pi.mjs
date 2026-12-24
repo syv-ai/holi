@@ -102,6 +102,7 @@ export async function prepareProductionPi({
   installation,
   port,
   completion,
+  rpc = false,
 }) {
   signal?.throwIfAborted()
   if (!installation) throw new Error('Pi must be staged before preparing the fixture')
@@ -126,6 +127,7 @@ export async function prepareProductionPi({
     executable: process.execPath,
     script: staged.provenance.executable,
     config,
+    mode: rpc ? 'rpc' : 'pty',
   })
   const transport = await prepareProductionModelTransport({ port, completion })
   return {
@@ -143,6 +145,10 @@ export async function prepareProductionPi({
     readCompletedHistory({ cwd, conversationId, markers }) {
       return readCompletedHistory({ provider: 'pi', config, cwd, conversationId, markers })
     },
+    get pendingCompletionCount() {
+      return transport.pendingCompletionCount
+    },
+    releaseNextCompletion: () => transport.releaseNextCompletion(),
     get completedCount() {
       return transport.completedCount
     },
