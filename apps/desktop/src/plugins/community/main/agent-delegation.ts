@@ -387,6 +387,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
   const reconcile = async () => {
     const failures: unknown[] = []
     for (const [id, state] of [...states]) {
+      let revocationAttempted = false
       try {
         const current = await fingerprint(id)
         if (!current && !(await deps.consentReadable())) {
@@ -401,13 +402,21 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
           !supported(current.provider) ||
           persisted?.nonce !== state.nonce ||
           persisted.fingerprint !== state.fingerprint
-        )
+        ) {
+          revocationAttempted = true
           await revoke(id)
+        }
       } catch (error) {
+        if (revocationAttempted) {
+          failures.push(error)
+          continue
+        }
         const consentReadable = await deps.consentReadable().catch(() => false)
         try {
-          if (consentReadable) await revoke(id)
-          else {
+          if (consentReadable) {
+            revocationAttempted = true
+            await revoke(id)
+          } else {
             invalidate(id)
             await drainState(id, state)
           }
