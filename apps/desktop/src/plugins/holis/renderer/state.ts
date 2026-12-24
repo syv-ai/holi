@@ -192,7 +192,7 @@ export const loadHolisAtom = atom(null, async (get, set) => {
   await set(refreshHolisAtom, { remote, reportError: true }).catch(() => {})
 })
 
-function askSoon(ask: () => Promise<void>): () => void {
+export function askSoon(ask: () => Promise<void>): () => void {
   let gone = false
   let timer: ReturnType<typeof setTimeout> | null = null
   const attempt = (n: number): void => {

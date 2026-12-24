@@ -1663,6 +1663,7 @@ describe('the last message of a run as its report', () => {
   const ended = (id: string): Session => ({ id, state: 'idle', outcome: 'completed' })
   let said: Map<string, string | null>
   let duringLaunch: ((sessionId: string) => void) | undefined
+  let duringRead: ((sessionId: string) => void) | undefined
 
   const open = () =>
     createHolis({
@@ -1675,7 +1676,10 @@ describe('the last message of a run as its report', () => {
         duringLaunch?.(sessionId)
         return { ok: true, sessionId }
       },
-      lastMessage: async (id) => said.get(id) ?? null,
+      lastMessage: async (id) => {
+        duringRead?.(id)
+        return said.get(id) ?? null
+      },
       emit: (_remote, name) => emitted.push(name),
       needsYou: (n) => asked.push(n),
       now: () => today,
@@ -1688,6 +1692,7 @@ describe('the last message of a run as its report', () => {
     await holis.stop()
     said = new Map()
     duringLaunch = undefined
+    duringRead = undefined
     holis = open()
     await approved()
   })
@@ -1697,11 +1702,12 @@ describe('the last message of a run as its report', () => {
     said.set(first, 'Draft in tilbud/a.md.')
     await holis.hearSessions(vault(), [ended(first), working(second)])
     expect(await runs()).toEqual([
-      expect.objectContaining({ jobId: second, awaitsReport: true }),
+      expect.objectContaining({ jobId: second, lastMessage: 'awaited' }),
       {
         jobId: first,
         path: 'kunder/a.md',
         at: today.toISOString(),
+        lastMessage: 'settled',
         report: { text: 'Draft in tilbud/a.md.', at: today.toISOString(), needsYou: false },
       },
     ])
@@ -1728,10 +1734,40 @@ describe('the last message of a run as its report', () => {
     const hearing = holis.hearSessions(vault(), [ended(id)])
     void holis.hearSessions(vault(), [working(id)])
     await hearing
-    expect((await runs())[0]!.awaitsReport).toBe(true)
+    expect((await runs())[0]!.lastMessage).toBe('awaited')
     said.set(id, 'Both done.')
     await holis.hearSessions(vault(), [ended(id)])
     expect((await runs())[0]!.report?.text).toBe('Both done.')
+  })
+
+  it('waits when a queued message starts a turn while the reply is read', async () => {
+    const id = await send()
+    duringRead = () => void holis.hearSessions(vault(), [working(id)])
+    await holis.hearSessions(vault(), [ended(id)])
+    expect((await runs())[0]).toMatchObject({ jobId: id, lastMessage: 'awaited' })
+    duringRead = undefined
+    said.set(id, 'Both done.')
+    await holis.hearSessions(vault(), [ended(id)])
+    expect((await runs())[0]!.report?.text).toBe('Both done.')
+  })
+
+  it('is not replaced by a report that names no run, before it lands or after', async () => {
+    const id = await send()
+    const unbound = () => holis.report(vault(), 'proposal', null, 'From another session.', true)
+    await expect(unbound()).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    said.set(id, 'Draft in tilbud/a.md.')
+    await holis.hearSessions(vault(), [ended(id)])
+    await expect(unbound()).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect((await runs())[0]!.report).toMatchObject({ text: 'Draft in tilbud/a.md.' })
+    expect(asked).toEqual([])
+  })
+
+  it('gives way to a report that names the run', async () => {
+    const id = await send()
+    await holis.report(vault(), 'proposal', id, 'Sent by the run.', false)
+    said.set(id, 'Goodbye.')
+    await holis.hearSessions(vault(), [ended(id)])
+    expect((await runs())[0]!.report?.text).toBe('Sent by the run.')
   })
 
   it('keeps why a run failed apart from a report, and an empty message as neither', async () => {
@@ -1745,7 +1781,12 @@ describe('the last message of a run as its report', () => {
     const [quiet, stopped] = await runs()
     expect(stopped).toMatchObject({ jobId: failed, failure: { reason: 'Stopped.' } })
     expect(stopped!.report).toBeUndefined()
-    expect(quiet).toEqual({ jobId: silent, path: 'kunder/b.md', at: today.toISOString() })
+    expect(quiet).toEqual({
+      jobId: silent,
+      path: 'kunder/b.md',
+      at: today.toISOString(),
+      lastMessage: 'settled',
+    })
   })
 
   it('settles after a restart: a run still listed by its message, a lost one as failed', async () => {
@@ -1753,7 +1794,7 @@ describe('the last message of a run as its report', () => {
     await holis.stop()
     holis = open()
     said.set(kept, 'Draft in tilbud/a.md.')
-    expect((await runs()).every((run) => run.awaitsReport)).toBe(true)
+    expect((await runs()).every((run) => run.lastMessage === 'awaited')).toBe(true)
     await holis.hearSessions(vault(), [ended(kept)])
     const [gone, landed] = await runs()
     expect(landed).toMatchObject({ jobId: kept, report: { text: 'Draft in tilbud/a.md.' } })
@@ -1795,6 +1836,63 @@ describe('the last message of a run as its report', () => {
     expect(last!.report!.text).not.toContain(secret)
     expect(last!.report!.text.length).toBeLessThan(text.length)
   })
+
+  it('is no report when nothing in it shows', async () => {
+    const id = await send()
+    said.set(id, '\u200b\u202e\ufe0f')
+    await holis.hearSessions(vault(), [ended(id)])
+    const [run] = await runs()
+    expect(run).toMatchObject({ jobId: id, lastMessage: 'settled' })
+    expect(run!.report).toBeUndefined()
+  })
+
+  it.each([
+    ['across the cut', (secret: string) => `${'x '.repeat(995)}${secret}`],
+    ['with an unseen character in it', (s: string) => `${s.slice(0, 4)}\u200b\ufe0f${s.slice(4)}`],
+  ])('leaks no part of a credential %s', async (_where, message) => {
+    const id = await send()
+    said.set(id, message(`ghp_${'a1B2c3D4e5'.repeat(4)}`))
+    await holis.hearSessions(vault(), [ended(id)])
+    const { text } = (await runs())[0]!.report!
+    expect(text).not.toContain('ghp_')
+    expect(text).not.toContain('a1B2')
+  })
+
+  it('is cut between characters, not inside one', async () => {
+    const id = await send()
+    const family = '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}'
+    said.set(id, `${'x'.repeat(1_995)}${family}${'y'.repeat(100)}`)
+    await holis.hearSessions(vault(), [ended(id)])
+    expect((await runs())[0]!.report!.text).toBe('x'.repeat(1_995))
+  })
+
+  it('tells a run that can write nothing so, and only where that is enforced', async () => {
+    const opening = async (allow: string[], run: VaultRun) => {
+      vaultRuns.set('codex', run)
+      await holis.stop()
+      holis = createHolis({
+        store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
+        provider: async () => 'codex',
+        vaultRun,
+        launch: async (args) => {
+          launched.push(args)
+          return { ok: true, sessionId: `o${launched.length}` }
+        },
+        emit: () => {},
+      })
+      await holis.update(vault(), 'proposal', { allow })
+      const [listed] = await holis.list(vault())
+      await holis.approve(vault(), 'proposal', listed!.fingerprint!)
+      await send()
+      return launched.at(-1)!.system!.split('<soul>')[0]!.split('\n')
+    }
+    const [read, write] = [['Read(kunder/**)'], ['Edit(tilbud/**)']]
+    const writes = await opening(write, ON_CODEX)
+    const readsOnly = await opening(read, ON_CODEX)
+    expect(readsOnly.filter((line) => !writes.includes(line))).toHaveLength(1)
+    expect(writes.filter((line) => !readsOnly.includes(line))).toEqual([])
+    expect(await opening(read, REACHING)).toEqual(await opening(write, REACHING))
+  })
 })
 
 const ORDINARY = '- 2026-10-03 · see <memory_limit>, <soulmate> and Vec<MemoryRules>'
@@ -1823,7 +1921,7 @@ describe('a run on an agent whose runs do not reach Holi commands', () => {
 
   it.each([
     ['cannot reach them', ON_CODEX, { agentRun: ON_CODEX }],
-    ['starts no such run', null, {}],
+    ['starts no such run', null, { agentRun: null }],
   ] as const)('names no Holi command to a run whose agent %s', async (_case, answer, shown) => {
     vaultRuns.set('codex', answer)
     selectedProvider = 'codex'

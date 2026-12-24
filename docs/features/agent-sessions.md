@@ -104,7 +104,7 @@ on `provider` or else this machine's `agentProvider`, and one of two bounds.
   that scope (`Read(./x)`, `Edit`/`Write(./folder/**)`); a `jobs` provider runs it in
   `<userData>/agent-jobs/<id>/`, the readable files copied in at their vault paths. **Such a job is
   bounded by what it writes back, not by what it reads**: Codex's sandbox keeps its writes to the
-  scratch folder but can read the disk. When the turn completed and the process exited 0, Holi
+  scratch folder and the computer's temporary folders but can read the disk. When the turn completed and the process exited 0, Holi
   copies back only the regular files it wrote inside the write scope that are the vault's shared
   content (`isSharedContentPath`: nothing hidden, local, secret, machine state, on the agent
   surface, or an instruction file at any depth: `AGENTS.md`, `CLAUDE.md`, `AGENTS.override.md`, `CLAUDE.local.md`), each checked as a vault path and read with
@@ -126,8 +126,9 @@ on `provider` or else this machine's `agentProvider`, and one of two bounds.
   a command or a web tool, refuses the run with that rule named, never widening it and never
   running it on Claude Code instead. Codex then runs with `-C` the first writable folder,
   `sandbox_workspace_write.writable_roots` the rest (read-only with none), and the prompt says
-  where the vault is, since every path in it is the vault's. Nothing is copied: the writable
-  folders are its bound. Its turns go through the vault's turn bracket, so sync pauses and each
+  where the vault is, since every path in it is the vault's. Nothing is copied: in the vault the writable
+  folders are its bound. Codex also lets a run that may write anything write in the computer's
+  temporary folders ([ADR 0074](../adr/0074-a-codex-jobs-last-message-is-the-holis-report.md)). Its turns go through the vault's turn bracket, so sync pauses and each
   turn is recorded under the job's id. A Claude-specific `model` is not passed to
   another agent.
 

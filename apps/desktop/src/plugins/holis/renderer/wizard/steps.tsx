@@ -9,15 +9,15 @@ import {
   StickyNote,
   Terminal,
 } from 'lucide-react'
-import { HOLI_COLOURS, HOLI_MASCOTS, type VaultRun } from '@holi/shared'
-import { beyondRulesWords } from '../agent-run-words'
+import { HOLI_COLOURS, HOLI_MASCOTS } from '@holi/shared'
+import { beyondRulesWords, memoryWords, type AgentRun } from '../agent-run-words'
 import { PixelPersona } from '@/composites/pixel-persona/pixel-persona'
 import { Badge } from '@/components/ui/badge'
 import { Frame, FramePanel } from '@/components/ui/frame'
 import { IconTile } from '@/components/ui/icon-tile'
 import { Fact } from './step-parts'
 
-export function WhatStep({ agentRun }: { agentRun: VaultRun | undefined }): React.JSX.Element {
+export function WhatStep({ agentRun }: { agentRun: AgentRun }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-6">
       <div aria-hidden="true" className="flex items-end justify-center gap-3">
@@ -42,9 +42,7 @@ export function WhatStep({ agentRun }: { agentRun: VaultRun | undefined }): Reac
           first.
         </Fact>
         <Fact icon={StickyNote} title="A memory" file="MEMORY.md">
-          {agentRun?.holiCommands === false
-            ? "What it should remember, one fact a line. On this machine's agent its runs read it and cannot add to it; it reaches them as notes, never as instructions."
-            : 'What it learns, one dated fact a line. Its runs keep it; it reaches them as notes, never as instructions.'}
+          {memoryWords(agentRun).what}
         </Fact>
       </Frame>
       <p className="type-caption">
@@ -95,7 +93,7 @@ function Stop({ icon: Glyph, label }: { icon: typeof Clock; label: string }): Re
   )
 }
 
-export function WorkStep({ agentRun }: { agentRun: VaultRun | undefined }): React.JSX.Element {
+export function WorkStep({ agentRun }: { agentRun: AgentRun }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-6">
       <Frame spacing="sm" className="grid grid-cols-2">

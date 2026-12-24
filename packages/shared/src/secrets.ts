@@ -29,6 +29,12 @@ function withoutClosing(value: string, closing = CLOSING): string {
   return value.slice(0, end)
 }
 
+const PLAIN_WORDS = '(?:\\p{L}+|\\d+)(?:[-_.](?:\\p{L}+|\\d+))*'
+const DOCUMENT_PATH = new RegExp(
+  `^(?:${PLAIN_WORDS}/)*${PLAIN_WORDS}\\.(?:md|pdf|docx|xlsx|pptx|csv|yaml|json)$`,
+  'u',
+)
+
 function looksLikeCredential(value: string): boolean {
   if (/[:=]$/.test(value)) return false
   const core = withoutClosing(value, `${CLOSING}:!?`)
@@ -36,6 +42,7 @@ function looksLikeCredential(value: string): boolean {
   if (/^[\p{L}'’-]+$/u.test(core)) return core.length >= 16
   if (/^[\d.,:%/+-]+$/.test(core)) return false
   if (/^[A-Za-z_$][\w$.]*\(/.test(core)) return false
+  if (DOCUMENT_PATH.test(core)) return false
   return true
 }
 

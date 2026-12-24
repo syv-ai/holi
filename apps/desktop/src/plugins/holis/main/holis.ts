@@ -28,6 +28,7 @@ import {
   redactSecrets,
   serializeHoliFile,
   shownIdentifier,
+  shownLines,
   SOUL_FILE,
   soulText,
   type HoliDef,
@@ -60,7 +61,7 @@ export interface HoliRun {
   jobId: string
   at: string
   path: string
-  awaitsReport?: true
+  lastMessage?: 'awaited' | 'settled'
   report?: RunReport
   failure?: RunFailure
 }
@@ -92,7 +93,7 @@ export interface HoliSummary {
   name: string
   status: HoliStatus
   provider: AgentProviderId
-  agentRun?: VaultRun
+  agentRun?: VaultRun | null
   error?: string
   link?: true
   mascot?: HoliMascot
@@ -447,12 +448,21 @@ function holiSystemPrompt(args: {
   ].join('\n')
 }
 
-const CONTROL_CHARACTERS = /[^\P{Cc}\n\t]/gu
+function cutWhole(text: string, max: number): string {
+  if (text.length <= max) return text
+  let end = 0
+  for (const { index, segment } of new Intl.Segmenter().segment(text)) {
+    if (index + segment.length > max) break
+    end = index + segment.length
+  }
+  return text.slice(0, end || max)
+}
 
 const shownText = (text: string): string =>
-  redactSecrets(text.replace(CONTROL_CHARACTERS, '')).trim().slice(0, REPORT_MAX)
+  cutWhole(redactSecrets(shownLines(text)).trim(), REPORT_MAX)
 
-const settled = ({ awaitsReport: _awaits, ...run }: HoliRun): HoliRun => run
+const settled = (run: HoliRun): HoliRun =>
+  run.lastMessage === undefined ? run : { ...run, lastMessage: 'settled' }
 
 const withRun = (
   states: Record<string, HoliState>,
@@ -469,7 +479,7 @@ const withRun = (
 
 const awaitedIn = (states: Record<string, HoliState>): { path: string; jobId: string }[] =>
   Object.entries(states).flatMap(([path, { runs }]) =>
-    runs.flatMap(({ jobId, awaitsReport }) => (awaitsReport ? [{ path, jobId }] : [])),
+    runs.flatMap(({ jobId, lastMessage }) => (lastMessage === 'awaited' ? [{ path, jobId }] : [])),
   )
 
 interface RunWatch {
@@ -869,12 +879,12 @@ export function createHolis(deps: HolisDeps): Holis {
           )
         }
         if (!res.ok) throw new CapabilityError('UNAVAILABLE', res.message)
-        const awaitsReport = agentRun?.reports === 'last-message'
+        const awaited = agentRun?.reports === 'last-message'
         const run: HoliRun = {
           jobId: res.sessionId,
           at: now().toISOString(),
           path,
-          ...(awaitsReport ? { awaitsReport } : {}),
+          ...(awaited ? { lastMessage: 'awaited' } : {}),
         }
         try {
           await changeState(vault.remote, entry.path, (s) => ({
@@ -887,7 +897,7 @@ export function createHolis(deps: HolisDeps): Holis {
           throw error
         }
         changed(vault.remote)
-        if (awaitsReport) void settleSoon(vault, run.jobId)
+        if (awaited) void settleSoon(vault, run.jobId)
         return { sessionId: res.sessionId }
       } finally {
         sending.delete(entry.path)
@@ -989,6 +999,12 @@ export function createHolis(deps: HolisDeps): Holis {
                 'UNAVAILABLE',
                 `This run is not in ${id}'s history, so there is nothing to report on.`,
               )
+        }
+        if (job === null && run.lastMessage !== undefined) {
+          throw new CapabilityError(
+            'FORBIDDEN',
+            `The latest run of the Holi ${id} reports by its last message, and this call names no run.`,
+          )
         }
         reported = { ...settled(run), report }
         return withRun(states, entry.path, run.jobId, (r) => ({ ...settled(r), report }))

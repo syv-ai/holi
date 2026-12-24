@@ -1,5 +1,5 @@
-import { HOLI_MASCOT_LABELS, type VaultRun } from '@holi/shared'
-import { beyondRulesWords } from '../agent-run-words'
+import { HOLI_MASCOT_LABELS } from '@holi/shared'
+import { beyondRulesWords, type AgentRun } from '../agent-run-words'
 import { DAYS, type WizardDraft } from './draft'
 import { PixelPersona } from '@/composites/pixel-persona/pixel-persona'
 import { Frame, FramePanel } from '@/components/ui/frame'
@@ -23,7 +23,7 @@ export function ReviewStep({
 }: {
   draft: WizardDraft
   habits: boolean
-  agentRun: VaultRun | undefined
+  agentRun: AgentRun
 }): React.JSX.Element {
   const name = (draft.name ?? HOLI_MASCOT_LABELS[draft.mascot]).trim()
   const accepts = lines(draft.accepts)

@@ -123,8 +123,8 @@ Known limits, the first three shared with ADR 0049:
   first run's there. Any session without a job can report in a Holi's name in such a vault.
 - On Codex a run cannot reach `holi` at all, because its sandbox has no network. This decision
   changes nothing there. [ADR 0074](0074-a-codex-jobs-last-message-is-the-holis-report.md) takes its
-  last message as the report instead. A Codex run that could reach it would name no job and report unbound,
-  as on Pi.
+  last message as the report instead, and refuses a report that names no run when the Holi's latest
+  run is such a one.
 
 Open points for the owner: whether a Pi run should be given a job to name, which would bind both
 its memory writes and its reports, and whether an automation's run of a Holi should have a record

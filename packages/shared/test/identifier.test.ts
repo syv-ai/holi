@@ -3,6 +3,7 @@ import {
   isWholeIdentifier,
   quoteExactIdentifier,
   quoteIdentifier,
+  shownLines,
   showsNothing,
 } from '../src/untrusted'
 
@@ -92,5 +93,20 @@ describe('isWholeIdentifier', () => {
       'a\ud800b',
     ])
       expect(isWholeIdentifier(id)).toBe(false)
+  })
+})
+
+describe('shownLines', () => {
+  it.each([
+    ['line breaks and tabs', 'a\n\tb', 'a\n\tb'],
+    ['other line endings as line breaks', 'a\r\nb\rc\u2028d', 'a\nb\nc\nd'],
+    [
+      'whole emoji',
+      '\u{1f468}\u200d\u{1f469} \u2764\ufe0f',
+      '\u{1f468}\u200d\u{1f469} \u2764\ufe0f',
+    ],
+    ['nothing that does not show', 'a\u200d\u202eb\ufe0f\u034f\u{e0041}\ud800c\u0000', 'abc'],
+  ])('keeps %s', (_what, text, shown) => {
+    expect(shownLines(text)).toBe(shown)
   })
 })

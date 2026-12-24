@@ -740,7 +740,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
     key: 'agentProvider',
     label: 'New sessions run',
     explanation:
-      'The coding agent for new sessions, Holis, and automations. On Codex, Holis and automations never ask you: a run writes only in the folders its rules name, and can read any file on this computer that you can.',
+      "The coding agent for new sessions, Holis, and automations. On Codex, Holis and automations never ask you. In the vault a run writes only in the folders its rules name. With such a folder it can also write in this computer's temporary folders. It can read any file on this computer that you can.",
     type: {
       kind: 'agent',
       options: [

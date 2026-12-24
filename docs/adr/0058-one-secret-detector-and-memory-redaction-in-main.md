@@ -67,7 +67,8 @@ written in one place (`MARK`). N is now the length of the secret, and not of the
 **The measure.** The list is tuned against two tables kept by the review of this change, not in
 the repository: 152 ordinary lines a memory could hold, and 149 made-up credentials. The list
 before this change altered 33 of the ordinary lines and missed 99 of the credentials. This one
-alters 1 (`PASSWORD=changeme`) and misses 36. The cases the repository holds it to are the tables
+alters 1 (`PASSWORD=changeme`) and misses 36. The rule for a document's path came later, with
+[ADR 0074](0074-a-codex-jobs-last-message-is-the-holis-report.md), and is not in these numbers. The cases the repository holds it to are the tables
 in `packages/shared/test/secrets.test.ts`.
 
 **Matched by shape** (`SECRET_SHAPES`), the whole match replaced unless a part is named below.
@@ -101,8 +102,9 @@ there: `Tokens:`, `passwords:` and `Password policy:` are not names.
   - A value written `NAME=value` with no space is replaced unless it is a placeholder.
   - Any other value (after `:`, or `=` with a space) is replaced only when it looks like a
     credential: six characters or more, not letters only unless 16 or more, not digits and
-    punctuation only, not a call such as `readToken(…)`, not a name itself (ending in `:` or `=`)
-    and not a placeholder.
+    punctuation only, not a call such as `readToken(…)`, not a name itself (ending in `:` or `=`),
+    not a document's path or file name (words and numbers with `-`, `_`, `.` or `/` between them,
+    and an ending such as `.md` or `.pdf`) and not a placeholder.
   - A placeholder starts with `/`, `~/`, `./`, a drive letter, `<`, `>`, `=`, `${`, `$(` or `{{`.
   - A bare value runs to the next whitespace. An opening `(`, `[`, `*`, `_` or backtick and a
     closing run of `)`, `]`, `*`, `_`, backtick, `.`, `,`, `;` or `~` stay outside the marker, so a

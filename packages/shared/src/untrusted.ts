@@ -61,6 +61,19 @@ export function quoteExactIdentifier(id: string): string {
   return JSON.stringify(id).replace(UNSEEN, escaped)
 }
 
+const LINE_BREAK = /\r\n?|[\u2028\u2029]/g
+const EMOJI = '\\p{Extended_Pictographic}[\\uFE0F\\p{Emoji_Modifier}]*'
+const EMOJI_OR_UNSEEN = new RegExp(
+  `(${EMOJI}(?:\\u200D${EMOJI})*)|[^\\P{C}\\n\\t]|\\p{Default_Ignorable_Code_Point}`,
+  'gu',
+)
+
+export function shownLines(text: string): string {
+  return text
+    .replace(LINE_BREAK, '\n')
+    .replace(EMOJI_OR_UNSEEN, (_match, emoji: string | undefined) => emoji ?? '')
+}
+
 export function oneLine(text: string): string {
   return shownIdentifier(text.replace(/\s+/gu, ' '))
 }

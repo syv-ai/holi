@@ -50,7 +50,8 @@ Claude Code declares `asks` and `command`, Pi `unchecked` and `command`, Codex `
 `last-message`.
 
 **A sent run whose agent reports by its last message is recorded as awaiting it.** `Holis.send`
-writes `awaitsReport` on the run in `userData/holis.json`. `Holis.hearSessions` takes the agent's
+writes `lastMessage: 'awaited'` on the run in `userData/holis.json`, and settling the run makes it
+`'settled'`. `Holis.hearSessions` takes the agent's
 session list, at activation and at each change, and settles each awaiting run once its job ended:
 
 | How the job ended                                    | What the run keeps                   |
@@ -64,20 +65,42 @@ A failed job's partial message is not shown. A job still listed when Holis start
 only the plugin was restarted, settles by its message.
 
 **It lands on its own run, once.** The run is found by its job id among the awaiting runs, inside
-the store update that writes it, and that write clears `awaitsReport`. A message sent to the job
+the store update that writes it, and that write settles it. A message sent to the job
 later starts another turn and changes nothing. A message queued while the job ran is part of it:
 the run settles after the turn that message starts.
 
-**A Holi that is gone gets nothing.** Removing a Holi drops its runs. Making one with the id of a
-Holi deleted by hand clears `awaitsReport` on the runs it takes over, beside retiring their jobs.
+**A report that names no run cannot take its place.** A run on Codex names no job, and neither does
+a person's terminal or another Codex session in the vault, so a `holi holis report` from one landed
+on the Holi's latest run. ADR 0059 lists that as a known limit. Here it would also have cost the
+run its real last message. Main now refuses the call with `FORBIDDEN`, inside the store update and
+before any notification, when the latest run reports by its last message, whether that message is
+still awaited or has settled. The refusal reads the run and not the vault's agent, so it also holds
+after the vault's agent was changed. A report that names the run's job is still taken, and replaces
+the last message or is kept in its place: whoever sends it named the run on purpose.
+
+The rest of the limit stands. Where the latest run reports by command and its agent names no job, a
+report that names no run still lands on it. Which agents name their runs is ADR 0059's question and
+not decided here.
+
+**Removing or remaking a Holi in Holi takes the report with it.** Removing a Holi drops its runs.
+Making one with the id of a Holi deleted by hand settles the runs it takes over, beside retiring
+their jobs. Holi does not see a Holi that is deleted and put back by hand or by a pull: the file at
+that path keeps the runs, as ADR 0059 says, so a report still awaited lands on the new one.
 A changed name does not matter, because runs are kept by the file's path. A folder renamed by hand
 leaves its runs, and a report that lands on them, under the old path.
 
 **It is the same report.** The text goes through the one function `holi holis report` uses, and
 lands in the same field, so the feed shows it as plain text. That function cut at 2,000 characters
-and nothing more. It now also drops control characters other than line breaks and tabs and redacts
-credential shapes with the shared detector
-([ADR 0058](0058-one-secret-detector-and-memory-redaction-in-main.md)), for both ways to report.
+and nothing more. For both ways to report, and for the reason a run failed, it now:
+
+1. drops what does not show (`shownLines` in `packages/shared/src/untrusted.ts`): control,
+   zero-width, direction and other invisible characters, except line breaks, tabs and the joiners
+   inside an emoji. A text with nothing left is no report;
+2. redacts credential shapes with the shared detector
+   ([ADR 0058](0058-one-secret-detector-and-memory-redaction-in-main.md)). It runs second so that an
+   invisible character inside a token does not hide it, and before the cut so that no part of a token
+   is left at the end;
+3. cuts at 2,000 characters, between two characters as a reader sees them.
 
 **It never says it needs the person.** `needsYou` is false, so there is no notification and no
 Inbox row. Codex gives no signal for it, and Holi does not guess one.
@@ -89,11 +112,37 @@ told so.
 
 **The screens choose their words from `VaultRun`.** `holis.list`, `create`, `approve` and `update`
 answer the whole of it as `agentRun`, in place of `reachesCommands`. The creation wizard, which has
-no Holi yet, asks `agent.vaultRun` for the vault's agent. When there is no answer, the text says
-that Holi does not know. A run without a report reads "No report" on every agent, since a run that
-failed to report and one that had nothing to say look alike there.
+no Holi yet, asks `agent.vaultRun` for the vault's agent, and asks again a few times when the
+question fails. `agentRun` is `null` for an agent that starts no such run, as an added harness, and
+the text says that. It is left out when the question failed, and the text says that Holi does not
+know. In both cases the text about memory says what the file is, not what a run may do with it. A
+run without a report reads "No report" on every agent, since a run that failed to report and one
+that had nothing to say look alike there.
+
+**What Codex's sandbox allows is said as it is.** A run whose rules name a folder starts as
+`workspace-write` with the first of them as its working directory and the rest as writable roots;
+one whose rules name none starts as `read-only`. Codex's documentation says of the first: "The
+workspace includes the current directory and temporary directories like `/tmp`." ([Agent approvals
+and security](https://learn.chatgpt.com/docs/agent-approvals-security), read 2026-12-24). Its
+configuration reference has two switches for that, `sandbox_workspace_write.exclude_slash_tmp`
+("Exclude `/tmp` from writable roots in workspace-write mode.") and `exclude_tmpdir_env_var` (the
+same for `$TMPDIR`). Holi sets neither, so the texts say that a run with a folder to write can also
+write in the computer's temporary folders, and that it writes nowhere else _in the vault_. They no
+longer say that everything else is refused, because a shell command runs without a rule for it,
+inside the sandbox. Setting the two switches would take temporary files from the tools a run starts,
+and is not done here.
 
 ## Consequences
+
+Redaction can hide ordinary words, now in reports by command on every agent too. A value after a
+name such as `token:` or `access key:` is replaced when it looks like a credential.
+`password: ask-finance-2026` loses its value. The detector now leaves a document's path alone there
+when it is made of plain words and numbers and ends as a document does, so
+`The access key: kunder/acme-2026.md is missing` stays readable. A path with a space in it, or with
+letters and digits run together, can still lose a part.
+
+A run missing from the agent's session list is taken as lost for good. That is safe because the
+agent lists a job before the call that starts it answers, which a test in the agent plugin holds.
 
 A message a job finished while Holi was closing can be lost. The run then says so.
 

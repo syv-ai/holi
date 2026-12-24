@@ -1,6 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useState } from 'react'
-import { beyondRulesWords } from './agent-run-words'
+import { beyondRulesWords, memoryWords } from './agent-run-words'
 import { approvePendingAtom, pendingApprovalAtom } from './state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -39,6 +39,7 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
   const accepts = holi.accepts ?? []
   const allow = holi.allow ?? []
   const words = beyondRulesWords(holi.agentRun)
+  const memory = memoryWords(holi.agentRun)
 
   return (
     <Dialog
@@ -79,15 +80,7 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
               ) : (
                 <>
                   {words.approval}{' '}
-                  {holi.agentRun?.holiCommands === false ? (
-                    <span role="note">
-                      Its memory is notes, and is not part of what you approve. On this
-                      machine&apos;s agent a run cannot reach Holi: it reads those notes without
-                      adding to them.
-                    </span>
-                  ) : (
-                    'Its memory is notes its runs keep, and is not part of what you approve.'
-                  )}
+                  <span role={memory.readOnly ? 'note' : undefined}>{memory.approval}</span>
                   {holi.agentRun?.reports === 'last-message' &&
                     ' Its last message about a document you send is its report.'}
                 </>

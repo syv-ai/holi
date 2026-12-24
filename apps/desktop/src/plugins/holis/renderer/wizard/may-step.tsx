@@ -1,7 +1,7 @@
 import { FileText, Plus, ShieldCheck, StickyNote, X } from 'lucide-react'
 import { useState } from 'react'
-import { runRuleError, runRuleReasonText, type VaultRun } from '@holi/shared'
-import { beyondRulesWords } from '../agent-run-words'
+import { runRuleError, runRuleReasonText } from '@holi/shared'
+import { beyondRulesWords, memoryWords, type AgentRun } from '../agent-run-words'
 import { type WizardDraft } from './draft'
 import { Badge } from '@/components/ui/badge'
 import { Frame } from '@/components/ui/frame'
@@ -82,9 +82,10 @@ export function MayStep({
 }: {
   draft: WizardDraft
   set: (patch: Partial<WizardDraft>) => void
-  agentRun: VaultRun | undefined
+  agentRun: AgentRun
 }): React.JSX.Element {
   const words = beyondRulesWords(agentRun)
+  const memory = memoryWords(agentRun)
   const add = (rule: string) => {
     if (!draft.allow.includes(rule)) set({ allow: [...draft.allow, rule] })
   }
@@ -98,16 +99,9 @@ export function MayStep({
           A write rule begins with a folder's name, as Edit(tilbud/**), and a command rule names its
           command.
         </Fact>
-        {agentRun?.holiCommands === false ? (
-          <Fact icon={StickyNote} title="It reads its memory">
-            On this machine's agent a run cannot add to its memory. You keep it, in its settings.
-          </Fact>
-        ) : (
-          <Fact icon={StickyNote} title="Its memory is always allowed">
-            Keeping its own memory never asks: those commands redact anything that looks like a
-            credential.
-          </Fact>
-        )}
+        <Fact icon={StickyNote} title={memory.title}>
+          {memory.detail}
+        </Fact>
       </Frame>
       <AddField
         label="A folder it may write"

@@ -33,6 +33,7 @@ const holi = (reach: Pick<HoliSummary, 'agentRun'>): HoliSummary => ({
 const CASES = [
   [{ agentRun: { holiCommands: false, beyondRules: 'refused', reports: 'last-message' } }, 1],
   [{ agentRun: { holiCommands: true, beyondRules: 'asks', reports: 'command' } }, 0],
+  [{ agentRun: null }, 0],
   [{}, 0],
 ] as const
 

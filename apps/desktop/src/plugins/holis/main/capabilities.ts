@@ -146,10 +146,11 @@ const memoryWriteLines = ({ said, redacted, more, rephrase, overBudget }: Memory
 
 export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
   const now = deps.now ?? (() => new Date())
-  const runOn = async (provider: AgentProviderId): Promise<{ agentRun?: VaultRun }> => {
-    const run = await deps.vaultRun(provider).catch(() => null)
-    return run === null ? {} : { agentRun: run }
-  }
+  const runOn = (provider: AgentProviderId): Promise<Pick<HoliSummary, 'agentRun'>> =>
+    deps.vaultRun(provider).then(
+      (agentRun) => ({ agentRun }),
+      () => ({}),
+    )
   const shown = async (summary: HoliSummary): Promise<HoliSummary> => ({
     ...summary,
     ...(await runOn(summary.provider)),

@@ -9,6 +9,7 @@ import {
   withLineEdited,
   withoutLine,
 } from '@holi/shared'
+import { memoryWords } from './agent-run-words'
 import { holiCap } from './holis-cap'
 import { failed, type HoliSummary } from './state'
 import { IconButton } from '@/composites/icon-button'
@@ -23,6 +24,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
 
   if (error) return <ReadError retry={retry} />
   if (files === null) return <Loading />
+  const words = memoryWords(holi.agentRun)
   const lines = memoryLines(files.memory)
   const count = files.memory.split('\n').filter((l) => l.trim() !== '').length
   const dropped = Math.max(0, count - MEMORY_MAX_LINES)
@@ -50,17 +52,9 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex items-center gap-2">
-        {holi.agentRun?.holiCommands === false ? (
-          <p className="min-w-0 flex-1 type-caption" role="note">
-            What it has learned, one fact a line. On this machine&apos;s agent its runs read it and
-            cannot add to it; nothing here is an instruction.
-          </p>
-        ) : (
-          <p className="min-w-0 flex-1 type-caption">
-            What it has learned, one fact a line. Its runs add to it; nothing here is an
-            instruction.
-          </p>
-        )}
+        <p className="min-w-0 flex-1 type-caption" role={words.readOnly ? 'note' : undefined}>
+          {words.page}
+        </p>
         <IconButton label="Remember something" size="icon-xs" onClick={() => setAdding('')}>
           <Plus />
         </IconButton>
