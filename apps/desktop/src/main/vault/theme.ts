@@ -1,5 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
   THEME_FILE,
   THEME_LOCAL_FILE,
@@ -12,6 +12,7 @@ import {
   type ThemePatch,
 } from '@holi/shared'
 import { HOLI_THEME_TEXT } from './seed/core'
+import { allWritten, updateSettingsFile } from './settings-file'
 
 /** @public */
 export { THEME_FILE, THEME_LOCAL_FILE }
@@ -39,18 +40,10 @@ export function holiTheme(): { light: Record<string, string>; dark: Record<strin
 
 export async function resetVaultTheme(root: string, mode: ThemeMode): Promise<void> {
   const holi = holiTheme()[mode]
-  await Promise.all([
-    writeThemeFile(join(root, THEME_FILE), (text) => replaceThemeMode(text, mode, holi)),
-    writeThemeFile(join(root, THEME_LOCAL_FILE), (text) => replaceThemeMode(text, mode, {})),
+  await allWritten([
+    updateSettingsFile(root, THEME_FILE, (text) => replaceThemeMode(text, mode, holi)),
+    updateSettingsFile(root, THEME_LOCAL_FILE, (text) => replaceThemeMode(text, mode, {})),
   ])
-}
-
-async function writeThemeFile(abs: string, next: (text: string | null) => string): Promise<void> {
-  const text = next(await readOrNull(abs))
-  await mkdir(dirname(abs), { recursive: true })
-  const tmp = `${abs}.tmp`
-  await writeFile(tmp, text, 'utf8')
-  await rename(tmp, abs)
 }
 
 export type ThemeLayer = 'committed' | 'local'
@@ -61,6 +54,6 @@ export async function writeVaultTheme(
   patch: ThemePatch,
 ): Promise<void> {
   if (patch.light === undefined && patch.dark === undefined) return
-  const abs = join(root, layer === 'committed' ? THEME_FILE : THEME_LOCAL_FILE)
-  await writeThemeFile(abs, (text) => applyThemePatch(text, patch))
+  const file = layer === 'committed' ? THEME_FILE : THEME_LOCAL_FILE
+  await updateSettingsFile(root, file, (text) => applyThemePatch(text, patch))
 }

@@ -6,7 +6,10 @@ import { readSeedState, recordPlugins, recordRelease, recordSeeded } from './sta
 import type { SeedContribution, SeedResult } from './types'
 
 const exists = async (root: string, rel: string): Promise<boolean> =>
-  (await readFile(join(root, rel)).catch(() => null)) !== null
+  readFile(join(root, rel)).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => error.code !== 'ENOENT' && error.code !== 'ENOTDIR',
+  )
 
 function tables(contributions: readonly SeedContribution[]) {
   const owner = new Map<string, string>()
