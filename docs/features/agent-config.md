@@ -204,7 +204,8 @@ core's `.gitignore` gets its `*.local.*` line, line-wise, before anything else i
   outranks. Malformed JSON is left alone. So is a merged file that is
   there but cannot be read (no permission, text that is not UTF-8, or a folder or a link to
   nothing at its path): the failure goes to the console and the rest is seeded
-  ([ADR 0078](../adr/0078-an-unreadable-gitignore-stops-managed-commits.md)).
+  ([ADR 0078](../adr/0078-an-unreadable-gitignore-stops-managed-commits.md)). A `.gitignore` that
+  is a link is left alone the same way, wherever it leads.
 
 **Updating skills and hooks**. A Holi release may ship newer versions; they reach a vault
 only when its user asks, with `holi skills update` or the palette's **Update skills**, or on open

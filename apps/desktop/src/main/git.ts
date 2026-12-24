@@ -35,6 +35,8 @@ export class GitMissingError extends Error {
   }
 }
 
+const GIT_USAGE_ERROR = 129
+
 class GitEvidenceCommandError extends Error {
   constructor(readonly code: number) {
     super('Git evidence command failed.')
@@ -607,8 +609,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   function uncommittedReason(problem: string, diverged: boolean): string {
     return diverged
-      ? `${problem}, so changes stay uncommitted and nothing is pulled until it is corrected or removed on this computer`
-      : `${problem}, so changes stay uncommitted until it is corrected or removed`
+      ? `${problem}, so changes stay uncommitted and nothing is pulled until .gitignore on this computer is a readable file with your ignore rules`
+      : `${problem}, so changes stay uncommitted until .gitignore is a readable file with your ignore rules`
   }
 
   async function requireUsableIgnoreFile(): Promise<void> {
@@ -811,9 +813,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
       const keepsUncommitted = fastForwardOnly || (await ignoreFileProblem()) !== null
       const mergeArgs = [
+        '-c',
+        'merge.autoStash=false',
         'merge',
         '--no-edit',
-        '--no-autostash',
         ...(keepsUncommitted ? ['--ff-only', '--no-overwrite-ignore'] : []),
         target,
       ]
@@ -827,6 +830,13 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         mergeObservation.complete &&
         traceHasOnlyManagedBuiltins(mergeObservation.trace, 'merge', merge.code)
       let settlementTraceComplete = true
+      if (merge.code === GIT_USAGE_ERROR) {
+        throw new GitError(
+          `git merge failed (${merge.code}): ${merge.stderr.split('\n')[0] ?? ''}`,
+          merge.code,
+          merge.stderr,
+        )
+      }
       if (!merge.ok) {
         if (!(await isMerging())) {
           return { kind: 'conflict', paths: [], overwrites: await dirtyIncoming(target) }

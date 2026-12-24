@@ -1036,12 +1036,14 @@ export async function openActiveVault(args: {
           if (closed || manualPause !== null) return { paths: [] }
           const result = await args.repo.remerge()
           if (result.kind === 'conflict') {
-            log(
-              'git',
-              'info',
-              `Reconciling ${result.paths.length} conflicted file${result.paths.length === 1 ? '' : 's'}`,
-              result.paths.join('\n'),
-            )
+            if (result.paths.length > 0) {
+              log(
+                'git',
+                'info',
+                `Reconciling ${result.paths.length} conflicted file${result.paths.length === 1 ? '' : 's'}`,
+                result.paths.join('\n'),
+              )
+            }
             conflictPaths = result.paths
             reconciling = true
             reconcileFrom = from

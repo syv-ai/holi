@@ -19,6 +19,7 @@ import { installLocalExcludes } from '../src/main/vault/ignore-rules'
 import { VaultRegistry } from '../src/main/vault/registry'
 import {
   cleanupFixtures,
+  commitFile,
   makeClone,
   makeEmptyRemote,
   makeRemote,
@@ -1958,45 +1959,46 @@ describe('ActiveVault — sync', () => {
       await waitFor('the edit to be committed', () => committed(dir, 'mine.md'))
     })
 
-    it('merges nothing into waiting edits when both sides have commits', async () => {
-      const { active, dir, teammate } = await withTeammate({ healIntervalMs: 200 })
-      await theyPublish(teammate, '.gitignore', 'private/\n')
-      await theyPublish(teammate, 'shared.md', 'base\n')
-      await syncUntil('the shared note', active, () => arrived(dir, 'shared.md'))
-      await rm(join(dir, '.gitignore'))
+    it('merges and pushes nothing when both sides have commits', async () => {
+      const origin = await makeRemote()
+      const dir = await makeClone(origin)
+      const teammate = await makeClone(origin, 'teammate')
+      const repo = await preparedRepo(dir)
+      await commitFile(dir, SETTINGS_FILE, 'maxCommittedFileBytes: 1024\n')
       await mkdir(join(dir, '.gitignore'))
       await writeFile(join(dir, '.gitignore', 'notes.md'), 'in the folder\n')
-      await waitFor('the pause', () => active.syncState().kind === 'paused')
-      const before = active.syncState()
-      await writeFile(join(dir, 'committed.md'), 'committed\n')
-      await userGit(dir, ['add', 'committed.md'])
-      await userGit(dir, ['commit', '-m', 'mine'])
-      const head = await active.repo.head()
-      await writeFile(join(dir, 'shared.md'), 'mine\n')
-      await theyPublish(teammate, 'theirs.md', 'theirs\n')
-      await theyPublish(teammate, 'shared.md', 'theirs\n')
-
-      await syncUntil('the fetch', active, async () => (await active.repo.status()).behind > 0)
-      await active.syncNow()
-      await waitFor('a pause with another reason', () => {
-        const state = active.syncState()
-        return state.kind === 'paused' && JSON.stringify(state) !== JSON.stringify(before)
+      const heldBack = 'mine\n'.repeat(400)
+      await writeFile(join(dir, 'README.md'), heldBack)
+      await theyPublish(teammate, 'README.md', 'theirs\n')
+      await plainGit(dir, ['fetch', 'origin'])
+      const head = await repo.head()
+      const merges = vi.spyOn(repo, 'pull')
+      const pushes = vi.spyOn(repo, 'push')
+      const active = await openActiveVault({
+        claims: CLAIMS,
+        remote: 'syv-ai/notes',
+        repo,
+        onSnapshot: () => {},
+        onSyncState: () => {},
+        timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000, commitQuietMs: 60_000 },
       })
+      open.push(active)
+      await active.drainSync()
+      expect(pushes).not.toHaveBeenCalled()
 
-      expect(await active.repo.head()).toBe(head)
-      expect(await readFile(join(dir, 'shared.md'), 'utf8')).toBe('mine\n')
+      await active.syncNow()
+
+      expect(merges.mock.settledResults).toMatchObject([
+        { type: 'fulfilled', value: { kind: 'conflict', paths: [] } },
+      ])
+      expect(pushes).not.toHaveBeenCalled()
+      expect(active.syncInfo().lastError).toContain('README.md')
+      const reason = (await repo.status()).commitBlockedReason
+      expect(reason).toBeDefined()
+      expect(active.syncState()).toEqual({ kind: 'paused', reason })
+      expect(await repo.head()).toBe(head)
+      expect(await readFile(join(dir, 'README.md'), 'utf8')).toBe(heldBack)
       expect(await readFile(join(dir, '.gitignore', 'notes.md'), 'utf8')).toBe('in the folder\n')
-      expect(await arrived(dir, 'theirs.md')).toBe(false)
-
-      await rm(join(dir, '.gitignore'), { recursive: true })
-      await writeFile(join(dir, '.gitignore'), 'private/\n')
-      await syncUntil(
-        'both edits to meet',
-        active,
-        async () => active.syncState().kind === 'conflict',
-      )
-      expect(await readFile(join(dir, 'shared.md'), 'utf8')).toBe('mine\n')
-      expect(await committed(dir, 'shared.md')).toBe(true)
     })
 
     it('shows a conflict before the pause', async () => {
