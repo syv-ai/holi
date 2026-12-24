@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/plugin-api'
 
 interface ErrorToastOptions {
   action?: { label: string; onClick: () => void }
@@ -36,14 +36,11 @@ export function useErrorToast(
     }
     toast[tone](shown, {
       id,
-      duration: action === undefined ? undefined : Number.POSITIVE_INFINITY,
-      closeButton: true,
       action:
         action === undefined
           ? undefined
           : { label: action.label, onClick: () => latest.current.options.action?.onClick() },
       onDismiss: close,
-      onAutoClose: close,
     })
   }, [base, retire])
   useEffect(() => {

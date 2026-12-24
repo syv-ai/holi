@@ -1,5 +1,5 @@
 import { atom } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import type {
   AgentsSlot,
   ContextFile,

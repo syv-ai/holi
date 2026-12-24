@@ -2,7 +2,7 @@ import { useEditorActivity } from '@/hooks/use-editor-activity'
 import { useState } from 'react'
 import { isPrivateTask, type PropertiesLayout, type Task } from '@holi/shared'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { ConfirmDialog } from '@/composites/confirm-dialog'
 import { PropertiesSection } from '@/composites/properties-section'

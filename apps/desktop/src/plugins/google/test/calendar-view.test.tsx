@@ -238,7 +238,7 @@ const raised = (text: RegExp) =>
   waitFor(() => {
     const call = toastError.mock.calls.find(([message]) => text.test(String(message)))
     expect(call).toBeDefined()
-    return call![1] as { action?: { onClick: () => void } } | undefined
+    return call![1] as { action?: { onClick: (event: object) => void } } | undefined
   })
 
 let store: ReturnType<typeof createStore>
@@ -1471,7 +1471,7 @@ describe('the calendar view', () => {
     expect(screen.queryByText('Wrong live workshop')).not.toBeInTheDocument()
 
     agendaMock.mockResolvedValue(sharedFrom('Current workshop'))
-    act(() => failure?.action?.onClick())
+    act(() => failure?.action?.onClick({}))
     await waitFor(() => expect(agendaMock).toHaveBeenCalled())
     expect(screen.queryByText('Current workshop')).not.toBeInTheDocument()
 

@@ -1,4 +1,4 @@
-import { toast } from 'sonner'
+import { toast } from '@/plugin-api'
 import { SettingsList, SettingsRow } from '@/composites/settings-ui'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'

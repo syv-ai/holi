@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { BufferWriteError } from '@/lib/buffer-registry'
 
 import { useIsMobile } from '@/hooks/use-mobile'

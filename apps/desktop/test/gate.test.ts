@@ -63,6 +63,7 @@ describe('layers and the plugin seam', () => {
     'plugins/p/renderer/cap-bypass.ts': ['holi-policy/capability-seam'],
     'plugins/p/renderer/cap-bypass-ok.ts': [],
     'renderer/composites/radix.tsx': ['boundaries/external'],
+    'renderer/composites/sonner.tsx': ['boundaries/external'],
     'renderer/features/a/uses-feature-b.tsx': [],
     'renderer/features/a/imports-plugin.tsx': ['boundaries/element-types', 'no-restricted-imports'],
     'plugins/p/renderer/ok.tsx': [],

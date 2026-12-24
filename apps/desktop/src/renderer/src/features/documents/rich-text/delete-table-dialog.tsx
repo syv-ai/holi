@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { findParentNodeClosestToPos, type Editor } from '@tiptap/react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { useEditorActivity } from '@/hooks/use-editor-activity'
 import { ConfirmDialog } from '@/composites/confirm-dialog'

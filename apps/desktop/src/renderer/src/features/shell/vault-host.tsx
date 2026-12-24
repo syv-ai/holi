@@ -1,10 +1,11 @@
 import { useAtomValue, useSetAtom } from 'jotai'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AppShell } from '@/features/shell/app-shell'
 import { Toaster } from '@/components/ui/sonner'
 import { OnboardingRitual } from '@/features/onboarding/onboarding-ritual'
 import { activeModeAtom } from '@/state/color-scheme'
 import { tickNowAtom } from '@/state/clock'
+import { toast } from '@/lib/toast'
 import { useVaultMembers } from '@/state/members'
 import { usePlanningFiles } from '@/state/planning'
 import { useSettingsFollowDisk } from '@/state/settings'
@@ -28,6 +29,13 @@ export function VaultHost() {
   useVaultTheme()
   useVaultMembers()
   usePlanningFiles()
+
+  const shownRemote = useRef(activeRemote)
+  useLayoutEffect(() => {
+    if (shownRemote.current === activeRemote) return
+    shownRemote.current = activeRemote
+    toast.dismiss()
+  }, [activeRemote])
 
   const tickNow = useSetAtom(tickNowAtom)
   useEffect(() => {

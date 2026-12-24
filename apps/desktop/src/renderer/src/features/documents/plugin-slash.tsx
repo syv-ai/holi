@@ -1,6 +1,6 @@
 import type { Editor, JSONContent, Range } from '@tiptap/react'
 import { SquareSlashIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import type { RichTextSlashItem } from '@/features/documents/rich-text/rich-text-slash-menu'
 import { editorActivity } from '@/hooks/use-editor-activity'

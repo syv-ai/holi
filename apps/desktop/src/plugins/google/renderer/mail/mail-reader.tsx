@@ -1,5 +1,4 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
-import { toast } from 'sonner'
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -46,7 +45,7 @@ import {
   type AttachmentRef,
 } from './use-attachment-actions'
 import type { MailState } from './use-mail'
-import { cn } from '@/plugin-api'
+import { cn, toast } from '@/plugin-api'
 
 export interface AddressActions {
   compose: (address: MailAddress) => void

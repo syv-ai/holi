@@ -254,12 +254,21 @@ ritual's shape (`features/onboarding/`, `features/auth/sign-in.tsx`).
   kept ([onboarding](features/onboarding.md)).
 - **Copy** is short, plain and specific: a button is a verb and its object; a lede says why, not
   what; reassurance appears once per screen; British spelling in the interface, as in the docs.
-- **A toast** is `toast()` from `sonner`, shown by the one `<Toaster />`
+- **A toast** is `toast` from `lib/toast` (sonner underneath), shown by the one `<Toaster />`
   (`components/ui/sonner`) the vault host mounts; never a hand-rolled status box. Its status is
   the icon alone (`text-success`, `-info`, `-warning`, `destructive`) on the neutral popover
   surface with foreground text: no tinted toast, no `richColors`. Leaving a toast puts focus back
   where it was only when focus was lost with it, never once the person moved it elsewhere
   (`patches/sonner@2.0.7.patch`; stock sonner took it back from whatever they had clicked into).
+  **An error stays until the person closes it**, and so does a warning, which also says that
+  something was not done. Both carry the close button, and `lib/toast` gives a call site no way to
+  set another duration. A success, an info and a plain toast close by themselves, unless one
+  offers an Undo that has to stay. The same error raised again while it is shown updates the one
+  there, so a loop cannot stack it; three toasts show at a time and the older ones come back as
+  those in front are closed. An error about a state that has ended (a save that then landed, a
+  field that was then filled in) is dismissed by the code that raised it. Changing vault closes
+  every toast. Alt+T (Option+T) moves the keyboard to the toasts. Closing a toast never closes the dialog or
+  popover it lies over; while a modal dialog holds the keyboard, a toast is closed with the pointer.
   A dialog is
   `Dialog` or `AlertDialog`; a confirmation is `composites/confirm-dialog`.
 

@@ -3,7 +3,7 @@ import { useEditorActivity } from '@/hooks/use-editor-activity'
 import { isResolved, type CommentAnchor } from '@holi/shared'
 import { useAtomValue, useSetAtom } from 'jotai'
 import type { Editor } from '@tiptap/react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import {
   addThreadAtom,
