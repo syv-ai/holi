@@ -134,7 +134,17 @@ export interface PtySessions {
     generation: string,
     conversationId: string,
   ): string | null
-  leave(): Promise<void>
+  leave(): Promise<UnsavedHistory | null>
+}
+
+export interface UnsavedHistory {
+  sessions: SessionSummary[]
+  error: unknown
+}
+
+interface PastChange {
+  apply(rows: SessionSummary[]): SessionSummary[]
+  closed?: SessionSummary
 }
 
 interface Finalization {
@@ -201,20 +211,22 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
   let pastQueue: Promise<unknown> = Promise.resolve()
   let storedPast: SessionSummary[] | undefined
   let lastPastPushed: string | undefined
+  const pendingPast: PastChange[] = []
+  const withPending = (rows: SessionSummary[]): SessionSummary[] =>
+    pendingPast.reduce((changed, { apply }) => apply(changed), rows)
   function pushPast(): void {
     if (storedPast === undefined) return
-    const visible = storedPast.filter(({ id }) => !sessions.has(id))
+    const visible = withPending(storedPast).filter(({ id }) => !sessions.has(id))
     const encoded = JSON.stringify(visible)
     if (encoded === lastPastPushed) return
     deps.onPast?.(visible)
     lastPastPushed = encoded
   }
-  const pendingPast: Array<(rows: SessionSummary[]) => SessionSummary[]> = []
   const flushPast = (): Promise<void> => {
     const next = pastQueue.then(async () => {
       const batch = pendingPast.slice()
       if (batch.length === 0) return
-      const rows = batch.reduce((rows, change) => change(rows), await pastStore.read())
+      const rows = batch.reduce((rows, { apply }) => apply(rows), await pastStore.read())
       await pastStore.write(rows)
       pendingPast.splice(0, batch.length)
       storedPast = rows
@@ -224,12 +236,22 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
     })
     return next
   }
-  const changePast = (change: (rows: SessionSummary[]) => SessionSummary[]): Promise<void> => {
+  const changePast = (change: PastChange): Promise<void> => {
     pendingPast.push(change)
     return flushPast()
   }
-  async function retryPastFailures(): Promise<void> {
-    await bounded(flushPast(), 'PTY history retry')
+  async function settlePast(): Promise<UnsavedHistory | null> {
+    const failure = await bounded(
+      flushPast().then(
+        () => null,
+        (error: unknown) => ({ error }),
+      ),
+      'PTY history retry',
+    )
+    if (failure === null) return null
+    const sessions = new Map<string, SessionSummary>()
+    for (const { closed } of pendingPast) if (closed !== undefined) sessions.set(closed.id, closed)
+    return { sessions: [...sessions.values()], error: failure.error }
   }
 
   const reopening = new Set<string>()
@@ -363,7 +385,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       throw new AggregateError([...owner.failures], 'PTY session finalization failed.')
   }
 
-  function saveClosed(s: Session, lastTitle?: string): Promise<void> | undefined {
+  async function saveClosed(s: Session, lastTitle?: string): Promise<void> {
     if (!s.persistConversation || s.conversationId === undefined) return
     const closed: SessionSummary = {
       id: s.id,
@@ -374,7 +396,10 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       conversationId: s.conversationId,
       ...(s.documentPath === undefined ? {} : { documentPath: s.documentPath }),
     }
-    return changePast((rows) => [closed, ...rows.filter((p) => p.id !== s.id)].slice(0, PAST_MAX))
+    await changePast({
+      closed,
+      apply: (rows) => [closed, ...rows.filter((p) => p.id !== s.id)].slice(0, PAST_MAX),
+    }).catch(() => {})
   }
 
   function presentSettled(update: () => void): void {
@@ -878,7 +903,8 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       )
       const open = new Set(sessions.keys())
       const rows = await bounded(pastStore.read(), 'PTY history read')
-      return rows.filter((p) => !open.has(p.id))
+      storedPast ??= rows
+      return withPending(rows).filter((p) => !open.has(p.id))
     },
     async hasPast(id) {
       return (await api.past()).some((p) => p.id === id)
@@ -909,7 +935,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         const open = sessions.get(id)
         if (result.ok && open !== undefined && !open.draining && past.provider !== 'codex') {
           await bounded(
-            changePast((rows) => rows.filter((p) => p.id !== id)),
+            changePast({ apply: (rows) => rows.filter((p) => p.id !== id) }),
             'PTY history persistence',
           )
           pushPast()
@@ -1076,15 +1102,18 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       const errors = results.flatMap((result) =>
         result.status === 'rejected' ? [result.reason] : [],
       )
-      try {
-        await retryPastFailures()
-      } catch (err) {
+      const unsaved = await settlePast().catch((err: unknown) => {
         errors.push(err)
+        return null
+      })
+      if (errors.length > 0) {
+        if (unsaved !== null) errors.push(unsaved.error)
+        throw new AggregateError(errors, 'PTY sessions did not drain.')
       }
-      if (errors.length > 0) throw new AggregateError(errors, 'PTY sessions did not drain.')
       for (const { timer } of finishedFences.values()) if (timer) clearTimeout(timer)
       finishedFences.clear()
       push()
+      return unsaved
     },
   }
   return api

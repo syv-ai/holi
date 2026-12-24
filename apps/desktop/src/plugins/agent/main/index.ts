@@ -22,6 +22,7 @@ import { installSignalCommand, registerSignalRoute } from './harness/signal'
 import { agentCapabilities, AGENT_NAMESPACES } from './host/capabilities'
 import { bounded } from './host/bounded'
 import { createPtySessions, parsePastFile, PTY_SESSION_ID } from './host/pty-sessions'
+import { reportUnsavedHistory } from './inbox/unsaved-history'
 import { createFencedSessions, recoverFencedScratch } from './host/fenced'
 import { activationOwnership } from './host/ownership'
 import { withPtyOwnership } from './host/pty'
@@ -547,7 +548,10 @@ export const agentMain: MainPlugin = {
           () => memorySync,
           () => terminals.joinFailedStarts(),
           () => fenced.closing(),
-          () => ptySessions.leave(),
+          async () => {
+            const unsaved = await ptySessions.leave()
+            if (unsaved !== null) await reportUnsavedHistory(unsaved, inbox)
+          },
           () => pi.leave(),
           () => fenced.leave(),
           () => jobs.leave(),

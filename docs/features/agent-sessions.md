@@ -62,7 +62,12 @@ it does every session Holi runs. Restart and Duplicate are not offered on it.
 **A session Holi ran stays reopenable.** When it ends with its conversation known (Codex's hook
 said its thread; a Pi conversation is the id Holi named it with) and was not fenced, it is kept on
 this machine (`<userData>/agent-pty-history.json`, by vault, the latest fifty), and History lists
-it with the stopped background sessions. Opening it (`agent.open`, or the `agent.respawn` a stopped
+it with the stopped background sessions. A failed read or write of that file does not hold up
+ending a session, leaving the vault or quitting: while the file can still be read, History shows
+the unsaved session too, and Holi tries again when the next session ends and once more when the vault is
+left. If that fails too, the vault's inbox gets an entry that names the missing sessions and the
+reason ([agent-inbox](agent-inbox.md)). A write that does not finish in time still holds the quit,
+because it could land after the vault was left. Opening it (`agent.open`, or the `agent.respawn` a stopped
 background session is brought back with) starts the agent on that conversation again under the
 same id: `codex resume <thread>`, Pi with `--session-id`. Before allocating a terminal,
 Codex and Pi verify that their native history still contains that exact conversation for

@@ -35,6 +35,11 @@ focused.
 ([note-comments](note-comments.md)). A task whose description newly names them becomes
 "_name_ mentioned you in _title_" with that line, opening the task ([tasks](tasks.md)).
 
+**Sessions missing from History.** When a session Holi ran could not be saved to History before the
+vault was left, the inbox gets an entry with its name and the reason
+([agent-sessions](agent-sessions.md)). It is there the next time the vault opens. With Inbox off, or
+an inbox that cannot be written, only the log has it.
+
 **Quiet rules.** A notice equal to an entry the inbox got in the last five minutes (same title,
 line, path and session) is a repeat and raises nothing. Banners are at least 30 seconds apart: a
 burst lands in the inbox with only its first on screen. A banner never shows over a focused Holi;
@@ -80,7 +85,8 @@ leaving out a waiting session's own "needs you" so it counts once.
 - `apps/desktop/src/plugins/agent/main/inbox/rules.ts`: repeats, banner spacing, the cap, the
   needs-you edge
 - `apps/desktop/src/plugins/agent/main/inbox/inbox.ts`, `needs-you.ts`, `work-log.ts`,
-  `capabilities.ts`: the inbox, the needs-you watch, the work log, `agent.notify` and the inbox's
+  `unsaved-history.ts`, `capabilities.ts`: the inbox, the needs-you watch, the work log, the
+  sessions missing from History, `agent.notify` and the inbox's
   verbs
 - `apps/desktop/src/plugins/agent/renderer/state/inbox.ts`: the renderer's copy and opening an entry
 - `apps/desktop/src/plugins/agent/main/claude/vault/shipped/.claude/skills/notify/SKILL.md`: the

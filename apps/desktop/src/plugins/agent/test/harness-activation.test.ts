@@ -364,6 +364,32 @@ it('serializes overlapping PTY history updates across activations and drains sto
   )
 })
 
+it('stops with a session history it cannot read or write, and says in the inbox what is missing', async () => {
+  const userData = await mkdtemp(join(tmpdir(), 'holi-agent-history-'))
+  const { host, enter, call, roots } = await rig(userData)
+  await enter(A)
+  const pi = {
+    ...PRESETS.find((preset) => preset.id === 'pi')!,
+    command: { bin: process.execPath, args: [] },
+  }
+  await call(A, 'agent.harnessSave', { harness: pi })
+  host.setDisplayed(A)
+  expect(await call(A, 'agent.start', { provider: 'pi', prompt: 'Plan the garden' })).toMatchObject(
+    { ok: true },
+  )
+  await mkdir(join(userData, 'agent-pty-history.json'))
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+  await host.stop(A)
+
+  expect(logged).toHaveBeenCalled()
+  const inbox = JSON.parse(
+    await readFile(join(roots[A], '.holi/state/inbox.local.json'), 'utf8'),
+  ) as { entries: { line: string }[] }
+  expect(inbox.entries).toHaveLength(1)
+  expect(inbox.entries[0]!.line).toContain('Plan the garden')
+})
+
 it('finalizes busy native sessions discovered during plugin startup', async () => {
   const { host, enter, roots, bridge, syncHolds } = await rig(undefined, undefined, true)
   const sessions = { [A]: 'a1234567', [B]: 'b1234567' }

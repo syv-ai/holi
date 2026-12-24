@@ -955,15 +955,14 @@ it('preserves an older failed append when an unrelated conversation saves succes
     })
   }
   t.fail(1)
-  await expect(finishExit(t.opened[0])).rejects.toBe(t.historyFailure)
+  await finishExit(t.opened[0])
   await t.sessions.past()
   expect(JSON.parse(await readFile(t.history, 'utf8'))).toEqual([])
   await finishExit(t.opened[1])
   await t.sessions.past()
   const rows = JSON.parse(await readFile(t.history, 'utf8')) as SessionSummary[]
   expect(rows.map((row) => row.id)).toEqual([second.sessionId, first.sessionId])
-  await expect(t.sessions.stop(first.sessionId)).rejects.toBe(t.historyFailure)
-  await expect(t.sessions.leave()).rejects.toMatchObject({ errors: [t.historyFailure] })
+  await expect(t.sessions.leave()).resolves.toBeNull()
 })
 
 it.each(['session', 'sign-in'] as const)(
@@ -1115,7 +1114,7 @@ async function fencedRig(options: Pick<JobsDeps, 'beforePublish'> = {}) {
     log: () => {},
   })
   drains.push(
-    () => sessions.leave(),
+    async () => void (await sessions.leave()),
     () => fenced.leave(),
   )
   const start = async (read: string[] = [], write: string[] = []) => {

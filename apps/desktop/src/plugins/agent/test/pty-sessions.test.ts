@@ -543,7 +543,7 @@ describe('sessions Holi runs', () => {
     expect(t.sessions.has(started.sessionId)).toBe(false)
   })
 
-  it('retains a natural exit history failure for subsequent Stop', async () => {
+  it('keeps a session in History when it could not be saved, and names it on leaving', async () => {
     const cause = new Error('history write failed')
     const write = vi.fn(async () => {
       throw cause
@@ -557,10 +557,11 @@ describe('sessions Holi runs', () => {
     expect(
       t.sessions.bindConversation('codex', started.sessionId, generation, conversationId),
     ).toBe(true)
-    await expect(finishExit(t.opened[0])).rejects.toBe(cause)
-    await expect(t.sessions.stop(started.sessionId)).rejects.toBe(cause)
-    await expect(t.sessions.stop(started.sessionId)).rejects.toBe(cause)
-    expect(t.sessions.has(started.sessionId)).toBe(true)
+    await expect(t.sessions.stop(started.sessionId)).resolves.toEqual({ ok: true })
+    expect(t.sessions.has(started.sessionId)).toBe(false)
+    const kept = [expect.objectContaining({ id: started.sessionId, conversationId })]
+    expect(await t.sessions.past()).toEqual(kept)
+    await expect(t.sessions.leave()).resolves.toEqual({ sessions: kept, error: cause })
   })
 
   it('pastes an ask unsent, and stops by ending its terminal', async () => {
@@ -965,7 +966,7 @@ describe('sessions Holi runs', () => {
     expect(t.edges).toEqual([`begin:${started.sessionId}`, `forget:${started.sessionId}`])
   })
 
-  it('commits a failed append before a later append and retains a failed teardown owner', async () => {
+  it('commits a failed append with a later one and leaves', async () => {
     let writes = 0
     let history: import('../main/claude/listing').SessionSummary[] = []
     const store = {
@@ -981,13 +982,10 @@ describe('sessions Holi runs', () => {
     const second = await t.sessions.start('pi', { prompt: 'Second' }, () => true)
     if (!first.ok || !second.ok) throw new Error('Pi session did not start')
 
-    await expect(t.sessions.leave()).rejects.toThrow(/PTY sessions did not drain/)
+    await expect(t.sessions.leave()).resolves.toBeNull()
     expect(writes).toBe(2)
     expect(history.map((row) => row.id)).toEqual([second.sessionId, first.sessionId])
-    expect(t.sessions.has(first.sessionId)).toBe(true)
-    await expect(t.sessions.leave()).rejects.toThrow('PTY sessions did not drain')
-    expect(t.sessions.has(first.sessionId)).toBe(true)
-    expect(writes).toBe(2)
+    expect(t.sessions.has(first.sessionId)).toBe(false)
   })
 
   it('persists active and already-exited Pi sessions when leaving the vault', async () => {
