@@ -254,16 +254,28 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
     const next = pastQueue.then(async () => {
       const batch = pendingPast.slice()
       if (batch.length === 0) return
-      const rows = batch.reduce((rows, { apply }) => apply(rows), await pastStore.read())
-      await pastStore.write(rows)
+      let stored: SessionSummary[]
+      try {
+        stored = await pastStore.read()
+      } catch (error) {
+        pastUnreadable = true
+        throw error
+      }
+      const rows = batch.reduce((rows, { apply }) => apply(rows), stored)
+      try {
+        await pastStore.write(rows)
+      } catch (error) {
+        pastSaveFailed = true
+        throw error
+      }
       pendingPast.splice(0, batch.length)
       storedPast = rows
+      const recovered = pastUnreadable || pastSaveFailed
       pastUnreadable = false
       pastSaveFailed = false
-      presentSettled(pushPast)
+      if (recovered) presentSettled(pushPast)
     })
     pastQueue = next.catch((err: unknown) => {
-      pastSaveFailed = true
       presentSettled(pushPast)
       log(`closed sessions: ${String(err)}`)
     })
