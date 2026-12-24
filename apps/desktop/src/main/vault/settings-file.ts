@@ -11,8 +11,10 @@ import {
   isThemeTextReadable,
   vaultRelPath,
 } from '@holi/shared'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs'
+import { constants } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { exactPathSync } from '@holi/shared/path-safety-node'
 import { CapabilityError } from '../capabilities/error'
 import { lockPath, withFileLock, writeAtomic } from './vault-files'
 
@@ -54,9 +56,27 @@ class SettingsFileFaultError extends CapabilityError {
   }
 }
 
-function readForUpdate(root: string, file: SettingsFile): string | null {
+function readForUpdate(root: string, file: SettingsFile): { text: string; bytes: Buffer } | null {
   try {
-    return readFileSync(join(root, file), 'utf8')
+    const canonicalRoot = realpathSync(root)
+    const relParent = dirname(file)
+    const canonicalParent = exactPathSync(root, relParent)
+    if (canonicalParent !== join(canonicalRoot, relParent)) throw new Error('linked parent')
+    const abs = join(canonicalParent, file.slice(relParent.length + 1))
+    try {
+      const target = lstatSync(abs)
+      if (!target.isFile() || exactPathSync(root, file) !== abs) throw new Error('unsafe target')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    const fd = openSync(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      if (!fstatSync(fd).isFile()) throw new Error('not a regular file')
+      const bytes = readFileSync(fd)
+      return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), bytes }
+    } finally {
+      closeSync(fd)
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw new SettingsFileFaultError(file, 'unreadable', error)
@@ -74,12 +94,19 @@ export async function updateSettingsFile(
   const rel = vaultRelPath(file)
   const attempt = async (): Promise<boolean> => {
     await beforeWrite?.()
-    const current = readForUpdate(root, file)
+    const snapshot = readForUpdate(root, file)
+    const current = snapshot?.text ?? null
     if (current !== null && !READABLE[file](current))
       throw new SettingsFileFaultError(file, 'unparseable')
     try {
       await writeAtomic(root, rel, change(current), beforeWrite, () => {
-        if (readForUpdate(root, file) !== current) throw new ChangedMeanwhileError()
+        const latest = readForUpdate(root, file)
+        if (
+          snapshot === null
+            ? latest !== null
+            : latest === null || !latest.bytes.equals(snapshot.bytes)
+        )
+          throw new ChangedMeanwhileError()
       })
       return true
     } catch (error) {
@@ -87,8 +114,10 @@ export async function updateSettingsFile(
       throw error
     }
   }
-  await withFileLock(await lockPath(root, rel), async () => {
-    while (!(await attempt()));
+  await withFileLock(join(root, `${file}.settings-order`), async () => {
+    await withFileLock(await lockPath(root, rel), async () => {
+      while (!(await attempt()));
+    })
   })
 }
 

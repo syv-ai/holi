@@ -9,7 +9,7 @@ import {
   parseVaultTheme,
 } from '@holi/shared'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -341,6 +341,33 @@ describe('writes to one settings file at the same time', () => {
     const failure = await whileWritingASetting(() => writeFile(at(SETTINGS_LOCAL_FILE), HALF_TYPED))
     expect(failure).toMatchObject({ file: SETTINGS_LOCAL_FILE, reason: 'unparseable' })
     expect(await textOf(SETTINGS_LOCAL_FILE)).toBe(HALF_TYPED)
+  })
+
+  it('refuses invalid UTF-8 without changing the original bytes', async () => {
+    const bytes = Buffer.from([
+      0x64, 0x61, 0x69, 0x6c, 0x79, 0x4e, 0x6f, 0x74, 0x65, 0x73, 0x3a, 0x20, 0xff,
+    ])
+    await writeFile(at(SETTINGS_FILE), bytes)
+    await expect(
+      writeVaultSettings(root, { committed: { dailyNotes: false } }),
+    ).rejects.toMatchObject({
+      file: SETTINGS_FILE,
+      reason: 'unreadable',
+    })
+    expect(await readFile(at(SETTINGS_FILE))).toEqual(bytes)
+  })
+
+  it('refuses a settings symlink without changing its target', async () => {
+    const outside = join(root, 'outside.yaml')
+    await writeFile(outside, 'dailyNotes: true\n')
+    await symlink(outside, at(SETTINGS_FILE))
+    await expect(
+      writeVaultSettings(root, { committed: { dailyNotes: false } }),
+    ).rejects.toMatchObject({
+      file: SETTINGS_FILE,
+      reason: 'unreadable',
+    })
+    expect(await textOf('outside.yaml')).toBe('dailyNotes: true\n')
   })
 
   it('keeps every theme token set at once', async () => {

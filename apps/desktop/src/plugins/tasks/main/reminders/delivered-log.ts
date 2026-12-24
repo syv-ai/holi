@@ -1,8 +1,22 @@
 import { parseSettingsText, SETTINGS_LOCAL_FILE, writeSettingsText } from '@holi/shared'
 import { parseDocument } from 'yaml'
 import { installedInfos } from '../../../../main/plugin-api'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
+import { exactPathSync } from '@holi/shared/path-safety-node'
 import type { Delivered } from './sweep'
 
 export interface DeliveredLog {
@@ -15,11 +29,35 @@ export interface DeliveredLog {
 
 const settingsFile = (root: string) => join(root, SETTINGS_LOCAL_FILE)
 
+function assertOwnedSettingsPath(root: string, file: string): void {
+  const parent = dirname(SETTINGS_LOCAL_FILE)
+  const resolvedParent = exactPathSync(root, parent)
+  if (resolvedParent === null || resolvedParent !== join(realpathSync(root), parent))
+    throw new Error(`settings directory is not canonical: ${file}`)
+  try {
+    const target = lstatSync(file)
+    if (
+      !target.isFile() ||
+      exactPathSync(root, SETTINGS_LOCAL_FILE) !== join(realpathSync(root), SETTINGS_LOCAL_FILE)
+    )
+      throw new Error(`settings file is not a regular owned file: ${file}`)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+}
+
 function loadSettings(root: string): Record<string, unknown> {
   const file = settingsFile(root)
+  assertOwnedSettingsPath(root, file)
   let text: string
   try {
-    text = readFileSync(file, 'utf8')
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      if (!fstatSync(fd).isFile()) throw new Error(`settings file is not regular: ${file}`)
+      text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(fd))
+    } finally {
+      closeSync(fd)
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
     throw error
@@ -64,10 +102,44 @@ function newerDelivered(...values: Delivered[]): Delivered {
 function writeSettings(root: string, settings: Record<string, unknown>): void {
   if (!existsSync(root)) throw new Error(`the vault folder is gone: ${root}`)
   const file = settingsFile(root)
+  assertOwnedSettingsPath(root, file)
   mkdirSync(dirname(file), { recursive: true })
+  let original: Buffer | null = null
+  try {
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      if (!fstatSync(fd).isFile()) throw new Error(`settings file is not regular: ${file}`)
+      original = readFileSync(fd)
+      new TextDecoder('utf-8', { fatal: true }).decode(original)
+    } finally {
+      closeSync(fd)
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
   const tmp = `${file}.tmp`
   writeFileSync(tmp, writeSettingsText(settings, 'local', installedInfos()), 'utf8')
-  renameSync(tmp, file)
+  try {
+    let latest: Buffer | null = null
+    try {
+      const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      try {
+        if (!fstatSync(fd).isFile()) throw new Error(`settings file is not regular: ${file}`)
+        latest = readFileSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    if (original === null ? latest !== null : latest === null || !latest.equals(original))
+      throw new Error(`settings file changed while writing: ${file}`)
+    renameSync(tmp, file)
+  } finally {
+    try {
+      unlinkSync(tmp)
+    } catch {}
+  }
 }
 
 export function createDeliveredLog(rootFor: (remote: string) => string | null): DeliveredLog {

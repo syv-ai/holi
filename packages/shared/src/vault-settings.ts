@@ -1,4 +1,4 @@
-import { isScalar, parseDocument } from 'yaml'
+import { isMap, isScalar, parseDocument } from 'yaml'
 import type { PluginInfo, PluginSettings } from './plugins'
 import {
   PLUGINS_FILE,
@@ -275,6 +275,7 @@ function parseFile(text: string | null): ParsedFile {
     const holdsNothing =
       contents === null || (isScalar(contents) && contents.value === null && contents.source === '')
     if (holdsNothing) return { data: {}, readable: true }
+    if (!isMap(contents)) return { data: {}, readable: false }
     const parsed: unknown = document.toJS()
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
       ? { data: parsed as Record<string, unknown>, readable: true }

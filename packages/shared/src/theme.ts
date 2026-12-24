@@ -168,8 +168,8 @@ const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7})(?: |$)/m
 const DECLARES_TOKEN = /--[A-Za-z][A-Za-z0-9-]*\s*:/
 
 export function isThemeTextReadable(text: string): boolean {
+  if (CONFLICT_MARKER.test(text)) return false
   const withoutComments = text.replace(COMMENTS, '')
-  if (CONFLICT_MARKER.test(withoutComments)) return false
   for (const [, selector] of withoutComments.matchAll(BLOCK)) {
     if (SELECTORS[selector!.trim()] === undefined) return false
   }
