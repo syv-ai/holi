@@ -196,6 +196,16 @@ describe("the run's line", () => {
     expect(line(r, INBOX.path, BATCH_MS)).toBe(`file ${JSON.stringify(path)} added`)
   })
 
+  it('leaves out whole causes to stay within its length, and counts them', () => {
+    const ids = [450, 200, 400, 20].map((n, i) => `inbox/${i}${'x'.repeat(n)}`)
+    const file = (id: string) => ({ source: 'file' as const, kind: 'added' as const, id })
+    const text = describeBatch({ causes: ids.map(file) })
+    expect(text.length).toBeLessThanOrEqual(800)
+    expect(ids.map((id) => text.includes(JSON.stringify(id)))).toEqual([true, true, false, true])
+    expect(text).not.toContain('inbox/2')
+    expect(text).toMatch(/\b1\b/)
+  })
+
   it('uses the full description budget when no omission suffix is needed', () => {
     const cause = { source: 'file' as const, kind: 'added' as const, id: 'x'.repeat(787) }
     const exact = describeBatch({ causes: [cause] })
