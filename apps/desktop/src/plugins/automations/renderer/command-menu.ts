@@ -1,7 +1,7 @@
 import { atom } from 'jotai'
 import { Plus, Zap } from 'lucide-react'
 import type { CommandMenuEntry } from '@/plugin-api'
-import { automationsAtom, selectAutomationAtom } from './state'
+import { automationsAtom, canAddAutomationAtom, selectAutomationAtom } from './state'
 
 const ONE = 'automation:'
 
@@ -13,13 +13,17 @@ export const automationMenuEntriesAtom = atom((get): readonly CommandMenuEntry[]
     icon: Zap,
     keywords: ['schedule', 'recurring', 'cron'],
   },
-  {
-    id: 'new',
-    label: 'New automation',
-    group: 'action',
-    icon: Plus,
-    keywords: ['schedule', 'recurring'],
-  },
+  ...(get(canAddAutomationAtom)
+    ? [
+        {
+          id: 'new',
+          label: 'New automation',
+          group: 'action',
+          icon: Plus,
+          keywords: ['schedule', 'recurring'],
+        },
+      ]
+    : []),
   ...get(automationsAtom).map((a): CommandMenuEntry => ({
     id: `${ONE}${a.path}`,
     label: a.name,
