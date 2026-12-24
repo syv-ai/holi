@@ -326,8 +326,10 @@ The mail-state and send-consent decisions are recorded in
   without sending it. Quitting Holi with mail scheduled asks nothing: what came due meanwhile is
   held as missed at the next start. Removing the vault, turning the Google plugin off or
   quitting while a check or Send now runs cancels its wait for a token and its draft read, and the
-  message stays as it was; a scheduled one that was already due is then held as missed at the next
-  start. A send already handed to the network is never cancelled: stopping waits for its answer, up
+  message goes back to scheduled or held; a scheduled one that was already due is then held as
+  missed at the next start. If Holi cannot write that, for example on a full disk, a message already
+  marked as sending is held at the next start as one whose outcome is unknown, though it never left. A
+  send already handed to the network is never cancelled: stopping waits for its answer, up
   to its 20 second limit, and records the outcome. Scheduling stores a fingerprint of
   the draft (sender, recipients, subject, bodies, thread, attachments), and the draft is read
   again and sent only if it still matches. A changed draft, a draft that is gone from Gmail, any
@@ -344,7 +346,9 @@ The mail-state and send-consent decisions are recorded in
   doors (`shared/scheduled-send.ts`). A schedule file that cannot be read is set aside under a
   timestamped name and the person is told once, with the drafts still in Gmail Drafts; one
   written by a newer Holi is left alone and nothing is scheduled or sent until Holi is updated.
-  A hold is announced once: the renderer asks main what is held and not yet announced when its
+  A hold is announced once, and the answer to a Send now counts as telling the person. A Send now
+  cut short by a stop is the exception: the window may close before its answer is seen, so a message
+  that is still held afterwards is announced when its vault next starts, even if it was before. The renderer asks main what is held and not yet announced when its
   vault starts and when main signals a new hold (`google.announceHeldScheduled`), and main also
   raises a desktop notification for a new hold, shown only when no Holi window has the focus.
   The toast's Review opens Mail on Scheduled and selects the held message's account when

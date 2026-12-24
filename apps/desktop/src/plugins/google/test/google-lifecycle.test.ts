@@ -458,20 +458,20 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
       sendAt: Date.now() + 3_600_000,
     })
 
-    const undispatched = r.call(A, 'sendScheduledNow', { id: entry.id }).catch(() => null)
+    const undispatched = r.call(A, 'sendScheduledNow', { id: entry.id })
     await reading.promise
     await r.host.stop(A)
-    await undispatched
+    expect(await undispatched).toEqual({ outcome: 'stopped' })
     expect(await scheduledSends.list(A)).toEqual([entry])
 
-    await r.enter(A)
+    await Promise.all([r.enter(A), r.enter(B)])
     const dispatched = r.call(A, 'sendScheduledNow', { id: entry.id }).catch(() => null)
     const signal = await left.promise
     let stopped = false
     const stopping = r.host.stop(A).then(() => {
       stopped = true
     })
-    await new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_MS))
+    await r.host.stop(B)
     expect(stopped).toBe(false)
     expect(signal?.aborted).toBe(false)
     answer.resolve(Response.json({ id: 'm-1' }))

@@ -363,7 +363,17 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     seen: ScheduledSend,
     options: { onTime: boolean; signal?: AbortSignal },
   ): Promise<ScheduledSendOutcome> {
-    const told: 'told' | 'untold' = options.onTime ? 'untold' : 'told'
+    const told = (): 'told' | 'untold' =>
+      options.onTime || options.signal?.aborted ? 'untold' : 'told'
+    const putBack = (from: ScheduledSend) =>
+      move(remote, from, () => {
+        const { announced, ...untold } = seen
+        return announced && told() === 'told' ? seen : untold
+      })
+    const takeBack = async (from: ScheduledSend): Promise<ScheduledSendOutcome> => {
+      if (from !== seen || seen.announced) await putBack(from)
+      return { outcome: 'stopped' }
+    }
     const generation = recoveryGenerations.get(remote) ?? 0
     const hold = async (
       from: ScheduledSend,
@@ -376,7 +386,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         held(
           current,
           effectiveReason,
-          told,
+          told(),
           effectiveReason === 'unconfirmed' ? undefined : detail,
         ),
       )) === null
@@ -385,6 +395,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     }
 
     const mailbox = await deps.mailbox(remote, seen.connectionId)
+    if (options.signal?.aborted) return takeBack(seen)
     if (mailbox === null) {
       if (!options.onTime) throw new CapabilityError('UNAVAILABLE', RECONNECT)
       return hold(seen, 'account-changed')
@@ -393,10 +404,10 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     try {
       problem = await approvedDraft(seen, mailbox, options.signal)
     } catch (error) {
-      if (options.signal?.aborted) return { outcome: 'unchanged' }
+      if (options.signal?.aborted) return takeBack(seen)
       throw error
     }
-    if (options.signal?.aborted) return { outcome: 'unchanged' }
+    if (options.signal?.aborted) return takeBack(seen)
     if (problem !== null) return hold(seen, problem)
 
     const mark = Symbol(seen.id)
@@ -411,10 +422,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         () => inFlight.set(seen.id, mark),
       )
       if (claimed === null) return { outcome: 'unchanged' }
-      if (options.signal?.aborted) {
-        await move(remote, claimed, () => seen)
-        return { outcome: 'unchanged' }
-      }
+      if (options.signal?.aborted) return await takeBack(claimed)
       let stopped: 'missed' | 'early' | 'account-changed' | null = null
       const ready = () => {
         if (options.signal?.aborted)
@@ -435,13 +443,14 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         const reason = stopped as 'missed' | 'early' | 'account-changed' | null
         const cancelled =
           options.signal?.aborted === true && error instanceof ScheduledSendNotDispatched
-        if (reason === 'early' || cancelled) {
-          await move(remote, claimed, () => seen)
+        if (cancelled) return await takeBack(claimed)
+        if (reason === 'early') {
+          await putBack(claimed)
           return { outcome: 'unchanged' }
         }
         if (reason !== null && options.onTime) return await hold(claimed, reason)
         if (error instanceof ScheduledSendNotDispatched) {
-          await move(remote, claimed, () => seen)
+          await putBack(claimed)
           if (options.onTime) throw error
           throw new CapabilityError(
             'UNAVAILABLE',

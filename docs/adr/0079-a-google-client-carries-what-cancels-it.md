@@ -37,13 +37,19 @@ triggers, mail classification and scheduled sends, the shared mail poll's retire
 its last vault leaves, and the reminders' close. Only the wait for a shared token refresh
 is cancelled, never the refresh.
 
-Send now follows the same rule as the clock. A stop cancels it before it leaves, puts the
-message back as it was, and waits for the answer once it has left.
+Send now follows the same rule as the clock. A stop cancels it before it leaves and puts the
+message back to scheduled or held, or waits for the answer once it has left. A stop can be a quit
+that closes the window before the answer is seen, so a message still held afterwards is stored
+as not yet announced, and the next start tells the person.
 
 ## Consequences
 
 - A stop waits on Google only for a scheduled message that has left, up to the request's
   20 second limit.
+- After Google is turned off rather than Holi quit, that next start can repeat what the person
+  already saw. The signal does not say which stop it was, and a repeat is better than silence.
+- Putting a message back is a write to the schedule file. If it fails, a message already marked
+  as sending stays so, and the next start holds it as one whose outcome is unknown although it never left.
 - A new loop that a stop waits for has to make its client with a signal. One that does not
   is waited for in full.
 - A loop has to treat a cancelled read as no answer. The loops already drop what arrives

@@ -622,6 +622,8 @@ export function MailList({
         if (result?.outcome === 'held') toast.warning(holdCopy(result.hold))
         else if (result?.outcome === 'unchanged')
           toast('That message had already changed, so nothing was done.')
+        else if (result?.outcome === 'stopped')
+          toast.warning('That message did not leave: Holi stopped Google in this vault first.')
         else toast.success(done)
         return null
       },
