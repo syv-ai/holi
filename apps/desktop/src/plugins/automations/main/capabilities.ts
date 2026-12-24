@@ -16,7 +16,7 @@ import {
   stringParam,
   type CapabilityContext,
 } from '../../../main/plugin-api'
-import type { RunRecord, Scheduler, ScheduleSummary } from './scheduler'
+import type { RunRecord, ScheduleList, Scheduler, ScheduleSummary } from './scheduler'
 
 export const SCHEDULE_NAMESPACES = ['schedules'] as const
 
@@ -95,11 +95,13 @@ export const scheduleCapabilities = (deps: ScheduleCapabilitiesDeps) => ({
     doors: ['ui', 'cli'],
     cli: { args: [], summary: "the vault's scheduled agents, and whether each runs here" },
     params: noParams,
-    run: (ctx): Promise<ScheduleSummary[]> => deps.scheduler.list(vaultOf(ctx)),
+    run: (ctx): Promise<ScheduleList> => deps.scheduler.list(vaultOf(ctx)),
     text: (all) =>
-      all.length === 0
-        ? 'No schedules: a schedule is a .holi/schedules/<name>.local.md file.'
-        : all.map(line).join('\n'),
+      'fault' in all
+        ? `No automation runs: ${all.message}`
+        : all.schedules.length === 0
+          ? 'No schedules: a schedule is a .holi/schedules/<name>.local.md file.'
+          : all.schedules.map(line).join('\n'),
   }),
 
   'schedules.enable': cap({
