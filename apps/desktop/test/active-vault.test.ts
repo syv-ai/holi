@@ -1762,7 +1762,7 @@ describe('ActiveVault — sync', () => {
       const gitPath = join(await tmp('holi-slow-'), 'git')
       await writeFile(
         gitPath,
-        `#!/bin/sh\n[ -e "$0.stopped" ] && exit 1\ncase " $* " in *" read-tree -m -u "*) git "$@"; touch "$0.moved"; while [ ! -e "$0.go" ]; do sleep 0.05; done; ${how === 'finishes' ? 'exit 0' : 'touch "$0.stopped"; exit 1'};; esac\nexec git "$@"\n`,
+        `#!/bin/sh\n[ -e "$0.stopped" ] && exit 1\ncase " $* " in *" read-tree -m -u "*) git "$@"; touch "$0.moved"; while [ -e "$0" ] && [ ! -e "$0.go" ]; do sleep 0.05; done; ${how === 'finishes' ? 'exit 0' : 'touch "$0.stopped"; exit 1'};; esac\nexec git "$@"\n`,
         { mode: 0o755 },
       )
       const quiet = { pullIntervalMs: 60_000, healIntervalMs: 60_000, commitQuietMs: 60_000 }
