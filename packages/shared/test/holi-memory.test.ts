@@ -4,7 +4,9 @@ import {
   archiveMemoryEntries,
   fitMemoryBudget,
   loadedMemory,
+  MEMORY_MAX_BYTES,
   MEMORY_MAX_LINES,
+  memoryDayAfter,
   memoryEntry,
   memoryLines,
   removeMemoryEntry,
@@ -28,7 +30,9 @@ describe('a Holi memory entry', () => {
   it('is added once, superseded in place and removed only when one line matches', () => {
     const one = memoryEntry('Customer is Nordlys', '2026-10-01')
     let text = addMemoryEntry('', one).text
-    expect(addMemoryEntry(text, memoryEntry('Customer is Nordlys', '2026-10-02')).added).toBe(false)
+    expect(addMemoryEntry(text, memoryEntry('Customer is Nordlys', '2026-10-02')).outcome).toBe(
+      'held',
+    )
     text = supersedeMemoryEntry(
       text,
       'Nordlys',
@@ -54,6 +58,161 @@ describe('a Holi memory entry', () => {
   })
 })
 
+describe('a date a fact holds until', () => {
+  it('is a day on the calendar, on or after the day it is remembered', () => {
+    expect(() => memoryEntry('x', '2026-10-04', '2026-13-45')).toThrow()
+    expect(() => memoryEntry('x', '2026-10-04', '2026-02-30')).toThrow()
+    expect(() => memoryEntry('x', '2026-10-04', '2026-10-03')).toThrow()
+    expect(memoryLines(memoryEntry('x', '2026-10-04', '2026-10-04'))[0]!.until).toBe('2026-10-04')
+    expect(memoryLines(memoryEntry('x', '2028-02-28', '2028-02-29'))[0]!.until).toBe('2028-02-29')
+  })
+
+  it('is judged the same when the fact itself ends in one', () => {
+    expect(() => memoryEntry('x · until 2026-10-03', '2026-10-04')).toThrow()
+    expect(() => memoryEntry('x · until 2026-13-45', '2026-10-04')).toThrow()
+  })
+
+  it('stays on a line a person edits after it passed', () => {
+    const text = '- 2026-10-01 · Frozen · until 2026-10-02\n'
+    expect(memoryLines(withLineEdited(text, 0, 'Thawed', '2026-10-05'))[0]).toMatchObject({
+      text: 'Thawed',
+      until: '2026-10-02',
+    })
+    expect(withLineEdited('- My own note · until 2026-10-02\n', 0, 'Thawed', '2026-10-05')).toBe(
+      '- Thawed · until 2026-10-02\n',
+    )
+  })
+
+  it('gives an example in its refusal that it takes', () => {
+    for (const date of ['2026-10-04', '2026-12-31', '2028-02-28']) {
+      let said = ''
+      try {
+        memoryEntry('x', date, 'soon')
+      } catch (err) {
+        said = (err as Error).message
+      }
+      const example = /\d{4}-\d{2}-\d{2}/.exec(said)![0]
+      expect(example).toBe(memoryDayAfter(date))
+      expect(memoryLines(memoryEntry('x', date, example))[0]!.until).toBe(example)
+    }
+  })
+
+  it('replaces every dated line of the same fact when another last day is given', () => {
+    const fact = 'Deploys are frozen'
+    const own = `- ${fact}`
+    const struck = `- ~~2026-09-01 · ${fact}~~ · superseded 2026-09-02`
+    const text = [
+      own,
+      struck,
+      memoryEntry(fact, '2026-10-01', '2026-10-10'),
+      '- 2026-10-02 · Other',
+      memoryEntry(fact, '2026-10-02', '2026-10-12'),
+      '',
+    ].join('\n')
+    expect(
+      addMemoryEntry(text, memoryEntry(fact, '2026-10-04', '2026-10-10'), '2026-10-04'),
+    ).toEqual({ text, outcome: 'held', until: '2026-10-10' })
+    const entry = memoryEntry(fact, '2026-10-04', '2026-11-01')
+    expect(addMemoryEntry(text, entry, '2026-10-04')).toEqual({
+      text: [own, struck, '- 2026-10-02 · Other', entry, ''].join('\n'),
+      outcome: 'replaced',
+      until: '2026-11-01',
+    })
+  })
+
+  it('leaves a held fact as it stands when it is given again without a last day', () => {
+    const text = `${memoryEntry('Deploys are frozen', '2026-10-01', '2026-10-10')}\n`
+    for (const loadedOn of ['2026-10-04', undefined]) {
+      expect(
+        addMemoryEntry(text, memoryEntry('Deploys are frozen', '2026-10-04'), loadedOn),
+      ).toEqual({ text, outcome: 'held', until: undefined })
+    }
+  })
+
+  it('writes a fact anew when the only line of it is past its last day', () => {
+    const text = '- 2026-10-01 · Deploys are frozen · until 2026-10-03\n- 2026-10-02 · Other\n'
+    const entry = memoryEntry('Deploys are frozen', '2026-10-04')
+    expect(addMemoryEntry(text, entry, '2026-10-04')).toEqual({
+      text: `- 2026-10-02 · Other\n${entry}\n`,
+      outcome: 'replaced',
+      until: undefined,
+    })
+    expect(addMemoryEntry(text, entry).outcome).toBe('held')
+  })
+
+  it('moves a held fact last, as it stands, when it is above the lines that load', () => {
+    const held = '- 2026-10-01 · Deploys are frozen · until 2026-12-01'
+    const own = '- mine\n'.repeat(MEMORY_MAX_LINES + 50)
+    const added = addMemoryEntry(
+      `${held}\n${own}`,
+      memoryEntry('Deploys are frozen', '2026-10-04'),
+      '2026-10-04',
+    )
+    expect(added).toEqual({ text: `${own}${held}\n`, outcome: 'moved', until: undefined })
+    expect(loadedMemory(added.text, '2026-10-04').text.split('\n')).toContain(held)
+  })
+
+  it('adds beside a person’s own line of the same fact and never replaces it', () => {
+    const text = '- Deploys are frozen\n'
+    const entry = memoryEntry('Deploys are frozen', '2026-10-04', '2026-11-01')
+    expect(
+      addMemoryEntry(text, memoryEntry('Deploys are frozen', '2026-10-04'), '2026-10-04').outcome,
+    ).toBe('held')
+    expect(addMemoryEntry(text, entry, '2026-10-04')).toEqual({
+      text: `${text}${entry}\n`,
+      outcome: 'added',
+      until: '2026-11-01',
+    })
+  })
+})
+
+describe('the line revise and forget change', () => {
+  const struck = '- ~~2026-10-01 · Prices in DKK~~ · superseded 2026-10-02'
+
+  it('keeps expiry on a superseded line and does not load it after expiry', () => {
+    const old = memoryEntry('Temporary fact', '2026-10-01', '2026-10-03')
+    const text = supersedeMemoryEntry(
+      `${old}\n`,
+      'Temporary fact',
+      memoryEntry('Replacement fact', '2026-10-04'),
+      '2026-10-04',
+    )
+    expect(memoryLines(text)[0]).toMatchObject({ until: '2026-10-03', struck: true })
+    expect(memoryLines(text)[1]).not.toHaveProperty('until')
+    expect(loadedMemory(text, '2026-10-04').text).not.toContain('Temporary fact')
+    expect(loadedMemory(text, '2026-10-04').text).toContain('Replacement fact')
+  })
+
+  it('is found when its fact holds the strike marker', () => {
+    const entry = memoryEntry('Write ~~old~~ for struck text', '2026-10-01')
+    const text = `${struck}\n${entry}\n`
+    expect(removeMemoryEntry(text, 'struck text')).toEqual({ text: `${struck}\n`, removed: entry })
+    const revised = supersedeMemoryEntry(
+      text,
+      '~~old~~',
+      memoryEntry('Use two tildes', '2026-10-04'),
+      '2026-10-04',
+    )
+    expect(memoryLines(revised).map((line) => line.struck)).toEqual([true, true, false])
+    expect(addMemoryEntry(text, entry, '2026-10-04').outcome).toBe('held')
+    expect(memoryLines(text)[1]).toMatchObject({
+      text: 'Write ~~old~~ for struck text',
+      struck: false,
+    })
+  })
+
+  it('is never a struck line, a heading or a person’s own line', () => {
+    const text = `# Memory\n- My own note\n${struck}\n- 2026-10-03 · Prices in EUR\n`
+    for (const find of ['Memory', 'My own', 'DKK']) {
+      expect(() => removeMemoryEntry(text, find)).toThrow()
+      expect(() =>
+        supersedeMemoryEntry(text, find, memoryEntry('x', '2026-10-04'), '2026-10-04'),
+      ).toThrow()
+    }
+    expect(removeMemoryEntry(text, 'Prices').removed).toBe('- 2026-10-03 · Prices in EUR')
+  })
+})
+
 describe('the memory budget', () => {
   const many = (n: number): string =>
     Array.from({ length: n }, (_, i) => memoryEntry(`fact ${i}`, '2026-10-01')).join('\n') + '\n'
@@ -69,10 +228,94 @@ describe('the memory budget', () => {
     )
   })
 
-  it('loads whole lines from the top and counts the rest', () => {
-    const { text, dropped } = loadedMemory(many(MEMORY_MAX_LINES + 3))
-    expect(text.trim().split('\n')).toHaveLength(MEMORY_MAX_LINES)
+  it('says where the line it was told to keep ended up', () => {
+    const text = `- ~~2026-01-01 · old~~ · superseded 2026-02-01\n${many(MEMORY_MAX_LINES)}`
+    const fitted = fitMemoryBudget(text, 5, '2026-10-21')
+    expect(fitted.kept).toBe(4)
+    expect(fitted.text.split('\n')[4]).toBe(text.split('\n')[5])
+  })
+
+  it('moves a fact only when that can bring the memory within its budget, and says when it cannot', () => {
+    const own = '- mine\n'.repeat(MEMORY_MAX_LINES)
+    const within = `${many(3)}${own}`
+    expect(fitMemoryBudget(within, undefined, '2026-10-21')).toMatchObject({
+      text: own,
+      moved: many(3).trim().split('\n'),
+      over: false,
+    })
+    const beyond = `${many(3)}${own}- mine\n`
+    expect(fitMemoryBudget(beyond, undefined, '2026-10-21')).toEqual({
+      text: beyond,
+      moved: [],
+      kept: undefined,
+      over: true,
+    })
+    expect(fitMemoryBudget(within, 1, '2026-10-21')).toMatchObject({ moved: [], over: true })
+  })
+
+  it('puts the line it keeps last when it would not load where it is', () => {
+    const [first, second] = many(2).trim().split('\n')
+    const own = '- mine\n'.repeat(MEMORY_MAX_LINES + 50)
+    const fitted = fitMemoryBudget(`${many(2)}${own}`, 1, '2026-10-21')
+    expect(fitted).toEqual({
+      text: `${first}\n${own}${second}\n`,
+      moved: [],
+      kept: MEMORY_MAX_LINES + 51,
+      over: true,
+    })
+    expect(loadedMemory(fitted.text, '2026-10-21').text.split('\n')).toContain(second)
+    const low = fitMemoryBudget(`${own}${many(2)}`, MEMORY_MAX_LINES + 50, '2026-10-21')
+    expect(low).toMatchObject({ text: `${own}${many(2)}`, kept: MEMORY_MAX_LINES + 50 })
+  })
+
+  it('loads the newest whole lines and counts the rest', () => {
+    const all = many(MEMORY_MAX_LINES + 3)
+      .trim()
+      .split('\n')
+    const { text, dropped } = loadedMemory(`${all.join('\n')}\n`, '2026-10-21')
+    expect(text.trim().split('\n')).toEqual(all.slice(3))
     expect(dropped).toBe(3)
+    const wide = Array.from(
+      { length: Math.ceil(MEMORY_MAX_BYTES / 1000) + 5 },
+      (_, i) => `- line ${i} ${'x'.repeat(999)}`,
+    )
+    const loaded = loadedMemory(wide.join('\n'), '2026-10-21')
+    expect(new TextEncoder().encode(loaded.text).length).toBeLessThanOrEqual(MEMORY_MAX_BYTES)
+    expect(loaded.text.trim().split('\n')).toEqual(wide.slice(loaded.dropped))
+    expect(loaded.dropped).toBeGreaterThan(0)
+  })
+
+  it('loads a memory of exactly the byte limit whole, and not one byte more', () => {
+    const half = Math.floor(MEMORY_MAX_BYTES / 2)
+    const exact = `-${'x'.repeat(half - 2)}\n-${'x'.repeat(MEMORY_MAX_BYTES - half - 2)}\n`
+    expect(new TextEncoder().encode(exact)).toHaveLength(MEMORY_MAX_BYTES)
+    expect(loadedMemory(exact, '2026-10-21')).toEqual({ text: exact, dropped: 0 })
+    expect(loadedMemory(`${exact.trimEnd()}x\n`, '2026-10-21').dropped).toBe(1)
+  })
+
+  it('loads a fact remembered under more of a person’s lines than load', () => {
+    const own = '- mine\n'.repeat(MEMORY_MAX_LINES + 50)
+    const entry = memoryEntry('Prices in DKK', '2026-10-21')
+    const fitted = fitMemoryBudget(
+      addMemoryEntry(own, entry).text,
+      MEMORY_MAX_LINES + 50,
+      '2026-10-21',
+    )
+    expect(fitted.moved).toEqual([])
+    expect(loadedMemory(fitted.text, '2026-10-21').text.trim().split('\n').at(-1)).toBe(entry)
+  })
+
+  it('loads no line past its date, and one on its last day', () => {
+    const text = [
+      '- 2026-10-01 · Gone · until 2026-10-20',
+      '- 2026-10-01 · Last day · until 2026-10-21',
+      '- 2026-10-01 · Kept',
+      '',
+    ].join('\n')
+    expect(loadedMemory(text, '2026-10-21')).toEqual({
+      text: text.split('\n').slice(1).join('\n'),
+      dropped: 0,
+    })
   })
 })
 
