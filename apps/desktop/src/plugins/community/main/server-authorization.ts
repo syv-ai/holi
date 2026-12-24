@@ -87,6 +87,10 @@ export function serverAuthorization(
     const file = kind === 'file' ? await resolveRelative(ctx.root, servedFile(row, path!)!) : null
     const bridge = deps.bridgeScript()
     const renderBridge = deps.renderBridgeScript?.() ?? null
+    const agentAuthorization =
+      kind === 'sidebar' && row.sidebar?.background === true
+        ? await deps.delegation?.authorizationKey(row.id)
+        : undefined
     const cwd = deps.store.codeDir(install)
     let manifestError: string | undefined
     if (kind === 'sidebar') {
@@ -116,6 +120,7 @@ export function serverAuthorization(
           file,
           bridge,
           renderBridge,
+          ...(agentAuthorization === undefined ? {} : { agentAuthorization }),
           ...(manifestError === undefined ? {} : { manifestError }),
         }),
         argv: (port: number) =>

@@ -1,4 +1,4 @@
-import type { PluginCheck } from '@holi/shared'
+import { shownIdentifier, type PluginCheck } from '@holi/shared'
 import { UnconfirmedOwnedProgramError } from '../../../main/plugin-api'
 import { expandCommand, runCheck } from './setup'
 
@@ -84,7 +84,9 @@ export function createChecks(runner: typeof runCheck = runCheck): Checks {
             throw failure
           }
         }
-        const result: CheckResult = ok ? { ok: true } : { ok: false, hint: check.hint }
+        const result: CheckResult = ok
+          ? { ok: true }
+          : { ok: false, hint: shownIdentifier(check.hint) }
         if (generationOf(key) === generation)
           results.set(key, { result, fingerprint, generation, launch })
         return {

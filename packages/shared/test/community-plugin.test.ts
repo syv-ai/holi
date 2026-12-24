@@ -85,6 +85,17 @@ describe('parsePluginManifest', () => {
     expect(problems({ ...dash, bin: ['bin/dashctl'] })).toHaveLength(1)
   })
 
+  it('takes one-line text whose characters do not show, so an installed plugin still reads', () => {
+    for (const text of [
+      '\u{1f468}\u200d\u{1f4bb}',
+      '\u0645\u06cc\u200c\u0634\u0648\u062f',
+      'a\u202eb',
+    ]) {
+      const check = { run: ['tool', 'version'], hint: text }
+      expect(parsePluginManifest({ ...prezzi, check, agent: { allow: [text] } }).ok).toBe(true)
+    }
+  })
+
   it('reads a readiness check: an argv like setup, and a one-line hint', () => {
     const dash = { id: 'dash', name: 'Dash', version: '0.1.0', bin: { dashctl: 'bin/dashctl' } }
     const check = { run: ['dashctl', 'version'], hint: 'Switch it on in Dash' }

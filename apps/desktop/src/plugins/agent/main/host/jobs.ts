@@ -13,15 +13,14 @@ import {
 } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import {
-  RUN_WRITE_TOOLS,
   isHiddenPath,
-  isHoliRunRule,
   isSharedContentPath,
   vaultRelPath,
+  vaultSandbox,
   type VaultRelPath,
 } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
-import { CapabilityError, readableOrNull } from '../../../../main/plugin-api'
+import { CapabilityError } from '../../../../main/plugin-api'
 import type { SessionSummary } from '../claude/listing'
 import type { JobRun, JobsProvider, VaultRef } from '../provider'
 import { createWindowsJobs } from './windows-jobs'
@@ -130,55 +129,6 @@ export function inWriteScope(rel: string, write: readonly string[]): boolean {
   return write.some((pattern) =>
     pattern.endsWith('/**') ? rel.startsWith(pattern.slice(0, -2)) : rel === pattern,
   )
-}
-
-const WRITE_TOOLS = new Set(RUN_WRITE_TOOLS)
-const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
-
-const RULE = /^([A-Za-z]+)(?:\((.*)\))?$/
-
-/** @public */
-export function vaultSandbox(
-  allow: readonly string[],
-): { ok: true; write: string[] } | { ok: false; message: string } {
-  const write: string[] = []
-  for (const raw of allow) {
-    const rule = raw.trim()
-    const m = RULE.exec(rule)
-    const tool = m?.[1] ?? ''
-    const arg = m?.[2]?.trim()
-    if (READ_TOOLS.has(tool)) continue
-    if (isHoliRunRule(rule)) continue
-    if (tool === 'Bash' && arg !== undefined && /^holi(\s|:|$)/.test(arg)) {
-      return {
-        ok: false,
-        message: `\`${rule}\` is a Holi command, which Codex's sandbox has no network to reach, so this run did not start. Run it on Claude Code, or leave the rule out.`,
-      }
-    }
-    if (!WRITE_TOOLS.has(tool)) {
-      return {
-        ok: false,
-        message: `\`${rule}\` is not a folder Codex's sandbox can allow, so this run did not start. Its sandbox allows reads and writes to named folders only.`,
-      }
-    }
-    const path = (arg ?? '').replace(/^\.\//, '')
-    if (path.startsWith('~')) {
-      return {
-        ok: false,
-        message: `\`${rule}\` names a folder outside the vault, so this run did not start. Name one in the vault, as \`Edit(tilbud/**)\`.`,
-      }
-    }
-    const folder = path.endsWith('/**') ? path.slice(0, -3) : null
-    const rel = folder === null || folder.includes('*') ? null : readableOrNull(folder)
-    if (rel === null || rel.split('/').some((segment) => segment.startsWith('.'))) {
-      return {
-        ok: false,
-        message: `\`${rule}\` does not name a folder Codex's sandbox can make writable, so this run did not start. Name one, as \`Edit(tilbud/**)\`.`,
-      }
-    }
-    if (!write.includes(rel)) write.push(rel)
-  }
-  return { ok: true, write }
 }
 
 const MAX_COPY_FILES = 200
