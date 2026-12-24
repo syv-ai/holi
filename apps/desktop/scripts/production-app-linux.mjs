@@ -68,7 +68,7 @@ export async function runLinuxProductionWorker({
         run: (command, args, options) => owned.run(command, args, options),
         signal: bounded,
       })
-    } else if (['pi-inbox', 'pi-banner', 'pi-inbox-resume'].includes(scenario)) {
+    } else if (['pi-inbox', 'pi-banner', 'pi-inbox-resume', 'pi-rpc-job'].includes(scenario)) {
       piInstall = await stageProductionPi({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -112,6 +112,7 @@ export async function runLinuxProductionWorker({
       'claude-print-job',
       'codex-banner',
       'codex-job-banner',
+      'pi-rpc-job',
       'pi-banner',
       'desktop-bootstrap',
     ].includes(scenario)
@@ -197,6 +198,7 @@ export async function runLinuxProductionWorker({
               'pi-inbox',
               'codex-banner',
               'codex-job-banner',
+              'pi-rpc-job',
               'pi-banner',
               'codex-inbox-resume',
               'pi-inbox-resume',
