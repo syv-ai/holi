@@ -198,7 +198,7 @@ test('failed all-senders save exposes a reachable retry and does not unblock bef
   await user.click(
     await within(view.container).findByRole('button', { name: /always from all senders/i }),
   )
-  expect(await within(view.container).findByRole('status')).toHaveTextContent(/could not save/i)
+  expect(await within(view.container).findByRole('status')).toHaveTextContent('disk unavailable')
   expect(view.container.querySelector('iframe')).toBe(before)
   await user.click(within(view.container).getByRole('button', { name: 'Retry' }))
   await expectAllowedFreshFrame(view.container, before)
@@ -239,6 +239,19 @@ test('global consent updates mounted copies and disabling it rebuilds both frame
     frames.forEach(expectBlockedFrame)
   })
   expect(setImagesFromAllSendersMock).toHaveBeenNthCalledWith(2, { enabled: false })
+})
+
+test.each([
+  { button: /always from all senders/i, write: setImagesFromAllSendersMock },
+  { button: /always from this sender/i, write: allowImagesFromMock },
+])('a refused image preference says why ($button)', async ({ button, write }) => {
+  write.mockRejectedValueOnce(new Error('plugins.local.yaml cannot be read'))
+  const user = userEvent.setup()
+  const view = render(<SandboxedHtml html={source} label="Message" identity={identity} mailHints />)
+  await user.click(await within(view.container).findByRole('button', { name: button }))
+  expect(await within(view.container).findByRole('status')).toHaveTextContent(
+    'plugins.local.yaml cannot be read',
+  )
 })
 
 test('one-off consent is isolated by vault even when message keys repeat across an A-B-A switch', async () => {

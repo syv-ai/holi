@@ -8,6 +8,7 @@ import {
   parseSettingsText,
   parseVaultTheme,
 } from '@holi/shared'
+import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -180,6 +181,15 @@ describe('a settings file with nothing in it', () => {
       { ...writer, state: 'missing', text: null },
       { ...writer, state: 'empty', text: '' },
       { ...writer, state: 'only comments', text: writer.file.endsWith('.css') ? '/* a */' : '# a' },
+      ...(writer.file.endsWith('.css')
+        ? []
+        : [
+            { ...writer, state: 'only comments with CRLF', text: '# a\r\n\r\n  # b\r\n' },
+            { ...writer, state: 'a byte order mark and comments', text: '\uFEFF# a\r\n' },
+          ]),
+      ...(writer.file.endsWith('.css') || writer.name.endsWith('mark')
+        ? []
+        : [{ ...writer, state: 'only a document marker', text: '\uFEFF---\r\n# a\r\n' }]),
     ]),
   )('takes $name when $state', async ({ file, write, text }) => {
     if (text !== null) await writeFile(at(file), text)
@@ -187,6 +197,66 @@ describe('a settings file with nothing in it', () => {
     const saved = await textOf(file)
     if (file.endsWith('.css')) expect(parseVaultTheme(saved)).not.toBeNull()
     else expect(Object.keys(parseSettingsText(saved))).toHaveLength(1)
+  })
+})
+
+describe('a theme file with something around its blocks', () => {
+  const dark = "[data-theme='dark'] {\n  --primary: #111111;\n}\n"
+  const light = "[data-theme='light'] {\n  --primary: #eeeeee;\n}\n"
+  const write = () => writeVaultTheme(root, 'local', { dark: { brand: '#222222' } })
+
+  it.each([
+    { around: 'a semicolon at the end', text: `${dark}${light};\n` },
+    { around: 'an extra closing brace', text: `${dark}}\n${light}}\n` },
+    { around: 'a media query', text: `@media screen {\n${dark}${light}}\n` },
+    { around: 'an unclosed comment at the end', text: `${dark}${light}/* note\n` },
+  ])('keeps both blocks with $around', async ({ text }) => {
+    await writeFile(at(THEME_LOCAL_FILE), text)
+    await write()
+    expect(parseVaultTheme(await textOf(THEME_LOCAL_FILE))).toEqual({
+      dark: { primary: '#111111', brand: '#222222' },
+      light: { primary: '#eeeeee' },
+    })
+  })
+
+  it.each([
+    { around: 'a semicolon between them', text: `${dark};\n${light}` },
+    { around: 'an import above them', text: `@import "a.css";\n${dark}${light}` },
+    { around: 'an unclosed comment above them', text: `/* note\n${dark}${light}` },
+    { around: 'a token above them', text: `--brand: #ffffff;\n${dark}${light}` },
+    { around: 'a token below them', text: `${dark}${light}--brand: #ffffff;\n` },
+    { around: 'a selector without quotes', text: `[data-theme=dark] { --primary: #111111; }\n` },
+    { around: 'a selector Holi does not read', text: `:root { --mine: 1px; }\n${dark}` },
+  ])('is left as it is with $around', async ({ text }) => {
+    await writeFile(at(THEME_LOCAL_FILE), text)
+    const refusal = await attempt(write)
+    expect(refusal).toMatchObject({ file: THEME_LOCAL_FILE, reason: 'unparseable' })
+    expect(await textOf(THEME_LOCAL_FILE)).toBe(text)
+  })
+})
+
+describe('a write to several settings files', () => {
+  const write = () =>
+    writeVaultSettings(root, { committed: { dailyNotes: false }, local: { colorScheme: 'dark' } })
+
+  it('reports a refusal once the other file is written', async () => {
+    await writeFile(at(SETTINGS_FILE), HALF_TYPED)
+    const written = await write().then(
+      () => null,
+      () => existsSync(at(SETTINGS_LOCAL_FILE)),
+    )
+    expect(written).toBe(true)
+  })
+
+  it('names every file it refused', async () => {
+    await writeFile(at(SETTINGS_FILE), HALF_TYPED)
+    await writeFile(at(SETTINGS_LOCAL_FILE), HALF_TYPED)
+    const refusal = await attempt(write)
+    expect(refusal).toMatchObject({
+      code: 'UNAVAILABLE',
+      message: expect.stringContaining(SETTINGS_FILE),
+    })
+    expect((refusal as Error).message).toContain(SETTINGS_LOCAL_FILE)
   })
 })
 
@@ -224,6 +294,35 @@ describe('writes to one settings file at the same time', () => {
       colorScheme: 'dark',
       reminders: { 'task.a.md': '2026-07-28T09:00' },
     })
+  })
+
+  it('keeps a setting when a reminder mark lands as its file is put in place', async () => {
+    let lost = 0
+    for (let round = 0; round < 20; round += 1) {
+      await rm(at(SETTINGS_LOCAL_FILE), { force: true })
+      let calls = 0
+      let marked!: () => void
+      const mark = new Promise<void>((resolve) => (marked = resolve))
+      await writeVaultSettings(
+        root,
+        { local: { colorScheme: 'dark' } },
+        {
+          beforeWrite: () => {
+            calls += 1
+            if (calls !== 4) return
+            setImmediate(() => {
+              marks().markDelivered('o/r', 'task.a.md', '2026-07-28T09:00')
+              marked()
+            })
+          },
+        },
+      )
+      await mark
+      const saved = parseSettingsText(await textOf(SETTINGS_LOCAL_FILE))
+      expect(saved.reminders).toEqual({ 'task.a.md': '2026-07-28T09:00' })
+      if (saved.colorScheme !== 'dark') lost += 1
+    }
+    expect(lost).toBe(0)
   })
 
   it('keeps what a person saved while the setting is being written', async () => {

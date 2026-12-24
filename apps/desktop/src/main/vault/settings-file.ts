@@ -6,6 +6,7 @@ import {
   SETTINGS_LOCAL_FILE,
   THEME_FILE,
   THEME_LOCAL_FILE,
+  isLocalOnlyPath,
   isSettingsTextReadable,
   isThemeTextReadable,
   vaultRelPath,
@@ -29,11 +30,16 @@ type SettingsFile = keyof typeof READABLE
 
 type SettingsFileFault = 'unparseable' | 'unreadable'
 
+const deletingIt = (file: SettingsFile) =>
+  isLocalOnlyPath(file)
+    ? 'delete it, which resets everything it sets on this machine'
+    : 'delete it, which resets everything it sets for everyone who uses this vault'
+
 const FAULT_MESSAGE: Record<SettingsFileFault, (file: SettingsFile) => string> = {
   unparseable: (file) =>
-    `${file} has a mistake in it that Holi cannot read past, so nothing was saved and the file is as you left it. Correct it by hand, then try again.`,
+    `${file} has a mistake in it that Holi cannot read past, so nothing was saved and the file is as you left it. Correct it by hand, or ${deletingIt(file)}. Then try again.`,
   unreadable: (file) =>
-    `Holi could not open ${file}, so nothing was saved and the file is as you left it. Check that you have permission to read it, then try again.`,
+    `Holi could not open ${file}, so nothing was saved and the file is as you left it. Check that you have permission to read it, or ${deletingIt(file)}. Then try again.`,
 }
 
 class SettingsFileFaultError extends CapabilityError {
@@ -49,15 +55,12 @@ class SettingsFileFaultError extends CapabilityError {
 }
 
 function readForUpdate(root: string, file: SettingsFile): string | null {
-  let text: string
   try {
-    text = readFileSync(join(root, file), 'utf8')
+    return readFileSync(join(root, file), 'utf8')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw new SettingsFileFaultError(file, 'unreadable', error)
   }
-  if (!READABLE[file](text)) throw new SettingsFileFaultError(file, 'unparseable')
-  return text
 }
 
 class ChangedMeanwhileError extends Error {}
@@ -72,9 +75,10 @@ export async function updateSettingsFile(
   const attempt = async (): Promise<boolean> => {
     await beforeWrite?.()
     const current = readForUpdate(root, file)
+    if (current !== null && !READABLE[file](current))
+      throw new SettingsFileFaultError(file, 'unparseable')
     try {
-      await writeAtomic(root, rel, change(current), async () => {
-        await beforeWrite?.()
+      await writeAtomic(root, rel, change(current), beforeWrite, () => {
         if (readForUpdate(root, file) !== current) throw new ChangedMeanwhileError()
       })
       return true
@@ -89,7 +93,11 @@ export async function updateSettingsFile(
 }
 
 export async function allWritten(writes: readonly Promise<void>[]): Promise<void> {
-  for (const result of await Promise.allSettled(writes)) {
-    if (result.status === 'rejected') throw result.reason
-  }
+  const failures: unknown[] = (await Promise.allSettled(writes)).flatMap((result) =>
+    result.status === 'rejected' ? [result.reason] : [],
+  )
+  const refusals = failures.filter((failure) => failure instanceof SettingsFileFaultError)
+  if (refusals.length > 1)
+    throw new CapabilityError('UNAVAILABLE', refusals.map(({ message }) => message).join(' '))
+  if (failures.length > 0) throw failures[0]
 }

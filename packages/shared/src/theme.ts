@@ -165,9 +165,15 @@ export function parseVaultTheme(text: string): VaultTheme | null {
 
 const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7})(?: |$)/m
 
+const DECLARES_TOKEN = /--[A-Za-z][A-Za-z0-9-]*\s*:/
+
 export function isThemeTextReadable(text: string): boolean {
   const withoutComments = text.replace(COMMENTS, '')
-  return !CONFLICT_MARKER.test(withoutComments) && withoutComments.replace(BLOCK, '').trim() === ''
+  if (CONFLICT_MARKER.test(withoutComments)) return false
+  for (const [, selector] of withoutComments.matchAll(BLOCK)) {
+    if (SELECTORS[selector!.trim()] === undefined) return false
+  }
+  return !DECLARES_TOKEN.test(withoutComments.replace(BLOCK, ''))
 }
 
 function blockOf(theme: VaultTheme | null, mode: ThemeMode): ThemeBlock {

@@ -1,4 +1,4 @@
-import { parse as parseYaml } from 'yaml'
+import { isScalar, parseDocument } from 'yaml'
 import type { PluginInfo, PluginSettings } from './plugins'
 import {
   PLUGINS_FILE,
@@ -269,20 +269,14 @@ export function isSettingsTextReadable(text: string): boolean {
 function parseFile(text: string | null): ParsedFile {
   if (text === null || text.trim() === '') return { data: {}, readable: true }
   try {
-    const parsed: unknown = parseYaml(text)
-    if (parsed === null || parsed === undefined) {
-      const content = text
-        .split('\n')
-        .map((line) =>
-          line
-            .replace(/^\s*#.*$/, '')
-            .replace(/\s+#.*$/, '')
-            .trim(),
-        )
-        .filter((line) => line !== '' && line !== '---' && line !== '...')
-      return content.length === 0 ? { data: {}, readable: true } : { data: {}, readable: false }
-    }
-    return typeof parsed === 'object' && !Array.isArray(parsed)
+    const document = parseDocument(text)
+    if (document.errors.length > 0) return { data: {}, readable: false }
+    const { contents } = document
+    const holdsNothing =
+      contents === null || (isScalar(contents) && contents.value === null && contents.source === '')
+    if (holdsNothing) return { data: {}, readable: true }
+    const parsed: unknown = document.toJS()
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
       ? { data: parsed as Record<string, unknown>, readable: true }
       : { data: {}, readable: false }
   } catch {
