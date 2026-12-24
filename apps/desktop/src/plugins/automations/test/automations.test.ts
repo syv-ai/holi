@@ -2904,7 +2904,7 @@ describe('automations a Holi carries out', () => {
     await expect(
       scheduler.save(vault(), { name: 'Digest', crons, prompt: 'Summarise.' }),
     ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
-    expect(await scheduler.list(vault())).toEqual([])
+    expect(await listed(scheduler.list(vault()))).toEqual([])
 
     await writeSchedule('digest.local.md', `cron: ${JSON.stringify(crons)}`)
     await scheduler.enable(vault(), 'digest')
@@ -2921,7 +2921,7 @@ describe('automations a Holi carries out', () => {
     await scheduler.enable(vault(), 'digest')
     await writeSchedule('digest.local.md', `cron: '0 0 31 2 *'\n${rest}`, 'Summarise.')
 
-    const [listed] = await scheduler.list(vault())
+    const [entry] = await listed(scheduler.list(vault()))
     const held = {
       name: 'Digest',
       holi: 'assistant',
@@ -2930,23 +2930,23 @@ describe('automations a Holi carries out', () => {
       catchUpMinutes: 30,
       prompt: 'Summarise.',
     }
-    expect(listed).toMatchObject({ ...held, status: 'invalid', crons: ['0 0 31 2 *'] })
-    expect(listed!.error).toEqual(expect.any(String))
-    expect(listed!.fingerprint).toBeUndefined()
-    expect(listed!.nextRun).toBeUndefined()
+    expect(entry).toMatchObject({ ...held, status: 'invalid', crons: ['0 0 31 2 *'] })
+    expect(entry!.error).toEqual(expect.any(String))
+    expect(entry!.fingerprint).toBeUndefined()
+    expect(entry!.nextRun).toBeUndefined()
     await expect(scheduler.enable(vault(), 'digest')).rejects.toMatchObject({ code: 'BAD_REQUEST' })
     await expect(scheduler.run(vault(), 'digest')).rejects.toMatchObject({ code: 'BAD_REQUEST' })
     clock = new Date(2027, 2, 3, 9, 0)
     await scheduler.tick()
     expect(holiLaunched).toEqual([])
-    expect((await scheduler.list(vault()))[0]!.runs).toEqual([])
+    expect((await listed(scheduler.list(vault())))[0]!.runs).toEqual([])
 
-    const { triggers: _, active: __, ...draft } = draftOf(listed!)
-    const saved = await scheduler.save(vault(), { ...draft, crons: ['0 9 * * *'] }, listed!.path)
+    const { triggers: _, active: __, ...draft } = draftOf(entry!)
+    const saved = await scheduler.save(vault(), { ...draft, crons: ['0 9 * * *'] }, entry!.path)
     expect(saved).toMatchObject({ ...held, status: 'off', crons: ['0 9 * * *'] })
     await scheduler.tick()
     expect(holiLaunched).toEqual([])
-    const enabled = await scheduler.enable(vault(), listed!.path)
+    const enabled = await scheduler.enable(vault(), entry!.path)
     expect(enabled.status).toBe('on')
     clock = new Date(2027, 2, 4, 9, 0)
     await scheduler.tick()
