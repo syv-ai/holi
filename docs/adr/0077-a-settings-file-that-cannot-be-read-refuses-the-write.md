@@ -41,7 +41,11 @@ so they carry their own copy of the check, and one test runs both over the same 
 - No file, an empty file, only comments, or only a `---` marker: written, whatever the line endings
   and with or without a byte order mark. A reminder mark agrees on all but the last: it refuses a
   file whose only YAML is `---`.
-- The file cannot be opened, for any reason but its absence: refused, reason `unreadable`.
+- The file cannot be opened, for any reason but its absence or a link: refused, reason `unreadable`.
+- The file is a link, or a folder above it is: refused, reason `linked`. Settings are changed only in
+  files that are in the vault themselves. This is stricter than seeding
+  ([ADR 0080](0080-seeding-stays-inside-the-vault.md)), which follows a link to an ordinary place in
+  the vault: a write replaces the entry, so a linked file would become a separate copy.
 - The file opens and does not parse: refused, reason `unparseable`. For YAML that is text that is
   not one valid mapping, which includes a duplicate key and git's conflict markers. For a theme it
   is a conflict marker, a block whose selector Holi does not read, or a token outside a complete
@@ -49,7 +53,8 @@ so they carry their own copy of the check, and one test runs both over the same 
   block, costs no block and is not a fault.
 
 The refusal is a `CapabilityError` (`UNAVAILABLE`) whose message names the file and gives both ways
-out: correct it, or delete it, with what deleting it resets and for whom. When several files are
+out: correct it, or delete it, with what deleting it resets and for whom. For a link it says to put a
+regular file or folder in its place, or to make the change by hand. When several files are
 refused at once, it names each. A setting changed in the app shows the message in a toast or beside
 the control. The answers given while a vault is set up are the exception: a refusal there is only
 logged, and the set-up goes on. A vault's reminders wait until its file is corrected, and only the
@@ -69,7 +74,8 @@ mark nor the setting is lost.
 ## Consequences
 
 Settings cannot be changed in Holi while their file is broken, and the person has to correct it by
-hand or delete it. Reading is unchanged: until then a file that does not parse counts as empty.
+hand or delete it. Reading is unchanged: until then a file that does not parse counts as empty, and
+a linked one still applies, so nobody loses the settings they have.
 
 A write to several files is not one transaction. When one of them is refused, the others may have
 been written. The refusal is reported once every file has been tried.
