@@ -326,6 +326,19 @@ describe('createReminderRuntime', () => {
       expect(restarted.notified).toEqual([])
     })
 
+    it('notifies once for a task whose earlier reminder is on record', async () => {
+      vi.useFakeTimers()
+      const delivered = makeDelivered()
+      delivered.markDelivered('o/r', 'task.t.md', '2026-07-21T09:00')
+      const { rt, notified } = run(
+        [firingVault()],
+        failing(delivered, () => true),
+      )
+      await vi.advanceTimersByTimeAsync(3 * REMINDER_TICK_MS)
+      expect(notified).toEqual(['task.t.md'])
+      rt.close()
+    })
+
     it('notifies for the same overdue task in each vault', async () => {
       vi.useFakeTimers()
       const { rt, notified } = run(
