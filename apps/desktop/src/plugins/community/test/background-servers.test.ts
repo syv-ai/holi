@@ -1,7 +1,9 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pluginRunDeny } from '@holi/shared'
 import { expect, test, vi } from 'vitest'
 import * as pluginApi from '../../../main/plugin-api'
+import { writeVaultSettings } from '../../../main/plugin-api'
 import {
   sidebarFixture as harness,
   serverStarts as starts,
@@ -182,6 +184,32 @@ test('granting agent access restarts the held background server and a replacemen
   expect(await response(nextPort)).toBe(nextPid)
 })
 
+test('a dormant approval removes and restores credentials on its running server', async () => {
+  const h = await harness({ background: true, allow: ['Bash(git log:*)'] })
+  const a = await h.activate('a')
+  await running(a)
+  const approval = (await a.call('community.list'))[0].agentApproval
+  await a.call('community.agentGrant', { id: 'sample', token: approval.token })
+  await expect.poll(async () => (await starts(a.root)).at(-1)?.agent).toBe(true)
+
+  const root = a.root
+  await a.close()
+
+  await writeVaultSettings(root, { local: { agentProvider: 'codex' } })
+  const resumed = await h.activate('a')
+  await running(resumed)
+  await expect.poll(async () => (await starts(root)).at(-1)?.agent).toBe(false)
+  expect((await resumed.call('community.list'))[0].agentApproval.approved).toBe(false)
+
+  await writeVaultSettings(root, { local: { agentProvider: 'claude' } })
+  await resumed.refresh()
+  await expect
+    .poll(async () => (await resumed.call('community.list'))[0].agentApproval.approved)
+    .toBe(true)
+  await expect.poll(async () => (await starts(root)).at(-1)?.agent).toBe(true)
+  expect((await starts(root)).map((start) => start.agent)).toEqual([false, true, false, true])
+})
+
 test('unconfirmed cleanup blocks the exact sidebar replacement without blocking another vault', async () => {
   const h = await harness()
   let failedPid = 0
@@ -329,4 +357,40 @@ test('disable stops the backend despite a failed delegated drain and blocks repl
     refuseStop = false
     errors.mockRestore()
   }
+})
+
+test('a run started through the activated plugin reaches the agent with its deny rules', async () => {
+  const allow = ['Read', 'Edit(**/*.meeting)']
+  const launched: { name: string; params: unknown }[] = []
+  const h = await harness({
+    background: true,
+    allow,
+    call: async (name, params) => {
+      launched.push({ name, params })
+      return name === 'agent.launch' ? { ok: true, sessionId: 'owned-session' } : { ok: true }
+    },
+  })
+  const a = await h.activate('a')
+  await running(a)
+  const approval = (await a.call('community.list'))[0].agentApproval
+  await a.call('community.agentGrant', { id: 'sample', token: approval.token })
+  await running(a)
+  const route = [...a.routes.values()][0]!
+  const reply = await route(
+    JSON.stringify({ method: 'start', prompt: 'write it up' }),
+    new AbortController().signal,
+  )
+  expect(reply.status).toBe(200)
+  const deny = pluginRunDeny(allow)
+  expect(deny).not.toEqual([])
+  expect(launched[0]).toMatchObject({
+    name: 'agent.launch',
+    params: { provider: 'claude', allow, deny, prompt: 'write it up' },
+  })
+})
+
+test('a sidebar label is listed without the characters that reorder it', async () => {
+  const h = await harness({ background: false, label: 'Daily\u202e reader' })
+  const a = await h.activate('a')
+  expect((await a.call('community.list'))[0].sidebar.label).toBe('Daily reader')
 })

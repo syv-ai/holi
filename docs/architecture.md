@@ -578,7 +578,9 @@ A private route lease on the existing bridge supplies a serve-generation credent
 vault CLI token or privileged frame API. Server closure revokes that route; plugin disablement,
 installation replacement and approval revocation also drain owned runs. The rules a plugin
 declares are read by the shared allow-list check before approval and before every launch
-([ADR 0063](adr/0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md)). See
+([ADR 0063](adr/0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md)), which
+also takes a write rule by file type and refuses a rule the configured agent cannot start with
+([ADR 0073](adr/0073-a-community-plugin-may-write-by-file-type.md)). See
 [ADR 0008](adr/0008-community-plugin-agent-delegation.md) and
 [community plugins](features/community-plugins.md#delegating-agent-runs). A seed
 contribution can own a path prefix (`owns`): the agent owns `.claude/`. Another plugin

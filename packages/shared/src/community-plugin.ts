@@ -437,3 +437,10 @@ export function opensPath(manifest: Pick<PluginManifest, 'opens'>, path: string)
       : base === pattern,
   )
 }
+
+export function openedTypes(manifest: Pick<PluginManifest, 'opens' | 'folder'>): string[] {
+  return [
+    ...manifest.opens.filter((name) => name.startsWith('*.')).map((name) => name.slice(2)),
+    ...(manifest.folder === undefined ? [] : [manifest.folder.suffix.slice(1)]),
+  ]
+}
