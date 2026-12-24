@@ -366,11 +366,14 @@ export async function preparePiProcessBinding({ root, executable, script, config
           const afterInfo = await file.stat()
           if (
             size > REPORT_LIMIT ||
-            afterInfo.size !== size ||
+            afterInfo.size > REPORT_LIMIT ||
+            afterInfo.size < size ||
             afterInfo.ino !== info.ino ||
             afterInfo.nlink !== 1
           )
             throw new Error('Unsafe Pi diagnostic report')
+          if (afterInfo.size > size)
+            throw Object.assign(new Error('Pi diagnostic report still growing'), { code: 'EAGAIN' })
           report = JSON.parse(Buffer.concat(chunks).toString('utf8'))
         } finally {
           await file.close()
