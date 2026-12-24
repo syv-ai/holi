@@ -2160,6 +2160,26 @@ describe('ActiveVault — sync', () => {
       expect(await readFile(join(dir, '.gitignore', 'notes.md'), 'utf8')).toBe('in the folder\n')
     })
 
+    it('keeps a deletion a teammate’s edit meets, and says why nothing is pulled', async () => {
+      const { active, dir, teammate } = await withTeammate({ healIntervalMs: 200 })
+      const file = join(dir, '.gitignore')
+      await mkdir(file)
+      await rm(join(dir, 'README.md'))
+      await waitFor('the pause', () => active.syncState().kind === 'paused')
+      await theyPublish(teammate, 'README.md', 'theirs\n')
+
+      await syncUntil('the refusal', active, async () =>
+        (active.syncInfo().lastError ?? '').includes('README.md'),
+      )
+      expect(await arrived(dir, 'README.md')).toBe(false)
+
+      await rm(file, { recursive: true })
+      await waitFor(
+        'the deletion to be committed',
+        async () => !(await committed(dir, 'README.md')),
+      )
+    })
+
     it('shows a conflict before the pause', async () => {
       const { active, dir, teammate } = await withTeammate()
       await theyPublish(teammate, 'README.md', 'theirs\n')

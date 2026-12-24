@@ -533,23 +533,23 @@ export async function openActiveVault(args: {
 
   function notePullRefused(result: PullResult): void {
     const held = new Set(heldBack.map((f) => f.path))
-    const inTheWay = result.kind === 'conflict' ? (result.overwrites ?? []) : []
-    const tooLarge = inTheWay.filter((p) => held.has(p))
-    const uncommitted = inTheWay.filter((p) => !held.has(p))
-    const reasons = [
-      ...(uncommitted.length === 0
-        ? []
-        : [
-            `cannot pull: changed or deleted here without a commit, and changed on the remote: ${uncommitted.join(', ')}`,
-          ]),
-      ...(tooLarge.length === 0
-        ? []
-        : [
-            `cannot pull: held back as too large, and changed on the remote: ${tooLarge.join(', ')}`,
-          ]),
+    const refused: Partial<Extract<PullResult, { kind: 'conflict' }>> =
+      result.kind === 'conflict' ? result : {}
+    const overwrites = refused.overwrites ?? []
+    const refusals: [string, string[]][] = [
+      ['held back as too large, and changed on the remote', overwrites.filter((p) => held.has(p))],
+      [
+        'changed here but not committed, and changed on the remote',
+        overwrites.filter((p) => !held.has(p)),
+      ],
+      ['kept only on this computer, and added on the remote', refused.localOnly ?? []],
+      ['deleted here but not committed, and changed on the remote', refused.deletedHere ?? []],
     ]
+    const reasons = refusals
+      .filter(([, files]) => files.length > 0)
+      .map(([why, files]) => `${why}: ${files.join(', ')}`)
     if (reasons.length === 0) pullRefused = null
-    else refusePull(reasons.join('. '))
+    else refusePull(`cannot pull: ${reasons.join('; ')}`)
   }
 
   function refusePull(reason: string): void {

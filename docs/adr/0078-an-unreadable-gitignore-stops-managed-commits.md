@@ -47,6 +47,13 @@ For pulls while autosave is stopped, with uncommitted edits in the tree:
 - Pull. Git refuses with the tree untouched when an incoming change meets an uncommitted edit
   ([ADR 0082](0082-a-merge-is-computed-before-files-change.md)).
 
+For files that no commit holds, when a merge brings something to their path:
+
+- Leave it to git. It guards untracked files, not ignored ones. `--no-overwrite-ignore` closes that
+  for a fast-forward, and a three-way merge does not read the flag.
+- Refuse for every ignored file. Once somebody commits a `.DS_Store`, nobody who has one pulls again.
+- Refuse for local and secret files, which Holi knows by their path.
+
 ## Decision
 
 Holi's lines in `.git/info/exclude`, no autosave until git can use the file, and pulls that go on.
@@ -72,6 +79,20 @@ Every merge Holi runs sets `merge.autoStash=false`, so that git setting cannot m
 uncommitted edits aside and leave conflict markers in a note. It is a setting and not the
 `--no-autostash` flag, because an older git refuses a flag it does not know.
 
+**A merge does not start when it would lose a file no commit holds.** Before every merge
+(`lostToMerge` in `apps/desktop/src/main/git.ts`) Holi compares what arrives with the disk and refuses
+in two cases, whether or not `.gitignore` is usable:
+
+- A local or secret file is in the way: something arrives at its path, a file replaces a folder that
+  holds it, or a folder replaces it. Names are compared without regard to case.
+- A file deleted here, with the deletion not committed yet, was changed on the remote. Git restores
+  such a file without a word. A local file that git tracks is the exception and does come back: Holi
+  never commits that deletion, so refusing would stop every later pull.
+
+The refusal names the files in the sync item's tooltip. What arrives is read from the finished merge
+([ADR 0082](0082-a-merge-is-computed-before-files-change.md)), so a file that git moves along with a
+folder renamed here is checked at the path it ends up at.
+
 A missing `.gitignore` is not a fault. Neither is one that is not UTF-8: git matches its bytes, so
 the person's Latin-1 lines work. Autosave goes on.
 
@@ -86,6 +107,17 @@ Leaving a vault is refused while sync is paused over `.gitignore`, as it is for 
 
 If the pull that brings the correction also changes a file with uncommitted edits, git refuses all
 of it, and the file has to be corrected in that clone.
+
+A clone that has its own copy of a local or secret file somebody committed pulls nothing until that
+copy is moved or renamed, or the file is gone from the remote. An uncommitted deletion that meets a
+remote change waits for the next commit, so while autosave is stopped it waits for the `.gitignore`.
+
+Other ignored files are replaced, except while `.gitignore` is unusable: then every untracked file in
+the way stops the pull.
+
+The check runs just before the files move, not while they do. A file deleted in between comes back. An
+ignored file made in between is kept by a pull, which then passes `--no-overwrite-ignore`, unless
+another ignored file such as `.DS_Store` is in the way at the same time. A reconcile has no such flag.
 
 A `.gitignore` in UTF-16 is one git reads no rules from. Holi's lines still hold, the person's never
 did, and autosave does not stop for it.

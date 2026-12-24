@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { commitChanges } from './commit-changes'
 import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import {
@@ -607,81 +607,51 @@ describe('pull', () => {
     expect(await readFile(join(ours, 'own.txt'), 'utf8')).toBe('mine\n')
   })
 
-  it.each([
-    ['nothing to commit on this side', false],
-    ['commits on both sides', true],
-  ])('refuses a pull over a file deleted here and not committed, with %s', async (_, diverged) => {
+  it('starts no reconcile over a local file a teammate committed', async () => {
     const { ours, theirs } = await pair()
+    await writeFile(join(ours, '.git', 'info', 'exclude'), '.env\n')
+    await writeFile(join(ours, '.env'), 'mine\n')
+    await publish(theirs, '.env', 'theirs\n')
     await publish(theirs, 'README.md', '# Theirs\n')
-    if (diverged) await commitFile(ours, 'ours.md', 'ours\n')
-    await rm(join(ours, 'README.md'))
+    await commitFile(ours, 'README.md', '# Ours\n')
+    const repo = openRepo(ours)
 
-    expect(await openRepo(ours).pull()).toMatchObject({
-      kind: 'conflict',
-      paths: [],
-      overwrites: ['README.md'],
-    })
-    expect(await plainGit(ours, ['ls-files', '--deleted'])).toBe('README.md')
+    expect(await repo.remerge()).toMatchObject({ kind: 'conflict', paths: [], localOnly: ['.env'] })
+    expect(await readFile(join(ours, '.env'), 'utf8')).toBe('mine\n')
+    expect((await repo.status()).merging).toBe(false)
   })
 
-  describe('with an ignored file where an incoming one goes', () => {
-    async function ignoring(rel: string) {
+  it('lets the system files of a folder go with it', async () => {
+    const { ours, theirs } = await pair()
+    await mkdir(join(theirs, 'sub'))
+    await publish(theirs, 'sub/note.md', 'note\n')
+    await openRepo(ours).pull()
+    await writeFile(join(ours, '.git', 'info', 'exclude'), '.DS_Store\n')
+    await writeFile(join(ours, 'sub', '.DS_Store'), 'mine\n')
+    await rm(join(theirs, 'sub'), { recursive: true })
+    await publish(theirs, 'sub', 'theirs\n')
+
+    expect((await openRepo(ours).pull()).kind).toBe('merged')
+    expect(await readFile(join(ours, 'sub'), 'utf8')).toBe('theirs\n')
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'does not overwrite an ignored file made while the pull runs',
+    async () => {
       const { ours, theirs } = await pair()
-      await publish(theirs, 'sub/note.md', 'note\n')
-      await publish(theirs, '.gitignore', '.env\n*.local.*\n.DS_Store\n')
-      await openRepo(ours).pull()
-      await mkdir(dirname(join(ours, rel)), { recursive: true })
-      await writeFile(join(ours, rel), 'mine\n')
-      const send = async (path: string) => {
-        await mkdir(dirname(join(theirs, path)), { recursive: true })
-        await writeFile(join(theirs, path), 'theirs\n')
-        await plainGit(theirs, ['add', '-f', path])
-        await plainGit(theirs, ['commit', '-qm', 'theirs'])
-        await plainGit(theirs, ['push', 'origin', 'main'])
-      }
-      const replaceFolder = async () => {
-        await plainGit(theirs, ['rm', '-rq', 'sub'])
-        await send('sub')
-      }
-      const left = () => readFile(join(ours, rel), 'utf8').catch(() => null)
-      return { ours, theirs, send, replaceFolder, left }
-    }
+      await writeFile(join(ours, '.git', 'info', 'exclude'), '.env\n')
+      await publish(theirs, '.env', 'theirs\n')
+      const gitPath = join(await tmp('holi-late-'), 'git')
+      await writeFile(
+        gitPath,
+        '#!/bin/sh\ncase " $* " in *" merge --ff-only "*) echo mine > .env;; esac\nexec git "$@"\n',
+        { mode: 0o755 },
+      )
 
-    it.each(['pull', 'merge', 'reconcile'] as const)('keeps a local file in a %s', async (kind) => {
-      const { ours, theirs, send, left } = await ignoring('sub/.env')
-      await send('sub/.env')
-      if (kind === 'merge') await commitFile(ours, 'ours.md', 'ours\n')
-      if (kind === 'reconcile') {
-        await publish(theirs, 'README.md', '# Theirs\n')
-        await commitFile(ours, 'README.md', '# Ours\n')
-      }
-      const repo = openRepo(ours)
-
-      expect(await (kind === 'reconcile' ? repo.remerge() : repo.pull())).toMatchObject({
-        kind: 'conflict',
-        paths: [],
-        overwrites: ['sub/.env'],
-      })
-      expect(await left()).toBe('mine\n')
-      expect((await repo.status()).merging).toBe(false)
-    })
-
-    it('keeps a local file when a file replaces its folder', async () => {
-      const { ours, replaceFolder, left } = await ignoring('sub/me.local.md')
-      await replaceFolder()
-
-      expect(await openRepo(ours).pull()).toMatchObject({ overwrites: ['sub/me.local.md'] })
-      expect(await left()).toBe('mine\n')
-    })
-
-    it('lets the system files of a folder go with it', async () => {
-      const { ours, replaceFolder } = await ignoring('sub/.DS_Store')
-      await replaceFolder()
-
-      expect((await openRepo(ours).pull()).kind).toBe('merged')
-      expect(await readFile(join(ours, 'sub'), 'utf8')).toBe('theirs\n')
-    })
-  })
+      expect(await openRepo(ours, { gitPath }).pull()).toMatchObject({ kind: 'conflict' })
+      expect(await readFile(join(ours, '.env'), 'utf8')).toBe('mine\n')
+    },
+  )
 
   it('merges with a driver that prints', async () => {
     const { ours, theirs } = await pair()
@@ -872,6 +842,100 @@ describe('pull', () => {
 
     expect(await repo.pull()).toMatchObject({ kind: 'conflict', paths: [] })
     expect(await repo.head()).toBe(head)
+  })
+
+  describe.each([
+    ['only they have commits', false],
+    ['both sides have commits', true],
+  ])('with files here that no commit holds, when %s', (_, diverged) => {
+    async function pulling(change: (theirs: string) => Promise<void>) {
+      const { ours, theirs } = await pair()
+      await writeFile(join(ours, '.git', 'info', 'exclude'), '*.local.*\n.env\n.DS_Store\n')
+      await mkdir(join(theirs, 'team'))
+      await publish(theirs, 'team/plan.md', 'plan\n')
+      const repo = openRepo(ours)
+      await repo.pull()
+      if (diverged) await commitFile(ours, 'mine.md', 'mine\n')
+      await change(theirs)
+      await plainGit(theirs, ['add', '-A', '-f'])
+      await plainGit(theirs, ['commit', '-m', 'their change'])
+      await plainGit(theirs, ['push', 'origin', 'main'])
+      return { ours, repo, head: await repo.head() }
+    }
+
+    it.each<[string, string, (theirs: string) => Promise<void>]>([
+      [
+        'a file of the same name',
+        'team/own.local.md',
+        (theirs) => writeFile(join(theirs, 'team', 'own.local.md'), 'theirs\n'),
+      ],
+      [
+        'a file where its folder is',
+        'team/.env',
+        async (theirs) => {
+          await rm(join(theirs, 'team'), { recursive: true })
+          await writeFile(join(theirs, 'team'), 'theirs\n')
+        },
+      ],
+      [
+        'a folder where it is',
+        'own.local.md',
+        async (theirs) => {
+          await mkdir(join(theirs, 'own.local.md'))
+          await writeFile(join(theirs, 'own.local.md', 'a.txt'), 'theirs\n')
+        },
+      ],
+    ])('refuses %s, and names the local one', async (_, own, change) => {
+      const { ours, repo, head } = await pulling(change)
+      await writeFile(join(ours, own), 'own\n')
+
+      expect(await repo.pull()).toMatchObject({ kind: 'conflict', paths: [], localOnly: [own] })
+      expect(await readFile(join(ours, own), 'utf8')).toBe('own\n')
+      expect(await repo.head()).toBe(head)
+    })
+
+    it('still pulls past a file the system makes in every folder', async () => {
+      const { ours, repo } = await pulling((theirs) =>
+        writeFile(join(theirs, '.DS_Store'), 'theirs\n'),
+      )
+      await writeFile(join(ours, '.DS_Store'), 'own\n')
+
+      expect((await repo.pull()).kind).toBe('merged')
+    })
+
+    it('refuses an edit to a note deleted here, and the note stays deleted', async () => {
+      const { ours, repo, head } = await pulling((theirs) =>
+        writeFile(join(theirs, 'team', 'plan.md'), 'changed\n'),
+      )
+      await rm(join(ours, 'team'), { recursive: true })
+
+      expect(await repo.pull()).toMatchObject({
+        kind: 'conflict',
+        paths: [],
+        deletedHere: ['team/plan.md'],
+      })
+      await expect(readFile(join(ours, 'team', 'plan.md'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      })
+      expect(await repo.head()).toBe(head)
+    })
+  })
+
+  it('leaves a local file alone in a folder renamed here', async () => {
+    const { ours, theirs } = await pair()
+    await writeFile(join(ours, '.git', 'info', 'exclude'), '*.local.*\n')
+    await mkdir(join(theirs, 'team'))
+    await publish(theirs, 'team/plan.md', 'plan\n')
+    const repo = openRepo(ours)
+    await repo.pull()
+    await plainGit(ours, ['mv', 'team', 'crew'])
+    await plainGit(ours, ['commit', '-m', 'rename'])
+    await writeFile(join(ours, 'crew', 'own.local.md'), 'own\n')
+    await publish(theirs, 'team/own.local.md', 'theirs\n')
+
+    await repo.pull()
+
+    expect(await readFile(join(ours, 'crew', 'own.local.md'), 'utf8')).toBe('own\n')
   })
 
   it('merges rather than rebases, so local commits keep their identity', async () => {

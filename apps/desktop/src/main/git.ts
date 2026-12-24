@@ -15,7 +15,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   MEMORY_INDEX,
   appBundleOf,
@@ -150,6 +150,8 @@ export type PullResult =
       kind: 'conflict'
       paths: string[]
       overwrites?: string[]
+      localOnly?: string[]
+      deletedHere?: string[]
     }
 
 type PushResult =
@@ -636,10 +638,12 @@ function isPrivateCommitPath(path: string): boolean {
   return isLocalOnlyPath(path) || isSecretPath(path)
 }
 
+const isPrivateInAnyCase = (path: string): boolean => isPrivateCommitPath(path.toLowerCase())
+
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   const opts: RunOpts = { token: deps.token, gitPath: deps.gitPath, env: deps.env }
   let stopped = false
-  let moveFile: string | null = null
+  let gitDir: string | null = null
 
   async function identityArgs(): Promise<string[]> {
     const configured = await runGit(root, ['config', '--get', 'user.email'], opts).catch(() => '')
@@ -666,13 +670,13 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       'rebase-apply',
       'sequencer',
     ]) {
-      const path = await runGit(root, ['rev-parse', '--git-path', marker], opts).catch(() => '')
       if (
-        path !== '' &&
-        (await lstat(join(root, path)).then(
-          () => true,
-          () => false,
-        ))
+        await gitFile(marker)
+          .then(lstat)
+          .then(
+            () => true,
+            () => false,
+          )
       )
         return true
     }
@@ -945,8 +949,12 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       }
       const refusal = await moveTree(
         { from: before, to: next, branch: verified.branch, incoming: null, conflicts: [] },
-        async () => {
-          const moved = await runStep('merge', ['--ff-only', next], ['-c', 'merge.autoStash=false'])
+        async ({ replaces }) => {
+          const moved = await runStep(
+            'merge',
+            ['--ff-only', ...(replaces ? [] : ['--no-overwrite-ignore']), next],
+            ['-c', 'merge.autoStash=false'],
+          )
           if (moved.code === GIT_USAGE_ERROR) throw stepFailed('merge', moved)
           return moved
         },
@@ -1065,7 +1073,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function gitFile(name: string): Promise<string> {
-    return resolve(root, await runGit(root, ['rev-parse', '--git-path', name], opts))
+    gitDir ??= await runGit(root, ['rev-parse', '--absolute-git-dir'], opts)
+    return join(gitDir, name)
   }
 
   async function writeGitFile(name: string, text: string): Promise<void> {
@@ -1136,7 +1145,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     )
   }
 
-  async function moveTree(move: Move, act: () => Promise<GitOutcome>): Promise<PullResult | null> {
+  async function moveTree(
+    move: Move,
+    act: (disk: { replaces: boolean }) => Promise<GitOutcome>,
+  ): Promise<PullResult | null> {
     if (stopped || movingRoots.has(root)) return { kind: 'conflict', paths: [] }
     const run = carryMove(move, act)
     movingRoots.set(root, run)
@@ -1147,24 +1159,33 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
   }
 
-  async function carryMove(move: Move, act: () => Promise<GitOutcome>): Promise<PullResult | null> {
+  async function carryMove(
+    move: Move,
+    act: (disk: { replaces: boolean }) => Promise<GitOutcome>,
+  ): Promise<PullResult | null> {
     if ((await head()) !== move.from || (await currentBranch()) !== move.branch)
       return { kind: 'conflict', paths: [] }
     const changes = await treeChanges(move.from, move.to)
-    const kept = await keptFromMove(changes)
-    if (kept.length > 0) return { kind: 'conflict', paths: [], overwrites: kept }
-    const refusal = async (): Promise<PullResult> => ({
-      kind: 'conflict',
-      paths: [],
-      overwrites: await dirtyAmong(changes),
-    })
-    if (!(await fits(move))) return refusal()
+    const arriving = changes.filter((change) => change.to !== null).map((change) => change.path)
+    let replaces = false
+    const refusal = async (): Promise<PullResult | null> => {
+      const lost = await lostToMerge(arriving)
+      replaces = lost.replaces
+      if (lost.localOnly.length + lost.deletedHere.length > 0) {
+        const { localOnly, deletedHere } = lost
+        return { kind: 'conflict', paths: [], localOnly, deletedHere }
+      }
+      if (await fits(move)) return null
+      return { kind: 'conflict', paths: [], overwrites: await dirtyAmong(changes) }
+    }
+    const refusedBefore = await refusal()
+    if (refusedBefore !== null) return refusedBefore
 
     await writeGitFile(MOVE_FILE, JSON.stringify(move))
     let failure: unknown = null
     let gitSays = ''
     try {
-      const outcome = await act()
+      const outcome = await act({ replaces })
       gitSays = outcome.stderr.split('\n')[0]!.replace(/^(?:error|fatal): /, '')
       if (outcome.ok) {
         if (move.incoming === null) await removeGitFile(MOVE_FILE)
@@ -1181,7 +1202,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     ).catch((): string[] => [])
     await settleMove()
     if (failure !== null) throw failure
-    if (!(await fits(move))) return refusal()
+    const refusedSince = await refusal()
+    if (refusedSince !== null) return refusedSince
     if (unmoved.length === 0 || unmoved.length === changes.length)
       throw new PullRefusedError(`cannot pull: ${gitSays || 'git stopped without a reason'}`)
     throw new PullRefusedError(
@@ -1228,45 +1250,61 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return changes
   }
 
-  async function keptFromMove(changes: TreeChange[]): Promise<string[]> {
-    const landing = new Set(changes.filter((c) => c.to !== null).map((c) => c.path))
-    const deletedHere = (await listGit(['ls-files', '--deleted', '-z'], opts)).filter(
-      (path) => landing.has(path) && !isPrivateCommitPath(path),
+  async function lostToMerge(
+    arriving: string[],
+  ): Promise<{ localOnly: string[]; deletedHere: string[]; replaces: boolean }> {
+    const deleted = new Set(
+      await listGit(['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', 'HEAD'], opts),
     )
-    return [...deletedHere, ...(await ignoredInTheWay(changes))]
+    const deletedHere = arriving.filter((path) => deleted.has(path) && !isPrivateInAnyCase(path))
+    const inTheWay = await untrackedInTheWay(arriving)
+    const localOnly =
+      (await ignoreFileProblem()) === null ? inTheWay.filter(isPrivateInAnyCase) : inTheWay
+    return { localOnly, deletedHere, replaces: inTheWay.length > 0 }
   }
 
-  async function ignoredInTheWay(changes: TreeChange[]): Promise<string[]> {
-    const taken = new Set<string>()
-    const folders = new Set<string>()
-    for (const { path, from, to } of changes) {
-      if (from !== null || to === null) continue
-      for (const place of withAncestors(path)) {
-        if (place !== path && folders.has(place)) continue
-        const entry = await lstat(join(root, place)).catch(() => null)
-        if (entry === null) break
-        if (place === path || !entry.isDirectory()) {
-          taken.add(place)
+  async function untrackedInTheWay(arriving: string[]): Promise<string[]> {
+    const found = new Set<string>()
+    const kinds = new Map<string, 'folder' | 'file' | 'nothing'>()
+    const kindOf = async (path: string) => {
+      const kind =
+        kinds.get(path) ??
+        (await lstat(join(root, path)).then(
+          (entry) => (entry.isDirectory() ? 'folder' : 'file'),
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return 'nothing'
+            throw error
+          },
+        ))
+      kinds.set(path, kind)
+      return kind
+    }
+    for (const path of arriving) {
+      const places = withAncestors(path)
+      for (const place of places) {
+        const kind = await kindOf(place)
+        if (kind === 'nothing') break
+        if (kind === 'file') {
+          found.add(place)
           break
         }
-        folders.add(place)
+        if (place !== path) continue
+        for (const file of await filesUnder(place)) found.add(file)
       }
     }
-    if (taken.size === 0) return []
-    const magic = (await ignoresCase()) ? ':(icase,literal)' : ':(literal)'
-    const ignored = await listGit(
-      [
-        'ls-files',
-        '--others',
-        '--ignored',
-        '--exclude-standard',
-        '-z',
-        '--',
-        ...[...taken].map((path) => `${magic}${path}`),
-      ],
-      opts,
-    )
-    return (await ignoreFileProblem()) === null ? ignored.filter(isPrivateCommitPath) : ignored
+    if (found.size === 0) return []
+    const fold = await pathFolder()
+    const tracked = new Set((await listGit(['ls-files', '-z'], opts)).map(fold))
+    return [...found].filter((path) => !tracked.has(fold(path)))
+  }
+
+  async function filesUnder(folder: string): Promise<string[]> {
+    const entries = await readdir(join(root, folder), { withFileTypes: true })
+    const nested = entries.map((entry) => {
+      const path = `${folder}/${entry.name}`
+      return entry.isDirectory() ? filesUnder(path) : [path]
+    })
+    return (await Promise.all(nested)).flat()
   }
 
   async function ignoresCase(): Promise<boolean> {
@@ -1295,8 +1333,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function isHalfMoved(): Promise<boolean> {
-    moveFile ??= await gitFile(MOVE_FILE)
-    return lstat(moveFile).then(
+    return lstat(await gitFile(MOVE_FILE)).then(
       () => true,
       () => false,
     )
