@@ -48,8 +48,8 @@ whether a path stays in the vault, and `exactPath` whether the place it leads to
 
 **A link is followed when it leads to an ordinary place in the vault.** It is not followed when it
 leads out of the vault, to a local or secret path, to `.holi/state`, into `.git` or `node_modules`, or
-to nothing. A linked file is not followed either when it leads to something other than a file, or when
-git ignores its target. The rule judges where a link leads. A file that is no link keeps its own
+to nothing. A linked folder is not followed either when it leads to something other than a folder, nor
+a linked file when it leads to something other than a file or when git ignores its target. The rule judges where a link leads. A file that is no link keeps its own
 name's standing, so the seed state and the staged copies, which are local by name, work below a linked
 folder too.
 
@@ -78,7 +78,8 @@ each machine that opens the vault gets its own. Holi's defaults are left out, si
 outranks the linked one and would override the person's values. The exception is
 `disableClaudeAiConnectors`: the send hook does not cover those connectors, and Claude Code goes by a
 `true` in any settings file. So it also overrides a `false` in the linked file; a `false` in the local
-file is kept.
+file is kept. Holi retires none of its old rules or hooks there: earlier releases never wrote to that file,
+so one that reads like an old rule is the person's own.
 
 `mergedFileInUse` in `apps/desktop/src/main/vault/seed/seed.ts` answers which of the two files Holi
 uses. Seeding asks it, and so does the memory setting, which adds and removes one hook. Turning memory
@@ -103,7 +104,11 @@ a file it cannot read once too.
 whether a file exists.
 
 **The path is checked again where it is used**, as in ADR 0065: after an open and before the read,
-and before the folder is made, the temporary file is written and the rename.
+and before the folder is made, the temporary file is written and the rename. Right before the rename the
+entry itself is checked too. A link that appeared there since the write began stops it. For a merged
+file and for the memory setting, the entry must still lead to the file that was read, with the same
+content; the same content at another place is not enough. An update asks again whether a shipped file is
+behind a link it does not follow before it writes it.
 
 ## Consequences
 
@@ -113,8 +118,8 @@ them: `autoMemoryEnabled`, `awaySummaryEnabled`, `promptSuggestionEnabled`, `sta
 beside the vault's. Turning memory off in Holi does not reach a hook that the linked file itself has.
 
 Once a real file is there, the next open merges into it, and what Holi wrote in the local file stays
-until a person removes it, apart from the memory hook when memory is off. A rule a later release retires
-is then not removed from the local file.
+until a person removes it, apart from the memory hook when memory is off. A rule that a later release
+retires is not removed from the local file, linked or not.
 
 With `.claude` a link out of the vault, Holi wires neither the send hook nor its `ask` rules. What
 that folder's own settings say applies, and main refuses an agent's send unless they have the hook
