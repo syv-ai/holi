@@ -82,6 +82,12 @@ test.each(['newer', 'forbidden'] as const)(
     await vault.refresh()
     expect(await row()).toMatchObject({ running: true, agentApproval: { approved: true } })
     expect(existsSync(command)).toBe(true)
+    const restoredRoute = [...vault.routes.values()].at(-1)!
+    const launched = await restoredRoute(
+      JSON.stringify({ method: 'start', prompt: 'work after consent restoration' }),
+      new AbortController().signal,
+    )
+    expect(launched.status).toBe(200)
   },
   20_000,
 )

@@ -96,8 +96,8 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     try {
       return { grants: await file.read() }
     } catch (error) {
-      if (!(error instanceof JsonFileUnreadableError)) throw error
-      return { grants: {}, unreadable: error.message }
+      if (error instanceof JsonFileUnreadableError) return { grants: {}, unreadable: error.message }
+      return failClosed(error)
     }
   }
   const keyFor = (id: string) => JSON.stringify([deps.root, deps.remote, id])
@@ -111,13 +111,12 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       return null
     }
   }
-  const ownerFor = (id: string, fingerprint: string, nonce: string) =>
-    `${deps.root}\0${deps.remote}\0${id}\0${fingerprint}\0${nonce}`
   const states = new Map<
     string,
     {
       fingerprint: string
       nonce: string
+      owner: string
       provider: string
       allow: string[]
       routes: Set<{ dispose(): void }>
@@ -166,15 +165,9 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
   }
   const runs = createCommunityAgentRuns({
     validate: async (owner) => {
-      const id = owner.split('\0')[2]
-      if (!id) throw new Error('Community agent access is revoked.')
-      const state = states.get(id)
-      if (
-        !state ||
-        state.revoked ||
-        owner !== ownerFor(id, state.fingerprint, state.nonce) ||
-        closed
-      )
+      const entry = [...states].find(([, state]) => state.owner === owner)
+      const [id, state] = entry ?? []
+      if (!id || !state || state.revoked || closed)
         throw new Error('Community agent access is revoked.')
       const current = await fingerprint(id)
       const { grants: persisted } = await readGrants()
@@ -227,6 +220,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       state = {
         fingerprint: current.value,
         nonce: persisted.nonce,
+        owner: randomUUID(),
         provider: current.provider,
         allow: current.allow,
         routes: new Set(),
@@ -286,7 +280,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     for (const route of state.routes) route.dispose()
     state.routes.clear()
     if (!state.draining) {
-      state.draining = runs.revoke(ownerFor(id, state.fingerprint, state.nonce))
+      state.draining = runs.revoke(state.owner)
       state.draining.catch(() => undefined)
     }
     try {
@@ -296,6 +290,16 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       throw error
     }
     if (states.get(id) === state) states.delete(id)
+  }
+  const failClosed = async (cause: unknown): Promise<never> => {
+    const active = [...states]
+    for (const [id] of active) invalidate(id)
+    const results = await Promise.allSettled(active.map(([id, state]) => drainState(id, state)))
+    const failures = results
+      .filter((result) => result.status === 'rejected')
+      .map((result) => result.reason)
+    if (failures.length) throw new AggregateError([cause, ...failures])
+    throw cause
   }
   const grant = async (id: string, displayedToken: string) => {
     const generation = generationFor(id)
@@ -327,21 +331,26 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       throw new Error('Plugin approval changed; refresh and try again.')
     if (!currentGeneration()) throw new Error('Community agent access is revoked.')
     const nonce = randomBytes(32).toString('hex')
-    await file.update(
-      (all) => {
-        if (!currentGeneration()) throw new Error('Community agent access is revoked.')
-        const existing = all[keyFor(id)]
-        if ((existing?.nonce ?? '') !== (persisted?.nonce ?? ''))
-          throw new Error('Plugin approval changed; refresh and try again.')
-        return { ...all, [keyFor(id)]: { fingerprint: current.value, nonce } }
-      },
-      currentGeneration,
-      currentGeneration,
-    )
+    await file
+      .update(
+        (all) => {
+          if (!currentGeneration()) throw new Error('Community agent access is revoked.')
+          const existing = all[keyFor(id)]
+          if ((existing?.nonce ?? '') !== (persisted?.nonce ?? ''))
+            throw new Error('Plugin approval changed; refresh and try again.')
+          return { ...all, [keyFor(id)]: { fingerprint: current.value, nonce } }
+        },
+        currentGeneration,
+        currentGeneration,
+      )
+      .catch((error) =>
+        error instanceof JsonFileUnreadableError ? Promise.reject(error) : failClosed(error),
+      )
     if (!currentGeneration()) throw new Error('Community agent access is revoked.')
     states.set(id, {
       fingerprint: current.value,
       nonce,
+      owner: randomUUID(),
       provider: current.provider,
       allow: current.allow,
       routes: new Set(),
@@ -349,7 +358,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     })
     return approval(id)
   }
-  const forgetGrant = async (id: string) => {
+  const forgetGrant = async (id: string, required: boolean) => {
     try {
       await file.update((all) => {
         const next = { ...all }
@@ -357,58 +366,98 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
         return next
       })
     } catch (error) {
-      if (!(error instanceof JsonFileUnreadableError)) throw error
+      if (!(error instanceof JsonFileUnreadableError)) return failClosed(error)
+      if (required) throw error
       console.warn(`[community] agent access of ${id}: ${error.message}`)
     }
   }
-  const revoke = async (id: string) => {
+  const revoke = async (id: string, required = false) => {
     invalidate(id)
     const state = states.get(id)
     const results = await Promise.allSettled([
       state === undefined ? undefined : drainState(id, state),
-      forgetGrant(id),
+      forgetGrant(id, required),
     ])
-    for (const result of results) if (result.status === 'rejected') throw result.reason
+    const failures = results
+      .filter((result) => result.status === 'rejected')
+      .map((result) => result.reason)
+    if (failures.length === 1) throw failures[0]
+    if (failures.length) throw new AggregateError(failures)
   }
   const reconcile = async () => {
-    for (const [id, state] of states) {
-      const current = await fingerprint(id)
-      if (!current && !(await deps.consentReadable())) {
-        invalidate(id)
-        await drainState(id, state)
-        continue
+    const failures: unknown[] = []
+    for (const [id, state] of [...states]) {
+      try {
+        const current = await fingerprint(id)
+        if (!current && !(await deps.consentReadable())) {
+          invalidate(id)
+          await drainState(id, state)
+          continue
+        }
+        const persisted = (await readGrants()).grants[keyFor(id)]
+        if (
+          !current ||
+          current.value !== state.fingerprint ||
+          !supported(current.provider) ||
+          persisted?.nonce !== state.nonce ||
+          persisted.fingerprint !== state.fingerprint
+        )
+          await revoke(id)
+      } catch (error) {
+        const consentReadable = await deps.consentReadable().catch(() => false)
+        try {
+          if (consentReadable) await revoke(id)
+          else {
+            invalidate(id)
+            await drainState(id, state)
+          }
+        } catch (drainError) {
+          failures.push(drainError)
+        }
+        failures.push(error)
       }
-      const persisted = (await readGrants()).grants[keyFor(id)]
-      if (
-        !current ||
-        current.value !== state.fingerprint ||
-        !supported(current.provider) ||
-        persisted?.nonce !== state.nonce ||
-        persisted.fingerprint !== state.fingerprint
-      )
-        await revoke(id)
     }
-    for (const key of Object.keys((await readGrants()).grants)) {
-      const id = idOf(key)
-      if (id === null || states.has(id)) continue
-      const current = await inspect(id).catch(() => null)
-      if (current?.ok === false && current.onClaudeToo) await revoke(id)
+    try {
+      for (const key of Object.keys((await readGrants()).grants)) {
+        const id = idOf(key)
+        if (id === null || states.has(id)) continue
+        let current: Awaited<ReturnType<typeof inspect>>
+        try {
+          current = await inspect(id)
+        } catch {
+          try {
+            await revoke(id)
+          } catch (revokeError) {
+            failures.push(revokeError)
+          }
+          continue
+        }
+        if (current?.ok === false && current.onClaudeToo) {
+          try {
+            await revoke(id)
+          } catch (error) {
+            failures.push(error)
+          }
+        }
+      }
+    } catch (error) {
+      failures.push(error)
     }
+    if (failures.length === 1) throw failures[0]
+    if (failures.length) throw new AggregateError(failures)
   }
   const drainInstall = (id: string) => revoke(id)
   const authorizationKey = async (id: string) => {
     const current = await inspect(id).catch(() => null)
     if (!current?.ok || !supported(current.provider)) return ''
-    const persisted = (await file.read().catch((): Record<string, PersistedGrant> => ({})))[
-      keyFor(id)
-    ]
+    const persisted = (await readGrants()).grants[keyFor(id)]
     return persisted?.fingerprint === current.value && persisted.nonce ? current.value : ''
   }
   const environment = async (id: string) => {
     await reconcile()
     const state = await active(id)
     if (!state || closed) return { env: {}, dispose() {} }
-    const owner = ownerFor(id, state.fingerprint, state.nonce)
+    const owner = state.owner
     let disposed = false
     const route = deps.privateRoute(`/community/${randomUUID()}`, async (body, signal) => {
       const reply = (status: number, value: unknown) => ({
@@ -455,8 +504,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     }
   }
   const observe = (summaries: readonly { id: string; status?: string; state?: string }[]) => {
-    for (const [id, state] of states)
-      runs.observe(ownerFor(id, state.fingerprint, state.nonce), summaries)
+    for (const [, state] of states) runs.observe(state.owner, summaries)
   }
   const close = async () => {
     closed = true

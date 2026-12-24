@@ -8,6 +8,7 @@ import {
   readlink,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -71,6 +72,7 @@ type Activation = {
   table: CapabilityTable
   events: unknown[]
   origins: Set<string>
+  snapshot(files: { path: string; updatedAt: number }[]): void
   dispose: () => Promise<void>
 }
 async function harness() {
@@ -96,6 +98,7 @@ async function harness() {
     const events: unknown[] = []
     const origins = new Set<string>()
     let table!: CapabilityTable
+    let snapshotListener: ((snapshot: unknown) => void) | undefined
     const disposeResult = await communityMain.activate!({
       userData,
       root,
@@ -118,13 +121,26 @@ async function harness() {
           origins.delete(origin)
         }
       },
-      onSnapshot: () => () => {},
+      onSnapshot: (listener) => {
+        snapshotListener = listener as (snapshot: unknown) => void
+        return () => {}
+      },
     } as unknown as PluginCtx)
     const dispose = async () => {
       await disposeResult?.()
     }
     disposals.push(dispose)
-    activations.push({ root, remote, table, events, origins, dispose })
+    activations.push({
+      root,
+      remote,
+      table,
+      events,
+      origins,
+      snapshot(files) {
+        snapshotListener?.({ files })
+      },
+      dispose,
+    })
   }
   const pluginDir = await serverFixture(base)
   const call = async (activation: Activation, name: string, params: unknown = {}) => {
@@ -342,6 +358,48 @@ describe('production community activation races', () => {
       await realpath(join(h.pluginDir, 'bin/sample')),
     )
     await h.call(h.activations[1]!, 'community.release', { lease: b.lease })
+  })
+
+  test('cleans stale command links on startup when installed-plugin discovery fails', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'holi-community-install-read-'))
+    roots.push(base)
+    const root = join(base, 'vault')
+    const userData = join(base, 'user-data')
+    await mkdir(join(root, '.holi/settings'), { recursive: true })
+    await mkdir(join(userData, 'plugins'), { recursive: true })
+    await writeFile(join(root, '.holi/settings/plugins.yaml'), 'plugins:\n  community: true\n')
+    await writeFile(join(userData, 'plugins/installed.json'), JSON.stringify({ version: 2 }))
+    const grantKey = JSON.stringify([root, 'owner/stale-vault', 'sample'])
+    await writeFile(
+      join(userData, 'plugin-agent-consent.json'),
+      JSON.stringify({ [grantKey]: { fingerprint: 'stale', nonce: 'persisted' } }),
+    )
+    const command = join(root, PLUGIN_COMMANDS_DIR, commandName)
+    await mkdir(join(root, PLUGIN_COMMANDS_DIR), { recursive: true })
+    await symlink(process.execPath, command)
+    const frameOrigins = createFrameOrigins()
+    const dispose = await communityMain.activate!({
+      userData,
+      root,
+      remote: 'owner/stale-vault',
+      githubToken: null,
+      register: () => () => {},
+      emit() {},
+      hear: () => () => {},
+      on: () => () => {},
+      activationSignal: new AbortController().signal,
+      reportDrainFailure() {},
+      frameOrigin: frameOrigins.acquire,
+      issueSubscriptionDisplayOwner: () => ({ dispose() {} }),
+      onSnapshot: () => () => {},
+    } as unknown as PluginCtx)
+    disposals.push(async () => await dispose?.())
+
+    await waitFor(() => !existsSync(command), 'stale command link was not removed')
+    expect(existsSync(command)).toBe(false)
+    expect(
+      JSON.parse(await readFile(join(userData, 'plugin-agent-consent.json'), 'utf8')),
+    ).not.toHaveProperty(grantKey)
   })
 
   test('waits for resistant child exit before removing its install and command links', async () => {

@@ -356,8 +356,10 @@ A machine-private grant in `userData/plugin-agent-consent.json` is bound to the 
 manifest and pin snapshot, declaration and configured provider. A changed identity requires approval
 again. Revoking tells the plugin's running sessions to stop before it writes the file, and stops them
 also when the file cannot be written ([ADR 0053](../adr/0053-unreadable-machine-files-are-set-aside.md)).
-While the file of plugin consents cannot be read, a plugin from a release does not run, so its sessions are told to
-stop too, but the grant is kept and applies again once the file can be read.
+Explicit revocation reports a newer or stuck grant file after draining runs; best-effort lifecycle
+cleanup can leave that file in place. While the file of plugin consents cannot be read, a plugin from
+a release does not run, so its sessions are told to stop too, but the grant is kept and applies again
+once the file can be read.
 Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
 run-launch member in preload, the iframe or its hint bridge. This is a trusted-code approval, not an operating-system
 sandbox: community processes already run with the person's machine permissions.
