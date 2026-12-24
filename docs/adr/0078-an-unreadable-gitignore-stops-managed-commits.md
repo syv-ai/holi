@@ -19,36 +19,67 @@ ignore rules. Two sets of files depend on them.
   them. When git cannot read the file it goes on as if there were no rules and lists them as new.
 
 With no read permission git usually refuses the commit, because it also tries to add the changed
-`.gitignore` itself. That is a side effect, not a rule. With a folder at the path it commits.
+`.gitignore` itself. That is a side effect, not a rule. With a folder at the path it commits. A
+`.gitignore` that is a link counts as unusable too, also when the link works: git does not follow it.
+
+A third question is what else a dirty tree stops. A pull waits until the tree is clean. Without
+Holi's lines its own local files show as untracked and are never committed, so the tree would never
+be clean again, in any clone that has such a `.gitignore`.
 
 ## Options considered
 
 - Replace the file, as before. It discards the person's lines and then commits what they kept out.
 - Do not open the vault. The person could not read their notes over a file they may be able to
   correct with one command.
-- Write Holi's lines to `.git/info/exclude` meanwhile. It covers Holi's lines, which autosave does
-  not need, and not the person's.
-- Open the vault and refuse to autosave until the file can be read.
+- Append Holi's lines to the file's raw bytes. It works for Latin-1, not for UTF-16, and not for a
+  file that cannot be opened.
+- Leave private paths out when deciding whether the tree is clean. Pulls would go on, but an agent's
+  `git add -A` could still stage local files, and OS junk would be committed.
+- Write Holi's lines to `.git/info/exclude` as well. It covers Holi's lines whatever state
+  `.gitignore` is in, and not the person's.
+- Open the vault and refuse to autosave until git can use the file.
 
 ## Decision
 
-Seeding leaves a merged file it cannot read as it is, logs the failure and seeds the rest
-(`runMerges` in `apps/desktop/src/main/vault/seed/seed.ts`). `commitAll` refuses while `.gitignore`
-is there and cannot be opened: no permission, a folder or a link to nothing. A missing
-`.gitignore` is not a fault. Neither is one that is not UTF-8: git reads its bytes, so only seeding
-leaves it alone and autosave goes on. Such a file may lack Holi's lines, so a `.DS_Store` can be
-committed; local and secret files still cannot.
+The last two, together.
+
+Seeding leaves a merged file it cannot read as it is, logs the failure to the console and seeds the
+rest (`runMerges` in `apps/desktop/src/main/vault/seed/seed.ts`).
+
+Every open adds Holi's lines to the clone's `.git/info/exclude`
+(`apps/desktop/src/main/vault/ignore-rules.ts`) and keeps what is there. The file is never synced
+and ranks below `.gitignore`. It is done apart from seeding, which is skipped while the tree is
+dirty or the default branch cannot be verified.
+
+The same step turns a `.gitignore` that is a working link into a regular file with the same bytes,
+on the default branch only, and only when the link leads to a file in the vault that may be
+committed. Otherwise the copy could publish a private file.
+Seeding is unchanged here: merging into a linked file that lacks one of Holi's lines still replaces
+the link with the merged text.
+
+`commitAll` refuses while `.gitignore` is there and git cannot use it: it cannot be opened, or it is
+a folder, another special file or any link. `status` reports the same check, so sync shows as paused
+with the reason and clears when the file is corrected or removed. Pulls do not wait for the commit
+in that state, because the correction may be what they bring. Git refuses a merge that would
+overwrite an uncommitted change.
+
+A missing `.gitignore` is not a fault. Neither is one that is not UTF-8: git matches its bytes, so
+the person's Latin-1 lines work. Autosave goes on.
 
 Committing one held-back file with **Commit anyway** is not refused: the person named the file.
 
-This follows the rule proposed for settings files, that a file Holi could not read is never
-written over.
-
 ## Consequences
 
-Edits stay on disk, uncommitted and unpushed, until the file is corrected or removed. The activity
-log has the reason; no dialog or notice shows it.
+Edits stay on disk, uncommitted and unpushed, until the file is corrected or removed. Commits made
+before that are still pushed.
+
+If the pull that brings the correction also changes a file with uncommitted edits, git refuses all
+of it, and the file has to be corrected in that clone.
+
+A `.gitignore` in UTF-16 is one git reads no rules from. Holi's lines still hold, the person's never
+did, and autosave does not stop for it.
 
 A commit made outside `commitAll`, by the agent or in a terminal, is not checked.
 
-Only the `.gitignore` at the vault's root is checked, not one in a folder.
+Only the `.gitignore` at the vault's root is checked, not one in a folder. A pipe at that path makes
+git itself wait, so such a vault does not open; git cannot carry a pipe to another clone.

@@ -202,8 +202,9 @@ core's `.gitignore` gets its `*.local.*` line, line-wise, before anything else i
   inline `statusLine`. Everything else stays, apart from what a fragment retires by name. A vault turns a default back by setting it here or
   in `settings.local.json`; Claude Code's `/config` writes user settings, which a project value
   outranks. Malformed JSON is left alone. So is a merged file that is
-  there but cannot be read (no permission, text that is not UTF-8, or a folder, a pipe or a link to
-  nothing at its path): the failure is logged, the rest is seeded and the vault opens ([ADR 0078](../adr/0078-an-unreadable-gitignore-stops-managed-commits.md)).
+  there but cannot be read (no permission, text that is not UTF-8, or a folder or a link to
+  nothing at its path): the failure goes to the console and the rest is seeded
+  ([ADR 0078](../adr/0078-an-unreadable-gitignore-stops-managed-commits.md)).
 
 **Updating skills and hooks**. A Holi release may ship newer versions; they reach a vault
 only when its user asks, with `holi skills update` or the palette's **Update skills**, or on open

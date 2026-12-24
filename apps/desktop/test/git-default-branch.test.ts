@@ -1,4 +1,4 @@
-import { appendFile, chmod, mkdir, rmdir, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
@@ -315,17 +315,30 @@ describe('default branch preparation', () => {
     expect(await plainGit(root, ['status', '--porcelain'])).toContain('A  note.local.md')
   })
 
-  it('commits nothing while .gitignore is there and cannot be read', async () => {
+  it.skipIf(process.platform === 'win32').each<[string, (file: string) => Promise<void>]>([
+    [
+      'has no read permission',
+      async (file) => {
+        await writeFile(file, 'private/\n')
+        await chmod(file, 0o000)
+      },
+    ],
+    ['is a folder', async (file) => void (await mkdir(file))],
+    ['is a link to nothing', (file) => symlink('nowhere', file)],
+    ['is a link that works', (file) => symlink('README.md', file)],
+  ])('commits nothing while .gitignore %s', async (_, make) => {
     const root = await makeClone(await makeRemote())
     const repo = openRepo(root)
-    await mkdir(join(root, '.gitignore'))
+    await make(join(root, '.gitignore'))
     await writeFile(join(root, 'ordinary.md'), 'ordinary')
     const before = await repo.head()
 
+    expect((await repo.status()).commitBlockedReason).toBeDefined()
     await expect(repo.commitAll('Ordinary', ['ordinary.md'])).rejects.toThrow(BranchRefusedError)
     expect(await repo.head()).toBe(before)
 
-    await rmdir(join(root, '.gitignore'))
+    await rm(join(root, '.gitignore'), { recursive: true })
+    expect((await repo.status()).commitBlockedReason).toBeUndefined()
     expect(await repo.commitAll('Ordinary', ['ordinary.md'])).not.toBeNull()
   })
 

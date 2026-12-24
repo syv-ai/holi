@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFile, lstat, mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import { appendFile, lstat, mkdir, mkdtemp, open, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -11,10 +11,8 @@ import {
   isSecretPath,
   isSharedMemoryPath,
   shownPathOrNull,
-  vaultRelPath,
 } from '@holi/shared'
 import { writeMemoryIndex } from './vault/hooks/memory-index'
-import { readIfPresent } from './vault/vault-files'
 import { rawCommitParents, traceHasOnlyManagedBuiltins } from './git-provenance-evidence'
 
 /** @public */
@@ -117,6 +115,7 @@ export interface RepoStatus {
   detached: boolean
   unborn: boolean
   syncBlockedReason?: string
+  commitBlockedReason?: string
 }
 
 export type DefaultBranchPreparation =
@@ -592,12 +591,25 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       throw new BranchRefusedError('Local saves require the cached verified default branch.')
   }
 
-  async function requireReadableIgnoreFile(): Promise<void> {
-    await readIfPresent(root, vaultRelPath('.gitignore')).catch((error: Error) => {
-      throw new BranchRefusedError(
-        `Holi could not read .gitignore, so it cannot tell which files stay out of git; commit was refused. ${error.message}`,
-      )
-    })
+  async function ignoreFileProblem(): Promise<string | null> {
+    const file = join(root, '.gitignore')
+    const uncommitted = 'so changes stay uncommitted until it is corrected or removed'
+    try {
+      const entry = await lstat(file)
+      if (entry.isSymbolicLink())
+        return `.gitignore is a link, which git does not follow, ${uncommitted}`
+      if (!entry.isFile()) return `.gitignore is not a file, ${uncommitted}`
+      await (await open(file)).close()
+      return null
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      return `.gitignore cannot be opened, ${uncommitted}`
+    }
+  }
+
+  async function requireUsableIgnoreFile(): Promise<void> {
+    const problem = await ignoreFileProblem()
+    if (problem !== null) throw new BranchRefusedError(problem)
   }
 
   const bootstrapConfig = 'holi.emptyRemoteBootstrap'
@@ -1656,7 +1668,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   async function commitAll(message: string, paths: string[]): Promise<string | null> {
     if (paths.length === 0) return null
     await requireLocalDefaultBranch()
-    await requireReadableIgnoreFile()
+    await requireUsableIgnoreFile()
     const staged = (await runGit(root, ['diff', '--cached', '--name-only', '-z'], opts))
       .split('\0')
       .filter(Boolean)
@@ -1793,6 +1805,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
     const cachedDefault = await cachedDefaultBranch()
     const operationBlockedNow = await operationBlocked()
+    const commitBlockedReason = await ignoreFileProblem()
     return {
       branch,
       defaultBranch: cachedDefault,
@@ -1810,6 +1823,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
           : operationBlockedNow
             ? { syncBlockedReason: 'Finish or abort the in-progress Git operation before syncing.' }
             : {}),
+      ...(commitBlockedReason === null ? {} : { commitBlockedReason }),
     }
   }
 

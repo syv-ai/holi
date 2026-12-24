@@ -1330,6 +1330,48 @@ describe('ensureSeeded: a file it cannot read', () => {
     )
   })
 
+  it.skipIf(process.platform === 'win32').each<[string, (dir: string) => Promise<void>]>([
+    ['.claude', (dir) => symlink('nowhere', dir)],
+    [
+      '.claude',
+      async (dir) => {
+        await mkdir(dir)
+        await chmod(dir, 0o000)
+      },
+    ],
+    [
+      '.holi/settings',
+      async (dir) => {
+        await mkdir(dir)
+        await chmod(dir, 0o000)
+      },
+    ],
+  ])('opens an existing vault whose %s folder it cannot look into', async (rel, make) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const root = await tempDir()
+    await mkdir(join(root, '.holi'))
+    await writeFile(join(root, VAULT_MARKER_FILE), '1\n')
+    await make(join(root, rel))
+    const before = await lstat(join(root, rel))
+
+    const { written } = await ensureSeeded(root)
+    expect((await lstat(join(root, rel))).ino).toBe(before.ino)
+    await chmod(join(root, rel), 0o700).catch(() => {})
+
+    expect(written).toContain('.gitignore')
+    expect(written.filter((path) => path.startsWith(`${rel}/`))).toEqual([])
+    log.mockRestore()
+  })
+
+  it('keeps a byte order mark when it merges', async () => {
+    const root = await tempDir()
+    await writeFile(join(root, '.gitignore'), '\uFEFFprivate/\n')
+
+    await ensureSeeded(root)
+
+    expect(await readFile(join(root, '.gitignore'), 'utf8')).toMatch(/^\uFEFFprivate\/\n/)
+  })
+
   it.each([
     ['.gitignore', 'blåbær/\n'],
     ['.claude/settings.json', '{"note":"blåbær"}'],
