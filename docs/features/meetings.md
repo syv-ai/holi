@@ -21,7 +21,10 @@ syv.ai's by default; the scribe and a sent task run on the vault's chosen agent
 `/audio/transcriptions` (a local Whisper server, a hosted one), named by its address (https, or
 http on this machine only, so meeting audio does not cross a network unencrypted) and the model to
 ask for. It is this machine's, in `userData/speech-service.json`, chosen in the header's **Speech
-service** dialog (`meeting.service.set`). syv.ai gets its own fields (`diarize`, `vocab`) and a key;
+service** dialog (`meeting.service.set`). No file means syv.ai's. A file that holds no valid choice, or
+cannot be read, means the choice is unknown: no audio is sent and recording asks for a service first,
+until one is chosen, which writes the file anew
+([ADR 0053](../adr/0053-unreadable-machine-files-are-set-aside.md)). syv.ai gets its own fields (`diarize`, `vocab`) and a key;
 another service gets OpenAI's fields, the glossary as its `prompt`, and no `Authorization` without a
 key. A profile's speech model is one of syv.ai's, so another service is asked for its own model.
 
@@ -97,8 +100,9 @@ recording first (the capture's last chunk, its uploads, then the stop), and main
 up to 15 s while it does. A missing key, or one the service refuses (401, 403), is no retry's to
 fix: the chunk stays queued and untried, the meeting shows `blocked` (`no-key`, `bad-key`) as a badge
 in the header with the fix under it, and saving a key sends what waited, in every vault here. A chunk
-waits the same way (`no-service`) when the choice of speech service cannot be read, for instance because
-a newer Holi wrote it: the audio goes nowhere, not to syv.ai's service instead. A meeting does
+waits the same way (`no-service`) when the choice of speech service is unknown: the audio goes nowhere,
+not to syv.ai's service instead, until the person chooses a service, there or in the header's dialog.
+While a chunk waits for that, the file is read again every 10 s. A meeting does
 not finish past a chunk waiting for its key, and the scribe's final pass gets its 3 minutes from when
 the last upload is done, so slow transcription or a wait for the key never eats the pass. A meeting that ended with chunks failed for the key alone, their audio still on disk, is
 transcribed again at the next start, without its scribe, and finishes again.

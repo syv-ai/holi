@@ -31,6 +31,7 @@ export interface AgentDelegationDeps {
   snapshot(
     id: string,
   ): Promise<{ source: unknown; manifest: unknown; pin: unknown; allow: string[] } | null>
+  consentReadable(): Promise<boolean>
   provider(root: string): Promise<string>
   launch(
     owner: string,
@@ -372,6 +373,11 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
   const reconcile = async () => {
     for (const [id, state] of states) {
       const current = await fingerprint(id)
+      if (!current && !(await deps.consentReadable())) {
+        invalidate(id)
+        await drainState(id, state)
+        continue
+      }
       const persisted = (await readGrants()).grants[keyFor(id)]
       if (
         !current ||

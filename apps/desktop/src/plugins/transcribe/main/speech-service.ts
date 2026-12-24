@@ -1,4 +1,4 @@
-import { CapabilityError } from '../../../main/plugin-api'
+import { CapabilityError, jsonFileStore } from '../../../main/plugin-api'
 import type { SpeechService } from '../shared/meeting'
 
 const SYV_BASE = 'https://platform.syv.ai/v1'
@@ -21,7 +21,7 @@ export const SYV_MODELS_URL = `${SYV_BASE}/models`
 export function serviceParam(raw: Record<string, unknown>): SpeechService {
   const url = raw['url'] ?? null
   if (url === null || url === '') return SYV_SERVICE
-  if (typeof url !== 'string' || url.length > MAX_URL) bad('url must be an address')
+  if (typeof url !== 'string') bad('url must be an address')
   let parsed: URL
   try {
     parsed = new URL(url.trim())
@@ -36,15 +36,35 @@ export function serviceParam(raw: Record<string, unknown>): SpeechService {
   const model = typeof raw['model'] === 'string' ? raw['model'].trim() : ''
   if (model === '') bad('name the model the service should use')
   if (model.length > MAX_MODEL || /\s/.test(model)) bad('a model is one word, e.g. whisper-1')
-  return { url: parsed.href.replace(/\/+$/, ''), model }
+  const address = parsed.href.replace(/\/+$/, '')
+  if (address.length > MAX_URL) bad('the address is too long')
+  return { url: address, model }
 }
 
-export function parseServiceFile(raw: unknown): SpeechService {
-  if (typeof raw !== 'object' || raw === null) return SYV_SERVICE
+export interface SpeechServices {
+  read(): Promise<SpeechService | null>
+  choose(service: SpeechService): Promise<void>
+}
+
+export function createSpeechServices(path: string): SpeechServices {
+  const file = jsonFileStore(path, parseServiceFile, { guard: false })
+  return {
+    read: () => file.read().catch(() => null),
+    choose: (service) => file.replace(service),
+  }
+}
+
+function parseServiceFile(raw: unknown, text: string | null): SpeechService | null {
+  if (text === null) return SYV_SERVICE
+  if (typeof raw !== 'object' || raw === null) return null
+  const { url, model, version } = raw as Record<string, unknown>
+  if (typeof version === 'number' && version > 1) return null
+  if (url === null) return (model ?? null) === null ? SYV_SERVICE : null
+  if (typeof url !== 'string' || url === '') return null
   try {
-    return serviceParam(raw as Record<string, unknown>)
+    return serviceParam({ url, model })
   } catch {
-    return SYV_SERVICE
+    return null
   }
 }
 

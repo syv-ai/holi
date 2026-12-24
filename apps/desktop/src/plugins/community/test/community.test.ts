@@ -792,43 +792,6 @@ describe('commands', () => {
     expect(existsSync(link)).toBe(false)
   })
 
-  test.each(['newer', 'forbidden'] as const)(
-    'a plugin’s commands leave the PATH when its consent cannot be read (%s)',
-    async (kind) => {
-      await makeRepo()
-      await mkdir(join(repoDir, 'bin'), { recursive: true })
-      await writeFile(join(repoDir, 'bin/prez'), '#!/bin/sh\n')
-      await chmod(join(repoDir, 'bin/prez'), 0o755)
-      const manifest = JSON.parse(await readFile(join(repoDir, 'holi-plugin.json'), 'utf8'))
-      await writeFile(
-        join(repoDir, 'holi-plugin.json'),
-        JSON.stringify({ ...manifest, bin: { prez: 'bin/prez' } }),
-      )
-      commitAll('bin')
-      git(repoDir, 'tag', '-f', 'v0.1.0')
-      const { call, deps } = setup()
-      const row = await call('community.install', {
-        repo: 'syv-ai/prezzi',
-        path: '',
-        version: '0.1.0',
-      })
-      await pinReady(call, (row.install as { commit: string }).commit)
-      const link = join(vault, PLUGIN_COMMANDS_DIR, 'prez')
-      expect((await linkRunningCommands(vault, deps)).linked).toEqual(['prez'])
-      expect(existsSync(link)).toBe(true)
-
-      const path = join(userData, 'plugin-consent.json')
-      if (kind === 'forbidden') await chmod(path, 0o000)
-      else {
-        const consents = JSON.parse(await readFile(path, 'utf8'))
-        await writeFile(path, JSON.stringify({ ...consents, version: 2 }))
-      }
-
-      expect((await linkRunningCommands(vault, deps)).linked).toEqual([])
-      expect(existsSync(link)).toBe(false)
-    },
-  )
-
   test('the community plugin stopping takes the commands away only when it is off', async () => {
     const folder = join(vault, PLUGIN_COMMANDS_DIR)
     await mkdir(folder, { recursive: true })

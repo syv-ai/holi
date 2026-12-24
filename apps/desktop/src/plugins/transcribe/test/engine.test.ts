@@ -1,11 +1,9 @@
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { jsonFileStore } from '../../../main/plugin-api'
-import type { MeetingState } from '../shared/meeting'
+import type { MeetingState, SpeechService } from '../shared/meeting'
 import type { Fetch } from '../main/asr'
-import { endpointOf, parseServiceFile, SYV_SERVICE } from '../main/speech-service'
+import { endpointOf, SYV_SERVICE } from '../main/speech-service'
 import { parseWav } from '../main/wav'
 import { chunkWav, engineRig, SCRIBE, settle, settleUntil, until } from './engine-helpers'
 
@@ -812,28 +810,42 @@ describe('another speech service', () => {
 })
 
 describe('a choice of speech service that cannot be read', () => {
-  it('sends the audio nowhere, and to the chosen service once it can be read', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'holi-speech-service-'))
-    const path = join(dir, 'speech-service.json')
-    const chosen = { url: 'https://speech.example.com/v1', model: 'whisper-1' }
-    await writeFile(path, JSON.stringify({ version: 2, ...chosen }))
-    const services = jsonFileStore(path, parseServiceFile)
-    const rig = await engineRig({
-      service: () => services.read(),
-      apiKey: async () => 'hv_a_key_from_the_vault',
-    })
-    const { meeting, send } = await started(rig)
+  const chosen = { url: 'https://speech.example.com/v1', model: 'whisper-1' }
+  const sentTo = (rig: Awaited<ReturnType<typeof engineRig>>) =>
+    rig.service.fetch.mock.calls.map(([url]) => url)
+
+  it('holds a stopped meeting’s last chunk and sends it once the choice can be read', async () => {
+    let service: SpeechService | null = null
+    const rig = await engineRig({ service: async () => service })
+    const { meeting, meetingId, send } = await started(rig)
     await send(0)
+    await rig.meetings.stop(meetingId)
     await until(() => meeting.blocked === 'no-service')
-    expect(rig.service.fetch).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    await settle()
+    expect(sentTo(rig)).toEqual([])
+    expect(meeting.phase).toBe('finishing')
     expect(meeting.chunks[0]).toMatchObject({ state: 'queued', tries: 0, reason: 'no-service' })
 
-    await writeFile(path, JSON.stringify(chosen))
-    rig.meetings.wake()
-    await until(() => meeting.chunks[0]?.state === 'done')
+    service = chosen
+    await until(() => meeting.phase === 'done')
     expect(meeting.blocked).toBeUndefined()
-    expect(rig.service.fetch.mock.calls.map(([url]) => url)).toEqual([endpointOf(chosen)])
-    await rm(dir, { recursive: true, force: true })
+    expect(sentTo(rig)).toEqual([endpointOf(chosen)])
+  })
+
+  it('does not hold a chunk when a service is chosen while the old choice is being read', async () => {
+    const asked: ((service: SpeechService | null) => void)[] = []
+    const rig = await engineRig({ service: () => new Promise((resolve) => asked.push(resolve)) })
+    const { meeting, send } = await started(rig)
+    await send(0)
+    await settleUntil(() => asked.length === 1)
+    rig.meetings.wake()
+    asked[0]!(null)
+    await settleUntil(() => asked.length === 2)
+    expect(meeting.blocked).toBeUndefined()
+    asked[1]!(chosen)
+    await until(() => meeting.chunks[0]?.state === 'done')
+    expect(sentTo(rig)).toEqual([endpointOf(chosen)])
   })
 })
 

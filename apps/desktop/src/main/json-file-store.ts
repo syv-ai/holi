@@ -55,11 +55,15 @@ export interface JsonFileStore<T> {
   ): Promise<T>
 }
 
+interface ReplaceableJsonFileStore<T> extends JsonFileStore<T> {
+  replace(value: T): Promise<void>
+}
+
 export function jsonFileStore<T>(
   path: string,
   parse: (raw: unknown, text: string | null) => T,
   options: { cache?: boolean; mode?: number; guard?: Partial<JsonFileGuard> | false } = {},
-): JsonFileStore<T> {
+): ReplaceableJsonFileStore<T> {
   const filename = resolve(path)
   const state = stateFor(filename)
   const guard: JsonFileGuard | null =
@@ -189,5 +193,6 @@ export function jsonFileStore<T>(
         await write(next, stillOwned, publishOwned)
         return next
       }),
+    replace: (value) => enqueue(() => write(value)),
   }
 }

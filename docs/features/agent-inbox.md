@@ -49,8 +49,8 @@ turning it back on does not replay the cancelled notice.
 **When the inbox cannot be read or written.** `holi agent notify`, a dismiss and
 marking as seen fail with the reason, and a needs-you or mention notice goes to the log. None of
 it stops Holi from quitting or the vault from being left and reopened: teardown waits for
-the writes it admitted, not for them to succeed. Only one that does not end in time
-stops it. Work-log appends of a notice remain best-effort.
+the writes it admitted, not for them to succeed. A write that does not end still holds it
+up. Work-log appends of a notice remain best-effort.
 
 **The inbox.** `.holi/state/inbox.local.json`, machine-local, newest first, at most 50 entries:
 each has a time, a title, a line, and optionally a path or a session. Main pushes it to the

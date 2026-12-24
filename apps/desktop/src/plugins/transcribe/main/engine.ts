@@ -66,6 +66,7 @@ import { transcribeChunk, type ChunkVad } from './vad'
 import { parseWav, wavSeconds, type Pcm } from './wav'
 
 const UPLOAD_RETRY_MS = [1000, 3000, 9000, 27_000] as const
+const SERVICE_RETRY_MS = 10_000
 const CONCURRENCY = 2
 const FINISH_MS = 3 * 60_000
 const EMIT_MS = 250
@@ -159,7 +160,7 @@ export interface MeetingsDeps {
   profiles: Pick<Profiles, 'get' | 'list'>
   fetch: Fetch
   apiKey(service: SpeechService): Promise<string | null>
-  service(): Promise<SpeechService>
+  service(): Promise<SpeechService | null>
   writeFile(rel: string, text: string, guard?: () => Promise<boolean>): Promise<boolean | void>
   folderExists(rel: string): Promise<boolean>
   removeFiles(
@@ -364,6 +365,7 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
   const cloneOf = new Map<string, string | undefined>()
   const missing = new Map<string, number>()
   let followTimer: ReturnType<typeof setTimeout> | null = null
+  let serviceTimer: ReturnType<typeof setTimeout> | null = null
   let following: Promise<void> = Promise.resolve()
 
   const summarize = (m: MeetingState): MeetingSummary =>
@@ -839,11 +841,14 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     if (l === undefined || chunk === undefined || chunk.state === 'done') return
     const { meeting, profile } = l.stored
     const epoch = keyEpoch
-    const service = await deps.service().catch(() => null)
+    const service = await deps.service()
     if (disposed) return
     if (service === null) {
       if (epoch !== keyEpoch) enqueue(id, n)
-      else park(l, chunk, 'no-service')
+      else {
+        park(l, chunk, 'no-service')
+        awaitService()
+      }
       return
     }
     const apiKey = await deps.apiKey(service).catch(() => null)
@@ -941,6 +946,18 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     l.parked.add(chunk.n)
     l.stored.meeting.blocked = why
     changed(l.stored.meeting.id)
+  }
+
+  function awaitService(): void {
+    if (serviceTimer !== null || disposed) return
+    serviceTimer = setTimeout(() => {
+      serviceTimer = null
+      void deps.service().then((service) => {
+        if (disposed) return
+        if (service === null) awaitService()
+        else release()
+      })
+    }, SERVICE_RETRY_MS)
   }
 
   function release(): void {
@@ -1569,6 +1586,7 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     async dispose() {
       disposed = true
       if (followTimer !== null) clearTimeout(followTimer)
+      if (serviceTimer !== null) clearTimeout(serviceTimer)
       scribe.dispose()
       for (const timer of retryTimers) clearTimeout(timer)
       queue.length = 0

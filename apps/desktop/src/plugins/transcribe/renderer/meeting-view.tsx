@@ -24,10 +24,18 @@ const FOLLOW_PX = 24
 const hasProblems = (meeting: MeetingState): boolean =>
   meeting.blocked !== undefined || meeting.scribeUnreachable === true
 
-export function MeetingProblems({ meeting }: { meeting: MeetingState }): React.JSX.Element {
+export function MeetingProblems({
+  meeting,
+  onChooseService,
+}: {
+  meeting: MeetingState
+  onChooseService: () => void
+}): React.JSX.Element {
   return (
     <>
-      {meeting.blocked !== undefined && <SpeechKeyBlocked reason={meeting.blocked} />}
+      {meeting.blocked !== undefined && (
+        <SpeechKeyBlocked reason={meeting.blocked} onChooseService={onChooseService} />
+      )}
       {meeting.scribeUnreachable === true && (
         <Alert variant="warning">
           <MessageSquareOff aria-hidden />
@@ -77,9 +85,11 @@ function MinutesColumn({
 export function MeetingView({
   meeting,
   holis,
+  onChooseService,
 }: {
   meeting: MeetingState
   holis: readonly PickableHoli[]
+  onChooseService: () => void
 }): React.JSX.Element {
   const body = useRef<HTMLDivElement>(null)
   const wide = useWide(body, WIDE_PX)
@@ -119,7 +129,7 @@ export function MeetingView({
     <div className="flex min-h-0 flex-1 flex-col">
       {hasProblems(meeting) && (
         <div className="flex shrink-0 flex-col gap-2 border-b border-divider px-4 py-2">
-          <MeetingProblems meeting={meeting} />
+          <MeetingProblems meeting={meeting} onChooseService={onChooseService} />
         </div>
       )}
       <div ref={body} className="flex min-h-0 flex-1">

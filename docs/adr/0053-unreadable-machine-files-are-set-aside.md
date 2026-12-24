@@ -77,6 +77,10 @@ lock.
   focus, and a file is set aside when a plugin first reads it, which is usually with Holi in
   front; a notice that holds belongs in the two views, which are hidden behind flags and due a
   redesign.
+- A damaged speech service file: set it aside like the others, or leave it and call the choice
+  unknown. Once it is set aside, a missing file means the default service, so the audio of a person
+  who chose their own service would go to syv.ai's. The file holds that one choice and nothing
+  else, so there is little to rescue from it.
 - The name of the file set aside: the time alone, as scheduled send has it, or the time and a
   random id. Two files set aside in the same millisecond would share a name, and a rename
   replaces its target without a word.
@@ -107,18 +111,26 @@ is passed on as it is: the read or update rejects and the file is not touched.
 Consent fails closed in each of these cases. A file set aside reads as no approvals. A newer or stuck
 file of app grants, hook allowances, Holi or automation approvals rejects, so what asks for the
 approval does not go on. The two community plugin files are asked by code that also has to take
-something away, so there a newer or stuck file reads as no approvals and only a write is refused:
+something away, so there it is different:
 
-- With plugin consent, the plugins from a release show as not allowed, their commands leave the
-  agent's `PATH` and their servers stop. The commands also leave when the file may not be read just
-  now. Removing a plugin forgets its consent before its install, so a consent that cannot be
-  forgotten leaves the plugin installed rather than approved for its next install.
-- With agent access, a running plugin loses it and its agent runs are told to stop. Revoking stops
-  them first, whether or not the file can be written. The file does not hold up installing, updating
-  or removing a plugin, and allowing agent access says why it is refused.
+- Plugin consent that cannot be read, for whatever reason, reads as no approvals, and only a write
+  is refused. At the next refresh of the plugins, those from a release show as not allowed, their
+  commands leave the agent's `PATH`, their servers stop and their agent runs are told to stop. Their
+  agent access is kept in its own file and applies again once the consent can be read. Removing a
+  plugin forgets its consent before its install, so a consent that cannot be forgotten leaves the
+  plugin installed rather than approved for its next install.
+- A newer or stuck file of agent access reads as no access: a running plugin loses it and its agent
+  runs are told to stop. Revoking stops them first, whether or not the file can be written. The file
+  does not hold up installing, updating or removing a plugin, and allowing agent access says why it
+  is refused.
 
-The speech service is a choice of who gets the audio. When it cannot be read, a meeting keeps its audio
-on this machine and says so. It does not fall back to the default service.
+The speech service is a choice of who gets the audio, so its file is not set aside. No file means
+that nobody chose, and the default service is used. A file that exists but holds no valid choice
+(damaged, incomplete, from a newer Holi, not readable) means that the choice is unknown: meetings
+keep their audio on this machine and say so, and recording asks for a service first. Choosing a
+service in the Speech service dialog writes the file anew without reading it (the store's
+`replace`), and the audio that waited goes to that service. The file is also read again every ten
+seconds while audio waits, so a read that failed once does not hold a meeting.
 
 No failed read or write of a guarded file or of the agent's inbox stops Holi from quitting or a vault
 from being left. Leaving waits for writes that have started, and what fails goes to the caller or the
@@ -131,6 +143,7 @@ These callers pass `guard: false`:
   revisions, the agent harness file, and the vault's `.claude/settings.json`, which is the person's
   own file.
 - Scheduled send, which has its own copy of the rule.
+- The speech service, for the reason above.
 - Starting over costs little: link previews, the browser zoom, the turn log, the agent's inbox, the
   past agent sessions and update preferences. A newer file must not stop the last three: an inbox
   that refuses its file raises no notice at all, past sessions are read as the agent starts, and the
@@ -160,9 +173,13 @@ After a file is set aside, every Holi on this machine needs approval again, or e
 is off until it is turned on again, in every vault, and the run history shown starts empty. For the
 other files the person adds each vault again (a clone still at its place is adopted, not cloned),
 connects Google to each vault again, installs or allows community plugins again, approves apps and
-allows a vault's hooks again, or finds the default meeting profile or the default speech service. A
-speech service file that is set aside therefore lets the next meeting go to the default service, if
-there is a key for it.
+allows a vault's hooks again, or finds the default meeting profile. When
+the consent file is set aside while a plugin is using its agent access, that access is forgotten;
+access that was not in use stays and applies once the same release is allowed again.
+
+A person whose speech service file is damaged has to choose a service before the next meeting, also
+if they never used another service than the default. Deleting the file by hand means the default
+again, also for audio that waits. Choosing a service replaces a newer Holi's file.
 
 A log line is the only notice. For the two approval files it lands in the activity log of the vault
 that was active when the file was read, and for the others in the Logs. Both logs are rings in

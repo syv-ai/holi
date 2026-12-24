@@ -63,7 +63,7 @@ export async function engineRig(
     userData?: string
     root?: string
     apiKey?: (service: SpeechService) => Promise<string | null>
-    service?: () => Promise<SpeechService>
+    service?: () => Promise<SpeechService | null>
     provider?: () => Promise<AgentProviderId>
     failWrites?: (rel: string) => boolean
   } = {},

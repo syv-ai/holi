@@ -69,6 +69,7 @@ export const communityMain: MainPlugin = {
         if (ctx.activationSignal.aborted) return null
         return { source: install.source, manifest, pin: row.pin, allow: row.agent.allow }
       },
+      consentReadable: () => consent.readable(),
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
       launch: async (_owner, run) =>
         (await ctx.call(run.provider === 'codex' ? 'agent.job' : 'agent.launch', {

@@ -39,6 +39,7 @@ function setup(
       if (unreadable-- > 0) throw new Error('unreadable')
       return { source: { id }, manifest: {}, pin: {}, allow: options.allow ?? ['Read'] }
     },
+    consentReadable: async () => true,
     provider: options.provider ?? (async () => 'claude'),
     launch: async (owner, input) => {
       launches.push({ owner, input })
@@ -122,6 +123,7 @@ describe('community agent delegation', () => {
         pin: {},
         allow: ['Read'],
       }),
+      consentReadable: async () => true,
       provider: async () => 'claude',
       launch: async () => ({ ok: true, sessionId: 'other' }),
       stop: async () => ({ ok: true }),
@@ -307,6 +309,7 @@ describe('community agent delegation', () => {
       root: '/vault',
       remote: 'owner/repo',
       snapshot: async () => null,
+      consentReadable: async () => true,
       provider: async () => 'claude',
       launch: async () => ({ ok: true, sessionId: 'session' }),
       stop: async () => ({ ok: true }),

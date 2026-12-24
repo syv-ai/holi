@@ -1,6 +1,6 @@
 import { A, B, adapters, deferred, nestedErrors, rig } from './activation-fixture'
 
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workLogPath } from '../main/inbox/work-log'
@@ -352,6 +352,41 @@ describe('activation-owned inbox writes', () => {
     expect(result.body).toContain(failure.message)
     await writeFile(settings, 'agentInbox: true\n')
     await host.stop(A)
+    await enter(A)
+  })
+
+  it('raises notices over an inbox a newer Holi wrote', async () => {
+    const { enter, call, machineCall, roots } = await rig(undefined, undefined, true)
+    await mkdir(join(roots[A], '.holi/state'), { recursive: true })
+    await writeFile(
+      join(roots[A], '.holi/state/inbox.local.json'),
+      JSON.stringify({ version: 2, entries: {} }),
+    )
+    await enter(A)
+    expect((await machineCall(A, 'agent', 'notify', 'Raised', 'Anyway')).status).toBe(200)
+    expect(await call(A, 'agent.inbox')).toMatchObject({
+      entries: [expect.objectContaining({ title: 'Raised' })],
+    })
+  })
+
+  it('still stops and reopens after a mention notice that could not be written', async () => {
+    const { host, enter, roots } = await rig(undefined, undefined, true)
+    await enter(A)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const entered = deferred()
+    const failure = new Error('mention write failed')
+    adapters.writeGates.push({
+      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      entered: entered.resolve,
+      wait: Promise.resolve(),
+      error: failure,
+    })
+    host.mentioned(A, [
+      { kind: 'task', path: 'Beds.md', author: 'ada', title: 'Beds', passage: 'Look' } as never,
+    ])
+    await entered.promise
+    await host.stop(A)
+    expect(logged.mock.calls).toContainEqual(['[agent] mention:', failure])
     await enter(A)
   })
 
