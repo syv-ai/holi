@@ -12,7 +12,16 @@ export type { ScheduleSummary }
 
 const AUTOMATIONS_OWNER = 'automations'
 
-export const automationsAtom = atom<ScheduleSummary[]>([])
+export const lastReadAutomationsAtom = atom<readonly ScheduleSummary[]>([])
+
+export const automationsFaultAtom = atom<string | null>(null)
+
+export const automationsAtom = atom((get): readonly ScheduleSummary[] =>
+  get(automationsFaultAtom) === null ? get(lastReadAutomationsAtom) : [],
+)
+
+export const canAddAutomationAtom = atom((get) => get(automationsFaultAtom) === null)
+
 export const automationsLoadedAtom = atom<'loading' | 'ready' | 'error'>('loading')
 
 export const openAutomationAtom = atom((get) => {
@@ -47,37 +56,57 @@ export const automationSessionItemsAtom = atom((get): AgentsSessionItem[] =>
   ),
 )
 
-async function reload(remote: string, store: PluginStore): Promise<void> {
-  const list = await schedulesCap.list(remote)
-  if (remote !== store.get(activeRemoteAtom)) return
-  store.set(automationsAtom, list)
-  store.set(automationsLoadedAtom, 'ready')
-}
+const readsStartedAtom = atom(0)
+const newestAnsweredReadAtom = atom(0)
+const automationsReadEpochAtom = atom(0)
+
+const readAutomationsAtom = atom(null, async (get, set, remote: string): Promise<void> => {
+  const epoch = get(automationsReadEpochAtom)
+  const read = get(readsStartedAtom) + 1
+  set(readsStartedAtom, read)
+  const outdated = (): boolean =>
+    epoch !== get(automationsReadEpochAtom) ||
+    remote !== get(activeRemoteAtom) ||
+    read < get(newestAnsweredReadAtom)
+  try {
+    const list = await schedulesCap.list(remote)
+    if (outdated()) return
+    set(newestAnsweredReadAtom, read)
+    if ('fault' in list) set(automationsFaultAtom, list.message)
+    else {
+      set(lastReadAutomationsAtom, list.schedules)
+      set(automationsFaultAtom, null)
+    }
+    set(automationsLoadedAtom, 'ready')
+  } catch (error) {
+    if (!outdated()) throw error
+  }
+})
 
 export const automationEvents: Readonly<Record<string, PluginEventHandler>> = {
   schedules: ({ remote }, store) => {
     if (remote !== store.get(activeRemoteAtom)) return
-    void reload(remote, store).catch(() => {})
+    void store.set(readAutomationsAtom, remote).catch(() => {})
   },
 }
 
 export const loadAutomationsAtom = atom(null, async (get, set) => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return
+  const epoch = get(automationsReadEpochAtom)
   set(automationsLoadedAtom, 'loading')
-  try {
-    set(automationsAtom, await schedulesCap.list(remote))
-    set(automationsLoadedAtom, 'ready')
-  } catch {
-    set(automationsLoadedAtom, 'error')
-  }
+  await set(readAutomationsAtom, remote).catch(() => {
+    if (epoch === get(automationsReadEpochAtom)) set(automationsLoadedAtom, 'error')
+  })
 })
 
 export function automationsVault(remote: string, store: PluginStore): () => void {
+  const epoch = store.get(automationsReadEpochAtom) + 1
+  store.set(automationsReadEpochAtom, epoch)
   let gone = false
   let timer: ReturnType<typeof setTimeout> | null = null
   const attempt = (n: number): void => {
-    void reload(remote, store).catch(() => {
+    void store.set(readAutomationsAtom, remote).catch(() => {
       if (gone) return
       if (n >= 5) store.set(automationsLoadedAtom, 'error')
       else timer = setTimeout(() => attempt(n + 1), 400 * (n + 1))
@@ -87,7 +116,10 @@ export function automationsVault(remote: string, store: PluginStore): () => void
   return () => {
     gone = true
     if (timer !== null) clearTimeout(timer)
-    store.set(automationsAtom, [])
+    if (store.get(automationsReadEpochAtom) !== epoch) return
+    store.set(automationsReadEpochAtom, epoch + 1)
+    store.set(automationsFaultAtom, null)
+    store.set(lastReadAutomationsAtom, [])
     store.set(automationsLoadedAtom, 'loading')
   }
 }

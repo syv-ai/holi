@@ -1127,11 +1127,10 @@ it('keeps real native provider commands and vault configuration local after a sh
   const scheduleText = await readFile(scheduleFile, 'utf8')
   await writeFile(scheduleFile, scheduleText.replace('Scheduled B', 'Changed scheduled B'))
   await expect(call(B, 'schedules.run', { schedule: schedule.path })).rejects.toThrow()
-  const changedSchedule = (await call(B, 'schedules.list')) as {
-    path: string
-    fingerprint?: string
-  }[]
-  const changed = changedSchedule.find((entry) => entry.path === schedule.path)
+  const { schedules } = (await call(B, 'schedules.list')) as {
+    schedules: { path: string; fingerprint?: string }[]
+  }
+  const changed = schedules.find((entry) => entry.path === schedule.path)
   expect(changed?.fingerprint).toBeTruthy()
   await call(B, 'schedules.enable', {
     schedule: schedule.path,
