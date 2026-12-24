@@ -103,7 +103,8 @@ commit from an agent in that moment would commit half of the merge.
 Undoing cannot tell a file written in part from one whose end the person deleted after the stop. It
 restores both. No text is lost, but that deletion is.
 
-If the process that is stopped is git itself, git may leave its `index.lock` behind. Holi does not remove it.
+If git itself is killed, it may leave a lock file such as `index.lock` behind, and refuse to work until that
+is removed. Holi does not remove it.
 
 Closing a vault waits for a running move for up to 10 seconds, and starts no new one.
 
