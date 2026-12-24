@@ -193,7 +193,7 @@ export interface GitRepo {
   commit(sha: string): Promise<Commit | null>
   changedFiles(sha: string): Promise<string[]>
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
-  pull(): Promise<PullResult>
+  pull(options?: { fastForwardOnly: boolean }): Promise<PullResult>
   remerge(): Promise<PullResult>
   push(): Promise<PushResult>
   abortMerge(): Promise<void>
@@ -549,12 +549,12 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`]
   }
 
-  async function pull(): Promise<PullResult> {
-    return mergeRemote({ abortOnConflict: true })
+  async function pull({ fastForwardOnly } = { fastForwardOnly: false }): Promise<PullResult> {
+    return mergeRemote({ abortOnConflict: true, fastForwardOnly })
   }
 
   async function remerge(): Promise<PullResult> {
-    return mergeRemote({ abortOnConflict: false })
+    return mergeRemote({ abortOnConflict: false, fastForwardOnly: false })
   }
 
   async function operationBlocked(): Promise<boolean> {
@@ -593,23 +593,27 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function ignoreFileProblem(): Promise<string | null> {
     const file = join(root, '.gitignore')
-    const uncommitted = 'so changes stay uncommitted until it is corrected or removed'
     try {
       const entry = await lstat(file)
-      if (entry.isSymbolicLink())
-        return `.gitignore is a link, which git does not follow, ${uncommitted}`
-      if (!entry.isFile()) return `.gitignore is not a file, ${uncommitted}`
+      if (entry.isSymbolicLink()) return '.gitignore is a link, which git does not follow'
+      if (!entry.isFile()) return '.gitignore is not a file'
       await (await open(file)).close()
       return null
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-      return `.gitignore cannot be opened, ${uncommitted}`
+      return '.gitignore cannot be opened'
     }
+  }
+
+  function uncommittedReason(problem: string, diverged: boolean): string {
+    return diverged
+      ? `${problem}, so changes stay uncommitted and nothing is pulled until it is corrected or removed on this computer`
+      : `${problem}, so changes stay uncommitted until it is corrected or removed`
   }
 
   async function requireUsableIgnoreFile(): Promise<void> {
     const problem = await ignoreFileProblem()
-    if (problem !== null) throw new BranchRefusedError(problem)
+    if (problem !== null) throw new BranchRefusedError(uncommittedReason(problem, false))
   }
 
   const bootstrapConfig = 'holi.emptyRemoteBootstrap'
@@ -752,8 +756,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function mergeRemote({
     abortOnConflict,
+    fastForwardOnly,
   }: {
     abortOnConflict: boolean
+    fastForwardOnly: boolean
   }): Promise<PullResult> {
     const recorder = deps.commitProvenance
     let ticket: unknown = null
@@ -803,14 +809,19 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const incoming = await runGit(root, ['rev-list', '--count', `HEAD..${target}`], opts)
       if (incoming === '0') return { kind: 'up-to-date' }
 
+      const keepsUncommitted = fastForwardOnly || (await ignoreFileProblem()) !== null
+      const mergeArgs = [
+        'merge',
+        '--no-edit',
+        '--no-autostash',
+        ...(keepsUncommitted ? ['--ff-only', '--no-overwrite-ignore'] : []),
+        target,
+      ]
       const mergeOpts: RunOpts =
         marker === null ? opts : { ...opts, env: { ...opts.env, GIT_REFLOG_ACTION: marker } }
       const mergeObservation =
-        marker === null
-          ? null
-          : await tryGitObserved(root, ['merge', '--no-edit', target], mergeOpts)
-      const merge =
-        mergeObservation?.outcome ?? (await tryGit(root, ['merge', '--no-edit', target], mergeOpts))
+        marker === null ? null : await tryGitObserved(root, mergeArgs, mergeOpts)
+      const merge = mergeObservation?.outcome ?? (await tryGit(root, mergeArgs, mergeOpts))
       const mergeTraceComplete =
         mergeObservation !== null &&
         mergeObservation.complete &&
@@ -1805,7 +1816,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
     const cachedDefault = await cachedDefaultBranch()
     const operationBlockedNow = await operationBlocked()
-    const commitBlockedReason = await ignoreFileProblem()
+    const ignoreProblem = await ignoreFileProblem()
     return {
       branch,
       defaultBranch: cachedDefault,
@@ -1823,7 +1834,9 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
           : operationBlockedNow
             ? { syncBlockedReason: 'Finish or abort the in-progress Git operation before syncing.' }
             : {}),
-      ...(commitBlockedReason === null ? {} : { commitBlockedReason }),
+      ...(ignoreProblem === null
+        ? {}
+        : { commitBlockedReason: uncommittedReason(ignoreProblem, ahead > 0 && behind > 0) }),
     }
   }
 

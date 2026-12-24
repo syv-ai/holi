@@ -1,6 +1,6 @@
 import { SETTINGS_FILE, syncLabel, type VaultSnapshot } from '@holi/shared'
 import { taskClaim } from '@holi/shared'
-import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GitError, openRepo } from '../src/main/git'
@@ -1958,52 +1958,97 @@ describe('ActiveVault — sync', () => {
       await waitFor('the edit to be committed', () => committed(dir, 'mine.md'))
     })
 
-    it('turns a working link into a file on open, with an edit already waiting', async () => {
-      const latin1 = Buffer.from('blåbær/\nprivate/\n', 'latin1')
-      const { dir, active } = await vault(undefined, async (dir) => {
-        await writeFile(join(dir, 'ignore-lines'), latin1)
-        await symlink('ignore-lines', join(dir, '.gitignore'))
-        await plainGit(dir, ['add', '-A'])
-        await plainGit(dir, ['commit', '-m', 'linked'])
-      })
-      await active.close()
+    it('merges nothing into waiting edits when both sides have commits', async () => {
+      const { active, dir, teammate } = await withTeammate({ healIntervalMs: 200 })
+      await theyPublish(teammate, '.gitignore', 'private/\n')
+      await theyPublish(teammate, 'shared.md', 'base\n')
+      await syncUntil('the shared note', active, () => arrived(dir, 'shared.md'))
       await rm(join(dir, '.gitignore'))
-      await symlink('ignore-lines', join(dir, '.gitignore'))
-      await writeFile(join(dir, 'mine.md'), 'mine\n')
+      await mkdir(join(dir, '.gitignore'))
+      await writeFile(join(dir, '.gitignore', 'notes.md'), 'in the folder\n')
+      await waitFor('the pause', () => active.syncState().kind === 'paused')
+      const before = active.syncState()
+      await writeFile(join(dir, 'committed.md'), 'committed\n')
+      await userGit(dir, ['add', 'committed.md'])
+      await userGit(dir, ['commit', '-m', 'mine'])
+      const head = await active.repo.head()
+      await writeFile(join(dir, 'shared.md'), 'mine\n')
+      await theyPublish(teammate, 'theirs.md', 'theirs\n')
+      await theyPublish(teammate, 'shared.md', 'theirs\n')
 
-      const again = await openActiveVault({
-        claims: CLAIMS,
-        remote: 'syv-ai/notes',
-        repo: active.repo,
-        onSnapshot: () => {},
-        onSyncState: () => {},
-      })
-      open.push(again)
+      await syncUntil('the fetch', active, async () => (await active.repo.status()).behind > 0)
+      await active.syncNow()
 
-      expect((await lstat(join(dir, '.gitignore'))).isFile()).toBe(true)
-      expect(await readFile(join(dir, '.gitignore'))).toEqual(latin1)
-      expect(await readFile(join(dir, 'ignore-lines'))).toEqual(latin1)
-      expect(await committed(dir, 'mine.md')).toBe(true)
+      expect(await active.repo.head()).toBe(head)
+      expect(await readFile(join(dir, 'shared.md'), 'utf8')).toBe('mine\n')
+      expect(await readFile(join(dir, '.gitignore', 'notes.md'), 'utf8')).toBe('in the folder\n')
+      expect(await arrived(dir, 'theirs.md')).toBe(false)
+      expect(active.syncState().kind).toBe('paused')
+      expect(active.syncState()).not.toEqual(before)
+
+      await rm(join(dir, '.gitignore'), { recursive: true })
+      await writeFile(join(dir, '.gitignore'), 'private/\n')
+      await syncUntil(
+        'both edits to meet',
+        active,
+        async () => active.syncState().kind === 'conflict',
+      )
+      expect(await readFile(join(dir, 'shared.md'), 'utf8')).toBe('mine\n')
+      expect(await committed(dir, 'shared.md')).toBe(true)
     })
 
-    it.each(['outside', 'private'])('does not copy a file that is %s', async (where) => {
-      const { dir, active } = await vault()
-      await active.close()
-      const target = where === 'outside' ? join(await tmp('outside-'), 'key') : join(dir, '.env')
-      await writeFile(target, 'secret\n')
-      await symlink(target, join(dir, '.gitignore'))
+    it('shows a conflict before the pause', async () => {
+      const { active, dir, teammate } = await withTeammate()
+      await theyPublish(teammate, 'README.md', 'theirs\n')
+      await writeFile(join(dir, 'README.md'), 'mine\n')
+      await syncUntil('the conflict', active, async () => active.syncState().kind === 'conflict')
 
-      const again = await openActiveVault({
-        claims: CLAIMS,
-        remote: 'syv-ai/notes',
-        repo: active.repo,
-        onSnapshot: () => {},
-        onSyncState: () => {},
-      })
-      open.push(again)
+      await mkdir(join(dir, '.gitignore'))
+      await writeFile(join(dir, 'other.md'), 'other\n')
+      await active.commitNow()
 
-      expect((await lstat(join(dir, '.gitignore'))).isSymbolicLink()).toBe(true)
-      expect(again.syncState().kind).toBe('paused')
+      expect((await active.repo.status()).commitBlockedReason).toBeDefined()
+      expect(active.syncState().kind).toBe('conflict')
+    })
+
+    it.each<[string, (exclude: string) => Promise<string>]>([
+      [
+        'is a link',
+        async (exclude) => {
+          const outside = join(await tmp('outside-'), 'exclude')
+          await writeFile(outside, 'elsewhere\n')
+          await rm(exclude)
+          await symlink(outside, exclude)
+          return outside
+        },
+      ],
+      [
+        'cannot be written',
+        async (exclude) => {
+          await writeFile(exclude, 'own line\n')
+          await chmod(join(exclude, '..'), 0o555)
+          return exclude
+        },
+      ],
+    ])('opens and leaves .git/info/exclude alone when it %s', async (_, make) => {
+      const dir = await makeClone(await makeRemote())
+      const repo = await preparedRepo(dir)
+      const info = join(dir, '.git', 'info')
+      const file = await make(join(info, 'exclude'))
+      const before = await readFile(file, 'utf8')
+      try {
+        const active = await openActiveVault({
+          claims: CLAIMS,
+          remote: 'syv-ai/notes',
+          repo,
+          onSnapshot: () => {},
+          onSyncState: () => {},
+        })
+        open.push(active)
+        expect(await readFile(file, 'utf8')).toBe(before)
+      } finally {
+        await chmod(info, 0o755)
+      }
     })
 
     it('does not hold back a CLI note it refused once the file is corrected', async () => {
@@ -2018,6 +2063,46 @@ describe('ActiveVault — sync', () => {
         (await plainGit(dir, ['ls-tree', '--name-only', 'origin/main'])).includes('cli.md'),
       )
     })
+  })
+
+  it('keeps Holi’s local files out of git in a worktree', async () => {
+    const dir = await makeClone(await makeRemote())
+    const worktree = join(await tmp('worktree-'), 'vault')
+    await plainGit(dir, ['worktree', 'add', worktree, '-b', 'other'])
+
+    await installLocalExcludes(worktree)
+
+    await writeFile(join(worktree, 'scratchpad.local.md'), 'mine\n')
+    expect(await plainGit(worktree, ['status', '--porcelain'])).toBe('')
+  })
+
+  it('logs a commit that keeps failing the same way once', async () => {
+    const lines: string[] = []
+    const dir = await makeClone(await makeRemote())
+    const real = await preparedRepo(dir)
+    let tries = 0
+    const active = await openActiveVault({
+      claims: CLAIMS,
+      remote: 'syv-ai/notes',
+      repo: {
+        ...real,
+        commitAll: async () => {
+          tries++
+          throw new Error('disk full')
+        },
+      },
+      onSnapshot: () => {},
+      onSyncState: () => {},
+      activity: (entry) => void lines.push(entry.message),
+    })
+    open.push(active)
+    await writeFile(join(dir, 'mine.md'), 'mine\n')
+
+    await active.commitNow()
+    await active.commitNow()
+
+    expect(tries).toBeGreaterThan(1)
+    expect(lines.filter((line) => line === 'Commit failed')).toHaveLength(1)
   })
 
   it('keeps an earlier reservation of a CLI note it refuses over .gitignore', async () => {
