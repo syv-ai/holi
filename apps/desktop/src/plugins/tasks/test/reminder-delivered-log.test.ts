@@ -1,9 +1,11 @@
 import { parseSettingsText, seedSettingsText, SETTINGS_LOCAL_FILE } from '@holi/shared'
+import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { writeVaultSettings } from '../../../main/vault/settings'
+import { createAttempts } from '../main/reminders/attempts'
 import { createDeliveredLog } from '../main/reminders/delivered-log'
 
 let root: string
@@ -103,5 +105,80 @@ describe('createDeliveredLog', () => {
     const log = createDeliveredLog(rootFor)
     expect(log.read('unknown/vault')).toEqual({})
     expect(log.fallbackReceipts().has('unknown/vault', 'task.a.md', '2026-07-28')).toBe(false)
+  })
+
+  it('refuses to overwrite malformed settings when recording either receipt', async () => {
+    await mkdir(join(root, '.holi/settings'), { recursive: true })
+    await writeFile(settingsPath(), 'privacy: [broken', 'utf8')
+    const before = await readFile(settingsPath(), 'utf8')
+    const log = createDeliveredLog(rootFor)
+    expect(() => log.markDelivered('o/r', 'task.a.md', '2026-07-28T09:00')).toThrow()
+    expect(() => log.markFallback('o/r', 'task.a.md', '2026-07-28')).toThrow()
+    expect(() => log.readForAttempt('o/r')).toThrow()
+    expect(() => log.fallbackReceipts().has('o/r', 'task.a.md', '2026-07-28')).toThrow()
+    expect(await readFile(settingsPath(), 'utf8')).toBe(before)
+  })
+
+  it('keeps a failed retry until settings recover', () => {
+    let recovered = false
+    const written: string[] = []
+    const attempts = createAttempts(
+      {
+        read: () => ({}),
+        readForAttempt: () => {
+          if (!recovered) throw new Error('settings are unreadable')
+          return {}
+        },
+        fallbackReceipts: () => ({
+          has: () => {
+            if (!recovered) throw new Error('settings are unreadable')
+            return false
+          },
+        }),
+        markDelivered: (_remote, _path, timestamp) => {
+          if (!recovered) throw new Error('settings are unreadable')
+          written.push(timestamp)
+        },
+        markFallback: () => {
+          if (!recovered) throw new Error('settings are unreadable')
+        },
+      },
+      () => undefined,
+    )
+    attempts.remember([{ remote: 'o/r', path: 'task.a.md', fireAt: '2026-07-28T09:00' }], [])
+    expect(() => attempts.read('o/r')).toThrow()
+    attempts.write('o/r')
+    recovered = true
+    expect(attempts.read('o/r')).toEqual({ 'task.a.md': '2026-07-28T09:00' })
+    attempts.write('o/r')
+    expect(written).toEqual(['2026-07-28T09:00'])
+  })
+
+  it('keeps the newest durable reminder and retires a covered retry', () => {
+    const durable = createDeliveredLog(rootFor)
+    durable.markDelivered('o/r', 'task.a.md', '2026-07-29T09:00')
+    const writes: string[] = []
+    const attempts = createAttempts(
+      {
+        read: durable.read,
+        readForAttempt: durable.readForAttempt,
+        fallbackReceipts: durable.fallbackReceipts,
+        markDelivered: (_remote, _path, timestamp) => writes.push(timestamp),
+        markFallback: durable.markFallback,
+      },
+      () => undefined,
+    )
+    attempts.remember([{ remote: 'o/r', path: 'task.a.md', fireAt: '2026-07-28T09:00' }], [])
+    expect(attempts.read('o/r')).toEqual({ 'task.a.md': '2026-07-29T09:00' })
+    attempts.write('o/r')
+    expect(writes).toEqual([])
+  })
+
+  it('refuses a mark for a vault whose folder is gone and does not bring the folder back', () => {
+    const gone = join(root, 'gone')
+    const log = createDeliveredLog(() => gone)
+    expect(() => log.markDelivered('o/r', 'task.a.md', '2026-07-28T09:00')).toThrow()
+    expect(() => log.markFallback('o/r', 'task.a.md', '2026-07-28')).toThrow()
+    expect(existsSync(gone)).toBe(false)
   })
 })

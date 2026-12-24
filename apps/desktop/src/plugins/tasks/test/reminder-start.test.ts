@@ -95,7 +95,11 @@ it.each(['default', 'custom', 'unreadable'] as const)(
         },
       ],
     ])
-    const notify = vi.fn<AppCtx['notify']>()
+    let firstShown!: () => void
+    const afterFirst = new Promise<void>((resolve) => {
+      firstShown = resolve
+    })
+    const notify = vi.fn<AppCtx['notify']>(() => firstShown())
     const open = vi.fn<AppCtx['open']>()
     const ctx: AppCtx = {
       userData: root,
@@ -104,7 +108,10 @@ it.each(['default', 'custom', 'unreadable'] as const)(
         { remote: 'fixture/first', root: first },
         { remote: 'fixture/second', root: second },
       ],
-      scan: async (path) => snapshots.get(path)!,
+      scan: async (path) => {
+        if (path === second) await afterFirst
+        return snapshots.get(path)!
+      },
       viewerLogin: () => null,
       notify,
       navigate: vi.fn(),
