@@ -390,13 +390,16 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(provider === undefined ? {} : { provider }),
         }
       },
-      run: async (ctx, { provider, resume, documentPath, ...args }): Promise<StartResult> => {
+      run: async (
+        ctx,
+        { provider: named, resume, documentPath, ...args },
+      ): Promise<StartResult> => {
         if (!live(ctx)) return notOpen
         const lease = deps.presentationLease()
         if (!lease()) return notOpen
+        const provider = named ?? (await deps.defaultProvider())
         if (documentPath !== undefined) {
-          const selectedId = provider ?? (await deps.defaultProvider())
-          const selected = deps.providers().find((item) => item.id === selectedId)
+          const selected = deps.providers().find((item) => item.id === provider)
           if (
             !selected ||
             !['codex', 'claude', 'pi'].includes(selected.id) ||
@@ -415,7 +418,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             lease,
           )
         }
-        if (provider !== undefined && !isBackground(provider)) {
+        if (!isBackground(provider)) {
           return deps.own.start(
             provider,
             { ...args, ...(resume === undefined ? {} : { resume }) },

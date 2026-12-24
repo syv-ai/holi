@@ -216,7 +216,7 @@ export function AppSidebar({
               body: <SettingsNavBody />,
             },
             [APPS]: {
-              header: <AppsSidebarHeader onOpen={onOpen} />,
+              header: <AppsSidebarHeader />,
               body: <AppsSidebarBody activeId={activeId} onOpen={onOpen} />,
             },
           }}

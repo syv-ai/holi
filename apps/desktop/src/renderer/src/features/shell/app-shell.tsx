@@ -93,6 +93,7 @@ import { SidebarHostsProvider } from '@/features/sidebar/sidebar-hosts'
 import { FILES, SETTINGS, sidebarFront } from '@/features/sidebar/sidebar-front'
 import { useNewDocument } from '@/features/sidebar/use-files'
 import { DialogHost } from './dialog-host'
+import { NewAppDialog } from '@/features/apps/new-app-dialog'
 import { HostHintLayer } from './host-hint-layer'
 import { MobileHeader } from './mobile-header'
 import { readShares, writeShares } from './split-shares'
@@ -808,6 +809,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
           onConfirm={confirmPendingClose}
         />
         <DialogHost />
+        <NewAppDialog />
         <HostHintLayer scopeKey={`${remote}:${ws.active}:${focusedKey}`} />
       </SidebarHostsProvider>
     </SidebarProvider>

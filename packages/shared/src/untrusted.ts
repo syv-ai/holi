@@ -43,6 +43,10 @@ export function breaksOrReordersText(text: string): boolean {
   return /[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(text)
 }
 
+export function showsNothing(text: string): boolean {
+  return shownIdentifier(text) === ''
+}
+
 export function isWholeIdentifier(id: string): boolean {
   return id !== '' && shownIdentifier(id) === id
 }
