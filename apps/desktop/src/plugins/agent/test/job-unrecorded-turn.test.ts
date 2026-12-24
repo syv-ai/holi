@@ -5,6 +5,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ownedProcessDrain } from '../../../main/plugin-api'
 import { openRepo } from '../../../main/git'
+import { settleVaultForQuit } from '../../../main/shutdown'
 import { openActiveVault, type ActiveVault } from '../../../main/vault/active-vault'
 import {
   cleanupFixtures,
@@ -31,7 +32,7 @@ afterEach(async () => {
 
 const HOUR = 3_600_000
 
-async function openVault(remote: string) {
+async function openVault(remote: string, beforeCommit = async () => {}) {
   const dir = await makeClone(await makeRemote(), remote.replace('/', '-'))
   await writeFile(join(dir, '.git', 'info', 'exclude'), '\n.holi/state/\n', { flag: 'a' })
   const repo = openRepo(dir)
@@ -39,7 +40,13 @@ async function openVault(remote: string) {
   const vault = await openActiveVault({
     claims: async () => [],
     remote,
-    repo,
+    repo: {
+      ...repo,
+      commitAll: async (...args) => {
+        await beforeCommit()
+        return repo.commitAll(...args)
+      },
+    },
     onSnapshot: () => {},
     onSyncState: () => {},
     timings: {
@@ -148,3 +155,57 @@ it.each(['fails', 'lands after another vault opened'] as const)(
     expect(await plainGit(other, ['status', '--porcelain', '--ignored'])).toBe('')
   },
 )
+
+it("leaves a dropped record's commits to the vault, which waits for them before it closes", async () => {
+  let asked!: () => void
+  const committing = new Promise<void>((resolve) => (asked = resolve))
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const vault = await openVault('fixture/vault', async () => {
+    asked()
+    await held
+  })
+  const managed = createManagedTurnBrackets()
+  const commitNow = vi.fn(() => vault.commitNow())
+  let dropped!: () => void
+  const recordEnded = new Promise<void>((resolve) => (dropped = resolve))
+  const coordinator = createTurnCoordinator({
+    vault: () => ({
+      root: vault.root,
+      head: () => vault.repo.head(),
+      commitNow,
+      pauseSync: (reason) => {
+        vault.pause(reason)
+        return () => vault.resume()
+      },
+      claimManagedTurn: managed.claimManagedTurn,
+    }),
+    turnLogFor: openTurnLog,
+    log: () => dropped(),
+  })
+  const turn = managed.begin('job', (id, edge) => coordinator[edge](id))
+  await writeFile(join(vault.root, 'first.md'), 'first\n')
+  expect(await turn.settle(committing)).toBe('late')
+  expect(commitNow).toHaveBeenCalledOnce()
+
+  await coordinator.drain()
+  await writeFile(join(vault.root, 'second.md'), 'second\n')
+  const closed = vi.fn()
+  const closing = settleVaultForQuit(vault)
+    .then(() => vault.close())
+    .then(closed)
+  await new Promise((resolve) => setImmediate(resolve))
+  expect(closed).not.toHaveBeenCalled()
+
+  release()
+  await closing
+  const head = await plainGit(vault.root, ['rev-parse', 'HEAD'])
+  expect(await plainGit(vault.root, ['show', 'HEAD:first.md'])).toContain('first')
+  expect(await plainGit(vault.root, ['show', 'HEAD:second.md'])).toContain('second')
+  await writeFile(join(vault.root, 'third.md'), 'third\n')
+  await recordEnded
+  expect(commitNow).toHaveBeenCalledOnce()
+  await vault.commitNow()
+  expect(await plainGit(vault.root, ['rev-parse', 'HEAD'])).toBe(head)
+  expect(await openTurnLog(vault.root).list()).toEqual([])
+})

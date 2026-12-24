@@ -663,9 +663,11 @@ session's latest such one is kept, and the chip skips it. A chip under a session
 `Claude changed N files` and opens a review with per-hunk accept and reject, saved as one new
 commit per file. An overlapped turn says so; an unreachable range says its history is gone. When
 a job's record is late, the job's next turn takes over its start and its overlapped mark, unless
-the record is already being written. After a record that failed, the next turn starts from `HEAD`,
+the record is already being written; if that next turn is dropped, for example because its
+program never started, the range is still recorded from the earlier start. After a record that failed, the next turn starts from `HEAD`,
 so what autosave has committed by then belongs to no turn. A turn in another session that starts
-before a job's turn is recorded, on unsaved changes, is marked overlapped
+before a job's turn is recorded, on unsaved changes, is marked overlapped; after a record that
+failed, only the first turn to start is
 ([ADR 0076](../adr/0076-how-its-program-ended-decides-a-jobs-outcome.md)).
 
 **Merge resolver.** "Ask Claude to reconcile" re-runs the merge without aborting and starts a

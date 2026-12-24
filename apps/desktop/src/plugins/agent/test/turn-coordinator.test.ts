@@ -388,37 +388,18 @@ describe('a turn that ended before it was recorded', () => {
   })
 
   it.each(['lands', 'fails'] as const)(
-    'records nothing once the vault is left, which its commit does not fail when it %s',
+    'does not hold leaving, and records nothing when its commit then %s',
     async (mode) => {
       const r = unrecordedRig()
       await r.late('a')
-      const drained = vi.fn()
-      const draining = r.coordinator.drain().then(drained)
-      await flush()
-      expect(drained).not.toHaveBeenCalled()
+      await r.coordinator.drain()
       if (mode === 'lands') r.commits[0]!.land('end')
       else r.commits[0]!.fail(new Error('index locked'))
-      await draining
+      await flush()
       expect(r.appended).toEqual([])
       expect(r.commits).toHaveLength(1)
     },
   )
-
-  it('says so when leaving waits for a commit that never returns', async () => {
-    const r = unrecordedRig({ lateCapMs: 60 })
-    await r.late('a')
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      const outcome = vi.fn()
-      void r.coordinator.drain().then(outcome, outcome)
-      await vi.advanceTimersByTimeAsync(59)
-      expect(outcome).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(1)
-      expect(outcome.mock.calls).toEqual([[expect.any(Error)]])
-    } finally {
-      vi.useRealTimers()
-    }
-  })
 
   it('is late, not lost, when a listener to its end throws', async () => {
     const r = unrecordedRig({
@@ -584,16 +565,99 @@ describe('a turn that ended before it was recorded', () => {
     expect(r.onTurnEnd.mock.calls).toEqual([['a'], ['a']])
   })
 
+  it('is recorded when the turn that took it over never ran', async () => {
+    const r = unrecordedRig()
+    await r.late('a')
+    const next = r.run('a')
+    await flush()
+    next.forget()
+    r.commits[0]!.land('end')
+    await flush()
+    r.commits[1]!.land('end')
+    await flush()
+    expect(r.appended).toEqual([
+      expect.objectContaining({ sessionId: 'a', base: 'base', end: 'end', overlapped: false }),
+    ])
+    expect(r.onTurnEnd.mock.calls).toEqual([['a']])
+    await r.coordinator.drain()
+  })
+
+  it.each([
+    { holds: 'only its own changes', end: 'saved', overlapped: false },
+    { holds: "the other session's too", end: 'later', overlapped: true },
+  ])(
+    'beside a session that started once its changes were committed holds $holds',
+    async ({ end, overlapped }) => {
+      const r = unrecordedRig()
+      await r.late('a')
+      r.vault({ head: 'saved', tree: 'saved' })
+      r.coordinator.begin('b')
+      await flush()
+      r.commits[0]!.land(end)
+      await flush()
+      expect(r.appended).toEqual([expect.objectContaining({ sessionId: 'a', end, overlapped })])
+    },
+  )
+
+  it('leaves the next session unmarked once it is recorded', async () => {
+    const r = unrecordedRig()
+    const turn = r.run('a')
+    await flush()
+    const settled = turn.settle(r.never)
+    await flush()
+    r.commits[0]!.land('end')
+    expect(await settled).toBe('recorded')
+    r.vault({ head: 'end', tree: 'unsaved' })
+    r.coordinator.begin('b')
+    void r.coordinator.end('b')
+    await flush()
+    r.commits[1]!.land('end-b')
+    await flush()
+    expect(r.appended[1]).toMatchObject({ sessionId: 'b', overlapped: false })
+  })
+
+  async function failedRig() {
+    const r = unrecordedRig()
+    const turn = r.run('a')
+    await flush()
+    const settled = turn.settle(r.never)
+    await flush()
+    r.commits[0]!.fail(new Error('index locked'))
+    expect(await settled).toBe('failed')
+    r.vault({ head: 'saved', tree: 'unsaved' })
+    return r
+  }
+
+  it('that failed is not taken over by the next turn of its session', async () => {
+    const r = await failedRig()
+    const next = r.run('a')
+    await flush()
+    const settled = next.settle(r.never)
+    await flush()
+    r.commits[1]!.land('end')
+    expect(await settled).toBe('recorded')
+    expect(r.appended).toEqual([expect.objectContaining({ base: 'saved', end: 'end' })])
+  })
+
+  it('that failed marks only the first turn after it', async () => {
+    const r = await failedRig()
+    for (const [at, id] of ['b', 'c'].entries()) {
+      r.coordinator.begin(id)
+      void r.coordinator.end(id)
+      await flush()
+      r.commits[at + 1]!.land('saved')
+      await flush()
+    }
+    expect(r.appended.map((record) => [record.sessionId, record.overlapped])).toEqual([
+      ['b', true],
+      ['c', false],
+    ])
+  })
+
   it.each(['unsaved', 'saved'] as const)(
     'that failed marks the next session only while its changes are %s',
     async (mode) => {
-      const r = unrecordedRig()
-      const turn = r.run('a')
-      await flush()
-      const settled = turn.settle(r.never)
-      await flush()
-      r.commits[0]!.fail(new Error('index locked'))
-      expect(await settled).toBe('failed')
+      const r = await failedRig()
       r.vault({ head: 'saved', tree: mode })
       r.coordinator.begin('b')
       void r.coordinator.end('b')

@@ -33,26 +33,29 @@ Recording the turn comes after, within what is left of the same five seconds, an
 `recorded`, `late` or `failed`. The run finishes the same way on each. A Stop during recording drops
 queued follow-ups and leaves the outcome as it is, and the job takes a follow-up afterwards.
 
-The turn coordinator owns the recording from there. Leaving the vault drops a record that is still
-outstanding and starts no commit for it. It does wait for the commit or history write already
-running, whatever its result: closing the vault waits for a running commit anyway, without a limit,
-and a history write that ran on could recreate the folder of a removed vault. That wait ends after
-30 seconds, and leaving then fails with an error, so that a commit that never returns is not a
-silent hang. The limit is well above the five seconds a run waits, since a commit that is only slow
-should not stop someone from quitting.
+The turn coordinator owns the recording from there. Leaving the vault stops a job that is
+still running and lets one that is recording use up its five seconds, then drops a record that is
+still outstanding and asks for no further commit for it. It waits only for a history write that has begun, since one that
+ran on could recreate the folder of a removed vault. A commit the record had already asked for is
+left to the vault, which waits for its running commit before it closes. That commit may still be
+queued behind another one, and then runs its own round first.
 
 The end of the turn is told once: when it is recorded, or when the job stops waiting.
 
 A turn that starts while an earlier one is unrecorded:
 
 - In the same session, when the earlier record is late, it takes over the earlier turn's start and
-  its overlapped mark, and the earlier record is dropped. One range then covers both. An earlier
-  record whose history write has begun is kept, and the new turn starts from `HEAD`.
+  its overlapped mark, and the earlier record is dropped. One range then covers both. If the new
+  turn is dropped, for example because its program never started, the range is still recorded from
+  the earlier start. An earlier record whose history write
+  has begun is kept, and the new turn starts from `HEAD`.
 - In the same session, when the earlier record failed, it starts from `HEAD`. What autosave has
   committed by then belongs to no turn.
 - In another session, it is marked overlapped when the working tree differs from `HEAD` at its
-  start. The earlier turn is marked too when its recording is still running. Git cannot tell their
-  edits apart.
+  start, since Git cannot tell their edits apart. An earlier turn that is still being recorded is
+  marked too, unless the new one started on a clean tree and the earlier range ends at the commit
+  it started from. A failed record can mark only the first turn that starts after it, in any
+  session.
 
 ## Consequences
 
@@ -62,10 +65,10 @@ files are in the vault either way, and autosave commits them.
 A completed run says nothing about a record that was late or failed; it is in the log. Nowhere in the
 app shows a completed job's `message`, so naming it there would have told nobody.
 
-A commit that needs more than 30 seconds after the vault is left makes leaving fail with an error.
-The plugin host keeps a failed teardown, so leaving that vault and quitting then keep failing, even
-once the commit is done, until Holi is closed by force. A running commit of the vault's own, with no job's record waiting for it, still
-holds closing the vault without a limit.
+A slow commit makes quitting or removing the vault take as long as the commit does, and then it
+goes through. A commit that never returns holds it without a limit or a message, whether or not a
+job asked for it. A limit there belongs to the vault, for every commit: the plugin host keeps a
+failed teardown, so one set here would make every later quit fail too, even once the commit is done.
 
 Pi's background runs keep their own finalization, and so do jobs on Windows, which wait for their
 record without a limit. Native sessions keep failing teardown on a lost record.

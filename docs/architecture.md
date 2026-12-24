@@ -697,8 +697,8 @@ boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
 How a job's program ended, and whether its files were copied back, decides the job's outcome. The
 turn is recorded after that, and on macOS and Linux a late or failed record does not fail the run.
-Leaving the vault drops a late record but waits up to 30 seconds for the commit or history write it
-has running, and fails when that has not finished. See
+Leaving the vault drops a late record and waits only for a history write that has begun. A commit
+still running is the vault's to wait for, before it closes. See
 [ADR 0076](adr/0076-how-its-program-ended-decides-a-jobs-outcome.md).
 
 Holi's memory commands and a Holi's page refuse a `SOUL.md`, `MEMORY.md` or note over 256 KB and

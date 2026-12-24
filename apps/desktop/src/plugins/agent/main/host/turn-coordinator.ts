@@ -1,5 +1,4 @@
 import type { PluginCtx } from '../../../../main/plugin-api'
-import { bounded } from './bounded'
 import type { TurnLog, TurnRecord } from './turn-log'
 
 export type TurnVault = Pick<PluginCtx, 'root' | 'pauseSync' | 'commitNow' | 'head'> &
@@ -63,7 +62,6 @@ export interface TurnCoordinatorDeps {
   turnLogFor?: (vaultRoot: string) => TurnLog
   settleRetryMs?: number
   drainCapMs?: number
-  lateCapMs?: number
   snapshot?: (vaultRoot: string) => Promise<string | null>
   turnSafetyMs?: number
   idleConfirmMs?: number
@@ -96,6 +94,8 @@ interface Turn {
   told?: true
   recording?: AbortController
   writing?: true
+  tookOver?: true
+  peer?: Turn
   history?: {
     signal?: AbortSignal
     resolve(record: TurnRecord): void
@@ -111,7 +111,6 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
   const turnSafetyMs = deps.turnSafetyMs ?? 600_000
   const idleConfirmMs = deps.idleConfirmMs ?? 1_000
   const drainCapMs = deps.drainCapMs ?? 5_000
-  const lateCapMs = deps.lateCapMs ?? 30_000
   const now = deps.now ?? (() => Date.now())
 
   const turns = new Map<string, Turn>()
@@ -152,14 +151,13 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     vault: TurnVault,
     turn: Turn,
     continues: Turn | undefined,
-    others: readonly Turn[],
+    besideUnrecorded: boolean,
   ): Promise<void> {
     const head = await vault.head()
     turn.base = continues?.base ?? head
-    if (others.length === 0) return
+    if (!besideUnrecorded) return
     const tree = await deps.snapshot?.(vault.root).catch(() => null)
     if (head === null || tree !== head) turn.overlapped = true
-    else for (const other of others) if (other.recording === undefined) unrecorded.delete(other)
   }
 
   async function writeRecord(
@@ -169,6 +167,11 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     at: string,
   ): Promise<TurnRecord | null> {
     if (turn.base === null || end === null || deps.turnLogFor === undefined) return null
+    const { peer } = turn
+    if (peer !== undefined) {
+      await Promise.allSettled([peer.basePending])
+      if (peer.overlapped || peer.base !== end) turn.overlapped = true
+    }
     const record: TurnRecord = {
       base: turn.base,
       end,
@@ -336,7 +339,11 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         return settlement
       },
       forget() {
-        if (turns.get(sessionId) === turn) void leave(sessionId, false)
+        if (turns.get(sessionId) !== turn) return
+        if (turn.tookOver) {
+          turn.told = true
+          void handle.settle(new Promise(() => {}))
+        } else void leave(sessionId, false)
       },
     }
     return handle
@@ -371,12 +378,15 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         if (continues !== undefined) {
           unrecorded.delete(continues)
           continues.recording?.abort()
+          turn.tookOver = true
           turn.overlapped ||= continues.overlapped
+          turn.peer = continues.peer
         }
         const others = [...unrecorded].filter((t) => t.sessionId !== sessionId)
-        for (const other of others) if (other.recording) other.overlapped = true
+        for (const other of others) other.peer ??= turn
+        for (const earlier of unrecorded) if (!earlier.recording) unrecorded.delete(earlier)
         turn.basePending = track(
-          turn.finalize(() => readBase(vault, turn, continues, others)),
+          turn.finalize(() => readBase(vault, turn, continues, others.length > 0)),
           [turn],
         )
       }
@@ -460,11 +470,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       )
       if (failures.size > 0)
         throw new AggregateError([...failures], 'Could not finalize agent turn history.')
-      await bounded(
-        Promise.allSettled(pending.keys()),
-        'Saving what an agent changed last',
-        lateCapMs,
-      )
+      await writing
     },
 
     get working() {
