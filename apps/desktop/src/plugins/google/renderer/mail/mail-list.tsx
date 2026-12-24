@@ -623,7 +623,9 @@ export function MailList({
         else if (result?.outcome === 'unchanged')
           toast('That message had already changed, so nothing was done.')
         else if (result?.outcome === 'stopped')
-          toast.warning('That message did not leave: Holi stopped Google in this vault first.')
+          toast.warning(
+            'This attempt stopped before leaving Google. Try sending again if you still want to.',
+          )
         else toast.success(done)
         return null
       },

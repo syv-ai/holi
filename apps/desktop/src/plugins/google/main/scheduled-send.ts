@@ -382,16 +382,22 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     ): Promise<ScheduledSendOutcome> => {
       const effectiveReason =
         from.hold === 'unconfirmed' && reason === 'draft-changed' ? 'unconfirmed' : reason
-      return (await move(remote, from, (current) =>
+      const next = await move(remote, from, (current) =>
         held(
           current,
           effectiveReason,
           told(),
           effectiveReason === 'unconfirmed' ? undefined : detail,
         ),
-      )) === null
-        ? { outcome: 'unchanged' }
-        : { outcome: 'held', hold: effectiveReason }
+      )
+      if (next === null) return { outcome: 'unchanged' }
+      if (options.signal?.aborted && next.announced) {
+        await move(remote, next, (current) => {
+          const { announced: _announced, ...untold } = current
+          return untold
+        })
+      }
+      return { outcome: 'held', hold: effectiveReason }
     }
 
     const mailbox = await deps.mailbox(remote, seen.connectionId)

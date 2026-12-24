@@ -1162,6 +1162,21 @@ describe('scheduled sends', () => {
     expect(await only()).toMatchObject({ state: 'scheduled', sendAt: AT })
   })
 
+  it('leaves a newly held message unannounced when the vault stops during publication', async () => {
+    const { world, sends, schedule, only, announced } = await rig()
+    const scheduled = await schedule()
+    world.drafts.set('r1', draft({ subject: 'Changed plan' }))
+    const vault = new AbortController()
+    const unsubscribe = sends.onChange(() => vault.abort())
+
+    await sends.sendNow(VAULT, scheduled.id, vault.signal)
+    unsubscribe()
+
+    expect((await only())?.hold).toBe('draft-changed')
+    expect((await only())?.announced).toBeUndefined()
+    expect(await announced()).toEqual(['draft-changed'])
+  })
+
   it('announces a hold the clock made at the time', async () => {
     const { world, sends, schedule, announced } = await rig()
     await schedule()
