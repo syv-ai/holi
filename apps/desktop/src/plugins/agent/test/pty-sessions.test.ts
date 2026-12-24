@@ -573,6 +573,29 @@ describe('sessions Holi runs', () => {
     conversationId: '123e4567-e89b-42d3-a456-426614174000',
   }
 
+  it('warns when cached history becomes unreadable and clears the warning on recovery', async () => {
+    const read = vi.fn(async () => [EARLIER])
+    const t = setup('pi', { read, write: async () => {} })
+    expect(await t.sessions.past()).toEqual([EARLIER])
+    read.mockRejectedValueOnce(new Error('EACCES'))
+    expect(await t.sessions.past()).toEqual([EARLIER])
+    expect(t.sessions.pastGap()).toBe('unreadable')
+    await t.sessions.past()
+    expect(t.sessions.pastGap()).toBeNull()
+  })
+
+  it('keeps the warning until a failed history save succeeds', async () => {
+    const write = vi.fn(async () => {}).mockRejectedValueOnce(new Error('EACCES'))
+    const t = setup('pi', { read: async () => [EARLIER], write })
+    await t.sessions.past()
+    const started = await t.sessions.start('pi', { prompt: 'New work' }, () => true)
+    if (!started.ok) throw new Error(started.message)
+    await t.sessions.stop(started.sessionId)
+    expect(t.sessions.pastGap()).toBe('unreadable')
+    await t.sessions.past()
+    await vi.waitFor(() => expect(t.sessions.pastGap()).toBeNull())
+  })
+
   it('shows a session it could not save above the earlier ones', async () => {
     const t = setup('pi', {
       read: async () => [EARLIER],

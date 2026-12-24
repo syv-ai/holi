@@ -215,14 +215,19 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
   let pastQueue: Promise<unknown> = Promise.resolve()
   let storedPast: SessionSummary[] | undefined
   let pastUnreadable = false
+  let pastSaveFailed = false
   let lastPastPushed: string | undefined
   const pendingPast: PastChange[] = []
   const withPending = (rows: SessionSummary[]): SessionSummary[] =>
     pendingPast.reduce((changed, { apply }) => apply(changed), rows)
   const pastGap = (): HistoryGap | null =>
-    pastUnreadable ? 'unreadable' : pastStore.setAside?.() === true ? 'set-aside' : null
+    pastUnreadable || pastSaveFailed
+      ? 'unreadable'
+      : pastStore.setAside?.() === true
+        ? 'set-aside'
+        : null
   function pushPast(): void {
-    if (storedPast === undefined && !pastUnreadable) return
+    if (storedPast === undefined && !pastUnreadable && !pastSaveFailed) return
     const visible = withPending(storedPast ?? []).filter(({ id }) => !sessions.has(id))
     const gap = pastGap()
     const encoded = JSON.stringify([visible, gap])
@@ -240,7 +245,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
     } catch (err) {
       log(`closed sessions: ${String(err)}`)
       rows = storedPast ?? []
-      pastUnreadable = storedPast === undefined
+      pastUnreadable = true
     }
     if (pastUnreadable !== wasUnreadable) pushPast()
     return rows
@@ -254,8 +259,12 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       pendingPast.splice(0, batch.length)
       storedPast = rows
       pastUnreadable = false
+      pastSaveFailed = false
+      presentSettled(pushPast)
     })
     pastQueue = next.catch((err: unknown) => {
+      pastSaveFailed = true
+      presentSettled(pushPast)
       log(`closed sessions: ${String(err)}`)
     })
     return next

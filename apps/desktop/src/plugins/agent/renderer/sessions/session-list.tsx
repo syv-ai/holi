@@ -299,10 +299,14 @@ function HistoryGapNotice(): React.JSX.Element | null {
   return (
     <Alert variant="warning">
       <TriangleAlertIcon aria-hidden="true" />
-      <AlertTitle>Earlier sessions cannot be shown</AlertTitle>
+      <AlertTitle>
+        {gap === 'unreadable'
+          ? 'Session history may be incomplete'
+          : 'Earlier sessions cannot be shown'}
+      </AlertTitle>
       <AlertDescription>
         {gap === 'unreadable'
-          ? 'Holi could not read the history of Codex and Pi sessions on this computer. Sessions that end now are listed until you leave this vault, and saved once the history can be read again.'
+          ? 'Holi could not read or save Codex and Pi history. Retry before leaving this vault to save recent sessions.'
           : 'The history of Codex and Pi sessions on this computer was damaged. Holi kept that file and started a new one.'}
       </AlertDescription>
       {gap === 'unreadable' && (
