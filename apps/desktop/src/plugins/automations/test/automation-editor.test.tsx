@@ -4,6 +4,7 @@ import { Provider, createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
 import { AutomationEditor } from '../renderer/automation-editor'
+import { automationsFaultAtom } from '../renderer/state'
 import { draftOf } from '../renderer/automation-draft'
 import type { ScheduleSummary } from '../renderer/schedules-cap'
 
@@ -256,6 +257,36 @@ test('stale account responses do not replace the active vault list or update an 
   await act(async () => {
     pending[0]!({ accounts: [{ sub: 'late', email: 'late@example.com', missingScopes: [] }] })
   })
+})
+
+test('a folder fault blocks the immediate Active mutation', async () => {
+  const user = userEvent.setup()
+  const { store } = setup()
+  await act(async () => {
+    store.set(automationsFaultAtom, 'The schedules folder cannot be read.')
+  })
+  const active = screen.getByRole('switch', { name: 'Active on this machine' })
+  expect(active).toBeDisabled()
+  await user.click(active)
+  expect(run).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.enable' }))
+})
+
+test('a rejected disable restores Active without losing edits', async () => {
+  const user = userEvent.setup()
+  setup({ ...SUMMARY, status: 'on' }, true)
+  const instructions = screen.getByRole('textbox', { name: 'Instructions' })
+  let reject!: (error: Error) => void
+  const disabling = new Promise<unknown>((_resolve, no) => (reject = no))
+  run.mockImplementationOnce(() => disabling)
+  await user.click(screen.getByRole('switch', { name: 'Active on this machine' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.disable' })),
+  )
+  await user.type(instructions, ' Keep the receipts.')
+  await act(async () => reject(new Error('The schedules folder cannot be read.')))
+  expect(await screen.findByRole('alert')).toHaveTextContent('The schedules folder cannot be read.')
+  expect(screen.getByRole('switch', { name: 'Active on this machine' })).toBeChecked()
+  expect(instructions).toHaveValue('Sort what came in. Keep the receipts.')
 })
 
 test('a run events started reads Event, with its cause', async () => {

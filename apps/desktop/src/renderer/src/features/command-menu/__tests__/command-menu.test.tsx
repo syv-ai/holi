@@ -4,7 +4,8 @@ import { atom, createStore, Provider } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 import { fireEvent, render, screen, waitFor } from '@/test/render'
-import { installedPluginsAtom } from '@/state/plugins'
+import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
+import { newAppRequestAtom } from '@/features/apps/new-app-request'
 import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 import { CommandMenu } from '../command-menu'
@@ -29,8 +30,10 @@ function setup({
   plugin,
   openScratchpad,
   vim = false,
+  newApp = false,
 }: {
   vim?: boolean
+  newApp?: boolean
   start?: (text: string) => void
   plugin?: (id: string) => void
   openScratchpad?: () => void
@@ -64,6 +67,21 @@ function setup({
       },
     ])
   }
+  if (newApp) {
+    store.set(coreContributionAtom, {
+      rail: [],
+      claims: [],
+      surfaces: [
+        {
+          kind: 'app',
+          label: 'App',
+          icon: () => null,
+          render: () => null,
+          newPrompt: { maxLength: 100, make: vi.fn() },
+        },
+      ],
+    } as never)
+  }
   store.set(activeRemoteAtom, 'o/notes')
   store.set(snapshotAtom, {
     ...emptyVaultSnapshot(),
@@ -91,7 +109,7 @@ function setup({
       />
     </Provider>,
   )
-  return { onOpen, split, onOpenChange }
+  return { onOpen, split, onOpenChange, store }
 }
 
 test('untyped, it offers the newest documents, places and live actions', () => {
@@ -206,6 +224,21 @@ test("> lists actions only, and an action runs its shortcut's handler", async ()
   expect(options).toEqual([expect.stringContaining('Split view')])
   await userEvent.keyboard('{Enter}')
   await waitFor(() => expect(split).toHaveBeenCalled())
+})
+
+test('New app runs from the actions and asks for an app at the vault root', async () => {
+  const { store } = setup({ newApp: true })
+  await userEvent.type(screen.getByRole('combobox'), '>new app')
+  await userEvent.click(screen.getByRole('option', { name: /^New app/ }))
+  await waitFor(() =>
+    expect(store.get(newAppRequestAtom)).toEqual({ remote: 'o/notes', parent: '' }),
+  )
+})
+
+test('there is no New app action while the apps plugin gives no prompt', async () => {
+  setup()
+  await userEvent.type(screen.getByRole('combobox'), '>new app')
+  expect(screen.queryByRole('option', { name: /^New app/ })).toBeNull()
 })
 
 test('the scratchpad action calls the shell action', async () => {

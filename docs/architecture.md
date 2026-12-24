@@ -398,13 +398,19 @@ The scheduler lists and saves in `.holi/schedules` only by that exact path (`sch
 `automations/main/schedule-path.ts`, on `exactPath`). It tells three faults apart: `linked`
 when a symbolic link is on the way, `spelled` when the disk stores the folder under another
 spelling (`.holi/Schedules` on a disk that ignores case), and `unreadable` when the vault
-folder is gone or the path is one the vault refuses. With a fault on the folder the list holds
-one invalid row for it with that `fault`, and for `spelled` the row's error names the spelling
-on disk. Every other call (`enable`, `disable`, `run`, `save`, `remove`) answers the fault
-itself (`SchedulesFolderFault`, `UNAVAILABLE`) and writes nothing, in the vault or in
+folder is gone, the path is one the vault refuses, or the folder cannot be listed or entered
+(its permissions, a file in its place). A folder that does not exist is no fault: it lists as
+empty. With a fault on the folder the list answers that `fault` and its message in place of the
+schedules, and for `spelled` the message names the spelling on disk. With `--json`,
+`holi schedules list` prints that answer as it is: `{ schedules }`, or `{ fault, message }`. The
+automations view shows the message in a notice where its rows would be, and a Holi's habits
+show it in place of the habits, both with a Retry that reads the list again; the view's New
+automation button is off and the command menu leaves that entry out meanwhile, the automation
+that is open stays open with its unsaved edits, and `holi schedules list` prints the message.
+Every other call (`enable`, `disable`, `run`, `save`, `remove`) answers the fault itself
+(`SchedulesFolderFault`, `UNAVAILABLE`) and writes nothing, in the vault or in
 `schedules.json`. The clock warns through the plugin's log once for each fault, and again when
-a fault that had cleared comes back. A folder that cannot be listed for another reason (its
-permissions, a file in its place) is no fault: it lists as empty.
+a fault that had cleared comes back.
 
 Inside the folder a file is listed only when `lstat` finds a regular file, so a file that is a
 symbolic link is not listed; `schedules.save` asks `schedulePath` for the file it writes and
@@ -503,7 +509,11 @@ and a settings write that changes `plugins` rescans. Core asks a claimed file's 
 about it through the claims rather than naming the plugin: a capability reads the
 vault's (`ctx.claims()`), so a vault app's note write (`docs.write`) is checked by
 `checkNoteWrite` (a task's body only), and a file a running plugin claims takes no
-comments. A plugin adds `surfaces` (tab kinds) and `rail` items to the nav menu
+comments. The vault apps surface gives the first turn of a session that builds a
+new app (`Surface.newPrompt`, which core reads for the `app` surface only): core asks the
+person, the plugin's main side checks the request and answers the turn or a refusal, and
+core starts the session through the agent's service, where main picks this machine's
+default agent. A plugin adds `surfaces` (tab kinds) and `rail` items to the nav menu
 ([tabs and panes](features/tabs-panes.md)), each with a badge if it likes, registered
 beside core's own, `settingsSections` to the settings tab
 ([settings](features/settings.md)), `slashCommands` to the notes editor's slash menu

@@ -230,7 +230,11 @@ Pi has no `jobs`, so a job asked of Pi is refused. The document menu's and the f
 **Which agent a new session runs** is this machine's `agentProvider` (`app.local.yaml`, an
 agent's id; the **Agents** card in Settings → General, a row per agent with **Make default**): which
 agent is installed and signed in is the machine's, not the vault's. The menu on the Sessions + picks
-another for one session. A Pi terminal or RPC run is given the vault's `.claude/skills/` with
+another for one session. `agent.start` with no agent named starts that default, which main reads
+from the vault's settings at the call; the agent's service (`AgentService.start`: New app, the
+skills update, Google's mail actions, Start another session) names none unless one was picked.
+New session, a document's session and an Ask sent to a new session still name the agent the
+renderer read. A Pi terminal or RPC run is given the vault's `.claude/skills/` with
 `--skill`, except a run with no tools and a fenced session ([agent config](agent-config.md)). Pi's runs use the person's
 normal filesystem permissions, without a sandbox or per-tool approval prompts; their configured
 `allow` rules are not enforced. A caller that needs a Pi run held to less starts it with `tools: 'none'`

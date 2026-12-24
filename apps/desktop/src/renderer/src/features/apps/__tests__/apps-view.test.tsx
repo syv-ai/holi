@@ -13,6 +13,7 @@ import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 import { useSessionTabs } from '../../../hooks/use-session-tabs'
 import { AppsView } from '../apps-view'
+import { newAppRequestAtom } from '../new-app-request'
 
 const toasts = vi.hoisted(() => {
   const toast = Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() })
@@ -39,13 +40,13 @@ function withApps({
   apps = APPS,
   describe,
   loaded = true,
-  create,
+  newApp = false,
   extra = {},
 }: {
   apps?: string[]
   describe?: (remote: string, id: string) => Promise<string | null>
   loaded?: boolean
-  create?: () => Promise<string | null>
+  newApp?: boolean
   extra?: Record<string, unknown>
 } = {}) {
   const store = createStore()
@@ -61,22 +62,7 @@ function withApps({
   }
   store.set(coreContributionAtom, {
     rail: [],
-    claims:
-      create === undefined
-        ? []
-        : [
-            {
-              match: () => true,
-              folder: { surface: 'app', entry: 'index.html' },
-              create: {
-                id: 'app',
-                label: 'New app',
-                icon: () => null,
-                placeholder: 'App name',
-                run: create,
-              },
-            },
-          ],
+    claims: [],
     surfaces: [
       {
         kind: 'app',
@@ -85,6 +71,7 @@ function withApps({
         render: () => null,
         instances: atom(apps),
         describe,
+        ...(newApp ? { newPrompt: { maxLength: 100, make: vi.fn() } } : {}),
         ...extra,
       },
     ],
@@ -162,17 +149,11 @@ test('while the vault loads, the page shows card skeletons', () => {
   expect(screen.queryByText('No apps yet')).not.toBeInTheDocument()
 })
 
-test('with no apps, the empty state offers New app, which opens the new app', async () => {
-  const create = vi.fn(async () => 'Untitled.app/index.html')
-  const onOpen = renderView(withApps({ apps: [], create }))
-  expect(screen.getByText('No apps yet')).toBeInTheDocument()
+test('with no apps, the empty state offers New app, which asks what the app should do', async () => {
+  const store = withApps({ apps: [], newApp: true })
+  renderView(store)
   await userEvent.click(screen.getByRole('button', { name: 'New app' }))
-  expect(create).toHaveBeenCalledWith({
-    remote: 'syv-ai/site',
-    parent: '',
-    name: 'Untitled',
-  })
-  expect(onOpen).toHaveBeenCalledWith('Untitled.app')
+  expect(store.get(newAppRequestAtom)).toEqual({ remote: 'syv-ai/site', parent: '' })
 })
 
 test('with the plugin off, the page says how to turn it on', () => {
