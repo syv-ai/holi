@@ -68,6 +68,7 @@ its row menu only.
 - Rename, cut-and-paste and drag are one batch move: a single-pass link rewrite over the whole `from → to` map, open tabs retargeted, and a commit before and after. A move that would change nothing, or put a folder inside itself, is refused.
 - Copy, paste and Duplicate make new files and leave links pointing at the originals. Duplicate appends ` copy`.
 - Create, move and copy refuse to overwrite an existing path.
+- A batch move or copy refuses a file that is a symbolic link or sits under a linked folder, before it changes anything.
 - Delete previews inbound links from outside the deleted set; they are left dangling, not cascaded.
 - A deleted folder goes with its documents: its `.gitkeep` and the folders left empty go too.
   A file the preview never listed (a `.local.` file) stays, and so does the folder holding it. A

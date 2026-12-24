@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { renameSync } from 'node:fs'
-import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { constants, renameSync } from 'node:fs'
+import { lstat, mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, posix, relative, sep, win32 } from 'node:path'
 import {
   GITKEEP,
@@ -18,6 +18,7 @@ import {
   type VaultRelPath,
 } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
+import { CapabilityError } from '../capabilities/error'
 
 const TMP_MARKER = '.holi-tmp-'
 export const TMP_IGNORE_LINE = `${TMP_MARKER}*`
@@ -29,6 +30,39 @@ export function absPathFor(root: string, rel: VaultRelPath): string {
 
 export async function lockPath(root: string, rel: VaultRelPath): Promise<string> {
   return (await exactPath(root, rel)) ?? absPathFor(root, rel)
+}
+
+export async function isLinked(root: string, rel: VaultRelPath): Promise<boolean> {
+  let path = root
+  for (const segment of rel.split('/')) {
+    path = join(path, segment)
+    const info = await lstat(path).catch(() => null)
+    if (info === null) return false
+    if (info.isSymbolicLink()) return true
+  }
+  return false
+}
+
+export async function refuseLinked(root: string, rel: VaultRelPath): Promise<void> {
+  if (await isLinked(root, rel)) {
+    throw new CapabilityError(
+      'FORBIDDEN',
+      `${rel} is a link, or is in a linked folder, so Holi left it as it is.`,
+    )
+  }
+}
+
+const READ_UNLINKED = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+
+export async function readForChange(root: string, rel: VaultRelPath): Promise<Buffer> {
+  await refuseLinked(root, rel)
+  const handle = await open(absPathFor(root, rel), READ_UNLINKED)
+  try {
+    await refuseLinked(root, rel)
+    return await handle.readFile()
+  } finally {
+    await handle.close()
+  }
 }
 
 export async function withFileLocks<T>(

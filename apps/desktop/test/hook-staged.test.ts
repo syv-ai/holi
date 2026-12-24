@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { cleanupFixtures, makeClone, makeRemote, plainGit } from './helpers/git-fixtures'
@@ -106,6 +106,25 @@ describe('stagedChanges', () => {
     await writeFile(join(repo, 'assets/logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]))
     await plainGit(repo, ['add', 'assets/logo.png'])
     expect((await stagedChanges(repo)).added).toEqual(['assets/logo.png'])
+  })
+
+  it('leaves out a link that was added or repointed, and keeps a rename of one', async () => {
+    await symlink('one', join(repo, 'link.md'))
+    await symlink('kept', join(repo, 'old.md'))
+    await plainGit(repo, ['add', '-A'])
+    expect((await stagedChanges(repo)).added).toEqual([])
+    await plainGit(repo, ['commit', '-m', 'links'])
+
+    await rm(join(repo, 'link.md'))
+    await symlink('two', join(repo, 'link.md'))
+    await plainGit(repo, ['mv', 'old.md', 'new.md'])
+    await plainGit(repo, ['add', '-A'])
+    expect(await stagedChanges(repo)).toEqual({
+      added: [],
+      modified: [],
+      renamed: [{ from: 'old.md', to: 'new.md' }],
+      deleted: [],
+    })
   })
 
   it('reports a deletion on its own list', async () => {

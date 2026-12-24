@@ -12,6 +12,7 @@ import {
 } from '@holi/shared'
 import { resolveBin, toolPath, withPath } from '../../bin'
 import { jsonFileStore } from '../../json-file-store'
+import { isLinked } from '../vault-files'
 import type { Transform } from './runner'
 import type { StagedChanges } from './staged'
 
@@ -242,7 +243,7 @@ async function existing(root: string, paths: string[]): Promise<string[]> {
   const kept: string[] = []
   for (const path of [...new Set(paths)]) {
     const info = await stat(join(root, path)).catch(() => null)
-    if (info?.isFile() === true) kept.push(path)
+    if (info?.isFile() === true && !(await isLinked(root, vaultRelPath(path)))) kept.push(path)
   }
   return kept
 }

@@ -3,6 +3,8 @@ import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
 
+const LINK_MODE = '120000'
+
 export interface StagedChanges {
   added: string[]
   modified: string[]
@@ -11,20 +13,20 @@ export interface StagedChanges {
 }
 
 export async function stagedChanges(root: string): Promise<StagedChanges> {
-  const { stdout } = await exec(
-    'git',
-    ['diff', '--cached', '--name-status', '-M', '-z', '--no-color'],
-    { cwd: root, maxBuffer: 32 * 1024 * 1024 },
-  )
+  const { stdout } = await exec('git', ['diff', '--cached', '--raw', '-M', '-z', '--no-color'], {
+    cwd: root,
+    maxBuffer: 32 * 1024 * 1024,
+  })
 
   const changes: StagedChanges = { added: [], modified: [], renamed: [], deleted: [] }
   const fields = stdout.split('\0')
 
   for (let i = 0; i < fields.length; i += 1) {
-    const status = fields[i]
-    if (status === undefined || status === '') continue
+    const entry = fields[i]
+    if (entry === undefined || entry === '') continue
 
-    const kind = status[0]
+    const [, mode, , , status] = entry.split(' ')
+    const kind = status?.[0]
     if (kind === 'R' || kind === 'C') {
       const from = fields[i + 1]
       const to = fields[i + 2]
@@ -35,7 +37,7 @@ export async function stagedChanges(root: string): Promise<StagedChanges> {
 
     const path = fields[i + 1]
     i += 1
-    if (path === undefined) continue
+    if (path === undefined || mode === LINK_MODE) continue
     if (kind === 'A') changes.added.push(path)
     else if (kind === 'M') changes.modified.push(path)
     else if (kind === 'D') changes.deleted.push(path)

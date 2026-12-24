@@ -8,6 +8,7 @@ import {
   carryFolder,
   listFiles,
   lockPath,
+  refuseLinked,
   removeDocFile,
   withFileLock,
   withFileLocks,
@@ -75,6 +76,8 @@ async function moveLocked(
   root: string,
   map: Map<string, string>,
 ): Promise<{ rewritten: { path: string; count: number }[]; linksOnly: string[] }> {
+  for (const from of map.keys()) await refuseLinked(root, vaultRelPath(from))
+
   const rewritten: { path: string; count: number }[] = []
   const linksOnly: string[] = []
   const planned: { dest: string; data: string | Uint8Array }[] = []

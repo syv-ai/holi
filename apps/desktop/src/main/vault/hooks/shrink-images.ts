@@ -1,7 +1,6 @@
-import { readFile } from 'node:fs/promises'
 import sharp from 'sharp'
 import { vaultRelPath } from '@holi/shared'
-import { absPathFor, writeAtomic } from '../vault-files'
+import { readForChange, writeAtomic } from '../vault-files'
 import type { StagedChanges } from './staged'
 import type { TransformResult } from './relink'
 
@@ -64,7 +63,7 @@ export async function shrinkImages(root: string, staged: StagedChanges): Promise
   for (const path of [...new Set(targets)].sort()) {
     if (!IMAGE.test(path)) continue
     const rel = vaultRelPath(path)
-    const bytes = await readFile(absPathFor(root, rel)).catch(() => null)
+    const bytes = await readForChange(root, rel).catch(() => null)
     if (bytes === null) continue
     const smaller = await shrinkImage(bytes, path)
     if (smaller === null) continue

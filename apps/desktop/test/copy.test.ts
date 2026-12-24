@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -35,5 +35,21 @@ describe('copyNotes', () => {
     ])
     expect(await readFile(join(root, 'dup/a.md'), 'utf8')).toBe('A')
     expect(await readFile(join(root, 'dup/b.md'), 'utf8')).toBe('B')
+  })
+
+  it('refuses a note reached through a link, and copies nothing', async () => {
+    const elsewhere = await vault({ 'note.md': 'elsewhere' })
+    const root = await vault({ 'a.md': 'A' })
+    await symlink(join(elsewhere, 'note.md'), join(root, 'linked.md'))
+    await symlink(elsewhere, join(root, 'folder'))
+    for (const from of ['linked.md', 'folder/note.md']) {
+      await expect(
+        copyNotes(root, [
+          { from: 'a.md', to: 'a copy.md' },
+          { from, to: 'copy.md' },
+        ]),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    }
+    expect((await readdir(root)).sort()).toEqual(['a.md', 'folder', 'linked.md'])
   })
 })

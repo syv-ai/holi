@@ -25,6 +25,27 @@ async function vault(files: Record<string, string>): Promise<string> {
 const read = (root: string, rel: string) => readFile(join(root, rel), 'utf8')
 
 describe('moveNotes', () => {
+  it('refuses a note reached through a link, and moves nothing', async () => {
+    const root = await vault({ 'a.md': 'A', 'real/note.md': 'note' })
+    await symlink(join(root, 'real/note.md'), join(root, 'linked.md'))
+    await symlink(join(root, 'real'), join(root, 'folder'))
+    for (const from of ['linked.md', 'folder/note.md']) {
+      await expect(
+        moveNotes(
+          root,
+          [
+            { from: 'a.md', to: 'b.md' },
+            { from, to: 'moved.md' },
+          ],
+          { share: false },
+        ),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    }
+    expect(await read(root, 'a.md')).toBe('A')
+    expect(await read(root, 'linked.md')).toBe('note')
+    expect(await read(root, 'real/note.md')).toBe('note')
+  })
+
   it('requires sharing consent when a destination alias resolves outside the local path', async () => {
     const root = await vault({ 'secret.local.md': 'secret' })
     await mkdir(join(root, 'shared'), { recursive: true })
