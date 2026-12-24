@@ -2,19 +2,28 @@ import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { activeRemoteAtom, appModeAtom } from '@/plugin-api'
+import { activeRemoteAtom, appModeAtom, openTabDescriptorsAtom } from '@/plugin-api'
 import { AutomationsView } from '../renderer/automations-view'
 import { automationMenuEntriesAtom } from '../renderer/command-menu'
 import type { ScheduleList } from '../main/scheduler'
 import { automationEvents, automationsVault, loadAutomationsAtom } from '../renderer/state'
 
-const answers = vi.hoisted(() => ({ list: null as unknown, reads: [] as unknown[] }))
+const answers = vi.hoisted(() => ({
+  list: null as unknown,
+  reads: [] as unknown[],
+  calls: [] as { name: string; paramsJson: string }[],
+  save: null as Error | null,
+}))
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     cap: {
       run: {
-        mutate: async ({ name }: { name: string }) =>
-          name === 'schedules.list' ? (answers.reads.shift() ?? answers.list) : [],
+        mutate: async (call: { name: string; paramsJson: string }) => {
+          if (call.name === 'schedules.list') return answers.reads.shift() ?? answers.list
+          answers.calls.push(call)
+          if (call.name === 'schedules.save' && answers.save !== null) throw answers.save
+          return []
+        },
       },
     },
   },
@@ -116,7 +125,7 @@ const UNREAD: ScheduleList = {
       name: 'inbox',
       status: 'invalid',
       error: 'the frontmatter is not YAML',
-      unreadFile: '.holi/schedules/inbox.local.md',
+      unread: { path: '.holi/schedules/inbox.local.md', fix: 'text' },
       runs: [],
     },
   ],
@@ -135,12 +144,47 @@ test('a schedule file that cannot be read shows its reason and path in place of 
 
   await user.click(within(notice).getByRole('button', { name: 'Open file' }))
   expect(store.get(appModeAtom)).toBe('documents')
+  expect(store.get(openTabDescriptorsAtom(REMOTE))).toEqual([
+    expect.objectContaining({ path: '.holi/schedules/inbox.local.md' }),
+  ])
 
   answers.list = FIXED
   await act(async () => {
     automationEvents['schedules']!({ remote: REMOTE, payload: null }, store)
   })
   expect(screen.getByRole('textbox', { name: 'Automation name' })).toHaveValue('Sort the inbox')
+})
+
+test('a schedule file that cannot be read is deleted once that is confirmed', async () => {
+  const user = userEvent.setup()
+  answers.list = UNREAD
+  answers.calls = []
+  open('.holi/schedules/inbox.local.md')
+  const removals = () =>
+    answers.calls
+      .filter((call) => call.name === 'schedules.remove')
+      .map((call) => JSON.parse(call.paramsJson) as unknown)
+
+  await user.click(await screen.findByRole('button', { name: 'Delete…' }))
+  expect(removals()).toEqual([])
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
+  expect(removals()).toEqual([{ schedule: '.holi/schedules/inbox.local.md' }])
+})
+
+test('a rule being typed stays when its file stops being readable', async () => {
+  const user = userEvent.setup()
+  answers.list = FIXED
+  const { store } = open('.holi/schedules/inbox.local.md')
+  await user.click(await screen.findByRole('button', { name: 'Asks for everything' }))
+  await user.type(screen.getByRole('textbox', { name: 'Allowed without asking' }), 'Read')
+
+  for (const answer of [FIXED, UNREAD]) {
+    answers.list = answer
+    await act(async () => {
+      automationEvents['schedules']!({ remote: REMOTE, payload: null }, store)
+    })
+    expect(screen.getByRole('textbox', { name: 'Allowed without asking' })).toHaveValue('Read')
+  }
 })
 
 test('unsaved edits stay on screen when their file stops being readable', async () => {
@@ -158,6 +202,30 @@ test('unsaved edits stay on screen when their file stops being readable', async 
   await user.click(screen.getByRole('button', { name: 'Reset' }))
   expect(screen.queryByRole('textbox', { name: 'Instructions' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Open file' })).toBeEnabled()
+})
+
+test('Reset takes the refusal of a save away with the edits it was about', async () => {
+  const user = userEvent.setup()
+  answers.list = {
+    schedules: [
+      {
+        ...('schedules' in FIXED ? FIXED.schedules[0]! : {}),
+        prompt: 'Sort it.',
+        crons: ['0 9 * * *'],
+      },
+    ],
+  }
+  answers.save = new Error('refused by main')
+  onTestFinished(() => {
+    answers.save = null
+  })
+  open('.holi/schedules/inbox.local.md')
+  await user.type(await screen.findByRole('textbox', { name: 'Instructions' }), ' Now.')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('refused by main')
+
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(screen.queryAllByRole('alert')).toEqual([])
 })
 
 test('a scheduler fault replaces stale rows and can be retried', async () => {

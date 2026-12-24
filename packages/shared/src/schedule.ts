@@ -116,11 +116,13 @@ function localStamp(stamp: string): Date | null {
   )
 }
 
+const withoutByteOrderMark = (text: string): string => text.replace(/^\ufeff/, '')
+
 export function parseScheduleFile(text: string, path: string): ScheduleParse {
   let yaml: string | null
   let body: string
   try {
-    ;({ yaml, body } = splitFrontmatter(text))
+    ;({ yaml, body } = splitFrontmatter(withoutByteOrderMark(text)))
   } catch (err) {
     return { ok: false, error: (err as Error).message }
   }
@@ -384,7 +386,7 @@ export function scheduleFileText(draft: ScheduleDraft, text?: string): string {
   let yaml = ''
   if (text !== undefined) {
     try {
-      yaml = splitFrontmatter(text).yaml ?? ''
+      yaml = splitFrontmatter(withoutByteOrderMark(text)).yaml ?? ''
     } catch {
       yaml = ''
     }

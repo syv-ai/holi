@@ -21,8 +21,9 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
   const [adding, setAdding] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ index: number; text: string } | null>(null)
 
-  if (error) return <ReadError retry={retry} />
-  if (files === null) return <Loading />
+  if (files === null) return error ? <ReadError retry={retry} /> : <Loading />
+  const typing = editing !== null || (adding ?? '') !== ''
+  if (error && !typing) return <ReadError retry={retry} />
   const lines = memoryLines(files.memory)
   const count = files.memory.split('\n').filter((l) => l.trim() !== '').length
   const dropped = Math.max(0, count - MEMORY_MAX_LINES)
@@ -49,6 +50,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {error && <ReadError retry={retry} />}
       <div className="flex items-center gap-2">
         {holi.reachesCommands === false ? (
           <p className="min-w-0 flex-1 type-caption" role="note">

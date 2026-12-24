@@ -208,6 +208,7 @@ it.runIf(diskIgnoresCase)(
 it.each([
   ['is not YAML', NOT_YAML],
   ['has no frontmatter', 'Check my mail.\n'],
+  ['has settings and no prompt', FILE.replace('Check my mail.', '')],
   ['has a frontmatter that never ends', FILE.replace('---\nCheck', 'Check')],
   ['holds a rule Holi does not take', FILE.replace('name:', 'allow: [Bash]\nname:')],
   [
@@ -234,9 +235,48 @@ it('names the file it cannot read, and not one it reads whose Holi is gone', asy
 
   const [broken, inbox] = await listed(scheduler.list(vault()))
 
-  expect(broken).toMatchObject({ status: 'invalid', unreadFile: `${FOLDER}/broken.local.md` })
+  expect(broken).toMatchObject({
+    status: 'invalid',
+    unread: { path: `${FOLDER}/broken.local.md`, fix: 'text' },
+  })
   expect(inbox).toMatchObject({ status: 'invalid', prompt: 'Check my mail.' })
-  expect(inbox!.unreadFile).toBeUndefined()
+  expect(inbox!.unread).toBeUndefined()
+})
+
+it('says of a schedule without the local marker that the file is at fault, not its text', async () => {
+  await mkdir(schedules())
+  await writeFile(join(schedules(), 'inbox.md'), FILE)
+
+  const [inbox] = await listed(scheduler.list(vault()))
+
+  expect(inbox!.unread).toEqual({ path: `${FOLDER}/inbox.md`, fix: 'file' })
+})
+
+it.each([
+  ['is empty', ''],
+  ['holds only blank lines', '\ufeff\r\n \n'],
+])('keeps the editor of a file that %s, and saves into it', async (_what, text) => {
+  await mkdir(schedules())
+  const path = `${FOLDER}/inbox.local.md`
+  await writeFile(join(root, path), text)
+
+  const [inbox] = await listed(scheduler.list(vault()))
+  expect(inbox).toMatchObject({ status: 'invalid' })
+  expect(inbox!.unread).toBeUndefined()
+
+  expect(await scheduler.save(vault(), DRAFT, path)).toMatchObject({ prompt: DRAFT.prompt })
+})
+
+it('reads and saves a file that starts with a byte order mark, and keeps its own settings', async () => {
+  await mkdir(schedules())
+  const path = `${FOLDER}/inbox.local.md`
+  await writeFile(join(root, path), `\ufeff${FILE.replace('name:', 'mine: kept\nname:')}`)
+
+  const [inbox] = await listed(scheduler.list(vault()))
+  expect(inbox).toMatchObject({ prompt: 'Check my mail.' })
+
+  await scheduler.save(vault(), DRAFT, path)
+  expect(await readFile(join(root, path), 'utf8')).toMatch(/^mine: kept$/m)
 })
 
 it('says the schedules changed when a scan finds one of their files changed', () => {

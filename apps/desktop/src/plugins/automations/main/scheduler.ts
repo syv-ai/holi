@@ -26,6 +26,7 @@ import {
   startsTooSoon,
   triggerAccountError,
   type ScheduleDef,
+  type UnreadFile,
   type ScheduleDraft,
   type RunStart,
   type Trigger,
@@ -136,7 +137,7 @@ export interface ScheduleSummary {
   name: string
   status: ScheduleStatus
   error?: string
-  unreadFile?: string
+  unread?: UnreadFile
   when?: string
   crons?: string[]
   on?: Trigger[]
@@ -311,6 +312,7 @@ export interface Scheduler {
 
 interface FileEntry {
   path: string
+  unread?: UnreadFile
   parsed: ReturnType<typeof parseScheduleFile>
   provider?: AgentProviderId
   holi?: HoliContext | { error: string }
@@ -434,6 +436,8 @@ function addRunMergingRepeatedSkip(runs: readonly RunRecord[], record: RunRecord
   return addRun(repeatsSkip(head, record) ? rest : runs, record)
 }
 
+const isBlank = (text: string): boolean => text.trim() === ''
+
 async function readSchedules(root: string): Promise<SchedulesFolder> {
   const folder = await listSchedulesFolder(root)
   if (folder instanceof SchedulesFolderFault) return { entries: [], fault: folder }
@@ -449,12 +453,14 @@ async function readSchedules(root: string): Promise<SchedulesFolder> {
     if (shared) {
       const local = name.replace(/\.md$/, '.local.md')
       const error = `Not a schedule: a schedule is one person's and never syncs. Rename it to ${quoteIdentifier(local)}.`
-      out.push({ path, parsed: { ok: false, error } })
+      out.push({ path, parsed: { ok: false, error }, unread: { path, fix: 'file' } })
       continue
     }
     const text = await readFile(abs, 'utf8').catch(() => null)
     if (text === null) continue
-    out.push({ path, parsed: parseScheduleFile(text, path) })
+    const parsed = parseScheduleFile(text, path)
+    const lost = !parsed.ok && !isBlank(text)
+    out.push({ path, parsed, ...(lost ? { unread: { path, fix: 'text' } } : {}) })
   }
   return { entries: out, fault: null }
 }
@@ -735,7 +741,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         ...base,
         name: scheduleSlug(entry.path),
         error: entry.parsed.error,
-        unreadFile: entry.path,
+        ...(entry.unread === undefined ? {} : { unread: entry.unread }),
       }
     const def = entry.parsed.def
     const since = new Date(state?.lastRun ?? state?.approvedAt ?? at.toISOString())
@@ -1575,14 +1581,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (path !== undefined && before === undefined) {
         throw new CapabilityError('NOT_FOUND', `${target} is gone`)
       }
-      const previous = before === undefined ? undefined : parseScheduleFile(before, target)
+      const held = before === undefined || isBlank(before) ? undefined : before
+      const previous = held === undefined ? undefined : parseScheduleFile(held, target)
       if (previous?.ok === false) {
         throw notSaved(
           target,
           `Holi cannot read what the file holds now, and saving would replace it. Correct the file as text, then try again. ${oneLine(previous.error)}`,
         )
       }
-      const text = savedText(draft, before, target)
+      const text = savedText(draft, held, target)
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
       assertActive(epoch)

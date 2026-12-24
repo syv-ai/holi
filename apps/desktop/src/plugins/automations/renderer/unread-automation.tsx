@@ -1,7 +1,7 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useState } from 'react'
 import { activeRemoteAtom, appModeAtom, openPathAtom } from '@/plugin-api'
-import { runRuleReasonText } from '@holi/shared'
+import { runRuleReasonText, type UnreadFile } from '@holi/shared'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
 import { FaultyFileNotice } from '@/composites/faulty-file-notice'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,7 @@ export function UnreadAutomation({
   file,
 }: {
   summary: ScheduleSummary
-  file: string
+  file: UnreadFile
 }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const faulted = useAtomValue(automationsFaultAtom) !== null
@@ -28,11 +28,11 @@ export function UnreadAutomation({
         <h1 className="type-title">{summary.name}</h1>
         <FaultyFileNotice
           title="Faulty schedule file"
-          path={file}
+          file={file}
           reason={runRuleReasonText(summary.error ?? '')}
           onOpen={() => {
             setMode('documents')
-            openPath(file)
+            openPath(file.path)
           }}
         >
           <Button

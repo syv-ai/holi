@@ -1,6 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
-import { useEffect, useState } from 'react'
-import { activeRemoteAtom } from '@/plugin-api'
+import { useState } from 'react'
+import { activeRemoteAtom, useKeptEdit, type KeptEdit } from '@/plugin-api'
 import {
   DEFAULT_HOLI_COLOUR,
   HOLI_COLOURS,
@@ -9,7 +9,7 @@ import {
   runRuleReasonText,
   type HoliMascot,
 } from '@holi/shared'
-import { holiCap } from './holis-cap'
+import { holiCap, type HoliEdits } from './holis-cap'
 import {
   failed,
   holiSettingsAtom,
@@ -40,18 +40,57 @@ const MODELS = [
   { value: 'haiku', label: 'Haiku' },
 ]
 
-function Definition({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
+type EditKey = keyof HoliEdits
+
+function useHoliEdits(holi: HoliSummary) {
   const update = useSetAtom(updateHoliAtom)
+  const [read, setRead] = useState(holi)
+  if (holi.unread === undefined && read !== holi) setRead(holi)
+  const name = useKeptEdit(read.name)
+  const allow = useKeptEdit((read.allow ?? []).join('\n'))
+  const accepts = useKeptEdit((read.accepts ?? []).join('\n'))
+  const edited = name.edited || allow.edited || accepts.edited
+  const [refused, setRefused] = useState<Partial<Record<EditKey, string>>>({})
+  if (holi.unread !== undefined && !edited && Object.keys(refused).length > 0) setRefused({})
+
+  const settle = (key: EditKey, refusal?: string) =>
+    setRefused(({ [key]: _old, ...rest }) =>
+      refusal === undefined ? rest : { ...rest, [key]: refusal },
+    )
+  const save = <K extends EditKey>(key: K, value: HoliEdits[K]) =>
+    void update({ holi: holi.id, edits: { [key]: value } }).then((res) =>
+      settle(key, res.ok ? undefined : res.message),
+    )
+  return {
+    read,
+    name,
+    allow,
+    accepts,
+    edited,
+    refusal: Object.values(refused).at(-1),
+    save,
+    settle,
+  }
+}
+
+function Definition({
+  holi,
+  name,
+  allow,
+  accepts,
+  save,
+  settle,
+}: {
+  holi: HoliSummary
+  name: KeptEdit<string>
+  allow: KeptEdit<string>
+  accepts: KeptEdit<string>
+  save: <K extends EditKey>(key: K, value: HoliEdits[K]) => void
+  settle: (key: EditKey) => void
+}): React.JSX.Element {
   const close = useSetAtom(holiSettingsAtom)
   const approve = useSetAtom(pendingApprovalAtom)
   const openFile = useSetAtom(openHoliFileAtom)
-  const [name, setName] = useState(holi.name)
-  useEffect(() => setName(holi.name), [holi.name])
-
-  const save = (edits: Parameters<typeof update>[0]['edits']) =>
-    void update({ holi: holi.id, edits }).then((res) => {
-      if (!res.ok) onError(res.message)
-    })
 
   return (
     <div className="flex flex-col gap-6">
@@ -77,7 +116,7 @@ function Definition({ holi, onError }: { holi: HoliSummary; onError: (m: string)
               aria-label="Face"
               className="grid grid-cols-5"
               value={holi.mascot ?? ''}
-              onValueChange={(m) => m !== '' && save({ mascot: m as HoliMascot })}
+              onValueChange={(m) => m !== '' && save('mascot', m as HoliMascot)}
             >
               {HOLI_MASCOTS.map((m) => (
                 <ToggleGroupItem key={m} value={m} aria-label={HOLI_MASCOT_LABELS[m]}>
@@ -93,7 +132,7 @@ function Definition({ holi, onError }: { holi: HoliSummary; onError: (m: string)
               aria-label="Colour"
               className="grid grid-cols-6"
               value={holi.color ?? ''}
-              onValueChange={(c) => c !== '' && save({ color: c })}
+              onValueChange={(c) => c !== '' && save('color', c)}
             >
               {HOLI_COLOURS.map((c) => (
                 <ToggleGroupItem key={c} value={c} aria-label={`Colour ${c}`}>
@@ -111,11 +150,13 @@ function Definition({ holi, onError }: { holi: HoliSummary; onError: (m: string)
           aria-label="Name"
           className="max-w-60 text-center font-medium"
           maxLength={40}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
+          value={name.value}
+          onChange={(e) => name.set(e.target.value)}
           onBlur={() => {
-            if (name.trim() !== '' && name.trim() !== holi.name) save({ name: name.trim() })
-            else setName(holi.name)
+            const next = name.value.trim() || name.stored
+            name.set(next)
+            if (next === name.stored) settle('name')
+            else save('name', next)
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur()
@@ -130,7 +171,7 @@ function Definition({ holi, onError }: { holi: HoliSummary; onError: (m: string)
           control={
             <Select
               value={holi.model ?? 'default'}
-              onValueChange={(v) => save({ model: v === 'default' ? null : v })}
+              onValueChange={(v) => save('model', v === 'default' ? null : v)}
             >
               <SelectTrigger size="sm" className="w-36" aria-label="Model">
                 <SelectValue />
@@ -156,9 +197,10 @@ function Definition({ holi, onError }: { holi: HoliSummary; onError: (m: string)
         >
           <LinesField
             label="Permissions"
-            value={holi.allow ?? []}
+            text={allow}
             placeholder={'Edit(tilbud/**)\nBash(holi google read:*)'}
-            onSave={(allow) => save({ allow })}
+            onSave={(lines) => save('allow', lines)}
+            onUndone={() => settle('allow')}
           />
         </Row>
       </Group>
@@ -170,9 +212,10 @@ function Definition({ holi, onError }: { holi: HoliSummary; onError: (m: string)
         >
           <LinesField
             label="Documents it takes"
-            value={holi.accepts ?? []}
+            text={accepts}
             placeholder="kunder/**/*.md"
-            onSave={(accepts) => save({ accepts })}
+            onSave={(lines) => save('accepts', lines)}
+            onUndone={() => settle('accepts')}
           />
         </Row>
       </Group>
@@ -221,20 +264,29 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
   const close = useSetAtom(holiSettingsAtom)
   const openFile = useSetAtom(openHoliFileAtom)
   const [removing, setRemoving] = useState(false)
-  const { unreadFile } = holi
+  const { read, edited, refusal, ...fields } = useHoliEdits(holi)
+  const { unread } = holi
+  const problem = refusal ?? (unread === undefined ? undefined : holi.error)
 
   return (
     <div className="flex flex-col gap-6">
-      {unreadFile === undefined ? (
-        <Definition holi={holi} onError={onError} />
+      {unread === undefined || edited ? (
+        <>
+          {problem !== undefined && (
+            <p role="alert" className="text-sm text-destructive">
+              {runRuleReasonText(problem)}
+            </p>
+          )}
+          <Definition holi={read} {...fields} />
+        </>
       ) : (
         <FaultyFileNotice
           title="Faulty Holi file"
-          path={unreadFile}
+          file={unread}
           reason={runRuleReasonText(holi.error ?? '')}
           onOpen={() => {
             close(null)
-            openFile(unreadFile)
+            openFile(unread.path)
           }}
         />
       )}

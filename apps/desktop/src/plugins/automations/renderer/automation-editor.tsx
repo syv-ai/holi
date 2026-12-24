@@ -4,8 +4,8 @@
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ChevronDown, Ellipsis, Play, Plus, ShieldCheck } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { activeRemoteAtom, cn } from '@/plugin-api'
+import { useState } from 'react'
+import { activeRemoteAtom, cn, useKeptEdit } from '@/plugin-api'
 import { cronOfTrigger, runRuleReasonText } from '@holi/shared'
 import { HoliPicker } from './holi-picker'
 import { schedulesCap, type ScheduleSummary } from './schedules-cap'
@@ -83,15 +83,15 @@ function AllowPill({
           className="min-h-28 font-mono text-xs"
           placeholder={'Bash(holi google read:*)\nEdit(**/task.*.md)'}
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={() =>
+          onChange={(e) => {
+            setText(e.target.value)
             onChange(
-              text
+              e.target.value
                 .split('\n')
                 .map((l) => l.trim())
                 .filter((l) => l !== ''),
             )
-          }
+          }}
         />
       </PopoverContent>
     </Popover>
@@ -108,18 +108,11 @@ export function AutomationEditor({
   const remote = useAtomValue(activeRemoteAtom)
   const faulted = useAtomValue(automationsFaultAtom) !== null
   const select = useSetAtom(selectAutomationAtom)
-  const [draft, setDraft] = useState<Draft>(initial)
-  const shown = useRef(initial)
-  useEffect(() => {
-    if (same(draft, shown.current)) setDraft(initial)
-    shown.current = initial
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial])
+  const { value: draft, set: setDraft, edited: dirty } = useKeptEdit(initial, same)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [advanced, setAdvanced] = useState(false)
   const [removing, setRemoving] = useState(false)
-  const dirty = !same(draft, initial)
   const isNew = summary === undefined
   const triggerErrors = [
     ...draft.triggers.map((t) => cronFor(t).error),
@@ -193,8 +186,8 @@ export function AutomationEditor({
     })
   }
 
-  if (summary?.unreadFile !== undefined && !dirty) {
-    return <UnreadAutomation summary={summary} file={summary.unreadFile} />
+  if (summary?.unread !== undefined && !dirty) {
+    return <UnreadAutomation summary={summary} file={summary.unread} />
   }
 
   const header = (
@@ -215,7 +208,14 @@ export function AutomationEditor({
                 variant="outline"
                 size="sm"
                 disabled={busy}
-                onClick={() => (isNew ? select('list') : setDraft(initial))}
+                onClick={() => {
+                  if (isNew) {
+                    select('list')
+                    return
+                  }
+                  setDraft(initial)
+                  setError(null)
+                }}
               >
                 {isNew ? 'Cancel' : 'Reset'}
               </Button>

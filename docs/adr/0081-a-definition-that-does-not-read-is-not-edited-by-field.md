@@ -33,16 +33,28 @@ with `BAD_REQUEST` when it does not parse. A Holi whose definition or soul has a
 ([ADR 0060](0060-a-holi-file-fault-stays-with-its-holi.md)) refuses with that fault. A change that
 would leave a YAML alias without its value is refused too. The file is not written in any of these.
 
-The list names the file to correct in `unreadFile`: the schedule, the `holi.yaml`, or the `SOUL.md`
-when that is the one at fault. It is set only when the list holds nothing of the definition, so a schedule
-that reads and cannot run keeps its editor, which is where a person picks another Holi for it.
+A schedule file that is empty or holds only blank space has nothing to lose: it keeps its editor, and a
+save fills it. One with settings and no prompt is refused, because the settings are the person's. A
+byte order mark at the start of a schedule is read past, and a save leaves it out.
 
-The app shows one notice for both (`composites/faulty-file-notice.tsx`) with the reason, the path and
-a button that opens the file as text. Deleting stays. Edits that were not saved when the file stopped
-reading stay on screen, and saving them is refused until the file reads.
+The list names the file in `unread`: the schedule, the `holi.yaml`, or the `SOUL.md` when that is the
+one at fault. It is set only when the list holds nothing of the definition, so a schedule that reads
+and cannot run keeps its editor, which is where a person picks another Holi for it. `unread.fix` says
+what to put right: `text` for what the file says or how long it is, `file` for its name, a link on the
+way to it, or a file Holi cannot open.
+
+The app shows one notice for both (`composites/faulty-file-notice.tsx`) with the reason and the path.
+For `text` it has a button that opens the file as text; for `file` it says to rename or replace the
+file. Deleting stays.
+
+What a person has typed and not saved stays on screen when the list is read again, whether the file
+changed or stopped reading (`hooks/use-kept-edit.ts`). A field nobody typed in follows the file. While
+the file does not read, saving is refused with the reason.
 
 Both plugins compare the files of their folder between two scans and tell the app to read the list
-again when one differs, so a corrected file gets its editor back.
+again when one differs, so a corrected file gets its editor back. A Holi in one `.local.yaml` file is
+outside the vault's watcher, so a change to it is found by the scan every 30 seconds. What a linked
+Holi points to is not scanned: a change there shows when the list is next read for another reason.
 
 ## Consequences
 
@@ -52,5 +64,7 @@ corrects the text or deletes it.
 The check and the write are two steps. A file another program saves between them is still replaced.
 
 A save over a file that reads but changed since the editor opened is not refused by this decision.
+That includes edits kept while the file did not read: saving them after the file was corrected writes
+over that part of the correction.
 
 A schedule file Holi has no permission to open is still left out of the list, as before.

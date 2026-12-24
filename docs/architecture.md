@@ -418,13 +418,16 @@ refuses with the same three reasons. A hard link is a regular file and is read a
 like one. The check and the write are two steps: a folder or file swapped for a link between
 them is written through, and `schedules.remove` deletes the listed file the same way.
 
-A schedule or a Holi whose file does not read is listed with the reason and the file's path
-(`unreadFile`), and none of what it holds. `schedules.save` and `holis.update` refuse to write over
-it and leave it as it is. The app shows a notice in place of the settings, with the reason, the path and
-a button that opens the file as text; it can still be deleted there. A file that reads and cannot
-run (its Holi is gone, a Google account is not connected) keeps its editor. A scan that finds a file
-under `.holi/schedules` or `.holi/holis` added, changed or removed makes the app read that list
-again. See [ADR 0081](adr/0081-a-definition-that-does-not-read-is-not-edited-by-field.md).
+A schedule or a Holi whose file does not read is listed with the reason and `unread`, the file's path
+and whether its text or the file itself (its name, a link, its permissions) is to be put right, and
+none of what it holds. `schedules.save` and `holis.update` refuse to write over it and leave it as it
+is. The app shows a notice in place of the settings, with the reason, the path and, when the text is
+at fault, a button that opens it; it can still be deleted there. Edits not yet saved stay on screen
+instead, and saving them says why it is refused. A file that reads and cannot run (its Holi is gone, a
+Google account is not connected) keeps its editor, and so does an empty schedule file, which a save
+fills. A scan that finds a file under `.holi/schedules` or `.holi/holis` added, changed or removed
+makes the app read that list again. A Holi in one `.local.yaml` file is found by the 30 second scan
+only, and what a linked Holi points to by none. See [ADR 0081](adr/0081-a-definition-that-does-not-read-is-not-edited-by-field.md).
 
 A time in `schedules.json` is read when it is an ISO 8601 date and time with its zone (`Z` or
 an offset); Holi writes `toISOString()`. A run whose own time, trigger or outcome cannot be

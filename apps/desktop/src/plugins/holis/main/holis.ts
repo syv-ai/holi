@@ -12,6 +12,7 @@ import {
   HOLI_MASCOT_LABELS,
   holiAccepts,
   holiApprovalText,
+  holiFileNameError,
   holiFolder,
   holiIdOf,
   holiSlug,
@@ -32,6 +33,7 @@ import {
   type HoliDraft,
   type HoliMascot,
   type HoliParse,
+  type UnreadFile,
 } from '@holi/shared'
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
 import { assertRoom, diskFiles, HoliFileFault, type HoliFileAccess } from './files'
@@ -78,7 +80,7 @@ export interface HoliSummary {
   provider: AgentProviderId
   reachesCommands?: boolean
   error?: string
-  unreadFile?: string
+  unread?: UnreadFile
   link?: true
   mascot?: HoliMascot
   color?: string
@@ -310,6 +312,11 @@ function find(entries: readonly Entry[], ref: string): Entry {
     )
   }
   throw noHoli(ref)
+}
+
+function unreadOf({ path, fault }: Entry): UnreadFile {
+  const inText = fault === undefined ? holiFileNameError(path) === null : fault.kind === 'too-large'
+  return { path: fault?.path ?? path, fix: inText ? 'text' : 'file' }
 }
 
 function valid(entry: Entry): ValidEntry {
@@ -578,7 +585,7 @@ export function createHolis(deps: HolisDeps): Holis {
         folder: entry.path.endsWith(`/${HOLI_FILE}`),
         name: id,
         error: entry.parsed.error,
-        unreadFile: entry.fault?.path ?? entry.path,
+        unread: unreadOf(entry),
         ...(entry.link ? { link: entry.link } : {}),
       }
     }
@@ -905,7 +912,6 @@ export function createHolis(deps: HolisDeps): Holis {
 
     async update(vault, ref, edits) {
       const entry = find(await readHolis(vault.root), ref)
-      if (entry.fault !== undefined) throw entry.fault
       const text = await readFound(vault.root, entry.path)
       if (text === null) throw noHoli(ref)
       valid({ ...entry, parsed: parseHoliFile(text, entry.path) })

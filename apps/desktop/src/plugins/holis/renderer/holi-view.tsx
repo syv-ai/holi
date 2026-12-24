@@ -240,14 +240,16 @@ export function HoliView({ id }: { id: string }): React.JSX.Element {
                 ? 'Its soul or rules changed since this machine approved it. Sends wait until you look again.'
                 : 'Not approved on this machine yet. Approve what it says now, and sends run without asking again.'}
           </span>
-          {holi.unreadFile === undefined ? (
+          {holi.unread === undefined ? (
             <Button size="xs" variant="secondary" onClick={() => approve({ holi })}>
               Review and approve
             </Button>
           ) : (
-            <Button size="xs" variant="secondary" onClick={() => openFile(holi.unreadFile!)}>
-              Open file
-            </Button>
+            holi.unread.fix === 'text' && (
+              <Button size="xs" variant="secondary" onClick={() => openFile(holi.unread!.path)}>
+                Open file
+              </Button>
+            )
           )}
         </div>
       )}

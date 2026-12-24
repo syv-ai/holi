@@ -1,48 +1,192 @@
-import { render, screen, within } from '@/test/render'
+import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
-import { Provider, createStore } from 'jotai'
-import { expect, test, vi } from 'vitest'
-import { activeRemoteAtom, appModeAtom } from '@/plugin-api'
+import { Provider, createStore, useAtomValue } from 'jotai'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { activeRemoteAtom, appModeAtom, openTabDescriptorsAtom } from '@/plugin-api'
 import { General } from '../renderer/holi-settings-general'
-import type { HoliSummary } from '../renderer/state'
+import { Memory } from '../renderer/holi-settings-memory'
+import { Soul } from '../renderer/holi-settings-soul'
+import { HoliView } from '../renderer/holi-view'
+import { holiEvents, holisAtom, type HoliSummary } from '../renderer/state'
 
-const remove = vi.hoisted(() => vi.fn(async () => ({ ok: true })))
-vi.mock('../renderer/holis-cap', () => ({ holiCap: { remove } }))
+const cap = vi.hoisted(() => ({
+  list: vi.fn(),
+  files: vi.fn(),
+  update: vi.fn(),
+  remove: vi.fn(async () => ({ ok: true })),
+}))
+vi.mock('../renderer/holis-cap', () => ({ holiCap: cap }))
 
-const HOLI: HoliSummary = {
+const REMOTE = 'o/vault'
+const READ: HoliSummary = {
   id: 'proposal',
   path: '.holi/holis/proposal/holi.yaml',
   dir: '.holi/holis/proposal',
   local: false,
   folder: true,
-  name: 'proposal',
+  name: 'Proposal',
+  status: 'new',
+  provider: 'claude',
+  accepts: ['kunder/**'],
+  allow: ['Read'],
+  soul: '',
+  unknownKeys: [],
+  fingerprint: 'f',
+  runs: [],
+}
+const UNREAD: HoliSummary = {
+  id: READ.id,
+  path: READ.path,
+  dir: READ.dir,
+  local: false,
+  folder: true,
+  name: READ.id,
   status: 'invalid',
   provider: 'claude',
   error: 'it is not YAML',
-  unreadFile: '.holi/holis/proposal/holi.yaml',
+  unread: { path: READ.path, fix: 'text' },
   runs: [],
 }
+const FILES = { soul: 'Be brief.', soulHash: 's', memory: '', memoryHash: 'm', topics: [] }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  cap.files.mockResolvedValue(FILES)
+})
+
+function Shown({ page: Page }: { page: typeof General }): React.JSX.Element | null {
+  const holi = useAtomValue(holisAtom)[0]
+  return holi === undefined ? null : <Page holi={holi} onError={() => {}} />
+}
+
+function open(first: HoliSummary, page = General) {
+  const store = createStore()
+  store.set(activeRemoteAtom, REMOTE)
+  store.set(holisAtom, [first])
+  render(
+    <Provider store={store}>
+      <Shown page={page} />
+    </Provider>,
+  )
+  const readAgain = async (holi: HoliSummary) => {
+    cap.list.mockResolvedValue(structuredClone([holi]))
+    await act(async () => {
+      holiEvents['holis']!({ remote: REMOTE, payload: null }, store)
+    })
+  }
+  return { store, readAgain }
+}
+
+const field = (name: string) => screen.getByRole('textbox', { name })
+const opened = (store: ReturnType<typeof createStore>) => store.get(openTabDescriptorsAtom(REMOTE))
 
 test('a Holi whose file cannot be read shows the reason in place of its settings, and can be removed', async () => {
   const user = userEvent.setup()
-  const store = createStore()
-  store.set(activeRemoteAtom, 'o/vault')
-  render(
-    <Provider store={store}>
-      <General holi={HOLI} onError={() => {}} />
-    </Provider>,
-  )
+  const { store } = open(UNREAD)
 
   const notice = screen.getByRole('alert')
   expect(notice).toHaveTextContent('it is not YAML')
-  expect(notice).toHaveTextContent(HOLI.unreadFile!)
+  expect(notice).toHaveTextContent(READ.path)
   expect(screen.queryAllByRole('textbox')).toEqual([])
   expect(screen.queryAllByRole('combobox')).toEqual([])
 
   await user.click(screen.getByRole('button', { name: 'Remove…' }))
   await user.click(screen.getByRole('button', { name: 'Remove' }))
-  expect(remove).toHaveBeenCalledWith('o/vault', { holi: 'proposal', link: false })
+  expect(cap.remove).toHaveBeenCalledWith(REMOTE, { holi: 'proposal', link: false })
 
   await user.click(within(notice).getByRole('button', { name: 'Open file' }))
   expect(store.get(appModeAtom)).toBe('documents')
+  expect(opened(store)).toEqual([expect.objectContaining({ path: READ.path })])
+})
+
+test('a fault in the file itself offers no text to correct', () => {
+  open({ ...UNREAD, unread: { path: READ.path, fix: 'file' } })
+  expect(within(screen.getByRole('alert')).queryAllByRole('button')).toEqual([])
+})
+
+test("a Holi's page opens the file at fault, not always its definition", async () => {
+  const user = userEvent.setup()
+  const soul = `${READ.dir}/SOUL.md`
+  const store = createStore()
+  store.set(activeRemoteAtom, REMOTE)
+  store.set(holisAtom, [{ ...UNREAD, unread: { path: soul, fix: 'text' } }])
+  render(
+    <Provider store={store}>
+      <HoliView id={READ.id} />
+    </Provider>,
+  )
+  await user.click(screen.getByRole('button', { name: 'Open file' }))
+  expect(opened(store)).toEqual([expect.objectContaining({ path: soul })])
+})
+
+test.each([
+  ['Name', 'Proposal', { name: 'Proposal X' }],
+  ['Permissions', 'Read', { allow: ['Read X'] }],
+  ['Documents it takes', 'kunder/**', { accepts: ['kunder/** X'] }],
+])('%s keeps what is typed when the list is read again', async (label, stored, edits) => {
+  const user = userEvent.setup()
+  const { readAgain } = open(READ)
+  await user.type(field(label), ' X')
+
+  await readAgain(READ)
+  expect(field(label)).toHaveValue(`${stored} X`)
+  await readAgain({ ...READ, name: 'Other', allow: ['Glob'], accepts: ['tilbud/**'] })
+  expect(field(label)).toHaveValue(`${stored} X`)
+  expect(cap.update).not.toHaveBeenCalled()
+
+  cap.update.mockResolvedValue(READ)
+  await user.tab()
+  expect(cap.update).toHaveBeenCalledExactlyOnceWith(REMOTE, { holi: READ.id, edits })
+})
+
+test('a field nobody typed in follows the file', async () => {
+  const { readAgain } = open(READ)
+  await readAgain({ ...READ, allow: ['Glob'] })
+  expect(field('Permissions')).toHaveValue('Glob')
+})
+
+test('typed permissions stay when the file stops reading, and say why they were not saved', async () => {
+  const user = userEvent.setup()
+  const { readAgain } = open(READ)
+  await user.type(field('Permissions'), '{Enter}Glob')
+
+  await readAgain(UNREAD)
+  expect(field('Permissions')).toHaveValue('Read\nGlob')
+  expect(screen.getByRole('alert')).toHaveTextContent('it is not YAML')
+
+  cap.update.mockRejectedValue(new Error('refused by main'))
+  await user.tab()
+  expect(screen.getByRole('alert')).toHaveTextContent('refused by main')
+  expect(field('Permissions')).toHaveValue('Read\nGlob')
+
+  await user.clear(field('Permissions'))
+  await user.type(field('Permissions'), 'Read')
+  await user.tab()
+  expect(screen.queryAllByRole('textbox')).toEqual([])
+
+  await readAgain(READ)
+  expect(field('Permissions')).toHaveValue('Read')
+  expect(screen.queryAllByRole('alert')).toEqual([])
+})
+
+test('a typed soul stays when its file cannot be read again', async () => {
+  const user = userEvent.setup()
+  const { readAgain } = open(READ, Soul)
+  await user.type(await screen.findByRole('textbox', { name: 'Soul' }), ' Always.')
+
+  cap.files.mockRejectedValue(new Error('too large'))
+  await readAgain(READ)
+  expect(field('Soul')).toHaveValue('Be brief. Always.')
+  expect(screen.getByRole('alert')).toBeVisible()
+})
+
+test('a fact being written stays when the memory cannot be read again', async () => {
+  const user = userEvent.setup()
+  const { readAgain } = open(READ, Memory)
+  await user.click(await screen.findByRole('button', { name: 'Remember something' }))
+  await user.type(field('Something it should remember'), 'Prices in DKK')
+
+  cap.files.mockRejectedValue(new Error('too large'))
+  await readAgain(READ)
+  expect(field('Something it should remember')).toHaveValue('Prices in DKK')
 })
