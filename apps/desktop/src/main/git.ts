@@ -639,6 +639,7 @@ function isPrivateCommitPath(path: string): boolean {
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   const opts: RunOpts = { token: deps.token, gitPath: deps.gitPath, env: deps.env }
   let stopped = false
+  let moveFile: string | null = null
 
   async function identityArgs(): Promise<string[]> {
     const configured = await runGit(root, ['config', '--get', 'user.email'], opts).catch(() => '')
@@ -1294,7 +1295,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function isHalfMoved(): Promise<boolean> {
-    return lstat(await gitFile(MOVE_FILE)).then(
+    moveFile ??= await gitFile(MOVE_FILE)
+    return lstat(moveFile).then(
       () => true,
       () => false,
     )
