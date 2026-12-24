@@ -58,9 +58,10 @@ The pages also do not say whether paths or tool names are matched by letter case
 file. The Holi wizard calls `runRuleError` on each rule as it is added.
 
 **One rule per item.** An item is a tool name, or a tool name and one specifier in balanced
-parentheses that ends the item. A line break or another control character, text after the closing
-parenthesis, or a bare item that is not a tool's name (it holds a space or a comma, say) is
-refused. An MCP tool glob is taken after a literal server name. A rule is at most 1000 characters.
+parentheses that ends the item. A line break, another control character or a character that reorders
+text ([ADR 0073](0073-a-community-plugin-may-write-by-file-type.md)), text after the closing
+parenthesis, or a bare item that is not a tool's name (it holds a space or a comma, say) is refused.
+An MCP tool glob is taken after a literal server name. A rule is at most 1000 characters.
 
 **A write rule** (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) has one of two shapes:
 
@@ -156,8 +157,8 @@ keeps a run off those files, and it does not stop:
   matches. They are checked as `Edit` is.
 - **Pi**, which enforces no `allow` rule at all.
 - **Codex**, which reads the same rules with its own pattern (`vaultSandbox`,
-  `agent/main/host/jobs.ts`) and refuses at launch some that this check takes: `Edit(/tilbud/**)`,
-  `Edit(tilbud/*.md)`, `Edit(**/task.*.md)`. That was so before this change.
+  `packages/shared/src/codex-rules.ts`) and refuses at launch some that this check takes:
+  `Edit(/tilbud/**)`, `Edit(tilbud/*.md)`, `Edit(**/task.*.md)`. That was so before this change.
 - **How Claude Code splits an item.** If it does not count parentheses as this check does,
   `Bash(echo $(date) Edit x)` could be read as more than one rule. Untried.
 - **A change of directory inside a run.** A relative rule is "relative to current directory";
@@ -170,4 +171,6 @@ protects these files when a run starts is held in
 
 A community plugin's manifest `agent.allow` is read by this check where a run is delegated, not
 where the manifest is parsed: see
-[ADR 0063](0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md).
+[ADR 0063](0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md). It may also
+name a file type, and may not name a part of a file name in every folder: see
+[ADR 0073](0073-a-community-plugin-may-write-by-file-type.md).
