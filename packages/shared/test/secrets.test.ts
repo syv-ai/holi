@@ -192,6 +192,21 @@ describe('redacting the lines that show', () => {
     expect(redactShownLines(text)).toBe(shown)
   })
 
+  it('redacts a credential formed when terminal and line separators are displayed', () => {
+    const token = `ghp_${fake(36)}`
+    const hidden = `ghp_${fake(18)}\u2028${fake(18)}`
+    for (const text of [
+      `visible ${token.slice(0, 8)}\x1b]0;title\x07${token.slice(8)}`,
+      `visible ${hidden}`,
+    ]) {
+      const shown = redactShownLines(text)
+      expect(shown).not.toContain(token)
+      expect(shown).not.toContain(`ghp_${fake(18)}`)
+      expect(shown).toContain('visible')
+      expect(shown).toContain('«redacted')
+    }
+  })
+
   it('replaces a labelled value whatever does not show around it', () => {
     const value = fake(12)
     for (const hidden of ['\u200e', '\u200b', '\x1b[31m']) {

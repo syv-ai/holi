@@ -4,7 +4,7 @@
  */
 
 import { replaceSecrets } from './secrets'
-import { shownLines, viewsOfHidden, withoutHidden } from './untrusted'
+import { normalizeShownLineBreaks, shownLines, viewsOfHidden, withoutHidden } from './untrusted'
 
 export const MEMORY_MAX_LINES = 200
 export const MEMORY_MAX_BYTES = 24 * 1024
@@ -80,7 +80,8 @@ const replaceHiddenSecrets: typeof replaceSecrets = (text, mark) =>
   replaceSecrets(text, (secret, start) => mark(withoutHidden(secret), start), viewsOfHidden(text))
 
 export function redactShownLines(text: string): string {
-  return shownLines(redact(text, () => false, replaceHiddenSecrets))
+  const normalized = normalizeShownLineBreaks(text)
+  return shownLines(redact(normalized, () => false, replaceHiddenSecrets))
 }
 
 export function redactAddedLines(text: string, before: string): string {

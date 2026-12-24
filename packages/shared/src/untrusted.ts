@@ -65,6 +65,8 @@ export function quoteExactIdentifier(id: string): string {
 
 const LINE_BREAK = /\r\n?|[\u2028\u2029]/g
 
+export const normalizeShownLineBreaks = (text: string): string => text.replace(LINE_BREAK, '\n')
+
 const TERMINAL_SEQUENCE = [
   '(?:\\x1b\\[|\\x9b)(?:[0-?]+[ -/]*[@-~]|[ABCDHJKm])',
   '(?:\\x1b[\\]PX^_]|[\\x90\\x98\\x9d-\\x9f])[^\\x07\\x1b\\x90\\x98\\x9c-\\x9f\\n]*(?:\\x07|\\x1b\\\\|\\x9c)',
@@ -90,9 +92,10 @@ export function withoutHidden(text: string): string {
 
 export function shownLines(text: string): string {
   if (BLANK.test(withoutHidden(text))) return ''
-  return text
-    .replace(LINE_BREAK, '\n')
-    .replace(KEPT_OR_HIDDEN, (_match, kept: string | undefined) => kept ?? '')
+  return normalizeShownLineBreaks(text).replace(
+    KEPT_OR_HIDDEN,
+    (_match, kept: string | undefined) => kept ?? '',
+  )
 }
 
 function viewWith(text: string, filler: '' | ' '): TextView {

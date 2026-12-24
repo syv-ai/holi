@@ -11,14 +11,14 @@ interface BeyondRulesWords {
 }
 
 const ASKS: BeyondRulesWords = {
-  approval: 'It asks you before anything its rules do not allow.',
-  rules: 'Allowed without asking',
-  noRules: 'Nothing: it asks before each action.',
-  rest: 'Everything else asks you.',
-  title: 'Everything else asks you',
+  approval: 'It asks before actions its existing settings do not allow.',
+  rules: 'Allowed by these rules',
+  noRules: 'No extra allowance from these rules.',
+  rest: 'Its existing settings may allow more without asking.',
+  title: 'Its existing settings still apply',
   detail:
-    "A run uses its agent's own permission prompts. What is not listed here, it asks you first, in the Agents view or the Inbox when you are away.",
-  step: 'Asks you what its rules do not allow',
+    'These rules add allowances to Claude Code’s existing settings. Holi cannot promise that every other action will ask you first.',
+  step: 'Adds these allowances to Claude Code settings',
 }
 
 const REFUSED: BeyondRulesWords = {

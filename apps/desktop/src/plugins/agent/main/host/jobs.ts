@@ -71,7 +71,7 @@ export interface JobsDeps {
 export interface Jobs {
   sessions(): SessionSummary[]
   has(id: string): boolean
-  reply(id: string): string | null
+  reply(id: string, firstTurn?: boolean): string | null
   start(spec: JobSpec): Promise<JobResult>
   message(id: string, text: string): void
   stop(id: string): Promise<ActionResult>
@@ -112,6 +112,7 @@ interface Job {
   copyController?: AbortController
   finalizing?: boolean
   reply?: string | null
+  firstReply?: string | null
   outcome?: 'completed' | 'failed'
   message?: string
   stopped?: string
@@ -591,6 +592,7 @@ export function createJobs(deps: JobsDeps): Jobs {
   ): { ok: true } | { ok: false; message: string } {
     const { id, provider } = job
     const receipt = job.files.turn()
+    if (run.resume === undefined) job.firstReply = null
     job.busy = true
     job.reply = null
     delete job.stopped
@@ -728,8 +730,10 @@ export function createJobs(deps: JobsDeps): Jobs {
           if (job.finalizationError === undefined) receipt.settle(job.dir !== null)
           job.outcome = job.stopped === undefined ? outcome : 'failed'
           job.message = job.finalizationError?.message ?? job.stopped ?? why
-          if (job.outcome === 'completed' && job.finalizationError === undefined)
+          if (job.outcome === 'completed' && job.finalizationError === undefined) {
             job.reply = output.reply
+            if (run.resume === undefined) job.firstReply = output.reply
+          }
         } catch (error) {
           controller.abort(fail(error))
         }
@@ -754,10 +758,10 @@ export function createJobs(deps: JobsDeps): Jobs {
         }
         if (job.finalizationError !== undefined || turn.refusal !== undefined) job.queue = []
         scheduleDrop(job)
-        push()
       }
       if (job.finalizationError !== undefined) throw job.finalizationError
       followUp(job)
+      if (!job.busy) push()
     })().then(resolveExited, rejectExited)
     if (turn.refusal !== undefined) return { ok: false, message: turn.refusal }
     push()
@@ -1008,8 +1012,9 @@ export function createJobs(deps: JobsDeps): Jobs {
   return {
     sessions: summaries,
     has: (id) => jobs.has(id),
-    reply(id) {
+    reply(id, firstTurn = false) {
       const job = jobs.get(id)
+      if (firstTurn) return job?.firstReply ?? null
       return job !== undefined &&
         !job.busy &&
         !job.retiring &&

@@ -65,6 +65,7 @@ interface Job {
   copyController?: AbortController
   finalizing?: boolean
   reply?: string | null
+  firstReply?: string | null
   outcome?: 'completed' | 'failed'
   message?: string
   stopped?: string
@@ -482,6 +483,7 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     write: readonly string[],
   ): Promise<{ ok: true } | { ok: false; message: string }> {
     const { id, provider } = job
+    if (run.resume === undefined) job.firstReply = null
     job.busy = true
     job.reply = null
     delete job.windowsStopOperation
@@ -708,10 +710,13 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       if (ownership === 'not-started') job.queue = []
       job.finalizing = false
       job.busy = false
-      if (job.outcome === 'completed') job.reply = reply.output()
+      if (job.outcome === 'completed') {
+        job.reply = reply.output()
+        if (run.resume === undefined) job.firstReply = job.reply
+      }
       scheduleDrop(job)
-      push()
       followUp(job)
+      if (!job.busy) push()
     }
     job.turnSettled = Promise.resolve()
       .then(turn)
@@ -973,8 +978,9 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
   return {
     sessions: summaries,
     has: (id) => jobs.has(id),
-    reply(id) {
+    reply(id, firstTurn = false) {
       const job = jobs.get(id)
+      if (firstTurn) return job?.firstReply ?? null
       return job !== undefined &&
         !job.busy &&
         !job.retiring &&

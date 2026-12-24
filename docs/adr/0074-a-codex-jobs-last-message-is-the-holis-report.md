@@ -67,7 +67,9 @@ only the plugin was restarted, settles by its message.
 **It lands on its own run, once.** The run is found by its job id among the awaiting runs, inside
 the store update that writes it, and that write settles it. A message sent to the job
 later starts another turn and changes nothing. A message queued while the job ran is part of it:
-the run settles after the turn that message starts.
+the run settles after the turn that message starts. A job retains its first successful turn's reply
+separately from its latest reply, so a later independent turn cannot replace the report if Holis
+was inactive when the first turn ended. Windows jobs keep the same reply distinction.
 
 **A report that names no run cannot take its place.** A run on Codex names no job, and neither does
 a person's terminal or another Codex session in the vault, so a `holi holis report` from one landed

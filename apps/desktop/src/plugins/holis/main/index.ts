@@ -45,7 +45,11 @@ export const holisMain: MainPlugin = {
       needsYou: notify,
       presentationLease: ctx.presentationLease,
       lastMessage: async (session) =>
-        ((await ctx.call('agent.reply', { session })) as { output: string | null }).output,
+        (
+          (await ctx.call('agent.reply', { session, firstTurn: true })) as {
+            output: string | null
+          }
+        ).output,
       log: (message) => ctx.log('warn', message),
       cleanupLaunch: async (_vault, sessionId) => {
         if (ctx.activationSignal.aborted && !draining) await drainStarted

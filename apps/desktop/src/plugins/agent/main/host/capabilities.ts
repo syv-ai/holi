@@ -683,10 +683,16 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
 
     'agent.reply': cap({
       doors: ['ui'],
-      params: (raw) => ({ session: stringParam(paramsObject(raw), 'session') }),
-      run: async (ctx, { session }): Promise<{ output: string | null }> => {
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return {
+          session: stringParam(p, 'session'),
+          firstTurn: p.firstTurn === true,
+        }
+      },
+      run: async (ctx, { session, firstTurn }): Promise<{ output: string | null }> => {
         if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
-        if (deps.jobs.has(session)) return { output: deps.jobs.reply(session) }
+        if (deps.jobs.has(session)) return { output: deps.jobs.reply(session, firstTurn) }
         if (!deps.pi?.sessions().some((item) => item.id === session)) {
           throw new CapabilityError('NOT_FOUND', `no Pi run ${session}`)
         }
