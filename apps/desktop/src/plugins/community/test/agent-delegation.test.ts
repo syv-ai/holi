@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { pluginRunDeny, readAllowList, readPluginAllowList } from '@holi/shared'
 import type { PrivateRouteHandler } from '../../../main/plugin-api'
-import { createCommunityAgentDelegation } from '../main/agent-delegation'
+import { createCommunityAgentDelegation, type DelegatedRun } from '../main/agent-delegation'
 
 const directories: string[] = []
 afterEach(async () => {
@@ -28,10 +28,7 @@ function setup(
 ) {
   const routes = new Map<string, PrivateRouteHandler>()
   const disposed: string[] = []
-  const launches: {
-    owner: string
-    input: { provider: string; allow: string[]; deny: string[]; prompt: string; name: string }
-  }[] = []
+  const launches: { owner: string; input: DelegatedRun }[] = []
   const stops: { owner: string; sessionId: string }[] = []
   let unreadable = options.unreadable ?? 0
   const delegation = createCommunityAgentDelegation({
@@ -150,15 +147,20 @@ describe('community agent delegation', () => {
     await next.delegation.close()
   })
 
-  it.each(['claude', 'pi', 'codex'])(
-    'routes starts to the approved %s provider',
-    async (provider) => {
+  it.each([
+    ['claude', { allow: ['Read'], deny: [] }],
+    ['codex', { allow: ['Read'] }],
+    ['pi', {}],
+  ])(
+    'routes starts to the approved %s provider with the rules it reads',
+    async (provider, rules) => {
       const setupResult = setup(await directory(), { provider: async () => provider })
       const { delegation, routeCall, launches } = setupResult
       await delegation.grant('plugin', (await delegation.approval('plugin')).token)
       const result = await routeCall('plugin', { method: 'start', prompt: 'do work' })
       expect(result.status).toBe(200)
-      expect(launches[0]?.input).toMatchObject({ provider, allow: ['Read'], prompt: 'do work' })
+      const { name: _name, ...run } = launches[0]!.input
+      expect(run).toEqual({ provider, prompt: 'do work', ...rules })
       await delegation.close()
     },
   )
@@ -198,7 +200,7 @@ describe('community agent delegation', () => {
     })
     await delegation.grant('plugin', (await delegation.approval('plugin')).token)
     expect((await routeCall('plugin', { method: 'start', prompt: 'do work' })).status).toBe(200)
-    expect(launches[0]?.input.allow).toEqual(['Edit(notes/**)', 'Bash(git log:*)'])
+    expect(launches[0]?.input).toHaveProperty('allow', ['Edit(notes/**)', 'Bash(git log:*)'])
     await delegation.close()
   })
 
@@ -208,7 +210,6 @@ describe('community agent delegation', () => {
     await delegation.grant('plugin', (await delegation.approval('plugin')).token)
     expect((await routeCall('plugin', { method: 'start', prompt: 'do work' })).status).toBe(200)
     expect(launches[0]?.input).toMatchObject({ allow, deny: pluginRunDeny(allow) })
-    expect(launches[0]?.input.deny).toContain('Edit(**/.*)')
     await delegation.close()
   })
 
@@ -232,6 +233,19 @@ describe('community agent delegation', () => {
     expect(routes.size).toBe(0)
     expect(launches).toHaveLength(0)
     await delegation.close()
+  })
+
+  it('keeps a grant stored on Claude Code while the vault is on an agent that refuses its rules', async () => {
+    const userData = await directory()
+    const allow = ['Read', 'Bash(git log:*)']
+    await storeGrant(userData, 'plugin', allow)
+    const codex = setup(userData, { allow, provider: async () => 'codex' })
+    expect((await codex.delegation.environment('plugin')).env).toEqual({})
+    expect((await codex.delegation.approval('plugin')).approved).toBe(false)
+    await codex.delegation.close()
+    const claude = setup(userData, { allow })
+    expect((await claude.delegation.approval('plugin')).approved).toBe(true)
+    await claude.delegation.close()
   })
 
   it('honours a grant stored for rules that pass, as the manifest wrote them', async () => {

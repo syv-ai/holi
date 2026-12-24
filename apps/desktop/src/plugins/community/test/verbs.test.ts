@@ -72,6 +72,12 @@ describe('resolveVerb', () => {
     }
   })
 
+  test('lists a verb without the characters that break or reorder its line', () => {
+    const cli = { run: ['node'], verbs: { book: 'Book\u2028 a\u202e room' } }
+    const answer = resolveVerb(['modelokale'], [{ ...modelokale, cli }], '/vault')
+    expect(answer.kind === 'text' && answer.text).toMatch(/ {2}Book a room$/m)
+  })
+
   test('refuses before anything runs when the plugin or the verb is not there', () => {
     expect(refusal(['prezzi', 'book'])).toEqual({
       code: 'NOT_FOUND',

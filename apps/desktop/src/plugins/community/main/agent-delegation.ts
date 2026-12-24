@@ -15,6 +15,11 @@ interface PersistedGrant {
   fingerprint: string
   nonce: string
 }
+export type DelegatedRun = { prompt: string; name: string } & (
+  | { provider: 'claude'; allow: string[]; deny: string[] }
+  | { provider: 'codex'; allow: string[] }
+  | { provider: 'pi' }
+)
 export interface AgentDelegationDeps {
   userData: string
   root: string
@@ -25,7 +30,7 @@ export interface AgentDelegationDeps {
   provider(root: string): Promise<string>
   launch(
     owner: string,
-    input: { provider: string; allow: string[]; deny: string[]; prompt: string; name: string },
+    run: DelegatedRun,
   ): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>
   stop(owner: string, sessionId: string): Promise<{ ok: true } | { ok: false; message: string }>
   privateRoute(
@@ -35,6 +40,22 @@ export interface AgentDelegationDeps {
 }
 
 const supported = (provider: string) => ['claude', 'pi', 'codex'].includes(provider)
+function delegatedRun(
+  provider: string,
+  allow: string[],
+  text: { prompt: string; name: string },
+): DelegatedRun {
+  switch (provider) {
+    case 'claude':
+      return { ...text, provider, allow, deny: pluginRunDeny(allow) }
+    case 'codex':
+      return { ...text, provider, allow }
+    case 'pi':
+      return { ...text, provider }
+    default:
+      throw new Error(`Unsupported agent provider: ${provider}`)
+  }
+}
 const stable = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`
   if (value && typeof value === 'object')
@@ -97,7 +118,13 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     if (!snap) return null
     const provider = await deps.provider(deps.root)
     const rules = readPluginAllowList(snap.allow, provider)
-    if (!rules.ok) return { ok: false as const, error: rules.error, provider }
+    if (!rules.ok)
+      return {
+        ok: false as const,
+        error: rules.error,
+        provider,
+        onClaudeToo: !readPluginAllowList(snap.allow, 'claude').ok,
+      }
     return {
       ok: true as const,
       value: createHash('sha256')
@@ -147,7 +174,8 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
         throw new Error('Community agent access is revoked.')
       return { provider: state.provider, allow: state.allow }
     },
-    launch: (owner, input) => deps.launch(owner, { ...input, deny: pluginRunDeny(input.allow) }),
+    launch: async (owner, { provider, allow, prompt, name }) =>
+      deps.launch(owner, delegatedRun(provider, allow, { prompt, name })),
     stop: deps.stop,
   })
   const active = async (id: string) => {
@@ -334,7 +362,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       const id = idOf(key)
       if (id === null || states.has(id)) continue
       const current = await inspect(id).catch(() => null)
-      if (current !== null && !current.ok) await revoke(id)
+      if (current?.ok === false && current.onClaudeToo) await revoke(id)
     }
   }
   const drainInstall = (id: string) => revoke(id)

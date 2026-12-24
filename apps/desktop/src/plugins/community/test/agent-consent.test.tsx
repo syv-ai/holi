@@ -116,6 +116,51 @@ test('a file-type rule names its reach beside it, and a folder rule does not', a
   expect(type!.querySelector('p')).toHaveTextContent('.meeting')
 })
 
+test('a whole file name in every folder names its reach', async () => {
+  reset()
+  const row = baseRow()
+  row.agent = { allow: ['Edit(**/journal.md)'] }
+  openSettings(row)
+  fireEvent.click(await screen.findByRole('button', { name: 'Allow agent…' }))
+  const item = within(screen.getByRole('dialog')).getByRole('listitem')
+  expect(item.querySelector('p')).toHaveTextContent('journal.md')
+})
+
+test('a file type the plugin does not open reads differently from one it opens', async () => {
+  const reach = async (declared: Pick<PluginRow, 'opens' | 'folder'>) => {
+    reset()
+    const row = { ...baseRow(), ...declared, agent: { allow: ['Edit(**/*.meeting)'] } }
+    const { unmount } = openSettings(row)
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow agent…' }))
+    const item = within(screen.getByRole('dialog')).getByRole('listitem')
+    const text = item.querySelector('p')!.textContent
+    unmount()
+    return text
+  }
+  const undeclared = await reach({ opens: [] })
+  expect(await reach({ opens: ['*.meeting'] })).toBe(undeclared)
+  expect(await reach({ opens: [], folder: { suffix: '.meeting', entry: 'a.md' } })).toBe(undeclared)
+  expect(await reach({ opens: ['*.deck'] })).not.toBe(undeclared)
+})
+
+test('a refused rule shows no reach, and none of the characters that reorder it', async () => {
+  reset()
+  const row = baseRow()
+  row.agent = { allow: ['Edit(**/*.meeting)', 'Edit(notes/\u202egnp.md)'] }
+  row.agentApproval = {
+    provider: 'claude',
+    token: '',
+    approved: false,
+    error: 'Refused.',
+    refused: true,
+  }
+  openSettings(row)
+  fireEvent.click(await screen.findByRole('button', { name: 'Allow agent…' }))
+  const items = within(screen.getByRole('dialog')).getAllByRole('listitem')
+  for (const item of items) expect(item.querySelector('p')).toBeNull()
+  expect(items[1]!.textContent).toBe('Edit(notes/gnp.md)')
+})
+
 test('declining leaves agent delegation untouched and the plugin switch on', async () => {
   reset()
   openSettings()

@@ -85,13 +85,14 @@ describe('parsePluginManifest', () => {
     expect(problems({ ...dash, bin: ['bin/dashctl'] })).toHaveLength(1)
   })
 
-  it('refuses one-line text holding a line separator or a direction mark', () => {
-    for (const unseen of ['\u2028', '\u2029', '\u202e', '\u2066']) {
-      const text = `a${unseen}b`
-      expect(parsePluginManifest({ ...prezzi, agent: { allow: [text] } }).ok).toBe(false)
-      expect(
-        parsePluginManifest({ ...prezzi, check: { run: ['tool', 'version'], hint: text } }).ok,
-      ).toBe(false)
+  it('takes one-line text whose characters do not show, so an installed plugin still reads', () => {
+    for (const text of [
+      '\u{1f468}\u200d\u{1f4bb}',
+      '\u0645\u06cc\u200c\u0634\u0648\u062f',
+      'a\u202eb',
+    ]) {
+      const check = { run: ['tool', 'version'], hint: text }
+      expect(parsePluginManifest({ ...prezzi, check, agent: { allow: [text] } }).ok).toBe(true)
     }
   })
 

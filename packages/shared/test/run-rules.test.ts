@@ -64,15 +64,22 @@ describe('runRuleError', () => {
     expectRefused(['Edit(tilbud/a\u0000/**)', 'Edit(tilbud/a\u0007b/**)', 'Read(a\u007f)'])
   })
 
-  it('refuses a rule holding a line separator or a character that reorders or hides text', () => {
-    expectRefused([
-      'Edit(notes/a\u2028b)',
-      'Edit(notes/a\u2029b)',
-      'Edit(notes/\u202egnp.md)',
-      'Edit(notes/a\u2066b/**)',
-      'Read(a\u200bb)',
+  it('refuses a rule holding a character that breaks its line or reorders its text', () => {
+    const refusedCharacters = ['\u0085', '\u2028', '\u2029']
+      .concat(['\u202a', '\u202b', '\u202c', '\u202d', '\u202e'])
+      .concat(['\u2066', '\u2067', '\u2068', '\u2069'])
+    expectRefused(refusedCharacters.map((character) => `Edit(notes/a${character}b/**)`))
+  })
+
+  it('takes a folder whose ordinary name holds a joiner or a direction mark', () => {
+    expectTaken([
+      'Edit(Æbler/é/**)',
+      'Edit(møder ☀️/**)',
+      'Edit(\u067e\u0631\u0648\u0698\u0647\u200c\u0647\u0627/**)',
+      'Edit(\u05e4\u05e8\u05d5\u05d9\u05e7\u05d8\u200e/**)',
+      'Edit(\u0645\u0634\u0631\u0648\u0639\u200f/**)',
+      'Edit(\u{1f468}\u200d\u{1f4bb}/**)',
     ])
-    expectTaken(['Edit(Æbler/é/**)', 'Edit(møder ☀️/**)'])
   })
 
   it('refuses a write rule with no path', () => {

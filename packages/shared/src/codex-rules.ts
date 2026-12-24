@@ -16,7 +16,7 @@ const RULE = /^([A-Za-z]+)(?:\((.*)\))?$/
 
 export function vaultSandbox(
   allow: readonly string[],
-): { ok: true; write: string[] } | { ok: false; message: string } {
+): { ok: true; write: string[] } | { ok: false; rule: string; message: string } {
   const write: string[] = []
   for (const raw of allow) {
     const rule = raw.trim()
@@ -28,12 +28,14 @@ export function vaultSandbox(
     if (tool === 'Bash' && arg !== undefined && /^holi(\s|:|$)/.test(arg)) {
       return {
         ok: false,
+        rule,
         message: `\`${rule}\` is a Holi command, which Codex's sandbox has no network to reach, so no run starts with it. Run it on Claude Code, or leave the rule out.`,
       }
     }
     if (!WRITE_TOOLS.has(tool)) {
       return {
         ok: false,
+        rule,
         message: `\`${rule}\` is not a folder Codex's sandbox can allow, so no run starts with it. Its sandbox allows reads and writes to named folders only.`,
       }
     }
@@ -41,6 +43,7 @@ export function vaultSandbox(
     if (path.startsWith('~')) {
       return {
         ok: false,
+        rule,
         message: `\`${rule}\` names a folder outside the vault, so no run starts with it. Name one in the vault, as \`Edit(tilbud/**)\`.`,
       }
     }
@@ -49,6 +52,7 @@ export function vaultSandbox(
     if (rel === null) {
       return {
         ok: false,
+        rule,
         message: `\`${rule}\` does not name a folder Codex's sandbox can make writable, so no run starts with it. Name one, as \`Edit(tilbud/**)\`.`,
       }
     }

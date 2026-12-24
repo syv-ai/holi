@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pluginRunDeny } from '@holi/shared'
 import { expect, test, vi } from 'vitest'
 import * as pluginApi from '../../../main/plugin-api'
 import {
@@ -329,4 +330,40 @@ test('disable stops the backend despite a failed delegated drain and blocks repl
     refuseStop = false
     errors.mockRestore()
   }
+})
+
+test('a run started through the activated plugin reaches the agent with its deny rules', async () => {
+  const allow = ['Read', 'Edit(**/*.meeting)']
+  const launched: { name: string; params: unknown }[] = []
+  const h = await harness({
+    background: true,
+    allow,
+    call: async (name, params) => {
+      launched.push({ name, params })
+      return name === 'agent.launch' ? { ok: true, sessionId: 'owned-session' } : { ok: true }
+    },
+  })
+  const a = await h.activate('a')
+  await running(a)
+  const approval = (await a.call('community.list'))[0].agentApproval
+  await a.call('community.agentGrant', { id: 'sample', token: approval.token })
+  await running(a)
+  const route = [...a.routes.values()][0]!
+  const reply = await route(
+    JSON.stringify({ method: 'start', prompt: 'write it up' }),
+    new AbortController().signal,
+  )
+  expect(reply.status).toBe(200)
+  const deny = pluginRunDeny(allow)
+  expect(deny).not.toEqual([])
+  expect(launched[0]).toMatchObject({
+    name: 'agent.launch',
+    params: { provider: 'claude', allow, deny, prompt: 'write it up' },
+  })
+})
+
+test('a sidebar label is listed without the characters that reorder it', async () => {
+  const h = await harness({ background: false, label: 'Daily\u202e reader' })
+  const a = await h.activate('a')
+  expect((await a.call('community.list'))[0].sidebar.label).toBe('Daily reader')
 })

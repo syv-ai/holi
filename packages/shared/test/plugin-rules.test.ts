@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fileTypeOf, pluginRunDeny, readPluginAllowList } from '../src/plugin-rules'
+import { everyFolderWrite, pluginRunDeny, readPluginAllowList } from '../src/plugin-rules'
 import { runRuleError } from '../src/run-rules'
 
 const taken = (rule: string, provider = 'claude'): boolean =>
@@ -53,13 +53,36 @@ describe('readPluginAllowList', () => {
 
   it('refuses types that hold notes, instructions, settings or programs, in any letter case', () => {
     expectRefused(
-      ['md', 'MD', 'mdx', 'json', 'yaml', 'toml', 'js', 'mjs', 'sh', 'html', 'app', 'env', 'git']
-        .concat(['claude', 'holi', 'secrets', 'local'])
+      ['md', 'MD', 'mdx', 'txt', 'json', 'yaml', 'toml', 'js', 'mjs', 'sh', 'html', 'app', 'env']
+        .concat(['yml', 'ini', 'cfg', 'conf', 'config', 'properties', 'plist', 'lock', 'jsonc'])
+        .concat(['ksh', 'url', 'gradle', 'vue', 'docm', 'skill', 'pem', 'service', 'ipynb'])
+        .concat(['git', 'claude', 'holi', 'secrets', 'local'])
         .map((type) => `Edit(**/*.${type})`),
     )
   })
 
-  it('refuses a file type on a tool whose path no agent reads', () => {
+  it('refuses a partial name in every folder', () => {
+    expectRefused([
+      'Edit(**/a*.md)',
+      'Edit(**/a*.*)',
+      'Edit(**/s*.sh)',
+      'Edit(**/task.*.md)',
+      'Edit(**/a*.meeting)',
+      'Edit(**/journal.m?)',
+      'Edit(**/[a-z]x.meeting)',
+      'Edit(/**/a*.meeting)',
+      'Edit(./**/a*.meeting)',
+    ])
+  })
+
+  it('takes one whole file name in every folder, unless agents or one machine own it', () => {
+    expectTaken(['Edit(**/journal.md)', 'Edit(/**/journal.md)'])
+    expectRefused(['Edit(**/AGENTS.md)', 'Edit(**/claude.md)', 'Edit(**/CLAUDE.local.md)'])
+    expectRefused(['Edit(**/.env)', 'Edit(**/.mcp.json)', 'Edit(**/notes.local.md)'])
+  })
+
+  it('refuses a rule for every folder on a tool whose path no agent reads', () => {
+    expectRefused(['Write(**/journal.md)'])
     expectRefused(['Write(**/*.meeting)', 'MultiEdit(*.meeting)', 'NotebookEdit(**/*.meeting)'])
   })
 
@@ -70,33 +93,38 @@ describe('readPluginAllowList', () => {
 
   it('refuses for each agent the rules it cannot start a run with', () => {
     expectRefused(['Edit(**/*.meeting)', 'Edit(/Digest.md)', 'Bash(git log:*)'], 'codex')
+    expectRefused(['Edit(**/journal.md)', 'Edit(Tracker.app/data/**)'], 'codex')
     expectTaken(['Read', 'Edit(digests/**)'], 'codex')
-    expectRefused(['Edit(**/*.meeting)'], 'pi')
+    expectRefused(['Edit(**/*.meeting)', 'Edit(**/journal.md)'], 'pi')
     expectTaken(['Read', 'Edit(digests/**)', 'Bash(git log:*)'], 'pi')
   })
 })
 
-describe('fileTypeOf', () => {
-  it('names the type of a file-type rule and of nothing else', () => {
-    expect(fileTypeOf('Edit(**/*.meeting)')).toBe('meeting')
-    expect(fileTypeOf('Edit(*.deck)')).toBe('deck')
-    for (const rule of ['Read(*.deck)', 'Edit(notes/*.deck)', 'Edit(**/a.deck)', 'Edit']) {
-      expect(fileTypeOf(rule), rule).toBeNull()
+describe('everyFolderWrite', () => {
+  it('names what a rule reaches in every folder, and nothing for a folder rule', () => {
+    expect(everyFolderWrite('Edit(**/*.meeting)')).toEqual({ target: '*.meeting', type: 'meeting' })
+    expect(everyFolderWrite('Edit(*.deck)')).toEqual({ target: '*.deck', type: 'deck' })
+    expect(everyFolderWrite('Edit(/**/a.deck)')).toEqual({ target: 'a.deck', type: null })
+    for (const rule of ['Read(*.deck)', 'Edit(notes/*.deck)', 'Edit(/a.deck)', 'Bash(*)']) {
+      expect(everyFolderWrite(rule), rule).toBeNull()
     }
   })
 })
 
 describe('pluginRunDeny', () => {
   it('closes hidden, local and instruction files to a run whose rule reaches every folder', () => {
-    for (const rule of ['Edit(**/*.meeting)', 'Edit(*.meeting)', 'Edit(/**/task.*.md)']) {
-      expect(pluginRunDeny(['Read', rule]), rule).toEqual(
-        expect.arrayContaining([
-          'Edit(**/.*)',
-          'Edit(**/*.local.*)',
-          'Edit(**/AGENTS.md)',
-          'Edit(**/CLAUDE.md)',
-        ]),
-      )
+    const names = ['.*', '*.local.*']
+      .concat(['AGENTS.md', 'CLAUDE.md', 'AGENTS.override.md', 'CLAUDE.local.md'])
+      .sort()
+    for (const rule of ['Edit(**/*.meeting)', 'Edit(*.meeting)', 'Edit(**/journal.md)']) {
+      const deny = pluginRunDeny(['Read', rule])
+      const under = (anchor: string): string[] =>
+        deny
+          .filter((denied) => denied.startsWith(`Edit(${anchor}`))
+          .map((denied) => denied.slice(`Edit(${anchor}`.length, -1))
+          .sort()
+      expect(under('**/'), rule).toEqual(names)
+      expect(under('/**/'), rule).toEqual(names)
     }
   })
 

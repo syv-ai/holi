@@ -1,5 +1,5 @@
 import { AGENT_INSTRUCTION_NAMES } from './path-safety'
-import { isWholeIdentifier } from './untrusted'
+import { breaksOrReordersText } from './untrusted'
 
 export const RUN_WRITE_TOOLS: readonly string[] = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
 const SHELL_TOOLS: readonly string[] = ['Bash', 'PowerShell', 'Monitor']
@@ -11,7 +11,7 @@ const RUN_RULE_MAX_LENGTH = 1000
 
 const TOOL_NAME = /^[A-Za-z_][\w.-]*$/
 const MCP_TOOL_GLOB = /^mcp__[A-Za-z0-9.-]+(?:_[A-Za-z0-9.-]+)*__[\w.*-]+$/
-const GLOB = /[*?[\]{}]/
+export const RULE_WILDCARD = /[*?[\]{}]/
 const FILE_NAME = /^[\p{L}\p{N}][^.]*\../u
 
 const EXAMPLE = '`Edit(tilbud/**)`'
@@ -80,7 +80,7 @@ function writeRuleError(rule: string, spec: string | undefined): string | null {
       ? null
       : `\`${rule}\` reaches every folder. After \`**/\` comes one file name that begins with a letter or a digit and holds a dot, as \`Edit(**/journal.md)\`; or begin with the folder a run writes, as ${EXAMPLE}.`
   }
-  if (GLOB.test(first) || first.startsWith('!')) {
+  if (RULE_WILDCARD.test(first) || first.startsWith('!')) {
     return `\`${rule}\` begins with \`${first}\`. The first folder is written out in full, without a wildcard: ${EXAMPLE}.`
   }
   if (rest.length === 0 && !anchored) {
@@ -110,8 +110,8 @@ function ruleError(raw: string, checkFirst?: WriteCheck): string | null {
   }
   const rule = raw.trim()
   if (rule === '' || /[\n\r]/.test(rule)) return ONE_PER_ITEM
-  if (!isWholeIdentifier(rule)) {
-    return 'A permission rule holds a character that cannot be shown. Type the rule again.'
+  if (breaksOrReordersText(rule)) {
+    return 'A permission rule holds a character that breaks its line or reorders its text. Write the rule without it.'
   }
   const parts = ruleParts(rule)
   if (typeof parts === 'string') return parts

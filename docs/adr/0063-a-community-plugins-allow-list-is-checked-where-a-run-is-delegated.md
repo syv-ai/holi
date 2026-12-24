@@ -13,7 +13,8 @@ each rule is one line of at most 200 characters. So a manifest with `Edit`, `Bas
 `Edit(.claude/**)`, `Edit(AGENTS.md)` or `Read,Edit` could be approved, while the same rule in a
 Holi or a schedule is refused by the shared check of
 [ADR 0051](0051-one-shared-check-for-allow-rules.md). On Claude Code its runs then started with
-that rule. On Codex the job's own reader (`vaultSandbox`, `agent/main/host/jobs.ts`) refused such
+that rule. On Codex the job's own reader (`vaultSandbox`, now in
+`packages/shared/src/codex-rules.ts`) refused such
 a rule when the job started, and Pi is never given the rules.
 
 `parsePluginManifest` is also what reads a manifest everywhere else: the record of what is
