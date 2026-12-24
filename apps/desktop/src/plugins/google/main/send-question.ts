@@ -9,7 +9,7 @@ import { SEND_GATE } from './seed'
 export type Outgoing = 'send' | 'reply' | 'respond' | 'api'
 
 export type SendQuestion = (
-  ctx: Pick<CapabilityContext, 'asks'>,
+  ctx: Pick<CapabilityContext, 'caller'>,
   outgoing: Outgoing,
 ) => Promise<void>
 
@@ -36,9 +36,25 @@ const refusal = (why: string, fix: string): CapabilityError =>
     `${fix}. Until then the person can do this in Holi's Mail or Calendar; \`holi google draft\` leaves a mail ready for them`,
   )
 
-const FAULTS: Record<string, (file: string) => CapabilityError> = {
+const updateHoli = (): CapabilityError =>
+  refusal(
+    `${SEND_GATE_FILE} is from a newer Holi than the one on this machine`,
+    'ask the person to update Holi',
+  )
+
+const FAULTS: Record<string, (file: string, setting: string) => CapabilityError> = {
+  elsewhere: (root) =>
+    refusal(
+      `the command ran outside ${root}, or in another worktree of it`,
+      `a session that was started in ${root} can run it from that folder; for any other, ask the person to start one there`,
+    ),
   unreadable: (file) =>
     refusal(`${file} cannot be read`, `ask the person to correct ${file}, then ${UPDATE}`),
+  rejected: (file, setting) =>
+    refusal(
+      `Claude Code does not accept ${setting} in ${file}`,
+      `ask the person to correct ${setting} in ${file} or take it out`,
+    ),
   'hooks-off': (file) =>
     refusal(`${file} turns hooks off`, `ask the person to take disableAllHooks out of ${file}`),
   'no-script': (file) =>
@@ -63,22 +79,27 @@ const isAnswer = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object'
 
 export function sendQuestion(call: PluginCtx['call']): SendQuestion {
-  return async ({ asks }, outgoing) => {
-    if (asks !== true)
+  return async ({ caller }, outgoing) => {
+    if (caller?.asks !== true)
       throw new CapabilityError(
         'FORBIDDEN',
         'Holi has no way to ask the person before this agent sends something',
         "do not retry; tell the person, who can do this in Holi's Mail or Calendar. `holi google draft` leaves a mail ready for them",
       )
-    const answer = await call('agent.wiredHook', SEND_GATE).catch(() => null)
-    if (!isAnswer(answer)) throw notChecked()
-    if (answer.wired !== true || typeof answer.script !== 'string')
-      throw FAULTS[String(answer.why)]?.(String(answer.file)) ?? notChecked()
-    const standing = shippedStanding(
-      SEND_GATE_FILE,
-      answer.script.replaceAll('\r\n', '\n'),
-      ASKED_SINCE[outgoing],
+    const { inHoliSession, cwd } = caller
+    const answer = await call('agent.wiredHook', { ...SEND_GATE, inHoliSession, cwd }).catch(
+      () => null,
     )
+    if (!isAnswer(answer)) throw notChecked()
+    const standing =
+      typeof answer.script === 'string'
+        ? shippedStanding(SEND_GATE_FILE, answer.script, ASKED_SINCE[outgoing])
+        : null
+    if (standing === 'newer') throw updateHoli()
+    if (answer.wired !== true || standing === null)
+      throw (
+        FAULTS[String(answer.why)]?.(String(answer.file), String(answer.setting)) ?? notChecked()
+      )
     if (standing === 'not-shipped')
       throw refusal(
         `${SEND_GATE_FILE} is not a version Holi shipped`,

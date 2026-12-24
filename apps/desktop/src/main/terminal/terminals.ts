@@ -1,5 +1,5 @@
 import { defaultShell, shellTitle } from './default-shell'
-import { delimiterFor, readPath, withPath } from '../bin'
+import { delimiterFor, nodeFallbackDir, readPath, withPath } from '../bin'
 import { defaultProbePid, type PidState } from '../process-group'
 import { defaultSpawnPty, nativeLoadHint, signalPty, type PtyProcess, type SpawnPty } from './pty'
 import { defaultIntegrationDir, shellLaunch } from './shell-integration'
@@ -79,10 +79,11 @@ export function shellEnv(
   env.COLORTERM = 'truecolor'
   env.TERM_PROGRAM = 'Holi'
   if (binDir !== null && binDir !== '') {
-    const inherited = readPath(env, platform)
     return withPath(
       env,
-      inherited ? `${binDir}${delimiterFor(platform)}${inherited}` : binDir,
+      [binDir, readPath(env, platform), nodeFallbackDir(binDir, platform)]
+        .filter((dir) => dir !== '')
+        .join(delimiterFor(platform)),
       platform,
     )
   }

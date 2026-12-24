@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { copyFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   cap,
@@ -356,7 +357,14 @@ export const agentMain: MainPlugin = {
           doors: ['ui'],
           params: wiredHookParams,
           run: (_capabilityCtx, hook) =>
-            wiredHook(ctx.root, agentConfigDir(ctx.userData, ctx.remote), hook),
+            wiredHook(
+              ctx.root,
+              {
+                holi: agentConfigDir(ctx.userData, ctx.remote),
+                person: process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
+              },
+              hook,
+            ),
         }),
         ...agentCapabilities({
           sessions: started,

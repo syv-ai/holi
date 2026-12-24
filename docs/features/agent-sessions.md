@@ -341,14 +341,13 @@ bin directory first on `PATH` is what keeps `holi` resolvable in all of them.
 
 **Hooks need a `node`, and a Dock-launched Holi has none on its `PATH`.** Every seeded hook is
 `node "<script>"`, and an app opened from the Dock or Finder has launchd's `PATH`
-(`/usr/bin:/bin:/usr/sbin:/sbin`). Left like that every hook exits 127, which Claude Code counts as
-non-blocking, so the turn signals, the focus context and the Google send gate quietly stop. The
+(`/usr/bin:/bin:/usr/sbin:/sbin`). Left like that the hooks could not start. The
 agent's `PATH` is therefore Holi's bin directory, the inherited `PATH`, the login shell's `PATH`
 (read once at launch with `$SHELL -ilc`, as a terminal would see it, so `gh`, an nvm `node` or
 `claude` are found by name), the usual tool directories for when that read fails (`toolPath`:
 Homebrew's, `~/.local/bin` and so on), and last Holi's own `node` (`bin/fallback/node`,
 written at every launch: the app's executable run with `ELECTRON_RUN_AS_NODE`). A `node` the machine
-has is always found first. The supervisor keeps the environment of the process that started it, so an
+has is always found first. Holi's terminal tabs end their `PATH` with the same folder. The supervisor keeps the environment of the process that started it, so an
 already running one picks this up only after it has exited (it does when idle).
 
 **On Windows the same lookup and launch run under Windows' own names.** None of it changes what

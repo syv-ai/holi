@@ -284,6 +284,28 @@ it('gives only an agent that asks first the CLI that may ask to send', async () 
   await call(A, 'agent.launch', { provider: 'claude', name: 'A', prompt: 'work' })
   const launched = adapters.run.mock.calls.find(([, args]) => args.includes('--bg'))!
   expect(dirname(launched[2].env.HOLI_BIN!)).toBe(codex)
+
+  const dir = await mkdtemp(join(tmpdir(), 'holi-pi-cli-'))
+  const seen = join(dir, 'seen')
+  const rpc = join(dir, 'pi')
+  await writeFile(
+    rpc,
+    `#!/usr/bin/env node
+const fs = require('node:fs')
+fs.writeFileSync(${JSON.stringify(`${seen}.part`)}, process.env.HOLI_BIN)
+fs.renameSync(${JSON.stringify(`${seen}.part`)}, ${JSON.stringify(seen)})
+process.on('SIGTERM', () => process.exit(0))
+process.stdin.resume()
+`,
+  )
+  await chmod(rpc, 0o755)
+  const preset = PRESETS.find(({ id }) => id === 'pi')!
+  await call(A, 'agent.harnessSave', { harness: { ...preset, command: { bin: rpc, args: [] } } })
+  await call(A, 'agent.launch', { provider: 'pi', name: 'A', prompt: 'work', tools: 'none' })
+  await waitForFile(seen)
+  expect(dirname(await readFile(seen, 'utf8'))).toBe(pi)
+  await host.stop(A)
+  await rm(dir, { recursive: true, force: true })
 })
 
 it('serializes overlapping PTY history updates across activations and drains stop A', async () => {

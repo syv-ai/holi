@@ -289,7 +289,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     try {
       const result = await cli.dispatch({
         door: 'cli',
-        asks,
+        caller: { asks, inHoliSession: !machine, cwd: form.get('cwd') },
         remote: targetRemote,
         name: request.name,
         params: request.params,

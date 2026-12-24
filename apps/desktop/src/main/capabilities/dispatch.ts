@@ -1,7 +1,7 @@
 import type { VaultSnapshot } from '@holi/shared'
 import { scanVault, type ScanClaim } from '../vault/vault-store'
 import { CapabilityError } from './error'
-import type { Admit, CapabilityRegistry, CapabilityResult, Door } from './registry'
+import type { Admit, CapabilityRegistry, CapabilityResult, CommandCaller, Door } from './registry'
 import type { CoreServices } from './services'
 
 export interface CapabilityHostDeps {
@@ -21,7 +21,7 @@ export interface CapabilityHostDeps {
 
 interface CapabilityCall {
   door: Exclude<Door, 'app'>
-  asks?: boolean
+  caller?: CommandCaller
   remote: string
   name: string
   params: unknown
@@ -81,7 +81,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
     isCurrent?: () => boolean,
     beforeInvoke?: CapabilityCall['beforeInvoke'],
     finalization?: CapabilityCall['beforeInvoke'],
-    asks?: boolean,
+    caller?: CommandCaller,
   ): Promise<CapabilityResult> {
     const root = await rootOf(remote)
     if (isCurrent && !isCurrent()) throw new Error('the app door is closed')
@@ -101,7 +101,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
       name,
       door,
       {
-        ...(asks === undefined ? {} : { asks }),
+        ...(caller === undefined ? {} : { caller }),
         remote,
         root,
         bundle,
@@ -152,7 +152,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
 
   const openedDoors = new Map<string, object>()
   return {
-    dispatch: async ({ door, asks, remote, name, params, beforeInvoke }, finalization) => {
+    dispatch: async ({ door, caller, remote, name, params, beforeInvoke }, finalization) => {
       if (door !== 'cli' || !docCommands.has(name)) {
         return run(
           door,
@@ -164,7 +164,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
           undefined,
           beforeInvoke,
           finalization,
-          asks,
+          caller,
         )
       }
       const previous = docQueues.get(remote) ?? Promise.resolve()
@@ -185,7 +185,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
           undefined,
           beforeInvoke,
           finalization,
-          asks,
+          caller,
         )
       } finally {
         release()

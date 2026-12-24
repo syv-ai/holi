@@ -221,7 +221,7 @@ only when its user asks, with `holi skills update` or the palette's **Update ski
 when the vault turned on `autoUpdateSkills` ([updates](updates.md)). A file that is exactly a
 version some release shipped is replaced: Holi carries the sha256 of every version of every shipped
 file it has ever shipped (`seed/shipped-history.json`), so an untouched copy is recognised on any
-machine. Any other file is 3-way merged against a base: the text Holi recorded when it wrote the
+machine, also with Windows line ends or without its last newline. Any other file is 3-way merged against a base: the text Holi recorded when it wrote the
 file here (`.holi/state/seed-state.local.json`, machine-local), or, on a machine with no record
 (a clone made elsewhere), the newest version in the vault's git history whose hash is a shipped
 one. A same-line conflict is left as it is with the shipped version (and the base) staged beside it
@@ -350,11 +350,12 @@ Vault path fences and seed ownership follow [canonical path authority](../adr/00
 - `apps/desktop/src/main/vault/seed/`: the seeder (`seed.ts`), its file calls and link rule (`files.ts`), `holi skills update` (`update.ts`),
   every shipped version's hash (`shipped-history.json`, added to by
   `pnpm --filter @holi/desktop shipped-history` whenever a shipped file changes, which a test
-  enforces),
+  enforces; it also sets the `holi-revision` of a file that has one),
   seed folders (`folder.ts`), core's contribution (`core.ts`, `vault/once/AGENTS.md`), and
   `state.ts`: what Holi seeded, the base an update merges from
 - `apps/desktop/src/plugins/agent/main/claude/seed.ts`: the agent's contribution and its `settings.json`
-  fragments; `settings.ts`: the merge
+  fragments; `settings.ts`: the merge; `wired-hook.ts`: whether a hook is in place, and
+  `rejected-settings.ts`: what Claude Code does not accept in a settings file
 - `apps/desktop/src/main/bridge/cli.ts`: the `holi` script, its argv and refusal text;
   `bridge/spill.ts`: long answers to a file; `bridge/server.ts`: `/cli`;
   `apps/desktop/src/plugins/agent/main/claude/routes.ts`: the turn and status-line routes

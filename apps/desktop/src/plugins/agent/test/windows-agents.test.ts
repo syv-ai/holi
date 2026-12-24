@@ -68,7 +68,9 @@ describe('a panel shell’s environment', () => {
   })
 
   it('prepends with a colon elsewhere', () => {
-    expect(shellEnv({ PATH: '/usr/bin' }, '/holi/bin', 'linux').PATH).toBe('/holi/bin:/usr/bin')
+    expect(shellEnv({ PATH: '/usr/bin' }, '/holi/bin', 'linux').PATH).toBe(
+      '/holi/bin:/usr/bin:/holi/bin/fallback',
+    )
   })
 })
 

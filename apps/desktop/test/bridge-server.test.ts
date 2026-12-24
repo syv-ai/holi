@@ -337,7 +337,7 @@ describe('routes and the capability door', () => {
     expect(res).toEqual({ status: 200, body: 'x' })
     expect(dispatch).toHaveBeenCalledWith({
       door: 'cli',
-      asks: true,
+      caller: { asks: true, inHoliSession: true, cwd: null },
       remote: VAULT,
       name: 'store.list',
       params: { bundle: 'A.app', collection: 'items' },
