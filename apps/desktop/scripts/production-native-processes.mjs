@@ -164,7 +164,7 @@ const REPORT_LIMIT = 8 * 1024 * 1024
 const REPORT_TIMEOUT = 10_000
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
-export async function preparePiProcessBinding({ root, executable, script, config }) {
+export async function preparePiProcessBinding({ root, executable, script, config, mode = 'pty' }) {
   if (process.platform !== 'linux') throw new Error('Pi process binding requires Linux')
   const version = process.versions.node.split('.').map(Number)
   if (
@@ -231,7 +231,10 @@ export async function preparePiProcessBinding({ root, executable, script, config
   }
   const bind = async ({ ppid, cwd, conversation, signal }) => {
     signal.throwIfAborted()
-    if (!uuidPattern.test(conversation)) throw new Error('Invalid Pi conversation id')
+    if (mode === 'pty' && !uuidPattern.test(conversation))
+      throw new Error('Invalid Pi conversation id')
+    if (mode === 'rpc' && conversation !== undefined)
+      throw new Error('Pi RPC binding does not accept a preset conversation id')
     const expectedCwd = await realpath(cwd)
     if (
       original &&
@@ -308,7 +311,11 @@ export async function preparePiProcessBinding({ root, executable, script, config
       candidate.ppid !== ppid ||
       candidate.sid !== candidate.pid ||
       candidate.group !== candidate.pid ||
-      !candidate.stdin?.startsWith('/dev/pts/') ||
+      (mode === 'pty'
+        ? !candidate.stdin?.startsWith('/dev/pts/')
+        : mode === 'rpc'
+          ? !/^socket:\[\d+\]$/.test(candidate.stdin) || candidate.tty !== 0
+          : true) ||
       candidate.networkNamespace !== (await readlink('/proc/self/ns/net'))
     )
       throw new Error('Pi process is not an eligible app child')
@@ -359,11 +366,14 @@ export async function preparePiProcessBinding({ root, executable, script, config
           const afterInfo = await file.stat()
           if (
             size > REPORT_LIMIT ||
-            afterInfo.size !== size ||
+            afterInfo.size > REPORT_LIMIT ||
+            afterInfo.size < size ||
             afterInfo.ino !== info.ino ||
             afterInfo.nlink !== 1
           )
             throw new Error('Unsafe Pi diagnostic report')
+          if (afterInfo.size > size)
+            throw Object.assign(new Error('Pi diagnostic report still growing'), { code: 'EAGAIN' })
           report = JSON.parse(Buffer.concat(chunks).toString('utf8'))
         } finally {
           await file.close()
@@ -391,9 +401,28 @@ export async function preparePiProcessBinding({ root, executable, script, config
       throw new Error('Pi diagnostic command did not verify')
     const sessionAt = args.indexOf('--session-id', expected.length)
     if (
-      sessionAt < 0 ||
-      args[sessionAt + 1] !== conversation ||
-      args.filter((arg) => arg === '--session-id').length !== 1
+      mode === 'rpc' &&
+      (args[expected.length] !== '--mode' ||
+        args[expected.length + 1] !== 'rpc' ||
+        args.includes('--session-id') ||
+        args.includes('--preset-ignored-fixture') ||
+        ![
+          '--no-tools',
+          '--no-extensions',
+          '--no-skills',
+          '--no-prompt-templates',
+          '--no-context-files',
+          '--no-mcp',
+          '--no-approve',
+        ].every((flag) => args.includes(flag)))
+    )
+      throw new Error('Pi RPC mode did not verify')
+    if (
+      mode === 'pty' &&
+      (args.includes('--mode') ||
+        sessionAt < 0 ||
+        args[sessionAt + 1] !== conversation ||
+        args.filter((arg) => arg === '--session-id').length !== 1)
     )
       throw new Error('Pi conversation did not verify')
     if (report.environmentVariables !== undefined) throw new Error('Pi report contains environment')
