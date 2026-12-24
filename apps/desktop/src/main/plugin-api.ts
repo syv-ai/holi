@@ -229,6 +229,8 @@ export {
   stringParam,
 } from './capabilities/params'
 export { seedFolder } from './vault/seed/folder'
+export { leadsToFile, SeedFileError, updateSeedFile } from './vault/seed/files'
+export { mergedFileInUse } from './vault/seed/seed'
 export {
   jsonFileStore,
   JsonFileUnreadableError,

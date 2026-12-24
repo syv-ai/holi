@@ -201,7 +201,7 @@ core's `.gitignore` gets its `*.local.*` line, line-wise, before anything else i
   `worktree.bgIsolation: "none"` (so sessions edit the vault rather than a worktree of it) and the
   inline `statusLine`. Everything else stays, apart from what a fragment retires by name. A vault turns a default back by setting it here or
   in `settings.local.json`; Claude Code's `/config` writes user settings, which a project value
-  outranks. Malformed JSON is left alone. So is a merged file that is
+  outranks. Malformed JSON is left alone, and the console says that Holi's hooks and rules are not wired there. So is a merged file that is
   there but cannot be read (no permission, text that is not UTF-8, or a folder at its path): the failure goes to the console and the rest is seeded
   ([ADR 0078](../adr/0078-an-unreadable-gitignore-stops-managed-commits.md)).
 
@@ -210,9 +210,9 @@ it. Nothing is read or written through a link that leads out of the vault, to a 
 local or secret path, `.holi/state`, `.git`, `node_modules`) or to nothing, nor through a linked file
 whose target git ignores. When `.claude/settings.json` is such a link it stays, and Holi's hooks and
 permission rules go into `.claude/settings.local.json` on each machine, so the person's rules and the
-send gate both apply; Holi's default keys are left out. At `.gitignore` the link stays, and autosave
-pauses. With `.claude` itself such a link, Holi wires nothing there, the send gate included. Each such
-link is logged once per run of the app
+send gate both apply. Of Holi's default keys only `disableClaudeAiConnectors` goes in; the others are
+left out. A `.gitignore` that is a link stays one, wherever it leads, and autosave pauses. With `.claude` itself such a link, Holi wires nothing there, the send gate included. Each such
+link is logged once per run of the app, with the reason
 ([ADR 0080](../adr/0080-seeding-stays-inside-the-vault.md)).
 
 **Updating skills and hooks**. A Holi release may ship newer versions; they reach a vault

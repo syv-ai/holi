@@ -1,15 +1,38 @@
 import { createHash } from 'node:crypto'
-import type { SettingsFragment } from '../../../../main/plugin-api'
+import { SeedFileError, type SettingsFragment } from '../../../../main/plugin-api'
+
+export const SETTINGS = '.claude/settings.json'
+export const LOCAL_SETTINGS = '.claude/settings.local.json'
 
 export const hookScript = (script: string) => `.claude/hooks/${script}.mjs`
 
 export const hookCommand = (script: string, args: string[] = []) =>
   [`node "$CLAUDE_PROJECT_DIR/${hookScript(script)}"`, ...args].join(' ')
 
-type Json = Record<string, unknown>
+export type Json = Record<string, unknown>
 
-const isObject = (value: unknown): value is Json =>
+export const isObject = (value: unknown): value is Json =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
+
+function settingsIn(text: string | null): Json | null {
+  if (text === null || text.trim() === '') return {}
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return isObject(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+export function readSettings(rel: string, text: string | null): Json {
+  const settings = settingsIn(text)
+  if (settings === null)
+    throw new SeedFileError(
+      rel,
+      "is not a JSON object, so Holi's hooks and permission rules are not wired there, nor the question before an agent sends mail",
+    )
+  return settings
+}
 
 function fillAbsent(target: Json, base: Json): void {
   for (const [key, value] of Object.entries(base)) {
@@ -63,16 +86,8 @@ export function mergeClaudeSettings(
   has: (rel: string) => boolean,
   read: (rel: string) => string | null = () => null,
 ): string | null {
-  let settings: Json = {}
-  if (existing !== null && existing.trim() !== '') {
-    try {
-      const parsed: unknown = JSON.parse(existing)
-      if (!isObject(parsed)) return null
-      settings = parsed
-    } catch {
-      return null
-    }
-  }
+  const settings = settingsIn(existing)
+  if (settings === null) return null
   const before = JSON.stringify(settings)
 
   removeRetired(settings, fragments, read)

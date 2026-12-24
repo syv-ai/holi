@@ -1,13 +1,15 @@
 import { SCRATCHPAD_PATH, VAULT_MARKER_FILE } from '@holi/shared'
 import {
+  askGitOnce,
   createSeedFile,
+  isBehindRefusedLink,
   isRefusedLink,
   leadsToFile,
-  readSeedFile,
-  sayLinkOnce,
+  leaveRefused,
+  readSeedText,
   seedEntryExists,
-  skipLinked,
   writeSeedFile,
+  type AskGit,
 } from './files'
 import { readSeedState, recordPlugins, recordRelease, recordSeeded } from './state'
 import type { MergeFile, SeedContribution, SeedResult } from './types'
@@ -74,11 +76,20 @@ export function shippedFiles(contributions: readonly SeedContribution[]): [strin
   return tables(contributions).shipped.map(([rel, content]) => [rel, content])
 }
 
-const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+type Beside = { path: string; merge: MergeFile }
 
-async function readText(root: string, rel: string): Promise<string | null> {
-  const bytes = await readSeedFile(root, rel)
-  return bytes === null ? null : utf8.decode(bytes)
+const besideOf = (contributions: readonly SeedContribution[], rel: string): Beside | undefined =>
+  contributions.find((c) => c.besideLink?.[rel] !== undefined)?.besideLink?.[rel]
+
+export async function mergedFileInUse(
+  root: string,
+  contributions: readonly SeedContribution[],
+  rel: string,
+  askGit?: AskGit,
+): Promise<string> {
+  const beside = besideOf(contributions, rel)
+  if (beside === undefined || !(await isBehindRefusedLink(root, rel, askGit))) return rel
+  return beside.path
 }
 
 export async function runMerges(
@@ -87,39 +98,32 @@ export async function runMerges(
   pending: ReadonlySet<string> = new Set(),
 ): Promise<string[]> {
   const written: string[] = []
-  const read = (rel: string) => readText(root, rel).catch(() => null)
+  const askGit = askGitOnce(root)
+  const read = (rel: string) => readSeedText(root, rel, askGit).catch(() => null)
   const has = async (rel: string) =>
     pending.has(rel) ||
-    (await readText(root, rel).then(
+    (await readSeedText(root, rel, askGit).then(
       (text) => text !== null,
       (error: unknown) => isRefusedLink(error) && leadsToFile(root, rel),
     ))
-  const run = async (
-    rel: string,
-    merge: MergeFile,
-    fragments: readonly unknown[],
-  ): Promise<'done' | 'link'> => {
-    let onDisk: string | null
-    try {
-      onDisk = await readText(root, rel)
-    } catch (error) {
-      if (isRefusedLink(error)) {
-        sayLinkOnce(root, error)
-        return 'link'
-      }
-      console.error(`[seed] ${rel} could not be read and is left as it is:`, error)
-      return 'done'
-    }
-    const next = await merge(onDisk, fragments, has, read)
-    if (next !== null && (await skipLinked(root, () => writeSeedFile(root, rel, next))))
-      written.push(rel)
-    return 'done'
-  }
   for (const [rel, merge] of tables(contributions).merged) {
     const fragments = contributions.flatMap((c) => c.fragments?.[rel] ?? [])
-    if ((await run(rel, merge, fragments)) === 'done') continue
-    const beside = contributions.find((c) => c.besideLink?.[rel] !== undefined)?.besideLink?.[rel]
-    if (beside !== undefined) await run(beside.path, beside.merge, fragments)
+    const at = await mergedFileInUse(root, contributions, rel, askGit)
+    const mergeAt = at === rel ? merge : besideOf(contributions, rel)!.merge
+    await leaveRefused(root, async () => {
+      let onDisk: string | null
+      try {
+        onDisk = await readSeedText(root, at, askGit)
+      } catch (error) {
+        if (isRefusedLink(error)) throw error
+        console.error(`[seed] ${at} could not be read and is left as it is:`, error)
+        return
+      }
+      const next = await mergeAt(onDisk, fragments, has, read)
+      if (next === null) return
+      await writeSeedFile(root, at, next)
+      written.push(at)
+    })
   }
   return written
 }
@@ -132,7 +136,7 @@ export async function ensureSeeded(
 ): Promise<SeedResult> {
   const { once, shipped } = tables(contributions)
   let creating = false
-  await skipLinked(root, async () => {
+  await leaveRefused(root, async () => {
     creating = !(await seedEntryExists(root, VAULT_MARKER_FILE))
   })
   const baseline = (await readSeedState(root)).plugins
@@ -143,7 +147,7 @@ export async function ensureSeeded(
   const toShip: [string, string][] = []
   for (const [rel, content, id] of shipped) {
     if (!creating && !turnedOn.has(id)) continue
-    await skipLinked(root, async () => {
+    await leaveRefused(root, async () => {
       if (!(await seedEntryExists(root, rel))) toShip.push([rel, content])
     })
   }
@@ -151,7 +155,7 @@ export async function ensureSeeded(
   const written = await runMerges(root, contributions, new Set(toShip.map(([rel]) => rel)))
 
   for (const [rel, content] of once) {
-    await skipLinked(root, async () => {
+    await leaveRefused(root, async () => {
       if (await seedEntryExists(root, rel)) return
       if (rel !== SCRATCHPAD_PATH) await writeSeedFile(root, rel, content)
       else if (!(await createSeedFile(root, rel, content))) return
@@ -161,7 +165,7 @@ export async function ensureSeeded(
 
   let shippedAny = false
   for (const [rel, content] of toShip) {
-    await skipLinked(root, async () => {
+    await leaveRefused(root, async () => {
       if (await seedEntryExists(root, rel)) return
       await writeSeedFile(root, rel, content)
       await recordSeeded(root, rel, content)

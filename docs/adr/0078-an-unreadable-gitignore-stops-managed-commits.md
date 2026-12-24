@@ -1,6 +1,6 @@
 # 0078: An unreadable .gitignore is left alone and stops autosave
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 
 ## Context
@@ -54,7 +54,8 @@ For pulls while autosave is stopped, with uncommitted edits in the tree:
 Holi's lines in `.git/info/exclude`, no autosave until git can use the file, and fast-forward pulls.
 
 Seeding leaves a merged file it cannot read as it is, logs the failure to the console and seeds the
-rest (`runMerges` in `apps/desktop/src/main/vault/seed/seed.ts`).
+rest (`runMerges` in `apps/desktop/src/main/vault/seed/seed.ts`). A `.gitignore` that is a link is left
+as it is too, wherever it leads ([ADR 0080](0080-seeding-stays-inside-the-vault.md)).
 
 Every open adds Holi's lines to the clone's `.git/info/exclude`
 (`apps/desktop/src/main/vault/ignore-rules.ts`) and keeps what is there. The file is never synced

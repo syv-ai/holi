@@ -1,11 +1,12 @@
 import { merge3 } from '@holi/shared'
 import { tryGit } from '../../git'
 import {
+  askGitOnce,
   isBehindRefusedLink,
-  LINK_NOT_FOLLOWED,
   readSeedFile,
   removeSeedFile,
   writeSeedFile,
+  type AskGit,
 } from './files'
 import { runMerges, shippedFiles } from './seed'
 import shippedHistory from './shipped-history.json'
@@ -46,8 +47,8 @@ async function baseFromGit(root: string, rel: string): Promise<string | null> {
   return null
 }
 
-const readShipped = (root: string, rel: string): Promise<string | null> =>
-  readSeedFile(root, rel).then(
+const readShipped = (root: string, rel: string, askGit?: AskGit): Promise<string | null> =>
+  readSeedFile(root, rel, askGit).then(
     (bytes) => bytes?.toString('utf8') ?? null,
     () => null,
   )
@@ -76,15 +77,16 @@ export async function updateShipped(
     linked: [],
   }
   const state = await readSeedState(root)
+  const askGit = askGitOnce(root)
   const only = opts.only === undefined ? null : new Set(opts.only)
 
   for (const [rel, shipped] of shippedFiles(contributions)) {
-    if (await isBehindRefusedLink(root, rel)) {
+    if (await isBehindRefusedLink(root, rel, askGit)) {
       report.linked.push(rel)
       continue
     }
     if (only !== null && !only.has(rel)) continue
-    const onDisk = await readShipped(root, rel)
+    const onDisk = await readShipped(root, rel, askGit)
     const record = state.files[rel]
     let write: string | null = null
     const pending = await isStaged(root, rel, 'shipped')
@@ -146,14 +148,15 @@ export async function shippedStatus(
   contributions: readonly SeedContribution[],
 ): Promise<{ pending: string[]; linked: string[] }> {
   const state = await readSeedState(root)
+  const askGit = askGitOnce(root)
   const pending: string[] = []
   const linked: string[] = []
   for (const [rel, shipped] of shippedFiles(contributions)) {
-    if (await isBehindRefusedLink(root, rel)) {
+    if (await isBehindRefusedLink(root, rel, askGit)) {
       linked.push(rel)
       continue
     }
-    const onDisk = await readShipped(root, rel)
+    const onDisk = await readShipped(root, rel, askGit)
     if (onDisk === shipped) continue
     const record = state.files[rel]
     if (onDisk === null) {
@@ -167,7 +170,7 @@ export async function shippedStatus(
 }
 
 export const describeLinked = (count: number): string =>
-  `${count === 1 ? '1 file is left as it is, because it is' : `${count} files are left as they are, because they are`} reached through ${LINK_NOT_FOLLOWED}.`
+  `${count === 1 ? '1 file is left as it is, because it is' : `${count} files are left as they are, because they are`} behind a link that Holi does not follow.`
 
 export function describeUpdate(report: UpdateReport, sessionStarted: boolean): string {
   const parts = [

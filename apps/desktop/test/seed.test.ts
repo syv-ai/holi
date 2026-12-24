@@ -10,6 +10,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -48,7 +49,10 @@ import { HELD_BACK_FILE, partitionBySize, writeHeldBackFile } from '../src/main/
 import { createBridgeServer } from '../src/main/bridge/server'
 import { registerAgentRoutes } from '../src/plugins/agent/main/claude/routes'
 import { ensureSeeded as ensureSeededWith, shippedFiles } from '../src/main/vault/seed/seed'
+import { isBehindRefusedLink } from '../src/main/vault/seed/files'
+import { vaultCapabilities } from '../src/main/capabilities/vault-caps'
 import {
+  describeUpdate,
   shippedStatus as statusWith,
   stagedPath,
   updateShipped as updateWith,
@@ -1456,7 +1460,11 @@ describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', 
         deny: expect.arrayContaining(['Bash(rm:*)']),
       })
       expect(JSON.stringify(local)).not.toContain('MARK')
-      expect(Object.keys(local).sort()).toEqual(['hooks', 'permissions'])
+      expect(Object.keys(local).sort()).toEqual([
+        'disableClaudeAiConnectors',
+        'hooks',
+        'permissions',
+      ])
       expect(log).toHaveBeenCalledTimes(1)
 
       await ensureSeeded(root)
@@ -1478,12 +1486,124 @@ describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', 
     })
   })
 
-  it.each([
-    ['outside', async () => join(await tempDir(), 'elsewhere', 'settings.json')],
-    ['in the vault', async () => 'nothing.json'],
-  ])('wires the gate beside a settings.json link to nothing %s', async (_, target) => {
+  it('stays a link at .gitignore when it leads to an ordinary file in the vault', async () => {
     const root = await repo()
-    await link(root, SETTINGS, await target())
+    await writeFile(join(root, 'rules'), 'mine/\n')
+    await link(root, GITIGNORE, 'rules')
+
+    expect((await ensureSeeded(root)).written).not.toContain(GITIGNORE)
+
+    expect((await lstat(join(root, GITIGNORE))).isSymbolicLink()).toBe(true)
+    expect(await readFile(join(root, 'rules'), 'utf8')).toBe('mine/\n')
+  })
+
+  it('keeps what the local settings say about connectors, and their mode', async () => {
+    const root = await repo()
+    await link(root, SETTINGS, join(await tempDir(), 'settings.json'))
+    await writeFile(join(root, LOCAL_SETTINGS), '{"disableClaudeAiConnectors":false}')
+    await chmod(join(root, LOCAL_SETTINGS), 0o600)
+
+    await ensureSeeded(root)
+
+    const local = await localSettings(root)
+    expect(local.disableClaudeAiConnectors).toBe(false)
+    expect(gateOf(local.hooks.PreToolUse)).toBeDefined()
+    expect((await lstat(join(root, LOCAL_SETTINGS))).mode & 0o777).toBe(0o600)
+  })
+
+  it.each([
+    ['a trailing comma', '{"env":{},}'],
+    ['a comment', '{} // mine'],
+    ['a byte order mark', '\uFEFF{}'],
+    ['a list', '[]'],
+  ])('leaves local settings with %s as they are, and says so once', async (_, text) => {
+    const root = await repo()
+    await link(root, SETTINGS, join(await tempDir(), 'settings.json'))
+    await writeFile(join(root, LOCAL_SETTINGS), text)
+
+    await ensureSeeded(root)
+    await ensureSeeded(root)
+
+    expect(await readFile(join(root, LOCAL_SETTINGS), 'utf8')).toBe(text)
+    expect(log.mock.calls.filter(([line]) => String(line).includes(LOCAL_SETTINGS))).toHaveLength(1)
+  })
+
+  it('gives each cause its own reason', async () => {
+    const causes: ((root: string) => Promise<unknown>)[] = [
+      async (root) => {
+        const outside = join(await tempDir(), 'settings.json')
+        await writeFile(outside, '{}')
+        await link(root, SETTINGS, outside)
+      },
+      (root) => link(root, SETTINGS, 'nothing.json'),
+      (root) => link(root, SETTINGS, '../.env'),
+      (root) => writeFile(join(root, '.git', 'info', 'exclude'), 'shared.json\n'),
+      (root) => writeFile(join(root, '.git', 'index'), 'damaged'),
+      (root) => link(root, GITIGNORE, 'shared.json'),
+    ]
+    for (const spoil of causes) {
+      const root = await repo()
+      await writeFile(join(root, '.env'), '{}')
+      await writeFile(join(root, 'shared.json'), '{}')
+      await link(root, SETTINGS, '../shared.json')
+      await spoil(root)
+      expect(await isBehindRefusedLink(root, SETTINGS)).toBe(true)
+    }
+    expect(new Set(log.mock.calls.map(([line]) => line)).size).toBe(causes.length)
+  })
+
+  it('follows a linked file when there is no .gitignore, not when it is a folder', async () => {
+    const root = await repo()
+    await writeFile(join(root, 'shared.json'), TARGET_TEXT)
+    await link(root, SETTINGS, '../shared.json')
+    expect(await isBehindRefusedLink(root, SETTINGS)).toBe(false)
+
+    await mkdir(join(root, GITIGNORE))
+    expect(await isBehindRefusedLink(root, SETTINGS)).toBe(true)
+  })
+
+  it('names the topmost linked folder once, whatever is below it', async () => {
+    const root = await repo()
+    await link(root, '.claude', await tempDir())
+
+    await ensureSeeded(root)
+    await shippedStatus(root)
+
+    expect(log).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks git for the tracked files once in a run, however many files are links', async () => {
+    const root = await repo()
+    await ensureSeeded(root)
+    await mkdir(join(root, 'store'))
+    for (const [i, rel] of Object.keys(SHIPPED_FILES).entries()) {
+      await rename(join(root, rel), join(root, 'store', `${i}`))
+      await symlink(join(root, 'store', `${i}`), join(root, rel))
+    }
+    const trace = join(await tempDir(), 'trace')
+    vi.stubEnv('GIT_TRACE', trace)
+    try {
+      expect(await shippedStatus(root)).toEqual({ pending: [], linked: [] })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    const calls = (await readFile(trace, 'utf8')).split('\n')
+    expect(calls.filter((line) => line.includes('git ls-files'))).toHaveLength(1)
+  })
+
+  it.each([
+    ['nothing outside', async () => join(await tempDir(), 'elsewhere', 'settings.json')],
+    ['nothing in the vault', async () => 'nothing.json'],
+    [
+      'a folder in the vault',
+      async (root: string) => {
+        await mkdir(join(root, 'folder'))
+        return '../folder'
+      },
+    ],
+  ])('wires the gate beside a settings.json link to %s', async (_, target) => {
+    const root = await repo()
+    await link(root, SETTINGS, await target(root))
 
     await ensureSeeded(root)
 
@@ -1721,6 +1841,34 @@ describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', 
       expect((await lstat(join(root, SKILL))).isSymbolicLink()).toBe(true)
       expect(await readFile(target, 'utf8')).toBe(TARGET_TEXT)
       expect(await readdir(dirname(join(root, SKILL)))).not.toContain('SKILL.shipped.local.md')
+    })
+
+    it('says how many files a link kept from it', () => {
+      const none = {
+        updated: [],
+        added: [],
+        merged: [],
+        conflicts: [],
+        current: [],
+        deleted: [],
+        linked: [],
+      }
+      const linked = [SKILL, GATE, SETTINGS]
+      const said = describeUpdate({ ...none, linked }, false)
+      expect(said).toContain(String(linked.length))
+      expect(said).not.toContain(describeUpdate(none, false))
+      const both = describeUpdate({ ...none, updated: [SKILL], linked }, false)
+      expect(both).toContain(describeUpdate({ ...none, updated: [SKILL] }, false))
+      expect(both).toContain(said)
+    })
+
+    it('is told by holi skills status, file by file', () => {
+      const { text } = vaultCapabilities({} as never)['skills.status']
+      const status = { pending: [], linked: [], release: null, autoUpdate: false }
+      const linked = [SKILL, GATE]
+      const said = text!({ ...status, linked } as never)
+      for (const rel of linked) expect(said).toContain(rel)
+      expect(said).not.toContain(text!(status as never))
     })
 
     it('takes no record from a state file that is a link out of the vault', async () => {

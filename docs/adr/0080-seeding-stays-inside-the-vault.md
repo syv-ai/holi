@@ -1,6 +1,6 @@
 # 0080: Seeding stays inside the vault
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 
 ## Context
@@ -43,32 +43,45 @@ folder can hold much that Holi knows nothing of.
 
 ## Decision
 
-`apps/desktop/src/main/vault/seed/files.ts` holds every file call of seeding, and the step that turns
-a linked `.gitignore` into a file ([ADR 0078](0078-an-unreadable-gitignore-stops-managed-commits.md))
-uses it too. `resolveRelative` says whether a path stays in the vault, and `exactPath` whether the
-place it leads to is free of links.
+`apps/desktop/src/main/vault/seed/files.ts` holds every file call of seeding. `resolveRelative` says
+whether a path stays in the vault, and `exactPath` whether the place it leads to is free of links.
 
 **A link is followed when it leads to an ordinary place in the vault.** It is not followed when it
 leads out of the vault, to a local or secret path, to `.holi/state`, into `.git` or `node_modules`, or
-to nothing. A linked file is not followed either when git ignores its target. The rule judges where a
-link leads. A file that is no link keeps its own name's standing, so the seed state and the staged
-copies, which are local by name, work below a linked folder too.
+to nothing. A linked file is not followed either when it leads to something other than a file, or when
+git ignores its target. The rule judges where a link leads. A file that is no link keeps its own
+name's standing, so the seed state and the staged copies, which are local by name, work below a linked
+folder too.
 
 **No answer from git counts as ignored.** That covers a git command that fails and a root `.gitignore`
 that git cannot use. On macOS git is asked with the name as the disk spells it and in composed form,
-since git compares the composed one there.
+since git compares the composed one there. One pass over the merged files, or over the shipped ones,
+asks git for its tracked files once, and about each target once.
+
+**`.gitignore` is never followed through a link**, also not to an ordinary file in the vault. Git does
+not follow it there, so autosave is paused already
+([ADR 0078](0078-an-unreadable-gitignore-stops-managed-commits.md)). The link stays until a person
+corrects it: merging would replace it, which is the change nobody asked for that ADR 0078 rejects, and
+autosave would resume. Holi's own lines are in `.git/info/exclude` anyway.
 
 **A write replaces the entry and never writes to a link's target.** Only the folder above is
-resolved.
+resolved. The new file has the permissions of the one it replaces. `writeAtomic` does that for every
+caller: none of them means to open a file to more people by editing it.
 
 **A merged file that is a link seeding does not follow stays as it is.** Its owner can name a second
 file for that case in `besideLink`. The agent names `.claude/settings.local.json` for
 `.claude/settings.json`: Holi's hooks and permission rules are merged there. Claude Code follows the
 link itself and joins the lists of both files, and `deny` comes before `ask` before `allow` whichever
-file a rule is in. So the person's rules and Holi's both apply. The local file is never committed;
-each machine that opens the vault gets its own. Holi's other settings are left out, since the local
-file outranks the linked one and would override the person's values. `.gitignore` names no second file,
-and autosave pauses with the reason as ADR 0078 has it.
+file a rule is in. So the person's rules and Holi's both apply. Holi never commits the local file;
+each machine that opens the vault gets its own. Holi's defaults are left out, since the local file
+outranks the linked one and would override the person's values. The exception is
+`disableClaudeAiConnectors`: the send hook does not cover those connectors, and Claude Code goes by a
+`true` in any settings file. So it also overrides a `false` in the linked file; a `false` in the local
+file is kept.
+
+`mergedFileInUse` in `apps/desktop/src/main/vault/seed/seed.ts` answers which of the two files Holi
+uses. Seeding asks it, and so does the memory setting, which adds and removes one hook. Turning memory
+off removes the hook from both files, since the local one outlives the link.
 
 **Below a linked folder that seeding does not follow, nothing is written.** The rest is seeded. When
 `.holi` is such a folder, the vault counts as existing, so opening it writes no shipped file.
@@ -79,8 +92,9 @@ the new version would have an agent merge the target's text into the vault. `hol
 Settings and the summary of an update count these files, and the release is not recorded as complete,
 also for an update on open.
 
-**A link that is not followed is logged once per run of the app**, by the topmost folder or file that is
-refused.
+**A link that is not followed is logged once per run of the app for each reason**, by the topmost folder
+or file that is refused. The line gives the reason. A settings file that is not a JSON object is logged
+the same way, and the line says that Holi's hooks and permission rules are not wired there.
 
 **A hook is wired when its script is there, also through a linked hooks folder.** That asks only
 whether a file exists.
@@ -90,16 +104,22 @@ and before the folder is made, the temporary file is written and the rename.
 
 ## Consequences
 
-While `.claude/settings.json` is such a link, defaults such as the status line and
-`worktree.bgIsolation` are missing unless the person's file sets them. Once a real file is there,
-the next open merges into it, and what Holi wrote in the local file stays until a person removes it.
-A rule a later release retires is then not removed from the local file.
+While `.claude/settings.json` is such a link, these defaults are missing unless the person's file sets
+them: `autoMemoryEnabled`, `awaySummaryEnabled`, `promptSuggestionEnabled`, `statusLine`,
+`worktree.bgIsolation` and `skillOverrides`. Without the first, Claude Code may keep its own memory
+beside the vault's. Turning memory off in Holi does not reach a hook that the linked file itself has.
+
+Once a real file is there, the next open merges into it, and what Holi wrote in the local file stays
+until a person removes it, apart from the memory hook when memory is off. A rule a later release retires
+is then not removed from the local file.
 
 With `.claude` a link out of the vault, Holi wires neither the send hook nor its `ask` rules. What
 that folder's own settings say applies. The same holds when `.claude/settings.json` and
-`.claude/settings.local.json` are both such links. If only the hooks folder is one, the `ask` rules
-are in place and the hook runs when that folder has the script. Once a real folder is there, the next
-open merges the settings and **Update skills** brings the shipped files.
+`.claude/settings.local.json` are both such links, also when the local one leads to another local
+file. It holds too when `settings.json` is such a link and the local file cannot be read or is not a
+JSON object, and when a real `settings.json` is damaged like that. If only the hooks folder is such a
+link, the `ask` rules are in place and the hook runs when that folder has the script. Once a real
+folder is there, the next open merges the settings and **Update skills** brings the shipped files.
 
 With `.holi/state` such a link there is no seed state. A plugin turned on later does not get its
 scripts until **Update skills** runs, and an update brings back shipped files the vault deleted.
@@ -108,7 +128,9 @@ Known limits:
 
 - Node cannot open a file relative to an open folder, so a link that comes and goes between two
   checks is not seen, as in ADR 0065.
+- Claude Code saves its own rules to the local file. One saved between Holi's read and its write is
+  lost.
 - A hard link is a regular file and is read like one.
 - Only the root `.gitignore` is checked for being usable, not one in a folder.
 - A target in a second git repository inside the vault counts as ordinary.
-- Only seeding follows this rule. Other code that reads vault files has its own.
+- Only seeding and the memory setting follow this rule. Other code that reads vault files has its own.

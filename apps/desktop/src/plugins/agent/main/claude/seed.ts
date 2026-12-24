@@ -6,7 +6,7 @@ import {
   type SeedContribution,
   type SettingsFragment,
 } from '../../../../main/plugin-api'
-import { hookScript, mergeClaudeSettings } from './settings'
+import { hookScript, LOCAL_SETTINGS, mergeClaudeSettings, readSettings, SETTINGS } from './settings'
 import { SCRATCHPAD_GUIDANCE_HOOK } from '../scratchpad-guidance'
 
 const folder = seedFolder(
@@ -17,9 +17,6 @@ const folder = seedFolder(
     exhaustive: true,
   }),
 )
-
-const SETTINGS = '.claude/settings.json'
-const LOCAL_SETTINGS = '.claude/settings.local.json'
 
 const LEGACY_STATUS_LINE = [
   'input=$(cat)',
@@ -59,8 +56,10 @@ const OFF_SKILLS = [
   'schedule',
 ]
 
+const CONNECTORS_OFF = { disableClaudeAiConnectors: true }
+
 const SETTINGS_BASE = {
-  disableClaudeAiConnectors: true,
+  ...CONNECTORS_OFF,
   autoMemoryEnabled: false,
   awaySummaryEnabled: false,
   promptSuggestionEnabled: false,
@@ -161,6 +160,7 @@ export const agentSettings = (
 
 const mergeWith =
   (
+    rel: string,
     settingsFrom: (
       existing: string | null,
       fragments: readonly SettingsFragment[],
@@ -169,6 +169,7 @@ const mergeWith =
     ) => string | null,
   ): MergeFile =>
   async (existing, fragments, has, read) => {
+    readSettings(rel, existing)
     const all = fragments as SettingsFragment[]
     const present = new Set<string>()
     for (const hook of all.flatMap((f) => f.hooks ?? [])) {
@@ -194,12 +195,12 @@ export const claudeSeed: SeedContribution = {
   once: folder.once,
   shipped: folder.shipped,
   fragments: { [SETTINGS]: [AGENT_SETTINGS] },
-  merge: { [SETTINGS]: mergeWith(agentSettings) },
+  merge: { [SETTINGS]: mergeWith(SETTINGS, agentSettings) },
   besideLink: {
     [SETTINGS]: {
       path: LOCAL_SETTINGS,
-      merge: mergeWith((existing, fragments, has, read) =>
-        mergeClaudeSettings(existing, {}, fragments, has, read),
+      merge: mergeWith(LOCAL_SETTINGS, (existing, fragments, has, read) =>
+        mergeClaudeSettings(existing, CONNECTORS_OFF, fragments, has, read),
       ),
     },
   },

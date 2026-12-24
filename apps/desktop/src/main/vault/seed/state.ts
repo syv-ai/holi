@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { compareVersions } from '@holi/shared'
-import { readSeedFile, skipLinked, writeSeedFile } from './files'
+import { readSeedFile, leaveRefused, writeSeedFile } from './files'
 
 /** @public */
 export const SEED_STATE_FILE = '.holi/state/seed-state.local.json'
@@ -51,7 +51,7 @@ export async function readSeedState(root: string): Promise<SeedState> {
 }
 
 async function writeSeedState(root: string, state: SeedState): Promise<void> {
-  await skipLinked(root, () =>
+  await leaveRefused(root, () =>
     writeSeedFile(root, SEED_STATE_FILE, JSON.stringify(state, null, 2) + '\n'),
   )
 }

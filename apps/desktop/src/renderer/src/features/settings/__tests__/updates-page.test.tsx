@@ -128,6 +128,25 @@ test("the vault's skills update on request, and Update skills automatically is c
   )
 })
 
+test('the skills row counts the files a link keeps from an update', async () => {
+  const partsWith = async (linked: string[]) => {
+    run.mockResolvedValue({ pending: [], linked, release: '0.5.0', autoUpdate: false })
+    const { unmount } = render(
+      <Provider store={setup()}>
+        <UpdatesPage />
+      </Provider>,
+    )
+    const row = (await screen.findByText(/by Holi 0\.5\.0/)).closest('[data-slot=field]')!
+    const parts = ['field-label', 'field-description'].map(
+      (slot) => row.querySelector(`[data-slot=${slot}]`)!.textContent,
+    )
+    unmount()
+    return parts
+  }
+  for (const part of await partsWith([])) expect(part).not.toContain('3')
+  for (const part of await partsWith(['a.mjs', 'b.mjs', 'c.mjs'])) expect(part).toContain('3')
+})
+
 test('the account menu offers the update, with a dot on the avatar', async () => {
   const user = userEvent.setup()
   const store = setup()
