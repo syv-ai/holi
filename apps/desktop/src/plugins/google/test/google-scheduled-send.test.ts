@@ -938,6 +938,24 @@ describe('scheduled sends', () => {
     },
   )
 
+  it('puts back a held message when its vault stops while Send now waits for a token', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.now = AT + 60 * MINUTE
+    await sends.runDue(VAULT)
+    const before = await only()
+    world.neverAnswers = 'token'
+    const waiting = new Promise<void>((resolve) => (world.waits = resolve))
+    const vault = new AbortController()
+    const sending = sends.sendNow(VAULT, before!.id, vault.signal)
+    await waiting
+
+    vault.abort()
+    expect(await sending).toEqual({ outcome: 'unchanged' })
+    expect(before?.state).toBe('held')
+    expect(await only()).toEqual(before)
+  })
+
   it('keeps a message scheduled when its vault stops as the request is about to leave', async () => {
     const { world, sends, schedule, only } = await rig()
     const before = await schedule()

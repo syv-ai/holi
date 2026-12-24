@@ -81,7 +81,7 @@ export interface ScheduledSends {
   schedule(remote: string, request: ScheduleRequest): Promise<ScheduledSend>
   reschedule(remote: string, id: string, sendAt: number): Promise<ScheduledSendOutcome>
   cancel(remote: string, id: string, by: 'person' | 'agent'): Promise<ScheduledSend | null>
-  sendNow(remote: string, id: string): Promise<ScheduledSendOutcome>
+  sendNow(remote: string, id: string, signal?: AbortSignal): Promise<ScheduledSendOutcome>
   runDue(remote: string, signal?: AbortSignal): Promise<void>
   recoverMissed(remote: string): Promise<void>
   holdConnection(connectionId: string): Promise<void>
@@ -635,7 +635,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       return kept
     },
 
-    async sendNow(remote, id) {
+    async sendNow(remote, id, signal) {
       const entry = await find(remote, id)
       if (entry.state === 'sending') throw new CapabilityError('CONFLICT', SENDING)
       if (
@@ -643,7 +643,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         now() - (entry.claimedAt ?? entry.sendAt) < UNCONFIRMED_SETTLE_MS
       )
         throw new CapabilityError('CONFLICT', NOT_SETTLED)
-      return deliver(remote, entry, { onTime: false })
+      return deliver(remote, entry, { onTime: false, signal })
     },
 
     runDue(remote, signal) {
