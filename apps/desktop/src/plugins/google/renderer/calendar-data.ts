@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { dayAfter, localDate } from '@holi/shared'
 import type { CalendarEvent as CalendarItem } from '@/components/ui/event-calendar/event-calendar-types'
 import type { CalendarChoice, CalendarEvent as GoogleEvent } from '../main/calendar'
+import { reportSettingNotSaved } from '@/plugin-api'
 import { googleCap } from './google-cap'
 import { codeOf, isDisconnected, messageOf } from './google-errors'
 
@@ -303,7 +304,10 @@ export function useGoogleCalendar(
             }
           : shown,
       )
-      void googleCap.setCalendar(remote, { id, enabled }).then(load).catch(loadCalendars)
+      void googleCap.setCalendar(remote, { id, enabled }).then(load, (error: unknown) => {
+        reportSettingNotSaved(error)
+        loadCalendars()
+      })
     },
     [remote, contextGeneration, ownsContext, load, loadCalendars],
   )
