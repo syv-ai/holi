@@ -503,7 +503,11 @@ and a settings write that changes `plugins` rescans. Core asks a claimed file's 
 about it through the claims rather than naming the plugin: a capability reads the
 vault's (`ctx.claims()`), so a vault app's note write (`docs.write`) is checked by
 `checkNoteWrite` (a task's body only), and a file a running plugin claims takes no
-comments. A plugin adds `surfaces` (tab kinds) and `rail` items to the nav menu
+comments. The vault apps surface gives the first turn of a session that builds a
+new app (`Surface.newPrompt`, which core reads for the `app` surface only): core asks the
+person, the plugin's main side checks the request and answers the turn or a refusal, and
+core starts the session through the agent's service, where main picks this machine's
+default agent. A plugin adds `surfaces` (tab kinds) and `rail` items to the nav menu
 ([tabs and panes](features/tabs-panes.md)), each with a badge if it likes, registered
 beside core's own, `settingsSections` to the settings tab
 ([settings](features/settings.md)), `slashCommands` to the notes editor's slash menu

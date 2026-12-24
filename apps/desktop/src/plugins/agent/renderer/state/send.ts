@@ -17,7 +17,7 @@ import {
   openSurfaceAtom,
   openDocumentRequestAtom,
 } from '@/plugin-api'
-import { newSessionProviderAtom } from './providers'
+import { newSessionProviderAtom, pickedProviderAtom } from './providers'
 import { agentsViewAtom, viewTerminalsAtom } from './agents-view'
 
 export type AgentResult =
@@ -122,10 +122,11 @@ export const startSessionAtom = atom(
   async (get, set, opts: { name?: string; prompt?: string } = {}): Promise<AgentResult> => {
     const remote = get(activeRemoteAtom)
     const revision = get(activeRemoteRevisionValueAtom)
+    const picked = get(pickedProviderAtom)
     const res = await inVault(get, (origin) =>
       agentCap.start(origin, {
         ...opts,
-        provider: get(newSessionProviderAtom),
+        ...(picked === null ? {} : { provider: picked }),
         ...geometry(get),
       }),
     )

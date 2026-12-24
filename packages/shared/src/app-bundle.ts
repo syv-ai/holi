@@ -9,6 +9,7 @@ import {
   isSecretPath,
   vaultRelPath,
 } from './path-safety'
+import { defuseTags, isWholeIdentifier } from './untrusted'
 
 export const APP_SUFFIX = '.app'
 
@@ -33,6 +34,19 @@ export function isAppBundlePath(path: string): boolean {
   if (!isBundleName(segments[segments.length - 1]!)) return false
   if (segments.slice(0, -1).some(isBundleName)) return false
   return !isAgentSurfacePath(`${path}/`)
+}
+
+export const NEW_APP_REQUEST_TAG = 'request'
+
+export type AppParentRefusal = 'folder-not-for-apps' | 'folder-name'
+
+export function appParentRefusal(parent: string): AppParentRefusal | null {
+  if (parent === '') return null
+  if (!isAppBundlePath(`${parent}/New.app`)) return 'folder-not-for-apps'
+  if (!isWholeIdentifier(parent) || defuseTags(parent, [NEW_APP_REQUEST_TAG]) !== parent) {
+    return 'folder-name'
+  }
+  return null
 }
 
 export function appBundleOf(filePath: string): string | null {
