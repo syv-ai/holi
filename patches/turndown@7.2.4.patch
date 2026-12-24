@@ -1,0 +1,78 @@
+diff --git a/lib/turndown.browser.cjs.js b/lib/turndown.browser.cjs.js
+index bbfa7d1ce96f574b21bdd537af7c0224fd8105a0..0a23338fae0c145fb9775c8e81f4876bdc1cef81 100644
+--- a/lib/turndown.browser.cjs.js
++++ b/lib/turndown.browser.cjs.js
+@@ -746,7 +746,7 @@ function postProcess(output) {
+       output = join(output, rule.append(self.options));
+     }
+   });
+-  return output.replace(/^[\t\r\n]+/, '').replace(/[\t\r\n\s]+$/, '');
++  return output.replace(/^[\t\r\n]+/, '').trimEnd();
+ }
+ 
+ /**
+diff --git a/lib/turndown.browser.es.js b/lib/turndown.browser.es.js
+index da7f1c45b505af4293f8501704a1242536e2dabb..7394f729c9a9f03fa5807edb58245b0d40035191 100644
+--- a/lib/turndown.browser.es.js
++++ b/lib/turndown.browser.es.js
+@@ -744,7 +744,7 @@ function postProcess(output) {
+       output = join(output, rule.append(self.options));
+     }
+   });
+-  return output.replace(/^[\t\r\n]+/, '').replace(/[\t\r\n\s]+$/, '');
++  return output.replace(/^[\t\r\n]+/, '').trimEnd();
+ }
+ 
+ /**
+diff --git a/lib/turndown.browser.umd.js b/lib/turndown.browser.umd.js
+index 9a746a4726709555b5fbf275780737f0a067531c..3790f4193326f2618df491795d33f5651b54c6a5 100644
+--- a/lib/turndown.browser.umd.js
++++ b/lib/turndown.browser.umd.js
+@@ -750,7 +750,7 @@
+         output = join(output, rule.append(self.options));
+       }
+     });
+-    return output.replace(/^[\t\r\n]+/, '').replace(/[\t\r\n\s]+$/, '');
++    return output.replace(/^[\t\r\n]+/, '').trimEnd();
+   }
+ 
+   /**
+diff --git a/lib/turndown.cjs.js b/lib/turndown.cjs.js
+index 8488044eb09e603def55397cf547315b1bd972a2..3702c5be0db6c952f1645866c7ac1bba03d81fa3 100644
+--- a/lib/turndown.cjs.js
++++ b/lib/turndown.cjs.js
+@@ -723,7 +723,7 @@ function postProcess(output) {
+       output = join(output, rule.append(self.options));
+     }
+   });
+-  return output.replace(/^[\t\r\n]+/, '').replace(/[\t\r\n\s]+$/, '');
++  return output.replace(/^[\t\r\n]+/, '').trimEnd();
+ }
+ 
+ /**
+diff --git a/lib/turndown.es.js b/lib/turndown.es.js
+index 65ae1183687a68cebeb34771e8064d85fd0a66ec..969cf831b9fd026ef7a9349f8cff1a4755cb2b94 100644
+--- a/lib/turndown.es.js
++++ b/lib/turndown.es.js
+@@ -721,7 +721,7 @@ function postProcess(output) {
+       output = join(output, rule.append(self.options));
+     }
+   });
+-  return output.replace(/^[\t\r\n]+/, '').replace(/[\t\r\n\s]+$/, '');
++  return output.replace(/^[\t\r\n]+/, '').trimEnd();
+ }
+ 
+ /**
+diff --git a/lib/turndown.umd.js b/lib/turndown.umd.js
+index 852ff52d0020198115c6ac7f95ae64c005359456..a5f559ad32e628e107c316fde4f2cb1aa490a674 100644
+--- a/lib/turndown.umd.js
++++ b/lib/turndown.umd.js
+@@ -727,7 +727,7 @@
+         output = join(output, rule.append(self.options));
+       }
+     });
+-    return output.replace(/^[\t\r\n]+/, '').replace(/[\t\r\n\s]+$/, '');
++    return output.replace(/^[\t\r\n]+/, '').trimEnd();
+   }
+ 
+   /**
