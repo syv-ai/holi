@@ -10,7 +10,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
-import { GitTooOldError, isIndexLockError, openRepo } from '../git'
+import { GitTooOldError, isIndexLockError, isPrivateCommitPath, openRepo } from '../git'
 import { errorText, type ActivityWrite } from '../activity/log'
 import {
   installGitHook,
@@ -533,11 +533,21 @@ export async function openActiveVault(args: {
   function notePullRefused(result: PullResult): void {
     const held = new Set(heldBack.map((f) => f.path))
     const inTheWay = result.kind === 'conflict' ? (result.overwrites ?? []) : []
-    const stuck = inTheWay.filter((p) => held.has(p))
-    pullRefused =
-      stuck.length === 0
-        ? null
-        : `cannot pull: held back as too large, and changed on the remote: ${stuck.join(', ')}`
+    const local = inTheWay.filter(isPrivateCommitPath)
+    const tooLarge = inTheWay.filter((p) => held.has(p) && !local.includes(p))
+    const reasons = [
+      ...(local.length === 0
+        ? []
+        : [
+            `cannot pull: changed here and on the remote, and Holi never commits local files: ${local.join(', ')}. Move your copy out of the vault to pull again`,
+          ]),
+      ...(tooLarge.length === 0
+        ? []
+        : [
+            `cannot pull: held back as too large, and changed on the remote: ${tooLarge.join(', ')}`,
+          ]),
+    ]
+    pullRefused = reasons.length === 0 ? null : reasons.join('. ')
     if (pullRefused === null) return
     lastError = pullRefused
     noteFailure()
@@ -570,14 +580,7 @@ export async function openActiveVault(args: {
         }
       }
 
-      if (status.dirty) {
-        await maybeCommit(true)
-        status = await args.repo.status().catch(() => null)
-        const held = new Set(heldBack.map((f) => f.path))
-        if (status === null) return null
-        if (status.commitBlockedReason === undefined && status.dirtyPaths.some((p) => !held.has(p)))
-          return null
-      }
+      if (status.dirty) await maybeCommit(true)
 
       status = await args.repo.status().catch(() => null)
       if (status === null || blockedReason(status) !== null || manualPause !== null) {

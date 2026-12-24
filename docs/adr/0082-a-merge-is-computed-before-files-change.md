@@ -65,3 +65,7 @@ Merge drivers and `.gitattributes` apply as before. Holi's merge commit runs no 
 runs. The commit is signed when `commit.gpgSign` is set.
 
 A reconcile writes `MERGE_HEAD`, `MERGE_MODE` and `MERGE_MSG` itself.
+
+A pull no longer waits for a clean tree. It used to, and a change Holi never commits, such as an
+edit to a local file that git tracks, stopped every pull. Now git refuses only when an incoming
+change meets that very file, and sync pauses and names it.

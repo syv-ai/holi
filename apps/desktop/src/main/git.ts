@@ -555,7 +555,7 @@ type MergeStep = (
   config?: string[],
 ) => Promise<GitOutcome>
 
-function isPrivateCommitPath(path: string): boolean {
+export function isPrivateCommitPath(path: string): boolean {
   return isLocalOnlyPath(path) || isSecretPath(path)
 }
 
@@ -833,36 +833,39 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         traceComplete &&= complete && traceHasOnlyManagedBuiltins(trace, command, outcome.code)
         return outcome
       }
-      const refused = async (): Promise<PullResult> => ({
-        kind: 'conflict',
-        paths: [],
-        overwrites: await dirtyIncoming(target),
-      })
-      const moveTo = async (commit: string, extra: string[] = []) =>
-        runStep('merge', [
+      const moveTo = async (commit: string, extra: string[] = []): Promise<PullResult | null> => {
+        const arriving = await changedPaths(before, commit)
+        const keepsIgnored =
+          arriving.some(isPrivateCommitPath) || (await ignoreFileProblem()) !== null
+        const moved = await runStep('merge', [
           '--ff-only',
           '--no-autostash',
-          ...((await ignoreFileProblem()) === null ? [] : ['--no-overwrite-ignore']),
+          ...(keepsIgnored ? ['--no-overwrite-ignore'] : []),
           ...extra,
           commit,
         ])
+        if (moved.ok) return null
+        return { kind: 'conflict', paths: [], overwrites: await inTheWay(arriving) }
+      }
 
       let next = incoming
       if (own !== '0') {
         const message = `Merge remote-tracking branch '${target}'`
         const merged = await settleOneAnswerConflicts(await mergeTrees(target, runStep))
         const [headNow, targetNow] = await endpoints(target)
-        if (headNow !== before || targetNow !== incoming) return refused()
+        if (headNow !== before || targetNow !== incoming) return { kind: 'conflict', paths: [] }
         const paths = [...merged.conflicts.keys()]
         if (paths.length > 0 && !leaveConflicts) return { kind: 'conflict', paths }
         next = await commitTree(merged.tree, [before, incoming], message, runStep)
         if (paths.length > 0) {
-          if (!(await moveTo(next, ['--squash'])).ok) return refused()
+          const refusal = await moveTo(next, ['--squash'])
+          if (refusal !== null) return refusal
           await recordConflicts(merged.conflicts, incoming, message)
           return { kind: 'conflict', paths }
         }
       }
-      if (!(await moveTo(next)).ok) return refused()
+      const refusal = await moveTo(next)
+      if (refusal !== null) return refusal
       if (!traceComplete) console.error('[git] merge execution observation unavailable')
 
       const after = await runGit(root, ['rev-parse', 'HEAD'], opts)
@@ -1063,17 +1066,33 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return entry.split(' ')[1] === 'blob'
   }
 
-  async function dirtyIncoming(target: string): Promise<string[]> {
-    const raw = await runGit(
-      root,
-      ['diff', '--name-only', '--no-renames', '-z', `HEAD...${target}`],
-      opts,
-    ).catch(() => '')
-    const incoming = new Set(raw.split('\0').filter((p) => p !== ''))
-    const dirty = await status()
-      .then((s) => s.dirtyPaths)
-      .catch(() => [])
-    return dirty.filter((p) => incoming.has(p))
+  async function changedPaths(from: string, to: string): Promise<string[]> {
+    const raw = await runGit(root, ['diff', '--name-only', '--no-renames', '-z', from, to], opts)
+    return raw.split('\0').filter((p) => p !== '')
+  }
+
+  async function inTheWay(arriving: string[]): Promise<string[]> {
+    const { dirtyPaths } = await status()
+    const privatePaths = arriving.filter(isPrivateCommitPath)
+    const ignored =
+      privatePaths.length === 0
+        ? ''
+        : await runGit(
+            root,
+            [
+              '--literal-pathspecs',
+              'ls-files',
+              '--others',
+              '--ignored',
+              '--exclude-standard',
+              '-z',
+              '--',
+              ...privatePaths,
+            ],
+            opts,
+          )
+    const here = new Set([...dirtyPaths, ...ignored.split('\0')])
+    return arriving.filter((p) => here.has(p))
   }
 
   async function log(

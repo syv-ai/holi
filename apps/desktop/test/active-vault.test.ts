@@ -1,7 +1,7 @@
 import { SETTINGS_FILE, syncLabel, type VaultSnapshot } from '@holi/shared'
 import { taskClaim } from '@holi/shared'
 import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GitError, openRepo } from '../src/main/git'
 import * as vaultWatcher from '../src/main/vault/watcher'
@@ -2148,6 +2148,68 @@ describe('ActiveVault — sync', () => {
       expect(await committed(dir, 'mine.md')).toBe(true)
     },
   )
+
+  describe('with a local file that git tracks', () => {
+    async function withTrackedLocal(rel: string) {
+      const vault = await withTeammate()
+      await mkdir(dirname(join(vault.teammate, rel)), { recursive: true })
+      await writeFile(join(vault.teammate, rel), 'base\n')
+      await plainGit(vault.teammate, ['add', '-f', rel])
+      await theyPublish(vault.teammate, 'first.md', 'first\n')
+      await syncUntil('the local file', vault.active, () => arrived(vault.dir, rel))
+      await writeFile(join(vault.dir, rel), 'mine\n')
+      return vault
+    }
+
+    it.each(['x.local.md', '.claude/settings.local.json'])(
+      'pulls around an edit to %s, also with commits on both sides',
+      async (rel) => {
+        const { active, dir, teammate } = await withTrackedLocal(rel)
+
+        await theyPublish(teammate, 'second.md', 'second\n')
+        await syncUntil('a fast-forward', active, () => arrived(dir, 'second.md'))
+        await writeFile(join(dir, 'own.md'), 'own\n')
+        await userGit(dir, ['add', 'own.md'])
+        await userGit(dir, ['commit', '-m', 'own'])
+        await theyPublish(teammate, 'third.md', 'third\n')
+        await syncUntil('a merge', active, () => arrived(dir, 'third.md'))
+
+        expect(await readFile(join(dir, rel), 'utf8')).toBe('mine\n')
+        expect((await active.repo.status()).dirtyPaths).toEqual([rel])
+        expect(active.syncState().kind).not.toBe('paused')
+      },
+    )
+
+    it('keeps the edit and names the file when a teammate changes it too', async () => {
+      const { active, dir, teammate } = await withTrackedLocal('x.local.md')
+      await writeFile(join(teammate, 'x.local.md'), 'theirs\n')
+      await plainGit(teammate, ['add', '-f', 'x.local.md'])
+      await theyPublish(teammate, 'second.md', 'second\n')
+
+      await syncUntil('the pause', active, async () => active.syncState().kind === 'paused')
+      const state = active.syncState()
+      expect(state.kind === 'paused' && state.reason).toContain('x.local.md')
+      expect(await readFile(join(dir, 'x.local.md'), 'utf8')).toBe('mine\n')
+
+      await rm(join(dir, 'x.local.md'))
+      await syncUntil('their note', active, () => arrived(dir, 'second.md'))
+      expect(active.syncState().kind).not.toBe('paused')
+    })
+  })
+
+  it('keeps an ignored local file when a teammate commits one of that name', async () => {
+    const { active, dir, teammate } = await withTeammate()
+    await writeFile(join(dir, 'x.local.md'), 'mine\n')
+    await writeFile(join(teammate, 'x.local.md'), 'theirs\n')
+    await plainGit(teammate, ['add', '-f', 'x.local.md'])
+    await theyPublish(teammate, 'first.md', 'first\n')
+
+    await syncUntil('the pause', active, async () => active.syncState().kind === 'paused')
+
+    const state = active.syncState()
+    expect(state.kind === 'paused' && state.reason).toContain('x.local.md')
+    expect(await readFile(join(dir, 'x.local.md'), 'utf8')).toBe('mine\n')
+  })
 
   it('names a held-back file a teammate changed, rather than retrying in silence', async () => {
     const origin = await makeRemote()
