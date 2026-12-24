@@ -1,4 +1,5 @@
 import { parseSettingsText, SETTINGS_LOCAL_FILE, writeSettingsText } from '@holi/shared'
+import { parseDocument } from 'yaml'
 import { installedInfos } from '../../../../main/plugin-api'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -6,6 +7,7 @@ import type { Delivered } from './sweep'
 
 export interface DeliveredLog {
   read(remote: string): Delivered
+  readForAttempt(remote: string): Delivered
   markDelivered(remote: string, path: string, fireAt: string): void
   fallbackReceipts(): { has(remote: string, path: string, due: string): boolean }
   markFallback(remote: string, path: string, due: string): void
@@ -15,15 +17,52 @@ const settingsFile = (root: string) => join(root, SETTINGS_LOCAL_FILE)
 
 function loadSettings(root: string): Record<string, unknown> {
   const file = settingsFile(root)
-  if (!existsSync(file)) return {}
+  let text: string
   try {
-    return parseSettingsText(readFileSync(file, 'utf8'))
+    text = readFileSync(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw error
+  }
+  const document = parseDocument(text)
+  const value: unknown = document.toJS()
+  if (
+    document.errors.length > 0 ||
+    (document.contents !== null &&
+      (value === null || typeof value !== 'object' || Array.isArray(value)))
+  )
+    throw new Error(`settings file is invalid: ${file}`)
+  return parseSettingsText(text)
+}
+
+function permissiveSettings(root: string): Record<string, unknown> {
+  try {
+    return loadSettings(root)
   } catch {
     return {}
   }
 }
 
+function validTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+}
+
+function newerDelivered(...values: Delivered[]): Delivered {
+  const result: Delivered = {}
+  for (const value of values) {
+    for (const [path, timestamp] of Object.entries(value)) {
+      if (
+        validTimestamp(timestamp) &&
+        (!validTimestamp(result[path]) || Date.parse(timestamp) > Date.parse(result[path]))
+      )
+        result[path] = timestamp
+    }
+  }
+  return result
+}
+
 function writeSettings(root: string, settings: Record<string, unknown>): void {
+  if (!existsSync(root)) throw new Error(`the vault folder is gone: ${root}`)
   const file = settingsFile(root)
   mkdirSync(dirname(file), { recursive: true })
   const tmp = `${file}.tmp`
@@ -34,6 +73,12 @@ function writeSettings(root: string, settings: Record<string, unknown>): void {
 export function createDeliveredLog(rootFor: (remote: string) => string | null): DeliveredLog {
   return {
     read(remote) {
+      const root = rootFor(remote)
+      if (root === null) return {}
+      const reminders = permissiveSettings(root).reminders
+      return reminders && typeof reminders === 'object' ? (reminders as Delivered) : {}
+    },
+    readForAttempt(remote) {
       const root = rootFor(remote)
       if (root === null) return {}
       const reminders = loadSettings(root).reminders
@@ -82,12 +127,12 @@ export function createDeliveredLog(rootFor: (remote: string) => string | null): 
       const root = rootFor(remote)
       if (root === null) return
       const settings = loadSettings(root)
-      const reminders: Delivered = {
-        ...(settings.reminders && typeof settings.reminders === 'object'
+      const reminders = newerDelivered(
+        settings.reminders && typeof settings.reminders === 'object'
           ? (settings.reminders as Delivered)
-          : {}),
-        [path]: fireAt,
-      }
+          : {},
+        { [path]: fireAt },
+      )
       writeSettings(root, { ...settings, reminders })
     },
   }
