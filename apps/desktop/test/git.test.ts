@@ -23,8 +23,6 @@ import {
   remoteUrl,
   runGit,
   tryGit,
-  type GitRepo,
-  type PullResult,
 } from '../src/main/git'
 
 const exec = promisify(execFile)
@@ -457,31 +455,110 @@ describe('pull', () => {
     expect(await plainGit(ours, ['stash', 'list'])).toBe('')
   })
 
-  it.each<[string, (repo: GitRepo, dir: string) => Promise<PullResult>]>([
-    ['a fast-forward pull', (repo) => repo.pull({ fastForwardOnly: true })],
-    [
-      'a pull with an unusable .gitignore',
-      async (repo, dir) => {
-        await mkdir(join(dir, '.gitignore'))
-        return repo.pull()
-      },
-    ],
-    [
-      'a reconcile with an unusable .gitignore',
-      async (repo, dir) => {
-        await mkdir(join(dir, '.gitignore'))
-        return repo.remerge()
-      },
-    ],
-  ])('merges nothing in %s when both sides have commits', async (_, run) => {
+  it('merges both sides while .gitignore is unusable', async () => {
     const { ours, theirs } = await pair()
     await publish(theirs, 'theirs.md', 'theirs\n')
     await commitFile(ours, 'mine.md', 'mine\n')
-    const repo = openRepo(ours)
-    const head = await repo.head()
+    await mkdir(join(ours, '.gitignore'))
+    await writeFile(join(ours, '.gitignore', 'notes.md'), 'in the folder\n')
+    await writeFile(join(ours, 'README.md'), '# Unsaved\n')
 
-    expect(await run(repo, ours)).toMatchObject({ kind: 'conflict', paths: [] })
-    expect(await repo.head()).toBe(head)
+    expect((await openRepo(ours).pull()).kind).toBe('merged')
+    expect(await readFile(join(ours, 'theirs.md'), 'utf8')).toBe('theirs\n')
+    expect(await readFile(join(ours, '.gitignore', 'notes.md'), 'utf8')).toBe('in the folder\n')
+    expect(await readFile(join(ours, 'README.md'), 'utf8')).toBe('# Unsaved\n')
+  })
+
+  describe('with edits written while it merges', () => {
+    async function writesDuringMerge() {
+      const { ours, theirs } = await pair()
+      for (const rel of ['record.txt', 'shared.md', 'edited.md', 'open.md'])
+        await publish(theirs, rel, 'base\n')
+      await openRepo(ours).pull()
+      const driver = join(await tmp('holi-driver-'), 'driver.sh')
+      await writeFile(driver, `echo during > '${join(ours, 'open.md')}'\nexit 0\n`)
+      await plainGit(ours, ['config', 'merge.writes.driver', `sh "${driver}"`])
+      await writeFile(join(ours, '.git', 'info', 'attributes'), 'record.txt merge=writes\n')
+      await publish(theirs, 'record.txt', 'theirs\n')
+      await commitFile(ours, 'record.txt', 'ours\n')
+      await writeFile(join(ours, 'open.md'), 'before\n')
+      return { ours, theirs }
+    }
+
+    it('keeps them when a pull is refused', async () => {
+      const { ours, theirs } = await writesDuringMerge()
+      await publish(theirs, 'edited.md', 'theirs\n')
+      await writeFile(join(ours, 'edited.md'), 'mine\n')
+
+      expect(await openRepo(ours).pull()).toMatchObject({
+        kind: 'conflict',
+        paths: [],
+        overwrites: ['edited.md'],
+      })
+      expect(await readFile(join(ours, 'edited.md'), 'utf8')).toBe('mine\n')
+      expect(await readFile(join(ours, 'open.md'), 'utf8')).toBe('during\n')
+    })
+
+    it('keeps them when a reconcile is refused, and starts no merge', async () => {
+      const { ours, theirs } = await writesDuringMerge()
+      await publish(theirs, 'edited.md', 'theirs\n')
+      await publish(theirs, 'shared.md', 'theirs\n')
+      await commitFile(ours, 'shared.md', 'ours\n')
+      await writeFile(join(ours, 'edited.md'), 'mine\n')
+      const repo = openRepo(ours)
+
+      expect(await repo.remerge()).toMatchObject({ kind: 'conflict', paths: [] })
+      expect(await readFile(join(ours, 'edited.md'), 'utf8')).toBe('mine\n')
+      expect(await readFile(join(ours, 'open.md'), 'utf8')).toBe('during\n')
+      expect(await readFile(join(ours, 'shared.md'), 'utf8')).toBe('ours\n')
+      expect((await repo.status()).merging).toBe(false)
+    })
+
+    it('keeps them when the pull merges', async () => {
+      const { ours, theirs } = await writesDuringMerge()
+      await publish(theirs, 'shared.md', 'theirs\n')
+
+      expect((await openRepo(ours).pull()).kind).toBe('merged')
+      expect(await readFile(join(ours, 'shared.md'), 'utf8')).toBe('theirs\n')
+      expect(await readFile(join(ours, 'open.md'), 'utf8')).toBe('during\n')
+    })
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'merges nothing when the remote branch moves while it computes',
+    async () => {
+      const { ours, theirs } = await pair()
+      await publish(theirs, 'first.md', 'first\n')
+      await commitFile(ours, 'ours.md', 'ours\n')
+      const wrapper = join(await tmp('holi-moving-'), 'git')
+      await writeFile(
+        wrapper,
+        `#!/bin/sh\n[ "$1" = merge-tree ] && git fetch -q '${theirs}' +main:refs/remotes/origin/main\nexec git "$@"\n`,
+        { mode: 0o755 },
+      )
+      await plainGit(ours, ['fetch', 'origin'])
+      await commitFile(theirs, 'second.md', 'second\n')
+      const repo = openRepo(ours, { gitPath: wrapper })
+      const head = await repo.head()
+
+      expect(await repo.pull()).toMatchObject({ kind: 'conflict', paths: [] })
+      expect(await repo.head()).toBe(head)
+      expect((await repo.status()).dirty).toBe(false)
+    },
+  )
+
+  it('signs its merge when git is configured to sign commits', async () => {
+    const { ours, theirs } = await pair()
+    await publish(theirs, 'theirs.md', 'theirs\n')
+    await commitFile(ours, 'ours.md', 'ours\n')
+    const signer = join(await tmp('holi-signer-'), 'sign.sh')
+    await writeFile(signer, '#!/bin/sh\ncat >/dev/null\nexit 1\n', { mode: 0o755 })
+    await plainGit(ours, ['config', 'commit.gpgSign', 'true'])
+    await plainGit(ours, ['config', 'gpg.program', signer])
+    const head = await plainGit(ours, ['rev-parse', 'HEAD'])
+
+    await expect(openRepo(ours).pull()).rejects.toThrow()
+    expect(await plainGit(ours, ['rev-parse', 'HEAD'])).toBe(head)
   })
 
   it('does not overwrite an ignored file while .gitignore is unusable', async () => {
@@ -518,6 +595,38 @@ describe('pull', () => {
     const after = await repo.status()
     expect(after.merging).toBe(true)
     expect(await readFile(join(ours, 'README.md'), 'utf8')).toContain('<<<<<<<')
+  })
+
+  it('remerge() leaves a merge git can finish or abort, with other edits in place', async () => {
+    const { ours, theirs } = await pair()
+    await publish(theirs, 'other.md', 'base\n')
+    await openRepo(ours).pull()
+    await publish(theirs, 'theirs.md', 'theirs\n')
+    await publish(theirs, 'README.md', '# Theirs\n')
+    await commitFile(ours, 'README.md', '# Ours\n')
+    await writeFile(join(ours, 'other.md'), 'unsaved\n')
+    const repo = openRepo(ours)
+    const head = await repo.head()
+
+    await repo.remerge()
+    const stages = (await plainGit(ours, ['ls-files', '-u'])).split('\n')
+    expect(stages.map((line) => line.split(/\s/)[2])).toEqual(['1', '2', '3'])
+    await repo.abortMerge()
+    expect(await repo.head()).toBe(head)
+    expect(await plainGit(ours, ['status', '--porcelain'])).toBe('M other.md')
+    expect(await readFile(join(ours, 'README.md'), 'utf8')).toBe('# Ours\n')
+
+    await repo.remerge()
+    await writeFile(join(ours, 'README.md'), '# Both\n')
+    await plainGit(ours, ['add', 'README.md'])
+    await plainGit(ours, ['commit', '--no-edit'])
+    expect(await plainGit(ours, ['rev-parse', 'HEAD^1', 'HEAD^2'])).toBe(
+      `${head}\n${await plainGit(ours, ['rev-parse', 'origin/main'])}`,
+    )
+    expect(await plainGit(ours, ['log', '-1', '--format=%B'])).toBe(
+      "Merge remote-tracking branch 'origin/main'",
+    )
+    expect(await readFile(join(ours, 'other.md'), 'utf8')).toBe('unsaved\n')
   })
 
   it('remerge() merges cleanly when the sides do not conflict', async () => {
@@ -599,10 +708,12 @@ describe('pull', () => {
     await commitFile(ours, '.holi/memory/index.md', '# Index\n\n- base\n- local\n')
     await writeFile(join(ours, '.holi/memory/local.md'), memory('held back'), 'utf8')
 
-    const result = await openRepo(ours).remerge()
-    expect(result).toEqual({ kind: 'conflict', paths: ['.holi/memory/index.md'] })
+    expect((await openRepo(ours).remerge()).kind).toBe('merged')
+    const index = await readFile(join(ours, '.holi/memory/index.md'), 'utf8')
+    expect(index).toContain('[[.holi/memory/remote.md|')
+    expect(index).not.toContain('held back')
     expect(await readFile(join(ours, '.holi/memory/local.md'), 'utf8')).toContain('held back')
-    expect((await openRepo(ours).status()).dirtyPaths).toContain('.holi/memory/local.md')
+    expect((await openRepo(ours).status()).dirtyPaths).toEqual(['.holi/memory/local.md'])
   })
 
   it('leaves the memory index a conflict while a memory still holds markers', async () => {

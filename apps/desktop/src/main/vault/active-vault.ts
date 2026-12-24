@@ -10,7 +10,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
-import { isIndexLockError, openRepo } from '../git'
+import { GitTooOldError, isIndexLockError, openRepo } from '../git'
 import { errorText, type ActivityWrite } from '../activity/log'
 import {
   installGitHook,
@@ -530,6 +530,19 @@ export async function openActiveVault(args: {
     return args.repo.status().catch(() => null)
   }
 
+  function notePullRefused(result: PullResult): void {
+    const held = new Set(heldBack.map((f) => f.path))
+    const inTheWay = result.kind === 'conflict' ? (result.overwrites ?? []) : []
+    const stuck = inTheWay.filter((p) => held.has(p))
+    pullRefused =
+      stuck.length === 0
+        ? null
+        : `cannot pull: held back as too large, and changed on the remote: ${stuck.join(', ')}`
+    if (pullRefused === null) return
+    lastError = pullRefused
+    noteFailure()
+  }
+
   async function maybePull(): Promise<PullResult | null> {
     if (
       closed ||
@@ -557,14 +570,13 @@ export async function openActiveVault(args: {
         }
       }
 
-      let fastForwardOnly = false
       if (status.dirty) {
         await maybeCommit(true)
         status = await args.repo.status().catch(() => null)
         const held = new Set(heldBack.map((f) => f.path))
         if (status === null) return null
-        fastForwardOnly = status.commitBlockedReason !== undefined
-        if (!fastForwardOnly && status.dirtyPaths.some((p) => !held.has(p))) return null
+        if (status.commitBlockedReason === undefined && status.dirtyPaths.some((p) => !held.has(p)))
+          return null
       }
 
       status = await args.repo.status().catch(() => null)
@@ -574,20 +586,10 @@ export async function openActiveVault(args: {
       }
       syncing = 'pulling'
       await refreshState()
-      const result = await args.repo.pull({ fastForwardOnly })
+      const result = await args.repo.pull()
       offline = false
       noteSynced()
-      const held = new Set(heldBack.map((f) => f.path))
-      const inTheWay = result.kind === 'conflict' ? (result.overwrites ?? []) : []
-      const stuck = inTheWay.filter((p) => held.has(p))
-      pullRefused =
-        stuck.length === 0
-          ? null
-          : `cannot pull: held back as too large, and changed on the remote: ${stuck.join(', ')}`
-      if (pullRefused !== null) {
-        lastError = pullRefused
-        noteFailure()
-      }
+      notePullRefused(result)
       if (result.kind !== 'conflict') settleCaughtUp(true)
       if (result.kind !== 'conflict' && !permissionDenied) noteGotThrough()
       if (result.kind === 'conflict') {
@@ -620,7 +622,10 @@ export async function openActiveVault(args: {
       const text = errorText(err)
       if (text !== lastError) log('git', 'warn', 'Pull failed', text)
       lastError = text
-      if (!isIndexLockError(err)) {
+      if (err instanceof GitTooOldError) {
+        pullRefused = text
+        noteFailure()
+      } else if (!isIndexLockError(err)) {
         offline = true
         noteFailure('network')
       }
@@ -1032,10 +1037,17 @@ export async function openActiveVault(args: {
         if (closed || manualPause !== null) return { paths: [] }
         maintenanceInFlight++
         try {
+          while (!closed && (committing || pullInFlight)) {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+          }
           const from = await args.repo.head().catch(() => null)
           if (closed || manualPause !== null) return { paths: [] }
-          const result = await args.repo.remerge()
-          if (result.kind === 'conflict') {
+          committing = true
+          const result = await args.repo.remerge().finally(() => {
+            committing = false
+          })
+          notePullRefused(result)
+          if (result.kind === 'conflict' && result.paths.length > 0) {
             log(
               'git',
               'info',
@@ -1049,6 +1061,10 @@ export async function openActiveVault(args: {
             return { paths: result.paths }
           }
           conflictPaths = null
+          if (result.kind === 'conflict') {
+            await refreshState()
+            return { paths: [] }
+          }
           await rescan()
           if (result.kind === 'merged' && !closed) {
             args.onPulled?.({ from: result.from, to: result.to })

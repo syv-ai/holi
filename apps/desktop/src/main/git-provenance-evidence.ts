@@ -10,7 +10,7 @@ export function rawCommitParents(raw: string): string[] {
 
 export function traceHasOnlyManagedBuiltins(
   trace: string,
-  rootCommand: 'merge' | 'commit',
+  rootCommand: 'merge' | 'merge-tree' | 'commit-tree',
   code: number,
 ): boolean {
   const maxBytes = 256 * 1024
@@ -65,17 +65,15 @@ export function traceHasOnlyManagedBuiltins(
           return false
         const argv = event.argv
         const command =
-          argv.length === 3 && argv[0] === 'git' && argv[1] === 'stash' && argv[2] === 'create'
-            ? 'stash'
-            : argv[0] === 'git' &&
-                argv[1] === 'maintenance' &&
-                argv[2] === 'run' &&
-                argv[3] === '--auto' &&
-                argv[4] === '--no-quiet' &&
-                (argv.length === 5 ||
-                  (argv.length === 6 && ['--detach', '--no-detach'].includes(String(argv[5]))))
-              ? 'maintenance'
-              : null
+          argv[0] === 'git' &&
+          argv[1] === 'maintenance' &&
+          argv[2] === 'run' &&
+          argv[3] === '--auto' &&
+          argv[4] === '--no-quiet' &&
+          (argv.length === 5 ||
+            (argv.length === 6 && ['--detach', '--no-detach'].includes(String(argv[5]))))
+            ? 'maintenance'
+            : null
         if (command === null || sid !== rootSid) return false
         const key = `${sid}:${event.child_id}`
         if (

@@ -1958,45 +1958,30 @@ describe('ActiveVault — sync', () => {
       await waitFor('the edit to be committed', () => committed(dir, 'mine.md'))
     })
 
-    it('merges nothing into waiting edits when both sides have commits', async () => {
+    it('receives a correction with commits on both sides', async () => {
       const { active, dir, teammate } = await withTeammate({ healIntervalMs: 200 })
-      await theyPublish(teammate, '.gitignore', 'private/\n')
       await theyPublish(teammate, 'shared.md', 'base\n')
       await syncUntil('the shared note', active, () => arrived(dir, 'shared.md'))
-      await rm(join(dir, '.gitignore'))
-      await mkdir(join(dir, '.gitignore'))
-      await writeFile(join(dir, '.gitignore', 'notes.md'), 'in the folder\n')
+      await symlink('nowhere', join(dir, '.gitignore'))
+      await userGit(dir, ['add', '.gitignore'])
+      await userGit(dir, ['commit', '-m', 'bad'])
+      await userGit(dir, ['push', 'origin', 'HEAD:main'])
       await waitFor('the pause', () => active.syncState().kind === 'paused')
-      const before = active.syncState()
+
+      await plainGit(teammate, ['pull', '--no-rebase', 'origin', 'main'])
+      await rm(join(teammate, '.gitignore'))
+      await theyPublish(teammate, '.gitignore', 'private/\n')
       await writeFile(join(dir, 'committed.md'), 'committed\n')
       await userGit(dir, ['add', 'committed.md'])
       await userGit(dir, ['commit', '-m', 'mine'])
-      const head = await active.repo.head()
       await writeFile(join(dir, 'shared.md'), 'mine\n')
-      await theyPublish(teammate, 'theirs.md', 'theirs\n')
-      await theyPublish(teammate, 'shared.md', 'theirs\n')
 
-      await syncUntil('the fetch', active, async () => (await active.repo.status()).behind > 0)
-      await active.syncNow()
-      await waitFor('a pause with another reason', () => {
-        const state = active.syncState()
-        return state.kind === 'paused' && JSON.stringify(state) !== JSON.stringify(before)
-      })
-
-      expect(await active.repo.head()).toBe(head)
-      expect(await readFile(join(dir, 'shared.md'), 'utf8')).toBe('mine\n')
-      expect(await readFile(join(dir, '.gitignore', 'notes.md'), 'utf8')).toBe('in the folder\n')
-      expect(await arrived(dir, 'theirs.md')).toBe(false)
-
-      await rm(join(dir, '.gitignore'), { recursive: true })
-      await writeFile(join(dir, '.gitignore'), 'private/\n')
-      await syncUntil(
-        'both edits to meet',
-        active,
-        async () => active.syncState().kind === 'conflict',
+      await syncUntil('the correction', active, () => arrived(dir, '.gitignore'))
+      await waitFor('the edit to be committed', async () =>
+        (await plainGit(dir, ['show', 'HEAD:shared.md'])).includes('mine'),
       )
+      await waitFor('the pause to end', () => active.syncState().kind !== 'paused')
       expect(await readFile(join(dir, 'shared.md'), 'utf8')).toBe('mine\n')
-      expect(await committed(dir, 'shared.md')).toBe(true)
     })
 
     it('shows a conflict before the pause', async () => {
@@ -2130,6 +2115,40 @@ describe('ActiveVault — sync', () => {
     })
   })
 
+  it.skipIf(process.platform === 'win32')(
+    'pauses instead of reading as offline when git is too old to merge',
+    async () => {
+      const origin = await makeRemote()
+      const dir = await makeClone(origin)
+      const teammate = await makeClone(origin, 'teammate')
+      await (await preparedRepo(dir)).status()
+      const oldGit = join(await tmp('old-git-'), 'git')
+      await writeFile(
+        oldGit,
+        '#!/bin/sh\n[ "$1" = merge-tree ] && { echo "usage: git merge-tree" >&2; exit 129; }\nexec git "$@"\n',
+        { mode: 0o755 },
+      )
+      const active = await openActiveVault({
+        claims: CLAIMS,
+        remote: 'syv-ai/notes',
+        repo: openRepo(dir, { gitPath: oldGit }),
+        onSnapshot: () => {},
+        onSyncState: () => {},
+        timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000, pushQuietMs: 60_000 },
+      })
+      open.push(active)
+      await theyPublish(teammate, 'first.md', 'first\n')
+      await syncUntil('a fast-forward', active, () => arrived(dir, 'first.md'))
+
+      await theyPublish(teammate, 'second.md', 'second\n')
+      await writeFile(join(dir, 'mine.md'), 'mine\n')
+      await active.syncNow()
+
+      expect(active.syncState().kind).toBe('paused')
+      expect(await committed(dir, 'mine.md')).toBe(true)
+    },
+  )
+
   it('names a held-back file a teammate changed, rather than retrying in silence', async () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
@@ -2156,6 +2175,26 @@ describe('ActiveVault — sync', () => {
     expect(state.kind).toBe('paused')
     expect(state.kind === 'paused' && state.reason).toContain('big.bin')
     expect(active.syncInfo().lastError).toContain('big.bin')
+  })
+
+  it('names the held-back file a refused reconcile met', async () => {
+    const { active, dir, teammate } = await withTeammate()
+    await mkdir(join(teammate, '.holi/settings'), { recursive: true })
+    await writeFile(join(teammate, SETTINGS_FILE), 'maxCommittedFileBytes: 1024\n')
+    await theyPublish(teammate, 'big.bin', 'base\n')
+    await syncUntil('the file', active, () => arrived(dir, 'big.bin'))
+    await writeFile(join(dir, 'big.bin'), 'x'.repeat(2000))
+    await theyPublish(teammate, 'big.bin', 'theirs\n')
+    await theyPublish(teammate, 'README.md', 'theirs\n')
+    await writeFile(join(dir, 'README.md'), 'mine\n')
+    await syncUntil('the conflict', active, async () => active.syncState().kind === 'conflict')
+
+    expect(await active.reconcile()).toEqual({ paths: [] })
+
+    const state = active.syncState()
+    expect(state.kind === 'paused' && state.reason).toContain('big.bin')
+    expect(await readFile(join(dir, 'big.bin'), 'utf8')).toBe('x'.repeat(2000))
+    expect((await active.repo.status()).merging).toBe(false)
   })
 
   it('reports a real conflict during a push recovery and pushes nothing', async () => {

@@ -44,14 +44,12 @@ be clean again, in any clone that has such a `.gitignore`.
 For pulls while autosave is stopped, with uncommitted edits in the tree:
 
 - Do not pull. A teammate's correction would never arrive.
-- Merge as usual. When both sides have commits, git's three-way merge can take every uncommitted edit
-  off the disk and put it back, also when it ends up refusing. A save at that moment can stop it from
-  putting them back.
-- Only fast-forward. Git checks each file it would change first, and refuses with the tree untouched.
+- Pull. Git refuses with the tree untouched when an incoming change meets an uncommitted edit
+  ([ADR 0082](0082-a-merge-is-computed-before-files-change.md)).
 
 ## Decision
 
-Holi's lines in `.git/info/exclude`, no autosave until git can use the file, and fast-forward pulls.
+Holi's lines in `.git/info/exclude`, no autosave until git can use the file, and pulls that go on.
 
 Seeding leaves a merged file it cannot read as it is, logs the failure to the console and seeds the
 rest (`runMerges` in `apps/desktop/src/main/vault/seed/seed.ts`).
@@ -66,9 +64,8 @@ opens.
 `commitAll` refuses while `.gitignore` is there and git cannot use it: it cannot be opened, or it is
 a folder, another special file or any link. `status` reports the same check, so sync shows as paused
 with the reason and clears when the file is corrected or removed. Pulls do not wait for the commit
-in that state, because the correction may be what they bring, but they only fast-forward
-(`mergeRemote` in `apps/desktop/src/main/git.ts`) and never overwrite an ignored file. When both sides have commits nothing is merged or
-pushed, and the reason says the file must be corrected on this computer.
+in that state, because the correction may be what they bring, and they never overwrite an ignored
+file (`mergeRemote` in `apps/desktop/src/main/git.ts`).
 
 Every merge Holi runs passes `--no-autostash`, so a git setting cannot make a pull move uncommitted
 edits aside and leave conflict markers in a note.
@@ -86,8 +83,7 @@ before that are still pushed, unless the remote has commits this clone lacks.
 Leaving a vault is refused while sync is paused over `.gitignore`, as it is for every other pause.
 
 If the pull that brings the correction also changes a file with uncommitted edits, git refuses all
-of it, and the file has to be corrected in that clone. The same goes for a clone with a commit the
-remote does not have.
+of it, and the file has to be corrected in that clone.
 
 A `.gitignore` in UTF-16 is one git reads no rules from. Holi's lines still hold, the person's never
 did, and autosave does not stop for it.
