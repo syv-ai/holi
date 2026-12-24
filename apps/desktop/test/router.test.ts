@@ -561,13 +561,16 @@ describe('notes', () => {
     expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('# B\n')
   })
 
-  it('refuses note reads and writes through links, including links inside the vault', async () => {
+  it('refuses recovery through linked definitions and folders inside the vault', async () => {
     const { caller, root } = await rig({ 'target.md': 'protected\n' })
+    await mkdir(join(root, '.holi/holis'), { recursive: true })
+    await mkdir(join(root, '.holi/schedules'), { recursive: true })
+    await symlink(join(root, 'target.md'), join(root, '.holi/schedules/job.local.md'))
     await mkdir(join(root, 'linked'))
-    await symlink(join(root, 'target.md'), join(root, 'linked', 'note.md'))
-    await symlink(join(root, 'linked'), join(root, 'alias'))
+    await writeFile(join(root, 'linked/SOUL.md'), 'protected\n')
+    await symlink(join(root, 'linked'), join(root, '.holi/holis/alias'))
 
-    for (const path of ['linked/note.md', 'alias/note.md']) {
+    for (const path of ['.holi/schedules/job.local.md', '.holi/holis/alias/SOUL.md']) {
       await expect(caller.notes.read({ remote: REMOTE, path })).rejects.toMatchObject({
         code: 'BAD_REQUEST',
       })

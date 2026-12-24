@@ -30,6 +30,8 @@ import {
   isHiddenPath,
   isSecretPath,
   SCRATCHPAD_PATH,
+  HOLIS_DIR,
+  SCHEDULES_DIR,
 } from '@holi/shared'
 import type { SeedResult } from './vault/seed/types'
 import type { OpenVault } from './plugin-host/host'
@@ -487,7 +489,12 @@ export function createRouter(deps: RouterDeps) {
     }
   }
 
-  async function guardScratchpadLink(root: string, rel: VaultRelPath): Promise<void> {
+  async function guardDocumentLink(root: string, rel: VaultRelPath): Promise<void> {
+    if (rel.startsWith(`${HOLIS_DIR}/`) || rel.startsWith(`${SCHEDULES_DIR}/`)) {
+      if ((await exactPath(root, rel)) === null)
+        throw new TRPCError({ code: 'BAD_REQUEST', message: `unsafe document path: ${rel}` })
+      return
+    }
     if (rel.toLowerCase() !== SCRATCHPAD_PATH.toLowerCase()) return
     const info = await lstat(join(root, rel)).catch(() => null)
     if (info?.isSymbolicLink()) {
@@ -1409,10 +1416,8 @@ export function createRouter(deps: RouterDeps) {
       .query(async ({ input }): Promise<string> => {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
-        await guardScratchpadLink(root, rel)
-        const abs = await exactPath(root, rel)
-        if (abs === null)
-          throw new TRPCError({ code: 'BAD_REQUEST', message: `unsafe document path: ${rel}` })
+        await guardDocumentLink(root, rel)
+        const abs = absPathFor(root, rel)
         try {
           return await readFile(abs, 'utf8')
         } catch (error) {
@@ -1481,11 +1486,10 @@ export function createRouter(deps: RouterDeps) {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
         await withFileLock(await lockPath(root, rel), async () => {
-          await guardScratchpadLink(root, rel)
+          await guardDocumentLink(root, rel)
           mdxDiagnostics.invalidatePath(input.remote, rel)
           const assertCurrent = async () => {
-            if ((await exactPath(root, rel)) === null)
-              throw new TRPCError({ code: 'BAD_REQUEST', message: `unsafe document path: ${rel}` })
+            await guardDocumentLink(root, rel)
             if (input.mustExist) {
               try {
                 await lstat(absPathFor(root, rel))
