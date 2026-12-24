@@ -323,9 +323,6 @@ const MAX_QUEUE = 20
 
 const SETTLE_MS = 5_000
 
-const UNRECORDED =
-  'Holi could not record this run in the turn history, so its changes are not listed for review. What it wrote is in the vault.'
-
 export function createJobs(deps: JobsDeps): Jobs {
   if ((deps.platform ?? process.platform) === 'win32') return createWindowsJobs(deps)
   const log = deps.log ?? ((msg: string) => console.log(`[agent-jobs] ${msg}`))
@@ -601,7 +598,7 @@ export function createJobs(deps: JobsDeps): Jobs {
     delete job.stopped
     clearTimeout(job.dropTimer)
     let physicalFailed = false
-    let concluded = false
+    let settledUnstopped = false
     let settleTimer: ReturnType<typeof setTimeout> | undefined
     const fail = (error: unknown, phase?: 'physical') => {
       if (phase === 'physical') physicalFailed = true
@@ -737,7 +734,7 @@ export function createJobs(deps: JobsDeps): Jobs {
           job.message = job.finalizationError?.message ?? job.stopped ?? why
           if (job.outcome === 'completed' && job.finalizationError === undefined)
             job.reply = output.reply
-          concluded = true
+          settledUnstopped = job.stopped === undefined
           if (
             managed !== undefined &&
             job.finalizationError === undefined &&
@@ -745,8 +742,6 @@ export function createJobs(deps: JobsDeps): Jobs {
           ) {
             const settlement = await managed.settle(settleBy)
             if (settlement !== 'recorded') log(`${id}: turn record ${settlement}`)
-            if (settlement === 'failed' && job.outcome === 'completed' && !run.readOnly)
-              job.message = UNRECORDED
           }
         } catch (error) {
           controller.abort(fail(error))
@@ -767,7 +762,8 @@ export function createJobs(deps: JobsDeps): Jobs {
         job.copyController = undefined
         job.finalizing = false
         job.busy = false
-        if (job.finalizationError !== undefined || (job.stopped !== undefined && !concluded)) {
+        if (settledUnstopped) delete job.stopped
+        if (job.finalizationError !== undefined || job.stopped !== undefined) {
           job.outcome = 'failed'
           job.message = job.finalizationError?.message ?? job.stopped
         }

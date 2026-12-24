@@ -1,4 +1,5 @@
 import type { PluginCtx } from '../../../../main/plugin-api'
+import { bounded } from './bounded'
 import type { TurnLog, TurnRecord } from './turn-log'
 
 export type TurnVault = Pick<PluginCtx, 'root' | 'pauseSync' | 'commitNow' | 'head'> &
@@ -62,6 +63,7 @@ export interface TurnCoordinatorDeps {
   turnLogFor?: (vaultRoot: string) => TurnLog
   settleRetryMs?: number
   drainCapMs?: number
+  lateCapMs?: number
   snapshot?: (vaultRoot: string) => Promise<string | null>
   turnSafetyMs?: number
   idleConfirmMs?: number
@@ -92,7 +94,8 @@ interface Turn {
   ptyDraining?: true
   teardownIgnores?: true
   told?: true
-  late?: AbortController
+  recording?: AbortController
+  writing?: true
   history?: {
     signal?: AbortSignal
     resolve(record: TurnRecord): void
@@ -108,6 +111,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
   const turnSafetyMs = deps.turnSafetyMs ?? 600_000
   const idleConfirmMs = deps.idleConfirmMs ?? 1_000
   const drainCapMs = deps.drainCapMs ?? 5_000
+  const lateCapMs = deps.lateCapMs ?? 30_000
   const now = deps.now ?? (() => Date.now())
 
   const turns = new Map<string, Turn>()
@@ -137,7 +141,11 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
   function tellEnded(turn: Turn): void {
     if (turn.told) return
     turn.told = true
-    deps.onTurnEnd?.(turn.sessionId)
+    try {
+      deps.onTurnEnd?.(turn.sessionId)
+    } catch (error) {
+      log(`turn end listener failed for ${turn.sessionId}: ${String(error)}`)
+    }
   }
 
   async function readBase(
@@ -151,7 +159,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     if (others.length === 0) return
     const tree = await deps.snapshot?.(vault.root).catch(() => null)
     if (head === null || tree !== head) turn.overlapped = true
-    else for (const other of others) if (other.late === undefined) unrecorded.delete(other)
+    else for (const other of others) if (other.recording === undefined) unrecorded.delete(other)
   }
 
   async function writeRecord(
@@ -171,6 +179,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     const turnLog = deps.turnLogFor(vault.root)
     const next = writing.then(() => {
       turn.history?.signal?.throwIfAborted()
+      turn.writing = true
       return turnLog.append(record)
     })
     writing = next.catch(() => {})
@@ -309,22 +318,21 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       async settle(until) {
         turn.teardownIgnores = true
         const abandon = new AbortController()
+        turn.recording = abandon
+        unrecorded.add(turn)
         const recording = handle.end(abandon.signal).then(
-          (): TurnSettlement => 'recorded',
-          (): TurnSettlement => 'failed',
+          (): TurnSettlement => {
+            delete turn.recording
+            unrecorded.delete(turn)
+            return 'recorded'
+          },
+          (): TurnSettlement => {
+            delete turn.recording
+            return 'failed'
+          },
         )
         const settlement = await Promise.race([recording, until.then((): TurnSettlement => 'late')])
-        if (settlement === 'recorded') return settlement
         tellEnded(turn)
-        if (closed) abandon.abort()
-        unrecorded.add(turn)
-        if (settlement === 'late') {
-          turn.late = abandon
-          void recording.then((result) => {
-            delete turn.late
-            if (result === 'recorded') unrecorded.delete(turn)
-          })
-        }
         return settlement
       },
       forget() {
@@ -357,13 +365,16 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         idleSince: null,
       }
       if (vault !== null && deps.turnLogFor !== undefined) {
-        const continues = [...unrecorded].find((t) => t.sessionId === sessionId && t.late)
+        const continues = [...unrecorded].find(
+          (t) => t.sessionId === sessionId && t.recording && !t.writing,
+        )
         if (continues !== undefined) {
           unrecorded.delete(continues)
-          continues.late?.abort()
+          continues.recording?.abort()
+          turn.overlapped ||= continues.overlapped
         }
         const others = [...unrecorded].filter((t) => t.sessionId !== sessionId)
-        for (const other of others) if (other.late) other.overlapped = true
+        for (const other of others) if (other.recording) other.overlapped = true
         turn.basePending = track(
           turn.finalize(() => readBase(vault, turn, continues, others)),
           [turn],
@@ -425,9 +436,9 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
     async drain() {
       closed = true
-      for (const turn of unrecorded) turn.late?.abort()
+      for (const turn of unrecorded) turn.recording?.abort()
       let timer: ReturnType<typeof setTimeout> | undefined
-      const bounded = new Promise<never>((_, reject) => {
+      const capped = new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error('Agent turn history did not drain before teardown timed out.')),
           drainCapMs,
@@ -439,7 +450,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
             for (let waits = teardownWaitsFor(); waits.length > 0; waits = teardownWaitsFor())
               await Promise.allSettled(waits)
           })(),
-          bounded,
+          capped,
         ])
       } finally {
         if (timer !== undefined) clearTimeout(timer)
@@ -449,6 +460,11 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       )
       if (failures.size > 0)
         throw new AggregateError([...failures], 'Could not finalize agent turn history.')
+      await bounded(
+        Promise.allSettled(pending.keys()),
+        'Saving what an agent changed last',
+        lateCapMs,
+      )
     },
 
     get working() {

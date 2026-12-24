@@ -522,7 +522,7 @@ posix.each([
   'busy retry delay',
   'busy commit with a live peer',
 ] as const)(
-  'leaves without waiting for a late settle, and starts no commit for it after: %s',
+  'waits for what a late settle has running when leaving, and starts no commit for it: %s',
   async (mode) => {
     const t = await fixture()
     const hold = gate()
@@ -581,7 +581,7 @@ posix.each([
       const drained = vi.fn()
       const draining = coordinator.drain().then(drained)
       await vi.advanceTimersByTimeAsync(0)
-      expect(drained).toHaveBeenCalledTimes(peer ? 0 : 1)
+      expect(drained).not.toHaveBeenCalled()
 
       hold.resolve()
       await vi.advanceTimersByTimeAsync(2)

@@ -31,32 +31,43 @@ The last one. The outcome and the answer are settled when the program ended, its
 and its files were copied back. Those steps can still fail the run, since they are its result.
 Recording the turn comes after, within what is left of the same five seconds, and answers
 `recorded`, `late` or `failed`. The run finishes the same way on each. A Stop during recording drops
-queued follow-ups and leaves the outcome as it is.
+queued follow-ups and leaves the outcome as it is, and the job takes a follow-up afterwards.
 
-The turn coordinator owns the recording from there. It does not hold the agent's teardown: leaving
-the vault drops a record that is still outstanding, and the commit it waits for stays with the
-vault, whose own close waits for a running commit and saves what is left.
+The turn coordinator owns the recording from there. Leaving the vault drops a record that is still
+outstanding and starts no commit for it. It does wait for the commit or history write already
+running, whatever its result: closing the vault waits for a running commit anyway, without a limit,
+and a history write that ran on could recreate the folder of a removed vault. That wait ends after
+30 seconds, and leaving then fails with an error, so that a commit that never returns is not a
+silent hang. The limit is well above the five seconds a run waits, since a commit that is only slow
+should not stop someone from quitting.
 
 The end of the turn is told once: when it is recorded, or when the job stops waiting.
 
 A turn that starts while an earlier one is unrecorded:
 
-- In the same session, it takes over the earlier turn's start, and the earlier record is dropped.
-  One range then covers both.
+- In the same session, when the earlier record is late, it takes over the earlier turn's start and
+  its overlapped mark, and the earlier record is dropped. One range then covers both. An earlier
+  record whose history write has begun is kept, and the new turn starts from `HEAD`.
+- In the same session, when the earlier record failed, it starts from `HEAD`. What autosave has
+  committed by then belongs to no turn.
 - In another session, it is marked overlapped when the working tree differs from `HEAD` at its
   start. The earlier turn is marked too when its recording is still running. Git cannot tell their
   edits apart.
-
-A completed run that may write and whose record failed says so in its `message`.
 
 ## Consequences
 
 A run can be finished before its changes are in the turn history, and they may never be there. The
 files are in the vault either way, and autosave commits them.
 
-A run whose recording fails after the job stopped waiting says nothing about it; it is in the log.
+A completed run says nothing about a record that was late or failed; it is in the log. Nowhere in the
+app shows a completed job's `message`, so naming it there would have told nobody.
 
-Pi's background runs and jobs on Windows keep their own finalization, and native sessions keep
-failing teardown on a lost record.
+A commit that needs more than 30 seconds after the vault is left makes leaving fail with an error.
+The plugin host keeps a failed teardown, so leaving that vault and quitting then keep failing, even
+once the commit is done, until Holi is closed by force. A running commit of the vault's own, with no job's record waiting for it, still
+holds closing the vault without a limit.
+
+Pi's background runs keep their own finalization, and so do jobs on Windows, which wait for their
+record without a limit. Native sessions keep failing teardown on a lost record.
 
 See [agent sessions](../features/agent-sessions.md) and [architecture](../architecture.md).

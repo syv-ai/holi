@@ -134,12 +134,12 @@ it.each(['fails', 'lands after another vault opened'] as const)(
     }
     expect(jobs.sessions()[0]).toMatchObject({ state: 'idle', outcome: 'completed' })
     await jobs.leave()
-    await coordinator.drain()
+    const draining = coordinator.drain()
     current = otherVault
 
     const saved = await vault.commitNow()
     if (mode !== 'fails') land(saved ?? 'landed')
-    await new Promise((resolve) => setImmediate(resolve))
+    await draining
     expect(await plainGit(vault.root, ['show', 'HEAD:tilbud/Q4.md'])).toContain('the offer')
     expect(await openTurnLog(vault.root).list()).toEqual([])
     expect(otherVault.head).not.toHaveBeenCalled()
