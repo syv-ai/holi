@@ -598,6 +598,40 @@ describe('sessions Holi runs', () => {
     await expect(t.sessions.leave()).resolves.toMatchObject({ sessions: [] })
   })
 
+  it('opens a listed session while the history cannot be read', async () => {
+    const t = setup('pi', {
+      read: () => Promise.reject(new Error('EACCES')),
+      write: async () => {},
+    })
+    const started = await t.sessions.start('pi', { prompt: 'New work' }, () => true)
+    if (!started.ok) throw new Error(started.message)
+    await t.sessions.stop(started.sessionId)
+    await expect(t.sessions.reopen(started.sessionId, {}, () => true)).resolves.toMatchObject({
+      ok: true,
+      sessionId: started.sessionId,
+    })
+    expect(await t.sessions.past()).toEqual([])
+  })
+
+  it('saves the sessions that ended meanwhile when the history can be read again', async () => {
+    let rows = [EARLIER]
+    const read = vi.fn(async () => rows).mockRejectedValue(new Error('EACCES'))
+    const t = setup('pi', {
+      read,
+      write: async (next) => {
+        rows = next
+      },
+    })
+    const started = await t.sessions.start('pi', { prompt: 'New work' }, () => true)
+    if (!started.ok) throw new Error(started.message)
+    await t.sessions.stop(started.sessionId)
+    expect(rows).toEqual([EARLIER])
+    read.mockImplementation(async () => rows)
+    const listed = [expect.objectContaining({ id: started.sessionId }), EARLIER]
+    expect(await t.sessions.past()).toEqual(listed)
+    await vi.waitFor(() => expect(rows).toEqual(listed))
+  })
+
   it('does not leave while a history write is still running', async () => {
     const write = vi
       .fn<() => Promise<void>>(() => new Promise(() => {}))

@@ -1176,7 +1176,7 @@ try {
         name: 'agent.history',
         paramsJson: '{}',
       })
-      const retained = history.find((item) => item.id === state.sessionId)
+      const retained = history.sessions.find((item) => item.id === state.sessionId)
       assert(retained?.conversationId, 'stopped conversation missing from History')
       const reopened = await api('cap.run', {
         remote: state.remote,

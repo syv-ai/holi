@@ -202,10 +202,11 @@ be replaced at the first write.
 A newer or stuck file makes every call that reads it fail with `UNAVAILABLE`: the Holis and
 automations lists do not load, nothing is approved, removed or run. The scheduler checks on each of
 its ticks and logs a failure once, until its reason changes or a check passes. The other
-guarded files fail their writes with the store's own message, and their reads too, except the two
-community plugin files. A newer or stuck file of Google accounts keeps Google from starting: no mail
-and no calendar. A newer or stuck vault registry leaves the window on its loading screen, where it used
-to offer a first vault. Holi still quits then: no vault was opened, so there is nothing to save.
+guarded files fail their writes with the store's own message, and their reads too, except the
+agent's session history and the two community plugin files. A newer or stuck file of Google
+accounts keeps Google from starting: no mail and no calendar. A newer or stuck vault registry
+leaves the window on its loading screen, where it used to offer a first vault. Holi still quits
+then: no vault was opened, so there is nothing to save.
 
 Agent access that is revoked, or whose plugin is removed, while a newer Holi's file cannot be written
 stays in that file. This Holi does not honour it. A newer Holi does, if the same release of the plugin

@@ -364,7 +364,8 @@ async function run() {
     if (name === 'agent.inbox') return nativeInbox!.view()
     if (name === 'agent.inboxSeen') return nativeInbox!.seen()
     if (name === 'agent.inboxDismiss') return nativeInbox!.dismiss(String(params.id))
-    if (name === 'agent.providers' || name === 'agent.history' || name === 'agent.turns') return []
+    if (name === 'agent.history') return { sessions: [], gap: null }
+    if (name === 'agent.providers' || name === 'agent.turns') return []
     if (name === 'agent.sessions')
       return [
         ...context!.sessions.sessions(),

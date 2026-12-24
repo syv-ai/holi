@@ -52,7 +52,6 @@ interface AgentHistory {
   gap: 'unreadable' | 'set-aside' | null
 }
 
-/** @public */
 export const historyGapAtom = atom<AgentHistory['gap']>(null)
 
 const setHistoryAtom = atom(null, (_get, set, { sessions, gap }: AgentHistory) => {

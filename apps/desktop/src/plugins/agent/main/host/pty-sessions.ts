@@ -931,7 +931,9 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       )
       const open = new Set(sessions.keys())
       const rows = await readPast()
-      return withPending(rows).filter((p) => !open.has(p.id))
+      const listed = withPending(rows).filter((p) => !open.has(p.id))
+      if (!left && !pastUnreadable && pendingPast.length > 0) void flushPast().catch(() => {})
+      return listed
     },
     pastGap,
     async hasPast(id) {
@@ -963,7 +965,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         const open = sessions.get(id)
         if (result.ok && open !== undefined && !open.draining && past.provider !== 'codex') {
           await bounded(
-            changePast({ apply: (rows) => rows.filter((p) => p.id !== id) }),
+            changePast({ apply: (rows) => rows.filter((p) => p.id !== id) }).catch(() => {}),
             'PTY history persistence',
           )
           pushPast()

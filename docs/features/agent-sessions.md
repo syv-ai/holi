@@ -64,10 +64,11 @@ said its thread; a Pi conversation is the id Holi named it with) and was not fen
 this machine (`<userData>/agent-pty-history.json`, by vault, the latest fifty), and History lists
 it with the stopped background sessions. A failed read or write of that file does not hold up
 starting the agent, ending a session, leaving the vault or quitting. History shows a session that
-could not be saved for as long as the vault is open, and Holi tries again when the next session ends
-and once more when the vault is left. If that fails too, the vault's inbox gets an entry that names
-the sessions the file does not hold and the reason ([agent-inbox](agent-inbox.md)). A write that does
-not finish in time still holds the quit, because it could land after the vault was left. **A history
+could not be saved for as long as the vault is open, and Holi tries again when the history is next
+read (which Retry in the notice below does), when the next session ends and once more when the
+vault is left. If that fails too, the vault's inbox gets an entry that names the sessions the file
+does not hold and the reason ([agent-inbox](agent-inbox.md)). A write that does not finish in time
+still holds the quit, because it could land after the vault was left. **A history
 that cannot be read is never replaced** ([ADR 0053](../adr/0053-unreadable-machine-files-are-set-aside.md)):
 a damaged file is set aside under another name and a new one is started, and a file that a newer Holi
 wrote or that cannot be opened is left as it is. `agent.history` says which with its `gap`, and
