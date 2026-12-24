@@ -1,9 +1,4 @@
-import {
-  CapabilityError,
-  shippedStanding,
-  type CapabilityContext,
-  type PluginCtx,
-} from '../../../main/plugin-api'
+import { CapabilityError, type CapabilityContext, type PluginCtx } from '../../../main/plugin-api'
 import { SEND_GATE } from './seed'
 
 export type Outgoing = 'send' | 'reply' | 'respond' | 'api'
@@ -87,16 +82,16 @@ export function sendQuestion(call: PluginCtx['call']): SendQuestion {
         "do not retry; tell the person, who can do this in Holi's Mail or Calendar. `holi google draft` leaves a mail ready for them",
       )
     const { inHoliSession, cwd } = caller
-    const answer = await call('agent.wiredHook', { ...SEND_GATE, inHoliSession, cwd }).catch(
-      () => null,
-    )
+    const answer = await call('agent.wiredHook', {
+      ...SEND_GATE,
+      inHoliSession,
+      cwd,
+      since: ASKED_SINCE[outgoing],
+    }).catch(() => null)
     if (!isAnswer(answer)) throw notChecked()
-    const standing =
-      typeof answer.script === 'string'
-        ? shippedStanding(SEND_GATE_FILE, answer.script, ASKED_SINCE[outgoing])
-        : null
+    const { standing } = answer
     if (standing === 'newer') throw updateHoli()
-    if (answer.wired !== true || standing === null)
+    if (answer.wired !== true)
       throw (
         FAULTS[String(answer.why)]?.(String(answer.file), String(answer.setting)) ?? notChecked()
       )
@@ -107,5 +102,6 @@ export function sendQuestion(call: PluginCtx['call']): SendQuestion {
       )
     if (standing === 'before')
       throw refusal(`${SEND_GATE_FILE} is too old to ask about this command`, UPDATE)
+    if (standing !== 'since') throw notChecked()
   }
 }

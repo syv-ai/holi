@@ -6,6 +6,7 @@ import {
   paramsObject,
   runGit,
   stringParam,
+  shippedStanding,
 } from '../../../../main/plugin-api'
 import type { AcceptsSettings } from './doctor'
 import { rejectedSetting } from './rejected-settings'
@@ -23,6 +24,7 @@ interface HookQuery {
   event: string
   matcher: string
   script: string
+  since: string
   inHoliSession: boolean
   cwd: string | null
 }
@@ -37,9 +39,11 @@ type Fault =
   | 'linked'
   | 'not-wired'
 
+type Standing = ReturnType<typeof shippedStanding>
+
 export type WiredHook =
-  | { wired: true; script: string }
-  | { wired: false; why: Fault; file: string; setting?: string; script?: string }
+  | { wired: true; standing: Standing }
+  | { wired: false; why: Fault; file: string; setting?: string; standing?: Standing }
 
 export function wiredHookParams(raw: unknown): HookQuery {
   const p = paramsObject(raw)
@@ -49,6 +53,7 @@ export function wiredHookParams(raw: unknown): HookQuery {
     event: stringParam(p, 'event'),
     matcher: stringParam(p, 'matcher'),
     script,
+    since: stringParam(p, 'since'),
     inHoliSession: p.inHoliSession === true,
     cwd: typeof p.cwd === 'string' ? p.cwd : null,
   }
@@ -79,11 +84,12 @@ async function runsWithVaultSettings(
 
 const isUtf16 = (bytes: Buffer): boolean => bytes[0] === 0xff && bytes[1] === 0xfe
 
-async function readThroughLinks(path: string): Promise<string | null> {
+async function readThroughLinks(path: string, kind: 'settings' | 'script'): Promise<string | null> {
   try {
     if (!(await stat(path)).isFile())
       throw Object.assign(new Error(`${path} is not a file`), { code: 'EISDIR' })
     const bytes = await readFile(path)
+    if (kind === 'script') return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     return new TextDecoder(isUtf16(bytes) ? 'utf-16le' : 'utf-8').decode(bytes)
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException
@@ -104,7 +110,7 @@ interface SettingsFile {
 async function readSettingsFile(root: string, file: string): Promise<SettingsFile> {
   let text: string
   try {
-    text = (await readThroughLinks(resolve(root, file))) ?? ''
+    text = (await readThroughLinks(resolve(root, file), 'settings')) ?? ''
   } catch (error) {
     if (!CLOSED_TO_THE_AGENT_TOO.includes((error as NodeJS.ErrnoException).code ?? '')) throw error
     return { file, text: '', settings: null, rejected: null }
@@ -149,12 +155,12 @@ export async function wiredHook(
   const refuse = (
     why: Fault,
     file: string,
-    more: { setting?: string; script?: string } = {},
+    more: { setting?: string; standing?: Standing } = {},
   ): WiredHook => ({ wired: false, why, file, ...more })
-  const refuseFile = ({ file, rejected }: SettingsFile, script?: string): WiredHook =>
+  const refuseFile = ({ file, rejected }: SettingsFile, standing?: Standing): WiredHook =>
     rejected === null
-      ? refuse('unreadable', file, { script })
-      : refuse('rejected', file, { setting: rejected, script })
+      ? refuse('unreadable', file, { standing })
+      : refuse('rejected', file, { setting: rejected, standing })
   if (!(await runsWithVaultSettings(root, query))) return refuse('elsewhere', root)
 
   const ownFile = join(query.inHoliSession ? configDirs.holi : configDirs.person, 'settings.json')
@@ -176,23 +182,24 @@ export async function wiredHook(
     const rel = hookScript(query.script)
     let script: string | null
     try {
-      script = await readThroughLinks(join(root, rel))
+      script = await readThroughLinks(join(root, rel), 'script')
     } catch {
       return refuse('unreadable', rel)
     }
     if (script === null)
       return refuse((await isBehindRefusedLink(root, rel)) ? 'linked' : 'no-script', rel)
 
+    const standing = shippedStanding(rel, script, query.since)
     const wiring = accepted.map(({ file, settings }) => ({ file, is: wiringIn(settings, query) }))
-    if (wiring.some(({ is }) => is === 'wired')) return { wired: true, script }
+    if (wiring.some(({ is }) => is === 'wired')) return { wired: true, standing }
     const faulty = leftOut.find(({ rejected }) => rejected !== null) ?? leftOut[0]
-    if (faulty !== undefined) return refuseFile(faulty, script)
+    if (faulty !== undefined) return refuseFile(faulty, standing)
     const changed = wiring.find(({ is }) => is === 'changed')
-    if (changed !== undefined) return refuse('changed', changed.file, { script })
+    if (changed !== undefined) return refuse('changed', changed.file, { standing })
     const linked =
       (await isBehindRefusedLink(root, SETTINGS)) &&
       (await isBehindRefusedLink(root, LOCAL_SETTINGS))
-    return refuse(linked ? 'linked' : 'not-wired', SETTINGS, { script })
+    return refuse(linked ? 'linked' : 'not-wired', SETTINGS, { standing })
   }
 
   const inVault = await Promise.all(

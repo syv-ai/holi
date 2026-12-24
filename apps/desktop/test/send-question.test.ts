@@ -354,6 +354,33 @@ describe('where the agent runs', () => {
 })
 
 describe('what counts as the script Holi shipped', () => {
+  it('refuses a UTF-16 hook that Node cannot execute', async () => {
+    const script = await readFile(join(root, GATE), 'utf8')
+    await writeFile(join(root, GATE), '\ufeff' + script, 'utf16le')
+    await refused(SEND)
+  })
+
+  it('keeps linked hook contents out of the UI response', async () => {
+    const outside = join(dir, 'private.txt')
+    await writeFile(outside, 'private hook contents')
+    await rm(join(root, GATE))
+    await symlink(outside, join(root, GATE))
+    const { value } = await host.dispatch({
+      door: 'ui',
+      remote: REMOTE,
+      name: 'agent.wiredHook',
+      params: {
+        event: 'PreToolUse',
+        matcher: 'Bash',
+        script: 'google-send-gate',
+        inHoliSession: true,
+        cwd: root,
+        since: '8d03e95347ca9bbbf439c928fb2a69ce5789245d5988bad053aa37c877741067',
+      },
+    })
+    expect(JSON.stringify(value)).not.toContain('private hook contents')
+  })
+
   it.each([
     ['Windows line ends', (text: string) => text.replaceAll('\n', '\r\n')],
     ['no newline at its end', (text: string) => text.trimEnd()],
