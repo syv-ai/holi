@@ -5,6 +5,7 @@ const SUMMARY_TITLES = 3
 export interface NotificationSpec {
   title: string
   body: string
+  fires: readonly ReminderFire[]
   task?: { remote: string; path: string }
 }
 
@@ -17,6 +18,7 @@ const single = (f: ReminderFire): NotificationSpec => ({
   body: f.overdue
     ? `${vaultName(f.remote)} · Overdue · ${when(f.due ?? f.fireAt)}`
     : `${vaultName(f.remote)} · Reminder · ${when(f.fireAt)}`,
+  fires: [f],
   task: { remote: f.remote, path: f.path },
 })
 
@@ -44,6 +46,7 @@ export function notificationsFor(event: RemindersEvent): NotificationSpec[] {
     return {
       title: `${fires.length} ${kind} in ${vaultName(remote)}`,
       body: rest > 0 ? `${named.join(', ')} +${rest} more` : named.join(', '),
+      fires,
     }
   })
 }
