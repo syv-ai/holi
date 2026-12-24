@@ -481,6 +481,7 @@ export async function runProductionJobScenario({
     )
     const providerRows = await readyProviders(alpha.remote)
     assert(providerRows.some(({ id, installed }) => id === native.provider && installed))
+    await readyProviders(beta.remote)
     assert.deepEqual(await processes(), [])
     const alphaLauncher = await scopedLauncher(profile.profile, alpha.remote, bridgePort)
     launchers.set(alpha.remote, alphaLauncher)
