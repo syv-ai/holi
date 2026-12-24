@@ -279,6 +279,22 @@ it('reads and saves a file that starts with a byte order mark, and keeps its own
   expect(await readFile(join(root, path), 'utf8')).toMatch(/^mine: kept$/m)
 })
 
+it.runIf(process.platform !== 'win32')(
+  'classifies a literal backslash filename before its text',
+  async () => {
+    await mkdir(schedules())
+    const name = 'bad\\name.local.md'
+    await writeFile(join(schedules(), name), NOT_YAML)
+
+    const [entry] = await listed(scheduler.list(vault()))
+
+    expect(entry).toMatchObject({
+      status: 'invalid',
+      unread: { path: `${FOLDER}/${name}`, fix: 'file' },
+    })
+  },
+)
+
 it('says the schedules changed when a scan finds one of their files changed', () => {
   const scan = (path: string, updatedAt: string) => ({
     docs: [],

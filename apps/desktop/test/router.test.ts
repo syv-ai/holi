@@ -561,6 +561,23 @@ describe('notes', () => {
     expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('# B\n')
   })
 
+  it('refuses note reads and writes through links, including links inside the vault', async () => {
+    const { caller, root } = await rig({ 'target.md': 'protected\n' })
+    await mkdir(join(root, 'linked'))
+    await symlink(join(root, 'target.md'), join(root, 'linked', 'note.md'))
+    await symlink(join(root, 'linked'), join(root, 'alias'))
+
+    for (const path of ['linked/note.md', 'alias/note.md']) {
+      await expect(caller.notes.read({ remote: REMOTE, path })).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+      await expect(
+        caller.notes.write({ remote: REMOTE, path, text: 'replacement\n' }),
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    }
+    expect(await readFile(join(root, 'target.md'), 'utf8')).toBe('protected\n')
+  })
+
   describe('existing-document writes', () => {
     it('keeps host paths out of read failures sent across IPC', async () => {
       const { caller, root } = await rig({ 'read-error.md': '# Private fixture\n' })

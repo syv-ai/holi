@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { lstat, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { exactPath } from '@holi/shared/path-safety-node'
 import type { AgentProviderId } from '@holi/shared'
 import {
   describeSchedule,
@@ -22,6 +23,7 @@ import {
   scheduleFileText,
   scheduleSlug,
   SCHEDULES_DIR,
+  vaultRelPath,
   filesDiffer,
   startsTooSoon,
   triggerAccountError,
@@ -39,6 +41,7 @@ import {
   type Door,
   type JsonFileStore,
   type MachineClock,
+  writeAtomic,
 } from '../../../main/plugin-api'
 import {
   createTriggerRouter,
@@ -448,6 +451,13 @@ async function readSchedules(root: string): Promise<SchedulesFolder> {
     const shared = !isScheduleFilePath(path) && name.endsWith('.md') && name !== '.md'
     if (!isScheduleFilePath(path) && !shared) continue
     const abs = join(dir, name)
+    const nameError = scheduleFileNameError(path)
+    if (nameError !== null) {
+      out.push({ path, parsed: { ok: false, error: nameError }, unread: { path, fix: 'file' } })
+      continue
+    }
+    const safe = await schedulePath(root, path)
+    if ('fault' in safe) continue
     const info = await lstat(abs).catch(() => null)
     if (info === null || !info.isFile()) continue
     if (shared) {
@@ -456,7 +466,9 @@ async function readSchedules(root: string): Promise<SchedulesFolder> {
       out.push({ path, parsed: { ok: false, error }, unread: { path, fix: 'file' } })
       continue
     }
-    const text = await readFile(abs, 'utf8').catch(() => null)
+    const current = await exactPath(root, path)
+    if (current === null) continue
+    const text = await readFile(current, 'utf8').catch(() => null)
     if (text === null) continue
     const parsed = parseScheduleFile(text, path)
     const lost = !parsed.ok && !isBlank(text)
@@ -1600,9 +1612,21 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         generations.set(target, (generations.get(target) ?? 0) + 1)
         router.reset(target)
       }
-      await mkdir(join(vault.root, SCHEDULES_DIR), { recursive: true })
-      assertActive(epoch)
-      await writeFile(file, text, before === undefined ? { flag: 'wx' } : {})
+      const assertCurrent = async () => {
+        assertActive(epoch)
+        const current = await exactPath(vault.root, target!)
+        if (current === null || current !== file)
+          throw new CapabilityError('BAD_REQUEST', `${target} is reached through a link`)
+        if (before === undefined) {
+          const info = await lstat(file).catch(() => null)
+          if (info !== null) throw new CapabilityError('BAD_REQUEST', `${target} already exists`)
+          return
+        }
+        const currentText = await readFile(file, 'utf8').catch(() => null)
+        if (currentText !== before)
+          throw new CapabilityError('BAD_REQUEST', `${target} changed while it was being saved`)
+      }
+      await writeAtomic(vault.root, vaultRelPath(target!), text, assertCurrent)
       changed(vault.remote)
       const [[written], state] = await Promise.all([
         resolveAll(vault, [{ path: target, parsed }]),

@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto'
 import type { createHtmlPages } from './html-page-lifetime'
 import { join } from 'node:path'
 import { initTRPC, TRPCError } from '@trpc/server'
-import { resolveRelative } from '@holi/shared/path-safety-node'
+import { exactPath, resolveRelative } from '@holi/shared/path-safety-node'
 import {
   type MdxExecutionIntent,
   type MdxExecutionRef,
@@ -1410,7 +1410,9 @@ export function createRouter(deps: RouterDeps) {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
         await guardScratchpadLink(root, rel)
-        const abs = absPathFor(root, rel)
+        const abs = await exactPath(root, rel)
+        if (abs === null)
+          throw new TRPCError({ code: 'BAD_REQUEST', message: `unsafe document path: ${rel}` })
         try {
           return await readFile(abs, 'utf8')
         } catch (error) {
@@ -1482,6 +1484,8 @@ export function createRouter(deps: RouterDeps) {
           await guardScratchpadLink(root, rel)
           mdxDiagnostics.invalidatePath(input.remote, rel)
           const assertCurrent = async () => {
+            if ((await exactPath(root, rel)) === null)
+              throw new TRPCError({ code: 'BAD_REQUEST', message: `unsafe document path: ${rel}` })
             if (input.mustExist) {
               try {
                 await lstat(absPathFor(root, rel))
