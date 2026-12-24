@@ -54,7 +54,7 @@ export function AppsView({
     return out
   }, [all, snapshot.files])
   const openTab = useSetAtom(openTabAtom)
-  const { create: newApp, creating } = useNewApp(onOpen)
+  const newApp = useNewApp()
 
   const labelOf = (path: string) =>
     surface === undefined
@@ -187,16 +187,11 @@ export function AppsView({
           <IconStackEmpty
             icon={AppWindowIcon}
             title="No apps yet"
-            description="An app is a small web page in the vault, like a dashboard or a CSV explorer. Start one here, or ask the agent to build it."
+            description="An app is a small web page in the vault, like a dashboard or a CSV explorer. The agent builds one from what you ask for."
             action={
               newApp === undefined
                 ? undefined
-                : {
-                    label: creating ? 'Creating…' : 'New app',
-                    icon: PlusIcon,
-                    disabled: creating || newApp === undefined,
-                    onClick: () => void newApp?.(),
-                  }
+                : { label: 'New app', icon: PlusIcon, onClick: () => newApp() }
             }
           />
         ) : (

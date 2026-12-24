@@ -22,6 +22,7 @@ import {
 import { receivePtyData, registerSessionTerminal } from '../renderer/lib/session-terminals'
 import { agentsViewAtom, viewTerminalsAtom } from '../renderer/state/agents-view'
 import { showSessionAtom } from '../renderer/state/session-view'
+import { pickedProviderAtom } from '../renderer/state/providers'
 import {
   activeRemoteAtom,
   activeSurfaceIdAtom,
@@ -378,17 +379,20 @@ test('starting a session opens its window', async () => {
   const store = storeWith()
   await store.set(startSessionAtom, { name: 'Tidy' })
 
-  expect(start).toHaveBeenCalledWith({
-    name: 'Tidy',
-    provider: 'claude',
-    cols: 80,
-    rows: 24,
-  })
+  expect(start).toHaveBeenCalledWith({ name: 'Tidy', cols: 80, rows: 24 })
   expect(store.get(viewTerminalsAtom)).toEqual({ p0123456789ab: 'started' })
   expect(store.get(agentsViewAtom)).toEqual({ kind: 'session', id: 'p0123456789ab' })
   expect(store.get(agentsSelectionAtom)).toEqual({ owner: 'agent', id: 'session:p0123456789ab' })
   expect(store.get(surfaceTabIdsAtom('agent'))).toHaveLength(0)
   expect(shown(store)).toBeNull()
+})
+
+test('a start names an agent only when one was picked for new sessions', async () => {
+  const store = storeWith()
+  store.set(pickedProviderAtom, 'codex')
+  await store.set(startSessionAtom, { name: 'Tidy' })
+
+  expect(start).toHaveBeenLastCalledWith({ name: 'Tidy', provider: 'codex', cols: 80, rows: 24 })
 })
 
 test('a start completing after an A-B-A vault switch is stopped and never lands', async () => {
