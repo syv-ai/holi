@@ -23,6 +23,7 @@ import {
 } from '@/plugin-api'
 import { useSetAtom } from 'jotai'
 import { googleCap } from './google-cap'
+import { messageOf } from './google-errors'
 import { useGoogleAccount } from './account'
 import { OAuthClient, useOAuthClient } from './oauth-client'
 import {
@@ -397,8 +398,8 @@ function ImageSenders(): React.JSX.Element {
     try {
       await action()
       setRetryAction(null)
-    } catch {
-      setError('Could not save or read the remote image setting.')
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not save or read the remote image setting.'))
     } finally {
       setPending(false)
     }
