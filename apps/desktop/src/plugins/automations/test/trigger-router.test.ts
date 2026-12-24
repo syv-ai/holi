@@ -196,14 +196,35 @@ describe("the run's line", () => {
     expect(line(r, INBOX.path, BATCH_MS)).toBe(`file ${JSON.stringify(path)} added`)
   })
 
-  it('leaves out whole causes to stay within its length, and counts them', () => {
-    const ids = [450, 200, 400, 20].map((n, i) => `inbox/${i}${'x'.repeat(n)}`)
-    const file = (id: string) => ({ source: 'file' as const, kind: 'added' as const, id })
-    const text = describeBatch({ causes: ids.map(file) })
+  it('uses the full description budget when no omission suffix is needed', () => {
+    const cause = { source: 'file' as const, kind: 'added' as const, id: 'x'.repeat(787) }
+    const exact = describeBatch({ causes: [cause] })
+    expect(exact).toBe(`file ${JSON.stringify(cause.id)} added`)
+    expect(exact.length).toBe(800)
+    expect(describeBatch({ causes: [{ ...cause, id: `${cause.id}x` }] })).toMatch(
+      /whose name is too long/,
+    )
+  })
+
+  it('reserves the actual omission suffix and stays within the description budget', () => {
+    const causes = ['x'.repeat(787), 'later'].map((id) => ({
+      source: 'file' as const,
+      kind: 'added' as const,
+      id,
+    }))
+    const text = describeBatch({ causes })
     expect(text.length).toBeLessThanOrEqual(800)
-    expect(ids.map((id) => text.includes(JSON.stringify(id)))).toEqual([true, true, false, true])
-    expect(text).not.toContain('inbox/2')
-    expect(text).toMatch(/\b1\b/)
+    expect(text).toContain(JSON.stringify('later'))
+    expect(text).toMatch(/; and 1 more$/)
+  })
+
+  it('skips whole oversized causes and includes later causes that fit', () => {
+    const ids = ['x'.repeat(801), 'later']
+    const causes = ids.map((id) => ({ source: 'file' as const, kind: 'added' as const, id }))
+    const text = describeBatch({ causes })
+    expect(text).toContain(JSON.stringify('later'))
+    expect(text).toMatch(/; and 1 more$/)
+    expect(text).not.toContain(JSON.stringify(ids[0]))
   })
 
   it('gives no part of a name that does not fit on its own', () => {

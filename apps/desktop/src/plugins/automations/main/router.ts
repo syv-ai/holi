@@ -18,6 +18,7 @@ const LATE_MS = 24 * 60 * 60_000
 /** @public */
 export const STALE_MS = 12 * 60_000
 const NAMED = 5
+const SCANNED_MAX = 100
 const LINE_MAX = 800
 const FIRED_MAX = 2_000
 const ADDRESS = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/
@@ -275,12 +276,17 @@ function describeCause(c: Cause): string {
 export function describeBatch(batch: Batch): string {
   const parts: string[] = []
   let length = 0
+  let scanned = 0
   for (const c of batch.causes) {
-    if (parts.length === NAMED) break
+    if (parts.length === NAMED || scanned === SCANNED_MAX) break
+    scanned++
     const part = describeCause(c)
-    if (length + part.length + 2 > LINE_MAX - 20) continue
+    const separator = parts.length === 0 ? 0 : 2
+    const omittedAfter = batch.causes.length - parts.length - 1
+    const suffixLength = omittedAfter > 0 ? `; and ${omittedAfter} more`.length : 0
+    if (length + separator + part.length + suffixLength > LINE_MAX) continue
     parts.push(part)
-    length += part.length + 2
+    length += separator + part.length
   }
   const more = batch.causes.length - parts.length
   if (parts.length === 0 && more > 0)
