@@ -533,36 +533,31 @@ export async function openActiveVault(args: {
 
   function notePullRefused(result: PullResult): void {
     const held = new Set(heldBack.map((f) => f.path))
-    const inTheWay = result.kind === 'conflict' ? (result.overwrites ?? []) : []
-    const local = inTheWay.filter(isPrivateCommitPath)
-    const tooLarge = inTheWay.filter((p) => held.has(p) && !local.includes(p))
-    const uncommitted = inTheWay.filter((p) => !held.has(p) && !local.includes(p))
-    const refused =
-      result.kind === 'conflict' && result.paths.length === 0 && result.overwrites !== undefined
-    const reasons = [
-      ...(refused && inTheWay.length === 0
-        ? [
-            'cannot pull: git refused, because the incoming changes meet something in the vault folder',
-          ]
-        : []),
-      ...(local.length === 0
-        ? []
-        : [
-            `cannot pull: changed here and on the remote, and Holi never commits local files: ${local.join(', ')}. Move your copy out of the vault to pull again`,
-          ]),
-      ...(uncommitted.length === 0
-        ? []
-        : [
-            `cannot pull: changed or deleted here without a commit, and changed on the remote: ${uncommitted.join(', ')}`,
-          ]),
-      ...(tooLarge.length === 0
-        ? []
-        : [
-            `cannot pull: held back as too large, and changed on the remote: ${tooLarge.join(', ')}`,
-          ]),
+    const refused: Partial<Extract<PullResult, { kind: 'conflict' }>> =
+      result.kind === 'conflict' ? result : {}
+    const overwrites = refused.overwrites ?? []
+    const local = overwrites.filter(isPrivateCommitPath)
+    const shared = overwrites.filter((p) => !isPrivateCommitPath(p))
+    const localOnly = refused.localOnly ?? []
+    const refusals: [string, string[]][] = [
+      ['held back as too large, and changed on the remote', shared.filter((p) => held.has(p))],
+      [
+        'changed here but not committed, and changed on the remote',
+        shared.filter((p) => !held.has(p)),
+      ],
+      ['a local file, which Holi never commits, changed here and on the remote', local],
+      ['kept only on this computer, and added on the remote', localOnly],
+      ['deleted here but not committed, and changed on the remote', refused.deletedHere ?? []],
     ]
+    const reasons = refusals
+      .filter(([, files]) => files.length > 0)
+      .map(([why, files]) => `${why}: ${files.join(', ')}`)
+    if (reasons.length === 0 && refused.overwrites !== undefined)
+      reasons.push('git refused, because the incoming changes meet something in the vault folder')
+    const advice =
+      local.length + localOnly.length === 0 ? '' : '. Move your copy out of the vault to pull again'
     if (reasons.length === 0) pullRefused = null
-    else refusePull(reasons.join('. '))
+    else refusePull(`cannot pull: ${reasons.join('; ')}${advice}`)
   }
 
   function refusePull(reason: string): void {

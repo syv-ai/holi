@@ -60,11 +60,9 @@ Conflicts with one answer are settled in the computed tree. The memory index is 
 memories in that tree, so an uncommitted memory on disk neither ends up in it nor stops the merge. A
 pull that conflicts leaves the tree as it was.
 
-Before the tree moves, Holi refuses, and names the files, when the move would bring back a file deleted
-here without a commit, or replace a local or secret file that git ignores here. Other ignored files,
-such as `.DS_Store`, are replaced; while `.gitignore` is unusable none are. A local file that git tracks
-and that was deleted here does come back: Holi never commits that deletion, so refusing would stop
-every later pull. Then git checks the rest in a dry run.
+Before the tree moves, for a pull and a reconcile alike, Holi refuses when it would lose a file no commit
+holds ([ADR 0078](0078-an-unreadable-gitignore-stops-managed-commits.md)). Then git checks the rest in a
+dry run.
 
 The move is written to `.git/holi-move` before the first change and removed after the last one. While
 that file is there and no move is running, sync is paused and `commitAll` refuses. A clean merge moves with
@@ -100,9 +98,8 @@ A pull no longer waits for a clean tree. It used to, and a change Holi never com
 to a local file that git tracks, stopped every pull. Now a pull is refused only when it meets a change
 here, and sync pauses with the reason.
 
-An edit saved to a file at the moment git writes that same file can still be overwritten, and so can a
-deletion or an ignored file made between the check and the move. The first is git's own window, and it
-is the same for every fast-forward.
+An edit saved to a file at the moment git writes that same file can still be overwritten. That is git's
+own window, and it is the same for every fast-forward.
 
 While a reconcile moves its files, which takes milliseconds, the index is not locked. A `git add -A` and
 commit from an agent in that moment would commit half of the merge.
@@ -110,7 +107,8 @@ commit from an agent in that moment would commit half of the merge.
 Undoing cannot tell a file written in part from one whose end the person deleted after the stop. It
 restores both. No text is lost, but that deletion is.
 
-If the process that is stopped is git itself, git may leave its `index.lock` behind. Holi does not remove it.
+If git itself is killed, it may leave a lock file such as `index.lock` behind, and refuse to work until that
+is removed. Holi does not remove it.
 
 Closing a vault waits for a running move for up to 10 seconds, and starts no new one.
 
