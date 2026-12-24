@@ -424,7 +424,7 @@ it and leave it as it is. The app shows a notice in place of the settings, with 
 a button that opens the file as text; it can still be deleted there. A file that reads and cannot
 run (its Holi is gone, a Google account is not connected) keeps its editor. A scan that finds a file
 under `.holi/schedules` or `.holi/holis` added, changed or removed makes the app read that list
-again. See [ADR 0078](adr/0078-a-definition-that-does-not-read-is-not-edited-by-field.md).
+again. See [ADR 0081](adr/0081-a-definition-that-does-not-read-is-not-edited-by-field.md).
 
 A time in `schedules.json` is read when it is an ISO 8601 date and time with its zone (`Z` or
 an offset); Holi writes `toISOString()`. A run whose own time, trigger or outcome cannot be
