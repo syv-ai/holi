@@ -391,6 +391,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       try {
         const current = await fingerprint(id)
         if (!current && !(await deps.consentReadable())) {
+          revocationAttempted = true
           invalidate(id)
           await drainState(id, state)
           continue
@@ -413,10 +414,8 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
         }
         const consentReadable = await deps.consentReadable().catch(() => false)
         try {
-          if (consentReadable) {
-            revocationAttempted = true
-            await revoke(id)
-          } else {
+          if (consentReadable) await revoke(id)
+          else {
             invalidate(id)
             await drainState(id, state)
           }
