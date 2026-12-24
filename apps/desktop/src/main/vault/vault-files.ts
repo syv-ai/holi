@@ -149,7 +149,7 @@ export async function writeAtomic(
   let tempMayExist = false
   try {
     await assertCurrent?.()
-    const mode = await stat(abs).then(
+    const mode = await lstat(abs).then(
       (replaced) => (replaced.isFile() ? replaced.mode & 0o777 : undefined),
       () => undefined,
     )

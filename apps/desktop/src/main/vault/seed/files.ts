@@ -204,7 +204,11 @@ export async function updateSeedFile(
   active: () => boolean,
 ): Promise<void> {
   await leaveRefused(root, async () => {
-    const before = await readSeedText(root, rel)
+    const before = await readSeedText(root, rel).catch((error: unknown) => {
+      if (isRefusedLink(error)) throw error
+      const { code, message } = error as NodeJS.ErrnoException
+      throw new SeedFileError(rel, `could not be read (${code ?? message})`)
+    })
     if (before === null) return
     const next = change(before)
     if (next === null || !active()) return

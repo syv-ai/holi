@@ -1,9 +1,11 @@
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFileSync } from 'node:fs'
+import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { ensureSeeded } from '../../../main/vault/seed/seed'
 import { claudeSeed } from '../main/claude/seed'
+import { hookCommand, LOCAL_SETTINGS, SETTINGS } from '../main/claude/settings'
 import { reconcileMemoryOverviewHook } from '../main/memory/overview-hook'
 
 const roots: string[] = []
@@ -57,6 +59,61 @@ describe('reconcileMemoryOverviewHook', () => {
       hooks: [{ type: 'command', command: 'custom' }],
     })
     expect(await readFile(script, 'utf8')).toBe('keep bytes\n')
+  })
+
+  describe('when memory is off', () => {
+    afterEach(() => vi.restoreAllMocks())
+
+    const MANAGED = { type: 'command', command: hookCommand('memory-overview') }
+    const OWN = { type: 'command', command: 'custom' }
+    const wired = JSON.stringify({ hooks: { SessionStart: [{ hooks: [MANAGED, OWN] }] } })
+    const groupsIn = async (root: string, rel: string) =>
+      JSON.parse(await readFile(join(root, rel), 'utf8')).hooks.SessionStart
+
+    it("keeps the person's hooks in the same group", async () => {
+      const root = await vault(wired)
+      await reconcileMemoryOverviewHook(root, false)
+      expect(await groupsIn(root, SETTINGS)).toEqual([{ hooks: [OWN] }])
+    })
+
+    it('writes nothing once the hook is gone', async () => {
+      const root = await vault(wired)
+      await writeFile(join(root, LOCAL_SETTINGS), wired)
+      const written = () =>
+        Promise.all(
+          [SETTINGS, LOCAL_SETTINGS].map(async (rel) => {
+            const { ino, mtimeMs } = await stat(join(root, rel))
+            return { ino, mtimeMs }
+          }),
+        )
+      await reconcileMemoryOverviewHook(root, false)
+      const once = await written()
+      await reconcileMemoryOverviewHook(root, false)
+      expect(await written()).toEqual(once)
+    })
+
+    it('updates the settings beside a local file it cannot read, and says so once', async () => {
+      const root = await vault(wired)
+      const latin1 = Buffer.from('{"name":"\xe6"}', 'latin1')
+      await writeFile(join(root, LOCAL_SETTINGS), latin1)
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      for (let i = 0; i < 2; i++) await reconcileMemoryOverviewHook(root, false)
+      expect(await groupsIn(root, SETTINGS)).toEqual([{ hooks: [OWN] }])
+      expect(await readFile(join(root, LOCAL_SETTINGS))).toEqual(latin1)
+      expect(log).toHaveBeenCalledTimes(1)
+    })
+
+    it('updates the local file when the settings change under it, and reports that', async () => {
+      const root = await vault(wired)
+      await writeFile(join(root, LOCAL_SETTINGS), wired)
+      const savedMeanwhile = () => {
+        appendFileSync(join(root, SETTINGS), '\n')
+        return true
+      }
+      await expect(reconcileMemoryOverviewHook(root, false, savedMeanwhile)).rejects.toThrow()
+      expect(await groupsIn(root, LOCAL_SETTINGS)).toEqual([{ hooks: [OWN] }])
+      expect((await readFile(join(root, SETTINGS), 'utf8')).trim()).toBe(wired)
+    })
   })
 
   it('leaves malformed settings as they are, and says so once', async () => {

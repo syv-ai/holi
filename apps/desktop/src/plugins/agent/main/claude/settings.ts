@@ -24,13 +24,9 @@ function settingsIn(text: string | null): Json | null {
   }
 }
 
-export function readSettings(rel: string, text: string | null): Json {
+export function readSettings(rel: string, text: string | null, consequence: string): Json {
   const settings = settingsIn(text)
-  if (settings === null)
-    throw new SeedFileError(
-      rel,
-      "is not a JSON object, so Holi's hooks and permission rules are not wired there, nor the question before an agent sends mail",
-    )
+  if (settings === null) throw new SeedFileError(rel, `is not a JSON object, so ${consequence}`)
   return settings
 }
 

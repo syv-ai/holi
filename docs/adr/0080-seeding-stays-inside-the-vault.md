@@ -65,8 +65,9 @@ corrects it: merging would replace it, which is the change nobody asked for that
 autosave would resume. Holi's own lines are in `.git/info/exclude` anyway.
 
 **A write replaces the entry and never writes to a link's target.** Only the folder above is
-resolved. The new file has the permissions of the one it replaces. `writeAtomic` does that for every
-caller: none of them means to open a file to more people by editing it.
+resolved. The new file has the permissions of the one it replaces, and those of a new file when it
+replaces a link. `writeAtomic` does that for every caller: none of them means to open a file to more
+people by editing it.
 
 **A merged file that is a link seeding does not follow stays as it is.** Its owner can name a second
 file for that case in `besideLink`. The agent names `.claude/settings.local.json` for
@@ -94,7 +95,9 @@ also for an update on open.
 
 **A link that is not followed is logged once per run of the app for each reason**, by the topmost folder
 or file that is refused. The line gives the reason. A settings file that is not a JSON object is logged
-the same way, and the line says that Holi's hooks and permission rules are not wired there.
+the same way. When seeding would merge into it, the line says that Holi's hooks and permission rules
+are not wired there. The memory setting logs its own line, that it does not reach the file, and logs
+a file it cannot read once too.
 
 **A hook is wired when its script is there, also through a linked hooks folder.** That asks only
 whether a file exists.

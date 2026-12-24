@@ -12,6 +12,8 @@ import { leadsToFile, mergedFileInUse, updateSeedFile } from '../../../../main/p
 
 const COMMAND = hookCommand('memory-overview')
 
+const OUT_OF_REACH = 'the memory setting does not reach it'
+
 const isOverview = (hook: unknown): boolean => isObject(hook) && hook.command === COMMAND
 
 const sessionStart = (settings: Json): unknown[] =>
@@ -28,14 +30,14 @@ function withSessionStart(settings: Json, groups: unknown[]): string {
 }
 
 const withOverview = (rel: string) => (text: string) => {
-  const settings = readSettings(rel, text)
+  const settings = readSettings(rel, text, OUT_OF_REACH)
   const groups = sessionStart(settings)
   if (groups.some(runsOverview)) return null
   return withSessionStart(settings, [...groups, { hooks: [{ type: 'command', command: COMMAND }] }])
 }
 
 const withoutOverview = (rel: string) => (text: string) => {
-  const settings = readSettings(rel, text)
+  const settings = readSettings(rel, text, OUT_OF_REACH)
   const groups = sessionStart(settings)
   if (!groups.some(runsOverview)) return null
   return withSessionStart(
@@ -55,11 +57,13 @@ export async function reconcileMemoryOverviewHook(
 ): Promise<void> {
   if (!active()) return
   if (!enabled) {
-    await Promise.all(
-      [SETTINGS, LOCAL_SETTINGS].map((rel) =>
-        updateSeedFile(root, rel, withoutOverview(rel), active),
-      ),
-    )
+    const failures: unknown[] = []
+    for (const rel of [SETTINGS, LOCAL_SETTINGS]) {
+      await updateSeedFile(root, rel, withoutOverview(rel), active).catch((error: unknown) =>
+        failures.push(error),
+      )
+    }
+    if (failures.length > 0) throw new AggregateError(failures, failures.map(String).join('; '))
     return
   }
   if (!(await leadsToFile(root, hookScript('memory-overview')))) return

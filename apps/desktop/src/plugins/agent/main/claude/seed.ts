@@ -158,6 +158,9 @@ export const agentSettings = (
   return merged ?? (migrated !== existing ? migrated : null)
 }
 
+const NOT_WIRED =
+  "Holi's hooks and permission rules are not wired there, nor the question before an agent sends mail"
+
 const mergeWith =
   (
     rel: string,
@@ -169,7 +172,7 @@ const mergeWith =
     ) => string | null,
   ): MergeFile =>
   async (existing, fragments, has, read) => {
-    readSettings(rel, existing)
+    readSettings(rel, existing, NOT_WIRED)
     const all = fragments as SettingsFragment[]
     const present = new Set<string>()
     for (const hook of all.flatMap((f) => f.hooks ?? [])) {
