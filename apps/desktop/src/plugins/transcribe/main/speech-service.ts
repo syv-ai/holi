@@ -6,6 +6,7 @@ const PATH = '/audio/transcriptions'
 const MAX_URL = 500
 const MAX_MODEL = 120
 
+/** @public */
 export const SYV_SERVICE: SpeechService = { url: null, model: null }
 
 export const isSyv = (s: SpeechService): boolean => s.url === null
