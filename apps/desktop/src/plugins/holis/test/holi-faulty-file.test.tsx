@@ -93,7 +93,7 @@ test('a Holi whose file cannot be read shows the reason in place of its settings
 
   await user.click(screen.getByRole('button', { name: 'Remove…' }))
   await user.click(screen.getByRole('button', { name: 'Remove' }))
-  expect(cap.remove).toHaveBeenCalledWith(REMOTE, { holi: 'proposal', link: false })
+  expect(cap.remove).toHaveBeenCalledWith(REMOTE, { holi: READ.path, link: false })
 
   await user.click(within(notice).getByRole('button', { name: 'Open file' }))
   expect(store.get(appModeAtom)).toBe('documents')
@@ -138,7 +138,7 @@ test.each([
 
   cap.update.mockResolvedValue(READ)
   await user.tab()
-  expect(cap.update).toHaveBeenCalledExactlyOnceWith(REMOTE, { holi: READ.id, edits })
+  expect(cap.update).toHaveBeenCalledExactlyOnceWith(REMOTE, { holi: READ.path, edits })
 })
 
 test('a field nobody typed in follows the file', async () => {
@@ -194,7 +194,7 @@ test('a failed memory add keeps its draft', async () => {
   )
   expect(cap.save).toHaveBeenCalledWith(
     REMOTE,
-    expect.objectContaining({ holi: READ.id, file: 'memory', expected: FILES.memoryHash }),
+    expect.objectContaining({ holi: READ.path, file: 'memory', expected: FILES.memoryHash }),
   )
 })
 

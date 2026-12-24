@@ -33,7 +33,7 @@ export function Soul({ holi, onError }: { holi: HoliSummary; onError: (m: string
 
   const save = (body: string, expected: string) => {
     if (remote === null) return
-    void holiCap.save(remote, { holi: holi.id, file: 'soul', text: body, expected }).then(
+    void holiCap.save(remote, { holi: holi.path, file: 'soul', text: body, expected }).then(
       (res) => {
         if (res.ok) {
           opened.current = res.hash

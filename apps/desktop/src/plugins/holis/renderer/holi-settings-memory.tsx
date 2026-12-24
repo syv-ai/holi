@@ -36,7 +36,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
 
   const write = (next: string, expected = files.memoryHash) => {
     if (remote === null) return Promise.resolve(false)
-    return holiCap.save(remote, { holi: holi.id, file: 'memory', text: next, expected }).then(
+    return holiCap.save(remote, { holi: holi.path, file: 'memory', text: next, expected }).then(
       (res) => {
         if (!res.ok) {
           onError('Its memory changed meanwhile. Check again, then keep or discard your edit.')

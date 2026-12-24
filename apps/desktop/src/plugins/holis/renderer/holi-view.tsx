@@ -159,6 +159,7 @@ function Habits({ holi }: { holi: HoliSummary }): React.JSX.Element {
 
 export function HoliView({ id }: { id: string }): React.JSX.Element {
   const holis = useAtomValue(holisAtom)
+  const remote = useAtomValue(activeRemoteAtom)
   const loaded = useAtomValue(holisLoadedAtom)
   const reload = useSetAtom(loadHolisAtom)
   const state = useAtomValue(holiStateAtom)[id] ?? 'idle'
@@ -207,21 +208,27 @@ export function HoliView({ id }: { id: string }): React.JSX.Element {
           <IconButton
             label="Soul"
             size="icon-xs"
-            onClick={() => openSettings({ id: holi.id, section: 'soul' })}
+            onClick={() =>
+              remote !== null && openSettings({ remote, path: holi.path, section: 'soul' })
+            }
           >
             <Sparkles />
           </IconButton>
           <IconButton
             label="Memory"
             size="icon-xs"
-            onClick={() => openSettings({ id: holi.id, section: 'memory' })}
+            onClick={() =>
+              remote !== null && openSettings({ remote, path: holi.path, section: 'memory' })
+            }
           >
             <StickyNote />
           </IconButton>
           <IconButton
             label="Settings"
             size="icon-xs"
-            onClick={() => openSettings({ id: holi.id, section: 'general' })}
+            onClick={() =>
+              remote !== null && openSettings({ remote, path: holi.path, section: 'general' })
+            }
           >
             <Settings />
           </IconButton>

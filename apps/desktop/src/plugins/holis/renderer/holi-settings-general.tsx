@@ -43,7 +43,7 @@ const MODELS = [
 
 type EditKey = keyof HoliEdits
 
-function useHoliEdits(holi: HoliSummary) {
+function useHoliEdits(holi: HoliSummary, remote: string | null) {
   const update = useSetAtom(updateHoliAtom)
   const [read, setRead] = useState(holi)
   if (holi.unread === undefined && read !== holi) setRead(holi)
@@ -58,10 +58,12 @@ function useHoliEdits(holi: HoliSummary) {
     setRefused(({ [key]: _old, ...rest }) =>
       refusal === undefined ? rest : { ...rest, [key]: refusal },
     )
-  const save = <K extends EditKey>(key: K, value: HoliEdits[K]) =>
-    void update({ holi: holi.id, edits: { [key]: value } }).then((res) =>
+  const save = <K extends EditKey>(key: K, value: HoliEdits[K]) => {
+    if (remote === null) return
+    void update({ remote, holi: holi.path, edits: { [key]: value } }).then((res) =>
       settle(key, res.ok ? undefined : res.message),
     )
+  }
   return {
     read,
     name,
@@ -263,10 +265,11 @@ function Definition({
 export function General({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
   const remote = useAtomValue(activeRemoteAtom)
   const close = useSetAtom(holiSettingsAtom)
+  const settings = useAtomValue(holiSettingsAtom)
   const openFile = useSetAtom(openHoliFileAtom)
   const reload = useSetAtom(loadHolisAtom)
   const [removing, setRemoving] = useState(false)
-  const { read, edited, refusal, ...fields } = useHoliEdits(holi)
+  const { read, edited, refusal, ...fields } = useHoliEdits(holi, remote)
   const { unread } = holi
   const problem = refusal ?? (unread === undefined ? undefined : holi.error)
 
@@ -316,9 +319,17 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
                   variant="destructive"
                   onClick={() => {
                     if (remote === null) return
-                    void holiCap.remove(remote, { holi: holi.id, link: holi.link === true }).then(
-                      () => close(null),
-                      (err: unknown) => onError(failed(err).message),
+                    const path = holi.path
+                    const link = holi.link === true
+                    void holiCap.remove(remote, { holi: path, link }).then(
+                      () => {
+                        if (settings?.remote === remote && settings.path === path) close(null)
+                      },
+                      (err: unknown) => {
+                        if (settings?.remote === remote && settings.path === path) {
+                          onError(failed(err).message)
+                        }
+                      },
                     )
                   }}
                 >

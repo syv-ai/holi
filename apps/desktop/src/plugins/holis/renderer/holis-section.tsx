@@ -4,7 +4,7 @@
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { CircleHelp, Ellipsis, Plus } from 'lucide-react'
-import { cn, useTabDrag } from '@/plugin-api'
+import { activeRemoteAtom, cn, useTabDrag } from '@/plugin-api'
 import { DEFAULT_HOLI_COLOUR, HOLI_COLOURS, HOLI_MASCOTS } from '@holi/shared'
 import { HoliDialogs } from './holi-dialogs'
 import {
@@ -39,6 +39,7 @@ function HoliRow({ holi }: { holi: HoliSummary }): React.JSX.Element {
   const selected = useAtomValue(selectedHoliAtom)
   const open = useSetAtom(openHoliAtom)
   const settings = useSetAtom(holiSettingsAtom)
+  const remote = useAtomValue(activeRemoteAtom)
   const openFile = useSetAtom(openHoliFileAtom)
   const state = useAtomValue(holiStateAtom)[holi.id] ?? 'idle'
   const tabDrag = useTabDrag()
@@ -117,7 +118,7 @@ function HoliRow({ holi }: { holi: HoliSummary }): React.JSX.Element {
             <DropdownMenuItem
               onSelect={() => {
                 open(holi.id)
-                settings({ id: holi.id, section: 'general' })
+                if (remote !== null) settings({ remote, path: holi.path, section: 'general' })
               }}
             >
               Settings…

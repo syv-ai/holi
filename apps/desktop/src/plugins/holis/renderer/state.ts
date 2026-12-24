@@ -354,11 +354,9 @@ export const createHoliAtom = atom(
 
 export const updateHoliAtom = atom(
   null,
-  async (get, _set, args: { holi: string; edits: HoliEdits }): Promise<Result> => {
-    const remote = get(activeRemoteAtom)
-    if (remote === null) return noVault
+  async (_get, _set, args: { remote: string; holi: string; edits: HoliEdits }): Promise<Result> => {
     try {
-      await holiCap.update(remote, args)
+      await holiCap.update(args.remote, { holi: args.holi, edits: args.edits })
       return { ok: true }
     } catch (err) {
       return failed(err)
@@ -367,4 +365,8 @@ export const updateHoliAtom = atom(
 )
 
 export type SettingsSection = 'general' | 'soul' | 'memory'
-export const holiSettingsAtom = atom<{ id: string; section: SettingsSection } | null>(null)
+export const holiSettingsAtom = atom<{
+  remote: string
+  path: string
+  section: SettingsSection
+} | null>(null)
