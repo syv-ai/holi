@@ -19,7 +19,7 @@ ignore rules. Two sets of files depend on them.
   them. When git cannot read the file it goes on as if there were no rules and lists them as new.
 
 With no read permission git usually refuses the commit, because it also tries to add the changed
-`.gitignore` itself. That is a side effect, not a rule. With a folder at the path it commits. A
+`.gitignore` itself. That is a side effect, not a rule, and it does not cover every case. A
 `.gitignore` that is a link counts as unusable too, also when the link works: git does not follow it.
 
 A third question is what else a dirty tree stops. A pull waits until the tree is clean. Without
@@ -28,7 +28,7 @@ be clean again, in any clone that has such a `.gitignore`.
 
 ## Options considered
 
-- Replace the file, as before. It discards the person's lines and then commits what they kept out.
+- Replace the file, as before. It discards the person's lines.
 - Do not open the vault. The person could not read their notes over a file they may be able to
   correct with one command.
 - Append Holi's lines to the file's raw bytes. It works for Latin-1, not for UTF-16, and not for a
@@ -66,13 +66,14 @@ opens.
 
 `commitAll` refuses while `.gitignore` is there and git cannot use it: it cannot be opened, or it is
 a folder, another special file or any link. `status` reports the same check, so sync shows as paused
-with the reason and clears when the file is corrected or removed. Pulls do not wait for the commit
+with the reason and clears when the file is corrected. Pulls do not wait for the commit
 in that state, because the correction may be what they bring, but they only fast-forward
 (`mergeRemote` in `apps/desktop/src/main/git.ts`) and never overwrite an ignored file. When both sides have commits nothing is merged or
 pushed, and the reason says the file must be corrected on this computer.
 
-Every merge Holi runs passes `--no-autostash`, so a git setting cannot make a pull move uncommitted
-edits aside and leave conflict markers in a note.
+Every merge Holi runs sets `merge.autoStash=false`, so that git setting cannot make a pull move
+uncommitted edits aside and leave conflict markers in a note. It is a setting and not the
+`--no-autostash` flag, because an older git refuses a flag it does not know.
 
 A missing `.gitignore` is not a fault. Neither is one that is not UTF-8: git matches its bytes, so
 the person's Latin-1 lines work. Autosave goes on.
@@ -81,7 +82,7 @@ Committing one held-back file with **Commit anyway** is not refused: the person 
 
 ## Consequences
 
-Edits stay on disk, uncommitted and unpushed, until the file is corrected or removed. Commits made
+Edits stay on disk, uncommitted and unpushed, until the file is corrected. Commits made
 before that are still pushed, unless the remote has commits this clone lacks.
 
 Leaving a vault is refused while sync is paused over `.gitignore`, as it is for every other pause.
@@ -92,6 +93,9 @@ remote does not have.
 
 A `.gitignore` in UTF-16 is one git reads no rules from. Holi's lines still hold, the person's never
 did, and autosave does not stop for it.
+
+`.gitignore` is checked before git stages the files, not while it does, so a change to it in between is
+not seen.
 
 A commit made outside `commitAll`, by the agent or in a terminal, is not checked.
 
