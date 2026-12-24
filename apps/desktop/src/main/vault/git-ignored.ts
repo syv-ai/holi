@@ -1,5 +1,8 @@
 import { tryGit } from '../git'
 
+const spellings = (path: string): string[] =>
+  process.platform === 'darwin' ? [path, path.normalize('NFC')] : [path]
+
 export async function ignoredPaths(
   root: string,
   paths: string[],
@@ -9,7 +12,7 @@ export async function ignoredPaths(
 
   const [outcome, tracked] = await Promise.all([
     tryGit(root, ['check-ignore', '--no-index', '-z', '--stdin'], {
-      input: `${paths.join('\0')}\0`,
+      input: `${[...new Set(paths.flatMap(spellings))].join('\0')}\0`,
     }).catch(() => null),
     tryGit(root, ['ls-files', '-z'], {}).catch(() => null),
   ])
@@ -32,5 +35,9 @@ export async function ignoredPaths(
       indexedOrAncestor.add(parent)
     }
   }
-  return outcome.stdout.split('\0').filter((p) => p !== '' && !indexedOrAncestor.has(p))
+  const ignored = new Set(outcome.stdout.split('\0'))
+  return paths.filter((path) => {
+    const spelled = spellings(path)
+    return spelled.some((p) => ignored.has(p)) && !spelled.some((p) => indexedOrAncestor.has(p))
+  })
 }

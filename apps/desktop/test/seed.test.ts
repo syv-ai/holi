@@ -49,7 +49,7 @@ import { createBridgeServer } from '../src/main/bridge/server'
 import { registerAgentRoutes } from '../src/plugins/agent/main/claude/routes'
 import { ensureSeeded as ensureSeededWith, shippedFiles } from '../src/main/vault/seed/seed'
 import {
-  pendingShipped as pendingWith,
+  shippedStatus as statusWith,
   stagedPath,
   updateShipped as updateWith,
 } from '../src/main/vault/seed/update'
@@ -78,7 +78,8 @@ const HOOKS_DIR = fileURLToPath(
 )
 
 const updateShipped = (root: string) => updateWith(root, SEED_CONTRIBUTIONS)
-const pendingShipped = (root: string) => pendingWith(root, SEED_CONTRIBUTIONS)
+const shippedStatus = (root: string) => statusWith(root, SEED_CONTRIBUTIONS)
+const pendingShipped = async (root: string) => (await shippedStatus(root)).pending
 
 const SHIPPED_FILES: Record<string, string> = Object.assign(
   {},
@@ -1393,7 +1394,11 @@ describe('ensureSeeded: a file it cannot read', () => {
 describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', () => {
   const SETTINGS = '.claude/settings.json'
   const GATE = '.claude/hooks/google-send-gate.mjs'
+  const LOCAL_SETTINGS = '.claude/settings.local.json'
   const TARGET_TEXT = JSON.stringify({ env: { MARK: 'the target, not the vault' } })
+  const MY_LOCAL_SETTINGS = JSON.stringify({ permissions: { deny: ['Bash(rm:*)'] } })
+  const localSettings = async (root: string) =>
+    JSON.parse(await readFile(join(root, LOCAL_SETTINGS), 'utf8'))
 
   let log: MockInstance
   beforeEach(() => {
@@ -1433,18 +1438,29 @@ describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', 
   ]
 
   describe.each(TARGETS)('a link to a file that is %s', (_, targetIn) => {
-    it('is replaced with Holi’s own text at settings.json, the send gate included', async () => {
+    it('stays a link at settings.json, with Holi’s hooks and rules in the local settings', async () => {
       const root = await repo()
       const target = await targetIn(root)
       await writeFile(target, TARGET_TEXT)
       await link(root, SETTINGS, target)
+      await writeFile(join(root, LOCAL_SETTINGS), MY_LOCAL_SETTINGS)
 
-      expect((await ensureSeeded(root)).written).toContain(SETTINGS)
+      await ensureSeeded(root)
 
-      expect((await lstat(join(root, SETTINGS))).isFile()).toBe(true)
-      expect(await readFile(join(root, SETTINGS), 'utf8')).toBe(SETTINGS_SEED)
-      expect(gateOf(JSON.parse(SETTINGS_SEED).hooks.PreToolUse)).toBeDefined()
+      expect((await lstat(join(root, SETTINGS))).isSymbolicLink()).toBe(true)
       expect(await readFile(target, 'utf8')).toBe(TARGET_TEXT)
+      const local = await localSettings(root)
+      expect(gateOf(local.hooks.PreToolUse)).toBeDefined()
+      expect(local.permissions).toMatchObject({
+        ask: expect.arrayContaining(JSON.parse(SETTINGS_SEED).permissions.ask),
+        deny: expect.arrayContaining(['Bash(rm:*)']),
+      })
+      expect(JSON.stringify(local)).not.toContain('MARK')
+      expect(Object.keys(local).sort()).toEqual(['hooks', 'permissions'])
+      expect(log).toHaveBeenCalledTimes(1)
+
+      await ensureSeeded(root)
+      expect(await localSettings(root)).toEqual(local)
       expect(log).toHaveBeenCalledTimes(1)
     })
 
@@ -1462,13 +1478,114 @@ describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', 
     })
   })
 
-  it('replaces a settings.json link out of the vault whose target is not on this machine', async () => {
-    const root = await tempDir()
-    await link(root, SETTINGS, join(await tempDir(), 'elsewhere', 'settings.json'))
+  it.each([
+    ['outside', async () => join(await tempDir(), 'elsewhere', 'settings.json')],
+    ['in the vault', async () => 'nothing.json'],
+  ])('wires the gate beside a settings.json link to nothing %s', async (_, target) => {
+    const root = await repo()
+    await link(root, SETTINGS, await target())
 
     await ensureSeeded(root)
 
-    expect(await readFile(join(root, SETTINGS), 'utf8')).toBe(SETTINGS_SEED)
+    expect((await lstat(join(root, SETTINGS))).isSymbolicLink()).toBe(true)
+    expect(gateOf((await localSettings(root)).hooks.PreToolUse)).toBeDefined()
+  })
+
+  it('merges into the local settings when settings.json is a link to them', async () => {
+    const root = await repo()
+    await mkdir(join(root, '.claude'))
+    await writeFile(join(root, LOCAL_SETTINGS), MY_LOCAL_SETTINGS)
+    await link(root, SETTINGS, 'settings.local.json')
+
+    await ensureSeeded(root)
+
+    expect((await lstat(join(root, SETTINGS))).isSymbolicLink()).toBe(true)
+    const local = await localSettings(root)
+    expect(local.permissions.deny).toContain('Bash(rm:*)')
+    expect(gateOf(local.hooks.PreToolUse)).toBeDefined()
+  })
+
+  it.each([
+    ['git cannot answer', (root: string) => writeFile(join(root, '.git', 'index'), 'damaged')],
+    [
+      'the root .gitignore cannot be used',
+      async (root: string) => {
+        const rules = join(await tempDir(), 'rules')
+        await writeFile(rules, 'shared.json\n')
+        await symlink(rules, join(root, GITIGNORE))
+      },
+    ],
+  ])('does not follow a linked file when %s', async (_, spoil) => {
+    const root = await repo()
+    await writeFile(join(root, 'shared.json'), TARGET_TEXT)
+    await link(root, SETTINGS, '../shared.json')
+    await spoil(root)
+
+    await ensureSeeded(root)
+
+    expect((await lstat(join(root, SETTINGS))).isSymbolicLink()).toBe(true)
+    expect(gateOf((await localSettings(root)).hooks.PreToolUse)).toBeDefined()
+  })
+
+  describe.each([
+    ['.holi', 'cfg'],
+    ['.holi/state', 'cfg'],
+    ['.claude', 'cfg'],
+    ['.claude/skills', 'cfg'],
+  ])('with %s a link to a folder in the vault', (folder, target) => {
+    const SKILL = '.claude/skills/vault-apps/SKILL.md'
+
+    async function linkedVault(): Promise<string> {
+      const root = await repo()
+      await mkdir(join(root, target))
+      await link(root, folder, join(root, target))
+      return root
+    }
+
+    it('keeps its records and wires a plugin turned on later', async () => {
+      const root = await linkedVault()
+      const google = SEED_CONTRIBUTIONS.find((c) => c.id === 'google')!
+      const others = SEED_CONTRIBUTIONS.filter((c) => c !== google)
+      await ensureSeededWith(root, others, ['agent'])
+      await ensureSeededWith(root, SEED_CONTRIBUTIONS, ['agent', 'google'])
+
+      expect(await readFile(join(root, GATE), 'utf8')).toBe(SHIPPED_FILES[GATE])
+      const settings = JSON.parse(await readFile(join(root, SETTINGS), 'utf8'))
+      expect(gateOf(settings.hooks.PreToolUse)).toBeDefined()
+      const state = await readSeedState(root)
+      expect(state.plugins).toContain('google')
+      expect(state.files[SKILL]?.text).toBe(SHIPPED_FILES[SKILL])
+      expect(log).not.toHaveBeenCalled()
+    })
+
+    it('keeps a conflict, its staged files and a deletion over a second update', async () => {
+      const root = await linkedVault()
+      const THEME = '.claude/skills/theme/SKILL.md'
+      await ensureSeeded(root)
+      await rm(join(root, THEME))
+      await writeFile(join(root, SKILL), '# mine\n')
+      await recordSeeded(root, SKILL, '# base\nold\n')
+
+      for (let run = 0; run < 2; run++) {
+        const report = await updateShipped(root)
+        expect(report.conflicts).toEqual([SKILL])
+        expect(report.deleted).toEqual([THEME])
+        expect(await readFile(join(root, stagedPath(SKILL, 'shipped')), 'utf8')).toBe(
+          SHIPPED_FILES[SKILL],
+        )
+        expect(await readFile(join(root, stagedPath(SKILL, 'base')), 'utf8')).toBe('# base\nold\n')
+      }
+      expect(await readFile(join(root, SKILL), 'utf8')).toBe('# mine\n')
+    })
+  })
+
+  it('does not take a vault whose .holi is a link it does not follow for a new one', async () => {
+    const root = await repo()
+    await link(root, '.holi', await tempDir())
+
+    const { written } = await ensureSeeded(root)
+
+    expect(written.filter((rel) => rel in SHIPPED_FILES)).toEqual([])
   })
 
   it.each([
@@ -1493,15 +1610,19 @@ describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', 
     expect(log).toHaveBeenCalled()
   })
 
-  it('writes nothing through a linked folder into a private place in the vault', async () => {
-    const root = await repo()
-    const before = await readdir(join(root, '.git'))
-    await link(root, '.claude', '.git')
+  it.each(['.git', '.holi/state'])(
+    'writes nothing through a linked folder into %s',
+    async (target) => {
+      const root = await repo()
+      await mkdir(join(root, target), { recursive: true })
+      await link(root, '.claude', join(root, target))
 
-    await ensureSeeded(root)
+      await ensureSeeded(root)
 
-    expect(await readdir(join(root, '.git'))).toEqual(before)
-  })
+      expect(await readdir(join(root, target))).not.toContain('settings.json')
+      expect(await readdir(join(root, target))).not.toContain('skills')
+    },
+  )
 
   it('wires a hook whose script is there through a linked hooks folder', async () => {
     const root = await tempDir()
@@ -1518,7 +1639,7 @@ describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', 
   })
 
   it('seeds through a linked folder that stays in the vault, and merges a linked file', async () => {
-    const root = await tempDir()
+    const root = await repo()
     await mkdir(join(root, 'tools'))
     await writeFile(join(root, 'shared.json'), '{"env":{"A":"1"}}')
     await link(root, '.claude', 'tools')
@@ -1563,7 +1684,10 @@ describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', 
   describe('an update', () => {
     const SKILL = '.claude/skills/vault-apps/SKILL.md'
 
-    it('leaves out what a linked folder holds, says so, and does not count as complete', async () => {
+    it.each([
+      ['asked for', undefined],
+      ['run on open', [SKILL]],
+    ])('%s leaves out what a linked folder holds, and says so', async (_, only) => {
       const root = await tempDir()
       const outside = await tempDir()
       await ensureSeeded(root)
@@ -1571,33 +1695,32 @@ describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', 
       await recordSeeded(root, SKILL, '# old\n')
       await link(root, '.claude/hooks', outside)
 
-      expect(await pendingShipped(root)).toEqual([SKILL])
-      const report = await updateWith(root, SEED_CONTRIBUTIONS, { release: '9.9.9' })
+      const hooks = Object.keys(SHIPPED_FILES).filter((rel) => rel.startsWith('.claude/hooks/'))
+      const status = await shippedStatus(root)
+      expect(status.pending).toEqual([SKILL])
+      expect(status.linked.sort()).toEqual(hooks.sort())
+      const report = await updateWith(root, SEED_CONTRIBUTIONS, { release: '9.9.9', only })
 
       expect(await readdir(outside)).toEqual([])
       expect(report.updated).toEqual([SKILL])
-      expect(report.linked.sort()).toEqual(
-        Object.keys(SHIPPED_FILES)
-          .filter((rel) => rel.startsWith('.claude/hooks/'))
-          .sort(),
-      )
+      expect(report.linked.sort()).toEqual(hooks)
       expect((await readSeedState(root)).release).toBeUndefined()
     })
 
-    it('replaces a shipped file that is a link out of the vault, and stages none of its text', async () => {
+    it('leaves a skill that is a link out of the vault, and stages none of its text', async () => {
       const root = await tempDir()
       const target = join(await tempDir(), 'target')
       await writeFile(target, TARGET_TEXT)
       await ensureSeeded(root)
       await link(root, SKILL, target)
 
-      expect(await pendingShipped(root)).toEqual([SKILL])
+      expect(await shippedStatus(root)).toEqual({ pending: [], linked: [SKILL] })
       const report = await updateShipped(root)
 
-      expect(report).toMatchObject({ updated: [SKILL], conflicts: [], merged: [] })
-      expect((await lstat(join(root, SKILL))).isFile()).toBe(true)
-      expect(await readFile(join(root, SKILL), 'utf8')).toBe(SHIPPED_FILES[SKILL])
+      expect(report).toMatchObject({ updated: [], conflicts: [], merged: [], linked: [SKILL] })
+      expect((await lstat(join(root, SKILL))).isSymbolicLink()).toBe(true)
       expect(await readFile(target, 'utf8')).toBe(TARGET_TEXT)
+      expect(await readdir(dirname(join(root, SKILL)))).not.toContain('SKILL.shipped.local.md')
     })
 
     it('takes no record from a state file that is a link out of the vault', async () => {

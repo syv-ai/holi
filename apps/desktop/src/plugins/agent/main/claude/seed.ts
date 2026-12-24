@@ -2,6 +2,7 @@ import {
   seedFolder,
   shellJobId,
   shellReadBridgeEnv,
+  type MergeFile,
   type SeedContribution,
   type SettingsFragment,
 } from '../../../../main/plugin-api'
@@ -18,6 +19,7 @@ const folder = seedFolder(
 )
 
 const SETTINGS = '.claude/settings.json'
+const LOCAL_SETTINGS = '.claude/settings.local.json'
 
 const LEGACY_STATUS_LINE = [
   'input=$(cat)',
@@ -157,33 +159,48 @@ export const agentSettings = (
   return merged ?? (migrated !== existing ? migrated : null)
 }
 
+const mergeWith =
+  (
+    settingsFrom: (
+      existing: string | null,
+      fragments: readonly SettingsFragment[],
+      has: (rel: string) => boolean,
+      read: (rel: string) => string | null,
+    ) => string | null,
+  ): MergeFile =>
+  async (existing, fragments, has, read) => {
+    const all = fragments as SettingsFragment[]
+    const present = new Set<string>()
+    for (const hook of all.flatMap((f) => f.hooks ?? [])) {
+      if ('script' in hook && (await has(hookScript(hook.script)))) {
+        present.add(hookScript(hook.script))
+      }
+    }
+    const replacements = new Map<string, string | null>()
+    for (const hooks of all.flatMap((f) => f.retired?.hooks ?? [])) {
+      replacements.set(hooks.replacedBy, await read(hooks.replacedBy))
+    }
+    return settingsFrom(
+      existing,
+      all,
+      (rel) => present.has(rel),
+      (rel) => replacements.get(rel) ?? null,
+    )
+  }
+
 export const claudeSeed: SeedContribution = {
   id: 'agent',
   owns: ['.claude/'],
   once: folder.once,
   shipped: folder.shipped,
   fragments: { [SETTINGS]: [AGENT_SETTINGS] },
-  replacesLink: [SETTINGS],
-  merge: {
-    [SETTINGS]: async (existing, fragments, has, read) => {
-      const all = fragments as SettingsFragment[]
-      const present = new Set<string>()
-      for (const hook of all.flatMap((f) => f.hooks ?? [])) {
-        if ('script' in hook && (await has(hookScript(hook.script)))) {
-          present.add(hookScript(hook.script))
-        }
-      }
-      const replacements = new Map<string, string | null>()
-      for (const hooks of all.flatMap((f) => f.retired?.hooks ?? [])) {
-        replacements.set(hooks.replacedBy, await read(hooks.replacedBy))
-      }
-      return agentSettings(
-        existing,
-        all,
-        (rel) => present.has(rel),
-        (rel) => replacements.get(rel) ?? null,
-        process.platform,
-      )
+  merge: { [SETTINGS]: mergeWith(agentSettings) },
+  besideLink: {
+    [SETTINGS]: {
+      path: LOCAL_SETTINGS,
+      merge: mergeWith((existing, fragments, has, read) =>
+        mergeClaudeSettings(existing, {}, fragments, has, read),
+      ),
     },
   },
 }

@@ -1,16 +1,16 @@
 import { SCRATCHPAD_PATH, VAULT_MARKER_FILE } from '@holi/shared'
 import {
   createSeedFile,
-  leadsAway,
+  isRefusedLink,
   leadsToFile,
-  logReplacedLink,
   readSeedFile,
+  sayLinkOnce,
   seedEntryExists,
   skipLinked,
   writeSeedFile,
 } from './files'
 import { readSeedState, recordPlugins, recordRelease, recordSeeded } from './state'
-import type { SeedContribution, SeedResult } from './types'
+import type { MergeFile, SeedContribution, SeedResult } from './types'
 
 function tables(contributions: readonly SeedContribution[]) {
   const owner = new Map<string, string>()
@@ -21,7 +21,7 @@ function tables(contributions: readonly SeedContribution[]) {
   }
   const once: [string, string | Uint8Array][] = []
   const shipped: [string, string, string][] = []
-  const merged: [string, NonNullable<SeedContribution['merge']>[string]][] = []
+  const merged: [string, MergeFile][] = []
   for (const c of contributions) {
     for (const [rel, merge] of Object.entries(c.merge ?? {})) {
       claim(rel, c.id)
@@ -87,31 +87,39 @@ export async function runMerges(
   pending: ReadonlySet<string> = new Set(),
 ): Promise<string[]> {
   const written: string[] = []
-  const replacesLink = new Set(contributions.flatMap((c) => c.replacesLink ?? []))
   const read = (rel: string) => readText(root, rel).catch(() => null)
   const has = async (rel: string) =>
     pending.has(rel) ||
     (await readText(root, rel).then(
       (text) => text !== null,
-      (error: unknown) => leadsAway(error) && leadsToFile(root, rel),
+      (error: unknown) => isRefusedLink(error) && leadsToFile(root, rel),
     ))
-  for (const [rel, merge] of tables(contributions).merged) {
-    const fragments = contributions.flatMap((c) => c.fragments?.[rel] ?? [])
-    let onDisk: string | null = null
-    let replacing = false
+  const run = async (
+    rel: string,
+    merge: MergeFile,
+    fragments: readonly unknown[],
+  ): Promise<'done' | 'link'> => {
+    let onDisk: string | null
     try {
       onDisk = await readText(root, rel)
     } catch (error) {
-      replacing = replacesLink.has(rel) && leadsAway(error)
-      if (!replacing) {
-        console.error(`[seed] ${rel} could not be read and is left as it is:`, error)
-        continue
+      if (isRefusedLink(error)) {
+        sayLinkOnce(root, error)
+        return 'link'
       }
+      console.error(`[seed] ${rel} could not be read and is left as it is:`, error)
+      return 'done'
     }
     const next = await merge(onDisk, fragments, has, read)
-    if (next === null || !(await skipLinked(() => writeSeedFile(root, rel, next)))) continue
-    if (replacing) logReplacedLink(rel)
-    written.push(rel)
+    if (next !== null && (await skipLinked(root, () => writeSeedFile(root, rel, next))))
+      written.push(rel)
+    return 'done'
+  }
+  for (const [rel, merge] of tables(contributions).merged) {
+    const fragments = contributions.flatMap((c) => c.fragments?.[rel] ?? [])
+    if ((await run(rel, merge, fragments)) === 'done') continue
+    const beside = contributions.find((c) => c.besideLink?.[rel] !== undefined)?.besideLink?.[rel]
+    if (beside !== undefined) await run(beside.path, beside.merge, fragments)
   }
   return written
 }
@@ -124,7 +132,7 @@ export async function ensureSeeded(
 ): Promise<SeedResult> {
   const { once, shipped } = tables(contributions)
   let creating = false
-  await skipLinked(async () => {
+  await skipLinked(root, async () => {
     creating = !(await seedEntryExists(root, VAULT_MARKER_FILE))
   })
   const baseline = (await readSeedState(root)).plugins
@@ -135,7 +143,7 @@ export async function ensureSeeded(
   const toShip: [string, string][] = []
   for (const [rel, content, id] of shipped) {
     if (!creating && !turnedOn.has(id)) continue
-    await skipLinked(async () => {
+    await skipLinked(root, async () => {
       if (!(await seedEntryExists(root, rel))) toShip.push([rel, content])
     })
   }
@@ -143,7 +151,7 @@ export async function ensureSeeded(
   const written = await runMerges(root, contributions, new Set(toShip.map(([rel]) => rel)))
 
   for (const [rel, content] of once) {
-    await skipLinked(async () => {
+    await skipLinked(root, async () => {
       if (await seedEntryExists(root, rel)) return
       if (rel !== SCRATCHPAD_PATH) await writeSeedFile(root, rel, content)
       else if (!(await createSeedFile(root, rel, content))) return
@@ -153,7 +161,7 @@ export async function ensureSeeded(
 
   let shippedAny = false
   for (const [rel, content] of toShip) {
-    await skipLinked(async () => {
+    await skipLinked(root, async () => {
       if (await seedEntryExists(root, rel)) return
       await writeSeedFile(root, rel, content)
       await recordSeeded(root, rel, content)

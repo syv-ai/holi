@@ -42,6 +42,7 @@ beforeEach(() => {
     name === 'skills.status'
       ? {
           pending: ['.claude/skills/a/SKILL.md'],
+          linked: [],
           release: '0.5.0',
           autoUpdate: false,
         }

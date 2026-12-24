@@ -195,7 +195,7 @@ export type { TransformResult } from './vault/hooks/relink'
 export type { UiReport } from './capabilities/services'
 
 export type { ClaimedItem, PluginInfo, SnapshotClaim } from '@holi/shared'
-export type { SeedContribution } from './vault/seed/types'
+export type { MergeFile, SeedContribution } from './vault/seed/types'
 export type { SettingsFragment } from './vault/seed/types'
 export {
   cap,

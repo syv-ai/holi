@@ -22,6 +22,7 @@ export function VaultSkillsCard() {
   const { resolved, write } = useVaultSettings()
   const [busy, setBusy] = useState(false)
   const pending = status?.pending.length ?? 0
+  const linked = status?.linked.length ?? 0
 
   const run = async (what: () => Promise<void>) => {
     setBusy(true)
@@ -43,14 +44,21 @@ export function VaultSkillsCard() {
         <SettingsFieldRow
           title={
             pending === 0
-              ? 'Skills and hooks are up to date'
+              ? linked === 0
+                ? 'Skills and hooks are up to date'
+                : `Holi cannot update ${linked} of this vault’s skills and hooks`
               : `This version of Holi has ${pending} newer ${pending === 1 ? 'file' : 'files'} for this vault`
           }
-          description={
+          description={[
+            linked === 0
+              ? null
+              : `${linked === 1 ? '1 file is' : `${linked} files are`} behind a link that Holi does not follow, so an update does not change ${linked === 1 ? 'it' : 'them'}.`,
             status.release === null
               ? 'Holi has not written this vault’s skills on this machine.'
-              : `Last brought in by Holi ${status.release}.`
-          }
+              : `Last brought in by Holi ${status.release}.`,
+          ]
+            .filter((line) => line !== null)
+            .join(' ')}
         >
           {pending > 0 ? (
             <Button size="sm" disabled={busy} onClick={() => void run(update)}>

@@ -5,10 +5,10 @@ export interface SeedContribution {
   shipped: Record<string, string>
   fragments?: Record<string, readonly unknown[]>
   merge?: Record<string, MergeFile>
-  replacesLink?: readonly string[]
+  besideLink?: Record<string, { path: string; merge: MergeFile }>
 }
 
-type MergeFile = (
+export type MergeFile = (
   existing: string | null,
   fragments: readonly unknown[],
   has: (rel: string) => Promise<boolean>,

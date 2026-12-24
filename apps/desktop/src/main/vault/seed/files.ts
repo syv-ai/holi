@@ -1,6 +1,6 @@
 import { constants } from 'node:fs'
-import { lstat, open, readlink, realpath, stat, unlink, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { lstat, open, realpath, stat, unlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import {
   isInIgnoredDir,
   isLocalOnlyPath,
@@ -11,71 +11,93 @@ import {
 import { exactPath, resolveRelative } from '@holi/shared/path-safety-node'
 import { ignoredPaths } from '../git-ignored'
 import { toVaultRel, writeAtomic } from '../vault-files'
+import { GITIGNORE } from './core'
 
 const READ_ONLY = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
 
+export const LINK_NOT_FOLLOWED =
+  'a link out of the vault, to a private or ignored file, or to nothing'
+
 class SeedLinkError extends Error {
-  constructor(
-    rel: string,
-    readonly leads: 'away' | 'nowhere',
-  ) {
-    super(
-      leads === 'away'
-        ? `${rel} is reached through a link that leads out of the vault or to a private file`
-        : `${rel} is reached through a link to nothing`,
-    )
+  constructor(readonly link: string) {
+    super(`${link} is ${LINK_NOT_FOLLOWED}`)
     this.name = 'SeedLinkError'
   }
 }
 
-export const leadsAway = (error: unknown): boolean =>
-  error instanceof SeedLinkError && error.leads === 'away'
+export const isRefusedLink = (error: unknown): error is SeedLinkError =>
+  error instanceof SeedLinkError
 
 const isPrivate = (rel: string): boolean =>
   isLocalOnlyPath(rel) || isMachineStatePath(rel) || isInIgnoredDir(rel)
 
-async function brokenLinkLeads(top: string, at: string): Promise<'away' | 'nowhere'> {
-  let abs = top
-  for (const part of at.split('/')) {
-    abs = join(abs, part)
-    const link = await readlink(abs).catch(() => null)
-    if (link === null) continue
-    const target = toVaultRel(top, resolve(dirname(abs), link))
-    return target === null || isPrivate(target) ? 'away' : 'nowhere'
+const isLink = (abs: string): Promise<boolean> =>
+  lstat(abs).then(
+    (entry) => entry.isSymbolicLink(),
+    () => false,
+  )
+
+async function whereItLeads(root: string, rel: string): Promise<{ abs: string; at: string }> {
+  const top = await realpath(root)
+  const abs = await resolveRelative(top, rel).catch((error: unknown) => {
+    throw error instanceof PathSafetyError ? new SeedLinkError(rel) : error
+  })
+  if (abs === top) return { abs, at: '' }
+  const at = toVaultRel(top, abs)
+  if (at === null || (await exactPath(top, at)) === null) throw new SeedLinkError(rel)
+  return { abs, at }
+}
+
+async function folderPlace(root: string, folder: string): Promise<string> {
+  if (folder === '.') return realpath(root)
+  try {
+    const { abs, at } = await whereItLeads(root, folder)
+    if (at.toLowerCase() !== folder.toLowerCase() && isPrivate(at)) throw new SeedLinkError(folder)
+    return abs
+  } catch (error) {
+    if (isRefusedLink(error)) await folderPlace(root, dirname(folder))
+    throw error
   }
-  return 'nowhere'
+}
+
+const entryOf = async (root: string, rel: string): Promise<string> =>
+  join(await folderPlace(root, dirname(rel)), basename(rel))
+
+async function rootIgnoreFileWorks(root: string): Promise<boolean> {
+  const abs = join(root, GITIGNORE)
+  if (await isLink(abs)) return false
+  try {
+    const file = await open(abs, READ_ONLY)
+    try {
+      return (await file.stat()).isFile()
+    } finally {
+      await file.close()
+    }
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+  }
+}
+
+async function mayBeIgnored(root: string, rel: string, target: string): Promise<boolean> {
+  if (rel !== GITIGNORE && !(await rootIgnoreFileWorks(root))) return true
+  let unanswered = false
+  const ignored = await ignoredPaths(root, [target], () => (unanswered = true))
+  return unanswered || ignored.length > 0
 }
 
 async function placeOf(root: string, rel: string): Promise<string> {
-  const top = await realpath(root)
-  const abs = await resolveRelative(top, rel).catch((error: unknown) => {
-    throw error instanceof PathSafetyError ? new SeedLinkError(rel, 'away') : error
-  })
-  if (abs === top) return abs
-  const at = toVaultRel(top, abs)
-  if (at === null) throw new SeedLinkError(rel, 'away')
-  if ((await exactPath(top, at)) === null)
-    throw new SeedLinkError(rel, await brokenLinkLeads(top, at))
-  if (at.toLowerCase() !== rel.toLowerCase() && isPrivate(at)) throw new SeedLinkError(rel, 'away')
+  const entry = await entryOf(root, rel)
+  if (!(await isLink(entry))) return entry
+  const { abs, at } = await whereItLeads(root, rel)
+  if (isPrivate(at) || (await mayBeIgnored(root, rel, at))) throw new SeedLinkError(rel)
   return abs
 }
 
-async function entryOf(root: string, rel: string): Promise<string> {
-  const folder = dirname(rel)
-  return join(folder === '.' ? await realpath(root) : await placeOf(root, folder), basename(rel))
-}
-
-async function readablePlace(root: string, rel: string): Promise<string> {
-  const abs = await placeOf(root, rel)
-  if (abs === (await entryOf(root, rel))) return abs
-  const target = toVaultRel(await realpath(root), abs)
-  if (target !== null && (await ignoredPaths(root, [target])).length > 0)
-    throw new SeedLinkError(rel, 'away')
-  return abs
-}
+export const isBehindRefusedLink = (root: string, rel: string): Promise<boolean> =>
+  placeOf(root, rel).then(() => false, isRefusedLink)
 
 export async function readSeedFile(root: string, rel: string): Promise<Buffer | null> {
-  const abs = await readablePlace(root, rel)
+  const abs = await placeOf(root, rel)
   const file = await open(abs, READ_ONLY).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return null
     throw error
@@ -129,21 +151,27 @@ export async function createSeedFile(
 }
 
 export async function removeSeedFile(root: string, rel: string): Promise<void> {
-  await unlink(await entryOf(root, rel)).catch(() => undefined)
+  await entryOf(root, rel)
+    .then(unlink)
+    .catch(() => undefined)
 }
 
-export async function skipLinked(job: () => Promise<void>): Promise<boolean> {
+const said = new Set<string>()
+
+export function sayLinkOnce(root: string, error: SeedLinkError): void {
+  const key = `${root}\0${error.link}`
+  if (said.has(key)) return
+  said.add(key)
+  console.error(`[seed] ${error.message}. Holi leaves it as it is and does not use it`)
+}
+
+export async function skipLinked(root: string, job: () => Promise<void>): Promise<boolean> {
   try {
     await job()
     return true
   } catch (error) {
-    if (!(error instanceof SeedLinkError)) throw error
-    console.error(`[seed] ${error.message}, so nothing was written there`)
+    if (!isRefusedLink(error)) throw error
+    sayLinkOnce(root, error)
     return false
   }
 }
-
-export const logReplacedLink = (rel: string): void =>
-  console.error(
-    `[seed] ${rel} was a link out of the vault or to a private file. It is now a file with Holi's own text, and what it led to was not read or changed`,
-  )

@@ -202,16 +202,17 @@ core's `.gitignore` gets its `*.local.*` line, line-wise, before anything else i
   inline `statusLine`. Everything else stays, apart from what a fragment retires by name. A vault turns a default back by setting it here or
   in `settings.local.json`; Claude Code's `/config` writes user settings, which a project value
   outranks. Malformed JSON is left alone. So is a merged file that is
-  there but cannot be read (no permission, text that is not UTF-8, or a folder or a link to
-  nothing at its path): the failure goes to the console and the rest is seeded
+  there but cannot be read (no permission, text that is not UTF-8, or a folder at its path): the failure goes to the console and the rest is seeded
   ([ADR 0078](../adr/0078-an-unreadable-gitignore-stops-managed-commits.md)).
 
 Seeding follows a link only to an ordinary place in the vault, for the file and for each folder above
-it. Nothing is read or written through a link that leads out of the vault or to a private place (a
-local or secret path, `.holi/state`, `.git`, `node_modules`), and a linked file whose target git
-ignores is not read. Such a link at `.claude/settings.json` becomes a file with Holi's own text, so
-the send gate stays wired; at `.gitignore` it stays, and autosave pauses. With `.claude` itself such
-a link, Holi wires nothing there, the send gate included. Each case is logged
+it. Nothing is read or written through a link that leads out of the vault, to a private place (a
+local or secret path, `.holi/state`, `.git`, `node_modules`) or to nothing, nor through a linked file
+whose target git ignores. When `.claude/settings.json` is such a link it stays, and Holi's hooks and
+permission rules go into `.claude/settings.local.json` on each machine, so the person's rules and the
+send gate both apply; Holi's default keys are left out. At `.gitignore` the link stays, and autosave
+pauses. With `.claude` itself such a link, Holi wires nothing there, the send gate included. Each such
+link is logged once per run of the app
 ([ADR 0080](../adr/0080-seeding-stays-inside-the-vault.md)).
 
 **Updating skills and hooks**. A Holi release may ship newer versions; they reach a vault
@@ -235,9 +236,8 @@ Any other diverged file with no recorded base is not counted, since nothing says
 is, and git is not read on every open. While there are some, the nav menu's update item
 offers Update skills ([updates](updates.md)). The seed state also records the Holi version that
 last wrote shipped files here (`release`), which `holi skills status` and Settings show. Holi's side of a hook is not kept compatible with older scripts: the update
-is how a vault gets the current ones. A shipped file that is a link out of the vault or to a private
-file is replaced with the shipped version. Files below a folder that is such a link are left out, and
-the summary says how many.
+is how a vault gets the current ones. A shipped file that seeding does not reach through its link, or its
+folder's, is left as it is; `holi skills status`, Settings and the update's summary say how many.
 
 Changing a once file's seed text reaches new vaults only. To tell existing vaults something, use a
 shipped skill (through the update), a `settings.json` key or fragment, or a file whose writer

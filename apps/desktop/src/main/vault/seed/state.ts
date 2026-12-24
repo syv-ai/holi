@@ -51,7 +51,7 @@ export async function readSeedState(root: string): Promise<SeedState> {
 }
 
 async function writeSeedState(root: string, state: SeedState): Promise<void> {
-  await skipLinked(() =>
+  await skipLinked(root, () =>
     writeSeedFile(root, SEED_STATE_FILE, JSON.stringify(state, null, 2) + '\n'),
   )
 }

@@ -152,7 +152,8 @@ agent**, which starts the session Update skills would have. A failure is quiet.
 
 **Which release a vault's skills are from.** The seed state (`seed-state.local.json`) records the
 Holi version that last wrote shipped files on this machine, at creation, on a plugin's first
-enabling, or by an update that brought something in and left no conflict. It is never lowered.
+enabling, or by an update that brought something in and left no conflict and no file behind a link
+Holi does not follow ([agent config](agent-config.md)). It is never lowered.
 `skills.status` answers it with what is pending; the offer, Settings → Updates and
 `holi skills status` say it. It is machine-local like the bases beside it: a
 committed version would claim, on a teammate's machine, a write that never happened there. The

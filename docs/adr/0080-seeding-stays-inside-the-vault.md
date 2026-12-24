@@ -29,9 +29,14 @@ For which links seeding follows:
 For a merged file that is any other link:
 
 - Leave the link and log it. The send hook would not be wired at `.claude/settings.json`.
-- Replace the link with Holi's own text. At `.gitignore` the lines the link led to would be gone,
-  autosave would go on, and files those lines named could be committed.
-- Leave it by default, and let the owner of a merged file ask for the replacement.
+- Replace the link with Holi's own text. What the person's file denied would stop applying, and at
+  `.gitignore` files their lines named could be committed.
+- Pass Holi's settings to the agent when Holi starts it. A session started in a terminal or by a
+  teammate's tool would not get them.
+- Leave the link, and put Holi's hooks and rules in the settings file the agent reads beside it.
+
+For a shipped file that is such a link: replace it on update, stage the new version beside it, or
+leave it.
 
 For a linked folder that leads out: replace it with a real folder, or write nothing below it. A
 folder can hold much that Holi knows nothing of.
@@ -40,29 +45,42 @@ folder can hold much that Holi knows nothing of.
 
 `apps/desktop/src/main/vault/seed/files.ts` holds every file call of seeding, and the step that turns
 a linked `.gitignore` into a file ([ADR 0078](0078-an-unreadable-gitignore-stops-managed-commits.md))
-uses it too. It adds no containment check of its own: `resolveRelative` says whether a path stays in
-the vault, and `exactPath` whether the place it leads to is free of links.
+uses it too. `resolveRelative` says whether a path stays in the vault, and `exactPath` whether the
+place it leads to is free of links.
 
 **A link is followed when it leads to an ordinary place in the vault.** It is not followed when it
-leads out of the vault, to a local or secret path, to `.holi/state`, or into `.git` or
-`node_modules`. A linked file is not read either when git ignores its target. The rule holds for the
-path itself and for each folder above it. A link whose target is missing is judged by where it points.
+leads out of the vault, to a local or secret path, to `.holi/state`, into `.git` or `node_modules`, or
+to nothing. A linked file is not followed either when git ignores its target. The rule judges where a
+link leads. A file that is no link keeps its own name's standing, so the seed state and the staged
+copies, which are local by name, work below a linked folder too.
+
+**No answer from git counts as ignored.** That covers a git command that fails and a root `.gitignore`
+that git cannot use. On macOS git is asked with the name as the disk spells it and in composed form,
+since git compares the composed one there.
 
 **A write replaces the entry and never writes to a link's target.** Only the folder above is
 resolved.
 
-**A merged file that is a link seeding does not follow stays as it is, unless its owner lists it in
-`replacesLink`.** The agent lists `.claude/settings.json`: the link becomes a regular file with
-Holi's own text, and the target is neither read nor changed. `.gitignore` is not listed, so it stays a
-link, and autosave pauses with the reason as ADR 0078 has it.
+**A merged file that is a link seeding does not follow stays as it is.** Its owner can name a second
+file for that case in `besideLink`. The agent names `.claude/settings.local.json` for
+`.claude/settings.json`: Holi's hooks and permission rules are merged there. Claude Code follows the
+link itself and joins the lists of both files, and `deny` comes before `ask` before `allow` whichever
+file a rule is in. So the person's rules and Holi's both apply. The local file is never committed;
+each machine that opens the vault gets its own. Holi's other settings are left out, since the local
+file outranks the linked one and would override the person's values. `.gitignore` names no second file,
+and autosave pauses with the reason as ADR 0078 has it.
 
-**Below a linked folder that seeding does not follow, nothing is written.** Each open logs it and
-seeds the rest. When `.holi` is such a folder, the vault counts as existing, so no shipped file is
-written.
+**Below a linked folder that seeding does not follow, nothing is written.** The rest is seeded. When
+`.holi` is such a folder, the vault counts as existing, so no shipped file is written.
 
-**An update replaces a shipped file that is such a link with the shipped version.** The file is not
-merged or staged, since both would use the target's text. Files below such a folder are listed in
-the report as `linked`, the summary counts them, and the release is not recorded as complete.
+**A shipped file behind such a link stays as it is on update.** Holi cannot tell whether it is the
+person's own. Replacing it would discard their choice for everyone who syncs the vault, and staging
+the new version would have an agent merge the target's text into the vault. `holi skills status`,
+Settings and the summary of an update count these files, and the release is not recorded as complete,
+also for an update on open.
+
+**A link that is not followed is logged once per run of the app**, by the topmost folder or file that is
+refused.
 
 **A hook is wired when its script is there, also through a linked hooks folder.** That asks only
 whether a file exists.
@@ -72,21 +90,25 @@ and before the folder is made, the temporary file is written and the rename.
 
 ## Consequences
 
-What a person kept in a `settings.json` outside the vault no longer applies to the vault. The link
-stays in git history and the target on disk.
+While `.claude/settings.json` is such a link, defaults such as the status line and
+`worktree.bgIsolation` are missing unless the person's file sets them. Once a real file is there,
+the next open merges into it, and what Holi wrote in the local file stays until a person removes it.
+A rule a later release retires is then not removed from the local file.
 
 With `.claude` a link out of the vault, Holi wires neither the send hook nor its `ask` rules. What
-that folder's own `settings.json` says applies. If only the hooks folder is such a link, the `ask`
-rules are in place and the hook runs when that folder has the script. Once a real folder is there, the
-next open merges the settings and **Update skills** brings the shipped files.
+that folder's own settings say applies. The same holds when `.claude/settings.json` and
+`.claude/settings.local.json` are both such links. If only the hooks folder is one, the `ask` rules
+are in place and the hook runs when that folder has the script. Once a real folder is there, the next
+open merges the settings and **Update skills** brings the shipped files.
+
+With `.holi/state` such a link there is no seed state. A plugin turned on later does not get its
+scripts until **Update skills** runs, and an update brings back shipped files the vault deleted.
 
 Known limits:
 
 - Node cannot open a file relative to an open folder, so a link that comes and goes between two
   checks is not seen, as in ADR 0065.
 - A hard link is a regular file and is read like one.
-- Whether git ignores a target is asked of git. When git cannot answer, the target counts as not
-  ignored.
-- A link inside the vault that leads to a second, broken link counts as leading to nothing. The file
-  is left as it is, `.claude/settings.json` included.
+- Only the root `.gitignore` is checked for being usable, not one in a folder.
+- A target in a second git repository inside the vault counts as ordinary.
 - Only seeding follows this rule. Other code that reads vault files has its own.

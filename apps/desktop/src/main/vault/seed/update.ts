@@ -1,12 +1,10 @@
 import { merge3 } from '@holi/shared'
 import { tryGit } from '../../git'
 import {
-  leadsAway,
-  logReplacedLink,
+  isBehindRefusedLink,
+  LINK_NOT_FOLLOWED,
   readSeedFile,
   removeSeedFile,
-  seedEntryExists,
-  skipLinked,
   writeSeedFile,
 } from './files'
 import { runMerges, shippedFiles } from './seed'
@@ -48,17 +46,14 @@ async function baseFromGit(root: string, rel: string): Promise<string | null> {
   return null
 }
 
-const readShipped = (
-  root: string,
-  rel: string,
-): Promise<{ onDisk: string | null; away: boolean }> =>
+const readShipped = (root: string, rel: string): Promise<string | null> =>
   readSeedFile(root, rel).then(
-    (bytes) => ({ onDisk: bytes?.toString('utf8') ?? null, away: false }),
-    (error: unknown) => ({ onDisk: null, away: leadsAway(error) }),
+    (bytes) => bytes?.toString('utf8') ?? null,
+    () => null,
   )
 
 const isStaged = (root: string, rel: string, which: 'shipped' | 'base'): Promise<boolean> =>
-  readShipped(root, stagedPath(rel, which)).then(({ onDisk }) => onDisk !== null)
+  readShipped(root, stagedPath(rel, which)).then((text) => text !== null)
 
 async function removeStaged(root: string, rel: string): Promise<void> {
   for (const which of ['shipped', 'base'] as const) {
@@ -84,21 +79,17 @@ export async function updateShipped(
   const only = opts.only === undefined ? null : new Set(opts.only)
 
   for (const [rel, shipped] of shippedFiles(contributions)) {
-    if (only !== null && !only.has(rel)) continue
-    if (!(await skipLinked(async () => void (await seedEntryExists(root, rel))))) {
+    if (await isBehindRefusedLink(root, rel)) {
       report.linked.push(rel)
       continue
     }
-    const { onDisk, away } = await readShipped(root, rel)
+    if (only !== null && !only.has(rel)) continue
+    const onDisk = await readShipped(root, rel)
     const record = state.files[rel]
     let write: string | null = null
     const pending = await isStaged(root, rel, 'shipped')
 
-    if (away) {
-      write = shipped
-      report.updated.push(rel)
-      logReplacedLink(rel)
-    } else if (onDisk === shipped) report.current.push(rel)
+    if (onDisk === shipped) report.current.push(rel)
     else if (pending && onDisk !== null) {
       await writeSeedFile(root, stagedPath(rel, 'shipped'), shipped)
       await recordSeeded(root, rel, shipped)
@@ -150,23 +141,19 @@ export const changedBy = (report: UpdateReport): string[] => [
   ...report.merged,
 ]
 
-export async function pendingShipped(
+export async function shippedStatus(
   root: string,
   contributions: readonly SeedContribution[],
-): Promise<string[]> {
+): Promise<{ pending: string[]; linked: string[] }> {
   const state = await readSeedState(root)
   const pending: string[] = []
+  const linked: string[] = []
   for (const [rel, shipped] of shippedFiles(contributions)) {
-    const reachable = await seedEntryExists(root, rel).then(
-      () => true,
-      () => false,
-    )
-    if (!reachable) continue
-    const { onDisk, away } = await readShipped(root, rel)
-    if (away) {
-      pending.push(rel)
+    if (await isBehindRefusedLink(root, rel)) {
+      linked.push(rel)
       continue
     }
+    const onDisk = await readShipped(root, rel)
     if (onDisk === shipped) continue
     const record = state.files[rel]
     if (onDisk === null) {
@@ -176,8 +163,11 @@ export async function pendingShipped(
     if (!everShipped(rel, onDisk) && (record === undefined || record.text === shipped)) continue
     if (!(await isStaged(root, rel, 'shipped'))) pending.push(rel)
   }
-  return pending
+  return { pending, linked }
 }
+
+export const describeLinked = (count: number): string =>
+  `${count === 1 ? '1 file is left as it is, because it is' : `${count} files are left as they are, because they are`} reached through ${LINK_NOT_FOLLOWED}.`
 
 export function describeUpdate(report: UpdateReport, sessionStarted: boolean): string {
   const parts = [
@@ -197,10 +187,7 @@ export function describeUpdate(report: UpdateReport, sessionStarted: boolean): s
         (sessionStarted
           ? ': a session is on it.'
           : ', with the new version staged beside each as a .shipped.local file.')
-  const skipped =
-    linked === 0
-      ? ''
-      : `${linked} not updated: ${linked === 1 ? 'its' : 'their'} folder is a link that leads out of the vault, to a private place or to nothing.`
+  const skipped = linked === 0 ? '' : describeLinked(linked)
   return [head, tail, skipped].filter((t) => t !== '').join(' ')
 }
 
