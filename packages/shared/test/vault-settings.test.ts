@@ -15,6 +15,7 @@ import {
   resolveVaultSettings,
   seedSettings,
   splitAnswersByTarget,
+  isSettingsTextReadable,
 } from '../src/vault-settings'
 
 const committed = (value: unknown): string => JSON.stringify(value)
@@ -688,6 +689,15 @@ describe('optional agent features', () => {
     expect(invalid.agentInbox).toBe(true)
     expect(invalid.agentHistory).toBe(false)
     expect(invalid.warnings).toHaveLength(1)
+  })
+})
+
+describe('settings text readability', () => {
+  it('accepts empty documents and mappings but refuses non-map YAML values', () => {
+    expect(isSettingsTextReadable('')).toBe(true)
+    expect(isSettingsTextReadable('{}')).toBe(true)
+    expect(isSettingsTextReadable('2026-12-24')).toBe(false)
+    expect(isSettingsTextReadable('[]')).toBe(false)
   })
 })
 

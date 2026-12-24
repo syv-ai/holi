@@ -338,12 +338,6 @@ describe('writeVaultSettings', () => {
     expect(entries.filter((e) => e.endsWith('.tmp'))).toEqual([])
   })
 
-  it('replaces a corrupt file rather than refusing to write', async () => {
-    const root = await vault('{ not json')
-    await writeVaultSettings(root, { committed: { dailyNotes: false } })
-    expect(await settingsAt(root, SETTINGS_FILE)).toEqual({ dailyNotes: false })
-  })
-
   it('does nothing at all when given nothing', async () => {
     const root = await vault()
     await writeVaultSettings(root, {})
