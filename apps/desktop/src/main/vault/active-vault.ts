@@ -19,7 +19,7 @@ import {
   type HeldBackFile,
 } from './large-files'
 import { installMergeDrivers } from './merge-drivers'
-import { installLocalExcludes, replaceLinkedIgnoreFile } from './ignore-rules'
+import { installLocalExcludes } from './ignore-rules'
 import { readMaxCommittedFileBytes } from './vault-settings'
 import type { VaultRegistry } from './registry'
 import { scanVault, type ScanClaim } from './vault-store'
@@ -224,9 +224,6 @@ export async function openActiveVault(args: {
   await installLocalExcludes(root).catch((err) =>
     console.error('[vault] local excludes install failed:', err),
   )
-  await replaceLinkedIgnoreFile(args.repo).catch((err) =>
-    console.error('[vault] linked .gitignore left as it is:', err),
-  )
   async function currentCap(): Promise<number> {
     const cap = await readMaxCommittedFileBytes(root)
     if (cap !== maxCommittedFileBytes) {
@@ -425,9 +422,9 @@ export async function openActiveVault(args: {
     const blocked = blockedReason(status)
     if (blocked !== null) return { kind: 'paused', reason: blocked }
     if (conflictPaths !== null) return { kind: 'conflict', paths: conflictPaths }
-    if (pullRefused !== null) return { kind: 'paused', reason: pullRefused }
     if (status.commitBlockedReason !== undefined)
       return { kind: 'paused', reason: status.commitBlockedReason }
+    if (pullRefused !== null) return { kind: 'paused', reason: pullRefused }
     if (syncing !== null) return { kind: 'pulling' }
     if (permissionDenied) return { kind: 'no-access' }
     if (offline) return { kind: 'offline', count: status.ahead }
@@ -560,13 +557,14 @@ export async function openActiveVault(args: {
         }
       }
 
+      let fastForwardOnly = false
       if (status.dirty) {
         await maybeCommit(true)
         status = await args.repo.status().catch(() => null)
         const held = new Set(heldBack.map((f) => f.path))
         if (status === null) return null
-        if (status.commitBlockedReason === undefined && status.dirtyPaths.some((p) => !held.has(p)))
-          return null
+        fastForwardOnly = status.commitBlockedReason !== undefined
+        if (!fastForwardOnly && status.dirtyPaths.some((p) => !held.has(p))) return null
       }
 
       status = await args.repo.status().catch(() => null)
@@ -576,7 +574,7 @@ export async function openActiveVault(args: {
       }
       syncing = 'pulling'
       await refreshState()
-      const result = await args.repo.pull()
+      const result = await args.repo.pull({ fastForwardOnly })
       offline = false
       noteSynced()
       const held = new Set(heldBack.map((f) => f.path))
@@ -713,6 +711,7 @@ export async function openActiveVault(args: {
         )
       )
         return false
+      if (status.commitBlockedReason !== undefined && status.behind > 0) return false
       let result = await args.repo.push()
       if (result.kind === 'rejected' && result.reason === 'non-fast-forward') {
         log('git', 'info', 'Push rejected: the remote moved, pulling first')

@@ -1,6 +1,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { useGoogleCalendar } from '../renderer/calendar-data'
+
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 
 const agenda = vi.fn()
 const schedule = vi.fn()
@@ -207,6 +210,21 @@ describe('useGoogleCalendar context fencing', () => {
     await act(async () => currentRead.resolve([{ id: 'current' }]))
     expect(result.current.events).toEqual([{ id: 'current' }])
     expect(result.current.loading).toBe(false)
+  })
+
+  test('a refused calendar toggle says why and shows what is on disk again', async () => {
+    const shown = { id: 'primary', enabled: true }
+    calendars.mockResolvedValue([shown])
+    setCalendar.mockRejectedValueOnce(new Error('plugins.local.yaml cannot be read'))
+    const { result } = renderHook(() => useGoogleCalendar('account-a', 'person-a'))
+    await waitFor(() => expect(result.current.calendars).toEqual([shown]))
+    act(() => result.current.setCalendarEnabled('primary', false))
+    expect(result.current.calendars).toEqual([{ ...shown, enabled: false }])
+    await waitFor(() => expect(result.current.calendars).toEqual([shown]))
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ description: 'plugins.local.yaml cannot be read' }),
+    )
   })
 
   test('a response started for the prior account cannot replace current events', async () => {

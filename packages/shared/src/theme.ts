@@ -163,6 +163,19 @@ export function parseVaultTheme(text: string): VaultTheme | null {
   return found ? out : null
 }
 
+const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7})(?: |$)/m
+
+const DECLARES_TOKEN = /--[A-Za-z][A-Za-z0-9-]*\s*:/
+
+export function isThemeTextReadable(text: string): boolean {
+  if (CONFLICT_MARKER.test(text)) return false
+  const withoutComments = text.replace(COMMENTS, '')
+  for (const [, selector] of withoutComments.matchAll(BLOCK)) {
+    if (SELECTORS[selector!.trim()] === undefined) return false
+  }
+  return !DECLARES_TOKEN.test(withoutComments.replace(BLOCK, ''))
+}
+
 function blockOf(theme: VaultTheme | null, mode: ThemeMode): ThemeBlock {
   const block = theme?.[mode]
   if (block === null || typeof block !== 'object' || Array.isArray(block)) return {}

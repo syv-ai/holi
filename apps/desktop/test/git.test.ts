@@ -23,6 +23,8 @@ import {
   remoteUrl,
   runGit,
   tryGit,
+  type GitRepo,
+  type PullResult,
 } from '../src/main/git'
 
 const exec = promisify(execFile)
@@ -439,6 +441,58 @@ describe('pull', () => {
     expect(after.dirty).toBe(false)
     expect(after.merging).toBe(false)
     expect(await readFile(join(ours, 'README.md'), 'utf8')).toBe('# Ours\n')
+  })
+
+  it('refuses rather than stashing an edit git was configured to stash', async () => {
+    const { ours, theirs } = await pair()
+    await plainGit(ours, ['config', 'merge.autoStash', 'true'])
+    await publish(theirs, 'README.md', '# Theirs\n')
+    await writeFile(join(ours, 'README.md'), '# Unsaved\n')
+
+    expect(await openRepo(ours).pull()).toMatchObject({
+      kind: 'conflict',
+      overwrites: ['README.md'],
+    })
+    expect(await readFile(join(ours, 'README.md'), 'utf8')).toBe('# Unsaved\n')
+    expect(await plainGit(ours, ['stash', 'list'])).toBe('')
+  })
+
+  it.each<[string, (repo: GitRepo, dir: string) => Promise<PullResult>]>([
+    ['a fast-forward pull', (repo) => repo.pull({ fastForwardOnly: true })],
+    [
+      'a pull with an unusable .gitignore',
+      async (repo, dir) => {
+        await mkdir(join(dir, '.gitignore'))
+        return repo.pull()
+      },
+    ],
+    [
+      'a reconcile with an unusable .gitignore',
+      async (repo, dir) => {
+        await mkdir(join(dir, '.gitignore'))
+        return repo.remerge()
+      },
+    ],
+  ])('merges nothing in %s when both sides have commits', async (_, run) => {
+    const { ours, theirs } = await pair()
+    await publish(theirs, 'theirs.md', 'theirs\n')
+    await commitFile(ours, 'mine.md', 'mine\n')
+    const repo = openRepo(ours)
+    const head = await repo.head()
+
+    expect(await run(repo, ours)).toMatchObject({ kind: 'conflict', paths: [] })
+    expect(await repo.head()).toBe(head)
+  })
+
+  it('does not overwrite an ignored file while .gitignore is unusable', async () => {
+    const { ours, theirs } = await pair()
+    await writeFile(join(ours, '.git', 'info', 'exclude'), 'own.txt\n')
+    await writeFile(join(ours, 'own.txt'), 'mine\n')
+    await mkdir(join(ours, '.gitignore'))
+    await publish(theirs, 'own.txt', 'theirs\n')
+
+    expect(await openRepo(ours).pull()).toMatchObject({ kind: 'conflict', paths: [] })
+    expect(await readFile(join(ours, 'own.txt'), 'utf8')).toBe('mine\n')
   })
 
   it('merges rather than rebases, so local commits keep their identity', async () => {

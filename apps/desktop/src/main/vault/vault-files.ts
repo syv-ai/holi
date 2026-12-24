@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { renameSync } from 'node:fs'
+import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, posix, relative, sep, win32 } from 'node:path'
 import {
   GITKEEP,
@@ -24,6 +25,22 @@ const JUNK = new Set(OS_JUNK_FILES)
 
 export function absPathFor(root: string, rel: VaultRelPath): string {
   return join(root, rel)
+}
+
+export async function readIfPresent(root: string, rel: VaultRelPath): Promise<Buffer | null> {
+  const abs = absPathFor(root, rel)
+  for (let at = abs; at.length > root.length; at = dirname(at)) {
+    const entry = await lstat(at).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (entry === null) continue
+    const target = await stat(at)
+    if (at !== abs) return null
+    if (!target.isFile()) throw new Error(`${rel} is not a regular file`)
+    return readFile(abs)
+  }
+  return null
 }
 
 export async function lockPath(root: string, rel: VaultRelPath): Promise<string> {
@@ -113,6 +130,7 @@ export async function writeAtomic(
   rel: VaultRelPath,
   data: string | Uint8Array,
   assertCurrent?: () => void | Promise<void>,
+  assertUnchanged?: () => void,
 ): Promise<void> {
   const abs = absPathFor(root, rel)
   const tmp = tmpPathIn(dirname(abs))
@@ -124,7 +142,11 @@ export async function writeAtomic(
     tempMayExist = true
     await writeFile(tmp, data)
     await assertCurrent?.()
-    await rename(tmp, abs)
+    if (assertUnchanged === undefined) await rename(tmp, abs)
+    else {
+      assertUnchanged()
+      renameSync(tmp, abs)
+    }
   } finally {
     if (tempMayExist) await rm(tmp, { force: true }).catch(() => {})
   }

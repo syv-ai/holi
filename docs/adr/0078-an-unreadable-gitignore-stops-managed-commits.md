@@ -37,11 +37,21 @@ be clean again, in any clone that has such a `.gitignore`.
   `git add -A` could still stage local files, and OS junk would be committed.
 - Write Holi's lines to `.git/info/exclude` as well. It covers Holi's lines whatever state
   `.gitignore` is in, and not the person's.
+- Turn a `.gitignore` that is a working link into a file when the vault opens. It commits a change
+  nobody asked for, which conflicts with a teammate who corrected the link in another way.
 - Open the vault and refuse to autosave until git can use the file.
+
+For pulls while autosave is stopped, with uncommitted edits in the tree:
+
+- Do not pull. A teammate's correction would never arrive.
+- Merge as usual. When both sides have commits, git's three-way merge can take every uncommitted edit
+  off the disk and put it back, also when it ends up refusing. A save at that moment can stop it from
+  putting them back.
+- Only fast-forward. Git checks each file it would change first, and refuses with the tree untouched.
 
 ## Decision
 
-The last two, together.
+Holi's lines in `.git/info/exclude`, no autosave until git can use the file, and fast-forward pulls.
 
 Seeding leaves a merged file it cannot read as it is, logs the failure to the console and seeds the
 rest (`runMerges` in `apps/desktop/src/main/vault/seed/seed.ts`).
@@ -49,19 +59,19 @@ rest (`runMerges` in `apps/desktop/src/main/vault/seed/seed.ts`).
 Every open adds Holi's lines to the clone's `.git/info/exclude`
 (`apps/desktop/src/main/vault/ignore-rules.ts`) and keeps what is there. The file is never synced
 and ranks below `.gitignore`. It is done apart from seeding, which is skipped while the tree is
-dirty or the default branch cannot be verified.
-
-The same step turns a `.gitignore` that is a working link into a regular file with the same bytes,
-on the default branch only, and only when the link leads to a file in the vault that may be
-committed. Otherwise the copy could publish a private file.
-Merging into such a linked file that lacks one of Holi's lines still replaces the link with the merged
-text. Any other link stays as it is ([ADR 0080](0080-seeding-stays-inside-the-vault.md)).
+dirty or the default branch cannot be verified. An exclude file that is itself a link is left alone,
+because it may be shared with other repositories. A failure here goes to the console and the vault
+opens.
 
 `commitAll` refuses while `.gitignore` is there and git cannot use it: it cannot be opened, or it is
 a folder, another special file or any link. `status` reports the same check, so sync shows as paused
 with the reason and clears when the file is corrected or removed. Pulls do not wait for the commit
-in that state, because the correction may be what they bring. Git refuses a merge that would
-overwrite an uncommitted change.
+in that state, because the correction may be what they bring, but they only fast-forward
+(`mergeRemote` in `apps/desktop/src/main/git.ts`) and never overwrite an ignored file. When both sides have commits nothing is merged or
+pushed, and the reason says the file must be corrected on this computer.
+
+Every merge Holi runs passes `--no-autostash`, so a git setting cannot make a pull move uncommitted
+edits aside and leave conflict markers in a note.
 
 A missing `.gitignore` is not a fault. Neither is one that is not UTF-8: git matches its bytes, so
 the person's Latin-1 lines work. Autosave goes on.
@@ -71,10 +81,13 @@ Committing one held-back file with **Commit anyway** is not refused: the person 
 ## Consequences
 
 Edits stay on disk, uncommitted and unpushed, until the file is corrected or removed. Commits made
-before that are still pushed.
+before that are still pushed, unless the remote has commits this clone lacks.
+
+Leaving a vault is refused while sync is paused over `.gitignore`, as it is for every other pause.
 
 If the pull that brings the correction also changes a file with uncommitted edits, git refuses all
-of it, and the file has to be corrected in that clone.
+of it, and the file has to be corrected in that clone. The same goes for a clone with a commit the
+remote does not have.
 
 A `.gitignore` in UTF-16 is one git reads no rules from. Holi's lines still hold, the person's never
 did, and autosave does not stop for it.

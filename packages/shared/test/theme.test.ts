@@ -10,6 +10,7 @@ import {
   themeTokenLabel,
   parseThemePatch,
   applyThemePatch,
+  isThemeTextReadable,
 } from '../src/theme'
 
 function css(
@@ -331,5 +332,12 @@ describe('applyThemePatch', () => {
   it('ends with one newline, like every other file Holi writes', () => {
     expect(seeded.endsWith('\n')).toBe(true)
     expect(seeded.endsWith('\n\n')).toBe(false)
+  })
+})
+
+describe('theme text readability', () => {
+  it('refuses conflict markers even when they are inside comments', () => {
+    expect(isThemeTextReadable('/*\n<<<<<<< HEAD\n*/\n')).toBe(false)
+    expect(isThemeTextReadable("/* harmless */\n[data-theme='dark'] {}")).toBe(true)
   })
 })

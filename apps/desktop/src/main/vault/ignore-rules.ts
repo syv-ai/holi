@@ -1,25 +1,17 @@
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
-import { runGit, type GitRepo } from '../git'
-import { GITIGNORE, vaultGitignore } from './seed/core'
-import { readSeedFile, writeSeedFile } from './seed/files'
+import { lstat } from 'node:fs/promises'
+import { basename, dirname, resolve } from 'node:path'
+import { vaultRelPath } from '@holi/shared'
+import { runGit } from '../git'
+import { vaultGitignore } from './seed/core'
+import { readIfPresent, writeAtomic } from './vault-files'
 
 export async function installLocalExcludes(root: string): Promise<void> {
   const file = resolve(root, await runGit(root, ['rev-parse', '--git-path', 'info/exclude']))
-  const existing = await readFile(file, 'latin1').catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return null
-    throw error
-  })
-  const next = vaultGitignore(existing)
-  if (next === null) return
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, next, 'latin1')
-}
-
-export async function replaceLinkedIgnoreFile(repo: GitRepo): Promise<void> {
-  const entry = await lstat(join(repo.root, GITIGNORE)).catch(() => null)
-  if (!entry?.isSymbolicLink()) return
-  if ((await repo.status()).syncBlockedReason !== undefined) return
-  const text = await readSeedFile(repo.root, GITIGNORE)
-  if (text !== null) await writeSeedFile(repo.root, GITIGNORE, text)
+  const entry = await lstat(file).catch(() => null)
+  if (entry?.isSymbolicLink()) throw new Error(`${file} is a link and is left as it is`)
+  const folder = dirname(file)
+  const name = vaultRelPath(basename(file))
+  const existing = await readIfPresent(folder, name)
+  const next = vaultGitignore(existing?.toString('latin1') ?? null)
+  if (next !== null) await writeAtomic(folder, name, Buffer.from(next, 'latin1'))
 }

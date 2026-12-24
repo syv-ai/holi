@@ -98,17 +98,36 @@ the [planning](planning.md) view shows every task in the vault by them.
   task with an explicit reminder. Both paths apply the assignee rule below: assigned tasks notify
   only when this machine's signed-in login is among the assignees, and are not marked delivered
   otherwise; unassigned tasks can notify every member running Holi. Each notification names the
-  vault its task is in. More than 3 fires in one sweep become a summary per vault, never one across
-  vaults; up to 3 titles are named, and a vault with a single fire keeps its own notification.
+  vault its task is in. Each vault is swept by itself as soon as its tasks are read. More than 3
+  fires in one vault's sweep become one summary that names up to 3 titles; vaults are never summed
+  together.
   Clicking an individual task notification opens that task through the same arrival as a Holi
   link, switching vault if needed; that is the only way the sweep reaches the open window. Summary
   notifications have no task target or click action. Each vault's tasks are read
-  from its own clone at every sweep and kept nowhere. Explicit reminder watermarks are per task
-  path under `reminders`; overdue fallback receipts are keyed by vault, task path and due
+  from its own clone again at each check; only the newest read is kept, in memory. Explicit
+  reminder watermarks are per task path under `reminders`; overdue fallback receipts are keyed by vault, task path and due
   occurrence, so a changed due occurrence can notify again. These record attempts, not confirmed
   OS delivery: an attempt suppressed by notification preferences or denied by the OS still counts,
   so enabling notifications does not replay that overdue occurrence. Both are stored in that
   vault's machine-local `.holi/settings/app.local.yaml`.
+  While that file cannot be read or parsed, that vault's reminders wait: nothing is shown and
+  nothing is recorded, each check logs why, and they go on at the first check after the file is
+  corrected.
+  What was shown is also remembered while the reminders run, so a record that cannot be written
+  does not notify again. It is written again each time the vault is read, until it lands. If the
+  reminders stop before that, because Holi quits or tasks are turned off in the last vault that
+  had them on, the reminder shows once more when they start again. A notification that fails to
+  show is not recorded and is tried again at the next check.
+- **A read that is slow or hangs.** Every check, a minute apart, starts a new read of the list of
+  vaults and then of each vault's tasks, whether or not earlier reads have finished, and no vault
+  waits for another. A read is used when it finishes, however late; if a newer read of the same
+  vault finished before it, the newer one is used. After ten reads in a row without an answer, only
+  every fifth check starts another, until a recent one finishes or fails. So a vault that hangs for a day
+  leaves about 300 unfinished reads instead of 1440, and once new reads work again its reminders
+  come at most four minutes later than with a read at every check, or eight when listing the vaults
+  hung as well. Unfinished reads cannot be
+  cancelled. Listing the vaults reads each one's settings, so a vault whose settings file hangs
+  holds back every vault's reminders.
 - **Assignees** are GitHub logins (`assignees: [ada]`), the identity a vault already has:
   its members are its repo's collaborators. Like `tags`, a task's assignees are always a list,
   empty when the task is no one's, and an empty list is no key at all. A hand-written `@login` or
@@ -216,7 +235,7 @@ the [planning](planning.md) view shows every task in the vault by them.
   transform's toggle; `main/capabilities.ts`, `tasks.list`, `tasks.complete`, `tasks.create` (the
   UI, app and CLI doors, which the planning view, the Google views, vault apps and the agent create
   tasks through), `tasks.update`, `tasks.move` and `tasks.delete`, which apply completion;
-  `main/reminders/`, the sweep, tick, watermark and notifications, started as the plugin's work
+  `main/reminders/`, the sweep, tick, reads, watermark and notifications, started as the plugin's work
   across vaults (`start.ts`); `main/archive-done.ts`, `main/task-done.ts`, `main/seed.ts` and
   `main/vault/shipped/`, the commit transform, completing one file, and the seeded `using-tasks`
   skill with its deny rules; `renderer/index.ts`, the task-file claim whose
