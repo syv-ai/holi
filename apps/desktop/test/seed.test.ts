@@ -1297,6 +1297,31 @@ describe('ensureSeeded — the vault-apps skill', () => {
 })
 
 describe('ensureSeeded: a file it cannot read', () => {
+  it.skipIf(process.platform === 'win32')(
+    'does not merge private settings or write through a linked parent',
+    async () => {
+      const root = await tempDir()
+      const outside = await tempDir()
+      await writeFile(join(root, 'settings.local.json'), 'private')
+      await symlink('settings.local.json', join(root, 'settings.json'))
+      await symlink(outside, join(root, 'linked'))
+      const { written } = await ensureSeededWith(root, [
+        {
+          id: 'settings',
+          once: {},
+          shipped: {},
+          merge: {
+            'settings.json': async (text) => text + ' merged',
+            'linked/settings.json': async () => 'new',
+          },
+        },
+      ])
+      expect(written).toEqual([])
+      expect((await lstat(join(root, 'settings.json'))).isSymbolicLink()).toBe(true)
+      expect(await readdir(outside)).toEqual([])
+    },
+  )
+
   const FAULTS = {
     locked: async (abs: string) => {
       await writeFile(abs, 'mine\n')
@@ -2326,6 +2351,23 @@ describe('updateOnOpen: the update a vault asks for on open', () => {
     await writeFile(join(root, SEED_STATE_FILE), JSON.stringify(state))
     return root
   }
+
+  it.skipIf(process.platform === 'win32').each(['manual', 'automatic'])(
+    'reports an unreadable customized skill without replacing it during a %s update',
+    async (mode) => {
+      const root = await vault()
+      const file = join(root, THEME)
+      await chmod(file, 0o000)
+      try {
+        await expect(mode === 'manual' ? updateShipped(root) : run(root)).rejects.toMatchObject({
+          code: 'EACCES',
+        })
+      } finally {
+        await chmod(file, 0o600)
+      }
+      expect(await readFile(file, 'utf8')).toBe('# a teammate changed this\n')
+    },
+  )
 
   it('brings in only what is pending, staging nothing for a file with no base', async () => {
     const root = await vault()
