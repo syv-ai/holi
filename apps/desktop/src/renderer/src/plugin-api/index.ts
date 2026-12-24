@@ -97,6 +97,7 @@ export {
   activeVaultSettingsAtom,
   agentProviderSettingAtom,
   loadVaultSettingsAtom,
+  reportSettingNotSaved,
   usePluginSetting,
 } from '@/state/settings'
 export { activeModeAtom } from '@/state/color-scheme'
