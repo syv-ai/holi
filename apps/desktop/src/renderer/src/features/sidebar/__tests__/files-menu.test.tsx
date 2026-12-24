@@ -23,6 +23,7 @@ import { SidebarProvider } from '@/components/ui/sidebar'
 // eslint-disable-next-line no-restricted-imports
 import { tasksRenderer } from '../../../../../plugins/tasks/renderer'
 import { FilesSection } from '../files-section'
+import { newAppRequestAtom } from '@/features/apps/new-app-request'
 import { ShareConfirm } from '../../shell/share-confirm'
 import { installFakeHoli } from '@/test/fake-holi'
 import { subscribeToUnread } from '@/state/unread'
@@ -199,9 +200,9 @@ function mount({
         match: (p: string) => p.endsWith('.app'),
         folder: { surface: 'app', entry: 'index.html' },
         create: {
-          id: 'app',
-          label: 'New app',
-          placeholder: 'App name',
+          id: 'bundle',
+          label: 'New bundle',
+          placeholder: 'Bundle name',
           run,
         },
       },
@@ -1051,7 +1052,7 @@ test('the Files header New creates an app beside the selected file and focuses i
     'true',
   )
   await userEvent.click(screen.getByRole('button', { name: 'New' }))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'New bundle' }))
   await waitFor(() =>
     expect(run).toHaveBeenCalledWith({
       remote: 'mara/notes',
@@ -1076,10 +1077,10 @@ test('the Files header New creates an app beside the selected file and focuses i
   await waitFor(() => expect(document.activeElement).toBe(input))
 })
 
-test("New app on a folder's menu makes the app in that folder", async () => {
+test("a claim's New item on a folder's menu makes it in that folder", async () => {
   const { run, onOpen } = mount()
   fireEvent.contextMenu(await screen.findByText('kunder'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'New bundle' }))
   await waitFor(() =>
     expect(run).toHaveBeenCalledWith({
       remote: 'mara/notes',
@@ -1094,11 +1095,11 @@ test("New app on a folder's menu makes the app in that folder", async () => {
   expect(scanned[0]).toBeLessThan(onOpen.mock.invocationCallOrder[0]!)
 })
 
-test("New app on a file's menu makes the app beside the file", async () => {
+test("a claim's New item on a file's menu makes it beside the file", async () => {
   const { run } = mount()
   fireEvent.click(await screen.findByText('kunder'))
   fireEvent.contextMenu(await screen.findByText('brief'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'New bundle' }))
   await waitFor(() =>
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ parent: 'kunder' })),
   )
@@ -1115,7 +1116,7 @@ test("a file's menu opens it in split view beside what is in front", async () =>
 test("a folder's menu has no Open in split view", async () => {
   mount()
   fireEvent.contextMenu(await screen.findByText('kunder'))
-  await screen.findByRole('menuitem', { name: 'New app' })
+  await screen.findByRole('menuitem', { name: 'New bundle' })
   expect(screen.queryByRole('menuitem', { name: 'Open in split view' })).toBeNull()
 })
 
@@ -1217,7 +1218,7 @@ test('a made app keeps landing through snapshots that precede its row', async ()
       }),
   )
   fireEvent.contextMenu(await screen.findByText('kunder'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'New bundle' }))
   const original = store.get(snapshotAtom)!
   store.set(snapshotAtom, {
     ...original,
@@ -1277,7 +1278,7 @@ test('New document creates inside the selected folder', async () => {
 test('a made app opens its name field once the vault has it', async () => {
   const { store } = mount()
   fireEvent.contextMenu(await screen.findByText('kunder'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'New bundle' }))
   const snapshot = store.get(snapshotAtom)!
   store.set(snapshotAtom, {
     ...snapshot,
@@ -1333,10 +1334,100 @@ test("a note's menu creates a vault app from it once the agent can, and opens th
   })
 })
 
+function offerNewApp(store: ReturnType<typeof createStore>) {
+  act(() =>
+    store.set(coreContributionAtom, {
+      ...store.get(coreContributionAtom),
+      surfaces: [
+        {
+          kind: 'app',
+          label: 'App',
+          icon: () => null,
+          render: () => null,
+          newPrompt: { maxLength: 100, make: vi.fn() },
+        },
+      ],
+    } as never),
+  )
+}
+
+test("New app on a folder's menu asks what the app should do, for that folder", async () => {
+  const { run, store } = mount()
+  offerNewApp(store)
+  fireEvent.contextMenu(await screen.findByText('kunder'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
+  await waitFor(() =>
+    expect(store.get(newAppRequestAtom)).toEqual({ remote: 'mara/notes', parent: 'kunder' }),
+  )
+  expect(run).not.toHaveBeenCalled()
+})
+
+test('New app is not offered on a folder an app cannot live in', async () => {
+  const { store } = mount()
+  offerNewApp(store)
+  act(() =>
+    store.set(snapshotAtom, {
+      ...store.get(snapshotAtom)!,
+      dirs: ['kunder', 'Draft.app', 'Q3\u200Bplan'],
+      docs: [
+        ...store.get(snapshotAtom)!.docs,
+        { path: 'Draft.app/notes.md', title: 'notes', updatedAt: '2026-10-23T10:00:00Z' },
+      ] as never,
+    }),
+  )
+  for (const refused of ['Draft.app', 'Q3\u200Bplan']) {
+    fireEvent.contextMenu(await screen.findByText(refused))
+    await screen.findByRole('menuitem', { name: 'New folder' })
+    expect(screen.queryByRole('menuitem', { name: 'New app' })).toBeNull()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  }
+
+  fireEvent.contextMenu(await screen.findByText('kunder'))
+  expect(await screen.findByRole('menuitem', { name: 'New app' })).toBeInTheDocument()
+})
+
+test.each(['New', 'More file actions'])(
+  'New app in the header menu %s asks for the selected folder, or the vault root where no app can live',
+  async (menu) => {
+    const { store } = mount()
+    offerNewApp(store)
+    act(() =>
+      store.set(snapshotAtom, {
+        ...store.get(snapshotAtom)!,
+        dirs: ['kunder', 'Draft.app'],
+        docs: [
+          ...store.get(snapshotAtom)!.docs,
+          { path: 'Draft.app/notes.md', title: 'notes', updatedAt: '2026-10-23T10:00:00Z' },
+        ] as never,
+      }),
+    )
+    for (const [selected, parent] of [
+      ['kunder', 'kunder'],
+      ['Draft.app', ''],
+    ] as const) {
+      fireEvent.click(await screen.findByText(selected))
+      await userEvent.click(screen.getByRole('button', { name: menu }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
+      await waitFor(() =>
+        expect(store.get(newAppRequestAtom)).toEqual({ remote: 'mara/notes', parent }),
+      )
+      act(() => store.set(newAppRequestAtom, null))
+    }
+  },
+)
+
+test('the New menu has no New app while the apps plugin gives no prompt', async () => {
+  mount()
+  fireEvent.contextMenu(await screen.findByText('kunder'))
+  await screen.findByRole('menuitem', { name: 'New bundle' })
+  expect(screen.queryByRole('menuitem', { name: 'New app' })).toBeNull()
+})
+
 test("a folder's menu has no Create vault app", async () => {
   mount()
   fireEvent.contextMenu(await screen.findByText('kunder'))
-  await screen.findByRole('menuitem', { name: 'New app' })
+  await screen.findByRole('menuitem', { name: 'New bundle' })
   expect(screen.queryByRole('menuitem', { name: 'Create vault app' })).toBeNull()
 })
 
@@ -1345,7 +1436,7 @@ test('a delayed app creation cannot land in a different keyed vault', async () =
   let finish!: (path: string) => void
   run.mockImplementationOnce(() => new Promise<string>((resolve) => (finish = resolve)))
   fireEvent.contextMenu(await screen.findByText('kunder'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'New bundle' }))
   act(() => {
     store.set(activeRemoteAtom, 'other/vault')
     store.set(openedRemoteAtom, 'other/vault')
