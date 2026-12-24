@@ -854,6 +854,24 @@ describe('pull', () => {
     expect(await readFile(join(ours, 'note.md'), 'utf8')).toBe('two\n')
   })
 
+  it('leaves a submodule one side moved and the other removed a conflict', async () => {
+    const { ours, theirs } = await pair()
+    const point = async (dir: string, digit: string) => {
+      const entry = `160000,${digit.repeat(40)},mod`
+      await plainGit(dir, ['update-index', '--add', '--cacheinfo', entry])
+      await plainGit(dir, ['commit', '-m', 'move mod'])
+    }
+    await point(theirs, '1')
+    await plainGit(theirs, ['push', 'origin', 'main'])
+    await openRepo(ours).pull()
+    await point(ours, '2')
+    await plainGit(theirs, ['rm', '-q', '--cached', 'mod'])
+    await plainGit(theirs, ['commit', '-m', 'remove mod'])
+    await plainGit(theirs, ['push', 'origin', 'main'])
+
+    expect(await openRepo(ours).pull()).toEqual({ kind: 'conflict', paths: ['mod'] })
+  })
+
   it('regenerates a conflicting memory index from the merged memories', async () => {
     const { ours, theirs } = await pair()
     const memory = (title: string) => `---\ntype: note\ndescription: ${title}\n---\n\nFact.\n`
