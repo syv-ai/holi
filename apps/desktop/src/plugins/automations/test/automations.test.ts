@@ -685,6 +685,12 @@ describe('approval', () => {
     expect(caps['schedules.run'].doors).toContain('cli')
   })
 
+  it('marks a secret-named schedule as machine-local', async () => {
+    await writeSchedule('.env.md', 'name: Private\ncron: "*/30 * * * *"')
+    const [row] = await listed(scheduler.list(vault()))
+    expect(row).toMatchObject({ path: '.holi/schedules/.env.md', local: true })
+  })
+
   it('lists a committed schedule as one that cannot run, with its rename', async () => {
     await writeSchedule('inbox.md', 'cron: "*/30 * * * *"')
     const [row] = await listed(scheduler.list(vault()))

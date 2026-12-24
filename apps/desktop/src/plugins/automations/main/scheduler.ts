@@ -5,6 +5,7 @@ import type { AgentProviderId } from '@holi/shared'
 import {
   describeSchedule,
   dueRun,
+  isLocalOnlyPath,
   holiSlug,
   oneLine,
   interestOf,
@@ -708,7 +709,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const base = {
       path: entry.path,
       slug: scheduleSlug(entry.path),
-      local: entry.path.includes('.local.'),
+      local: isLocalOnlyPath(entry.path),
       status,
       runs,
       ...(state?.lastRun === undefined ? {} : { lastRun: state.lastRun }),
