@@ -70,21 +70,34 @@ async function rig() {
     dispatched: null as (() => void) | null,
     sendWaits: null as Promise<void> | null,
     readFails: null as unknown,
+    neverAnswers: null as 'read' | 'token' | null,
+    waits: null as (() => void) | null,
     afterRead: null as (() => Promise<unknown>) | null,
     beforeDispatch: null as (() => Promise<unknown>) | null,
     onClock: null as (() => void) | null,
   }
+  const untilStopped = (signal?: AbortSignal) =>
+    new Promise<never>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+      world.waits?.()
+    })
   const mailbox: ScheduledMailbox = {
     isCurrent: () => world.current,
-    readDraft: async (id) => {
+    readDraft: async (id, signal) => {
       world.reads.push(id)
+      if (world.neverAnswers === 'read') await untilStopped(signal)
       if (world.readFails !== null) throw world.readFails
       const found = world.drafts.get(id)
       if (!found) throw new GoogleApiError('not-found', 404, 'Requested entity was not found.')
       await world.afterRead?.()
       return found
     },
-    sendDraft: async (id, ready) => {
+    sendDraft: async (id, ready, signal) => {
+      if (world.neverAnswers === 'token') {
+        await untilStopped(signal).catch(() => {
+          throw new ScheduledSendNotDispatched('Holi could not reach Google.')
+        })
+      }
       await world.beforeDispatch?.()
       ready()
       if (world.sendFails !== null) throw world.sendFails
@@ -899,6 +912,70 @@ describe('scheduled sends', () => {
     await sends.runDue(VAULT, vault.signal)
     expect(world.sent).toEqual([])
     expect((await only())?.state).toBe('scheduled')
+  })
+
+  it.each(['read', 'token'] as const)(
+    'leaves a message as it was when its vault stops during a %s that never answers',
+    async (step) => {
+      const { world, sends, schedule, only, announced } = await rig()
+      const before = await schedule()
+      world.now = AT
+      world.neverAnswers = step
+      const waiting = new Promise<void>((resolve) => (world.waits = resolve))
+      const vault = new AbortController()
+      const check = sends.runDue(VAULT, vault.signal)
+      await waiting
+
+      vault.abort()
+      await check
+      expect(world.sent).toEqual([])
+      expect(await only()).toEqual(before)
+      expect(await announced()).toEqual([])
+
+      world.neverAnswers = null
+      await sends.runDue(VAULT, new AbortController().signal)
+      expect(world.sent).toEqual(['r1'])
+    },
+  )
+
+  it('keeps a message scheduled when its vault stops as the request is about to leave', async () => {
+    const { world, sends, schedule, only } = await rig()
+    const before = await schedule()
+    world.now = AT
+    const vault = new AbortController()
+    world.beforeDispatch = async () => vault.abort()
+
+    await sends.runDue(VAULT, vault.signal)
+    expect(world.sent).toEqual([])
+    expect(await only()).toEqual(before)
+  })
+
+  it.each([
+    ['removes a message that was sent', null, undefined],
+    [
+      'holds a message whose outcome is unknown',
+      new GoogleWriteUncertainError(new Error('no answer')),
+      'unconfirmed',
+    ],
+  ])('%s when its vault stops after it left', async (_name, failure, hold) => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.now = AT
+    let answer!: () => void
+    world.sendWaits = new Promise<void>((resolve, reject) => {
+      answer = () => (failure === null ? resolve() : reject(failure))
+    })
+    const left = new Promise<void>((resolve) => (world.dispatched = resolve))
+    const vault = new AbortController()
+    const check = sends.runDue(VAULT, vault.signal)
+    await left
+
+    vault.abort()
+    expect((await only())?.state).toBe('sending')
+    answer()
+    await check
+    expect((await only())?.hold).toBe(hold)
+    expect(world.sent).toEqual(failure === null ? ['r1'] : [])
   })
 
   it('checks the time last, as the request is about to leave', async () => {
