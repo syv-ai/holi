@@ -87,7 +87,7 @@ async function rig(vaultEnv: Record<string, string> = {}, savedService?: string)
     results.push(JSON.stringify(value))
     return value
   }
-  return { ...engine, registry, ui, results, fetch }
+  return { ...engine, registry, ui, results, fetch, speechKey }
 }
 
 const refusal = (promise: Promise<unknown>) =>
@@ -178,6 +178,46 @@ describe('the key verbs', () => {
 })
 
 describe('choosing another service', () => {
+  it('does not send an old key while the selected service key is being rebound', async () => {
+    const r = await rig()
+    await r.ui('meeting.key.set', { key: GOOD })
+    const { meetingId } = (await r.ui('meeting.start', { profileId: 'default' })) as {
+      meetingId: string
+    }
+    let releaseLookup!: (value: string | null) => void
+    const resolve = r.speechKey.resolve.bind(r.speechKey)
+    let lookups = 0
+    vi.spyOn(r.speechKey, 'resolve').mockImplementation((service) =>
+      lookups++ === 0 ? new Promise((done) => (releaseLookup = done)) : resolve(service),
+    )
+    let releaseRebind!: () => void
+    const rebindStarted = vi.fn()
+    vi.spyOn(r.speechKey, 'rebind').mockImplementation(async () => {
+      rebindStarted()
+      await new Promise<void>((done) => (releaseRebind = done))
+      return true
+    })
+    await r.ui('meeting.chunk', {
+      meetingId,
+      n: 0,
+      start: 0,
+      duration: 8,
+      audio: Buffer.from(chunkWav(8)).toString('base64'),
+    })
+    await until(() => releaseLookup !== undefined)
+
+    const local = { url: 'http://localhost:8000/v1', model: 'whisper-1' }
+    const choosing = r.ui('meeting.service.set', { ...local, moveKey: true })
+    await until(() => rebindStarted.mock.calls.length > 0)
+    releaseLookup(GOOD)
+    await until(() => r.fetch.mock.calls.some(([url]) => url === endpointOf(local)))
+    const localRequest = r.fetch.mock.calls.find(([url]) => url === endpointOf(local))!
+    expect((localRequest[1]?.headers as Record<string, string>)['Authorization']).toBeUndefined()
+    expect(r.fetch.mock.calls.some(([url]) => url === endpointOf(SYV_SERVICE))).toBe(false)
+    releaseRebind()
+    await choosing
+  })
+
   it('keeps the saved key from it, unless the person sends it along', async () => {
     const r = await rig()
     await r.ui('meeting.key.set', { key: GOOD })

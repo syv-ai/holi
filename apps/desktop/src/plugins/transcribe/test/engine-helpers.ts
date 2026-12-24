@@ -5,6 +5,7 @@ import { vi } from 'vitest'
 import type { AgentProviderId } from '@holi/shared'
 import type { MeetingProfile, SpeechService } from '../shared/meeting'
 import type { Fetch } from '../main/asr'
+import type { ChunkVad } from '../main/vad'
 import { createMeetings } from '../main/engine'
 import { DEFAULT_PROFILE, type Profiles } from '../main/profiles'
 import type { Launched, LaunchArgs } from '../main/scribe'
@@ -64,6 +65,7 @@ export async function engineRig(
     root?: string
     apiKey?: (service: SpeechService) => Promise<string | null>
     service?: () => Promise<SpeechService | null>
+    vad?: ChunkVad
     provider?: () => Promise<AgentProviderId>
     failWrites?: (rel: string) => boolean
   } = {},
@@ -104,6 +106,7 @@ export async function engineRig(
     fetch: opts.fetch ?? service.fetch,
     apiKey: opts.apiKey ?? (async () => 'test-key'),
     service: opts.service ?? (async () => ({ url: null, model: null })),
+    vad: opts.vad,
     provider: opts.provider ?? (async () => 'claude'),
     writeFile: async (rel, text, guard) => {
       if (opts.failWrites?.(rel) === true) throw new Error(`could not write ${rel}`)

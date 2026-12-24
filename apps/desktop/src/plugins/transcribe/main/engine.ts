@@ -835,28 +835,45 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     retryTimers.add(timer)
   }
 
+  const staleEpoch = Symbol('stale service epoch')
+
   async function upload(id: string, n: number): Promise<void> {
     const l = live.get(id)
     const chunk = l?.stored.meeting.chunks.find((c) => c.n === n)
     if (l === undefined || chunk === undefined || chunk.state === 'done') return
     const { meeting, profile } = l.stored
     const epoch = keyEpoch
-    const service = await deps.service()
+    const stale = () => epoch !== keyEpoch
+    const requeue = () => {
+      chunk.state = 'queued'
+      chunk.tries = 0
+      delete chunk.error
+      changed(id)
+      enqueue(id, n)
+    }
+    const service = await deps.service().catch((err: unknown) => {
+      if (stale()) return null
+      throw err
+    })
     if (disposed) return
+    if (stale()) {
+      requeue()
+      return
+    }
     if (service === null) {
-      if (epoch !== keyEpoch) enqueue(id, n)
-      else {
-        park(l, chunk, 'no-service')
-        awaitService()
-      }
+      park(l, chunk, 'no-service')
+      awaitService()
       return
     }
     const apiKey = await deps.apiKey(service).catch(() => null)
     if (disposed) return
+    if (stale()) {
+      requeue()
+      return
+    }
     const missing = isSyv(service) && (apiKey === null || apiKey === '')
     if (missing || (apiKey !== null && apiKey === badKey)) {
-      if (epoch !== keyEpoch) enqueue(id, n)
-      else park(l, chunk, missing ? 'no-key' : 'bad-key')
+      park(l, chunk, missing ? 'no-key' : 'bad-key')
       return
     }
     chunk.state = 'uploading'
@@ -865,6 +882,10 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     let pcm: Pcm
     try {
       pcm = parseWav(new Uint8Array(await readFile(wavOf(id, n))))
+      if (stale()) {
+        requeue()
+        return
+      }
     } catch (err) {
       chunk.state = 'failed'
       chunk.error = err instanceof Error ? err.message : String(err)
@@ -874,8 +895,9 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
       return
     }
     try {
-      const ask = (wav: Uint8Array) =>
-        transcribe(deps.fetch, {
+      const ask = (wav: Uint8Array) => {
+        if (stale()) throw staleEpoch
+        return transcribe(deps.fetch, {
           service,
           wav,
           apiKey,
@@ -885,9 +907,14 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
           vocab: profile.glossary.map((g) => g.term),
           duration: chunk.duration,
         })
+      }
       const roomDiarize = profile.roomDiarize === true
       const segments = await transcribeChunk({ pcm, chunk, roomDiarize, vad: deps.vad, ask })
       if (disposed) return
+      if (stale()) {
+        requeue()
+        return
+      }
       l.stored.pending[n] = segments
       chunk.state = 'done'
       delete chunk.error
@@ -909,14 +936,11 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
       }
     } catch (err) {
       if (disposed) return
+      if (err === staleEpoch || stale()) {
+        requeue()
+        return
+      }
       if (keyRefused(err)) {
-        if (epoch !== keyEpoch) {
-          chunk.state = 'queued'
-          chunk.tries = 0
-          changed(id)
-          enqueue(id, n)
-          return
-        }
         badKey = apiKey
         park(l, chunk, 'bad-key')
         return

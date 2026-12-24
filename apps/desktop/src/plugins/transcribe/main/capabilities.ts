@@ -661,8 +661,8 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
       },
       run: async (_ctx, { url, model, moveKey }): Promise<SpeechKeyStatus> => {
         await deps.services.choose({ url, model })
-        if (moveKey) await speechKey.rebind()
         deps.serviceChanged()
+        if (moveKey) await speechKey.rebind()
         return speechKey.status()
       },
     }),

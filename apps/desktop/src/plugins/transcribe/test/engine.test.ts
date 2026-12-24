@@ -180,6 +180,91 @@ describe('a chunk', () => {
   })
 })
 
+describe('service changes during a queued upload', () => {
+  it('discards a delayed service choice before looking up its key', async () => {
+    let releaseOld!: (value: SpeechService | null) => void
+    let choices = 0
+    const old = { url: 'https://old.example/v1', model: 'old' }
+    const current = { url: 'https://new.example/v1', model: 'new' }
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect((init?.headers as Record<string, string>)['Authorization']).toBe('Bearer new-key')
+      return Response.json({ segments: [{ start: 0, end: 2, text: 'Hej' }] })
+    })
+    const rig = await engineRig({
+      fetch,
+      service: async () => {
+        if (choices++ === 0) return new Promise((resolve) => (releaseOld = resolve))
+        return current
+      },
+      apiKey: async () => 'new-key',
+    })
+    const { send, meeting } = await started(rig)
+    await send(0)
+    await until(() => releaseOld !== undefined)
+    rig.meetings.wake()
+    releaseOld(old)
+    await until(() => meeting.chunks[0]?.state === 'done')
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([endpointOf(current)])
+    expect(meeting.chunks[0]?.tries).toBe(1)
+  })
+
+  it('discards a delayed key lookup before dispatch', async () => {
+    let releaseOld!: (value: string | null) => void
+    let keys = 0
+    const old = { url: 'https://old.example/v1', model: 'old' }
+    const current = { url: 'https://new.example/v1', model: 'new' }
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect((init?.headers as Record<string, string>)['Authorization']).toBe('Bearer new-key')
+      return Response.json({ segments: [{ start: 0, end: 2, text: 'Hej' }] })
+    })
+    let choices = 0
+    const rig = await engineRig({
+      fetch,
+      service: async () => (choices++ === 0 ? old : current),
+      apiKey: async () =>
+        keys++ === 0 ? new Promise((resolve) => (releaseOld = resolve)) : 'new-key',
+    })
+    const { send, meeting } = await started(rig)
+    await send(0)
+    await until(() => releaseOld !== undefined)
+    rig.meetings.wake()
+    releaseOld('old-key')
+    await until(() => meeting.chunks[0]?.state === 'done')
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([endpointOf(current)])
+    expect(meeting.chunks[0]?.tries).toBe(1)
+  })
+
+  it('rechecks currency after speech detection and preserves the audio for one retry', async () => {
+    let releaseSpeech!: (value: Float32Array | null) => void
+    let speechCalls = 0
+    let choices = 0
+    const old = { url: 'https://old.example/v1', model: 'old' }
+    const current = { url: 'https://new.example/v1', model: 'new' }
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect((init?.headers as Record<string, string>)['Authorization']).toBe('Bearer new-key')
+      return Response.json({ segments: [{ start: 0, end: 2, text: 'Hej' }] })
+    })
+    const rig = await engineRig({
+      fetch,
+      service: async () => (choices++ === 0 ? old : current),
+      apiKey: async () => 'new-key',
+      vad: {
+        speech: async () =>
+          speechCalls++ === 0 ? new Promise((resolve) => (releaseSpeech = resolve)) : null,
+      },
+    })
+    const { send, meeting, dir } = await started(rig)
+    await send(0)
+    await until(() => releaseSpeech !== undefined)
+    rig.meetings.wake()
+    releaseSpeech(null)
+    await until(() => meeting.chunks[0]?.state === 'done')
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([endpointOf(current)])
+    expect(meeting.chunks[0]?.tries).toBe(1)
+    await until(async () => !(await present(join(dir, 'chunk-0.wav'))))
+  })
+})
+
 describe('the audio', () => {
   it('is deleted once transcribed', async () => {
     const rig = await engineRig()
