@@ -1,4 +1,4 @@
-name: Native Claude print job acceptance
+name: Native Claude print and Pi RPC acceptance
 
 on:
   pull_request:
@@ -26,6 +26,12 @@ jobs:
           - scenario: claude-print-job
             cancellation: '--cancel-when-native-ready'
             name: held-cancellation
+          - scenario: pi-rpc-job
+            cancellation: ''
+            name: pi-normal
+          - scenario: pi-rpc-job
+            cancellation: '--cancel-when-native-ready'
+            name: pi-held-cancellation
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -96,7 +102,7 @@ jobs:
           libraries=$(ldd apps/desktop/node_modules/electron/dist/electron)
           if grep -Fq "not found" <<< "$libraries"; then printf "%s\n" "$libraries" >&2; exit 1; fi
       - name: Verify native fixture contracts
-        run: node --test --test-concurrency=1 apps/desktop/scripts/production-model-transport.test.mjs apps/desktop/scripts/production-native-processes.test.mjs apps/desktop/scripts/production-app-claude.test.mjs apps/desktop/scripts/run-production-app-acceptance.test.mjs
+        run: node --test --test-concurrency=1 apps/desktop/scripts/production-model-transport.test.mjs apps/desktop/scripts/production-native-processes.test.mjs apps/desktop/scripts/production-app-claude.test.mjs apps/desktop/scripts/production-app-pi.test.mjs apps/desktop/scripts/run-production-app-acceptance.test.mjs
       - name: Run contained production acceptance
         id: acceptance
         continue-on-error: true
@@ -111,7 +117,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-claude-print-${{ matrix.name }}-acceptance
+          name: native-agent-rpc-${{ matrix.name }}-acceptance
           path: |
             ${{ runner.temp }}/holi-evidence/run/receipt.json
             ${{ runner.temp }}/holi-evidence/run/*.png
