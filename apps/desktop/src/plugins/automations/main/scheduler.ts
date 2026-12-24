@@ -84,8 +84,10 @@ export interface HoliRuns {
 }
 
 const HOLIS_OFF = 'Holis are off in this vault.'
-const TICK_MS = 30_000
-const FIRST_TICK_MS = 5_000
+/** @public */
+export const TICK_MS = 30_000
+/** @public */
+export const FIRST_TICK_MS = 5_000
 const ON_TIME_GRACE_MS = 2 * TICK_MS
 /** @public */
 export const RUNS_KEPT = 20
