@@ -27,6 +27,7 @@ import {
   pathParams,
   readableOrNull,
   removeDocFile,
+  refuseLinked,
   refuseUnconfirmedShare,
   renameNote,
   UnconfirmedShareError,
@@ -39,7 +40,7 @@ import {
   writablePath,
   writeAtomic,
 } from '../../../main/plugin-api'
-import { taskDoneOp } from './task-done'
+import { readTaskText, taskDoneOp } from './task-done'
 
 export const TASKS_NAMESPACES = ['tasks'] as const
 
@@ -91,7 +92,7 @@ function optionalString(p: Record<string, unknown>, key: string): string | undef
 }
 
 async function readTask(root: string, rel: VaultRelPath): Promise<Task> {
-  const text = await readFile(absPathFor(root, rel), 'utf8').catch(() => null)
+  const text = await readTaskText(root, rel)
   if (text === null) throw new CapabilityError('NOT_FOUND', rel)
   try {
     return parseTaskFile(text, rel)
@@ -339,6 +340,7 @@ export const taskCapabilities = (deps: TaskCapabilitiesDeps) => {
         const from = safe(input.path)
         const basename = from.slice(from.lastIndexOf('/') + 1)
         const to = safe(input.folder ? `${input.folder}/${basename}` : basename)
+        for (const rel of [from, to]) await refuseLinked(ctx.root, rel)
         const fieldPatch = {
           ...(input.status !== undefined ? { status: input.status } : {}),
           ...(input.order !== undefined ? { order: input.order } : {}),
@@ -381,7 +383,10 @@ export const taskCapabilities = (deps: TaskCapabilitiesDeps) => {
       params: pathParams,
       run: async (ctx, { path }) => {
         const rel = safe(path)
-        await withFileLocks(ctx.root, [rel], () => removeDocFile(ctx.root, rel))
+        await withFileLocks(ctx.root, [rel], async () => {
+          await refuseLinked(ctx.root, rel)
+          await removeDocFile(ctx.root, rel)
+        })
         return { ok: true as const }
       },
     }),

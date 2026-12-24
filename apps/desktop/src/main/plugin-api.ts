@@ -271,9 +271,12 @@ export { remoteUrl, runGit, GitHistoricalPathMissingError, type RangeFile } from
 export { gitignoreWith } from './vault/seed/core'
 export {
   absPathFor,
+  isLinked,
   listFiles,
   lockPath,
   pruneEmptiedFolder,
+  readForChange,
+  refuseLinked,
   removeDocFile,
   pathUnderRoot,
   typedVaultPath,
