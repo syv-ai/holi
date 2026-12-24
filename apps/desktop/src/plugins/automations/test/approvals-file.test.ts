@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { createScheduler, parseSchedulesFile, type Scheduler } from '../main/scheduler'
+import { listed } from './listed'
 import { schedulesStore } from '../main/store'
 
 const vault = () => ({ remote: 'ada/notes', root })
@@ -52,7 +53,7 @@ afterEach(async () => {
   await Promise.all([root, data].map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
-const status = async (): Promise<string> => (await scheduler.list(vault()))[0]!.status
+const status = async (): Promise<string> => (await listed(scheduler.list(vault())))[0]!.status
 
 it('keeps the approvals and runs a damaged file held when an automation is turned on', async () => {
   const damaged = JSON.stringify(OTHER_VAULT).slice(0, -2)
