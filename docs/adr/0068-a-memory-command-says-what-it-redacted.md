@@ -99,8 +99,10 @@ For the page's save (`holis.save`):
   `given` is true for the line of the written text that stands where this call put its fact. The
   list is empty when nothing was redacted.
 - `more`, how many redacted lines are not in the list.
-- `rephrase`, `null` or `{ topic }`: set when a `given` line without `~~` in it is listed, with
-  the name of the topic note it is in, or `null` for `MEMORY.md`.
+- `rephrase`, `null` or `{ topic }`: set when a `given` line that `revise` can find again is
+  listed (a dated line that is not struck, as
+  [ADR 0071](0071-a-holis-memory-keeps-its-budget-and-its-dates.md) has it), with the name of the
+  topic note it is in, or `null` for `MEMORY.md`.
 
 **What is written does not change.** The three commands write the same bytes as before this
 record; only the answer is new.
@@ -138,10 +140,12 @@ and counted in `more`, and the lines after it are still tried.
   suggested topic can be passed back through `topicName` to address the same note, including names
   whose file has a double `.md` suffix.
 - A fact that is already remembered, in its redacted form too: nothing is written, `redacted` is
-  empty and `rephrase` is `null`.
+  empty and `rephrase` is `null`. ADR 0071 names the two cases in which a fact the memory holds
+  is written again: the call gave another `until`, or the line does not load.
 - `revise`: the new line when it holds something redacted, `given` on the same terms, and the
   struck line when striking it redacted a credential it still held in plain. A struck line that
-  already held a marker is not listed.
+  already held a marker is not listed. Since ADR 0071 a `revise` fits the budget, so it also
+  lists lines as the archive move below does, the struck line among them when it was moved.
 - `forget`: nothing of its own. It lists a line only when its write changed one, which is the
   file's last line losing trailing space, as ADR 0058 describes. `remember` and `revise` list that
   line too when they trim it.
@@ -154,6 +158,8 @@ and counted in `more`, and the lines after it are still tried.
 
 **`rephrase` is `null` for a `given` line with `~~` in it.** `revise` and `forget` pass over every
 line that holds `~~`, so the next step would lead nowhere.
+[ADR 0071](0071-a-holis-memory-keeps-its-budget-and-its-dates.md) replaces this paragraph: a
+struck line is one that starts `- ~~`, and `rephrase` is set for a line `revise` can find again.
 
 **The CLI prints it.** After `said` comes one line for each entry: `redacted`, then `given` or
 `older`, the file and the fenced line, separated by tabs. A `more` above zero adds a line of
