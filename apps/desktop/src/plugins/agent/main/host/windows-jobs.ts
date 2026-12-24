@@ -1,6 +1,5 @@
 import {
   inWriteScope,
-  vaultSandbox,
   takenDestination,
   copyIn,
   leftOutMessage,
@@ -15,7 +14,7 @@ import { constants } from 'node:fs'
 import { link, lstat, mkdir, mkdtemp, open, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { createInterface } from 'node:readline'
-import { isSharedContentPath, vaultRelPath, type VaultRelPath } from '@holi/shared'
+import { isSharedContentPath, vaultRelPath, vaultSandbox, type VaultRelPath } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
 import {
   CapabilityError,

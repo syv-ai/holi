@@ -325,18 +325,32 @@ too; installation consent never implies delegation consent. Native permission pr
 Claude Code receives these allow rules, Codex receives its existing job permission rules, and Pi
 does not enforce these declarations as tool restrictions; its approval dialog says so.
 
-The rules are read by the check a Holi's and a schedule's `allow` gets (`readAllowList`,
-[ADR 0051](../adr/0051-one-shared-check-for-allow-rules.md)): a write rule begins with a folder's
-name, as `Edit(digests/**)`, and a shell rule names its command, as `Bash(git log:*)`. A plugin
-cannot ask to write a file type wherever it lies (`Edit(*.meeting)`) or one file by a bare name
-(`Edit(Digest.md)`). A plugin with a rule the check refuses still installs and runs, but cannot be
-approved: its row in Settings says its rules are refused, the dialog shows the reason, its serve
-process gets no agent route and none of its runs start, whatever the provider. A grant stored for
-those rules is removed.
+The rules are read by the check a Holi's and a schedule's `allow` gets
+([ADR 0051](../adr/0051-one-shared-check-for-allow-rules.md)), with one shape more
+(`readPluginAllowList`): a write rule begins with a folder's name, as `Edit(digests/**)`, or names
+one file type or one whole file name in every folder, as `Edit(**/*.meeting)`, `Edit(*.meeting)` or
+`Edit(**/journal.md)`. A shell rule names its command, as `Bash(git log:*)`. A type is letters and
+digits only, one per rule, and a part of a name with a wildcard (`Edit(**/a*.md)`) is refused. Types
+that hold notes, instructions, settings, keys or programs are refused (`md`, `txt`, `json`, `yaml`,
+`js`, `html`, `app`, `env` and others): name the folder instead, as `Edit(digests/**/*.md)`. The
+approval dialog says beside a rule for every folder that it covers every file of that type or name in
+the vault and whatever is in a folder so named, and says when the type is not one the plugin's
+`opens` or `folder` declares. When a rule reaches every folder, Holi starts the run on Claude Code
+with hidden files, `.local.` files and agent instruction files denied. A rule holding a control
+character or one that reorders text is refused.
 
-Codex takes less: a job starts only with read tools and `Edit(folder/**)` rules. Any other rule,
-every shell rule included, is approved here and makes the run fail when it starts on Codex.
-See [ADR 0063](../adr/0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md).
+A rule the configured agent cannot start a run with is refused too. A Codex job starts only with
+read tools and `Edit(folder/**)` rules, so there a file type, a single file and every shell rule are
+refused. Pi refuses every rule that reaches every folder, because it would not keep a run to it.
+
+A plugin with a refused rule still installs and runs, but cannot be approved: its row in Settings
+says its rules are refused, the dialog shows the reason, its serve process gets no agent route and
+none of its runs start. A stored grant is removed when the rules are refused on every agent, and
+kept unused when only the configured agent refuses them. A background server is
+replaced when its effective delegation access changes, so one started without
+credentials does not keep running once a retained grant becomes available again. See
+[ADR 0063](../adr/0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md) and
+[ADR 0073](../adr/0073-a-community-plugin-may-write-by-file-type.md).
 
 A machine-private grant in `userData/plugin-agent-consent.json` is bound to the vault, installation,
 manifest and pin snapshot, declaration and configured provider. A changed identity requires approval

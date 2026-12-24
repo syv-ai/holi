@@ -1,12 +1,37 @@
 import { useAtomValue } from 'jotai'
 import { useState } from 'react'
-import { runRuleReasonText } from '@holi/shared'
+import {
+  breaksOrReordersText,
+  everyFolderWrite,
+  openedTypes,
+  runRuleReasonText,
+  shownIdentifier,
+} from '@holi/shared'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { activeRemoteAtom, type PluginStore } from '@/plugin-api'
 import { communityCap } from './community-cap'
 import { refreshRows, rowsAtom, type PluginRow } from './state'
+
+function RuleReach({ rule, row }: { rule: string; row: PluginRow }): React.JSX.Element | null {
+  const wide = everyFolderWrite(rule)
+  if (wide === null) return null
+  const { target, type } = wide
+  const opened = openedTypes(row)
+  return (
+    <p className="text-muted-foreground">
+      {type === null
+        ? `A run may create and change every file named ${target} in this vault without asking, in any folder, and everything inside a folder of that name. `
+        : `A run may create and change every .${type} file in this vault without asking, in any folder, and everything inside a folder whose name ends in .${type}. `}
+      {type !== null &&
+        opened.length > 0 &&
+        !opened.includes(type) &&
+        `This plugin does not open .${type} files itself. `}
+      This rule does not reach hidden files, .local. files or agent instruction files.
+    </p>
+  )
+}
 
 export function AgentConsent({
   remote,
@@ -78,7 +103,10 @@ export function AgentConsent({
             <p>Declared agent rules:</p>
             <ul className="mt-1 grid gap-1 list-disc pl-5">
               {row.agent?.allow.map((rule, index) => (
-                <li key={`${index}:${rule}`}>{rule}</li>
+                <li key={`${index}:${rule}`}>
+                  {breaksOrReordersText(rule) ? shownIdentifier(rule) : rule}
+                  {!row.agentApproval?.refused && <RuleReach rule={rule} row={row} />}
+                </li>
               ))}
             </ul>
           </div>
