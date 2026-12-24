@@ -1978,13 +1978,15 @@ describe('ActiveVault — sync', () => {
 
       await syncUntil('the fetch', active, async () => (await active.repo.status()).behind > 0)
       await active.syncNow()
+      await waitFor('a pause with another reason', () => {
+        const state = active.syncState()
+        return state.kind === 'paused' && JSON.stringify(state) !== JSON.stringify(before)
+      })
 
       expect(await active.repo.head()).toBe(head)
       expect(await readFile(join(dir, 'shared.md'), 'utf8')).toBe('mine\n')
       expect(await readFile(join(dir, '.gitignore', 'notes.md'), 'utf8')).toBe('in the folder\n')
       expect(await arrived(dir, 'theirs.md')).toBe(false)
-      expect(active.syncState().kind).toBe('paused')
-      expect(active.syncState()).not.toEqual(before)
 
       await rm(join(dir, '.gitignore'), { recursive: true })
       await writeFile(join(dir, '.gitignore'), 'private/\n')
@@ -2046,6 +2048,7 @@ describe('ActiveVault — sync', () => {
         })
         open.push(active)
         expect(await readFile(file, 'utf8')).toBe(before)
+        expect(await readFile(join(info, 'exclude'), 'utf8')).toBe(before)
       } finally {
         await chmod(info, 0o755)
       }
