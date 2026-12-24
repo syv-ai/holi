@@ -51,8 +51,8 @@ class UnreadableSchedule extends Error {
 
 export interface ScheduledMailbox {
   isCurrent(): boolean
-  readDraft(draftId: string): Promise<DraftBody>
-  sendDraft(draftId: string, ready: () => void): Promise<void>
+  readDraft(draftId: string, signal?: AbortSignal): Promise<DraftBody>
+  sendDraft(draftId: string, ready: () => void, signalBeforeDispatch?: AbortSignal): Promise<void>
 }
 
 export interface AgentConfirmation {
@@ -346,10 +346,11 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
   async function approvedDraft(
     entry: ScheduledSend,
     mailbox: ScheduledMailbox,
+    signal?: AbortSignal,
   ): Promise<ScheduledSendHold | null> {
     let draft: DraftBody
     try {
-      draft = await mailbox.readDraft(entry.draftId)
+      draft = await mailbox.readDraft(entry.draftId, signal)
     } catch (error) {
       if (error instanceof GoogleApiError && error.code === 'not-found') return 'draft-gone'
       throw error
@@ -388,9 +389,15 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       if (!options.onTime) throw new CapabilityError('UNAVAILABLE', RECONNECT)
       return hold(seen, 'account-changed')
     }
-    const problem = await approvedDraft(seen, mailbox)
-    if (problem !== null) return hold(seen, problem)
+    let problem: ScheduledSendHold | null
+    try {
+      problem = await approvedDraft(seen, mailbox, options.signal)
+    } catch (error) {
+      if (options.signal?.aborted) return { outcome: 'unchanged' }
+      throw error
+    }
     if (options.signal?.aborted) return { outcome: 'unchanged' }
+    if (problem !== null) return hold(seen, problem)
 
     const mark = Symbol(seen.id)
     try {
@@ -410,12 +417,10 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       }
       let stopped: 'missed' | 'early' | 'account-changed' | null = null
       const ready = () => {
+        if (options.signal?.aborted)
+          throw new ScheduledSendNotDispatched('It was stopped before it left.')
         if (generation !== (recoveryGenerations.get(remote) ?? 0)) stopped = 'missed'
-        else if (
-          options.signal?.aborted ||
-          invalidatedConnections.has(seen.connectionId) ||
-          !mailbox.isCurrent()
-        )
+        else if (invalidatedConnections.has(seen.connectionId) || !mailbox.isCurrent())
           stopped = 'account-changed'
         else if (options.onTime) {
           const timing = sendTiming(seen.sendAt, now())
@@ -425,10 +430,12 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         if (stopped !== null) throw new ScheduledSendNotDispatched('It was stopped before it left.')
       }
       try {
-        await mailbox.sendDraft(seen.draftId, ready)
+        await mailbox.sendDraft(seen.draftId, ready, options.signal)
       } catch (error) {
         const reason = stopped as 'missed' | 'early' | 'account-changed' | null
-        if (reason === 'early') {
+        const cancelled =
+          options.signal?.aborted === true && error instanceof ScheduledSendNotDispatched
+        if (reason === 'early' || cancelled) {
           await move(remote, claimed, () => seen)
           return { outcome: 'unchanged' }
         }
