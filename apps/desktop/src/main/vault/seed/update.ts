@@ -83,7 +83,14 @@ export async function updateShipped(
       continue
     }
     if (only !== null && !only.has(rel)) continue
-    const onDisk = await readShipped(root, rel, askGit)
+    let onDisk: string | null
+    try {
+      onDisk = await readShipped(root, rel, askGit)
+    } catch (error) {
+      if (!(await isBehindRefusedLink(root, rel, askGit))) throw error
+      report.linked.push(rel)
+      continue
+    }
     const record = state.files[rel]
     let change: { as: 'updated' | 'added' | 'merged'; text: string } | null = null
     const pending = await isStaged(root, rel, 'shipped')
