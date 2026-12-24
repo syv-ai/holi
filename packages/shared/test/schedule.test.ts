@@ -8,6 +8,7 @@ import {
   latestDueRun,
   MIN_SCHEDULE_GAP_MINUTES,
   neverComesError,
+  neverStartsError,
   nextRun,
   ON_TIME_START_MINUTES,
   onTimeMoment,
@@ -117,17 +118,22 @@ describe('parseScheduleFile', () => {
 })
 
 describe('a cron line whose date never comes', () => {
-  it('is refused when nothing else would ever start the automation', () => {
-    expect(parseScheduleFile(file('cron: "0 0 31 2 *"'), PATH).ok).toBe(false)
-    expect(parseScheduleFile(file('cron: ["0 0 31 2 *", "0 0 30 2 *"]'), PATH).ok).toBe(false)
+  it('is a fault beside what the file holds when nothing else would start the automation', () => {
+    for (const cron of ['"0 0 31 2 *"', '["0 0 31 2 *", "0 0 30 2 *"]']) {
+      const dead = def(file(`cron: ${cron}\nmodel: opus`, 'Sort the inbox.'))
+      expect(dead).toMatchObject({ model: 'opus', prompt: 'Sort the inbox.' })
+      expect(neverStartsError(dead)).not.toBeNull()
+    }
   })
 
   it('leaves an automation running that has another line or an event', () => {
     const beside = def(file('cron: ["0 0 31 2 *", "0 9 * * *"]'))
     expect(nextRun(beside.when!, at(2026, 10, 9, 10))).toEqual(at(2026, 10, 10, 9))
     expect(neverComesError(beside.when)).not.toBeNull()
+    expect(neverStartsError(beside)).toBeNull()
     const event = def(file('cron: "0 0 31 2 *"\non:\n  - file: inbox/**'))
     expect(event.on).toHaveLength(1)
+    expect(neverStartsError(event)).toBeNull()
   })
 })
 

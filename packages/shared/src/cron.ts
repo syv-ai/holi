@@ -128,6 +128,7 @@ export function parseCron(expression: string): Cron {
 }
 
 const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
 const LONGEST_WAIT_MONTHS = 8 * 12 + 1
 
 function dayMatches(cron: Cron, day: number, weekday: number): boolean {
@@ -186,8 +187,21 @@ function changeBetween(before: number, after: number): number {
 
 const takesEveryHour = (cron: Cron): boolean => cron.hours.size === 24
 
+function evenAroundTheHour(minutes: ReadonlySet<number>): boolean {
+  const all = sorted(minutes)
+  if (all.length < 2) return false
+  const acrossTheHour = all[0]! + 60 - all[all.length - 1]!
+  return all.every((minute, i) => i === 0 || minute - all[i - 1]! === acrossTheHour)
+}
+
 const runsThroughTheHour = (cron: Cron): boolean =>
-  takesEveryHour(cron) || stepOf(cron.minutes, 0, 59) !== null
+  takesEveryHour(cron) || stepOf(cron.minutes, 0, 59) !== null || evenAroundTheHour(cron.minutes)
+
+function comesWithinTheHour(cron: Cron, instant: number): boolean {
+  const wall = instant + offsetAt(instant)
+  const next = nextWallTime(cron, wall - 1)
+  return next !== null && next - wall < HOUR_MS
+}
 
 function firstInstantOf(cron: Cron, wall: number): number | null {
   const d = new Date(wall)
@@ -200,7 +214,9 @@ function firstInstantOf(cron: Cron, wall: number): number | null {
   ).getTime()
   const skipped = instant + offsetAt(instant) - wall
   if (skipped === 0) return instant
-  return takesEveryHour(cron) ? null : changeBetween(instant - skipped, instant)
+  if (takesEveryHour(cron)) return null
+  const jump = changeBetween(instant - skipped, instant)
+  return runsThroughTheHour(cron) && comesWithinTheHour(cron, jump) ? null : jump
 }
 
 function nextInstant(cron: Cron, after: number, offset: number): number | null {

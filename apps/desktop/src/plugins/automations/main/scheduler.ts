@@ -13,6 +13,7 @@ import {
   latestDueRun,
   MIN_SCHEDULE_GAP_MINUTES,
   neverComesError,
+  neverStartsError,
   nextRun,
   onTimeMoment,
   parseScheduleFile,
@@ -326,6 +327,7 @@ const errorOf = (entry: FileEntry): string | null =>
   !entry.parsed.ok
     ? entry.parsed.error
     : (scheduleFileNameError(entry.path) ??
+      neverStartsError(entry.parsed.def) ??
       (entry.accountsUnavailable
         ? 'Google connections are temporarily unavailable'
         : entry.holi !== undefined && 'error' in entry.holi

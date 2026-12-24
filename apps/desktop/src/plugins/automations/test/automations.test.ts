@@ -19,6 +19,7 @@ import {
 import { readJobEvent } from '../../agent/main/codex'
 import { createJobs } from '../../agent/main/host/jobs'
 import { scheduleCapabilities } from '../main/capabilities'
+import { draftOf } from '../renderer/automation-draft'
 import {
   createScheduler,
   parseSchedulesFile,
@@ -2842,6 +2843,39 @@ describe('automations a Holi carries out', () => {
     clock = new Date(2026, 9, 9, 9, 0)
     await scheduler.tick()
     expect(launched).toHaveLength(1)
+  })
+
+  it('starts nothing from a file whose only date never comes, and still shows what it holds', async () => {
+    holis['assistant'] = HOLI
+    const rest =
+      'name: Digest\nholi: assistant\nmodel: opus\nallow: [Edit(inbox/**)]\ncatch-up: 30m'
+    await writeSchedule('digest.local.md', `cron: '0 9 * * *'\n${rest}`, 'Summarise.')
+    await scheduler.enable(vault(), 'digest')
+    await writeSchedule('digest.local.md', `cron: '0 0 31 2 *'\n${rest}`, 'Summarise.')
+
+    const [listed] = await scheduler.list(vault())
+    const held = {
+      name: 'Digest',
+      holi: 'assistant',
+      model: 'opus',
+      allow: ['Edit(inbox/**)'],
+      catchUpMinutes: 30,
+      prompt: 'Summarise.',
+    }
+    expect(listed).toMatchObject({ ...held, status: 'invalid', crons: ['0 0 31 2 *'] })
+    expect(listed!.error).toEqual(expect.any(String))
+    expect(listed!.fingerprint).toBeUndefined()
+    expect(listed!.nextRun).toBeUndefined()
+    await expect(scheduler.enable(vault(), 'digest')).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    await expect(scheduler.run(vault(), 'digest')).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    clock = new Date(2027, 2, 3, 9, 0)
+    await scheduler.tick()
+    expect(holiLaunched).toEqual([])
+    expect((await scheduler.list(vault()))[0]!.runs).toEqual([])
+
+    const { triggers: _, active: __, ...draft } = draftOf(listed!)
+    const saved = await scheduler.save(vault(), { ...draft, crons: ['0 8 * * *'] }, listed!.path)
+    expect(saved).toMatchObject({ ...held, status: 'on', crons: ['0 8 * * *'] })
   })
 
   it('writes a new automation from the editor, and edits one in place', async () => {

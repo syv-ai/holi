@@ -45,6 +45,24 @@ describe('nextCronTime when the clock goes back', () => {
     ])
   })
 
+  it('takes an even step for an interval whatever its first minute, and uneven minutes not', () => {
+    const night = (line: string) =>
+      moments(COPENHAGEN, line, '2026-10-25T00:00', '2026-10-25T02:00').map((m) => m.slice(11))
+    expect(night('5/15 1-3 * * *')).toEqual([
+      '00:05',
+      '00:20',
+      '00:35',
+      '00:50',
+      '01:05',
+      '01:20',
+      '01:35',
+      '01:50',
+    ])
+    expect(night('15,45 1-3 * * *')).toEqual(['00:15', '00:45', '01:15', '01:45'])
+    expect(night('*/25 1-3 * * *')).toEqual(['00:25', '00:50', '01:00', '01:25', '01:50', '02:00'])
+    expect(night('10,50 1-3 * * *')).toEqual(['00:10', '00:50'])
+  })
+
   it('runs a fixed time once, the first time the clock shows it', () => {
     expect(moments(COPENHAGEN, '30 2 * * *', '2026-10-24T12:00', '2026-10-26T12:00')).toEqual([
       '2026-10-25T00:30',
@@ -89,6 +107,22 @@ describe('nextCronTime when the clock goes forward', () => {
       expect(moments(COPENHAGEN, line, '2026-03-28T12:00', '2026-03-29T12:00')).toEqual([
         '2026-03-29T01:00',
       ])
+  })
+
+  it('adds no run to an interval that goes on after the jump, whatever its first minute', () => {
+    const morning = (line: string) =>
+      moments(COPENHAGEN, line, '2026-03-29T00:30', '2026-03-29T12:00').map((m) => m.slice(11))
+    expect(morning('5/15 1-3 * * *')).toEqual([
+      '00:35',
+      '00:50',
+      '01:05',
+      '01:20',
+      '01:35',
+      '01:50',
+    ])
+    expect(morning('5-59/10 1-3 * * *').slice(0, 4)).toEqual(['00:35', '00:45', '00:55', '01:05'])
+    expect(morning('5/15 1-2 * * *')).toEqual(['00:35', '00:50', '01:00'])
+    expect(morning('10,50 1-3 * * *')).toEqual(['00:50', '01:00', '01:10', '01:50'])
   })
 
   it('adds no run to a line that takes every hour', () => {

@@ -122,6 +122,12 @@ export function neverComesError(when: ScheduleWhen | undefined): string | null {
   return cron === undefined ? null : `cron: "${cron.source}" names a date that never comes`
 }
 
+export function neverStartsError({ when, on }: Pick<ScheduleDef, 'when' | 'on'>): string | null {
+  return on.length === 0 && when?.kind === 'cron' && when.crons.every(neverComes)
+    ? neverComesError(when)
+    : null
+}
+
 export function parseScheduleFile(text: string, path: string): ScheduleParse {
   let yaml: string | null
   let body: string
@@ -215,10 +221,6 @@ export function parseScheduleFile(text: string, path: string): ScheduleParse {
   const read = readAllowList(f['allow'])
   if (!read.ok) return read
   const { allow } = read
-
-  if (when?.kind === 'cron' && on.triggers.length === 0 && when.crons.every(neverComes)) {
-    return { ok: false, error: neverComesError(when)! }
-  }
 
   if (body === '')
     return { ok: false, error: 'the prompt (the body under the frontmatter) is empty' }
