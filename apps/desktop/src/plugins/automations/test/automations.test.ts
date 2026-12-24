@@ -2874,12 +2874,15 @@ describe('automations a Holi carries out', () => {
     expect((await scheduler.list(vault()))[0]!.runs).toEqual([])
 
     const { triggers: _, active: __, ...draft } = draftOf(listed!)
-    const saved = await scheduler.save(vault(), { ...draft, crons: ['0 8 * * *'] }, listed!.path)
-    expect(saved).toMatchObject({ ...held, status: 'off', crons: ['0 8 * * *'] })
+    const saved = await scheduler.save(vault(), { ...draft, crons: ['0 9 * * *'] }, listed!.path)
+    expect(saved).toMatchObject({ ...held, status: 'off', crons: ['0 9 * * *'] })
     await scheduler.tick()
-    expect(launched).toEqual([])
+    expect(holiLaunched).toEqual([])
     const enabled = await scheduler.enable(vault(), listed!.path)
     expect(enabled.status).toBe('on')
+    clock = new Date(2027, 2, 4, 9, 0)
+    await scheduler.tick()
+    expect(holiLaunched).toHaveLength(1)
   })
 
   it('writes a new automation from the editor, and edits one in place', async () => {
