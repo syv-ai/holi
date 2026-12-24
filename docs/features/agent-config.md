@@ -211,7 +211,8 @@ local or secret path, `.holi/state`, `.git`, `node_modules`) or to nothing, nor 
 whose target git ignores. When `.claude/settings.json` is such a link it stays, and Holi's hooks and
 permission rules go into `.claude/settings.local.json` on each machine, so the person's rules and the
 send gate both apply. Of Holi's default keys only `disableClaudeAiConnectors` goes in; the others are
-left out. A `.gitignore` that is a link stays one, wherever it leads, and autosave pauses. With `.claude` itself such a link, Holi wires nothing there, the send gate included. Each such
+left out. A `.gitignore` that is a link stays one, wherever it leads, and autosave pauses. With `.claude` itself such a link, Holi wires nothing there, the send gate included, and main refuses
+an agent's send unless the linked folder has the gate ([google.md](google.md)). Each such
 link is logged once per run of the app, with the reason
 ([ADR 0080](../adr/0080-seeding-stays-inside-the-vault.md)).
 
@@ -272,7 +273,9 @@ additions are commands in a directory prepended to `PATH`, plus skills that docu
   Fenced PTY sessions and scratch jobs receive no Holi CLI: their writes must pass
   through checked copy-back, rather than mutate the vault directly through HTTP
   outside the fence. Claude's regenerated settings also supply the owning vault's
-  CLI path to background sessions. Tokens travel
+  CLI path to background sessions. Pi and an agent a person added get an executable with a credential of
+  its own, from which main refuses what reaches someone
+  ([ADR 0083](../adr/0083-an-agents-send-waits-for-the-question.md)). Tokens travel
   in a private curl configuration, not URLs or process arguments. The person's
   terminal keeps the machine-wide executable, including inside a vault. These CLI
   credentials do not sandbox native processes' filesystem access or replace native
@@ -310,7 +313,8 @@ The seeded rules ask for `curl`, `wget` and
 the read-only memory lint (`node .claude/skills/memory/lint.mjs`),
 `holi agent notify` and `holi agent log` (asking would stop an unattended run at a prompt nobody
 sees, [agent-inbox](agent-inbox.md)). Sending mail is
-behind a seeded `PreToolUse` hook that always asks ([google.md](google.md)). The agent's commits pass
+behind a seeded `PreToolUse` hook that always asks, and main refuses it while that hook is not in place
+([google.md](google.md)). The agent's commits pass
 the vault's pre-commit transforms like anyone's ([vaults-sync.md](vaults-sync.md)).
 
 Vault path fences and seed ownership follow [canonical path authority](../adr/0017-canonical-path-authority.md) and [the user-owned seed lifecycle](../adr/0010-user-owned-vault-seeds.md).

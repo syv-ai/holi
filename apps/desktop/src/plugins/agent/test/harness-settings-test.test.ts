@@ -271,6 +271,7 @@ test.each(['leave', 'reconcile', 'shutdown'] as const)(
         throw new Error('unused')
       },
       binDir: () => '/bin',
+      unaskedBinDir: async () => '/bin',
       githubToken: () => null,
       notify: () => false,
       focused: () => false,

@@ -21,6 +21,7 @@ export interface CapabilityHostDeps {
 
 interface CapabilityCall {
   door: Exclude<Door, 'app'>
+  asks?: boolean
   remote: string
   name: string
   params: unknown
@@ -80,6 +81,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
     isCurrent?: () => boolean,
     beforeInvoke?: CapabilityCall['beforeInvoke'],
     finalization?: CapabilityCall['beforeInvoke'],
+    asks?: boolean,
   ): Promise<CapabilityResult> {
     const root = await rootOf(remote)
     if (isCurrent && !isCurrent()) throw new Error('the app door is closed')
@@ -99,6 +101,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
       name,
       door,
       {
+        ...(asks === undefined ? {} : { asks }),
         remote,
         root,
         bundle,
@@ -149,7 +152,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
 
   const openedDoors = new Map<string, object>()
   return {
-    dispatch: async ({ door, remote, name, params, beforeInvoke }, finalization) => {
+    dispatch: async ({ door, asks, remote, name, params, beforeInvoke }, finalization) => {
       if (door !== 'cli' || !docCommands.has(name)) {
         return run(
           door,
@@ -161,6 +164,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
           undefined,
           beforeInvoke,
           finalization,
+          asks,
         )
       }
       const previous = docQueues.get(remote) ?? Promise.resolve()
@@ -181,6 +185,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
           undefined,
           beforeInvoke,
           finalization,
+          asks,
         )
       } finally {
         release()

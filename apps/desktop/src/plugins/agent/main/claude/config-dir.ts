@@ -77,13 +77,16 @@ function settingsWithRequired(existing: string | null, stamp: ConfigDirStamp = {
   return changed ? JSON.stringify(settings, null, 2) + '\n' : null
 }
 
+export const agentConfigDir = (userDataDir: string, remote: string): string =>
+  join(userDataDir, AGENT_CONFIG_DIR_NAME, agentConfigSlug(remote))
+
 /** @public */
 export async function ensureAgentConfigDir(
   userDataDir: string,
   remote: string,
   stamp: ConfigDirStamp = {},
 ): Promise<string> {
-  const configDir = join(userDataDir, AGENT_CONFIG_DIR_NAME, agentConfigSlug(remote))
+  const configDir = agentConfigDir(userDataDir, remote)
   await mkdir(configDir, { recursive: true })
 
   const path = join(configDir, SETTINGS)

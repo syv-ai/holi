@@ -630,7 +630,10 @@ hooks and git's pre-commit hook and merge driver find their per-vault token by w
 up to the vault's root and parsing `.holi/state/bridge.local.env`. Holi-launched
 unfenced agents receive a CLI executable bound to a fixed private endpoint descriptor
 outside the vault, independent of cwd. The person's global CLI uses the machine
-endpoint; neither CLI discovers credentials through `bridge.local.env`. The CLI's verbs
+endpoint; neither CLI discovers credentials through `bridge.local.env`. An agent whose
+question to the person Holi knows nothing of (Pi, or one a person added) gets an executable with a
+credential of its own, from which main refuses what reaches someone
+([ADR 0083](adr/0083-an-agents-send-waits-for-the-question.md)). The CLI's verbs
 are capabilities; the few callers that are not (the agent's turn and status-line hooks,
 which never answer anything a hook would print, and git's two) are routes their owner
 registers.

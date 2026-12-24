@@ -561,6 +561,7 @@ export async function rig(
       }
     },
     binDir: () => userData,
+    unaskedBinDir: async () => join(userData, 'unasked'),
     githubToken: () => null,
     frameOrigin: () => () => {},
     notify: (notice) => {

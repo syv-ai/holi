@@ -37,6 +37,18 @@ const SHIPPED_HISTORY: Record<string, readonly string[]> = shippedHistory
 const everShipped = (rel: string, text: string): boolean =>
   SHIPPED_HISTORY[rel]?.includes(sha256(text)) ?? false
 
+export function shippedStanding(
+  rel: string,
+  text: string,
+  since: string,
+): 'not-shipped' | 'before' | 'since' {
+  const versions = SHIPPED_HISTORY[rel] ?? []
+  const from = versions.indexOf(since)
+  if (from < 0) throw new Error(`no version of ${rel} is ${since}`)
+  const at = versions.indexOf(sha256(text))
+  return at < 0 ? 'not-shipped' : at < from ? 'before' : 'since'
+}
+
 async function baseFromGit(root: string, rel: string): Promise<string | null> {
   const log = await tryGit(root, ['log', '--format=%H', '--', rel]).catch(() => null)
   if (log === null || !log.ok) return null

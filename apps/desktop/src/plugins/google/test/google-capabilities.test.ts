@@ -99,6 +99,7 @@ function rig({
   }
   const registry = createCapabilityRegistry()
   const capabilities = googleCapabilities({
+    sendQuestion: async () => {},
     accounts: {
       sessionFor: async (_remote: string, expectedAccountSub?: string) =>
         googleData === null ||
@@ -865,6 +866,7 @@ describe('event attachment capabilities', () => {
 
 it('lists --full in the generated usage for google read', () => {
   const read = googleCapabilities({
+    sendQuestion: async () => {},
     accounts: {} as GoogleAccountsManager,
     dataFor: async () => null,
     settings: {

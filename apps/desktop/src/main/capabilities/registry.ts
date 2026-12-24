@@ -6,6 +6,7 @@ export type Door = 'app' | 'cli' | 'ui'
 
 export interface CapabilityContext {
   door?: Door
+  asks?: boolean
   remote: string
   root: string
   bundle: string | null
