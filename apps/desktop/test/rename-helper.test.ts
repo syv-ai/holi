@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -47,6 +47,16 @@ describe('renameNote', () => {
     ])
     expect(await readFile(join(root, 'archive/d.md'), 'utf8')).toBe('done, see [[lane/t.md]]')
     await expect(readFile(join(root, 'd.md'), 'utf8')).rejects.toThrow()
+  })
+
+  it('refuses a note reached through a linked folder, and changes nothing', async () => {
+    const root = await vault({ 'real/a.md': 'body', 'ref.md': 'see [[folder/a.md]]' })
+    await symlink('real', join(root, 'folder'))
+    await expect(renameNote(root, 'folder/a.md', 'a.md', { share: false })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
+    expect(await readFile(join(root, 'real/a.md'), 'utf8')).toBe('body')
+    expect(await readFile(join(root, 'ref.md'), 'utf8')).toBe('see [[folder/a.md]]')
   })
 
   it('moves the file and rewrites inbound links, returning the referrers', async () => {
