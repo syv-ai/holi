@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -32,6 +32,19 @@ describe('vault-files', () => {
     expect(await readFile(join(root, 'a/b/c.md'), 'utf8')).toBe('hello\n')
     expect(await listFiles(root)).toEqual(['a/b/c.md'])
   })
+
+  it.skipIf(process.platform === 'win32').each([0o600, 0o640, 0o755])(
+    'keeps the mode %o of the file it replaces',
+    async (mode) => {
+      const root = await scratch()
+      const abs = join(root, 'a.md')
+      await writeFile(abs, 'old')
+      await chmod(abs, mode)
+      await writeAtomic(root, vaultRelPath('a.md'), 'new')
+      expect(await readFile(abs, 'utf8')).toBe('new')
+      expect((await stat(abs)).mode & 0o777).toBe(mode)
+    },
+  )
 
   it('stops after mkdir when the write lease is revoked and leaves existing content intact', async () => {
     const root = await scratch()
