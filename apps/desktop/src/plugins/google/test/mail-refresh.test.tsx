@@ -1063,6 +1063,21 @@ test('mail details that fail in two reads give one warning, whose Retry asks for
   expect(document.querySelector('[data-type=warning]')).toBeNull()
 })
 
+test('mail details that fail again after Retry are told again', async () => {
+  render(<Toaster />)
+  search.mockResolvedValue({
+    ...page('first'),
+    threads: [{ ...summary('first'), detailsPending: true }],
+  })
+  details.mockRejectedValue(new Error('Refused'))
+  await mount()
+  await advance(1)
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry' })))
+  await advance(1_000)
+  expect(details).toHaveBeenCalledTimes(2)
+  expect(document.querySelectorAll('[data-type=warning]')).toHaveLength(1)
+})
+
 test('lookahead is bounded and Load more promotes the buffered page', async () => {
   search.mockImplementation(async (_remote, params) =>
     params.pageToken === 'next'

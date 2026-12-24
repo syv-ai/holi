@@ -308,6 +308,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
             description: `${current.message} Resolve the save issue in the editor before closing.`,
             ...(available && destination !== null
               ? {
+                  id: `close:${destination}`,
                   action: {
                     label: owner.tab === undefined ? 'Open file' : 'Open Mail',
                     onClick: () => {

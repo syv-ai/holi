@@ -75,6 +75,7 @@ export function useMailList({
       detailVersions: new Map<string, number>(),
       detailRequests: new Map<string, number>(),
       detailFailures: new Set<string>(),
+      detailsWarned: false,
       buffer: null as {
         page: Page
         revision: number
@@ -196,9 +197,10 @@ export function useMailList({
           })
         } catch {
           if (!valid()) return
-          const known = ids.every((id) => owner.detailFailures.has(id))
+          const known = owner.detailsWarned && ids.every((id) => owner.detailFailures.has(id))
           for (const id of ids) owner.detailFailures.add(id)
           if (known) continue
+          owner.detailsWarned = true
           toast.warning('Some mail details could not be loaded.', {
             id: detailsToast,
             action: {
@@ -467,7 +469,7 @@ export function useMailList({
           nextPageToken: page.nextPageToken,
           syncedAt: page.syncedAt,
         })
-        toast.dismiss(refreshToast)
+        if (!append) toast.dismiss(refreshToast)
         loadCounts()
       } catch (cause) {
         if (!valid()) return
@@ -755,6 +757,7 @@ export function useMailList({
       void read('manual')
     },
     refresh: () => {
+      owner.detailsWarned = false
       void read('manual')
     },
     retryPartial: () => {
