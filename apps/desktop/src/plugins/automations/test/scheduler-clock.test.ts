@@ -78,14 +78,19 @@ describe('the automations clock', () => {
     expect(reads).toHaveBeenCalledTimes(2)
   })
 
-  it('logs a check that fails and checks again at the next interval', async () => {
+  it('retries at the next interval but only logs a repeated failure when its reason changes', async () => {
     scheduler().attach(VAULT)
     await vi.advanceTimersByTimeAsync(FIRST_TICK_MS)
     expect(log).toHaveBeenCalledTimes(1)
     expect(log.mock.calls[0]![0]).toContain(UNREADABLE.message)
     await vi.advanceTimersByTimeAsync(TICK_MS)
     expect(reads).toHaveBeenCalledTimes(2)
+    expect(log).toHaveBeenCalledTimes(1)
+    const changed = new Error('the vault is unavailable')
+    reads.mockRejectedValueOnce(changed)
+    await vi.advanceTimersByTimeAsync(TICK_MS)
     expect(log).toHaveBeenCalledTimes(2)
+    expect(log.mock.calls[1]![0]).toContain(changed.message)
   })
 
   it('leaves no timer running after detach', () => {
