@@ -920,7 +920,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         const message = `Merge remote-tracking branch '${target}'`
         if (!(await shareHistory(before, incoming))) {
           throw new PullRefusedError(
-            'cannot pull: the repository on GitHub was started over, and shares no history with the vault on this computer',
+            'cannot pull: the vault on this computer and the repository on GitHub have no history in common',
           )
         }
         const merged = await settleOneAnswerConflicts(await mergeTrees(target, runStep))

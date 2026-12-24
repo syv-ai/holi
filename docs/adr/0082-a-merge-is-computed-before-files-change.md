@@ -62,8 +62,9 @@ pull that conflicts leaves the tree as it was.
 
 Before the tree moves, Holi refuses, and names the files, when the move would bring back a file deleted
 here without a commit, or replace a local or secret file that git ignores here. Other ignored files,
-such as `.DS_Store`, are replaced; while `.gitignore` is unusable none are. Then git checks the rest in
-a dry run.
+such as `.DS_Store`, are replaced; while `.gitignore` is unusable none are. A local file that git tracks
+and that was deleted here does come back: Holi never commits that deletion, so refusing would stop
+every later pull. Then git checks the rest in a dry run.
 
 The move is written to `.git/holi-move` before the first change and removed after the last one. While
 that file is there and no move is running, sync is paused and `commitAll` refuses. A clean merge moves with
