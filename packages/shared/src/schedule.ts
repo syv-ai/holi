@@ -85,6 +85,8 @@ export function scheduleSlug(path: string): string {
   return base.replace(/\.md$/, '').replace(/\.local$/, '')
 }
 
+const withoutByteOrderMark = (text: string): string => text.replace(/^\ufeff/, '')
+
 const MODEL_RE = /^[A-Za-z0-9][\w.:[\]-]*(?:\/[A-Za-z0-9][\w.:[\]-]*)?$/
 
 const HOLI_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
@@ -115,8 +117,6 @@ function localStamp(stamp: string): Date | null {
     d.getUTCMinutes(),
   )
 }
-
-const withoutByteOrderMark = (text: string): string => text.replace(/^\ufeff/, '')
 
 export function parseScheduleFile(text: string, path: string): ScheduleParse {
   let yaml: string | null
