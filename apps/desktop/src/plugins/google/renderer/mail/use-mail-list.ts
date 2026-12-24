@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue, useStore } from 'jotai'
 import { activeRemoteRevisionValueAtom, toast } from '@/plugin-api'
 import { googleAccountRevisionAtom, mailContinuityAtom, useGoogleAccount } from '../account'
@@ -74,6 +74,7 @@ export function useMailList({
       detailVersion: 0,
       detailVersions: new Map<string, number>(),
       detailRequests: new Map<string, number>(),
+      detailFailures: new Set<string>(),
       buffer: null as {
         page: Page
         revision: number
@@ -98,6 +99,9 @@ export function useMailList({
     }),
     [key],
   )
+  const toastId = useId()
+  const detailsToast = `mail-details${toastId}`
+  const refreshToast = `mail-refresh${toastId}`
   const current = useRef(owner)
   current.current = owner
   const [listState, setListState] = useState<{ owner: typeof owner; value: List }>()
@@ -141,6 +145,13 @@ export function useMailList({
       owner.list.kind !== 'ready'
     )
       return
+    if (owner.detailFailures.size > 0) {
+      const waiting = new Set(
+        owner.list.threads.filter((row) => row.detailsPending).map((row) => row.id),
+      )
+      for (const id of owner.detailFailures) if (!waiting.has(id)) owner.detailFailures.delete(id)
+      if (owner.detailFailures.size === 0) toast.dismiss(detailsToast)
+    }
     const activity = owner.activity
     const pending = owner.list.threads.filter(
       (row) =>
@@ -184,24 +195,26 @@ export function useMailList({
             }),
           })
         } catch {
-          if (valid())
-            toast.warning('Some mail details could not be loaded.', {
-              action: {
-                label: 'Retry',
-                onClick: () => {
-                  if (!valid()) return
-                  for (const id of ids)
-                    if (owner.detailRequests.get(id) === versions.get(id))
-                      owner.detailRequests.delete(id)
-                  latestEnrich.current()
-                },
+          if (!valid()) return
+          const known = ids.every((id) => owner.detailFailures.has(id))
+          for (const id of ids) owner.detailFailures.add(id)
+          if (known) continue
+          toast.warning('Some mail details could not be loaded.', {
+            id: detailsToast,
+            action: {
+              label: 'Retry',
+              onClick: () => {
+                for (const id of owner.detailFailures) owner.detailRequests.delete(id)
+                owner.detailFailures.clear()
+                latestEnrich.current()
               },
-            })
+            },
+          })
         }
       }
     }
     void run()
-  }, [active, account, owner, paint, remote, visibleRowCount])
+  }, [active, account, detailsToast, owner, paint, remote, visibleRowCount])
   const latestEnrich = useRef(enrichPending)
   latestEnrich.current = enrichPending
   useEffect(() => {
@@ -454,6 +467,7 @@ export function useMailList({
           nextPageToken: page.nextPageToken,
           syncedAt: page.syncedAt,
         })
+        toast.dismiss(refreshToast)
         loadCounts()
       } catch (cause) {
         if (!valid()) return
@@ -468,6 +482,7 @@ export function useMailList({
           paint(previous)
           if (refresh)
             toast.error(explainWriteFailure(cause), {
+              id: refreshToast,
               action: { label: 'Retry', onClick: () => void latestRead.current('manual') },
             })
         } else
@@ -561,6 +576,7 @@ export function useMailList({
       owner,
       params,
       paint,
+      refreshToast,
       loadCounts,
       store,
       watchNotFound,
@@ -578,8 +594,10 @@ export function useMailList({
       owner.live = false
       owner.restorationIds.clear()
       owner.request++
+      toast.dismiss(detailsToast)
+      toast.dismiss(refreshToast)
     }
-  }, [owner])
+  }, [detailsToast, owner, refreshToast])
 
   useEffect(() => {
     const changed = () => setDocumentVisible(!document.hidden)

@@ -34,11 +34,13 @@ const Toaster = ({ ...props }: ToasterProps) => {
             "--normal-text": "var(--popover-foreground)",
             "--normal-border": "transparent",
             "--border-radius": "var(--radius)",
+            pointerEvents: "auto",
           } as React.CSSProperties
         }
         toastOptions={{
           classNames: {
             toast: "cn-toast",
+            content: "max-h-[20vh] overflow-y-auto overscroll-contain",
             description: "whitespace-pre-line",
             closeButton:
               "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
@@ -46,7 +48,6 @@ const Toaster = ({ ...props }: ToasterProps) => {
           style: {
             padding: "calc(var(--spacing) * 4) calc(var(--spacing) * 5)",
             gap: "calc(var(--spacing) * 2.5)",
-            pointerEvents: "auto",
           },
         }}
         {...props}

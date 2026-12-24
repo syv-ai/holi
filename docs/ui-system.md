@@ -263,12 +263,16 @@ ritual's shape (`features/onboarding/`, `features/auth/sign-in.tsx`).
   **An error stays until the person closes it**, and so does a warning, which also says that
   something was not done. Both carry the close button, and `lib/toast` gives a call site no way to
   set another duration. A success, an info and a plain toast close by themselves, unless one
-  offers an Undo that has to stay. The same error raised again while it is shown updates the one
-  there, so a loop cannot stack it; three toasts show at a time and the older ones come back as
-  those in front are closed. An error about a state that has ended (a save that then landed, a
-  field that was then filled in) is dismissed by the code that raised it. Changing vault closes
-  every toast. Alt+T (Option+T) moves the keyboard to the toasts. Closing a toast never closes the dialog or
-  popover it lies over; while a modal dialog holds the keyboard, a toast is closed with the pointer.
+  offers an Undo that has to stay. An error with the same words as one that is shown is that one
+  again: it comes to the front, and in front it stays as it is, so a loop cannot stack it. An error
+  with an action always gets a toast of its own, because its action belongs to what failed; code that
+  can raise one in a loop gives it an `id`, which makes it one toast. Three toasts show at a time and
+  the older ones come back as those in front are closed. A long text scrolls inside its toast. Where
+  the code that raised an error sees its cause end (a save that then landed, the activity or the mail
+  list read again, an event card checked again or closed), it closes the error by its `id`; any other
+  error stays, also after its cause has passed. Changing vault closes every toast. Alt+T (Option+T)
+  moves the keyboard to the toasts. Closing a toast never closes the dialog or popover it lies over;
+  while a modal dialog holds the keyboard, a toast is closed with the pointer.
   A dialog is
   `Dialog` or `AlertDialog`; a confirmation is `composites/confirm-dialog`.
 

@@ -3042,6 +3042,26 @@ describe('the calendar view', () => {
     expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Standup')
   })
 
+  test('closing the event card closes the error about its fields', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <Toaster />
+        <CalendarView />
+      </>,
+    )
+    await screen.findAllByText('Focus block')
+    await user.click(screen.getByRole('button', { name: 'New event' }))
+    await user.click(await screen.findByRole('button', { name: 'Add event' }))
+    await waitFor(() =>
+      expect(document.querySelector('[data-sonner-toast][data-type=error]')).not.toBeNull(),
+    )
+    await user.click(screen.getByRole('textbox', { name: 'Title' }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New event' })).toBeNull())
+    await waitFor(() => expect(document.querySelector('[data-sonner-toast]')).toBeNull())
+  })
+
   test('a failed load keeps its Retry toast available after another failed attempt', async () => {
     agendaMock.mockRejectedValue(new Error('Google is down'))
     const user = userEvent.setup()

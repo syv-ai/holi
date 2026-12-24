@@ -205,6 +205,7 @@ vi.mock('sonner', async (original) => {
         toastMock.dismiss(id)
         return sonner.toast.dismiss(id)
       },
+      getToasts: sonner.toast.getToasts,
       error: sonner.toast.error,
       success: sonner.toast.success,
       info: sonner.toast.info,

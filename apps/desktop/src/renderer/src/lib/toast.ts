@@ -11,6 +11,7 @@ interface StayingToastOptions {
 }
 
 const staying = new Map<string, ToastId>()
+const replaced = new Set<ToastId>()
 
 function forget(id: ToastId): void {
   for (const [key, shown] of staying) if (key === id || shown === id) staying.delete(key)
@@ -21,9 +22,15 @@ function stay(
   message: string,
   { id, description, action, onDismiss }: StayingToastOptions = {},
 ): ToastId {
-  const key = id ?? JSON.stringify([tone, message, description])
+  const key = id ?? (action === undefined ? JSON.stringify([tone, message, description]) : null)
+  const before = key === null ? undefined : staying.get(key)
+  const inFront = before !== undefined && sonner.getToasts().at(-1)?.id === before
+  if (before !== undefined && !inFront) {
+    replaced.add(before)
+    sonner.dismiss(before)
+  }
   const shown: ToastId = sonner[tone](message, {
-    id: staying.get(key),
+    id: inFront ? before : undefined,
     description,
     duration: Number.POSITIVE_INFINITY,
     closeButton: true,
@@ -32,15 +39,15 @@ function stay(
       onClick: (event) => {
         forget(shown)
         action.onClick(event)
-        if (event.defaultPrevented && !staying.has(key)) staying.set(key, shown)
+        if (event.defaultPrevented && key !== null && !staying.has(key)) staying.set(key, shown)
       },
     },
     onDismiss: () => {
       forget(shown)
-      onDismiss?.()
+      if (!replaced.delete(shown)) onDismiss?.()
     },
   })
-  staying.set(key, shown)
+  if (key !== null) staying.set(key, shown)
   return shown
 }
 

@@ -69,7 +69,7 @@ export function TaskProperties({
   if (task === undefined) return null
 
   const fail = (err: unknown) =>
-    toast.error('The task could not be saved', {
+    toast.error(`“${task.title}” could not be saved`, {
       description: err instanceof Error ? err.message : String(err),
     })
 
