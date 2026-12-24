@@ -451,13 +451,6 @@ async function readSchedules(root: string): Promise<SchedulesFolder> {
     const shared = !isScheduleFilePath(path) && name.endsWith('.md') && name !== '.md'
     if (!isScheduleFilePath(path) && !shared) continue
     const abs = join(dir, name)
-    const nameError = scheduleFileNameError(path)
-    if (nameError !== null) {
-      out.push({ path, parsed: { ok: false, error: nameError }, unread: { path, fix: 'file' } })
-      continue
-    }
-    const safe = await schedulePath(root, path)
-    if ('fault' in safe) continue
     const info = await lstat(abs).catch(() => null)
     if (info === null || !info.isFile()) continue
     if (shared) {
@@ -467,10 +460,14 @@ async function readSchedules(root: string): Promise<SchedulesFolder> {
       continue
     }
     const current = await exactPath(root, path)
-    if (current === null) continue
-    const text = await readFile(current, 'utf8').catch(() => null)
-    if (text === null) continue
-    const parsed = parseScheduleFile(text, path)
+    const text = current === null ? null : await readFile(current, 'utf8').catch(() => null)
+    const parsed = text === null ? null : parseScheduleFile(text, path)
+    const nameError = scheduleFileNameError(path)
+    if (nameError !== null && !parsed?.ok) {
+      out.push({ path, parsed: { ok: false, error: nameError }, unread: { path, fix: 'file' } })
+      continue
+    }
+    if (text === null || parsed === null) continue
     const lost = !parsed.ok && !isBlank(text)
     out.push({ path, parsed, ...(lost ? { unread: { path, fix: 'text' } } : {}) })
   }
