@@ -11,8 +11,10 @@ import {
   isSecretPath,
   isSharedMemoryPath,
   shownPathOrNull,
+  vaultRelPath,
 } from '@holi/shared'
 import { writeMemoryIndex } from './vault/hooks/memory-index'
+import { readIfPresent } from './vault/vault-files'
 import { rawCommitParents, traceHasOnlyManagedBuiltins } from './git-provenance-evidence'
 
 /** @public */
@@ -588,6 +590,14 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       (await operationBlocked())
     )
       throw new BranchRefusedError('Local saves require the cached verified default branch.')
+  }
+
+  async function requireReadableIgnoreFile(): Promise<void> {
+    await readIfPresent(root, vaultRelPath('.gitignore')).catch((error: Error) => {
+      throw new BranchRefusedError(
+        `Holi could not read .gitignore, so it cannot tell which files stay out of git; commit was refused. ${error.message}`,
+      )
+    })
   }
 
   const bootstrapConfig = 'holi.emptyRemoteBootstrap'
@@ -1646,6 +1656,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   async function commitAll(message: string, paths: string[]): Promise<string | null> {
     if (paths.length === 0) return null
     await requireLocalDefaultBranch()
+    await requireReadableIgnoreFile()
     const staged = (await runGit(root, ['diff', '--cached', '--name-only', '-z'], opts))
       .split('\0')
       .filter(Boolean)

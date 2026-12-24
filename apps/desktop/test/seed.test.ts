@@ -3,9 +3,21 @@ import { parse as parseYaml } from 'yaml'
 import { THEME_TOKENS, resolveTheme } from '@holi/shared'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile, utimes } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { SCRATCHPAD_GUIDANCE } from '../src/plugins/agent/shared/scratchpad-guidance'
@@ -1276,6 +1288,63 @@ describe('ensureSeeded — the vault-apps skill', () => {
     await writeFile(join(root, rel), '# mine\n', 'utf8')
     expect((await ensureSeeded(root)).written).not.toContain(rel)
     expect(await readFile(join(root, rel), 'utf8')).toBe('# mine\n')
+  })
+})
+
+describe('ensureSeeded: a file it cannot read', () => {
+  const FAULTS = {
+    locked: async (abs: string) => {
+      await writeFile(abs, 'mine\n')
+      await chmod(abs, 0o000)
+    },
+    'a folder': (abs: string) => mkdir(abs),
+    'a link to nothing': (abs: string) => symlink('nowhere', abs),
+    'a pipe': async (abs: string) => {
+      await exec('mkfifo', [abs])
+    },
+  }
+  const stateOf = async (abs: string) => {
+    const { ino, mode, size } = await lstat(abs)
+    return { ino, mode, size }
+  }
+
+  describe.skipIf(process.platform === 'win32').each(Object.entries(FAULTS))('%s', (_, make) => {
+    it.each(['.gitignore', '.claude/settings.json', 'AGENTS.md'])(
+      'leaves %s as it is and seeds the rest',
+      async (rel) => {
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const root = await tempDir()
+        const abs = join(root, rel)
+        await mkdir(dirname(abs), { recursive: true })
+        await make(abs)
+        const before = await stateOf(abs)
+
+        const { written } = await ensureSeeded(root)
+
+        expect(await stateOf(abs)).toEqual(before)
+        expect(written).not.toContain(rel)
+        expect(written).toContain(VAULT_MARKER_FILE)
+        expect(log).toHaveBeenCalledTimes(rel === 'AGENTS.md' ? 0 : 1)
+        log.mockRestore()
+      },
+    )
+  })
+
+  it.each([
+    ['.gitignore', 'blåbær/\n'],
+    ['.claude/settings.json', '{"note":"blåbær"}'],
+  ])('leaves a %s that is not UTF-8 byte for byte', async (rel, text) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const root = await tempDir()
+    const mine = Buffer.from(text, 'latin1')
+    await mkdir(dirname(join(root, rel)), { recursive: true })
+    await writeFile(join(root, rel), mine)
+
+    expect((await ensureSeeded(root)).written).toContain(VAULT_MARKER_FILE)
+
+    expect(await readFile(join(root, rel))).toEqual(mine)
+    expect(log).toHaveBeenCalledTimes(1)
+    log.mockRestore()
   })
 })
 
