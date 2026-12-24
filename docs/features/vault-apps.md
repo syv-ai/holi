@@ -82,9 +82,38 @@ The plugin boundary and capability rationale is recorded in
   An app that never ran on this machine keeps the icon: nothing renders apps offscreen to
   fill in previews (see Rejected). It reads the registry's `app` surface, not the plugin, so it is
   there only while the plugin is on (`features/apps/`). The claim's Finish this app
-  is on the tree's row menu of a draft, and the Files menu's New app scaffolds a bundle and opens
-  it as the app: in the folder the menu was opened on (a file row's folder), at the root from
-  the empty space or the Apps page. The scaffold's page takes the theme's `--background` and
+  is on the tree's row menu of a draft.
+- **New app.** New app asks what the app should do and starts an agent session that builds it;
+  Holi writes no file itself. It has four doors, all one hook (`useNewApp`, `features/apps/`):
+  the Apps page's empty state, the + in the Apps sidebar, ⌘K, and the Files menu's New, which
+  asks for the folder the menu was opened on (a file row's folder) where the others ask for the
+  vault's root. It is offered whenever a vault is open and the plugin runs, whatever the state
+  of the agent; the Files menu leaves it out on a row whose folder an app cannot be made in
+  (`appParentRefusal` in `packages/shared/src/app-bundle.ts`: inside a `.app` folder or the
+  agent's own folders, or a name that could not be told to the agent exactly), the same function
+  main refuses by. The + and ⋯ above the tree are not about a row: with such a folder selected
+  they ask for the vault's root. The one dialog (`NewAppDialog`, mounted in the shell) has one field. Text
+  that shows nothing starts nothing, Enter starts and Shift+Enter breaks the line. What is
+  written is a draft kept in memory for the vault: Cancel, Esc and a later New app from any
+  door keep it, a second New app while the dialog is open changes nothing, and it goes when the
+  session starts or Holi quits. Main decides everything else when Start is pressed, in two
+  calls. First `apps.newPrompt` (the UI door only) checks the request and the folder and
+  answers the first turn or a refusal with a code: the text shows something and is no longer
+  than `NEW_APP_ASK_MAX` (the dialog reads the same number and says how far over a text is,
+  without cutting it), and the folder passes `appParentRefusal` and is a real folder at
+  exactly that path (`exactPath`, so a link and another spelling of the case are refused).
+  Then the agent's service (`AgentService.start`) calls `agent.start` naming no agent, and main
+  reads this machine's default from the vault's settings
+  ([agent sessions](agent-sessions.md)); the session keeps that agent's own permission
+  prompts. A refusal from either call, or a start that throws, shows on the dialog's footer
+  with the text kept. The field is read-only while a start is under way. When the vault was
+  switched during the start and stopping the session could not be confirmed, a toast in the
+  vault it was started in says it may still be running and offers to open it, until it is
+  opened or the toast is closed. The first turn (`newAppPrompt` in `shared/new-app-prompt.ts`, called in
+  main) holds the person's words as data inside a `<request>` block with a random id, a tag of
+  that name inside them defused, and the folder as a quoted identifier
+  ([ADR 0070](../adr/0070-new-app-is-a-request-to-the-agent.md)). `holi apps init` still
+  scaffolds a bundle for the agent; its page takes the theme's `--background` and
   `--foreground`, so it reads in either mode.
 - **Tabs.** An app is the surface `app` with its bundle path as the tab's id, deduped across panes
   like a note (see [tabs and panes](tabs-panes.md)). The bundle is a folder document: the app's
@@ -239,7 +268,7 @@ The plugin boundary and capability rationale is recorded in
   (`main/capabilities/`, see [architecture](../architecture.md)); the apps feature registers
   `store.*` and `apps.*` (`src/plugins/apps/main/capabilities.ts`). Each entry has its params, its refusals, and the doors
   it opens to: the app's bridge, the agent's `holi` CLI (`/cli` on the bridge server), and Holi's
-  own UI, which reaches `apps.call`, `apps.grants`, `apps.grant`, `apps.log`, `apps.init`, `apps.describe`, `apps.archived`, `apps.archive` and the preview calls. An app sees
+  own UI, which reaches `apps.call`, `apps.grants`, `apps.grant`, `apps.log`, `apps.init`, `apps.newPrompt`, `apps.describe`, `apps.archived`, `apps.archive` and the preview calls. An app sees
   exactly what the agent can inspect from the terminal, written once. At the app door the bundle
   is the frame's, and a `bundle` param is ignored; at the CLI door the agent names it. One
   capability host (`capabilities/dispatch.ts`) runs a call for every door: the clone, the open

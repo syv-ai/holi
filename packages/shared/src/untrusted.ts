@@ -39,6 +39,10 @@ export function shownIdentifier(id: string): string {
   return id.replace(UNSEEN, '').trim()
 }
 
+export function showsNothing(text: string): boolean {
+  return shownIdentifier(text) === ''
+}
+
 export function isWholeIdentifier(id: string): boolean {
   return id !== '' && shownIdentifier(id) === id
 }
