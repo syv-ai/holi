@@ -285,6 +285,7 @@ export const sendToHoliAtom = atom(
     } catch (err) {
       return notSent(failed(err).message)
     }
+    if (get(activeRemoteAtom) !== remote) return
     try {
       const shown = await set(showAgentSessionAtom, { session, live: true })
       if (!shown.ok) {

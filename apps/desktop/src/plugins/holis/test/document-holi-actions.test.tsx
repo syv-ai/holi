@@ -200,6 +200,17 @@ test('a cancelled approval does not dispatch when it completes', async () => {
   expect(store.get(pendingApprovalAtom)).toBeNull()
 })
 
+test('a send completing after a vault switch does not open the session in the new vault', async () => {
+  const store = setup()
+  let finish!: (value: { sessionId: string }) => void
+  send.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+  const result = store.set(sendToHoliAtom, { holi: holi({ id: 'any' }), path: 'kunder/nordlys.md' })
+  store.set(activeRemoteAtom, 'o/another-vault')
+  finish({ sessionId: 'original' })
+  await result
+  expect(openSession).not.toHaveBeenCalled()
+})
+
 test('a session opening failure reports why after the send succeeds', async () => {
   send.mockResolvedValueOnce({ sessionId: 'session' })
   openSession.mockRejectedValueOnce(new Error('The session is unavailable.'))
