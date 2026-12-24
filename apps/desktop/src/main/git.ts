@@ -47,7 +47,10 @@ export class GitMissingError extends Error {
 }
 
 export class PullRefusedError extends Error {
-  constructor(reason: string) {
+  constructor(
+    reason: string,
+    readonly stderr = '',
+  ) {
     super(reason)
     this.name = 'PullRefusedError'
   }
@@ -1033,7 +1036,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   function mergeFailed(command: string, outcome: GitOutcome): PullRefusedError {
-    return new PullRefusedError(`cannot merge: ${commandFailed(command, outcome).message}`)
+    const { message, stderr } = commandFailed(command, outcome)
+    return new PullRefusedError(`cannot merge: ${message}`, stderr)
   }
 
   async function commitTree(args: string[], runStep: MergeStep): Promise<string> {
