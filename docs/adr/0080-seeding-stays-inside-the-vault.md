@@ -71,7 +71,7 @@ file outranks the linked one and would override the person's values. `.gitignore
 and autosave pauses with the reason as ADR 0078 has it.
 
 **Below a linked folder that seeding does not follow, nothing is written.** The rest is seeded. When
-`.holi` is such a folder, the vault counts as existing, so no shipped file is written.
+`.holi` is such a folder, the vault counts as existing, so opening it writes no shipped file.
 
 **A shipped file behind such a link stays as it is on update.** Holi cannot tell whether it is the
 person's own. Replacing it would discard their choice for everyone who syncs the vault, and staging

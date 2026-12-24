@@ -46,7 +46,9 @@ export function VaultSkillsCard() {
             pending === 0
               ? linked === 0
                 ? 'Skills and hooks are up to date'
-                : `Holi cannot update ${linked} of this vault’s skills and hooks`
+                : linked === 1
+                  ? '1 file stays as it is'
+                  : `${linked} files stay as they are`
               : `This version of Holi has ${pending} newer ${pending === 1 ? 'file' : 'files'} for this vault`
           }
           description={[
