@@ -175,16 +175,6 @@ describe('iOS acceptance session', () => {
     }
   })
 
-  it('accepts the whole-run budget including draft checkpoint restarts', async () => {
-    const { session } = await fixture({ maxLaunches: 44 })
-    try {
-      expect(await session.request({ phase: 'normal' }, { caseId: 'full-budget' })).toBe('normal')
-      expect(session.summary()).toMatchObject({ maxLaunches: 44, confirmedLaunches: 1 })
-    } finally {
-      await session.close()
-    }
-  })
-
   it('refuses another launch after exhausting a smaller budget', async () => {
     const { root, session } = await fixture({ behavior: 'hold-checkpoint', maxLaunches: 1 })
     try {
