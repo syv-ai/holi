@@ -9,7 +9,7 @@ import { activeRemoteAtom, cn } from '@/plugin-api'
 import { cronOfTrigger, runRuleReasonText } from '@holi/shared'
 import { HoliPicker } from './holi-picker'
 import { schedulesCap, type ScheduleSummary } from './schedules-cap'
-import { selectAutomationAtom } from './state'
+import { automationsFaultAtom, selectAutomationAtom } from './state'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -105,6 +105,7 @@ export function AutomationEditor({
   initial: Draft
 }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
+  const faulted = useAtomValue(automationsFaultAtom) !== null
   const select = useSetAtom(selectAutomationAtom)
   const [draft, setDraft] = useState<Draft>(initial)
   const shown = useRef(initial)
@@ -174,8 +175,11 @@ export function AutomationEditor({
     })
 
   const toggle = (on: boolean) => {
-    set({ active: on })
-    if (summary === undefined || dirty) return
+    if (faulted && summary !== undefined && !dirty) return
+    if (summary === undefined || dirty) {
+      set({ active: on })
+      return
+    }
     void apply(async () => {
       if (on) {
         if (summary.fingerprint === undefined) throw new Error(summary.error ?? 'It cannot run.')
@@ -184,6 +188,7 @@ export function AutomationEditor({
           fingerprint: summary.fingerprint,
         })
       } else await schedulesCap.disable(remote!, { schedule: summary.path })
+      set({ active: on })
     })
   }
 
@@ -214,7 +219,7 @@ export function AutomationEditor({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={busy || summary.status !== 'on' || dirty}
+                disabled={busy || faulted || summary.status !== 'on' || dirty}
                 onClick={() =>
                   void apply(async () => {
                     await schedulesCap.run(remote!, { schedule: summary.path })
@@ -225,7 +230,7 @@ export function AutomationEditor({
                 Run now
               </Button>
             )}
-            <Button size="sm" disabled={busy || !canSave} onClick={() => void save()}>
+            <Button size="sm" disabled={busy || faulted || !canSave} onClick={() => void save()}>
               {isNew ? 'Create' : 'Save'}
             </Button>
           </div>
@@ -235,7 +240,7 @@ export function AutomationEditor({
             size="sm"
             checked={draft.active}
             aria-label="Active on this machine"
-            disabled={busy}
+            disabled={busy || faulted}
             onCheckedChange={toggle}
           />
           <span>
@@ -281,7 +286,7 @@ export function AutomationEditor({
             <Button
               size="xs"
               variant="destructive"
-              disabled={busy}
+              disabled={busy || faulted}
               onClick={() =>
                 void apply(async () => {
                   await schedulesCap.remove(remote!, { schedule: summary.path })
