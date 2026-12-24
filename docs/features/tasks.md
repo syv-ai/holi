@@ -110,6 +110,9 @@ the [planning](planning.md) view shows every task in the vault by them.
   OS delivery: an attempt suppressed by notification preferences or denied by the OS still counts,
   so enabling notifications does not replay that overdue occurrence. Both are stored in that
   vault's machine-local `.holi/settings/app.local.yaml`.
+  While that file cannot be read or parsed, that vault's reminders wait: nothing is shown and
+  nothing is recorded, each check logs why, and they go on at the first check after the file is
+  corrected.
   What was shown is also remembered while the reminders run, so a record that cannot be written
   does not notify again. It is written again each time the vault is read, until it lands. If the
   reminders stop before that, because Holi quits or tasks are turned off in the last vault that
