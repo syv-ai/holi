@@ -80,9 +80,13 @@ gets the version in `HEAD`. A file with anything else in it was edited since and
 is a file that conflicted, it may hold markers, so nothing is undone: sync stays paused, names the file,
 and goes on once the person moves it away or abandons the merge.
 
-A reconcile does not start while files are staged, as `git merge` does not: abandoning it would delete
-them, and finishing it would commit them, local files included. The reason names them. When a hook refuses
+A reconcile does not start while files are staged, as `git merge` does not: finishing it would commit
+them, local files included, and `git merge --abort` would delete them. The reason names them. When a hook refuses
 Holi's own commit, `commitAll` unstages what it had staged, so that does not get in the way.
+
+Abandoning a reconcile undoes the same move (`abortMerge`), from a record kept in `.git/holi-merge`, and
+gives the conflicted files back their old text. `git merge --abort` would also delete whatever was
+staged meanwhile. A merge Holi did not open is still abandoned with `git merge --abort`.
 
 With a git older than 2.38 a pull still fast-forwards. When both sides have commits, sync pauses and
 says that git must be updated. It also pauses when the remote shares no history with this clone.

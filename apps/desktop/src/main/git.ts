@@ -589,6 +589,7 @@ interface Move {
 }
 
 const MOVE_FILE = 'holi-move'
+const OPEN_MERGE_FILE = 'holi-merge'
 const HALF_MOVED = 'A pull stopped halfway. Holi puts the files back and pulls again'
 const STOP_WAIT_MS = 10_000
 const SUBMODULE = '160000'
@@ -1165,7 +1166,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const outcome = await act()
       gitSays = outcome.stderr.split('\n')[0]!.replace(/^(?:error|fatal): /, '')
       if (outcome.ok) {
-        await removeGitFile(MOVE_FILE)
+        if (move.incoming === null) await removeGitFile(MOVE_FILE)
+        else await rename(await gitFile(MOVE_FILE), await gitFile(OPEN_MERGE_FILE))
         return null
       }
     } catch (error) {
@@ -1296,6 +1298,17 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       () => true,
       () => false,
     )
+  }
+
+  async function reopenMove(): Promise<boolean> {
+    const file = await gitFile(OPEN_MERGE_FILE)
+    const text = await readFile(file, 'utf8').catch(() => null)
+    if (text === null) return false
+    const { from, incoming } = JSON.parse(text) as Move
+    const merging = await tryGit(root, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], opts)
+    if (merging.stdout.trim() !== incoming || (await head()) !== from) return false
+    await rename(file, await gitFile(MOVE_FILE))
+    return true
   }
 
   async function settleMove({ discardConflicts = false } = {}): Promise<void> {
@@ -2050,7 +2063,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function abortMerge(): Promise<void> {
-    if (await isHalfMoved()) return settleMove({ discardConflicts: true })
+    if ((await isHalfMoved()) || (await reopenMove())) return settleMove({ discardConflicts: true })
     if (await isMerging()) await runGit(root, ['merge', '--abort'], opts)
   }
 

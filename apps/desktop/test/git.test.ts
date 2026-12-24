@@ -930,6 +930,30 @@ describe('pull', () => {
     expect(await readFile(join(ours, 'other.md'), 'utf8')).toBe('unsaved\n')
   })
 
+  it('keeps work staged during a reconcile when it is abandoned', async () => {
+    const { ours, theirs } = await pair()
+    await publish(theirs, 'other.md', 'base\n')
+    await publish(theirs, 'both.md', 'base\n')
+    await openRepo(ours).pull()
+    await publish(theirs, 'both.md', 'theirs\n')
+    await publish(theirs, 'README.md', '# Theirs\n')
+    await commitFile(ours, 'README.md', '# Ours\n')
+    const repo = openRepo(ours)
+    await repo.remerge()
+    await writeFile(join(ours, 'other.md'), 'written meanwhile\n')
+    await writeFile(join(ours, 'both.md'), 'theirs and mine\n')
+    await writeFile(join(ours, 'fresh.md'), 'new meanwhile\n')
+    await plainGit(ours, ['add', '-A'])
+
+    await repo.abortMerge()
+
+    expect(await repo.status()).toMatchObject({ merging: false, halfMoved: false })
+    expect(await readFile(join(ours, 'README.md'), 'utf8')).toBe('# Ours\n')
+    expect(await readFile(join(ours, 'other.md'), 'utf8')).toBe('written meanwhile\n')
+    expect(await readFile(join(ours, 'both.md'), 'utf8')).toBe('theirs and mine\n')
+    expect(await readFile(join(ours, 'fresh.md'), 'utf8')).toBe('new meanwhile\n')
+  })
+
   it('remerge() merges cleanly when the sides do not conflict', async () => {
     const { ours, theirs } = await pair()
     await publish(theirs, 'theirs.md', 'theirs\n')
