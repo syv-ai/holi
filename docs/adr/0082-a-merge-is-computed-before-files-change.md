@@ -31,7 +31,11 @@ For a move that git cannot finish, because a file is locked or the disk is full:
 - Record the move and undo it. Holi then has to tell a file git wrote from one a person or an agent
   wrote since, while other git commands run. It was tried, and the undo itself lost work: it replaced
   files somebody was writing, and undid a merge an agent had open.
-- Leave it. Files already replaced hold the teammate's text, and autosave commits them here.
+- Leave it. Autosave then commits what git had already deleted. When the teammate had moved a note
+  that has an unpushed edit here, the next pull takes that for a deletion made here, and the edit is
+  gone for everyone.
+- Leave what arrived, and put back only the files git deleted. That writes no path that exists, so it
+  cannot replace what somebody wrote, and it needs no record on disk.
 
 For a git without `merge-tree --write-tree` (before 2.38):
 
@@ -55,7 +59,12 @@ finished merge.
 With a git older than 2.38 a pull still fast-forwards. When both sides have commits, sync pauses and
 says that git must be updated. It also pauses when the remote shares no history with this clone.
 
-A move that git cannot finish is left as git leaves it. Holi does not undo it.
+When git cannot finish a move, Holi puts back the files it deleted (`putBackTaken`): those the move
+changes, that were there before it and are missing now. They are written elsewhere first and then
+copied, and only to a path where nothing is. This happens inside the pull, and autosave does not run
+during a pull. What did arrive stays. If a file cannot be put back, because the disk is still full or
+something else is in its place, nothing is committed, sync pauses and names it, and every later pull
+tries again first.
 
 Reconcile is not part of this. It still runs `git merge` in the tree, and abandoning it runs
 `git merge --abort`.
@@ -65,15 +74,26 @@ Reconcile is not part of this. It still runs `git merge` in the tree, and abando
 An edit saved to a file at the moment git writes that same file can still be overwritten. That is git's
 own window, and it is the same for every fast-forward.
 
-A file that cannot be replaced, because it is locked or the disk is full, stops the move halfway. The
-files before it already have the teammate's text, and autosave commits them under this person's name.
-The next pull merges them again without a conflict, since both sides have the same text. A file git had
-written only in part is committed like that, and the next pull may conflict on it or keep it short. A
-fast-forward always had this limit; a pull with commits on both sides now has it too, where `git merge`
-would have reset the tree.
+A file that cannot be replaced or made, because it is locked, its folder is read-only or the disk is
+full, stops the move halfway. The files git could write have the teammate's text, and autosave commits
+them under this person's name. The next pull merges the rest. Files moved, added or deleted by the
+teammate end up as they meant, since the old ones were put back.
+
+A file git had written only in part, or left empty on a full disk, is committed like that. It cannot be
+told from a file somebody emptied or cut short, so Holi does not replace it. The next pull may conflict
+on it or keep it short. The history has the whole text.
+
+A file somebody deletes while the move is failing comes back, as in
+[ADR 0078](0078-an-unreadable-gitignore-stops-managed-commits.md). Holi only remembers what it could
+not put back while it runs: after a restart, or when Holi itself is killed during the move, autosave
+commits those deletions.
+
+A conflict is reported only when a reconcile could start. While an uncommitted file is in its way, sync
+pauses and names both.
 
 Uncommitted edits can still be lost in a reconcile, in the way described above.
 
 Merge drivers and `.gitattributes` apply as before, and a driver may print. The merge commit runs no
 `pre-merge-commit`, `prepare-commit-msg` or `commit-msg` hook, since `git commit-tree` runs none;
-`post-merge` still runs. The commit is signed when `commit.gpgSign` is set.
+`post-merge` still runs. The commit is signed when `commit.gpgSign` is set. The settings `merge.ff`,
+`merge.log` and `rerere.autoupdate` no longer count in a pull.
