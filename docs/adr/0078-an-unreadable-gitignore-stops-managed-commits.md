@@ -54,8 +54,8 @@ dirty or the default branch cannot be verified.
 The same step turns a `.gitignore` that is a working link into a regular file with the same bytes,
 on the default branch only, and only when the link leads to a file in the vault that may be
 committed. Otherwise the copy could publish a private file.
-Seeding is unchanged here: merging into a linked file that lacks one of Holi's lines still replaces
-the link with the merged text.
+Merging into such a linked file that lacks one of Holi's lines still replaces the link with the merged
+text. Any other link stays as it is ([ADR 0080](0080-seeding-stays-inside-the-vault.md)).
 
 `commitAll` refuses while `.gitignore` is there and git cannot use it: it cannot be opened, or it is
 a folder, another special file or any link. `status` reports the same check, so sync shows as paused

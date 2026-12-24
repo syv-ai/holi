@@ -5,6 +5,7 @@ export interface SeedContribution {
   shipped: Record<string, string>
   fragments?: Record<string, readonly unknown[]>
   merge?: Record<string, MergeFile>
+  replacesLink?: readonly string[]
 }
 
 type MergeFile = (

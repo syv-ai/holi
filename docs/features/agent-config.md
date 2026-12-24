@@ -206,6 +206,14 @@ core's `.gitignore` gets its `*.local.*` line, line-wise, before anything else i
   nothing at its path): the failure goes to the console and the rest is seeded
   ([ADR 0078](../adr/0078-an-unreadable-gitignore-stops-managed-commits.md)).
 
+Seeding follows a link only to an ordinary place in the vault, for the file and for each folder above
+it. Nothing is read or written through a link that leads out of the vault or to a private place (a
+local or secret path, `.holi/state`, `.git`, `node_modules`), and a linked file whose target git
+ignores is not read. Such a link at `.claude/settings.json` becomes a file with Holi's own text, so
+the send gate stays wired; at `.gitignore` it stays, and autosave pauses. With `.claude` itself such
+a link, Holi wires nothing there, the send gate included. Each case is logged
+([ADR 0080](../adr/0080-seeding-stays-inside-the-vault.md)).
+
 **Updating skills and hooks**. A Holi release may ship newer versions; they reach a vault
 only when its user asks, with `holi skills update` or the palette's **Update skills**, or on open
 when the vault turned on `autoUpdateSkills` ([updates](updates.md)). A file that is exactly a
@@ -227,7 +235,9 @@ Any other diverged file with no recorded base is not counted, since nothing says
 is, and git is not read on every open. While there are some, the nav menu's update item
 offers Update skills ([updates](updates.md)). The seed state also records the Holi version that
 last wrote shipped files here (`release`), which `holi skills status` and Settings show. Holi's side of a hook is not kept compatible with older scripts: the update
-is how a vault gets the current ones.
+is how a vault gets the current ones. A shipped file that is a link out of the vault or to a private
+file is replaced with the shipped version. Files below a folder that is such a link are left out, and
+the summary says how many.
 
 Changing a once file's seed text reaches new vaults only. To tell existing vaults something, use a
 shipped skill (through the update), a `settings.json` key or fragment, or a file whose writer
@@ -333,7 +343,7 @@ Vault path fences and seed ownership follow [canonical path authority](../adr/00
 ## Code
 
 - `apps/desktop/src/plugins/agent/main/claude/config-dir.ts`: per-vault config dir, workspace trust, first-spawn marker
-- `apps/desktop/src/main/vault/seed/`: the seeder (`seed.ts`), `holi skills update` (`update.ts`),
+- `apps/desktop/src/main/vault/seed/`: the seeder (`seed.ts`), its file calls and link rule (`files.ts`), `holi skills update` (`update.ts`),
   every shipped version's hash (`shipped-history.json`, added to by
   `pnpm --filter @holi/desktop shipped-history` whenever a shipped file changes, which a test
   enforces),

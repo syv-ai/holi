@@ -1,15 +1,16 @@
-import { lstat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { SCRATCHPAD_PATH, vaultRelPath, VAULT_MARKER_FILE } from '@holi/shared'
-import { readIfPresent, writeAtomic } from '../vault-files'
+import { SCRATCHPAD_PATH, VAULT_MARKER_FILE } from '@holi/shared'
+import {
+  createSeedFile,
+  leadsAway,
+  leadsToFile,
+  logReplacedLink,
+  readSeedFile,
+  seedEntryExists,
+  skipLinked,
+  writeSeedFile,
+} from './files'
 import { readSeedState, recordPlugins, recordRelease, recordSeeded } from './state'
 import type { SeedContribution, SeedResult } from './types'
-
-const exists = async (root: string, rel: string): Promise<boolean> =>
-  lstat(join(root, rel)).then(
-    () => true,
-    (error: NodeJS.ErrnoException) => error.code !== 'ENOENT' && error.code !== 'ENOTDIR',
-  )
 
 function tables(contributions: readonly SeedContribution[]) {
   const owner = new Map<string, string>()
@@ -76,7 +77,7 @@ export function shippedFiles(contributions: readonly SeedContribution[]): [strin
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 async function readText(root: string, rel: string): Promise<string | null> {
-  const bytes = await readIfPresent(root, vaultRelPath(rel))
+  const bytes = await readSeedFile(root, rel)
   return bytes === null ? null : utf8.decode(bytes)
 }
 
@@ -86,20 +87,30 @@ export async function runMerges(
   pending: ReadonlySet<string> = new Set(),
 ): Promise<string[]> {
   const written: string[] = []
+  const replacesLink = new Set(contributions.flatMap((c) => c.replacesLink ?? []))
   const read = (rel: string) => readText(root, rel).catch(() => null)
-  const has = async (rel: string) => pending.has(rel) || (await read(rel)) !== null
+  const has = async (rel: string) =>
+    pending.has(rel) ||
+    (await readText(root, rel).then(
+      (text) => text !== null,
+      (error: unknown) => leadsAway(error) && leadsToFile(root, rel),
+    ))
   for (const [rel, merge] of tables(contributions).merged) {
     const fragments = contributions.flatMap((c) => c.fragments?.[rel] ?? [])
-    let onDisk: string | null
+    let onDisk: string | null = null
+    let replacing = false
     try {
       onDisk = await readText(root, rel)
     } catch (error) {
-      console.error(`[seed] ${rel} could not be read and is left as it is:`, error)
-      continue
+      replacing = replacesLink.has(rel) && leadsAway(error)
+      if (!replacing) {
+        console.error(`[seed] ${rel} could not be read and is left as it is:`, error)
+        continue
+      }
     }
     const next = await merge(onDisk, fragments, has, read)
-    if (next === null) continue
-    await writeAtomic(root, vaultRelPath(rel), next)
+    if (next === null || !(await skipLinked(() => writeSeedFile(root, rel, next)))) continue
+    if (replacing) logReplacedLink(rel)
     written.push(rel)
   }
   return written
@@ -112,38 +123,43 @@ export async function ensureSeeded(
   release?: string,
 ): Promise<SeedResult> {
   const { once, shipped } = tables(contributions)
-  const creating = !(await exists(root, VAULT_MARKER_FILE))
+  let creating = false
+  await skipLinked(async () => {
+    creating = !(await seedEntryExists(root, VAULT_MARKER_FILE))
+  })
   const baseline = (await readSeedState(root)).plugins
   const ids = [...plugins, ...shipped.map(([, , id]) => id).filter((id) => id.includes('@'))]
   const turnedOn = new Set(
     creating || baseline === undefined ? [] : ids.filter((id) => !baseline.includes(id)),
   )
-  const toShip = shipped.filter(([, , id]) => creating || turnedOn.has(id))
+  const toShip: [string, string][] = []
+  for (const [rel, content, id] of shipped) {
+    if (!creating && !turnedOn.has(id)) continue
+    await skipLinked(async () => {
+      if (!(await seedEntryExists(root, rel))) toShip.push([rel, content])
+    })
+  }
 
   const written = await runMerges(root, contributions, new Set(toShip.map(([rel]) => rel)))
 
   for (const [rel, content] of once) {
-    if (await exists(root, rel)) continue
-    if (rel !== SCRATCHPAD_PATH) {
-      await writeAtomic(root, vaultRelPath(rel), content)
+    await skipLinked(async () => {
+      if (await seedEntryExists(root, rel)) return
+      if (rel !== SCRATCHPAD_PATH) await writeSeedFile(root, rel, content)
+      else if (!(await createSeedFile(root, rel, content))) return
       written.push(rel)
-      continue
-    }
-    try {
-      await writeFile(join(root, SCRATCHPAD_PATH), content, { flag: 'wx' })
-      written.push(rel)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    }
+    })
   }
 
   let shippedAny = false
   for (const [rel, content] of toShip) {
-    if (await exists(root, rel)) continue
-    await writeAtomic(root, vaultRelPath(rel), content)
-    await recordSeeded(root, rel, content)
-    written.push(rel)
-    shippedAny = true
+    await skipLinked(async () => {
+      if (await seedEntryExists(root, rel)) return
+      await writeSeedFile(root, rel, content)
+      await recordSeeded(root, rel, content)
+      written.push(rel)
+      shippedAny = true
+    })
   }
   if (shippedAny && release !== undefined) await recordRelease(root, release)
 

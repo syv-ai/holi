@@ -1,8 +1,14 @@
-import { readFile, unlink } from 'node:fs/promises'
-import { join } from 'node:path'
-import { merge3, vaultRelPath } from '@holi/shared'
+import { merge3 } from '@holi/shared'
 import { tryGit } from '../../git'
-import { writeAtomic } from '../vault-files'
+import {
+  leadsAway,
+  logReplacedLink,
+  readSeedFile,
+  removeSeedFile,
+  seedEntryExists,
+  skipLinked,
+  writeSeedFile,
+} from './files'
 import { runMerges, shippedFiles } from './seed'
 import shippedHistory from './shipped-history.json'
 import { readSeedState, recordRelease, recordSeeded, sha256, untouched } from './state'
@@ -15,6 +21,7 @@ export interface UpdateReport {
   conflicts: string[]
   current: string[]
   deleted: string[]
+  linked: string[]
 }
 
 /** @public */
@@ -41,9 +48,21 @@ async function baseFromGit(root: string, rel: string): Promise<string | null> {
   return null
 }
 
+const readShipped = (
+  root: string,
+  rel: string,
+): Promise<{ onDisk: string | null; away: boolean }> =>
+  readSeedFile(root, rel).then(
+    (bytes) => ({ onDisk: bytes?.toString('utf8') ?? null, away: false }),
+    (error: unknown) => ({ onDisk: null, away: leadsAway(error) }),
+  )
+
+const isStaged = (root: string, rel: string, which: 'shipped' | 'base'): Promise<boolean> =>
+  readShipped(root, stagedPath(rel, which)).then(({ onDisk }) => onDisk !== null)
+
 async function removeStaged(root: string, rel: string): Promise<void> {
   for (const which of ['shipped', 'base'] as const) {
-    await unlink(join(root, stagedPath(rel, which))).catch(() => undefined)
+    await removeSeedFile(root, stagedPath(rel, which))
   }
 }
 
@@ -59,21 +78,29 @@ export async function updateShipped(
     conflicts: [],
     current: [],
     deleted: [],
+    linked: [],
   }
   const state = await readSeedState(root)
   const only = opts.only === undefined ? null : new Set(opts.only)
 
   for (const [rel, shipped] of shippedFiles(contributions)) {
     if (only !== null && !only.has(rel)) continue
-    const onDisk = await readFile(join(root, rel), 'utf8').catch(() => null)
+    if (!(await skipLinked(async () => void (await seedEntryExists(root, rel))))) {
+      report.linked.push(rel)
+      continue
+    }
+    const { onDisk, away } = await readShipped(root, rel)
     const record = state.files[rel]
     let write: string | null = null
-    const pending =
-      (await readFile(join(root, stagedPath(rel, 'shipped'))).catch(() => null)) !== null
+    const pending = await isStaged(root, rel, 'shipped')
 
-    if (onDisk === shipped) report.current.push(rel)
+    if (away) {
+      write = shipped
+      report.updated.push(rel)
+      logReplacedLink(rel)
+    } else if (onDisk === shipped) report.current.push(rel)
     else if (pending && onDisk !== null) {
-      await writeAtomic(root, vaultRelPath(stagedPath(rel, 'shipped')), shipped)
+      await writeSeedFile(root, stagedPath(rel, 'shipped'), shipped)
       await recordSeeded(root, rel, shipped)
       report.conflicts.push(rel)
       continue
@@ -96,21 +123,22 @@ export async function updateShipped(
           report.merged.push(rel)
         }
       } else {
-        await writeAtomic(root, vaultRelPath(stagedPath(rel, 'shipped')), shipped)
-        if (base !== null) await writeAtomic(root, vaultRelPath(stagedPath(rel, 'base')), base)
+        await writeSeedFile(root, stagedPath(rel, 'shipped'), shipped)
+        if (base !== null) await writeSeedFile(root, stagedPath(rel, 'base'), base)
         await recordSeeded(root, rel, shipped)
         report.conflicts.push(rel)
         continue
       }
     }
 
-    if (write !== null) await writeAtomic(root, vaultRelPath(rel), write)
+    if (write !== null) await writeSeedFile(root, rel, write)
     if (onDisk !== null || write !== null) await recordSeeded(root, rel, shipped)
     await removeStaged(root, rel)
   }
 
   await runMerges(root, contributions)
-  if (opts.release !== undefined && changedBy(report).length > 0 && report.conflicts.length === 0) {
+  const complete = report.conflicts.length === 0 && report.linked.length === 0
+  if (opts.release !== undefined && changedBy(report).length > 0 && complete) {
     await recordRelease(root, opts.release)
   }
   return report
@@ -129,7 +157,16 @@ export async function pendingShipped(
   const state = await readSeedState(root)
   const pending: string[] = []
   for (const [rel, shipped] of shippedFiles(contributions)) {
-    const onDisk = await readFile(join(root, rel), 'utf8').catch(() => null)
+    const reachable = await seedEntryExists(root, rel).then(
+      () => true,
+      () => false,
+    )
+    if (!reachable) continue
+    const { onDisk, away } = await readShipped(root, rel)
+    if (away) {
+      pending.push(rel)
+      continue
+    }
     if (onDisk === shipped) continue
     const record = state.files[rel]
     if (onDisk === null) {
@@ -137,9 +174,7 @@ export async function pendingShipped(
       continue
     }
     if (!everShipped(rel, onDisk) && (record === undefined || record.text === shipped)) continue
-    const handedOff =
-      (await readFile(join(root, stagedPath(rel, 'shipped'))).catch(() => null)) !== null
-    if (!handedOff) pending.push(rel)
+    if (!(await isStaged(root, rel, 'shipped'))) pending.push(rel)
   }
   return pending
 }
@@ -152,7 +187,8 @@ export function describeUpdate(report: UpdateReport, sessionStarted: boolean): s
   ] as const
   const done = parts.filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`)
   const conflicts = report.conflicts.length
-  if (done.length === 0 && conflicts === 0) return 'Skills are up to date.'
+  const linked = report.linked.length
+  if (done.length === 0 && conflicts === 0 && linked === 0) return 'Skills are up to date.'
   const head = done.length > 0 ? `Skills: ${done.join(', ')}.` : ''
   const tail =
     conflicts === 0
@@ -161,14 +197,18 @@ export function describeUpdate(report: UpdateReport, sessionStarted: boolean): s
         (sessionStarted
           ? ': a session is on it.'
           : ', with the new version staged beside each as a .shipped.local file.')
-  return [head, tail].filter((t) => t !== '').join(' ')
+  const skipped =
+    linked === 0
+      ? ''
+      : `${linked} not updated: ${linked === 1 ? 'its' : 'their'} folder is a link that leads out of the vault, to a private place or to nothing.`
+  return [head, tail, skipped].filter((t) => t !== '').join(' ')
 }
 
 export async function updateConflictPrompt(root: string, conflicts: string[]): Promise<string> {
   const lines: string[] = []
   for (const rel of conflicts) {
     const base = stagedPath(rel, 'base')
-    const hasBase = (await readFile(join(root, base)).catch(() => null)) !== null
+    const hasBase = await isStaged(root, rel, 'base')
     lines.push(
       `- \`${rel}\`: Holi's new version is \`${stagedPath(rel, 'shipped')}\`` +
         (hasBase ? `; the version this vault started from is \`${base}\`` : '') +

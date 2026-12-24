@@ -163,6 +163,7 @@ export const claudeSeed: SeedContribution = {
   once: folder.once,
   shipped: folder.shipped,
   fragments: { [SETTINGS]: [AGENT_SETTINGS] },
+  replacesLink: [SETTINGS],
   merge: {
     [SETTINGS]: async (existing, fragments, has, read) => {
       const all = fragments as SettingsFragment[]

@@ -1986,10 +1986,12 @@ describe('ActiveVault — sync', () => {
       expect(await committed(dir, 'mine.md')).toBe(true)
     })
 
-    it.each(['outside', 'private'])('does not copy a file that is %s', async (where) => {
+    it.each(['outside', 'private', 'ignored'])('does not copy a file that is %s', async (where) => {
       const { dir, active } = await vault()
       await active.close()
-      const target = where === 'outside' ? join(await tmp('outside-'), 'key') : join(dir, '.env')
+      const folder = where === 'outside' ? await tmp('outside-') : dir
+      const target = join(folder, where === 'private' ? '.env' : 'target')
+      if (where === 'ignored') await writeFile(join(dir, '.git', 'info', 'exclude'), 'target\n')
       await writeFile(target, 'secret\n')
       await symlink(target, join(dir, '.gitignore'))
 

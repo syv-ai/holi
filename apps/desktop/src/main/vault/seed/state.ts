@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { compareVersions, vaultRelPath } from '@holi/shared'
-import { writeAtomic } from '../vault-files'
+import { compareVersions } from '@holi/shared'
+import { readSeedFile, skipLinked, writeSeedFile } from './files'
 
 /** @public */
 export const SEED_STATE_FILE = '.holi/state/seed-state.local.json'
@@ -25,7 +23,10 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
 export async function readSeedState(root: string): Promise<SeedState> {
-  const text = await readFile(join(root, SEED_STATE_FILE), 'utf8').catch(() => null)
+  const text = await readSeedFile(root, SEED_STATE_FILE).then(
+    (bytes) => bytes?.toString('utf8') ?? null,
+    () => null,
+  )
   const state: SeedState = { files: {} }
   if (text === null) return state
   let parsed: unknown
@@ -50,7 +51,9 @@ export async function readSeedState(root: string): Promise<SeedState> {
 }
 
 async function writeSeedState(root: string, state: SeedState): Promise<void> {
-  await writeAtomic(root, vaultRelPath(SEED_STATE_FILE), JSON.stringify(state, null, 2) + '\n')
+  await skipLinked(() =>
+    writeSeedFile(root, SEED_STATE_FILE, JSON.stringify(state, null, 2) + '\n'),
+  )
 }
 
 export async function recordSeeded(root: string, rel: string, content: string): Promise<void> {
