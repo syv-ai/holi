@@ -121,7 +121,7 @@ async function harness() {
           origins.delete(origin)
         }
       },
-      onSnapshot: (listener) => {
+      onSnapshot: (listener: Parameters<PluginCtx['onSnapshot']>[0]) => {
         snapshotListener = listener as (snapshot: unknown) => void
         return () => {}
       },
