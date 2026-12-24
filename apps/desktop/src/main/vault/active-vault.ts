@@ -10,7 +10,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
-import { isIndexLockError, openRepo } from '../git'
+import { PullRefusedError, isIndexLockError, openRepo } from '../git'
 import { errorText, type ActivityWrite } from '../activity/log'
 import {
   installGitHook,
@@ -557,14 +557,13 @@ export async function openActiveVault(args: {
         }
       }
 
-      let fastForwardOnly = false
       if (status.dirty) {
         await maybeCommit(true)
         status = await args.repo.status().catch(() => null)
         const held = new Set(heldBack.map((f) => f.path))
         if (status === null) return null
-        fastForwardOnly = status.commitBlockedReason !== undefined
-        if (!fastForwardOnly && status.dirtyPaths.some((p) => !held.has(p))) return null
+        if (status.commitBlockedReason === undefined && status.dirtyPaths.some((p) => !held.has(p)))
+          return null
       }
 
       status = await args.repo.status().catch(() => null)
@@ -574,7 +573,7 @@ export async function openActiveVault(args: {
       }
       syncing = 'pulling'
       await refreshState()
-      const result = await args.repo.pull({ fastForwardOnly })
+      const result = await args.repo.pull()
       offline = false
       noteSynced()
       const held = new Set(heldBack.map((f) => f.path))
@@ -603,7 +602,7 @@ export async function openActiveVault(args: {
         log(
           'git',
           'error',
-          `Merge conflict in ${result.paths.length} file${result.paths.length === 1 ? '' : 's'}; merge aborted`,
+          `Merge conflict in ${result.paths.length} file${result.paths.length === 1 ? '' : 's'}; nothing was merged`,
           result.paths.join('\n'),
         )
       }
@@ -626,7 +625,11 @@ export async function openActiveVault(args: {
       const text = errorText(err)
       if (text !== lastError) log('git', 'warn', 'Pull failed', text)
       lastError = text
-      if (!isIndexLockError(err)) {
+      if (err instanceof PullRefusedError) {
+        offline = false
+        pullRefused = text
+        noteFailure()
+      } else if (!isIndexLockError(err)) {
         offline = true
         noteFailure('network')
       }

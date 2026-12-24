@@ -652,8 +652,9 @@ Runtime availability does not grant display authority. Agent-driven opens and sc
 - **Auto-push** sends them within seconds; quit commits and pushes every active vault.
 - **Managed sync is restricted to the verified repository default branch.** Unsafe or unknown branch state pauses without rewriting local work; see [ADR 0022](adr/0022-default-branch-sync-safety.md).
 - **Auto-pull merges, never rebases.**
-- **A conflicting merge is aborted** at once, and the user may hand it to that vault's
-  agent to reconcile.
+- **A pull computes its merge before any file changes**, so a conflicting one never reaches the
+  tree, and the user may hand it to that vault's agent to reconcile. See
+  [ADR 0082](adr/0082-a-merge-is-computed-before-files-change.md).
 - **Removing a vault** stops only that vault; quitting Holi stops all active vaults.
 
 The file tree is a walk plus a watcher. Folders are real directories. A file with the
