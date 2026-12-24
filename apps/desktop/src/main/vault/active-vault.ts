@@ -578,12 +578,18 @@ export async function openActiveVault(args: {
       offline = false
       noteSynced()
       const held = new Set(heldBack.map((f) => f.path))
-      const inTheWay = result.kind === 'conflict' ? (result.overwrites ?? []) : []
-      const stuck = inTheWay.filter((p) => held.has(p))
-      pullRefused =
-        stuck.length === 0
-          ? null
-          : `cannot pull: held back as too large, and changed on the remote: ${stuck.join(', ')}`
+      const refused: Partial<Extract<PullResult, { kind: 'conflict' }>> =
+        result.kind === 'conflict' ? result : {}
+      const tooLarge = (refused.overwrites ?? []).filter((p) => held.has(p))
+      const refusals: [string, string[]][] = [
+        ['held back as too large, and changed on the remote', tooLarge],
+        ['kept only on this computer, and added on the remote', refused.localOnly ?? []],
+        ['deleted here but not committed, and changed on the remote', refused.deletedHere ?? []],
+      ]
+      const reasons = refusals
+        .filter(([, files]) => files.length > 0)
+        .map(([why, files]) => `${why}: ${files.join(', ')}`)
+      pullRefused = reasons.length === 0 ? null : `cannot pull: ${reasons.join('; ')}`
       if (pullRefused !== null) {
         lastError = pullRefused
         noteFailure()
