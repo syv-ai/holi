@@ -6,7 +6,7 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import { ChevronDown, Ellipsis, Play, Plus, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { activeRemoteAtom, cn } from '@/plugin-api'
-import { cronOfTrigger } from '@holi/shared'
+import { cronOfTrigger, runRuleReasonText } from '@holi/shared'
 import { HoliPicker } from './holi-picker'
 import { schedulesCap, type ScheduleSummary } from './schedules-cap'
 import { automationsFaultAtom, selectAutomationAtom } from './state'
@@ -300,7 +300,7 @@ export function AutomationEditor({
         )}
         {(error ?? (summary?.status === 'invalid' ? summary.error : undefined)) !== undefined && (
           <p role="alert" className="text-sm text-destructive">
-            {error ?? summary?.error}
+            {runRuleReasonText(error ?? summary?.error ?? '')}
           </p>
         )}
       </div>

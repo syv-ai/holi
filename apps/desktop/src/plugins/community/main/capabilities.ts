@@ -11,6 +11,7 @@ import {
   PLUGIN_PINS_DIR,
   pluginPinPath,
   resolvePlugins,
+  shownIdentifier,
   vaultRelPath,
   type PluginInfo,
   type PluginManifest,
@@ -214,7 +215,10 @@ function rowOf(
     ...(manifest.folder === undefined ? {} : { folder: manifest.folder }),
     status,
     on,
-    sidebar: manifest.sidebar,
+    sidebar: manifest.sidebar && {
+      ...manifest.sidebar,
+      label: shownIdentifier(manifest.sidebar.label) || id,
+    },
     agent: manifest.agent,
     running: on && status === 'ready',
     pin:

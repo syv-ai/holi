@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { JOB_ENV, ownedProcessDrain } from '../../../main/plugin-api'
+import { vaultSandbox } from '@holi/shared'
 import type { CapabilityContext } from '../../../main/capabilities/registry'
 import { markPosixNonAdmission } from '../../../main/posix-ownership-journal'
 import { codexProvider, fenceArgs, jobArgs, readJobEvent } from '../main/codex'
@@ -23,13 +24,7 @@ import { createFencedSessions } from '../main/host/fenced'
 import { activationOwnership } from '../main/host/ownership'
 import type { Fence } from '../main/host/pty-sessions'
 import { agentCapabilities, scopeRules } from '../main/host/capabilities'
-import {
-  createJobs,
-  inWriteScope,
-  takenMessage,
-  vaultSandbox,
-  type JobScope,
-} from '../main/host/jobs'
+import { createJobs, inWriteScope, takenMessage, type JobScope } from '../main/host/jobs'
 import { createManagedTurnBrackets, createTurnCoordinator } from '../main/host/turn-coordinator'
 import type { SessionSummary } from '../main/claude/listing'
 import type { AgentProvider, JobRun, JobsProvider } from '../main/provider'
