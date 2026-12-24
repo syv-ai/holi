@@ -64,6 +64,8 @@ export interface PathClaim {
   normalize?(text: string): string
 }
 
+type NewPromptResult = { ok: true; prompt: string } | { ok: false; message: string }
+
 export interface Surface {
   kind: string
   label: string | ((id?: string) => string)
@@ -76,6 +78,10 @@ export interface Surface {
   preview?: (remote: string, id: string) => Promise<string | null>
   previewVersions?: Atom<Readonly<Record<string, number>>>
   refreshPreview?: WritableAtom<null, [id: string], Promise<void>>
+  newPrompt?: {
+    maxLength: number
+    make(remote: string, ask: { parent: string; ask: string }): Promise<NewPromptResult>
+  }
   archived?: Atom<readonly string[]>
   archive?: WritableAtom<null, [{ id: string; archived: boolean }], Promise<void>>
   headerActions?: ComponentType<{ id?: string }>

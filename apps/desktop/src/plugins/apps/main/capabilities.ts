@@ -26,7 +26,7 @@ import {
   type BundleCommit,
 } from './grants'
 import { readAppLog, writeAppLog } from './log'
-import { initAppOp, openAppOp } from './ops'
+import { initAppOp, newAppPromptOp, openAppOp, type NewAppPromptResult } from './ops'
 import { bundleStamp, type AppPreviews } from './previews'
 import { storeCheck, storeDelete, storeGet, storeList, storePut } from './store'
 
@@ -406,6 +406,20 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
     },
     text: ({ bundle, entries }) =>
       entries.length === 0 ? `nothing in ${bundle}'s log` : entries.join('\n'),
+  }),
+
+  'apps.newPrompt': cap({
+    doors: ['ui'],
+    params: (raw) => {
+      const p = paramsObject(raw)
+      const text = (key: string): string => {
+        const value = p[key]
+        if (typeof value !== 'string') throw new CapabilityError('BAD_REQUEST', `${key} is text`)
+        return value
+      }
+      return { parent: text('parent'), ask: text('ask') }
+    },
+    run: (ctx, args): Promise<NewAppPromptResult> => newAppPromptOp(ctx.root, args),
   }),
 
   'apps.init': cap({

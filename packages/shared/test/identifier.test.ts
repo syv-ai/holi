@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { isWholeIdentifier, quoteExactIdentifier, quoteIdentifier } from '../src/untrusted'
+import {
+  isWholeIdentifier,
+  quoteExactIdentifier,
+  quoteIdentifier,
+  showsNothing,
+} from '../src/untrusted'
 
 describe('quoteIdentifier', () => {
   const told = (id: string) => JSON.parse(quoteIdentifier(id)) as string
@@ -51,6 +56,13 @@ describe('quoteExactIdentifier', () => {
     const quoted = quoteExactIdentifier(id)
     expect(quoted).not.toMatch(/[\p{C}\p{Zl}\p{Zp}]/u)
     expect(quoted.slice(1, -1).replace(/\\./g, '')).not.toContain('"')
+  })
+})
+
+describe('showsNothing', () => {
+  it('uses the identifier display rules to find text with no visible content', () => {
+    expect(showsNothing(' \u200b\u2060\ufeff ')).toBe(true)
+    expect(showsNothing('\u200b a \u200b')).toBe(false)
   })
 })
 

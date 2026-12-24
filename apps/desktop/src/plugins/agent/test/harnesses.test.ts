@@ -723,6 +723,15 @@ describe('provider selection', () => {
     expect(started).toEqual(['gone'])
   })
 
+  it('starts on the default agent main reads when the start names none', async () => {
+    const { table, started } = caps([claude, custom])
+    const entry = table['agent.start']
+    await entry.run(ctx, entry.params({ prompt: 'Go' }))
+    expect(started).toEqual(['aider'])
+    await entry.run(ctx, entry.params({ prompt: 'Go', provider: 'claude' }))
+    expect(started).toEqual(['aider', 'claude'])
+  })
+
   it('does not run a custom or removed default on Claude Code through agent.launch', async () => {
     const { table, started } = caps([claude, custom])
     const entry = table['agent.launch']
