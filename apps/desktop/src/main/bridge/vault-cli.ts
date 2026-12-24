@@ -4,6 +4,7 @@ import { isRemote } from '@holi/shared'
 import { installHoliCli } from './cli'
 import { publishCliEndpoint, type CliEndpoint } from './cli-endpoint'
 import { installNodeFallback } from './node-fallback'
+import type { SendConsent } from '../capabilities/registry'
 import type { BridgeServer } from './server'
 
 export function createVaultCliInstallations(
@@ -32,7 +33,7 @@ export function createVaultCliInstallations(
     }
   }
 
-  async function prepare(remote: string, asks: boolean) {
+  async function prepare(remote: string, consent: SendConsent) {
     const port = bridge.port()
     if (port === null) throw new Error('vault CLI bridge is not listening')
     const segments = remote
@@ -40,7 +41,7 @@ export function createVaultCliInstallations(
       .split('/')
       .map((segment) => Buffer.from(segment, 'utf8').toString('hex'))
     let dir = userDataDir
-    for (const segment of ['vault-cli', ...segments, ...(asks ? [] : ['unasked'])]) {
+    for (const segment of ['vault-cli', ...segments, ...(consent === 'hook' ? [] : [consent])]) {
       dir = join(dir, segment)
       await privateDirectory(dir)
     }
@@ -52,7 +53,11 @@ export function createVaultCliInstallations(
       await installHoliCli(dir, process.platform, { descriptorPath, binDir })
       await installNodeFallback(dir, execPath)
       if (closed) throw new Error('vault CLI installations are disposed')
-      endpoint = await publishCliEndpoint(descriptorPath, port, bridge.tokenForVault(remote, asks))
+      endpoint = await publishCliEndpoint(
+        descriptorPath,
+        port,
+        bridge.tokenForVault(remote, consent),
+      )
       if (closed) throw new Error('vault CLI installations are disposed')
       endpoints.add(endpoint)
       return binDir
@@ -63,13 +68,13 @@ export function createVaultCliInstallations(
   }
 
   return {
-    forRemote(remote: string, asks = true): Promise<string> {
+    forRemote(remote: string, consent: SendConsent = 'hook'): Promise<string> {
       if (closed) return Promise.reject(new Error('vault CLI installations are disposed'))
       if (!isRemote(remote)) return Promise.reject(new Error('invalid vault remote'))
-      const key = `${asks}\0${remote.toLowerCase()}`
+      const key = `${consent}\0${remote.toLowerCase()}`
       let installation = pending.get(key)
       if (!installation) {
-        installation = prepare(remote, asks).catch((error) => {
+        installation = prepare(remote, consent).catch((error) => {
           pending.delete(key)
           throw error
         })

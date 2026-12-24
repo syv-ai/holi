@@ -117,7 +117,7 @@ it.each(['stop', 'stopAll', 'settings', 'snapshot', 'joined-stop', 'joined-setti
       },
       route: () => () => {},
       binDir: () => dir,
-      unaskedBinDir: async () => dir,
+      consentBinDir: async () => dir,
       githubToken: () => null,
       frameOrigin: () => () => {},
       notify: () => false,

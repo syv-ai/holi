@@ -119,8 +119,10 @@ that folder alone, not from one above it, and a worktree has its own.
   the vault's files applies as well. A Codex job reaches no `holi` command
   ([ADR 0061](0061-a-run-is-told-only-the-commands-its-agent-reaches.md)).
 - An agent that does not declare `asksFirst` in `provider.ts`, which is Pi and any agent a person
-  added, gets a second credential in a folder of its own (`unasked`). Main refuses these commands
-  from it whatever the vault's files say. It can prepare a draft, and the person sends it.
+  added, gets a second credential in a folder of its own (`none`). Main refuses these commands
+  from it whatever the vault's files say. It can prepare a draft, and the person sends it. In a Pi
+  terminal session Holi asks in Pi itself, and a command the person said yes to is accepted
+  ([ADR 0084](0084-pi-asks-through-holis-extension.md)).
 
 **The refusal is the command's error.** It says what is missing, names the file, gives the step that
 puts it right and says that the person can send from Mail. Nothing appears on screen.

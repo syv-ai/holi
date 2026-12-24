@@ -9,7 +9,7 @@ import {
 } from '@holi/shared'
 import type { BrowserWindow } from 'electron'
 import type { AppDoor, AppDoorOpener } from '../capabilities/dispatch'
-import type { CapabilityRegistry } from '../capabilities/registry'
+import type { CapabilityRegistry, SendConsent } from '../capabilities/registry'
 import type {
   AppCtx,
   AppFrameLeases,
@@ -58,7 +58,7 @@ export interface PluginHostDeps {
   route(path: string, route: BridgeRoute, remote: string): () => void
   privateRoute?(path: string, handler: PrivateRouteHandler, signal: AbortSignal): PrivateRouteLease
   binDir(remote: string): string | Promise<string>
-  unaskedBinDir(remote: string): Promise<string>
+  consentBinDir(remote: string, consent: SendConsent): Promise<string>
   githubToken(): string | null
   issueSubscriptionDisplayOwner?(input: {
     remote: string
@@ -587,7 +587,11 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         return lease
       },
       binDir: () => resolvedBinDir,
-      unaskedBinDir: () => deps.unaskedBinDir(remote),
+      consentBinDir: (consent) => deps.consentBinDir(remote, consent),
+      toolGates: () =>
+        deps.plugins.flatMap((p) =>
+          state.started.some((s) => s.id === p.info.id) ? (p.toolGates ?? []) : [],
+        ),
       githubToken: deps.githubToken,
       frameOrigin: (origin) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)

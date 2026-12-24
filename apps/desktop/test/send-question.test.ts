@@ -50,7 +50,7 @@ let configDirs: { holi: string; person: string }
 let server: BridgeServer
 let machine: CliEndpoint
 let host: CapabilityHost
-let agent: { asks: string; unasked: string }
+let agent: { asks: string; unasked: string; answered: string }
 let sent: string[]
 let accepts: ReturnType<typeof vi.fn<AcceptsSettings>>
 
@@ -140,8 +140,13 @@ beforeEach(async () => {
     JSON.parse(await readFile(join(binDir, '../cli-endpoint.json'), 'utf8')).token as string
   const clis = createVaultCliInstallations(dir, server, process.execPath)
   const asks = await clis.forRemote(REMOTE)
-  const unasked = await clis.forRemote(REMOTE, false)
-  agent = { asks: await tokenOf(asks), unasked: await tokenOf(unasked) }
+  const unasked = await clis.forRemote(REMOTE, 'none')
+  const answered = await clis.forRemote(REMOTE, 'answered')
+  agent = {
+    asks: await tokenOf(asks),
+    unasked: await tokenOf(unasked),
+    answered: await tokenOf(answered),
+  }
 })
 
 afterEach(async () => {
@@ -234,6 +239,12 @@ describe('in a vault where the question is in place', () => {
     const read = ['google', 'api', 'GET', 'gmail/v1/users/me/drafts']
     const draft = ['google', 'draft', '--to', 'ada@syv.ai', '--subject', 'Hi']
     for (const argv of [read, draft]) expect((await holi(argv, agent.unasked)).status).toBe(200)
+  })
+
+  it('a command the person answered for passes, whatever the vault files say', async () => {
+    await settings(unwire)
+    await refused(SEND, agent.asks)
+    expect((await holi(SEND, agent.answered)).status).toBe(200)
   })
 
   it('settings the agent accepts count, also ones Holi does not know', async () => {
@@ -642,7 +653,7 @@ it('a check that cannot answer refuses', async () => {
   const ask = sendQuestion(async () => {
     throw new Error('stopped')
   })
-  const caller = { asks: true, inHoliSession: true, cwd: root }
+  const caller = { consent: 'hook' as const, inHoliSession: true, cwd: root }
   await expect(ask({ caller }, 'send')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   await expect(ask({}, 'send')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 })

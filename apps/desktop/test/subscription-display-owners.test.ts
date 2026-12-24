@@ -114,7 +114,7 @@ describe('plugin display owner registration', () => {
       },
       route: () => () => {},
       binDir: () => '/holi/bin',
-      unaskedBinDir: async () => '/holi/bin',
+      consentBinDir: async () => '/holi/bin',
       githubToken: () => null,
       frameOrigin: () => () => {},
       notify: () => false,

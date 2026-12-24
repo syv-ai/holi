@@ -984,7 +984,7 @@ async function hostRig(before?: (root: string) => Promise<void>) {
     },
     route: () => () => {},
     binDir: () => root,
-    unaskedBinDir: async () => root,
+    consentBinDir: async () => root,
     githubToken: () => null,
     frameOrigin: () => () => {},
     notify: () => false,

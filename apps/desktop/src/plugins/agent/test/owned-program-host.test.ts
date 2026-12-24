@@ -397,7 +397,7 @@ async function rig() {
     openAppDoor: capabilities.openAppDoor,
     route: (path, route, remote) => bridge.route(path, route, remote),
     binDir: () => userData,
-    unaskedBinDir: async () => userData,
+    consentBinDir: async () => userData,
     githubToken: () => null,
     frameOrigin: () => () => {},
     notify: () => false,

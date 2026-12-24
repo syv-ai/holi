@@ -163,6 +163,7 @@ function hasEffectiveSessionSelector(args: readonly string[], id: string) {
 export interface PiProviderDeps {
   resolveBin?: () => string | null
   env?: () => Readonly<Record<string, string>>
+  askFirst?: () => string | undefined
 }
 
 export function piCommand(deps: PiProviderDeps = {}) {
@@ -216,6 +217,8 @@ export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
         .join('\n\n')
       const skills = opts.fence === undefined ? vaultSkills(target.root) : undefined
       if (skills !== undefined) args.push('--skill', skills)
+      const askFirst = opts.fence === undefined ? deps.askFirst?.() : undefined
+      if (askFirst !== undefined) args.push('--extension', askFirst)
       args.push('--append-system-prompt', supplements)
       if (opts.prompt !== undefined && opts.prompt.trim() !== '') args.push('--', opts.prompt)
       return {

@@ -8,7 +8,7 @@ import type {
   VaultSnapshot,
 } from '@holi/shared'
 import type { AppDoor, AppDoorOpener } from './capabilities/dispatch'
-import type { CapabilityTable } from './capabilities/registry'
+import type { CapabilityTable, SendConsent } from './capabilities/registry'
 import type { SeedContribution } from './vault/seed/types'
 import type { PrivateRouteHandler, PrivateRouteLease, Route } from './bridge/server'
 import type { UiReport } from './capabilities/services'
@@ -118,7 +118,8 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   route(path: string, route: BridgeRoute): () => void
   privateRoute(path: string, handler: PrivateRouteHandler): PrivateRouteLease
   binDir(): string
-  unaskedBinDir(): Promise<string>
+  consentBinDir(consent: SendConsent): Promise<string>
+  toolGates(): readonly ToolGate[]
   githubToken(): string | null
   frameOrigin(origin: string): () => void
   pauseSync(reason: string, options?: SyncHoldOptions): () => void
@@ -176,8 +177,16 @@ export interface QuitQuestion {
   detail: string
 }
 
+export interface ToolGate {
+  id: string
+  matchers: readonly string[]
+  script: string
+  instead: string
+}
+
 export interface MainPlugin {
   info: PluginInfo
+  toolGates?: readonly ToolGate[]
   seed?: SeedContribution
   schemes?: readonly PluginScheme[]
   claims?: readonly SnapshotClaim[]

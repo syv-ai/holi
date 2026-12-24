@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { resolve as resolvePath } from 'node:path'
 import { realpath } from 'node:fs/promises'
 import type { Dispatch } from '../capabilities/dispatch'
-import type { CliCommand } from '../capabilities/registry'
+import type { CliCommand, SendConsent } from '../capabilities/registry'
 import { CapabilityError } from '../capabilities/error'
 import { refusalText, resolveArgv, runScript } from './cli'
 import { SPILL_BYTES, spillNotice, spillOutput } from './spill'
@@ -54,7 +54,7 @@ export interface BridgeServer {
   start(port?: number): Promise<void>
   stop(): Promise<void>
   port(): number | null
-  tokenForVault(remote: string, asks?: boolean): string
+  tokenForVault(remote: string, consent?: SendConsent): string
   route(path: string, route: Route, remote?: string): () => void
   privateRoute(path: string, handler: PrivateRouteHandler, signal?: AbortSignal): PrivateRouteLease
 }
@@ -85,7 +85,7 @@ function commandSucceeded(commands: readonly CliCommand[], name: string, value: 
 
 export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
   const log = deps.log ?? ((msg: string) => console.log(`[bridge] ${msg}`))
-  const tokens = new Map<string, { remote: string; asks: boolean }>()
+  const tokens = new Map<string, { remote: string; consent: SendConsent }>()
   const vaultTokens = new Map<string, string>()
   type RouteLease = { route: Route }
   const routes = new Map<string, RouteLease>()
@@ -109,7 +109,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     remote: string,
     body: string,
     machine: boolean,
-    asks: boolean,
+    consent: SendConsent,
   ): Promise<Reply> {
     const cli = deps.cli!
     const form = new URLSearchParams(body)
@@ -289,7 +289,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     try {
       const result = await cli.dispatch({
         door: 'cli',
-        caller: { asks, inHoliSession: !machine, cwd: form.get('cwd') },
+        caller: { consent, inHoliSession: !machine, cwd: form.get('cwd') },
         remote: targetRemote,
         name: request.name,
         params: request.params,
@@ -405,7 +405,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     pathname: string,
     remote: string,
     machine: boolean,
-    asks: boolean,
+    consent: SendConsent,
   ): RouteLease | undefined => {
     const exact = scopedRoutes.get(remote)?.get(pathname) ?? routes.get(pathname)
     if (exact !== undefined) return exact
@@ -413,7 +413,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     return {
       route: {
         body: 'text',
-        handle: (remote, _query, body) => runCli(remote, body, machine, asks),
+        handle: (remote, _query, body) => runCli(remote, body, machine, consent),
       },
     }
   }
@@ -513,7 +513,12 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
       return
     }
     const remote = vault?.remote ?? ''
-    const route = routeFor(url.pathname, remote, machineAuth, vault?.asks ?? machineAuth)
+    const route = routeFor(
+      url.pathname,
+      remote,
+      machineAuth,
+      vault?.consent ?? (machineAuth ? 'hook' : 'none'),
+    )
     if (route === undefined) {
       req.resume()
       res.writeHead(404).end()
@@ -558,13 +563,13 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
   }
 
   return {
-    tokenForVault(remote, asks = true) {
-      const key = `${asks}\0${remote}`
+    tokenForVault(remote, consent = 'hook') {
+      const key = `${consent}\0${remote}`
       let token = vaultTokens.get(key)
       if (token === undefined) {
         token = randomBytes(16).toString('hex')
         vaultTokens.set(key, token)
-        tokens.set(token, { remote, asks })
+        tokens.set(token, { remote, consent })
       }
       return token
     },
