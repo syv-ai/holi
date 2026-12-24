@@ -1,6 +1,6 @@
 # 0076: How its program ended decides a job's outcome
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 
 ## Context
@@ -35,8 +35,9 @@ queued follow-ups and leaves the outcome as it is, and the job takes a follow-up
 
 The turn coordinator owns the recording from there. Leaving the vault stops a job that is
 still running and lets one that is recording use up its five seconds, then drops a record that is
-still outstanding and asks for no further commit for it. It waits only for a history write that has begun, since one that
-ran on could recreate the folder of a removed vault. A commit the record had already asked for is
+still outstanding and asks for no further commit for it. It waits for a history write or
+snapshot already in progress, since either can issue work against a removed vault. A commit the
+record had already asked for is
 left to the vault, which waits for its running commit before it closes. That commit may still be
 queued behind another one, and then runs its own round first.
 

@@ -121,6 +121,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
   const pending = new Map<Promise<unknown>, readonly Turn[]>()
   const finalizationFailures: { error: unknown; owners: readonly Turn[] }[] = []
   const unrecorded = new Set<Turn>()
+  const snapshots = new Set<Promise<string | null | undefined>>()
   let closed = false
   function track<T>(promise: Promise<T>, owners: readonly Turn[]): Promise<T> {
     pending.set(promise, owners)
@@ -137,6 +138,20 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     owners.some((turn) => !turn.teardownIgnores)
   const teardownWaitsFor = (): Promise<unknown>[] =>
     [...pending].flatMap(([promise, owners]) => (holdsTeardown(owners) ? [promise] : []))
+
+  function takeSnapshot(root: string): Promise<string | null | undefined> {
+    if (closed || deps.snapshot === undefined) return Promise.resolve(undefined)
+    let operation: Promise<string | null>
+    try {
+      operation = deps.snapshot(root)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+    let tracked: Promise<string | null | undefined>
+    tracked = Promise.resolve(operation).finally(() => snapshots.delete(tracked))
+    snapshots.add(tracked)
+    return tracked
+  }
 
   function tellEnded(turn: Turn): void {
     if (turn.told) return
@@ -164,7 +179,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       (!turn.continued && (turn.recording?.signal.aborted || turn.history?.signal?.aborted))
     )
       return
-    const tree = await deps.snapshot?.(vault.root).catch(() => null)
+    const tree = await takeSnapshot(vault.root).catch(() => null)
     if (head === null || tree !== head) turn.overlapped = true
   }
 
@@ -217,7 +232,8 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     await turn.basePending
     if (deps.turnLogFor === undefined || turn.base === null) return null
     turn.history?.signal?.throwIfAborted()
-    const snapshot = await deps.snapshot?.(vault.root)
+    const snapshot = await takeSnapshot(vault.root)
+    if (closed) return null
     if (snapshot == null && turn.managed)
       throw new Error(`Could not snapshot the working tree for ${turn.sessionId}.`)
     const end = snapshot ?? (await turn.finalize(() => vault.head()))
@@ -474,6 +490,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       } finally {
         if (timer !== undefined) clearTimeout(timer)
       }
+      while (snapshots.size > 0) await Promise.allSettled([...snapshots])
       const failures = new Set(
         finalizationFailures.flatMap(({ error, owners }) => (holdsTeardown(owners) ? [error] : [])),
       )

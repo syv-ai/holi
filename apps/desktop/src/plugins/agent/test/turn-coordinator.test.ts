@@ -371,6 +371,34 @@ describe('a turn that ended before it was recorded', () => {
     }
   }
 
+  it('drains an admitted snapshot before teardown and skips its late record', async () => {
+    let enterSnapshot!: () => void
+    let finishSnapshot!: (sha: string) => void
+    const snapshotStarted = new Promise<void>((resolve) => (enterSnapshot = resolve))
+    const snapshot = new Promise<string>((resolve) => (finishSnapshot = resolve))
+    const r = unrecordedRig({
+      snapshot: async () => {
+        enterSnapshot()
+        return snapshot
+      },
+    })
+    const ending = r.run('a')
+    r.run('b')
+    await ending.settle(Promise.resolve())
+    await snapshotStarted
+
+    let drained = false
+    const draining = r.coordinator.drain().then(() => {
+      drained = true
+    })
+    await flush()
+    expect(drained).toBe(false)
+
+    finishSnapshot('tree')
+    await draining
+    expect(r.appended).toEqual([])
+  })
+
   it('is recorded once when its commit lands late, and told once', async () => {
     const r = unrecordedRig()
     await r.late('a')
