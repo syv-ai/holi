@@ -608,7 +608,7 @@ describe('activation-owned inbox writes', () => {
   })
 })
 
-it('offers no session to open on a notice from a run the Pi launcher started', async () => {
+it('keeps the Pi job as the notice target even though it has no terminal', async () => {
   const { enter, call, runCall, userData } = await rig(undefined, undefined, true)
   const bin = join(userData, 'pi-notice-fixture')
   await writeFile(
@@ -641,7 +641,7 @@ process.stdin.resume()
     entries: { title: string; session?: string }[]
   }
   expect(Object.fromEntries(entries.map(({ title, session }) => [title, session]))).toEqual({
-    'From Pi': undefined,
+    'From Pi': run.sessionId,
     'From Claude Code': 'abc12345',
   })
 })

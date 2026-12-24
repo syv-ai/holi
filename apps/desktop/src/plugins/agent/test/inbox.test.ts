@@ -232,7 +232,7 @@ describe('needs-you', () => {
 describe('holi agent notify', () => {
   const NOW = new Date(T0)
 
-  async function notify(raw: Record<string, unknown>, live: boolean, opensNothing?: string) {
+  async function notify(raw: Record<string, unknown>, live: boolean) {
     const root = await mkdtemp(join(tmpdir(), 'holi-inbox-'))
     const raised: unknown[] = []
     const caps = inboxCapabilities({
@@ -243,7 +243,6 @@ describe('holi agent notify', () => {
         seen: async () => ({ entries: [], unread: 0 }),
       },
       liveRemote: () => (live ? 'syv-ai/notes' : null),
-      ...(opensNothing === undefined ? {} : { opensNothing: (id: string) => id === opensNothing }),
       now: () => NOW,
     })
     const ctx = {
@@ -261,10 +260,11 @@ describe('holi agent notify', () => {
     }
   }
 
-  it('records no session for a run that has no terminal to open', async () => {
+  it('keeps the session target on a notice without a document path', async () => {
     const notice = { title: 'T', line: 'L', session: '0a1b2c3d' }
-    expect((await notify(notice, true, '0a1b2c3d')).raised).toEqual([{ title: 'T', line: 'L' }])
-    expect((await notify(notice, true, 'ffff0000')).raised).toEqual([notice])
+    expect((await notify(notice, true)).raised).toEqual([notice])
+    const other = { ...notice, session: 'ffff0000' }
+    expect((await notify(other, true)).raised).toEqual([other])
   })
 
   it('accepts every generated Holi session id and keeps the target through persistence and click', async () => {

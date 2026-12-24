@@ -108,12 +108,10 @@ so the first is not expected on either.
 Claude Code and Pi (`NAMES_ITS_RUNS` in `holis/main/holis.ts`). ADR 0059 refused it for Claude
 Code only, because a Pi run could name none. On any other agent it is taken as before.
 
-**A notice records no session that has no terminal.** `agent.notify` leaves the session off a
-notice whose session is a Pi run of this activation (`opensNothing`, answered by the Pi
-launcher's `ran`), so the Inbox row is not offered as something to open, as before this change.
-The write is the clean side: the entry is kept on disk, and after a restart nothing remembers
-that an id was a Pi run's. `agent.open`, `agent.message`, `agent.respawn` and `agent.duplicate`
-ask the same `ran`, which also knows a run that has left the session list, and so hand no Pi
+**A Pi notice retains its job id.** Dropping it would break Inbox and banner navigation to the
+originating vault. Refuse attachment on open instead, so the user sees why there is no terminal.
+`agent.open`, `agent.message`, `agent.respawn` and `agent.duplicate` ask the Pi launcher’s
+`ran`, which also knows a run that has left the session list, and so hand no Pi
 run's id to Claude Code's session manager within the activation that started it. After the vault
 is opened again or Holi restarts, an old Pi id is not known to be Pi's and is handed over.
 
@@ -142,8 +140,7 @@ Known limits:
 
 - Everything under "It stops a mistake" above.
 - A Pi run's `HOLI_JOB` reaches every process it starts, which then speaks as that run.
-- `agent.notify` knows a Pi run only within the activation that started it. Pi runs do not
-  outlive Holi, so a notice from one is written while it is known.
+- A notice can outlive the activation that identifies its target as a Pi run.
 - `buildAgentEnv` does not remove an inherited `$CLAUDE_JOB_DIR`; a session Holi starts while Holi
   itself runs inside a Claude Code job still names that job.
 - Codex is unchanged. Its run has no `holi` on its `PATH`, no `HOLI_BIN` and a sandbox without

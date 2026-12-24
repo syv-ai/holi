@@ -11,8 +11,8 @@ no value can reach `claude attach` as a flag). Run from a background session, th
 fills `--session` itself, from `HOLI_JOB` for a run Holi started on Pi and otherwise from
 `$CLAUDE_JOB_DIR`, so the agent never
 passes its own id, and refuses a different one there (a `job` param is always the calling
-session's, the rule [meetings](meetings.md) relies on); a `--path` is still what the entry opens first. A Pi run has
-no terminal to open, so its notice is kept without a session
+session's, the rule [meetings](meetings.md) relies on); a `--path` is still what the entry opens first. A Pi notice keeps its job id.
+Opening it returns to the originating vault and explains that the job has no terminal
 ([ADR 0069](../adr/0069-holi-names-the-job-of-a-run-it-starts-on-pi.md)). It answers `notified`,
 `added to the inbox`, or `already in the inbox, not repeated`. It needs that vault’s runtime
 to be open, not displayed. The ordinary CLI uses a private machine or vault endpoint
