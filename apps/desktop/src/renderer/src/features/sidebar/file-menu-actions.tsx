@@ -227,6 +227,7 @@ export function newActions({
     newNote: () => void
     newFolder: () => void
     make: (create: FileCreate) => void
+    newApp?: () => void
   }
 }): MenuAction[] {
   return [
@@ -246,6 +247,9 @@ export function newActions({
       disabled: remote === null,
       run: () => on.make(create),
     })),
+    ...(on.newApp === undefined
+      ? []
+      : [{ kind: 'item' as const, label: 'New app', run: on.newApp }]),
   ]
 }
 
