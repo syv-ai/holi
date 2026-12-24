@@ -41,6 +41,7 @@ describe('status', () => {
       dirty: false,
       dirtyPaths: [],
       merging: false,
+      halfMoved: false,
       detached: false,
       unborn: false,
     })
