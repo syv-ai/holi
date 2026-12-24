@@ -57,7 +57,8 @@ It takes the check as a function and knows nothing about what is due. It starts 
 on every interval whether or not the last one has finished, so checks may overlap:
 joining or skipping is each loop's own rule. Each loop also keeps its own interval, its
 own time source and its own missed-time policy. A check handles its own failures; the
-clock does not catch them.
+clock does not catch them. All three loops catch a failed check, write it to the log and
+check again at the next interval.
 
 Automations, scheduled send and task reminders run on it. Their intervals and first
 checks are what they were.
@@ -66,10 +67,12 @@ checks are what they were.
 
 The periodic shape is written once, and its rules (the interval, the first check at
 start or after a delay, and what `stop()` does) are tested in
-`apps/desktop/test/machine-clock.test.ts`. A new loop of this kind starts from
-`startMachineClock`. The clock is small: joining and time sources stay per loop, so a
-rule about those still has to be made in each. If a second loop comes to share one of
-those rules, it can move into the clock then.
+`apps/desktop/test/machine-clock.test.ts`. What stays with a loop is tested at the loop:
+that it starts the clock with its own interval and first check, and stops it when its
+vault or the app goes away. A new loop of this kind starts from `startMachineClock`. The
+clock is small: joining and time sources stay per loop, so a rule about those still has
+to be made in each. If a second loop comes to share one of those rules, it can move into
+the clock then.
 
 Other loops on a `setInterval` are not on it, among them Google's calendar reminders,
 mail attention, mail label tasks, mail label classifier and triggers, the agent's memory
