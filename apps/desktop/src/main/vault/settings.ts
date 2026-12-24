@@ -16,7 +16,7 @@ import {
   SETTINGS_LOCAL_FILE,
 } from '@holi/shared'
 import { installedInfos } from '../plugin-host/installed'
-import { updateSettingsFile } from './settings-file'
+import { allWritten, updateSettingsFile } from './settings-file'
 
 async function readOrNull(abs: string): Promise<string | null> {
   try {
@@ -116,7 +116,7 @@ export async function writeVaultSettings(
       )
     }
   }
-  await Promise.all(jobs)
+  await allWritten(jobs)
 }
 
 export async function writePluginSettings(

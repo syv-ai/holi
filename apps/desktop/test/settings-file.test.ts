@@ -138,7 +138,8 @@ describe('a settings file Holi cannot read', () => {
     .skipIf(process.platform === 'win32' || process.getuid?.() === 0)
     .each([...yamlWriters, ...themeWriters])(
     'is left as it is by $name without permission to read it',
-    async ({ file, write }) => {
+    async (writer) => {
+      const { file, write } = writer
       const text = file.endsWith('.css') ? `${HALF_TYPED_CSS}}\n` : 'keep: me\n'
       await writeFile(at(file), text)
       await chmod(at(file), 0o000)

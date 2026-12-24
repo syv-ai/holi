@@ -25,7 +25,7 @@ const READABLE = {
   [THEME_LOCAL_FILE]: isThemeTextReadable,
 }
 
-export type SettingsFile = keyof typeof READABLE
+type SettingsFile = keyof typeof READABLE
 
 type SettingsFileFault = 'unparseable' | 'unreadable'
 
@@ -36,7 +36,7 @@ const FAULT_MESSAGE: Record<SettingsFileFault, (file: SettingsFile) => string> =
     `Holi could not open ${file}, so nothing was saved and the file is as you left it. Check that you have permission to read it, then try again.`,
 }
 
-export class SettingsFileFaultError extends CapabilityError {
+class SettingsFileFaultError extends CapabilityError {
   constructor(
     readonly file: SettingsFile,
     readonly reason: SettingsFileFault,
@@ -86,4 +86,10 @@ export async function updateSettingsFile(
   await withFileLock(await lockPath(root, rel), async () => {
     while (!(await attempt()));
   })
+}
+
+export async function allWritten(writes: readonly Promise<void>[]): Promise<void> {
+  for (const result of await Promise.allSettled(writes)) {
+    if (result.status === 'rejected') throw result.reason
+  }
 }

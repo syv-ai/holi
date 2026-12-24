@@ -12,7 +12,7 @@ import {
   type ThemePatch,
 } from '@holi/shared'
 import { HOLI_THEME_TEXT } from './seed/core'
-import { updateSettingsFile } from './settings-file'
+import { allWritten, updateSettingsFile } from './settings-file'
 
 /** @public */
 export { THEME_FILE, THEME_LOCAL_FILE }
@@ -40,7 +40,7 @@ export function holiTheme(): { light: Record<string, string>; dark: Record<strin
 
 export async function resetVaultTheme(root: string, mode: ThemeMode): Promise<void> {
   const holi = holiTheme()[mode]
-  await Promise.all([
+  await allWritten([
     updateSettingsFile(root, THEME_FILE, (text) => replaceThemeMode(text, mode, holi)),
     updateSettingsFile(root, THEME_LOCAL_FILE, (text) => replaceThemeMode(text, mode, {})),
   ])

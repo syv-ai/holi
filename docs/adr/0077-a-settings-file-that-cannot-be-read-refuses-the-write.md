@@ -54,9 +54,9 @@ Settings cannot be changed in Holi while their file is broken, and the person ha
 hand or delete it. Reading is unchanged: until then a file that does not parse counts as empty.
 
 A write to several files is not one transaction. When one of them is refused, the others may have
-been written.
+been written. The refusal is reported once every file has been tried.
 
-A save that lands between the last read and the rename, well under a millisecond apart, is still
+A save that lands between the last read and the rename that follows it at once is still
 replaced.
 
 A theme is read leniently, so a half-typed declaration inside a complete block is not a fault and
