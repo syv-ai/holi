@@ -130,6 +130,8 @@ export type PullResult =
       kind: 'conflict'
       paths: string[]
       overwrites?: string[]
+      localOnly?: string[]
+      deletedHere?: string[]
     }
 
 type PushResult =
@@ -541,6 +543,8 @@ function isPrivateCommitPath(path: string): boolean {
   return isLocalOnlyPath(path) || isSecretPath(path)
 }
 
+const isPrivateInAnyCase = (path: string): boolean => isPrivateCommitPath(path.toLowerCase())
+
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   const opts: RunOpts = { token: deps.token, gitPath: deps.gitPath, env: deps.env }
 
@@ -811,10 +815,23 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const incoming = await runGit(root, ['rev-list', '--count', `HEAD..${target}`], opts)
       if (incoming === '0') return { kind: 'up-to-date' }
 
+      const arriving = await listPaths([
+        'diff',
+        '--name-only',
+        '--no-renames',
+        '--diff-filter=d',
+        '-z',
+        `HEAD...${target}`,
+      ]).catch(() => null)
+      if (arriving === null) return { kind: 'conflict', paths: [] }
+      const wouldLose = await lostToMerge(arriving)
+      if (wouldLose !== null) return { kind: 'conflict', paths: [], ...wouldLose }
+
       const keepsUncommitted = fastForwardOnly || (await ignoreFileProblem()) !== null
       const mergeArgs = [
         '-c',
         'merge.autoStash=false',
+        ...(arriving.some(isPrivateInAnyCase) ? ['-c', 'merge.directoryRenames=false'] : []),
         'merge',
         '--no-edit',
         ...(keepsUncommitted ? ['--ff-only', '--no-overwrite-ignore'] : []),
@@ -860,7 +877,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
           traceHasOnlyManagedBuiltins(settlementObservation.trace, 'commit', settleCommit.code)
         if (!settleCommit.ok) {
           throw new GitError(
-            `git ${settleArgs[0]} failed (${settleCommit.code}): ${settleCommit.stderr.split('\n')[0] ?? ''}`,
+            `git commit failed (${settleCommit.code}): ${settleCommit.stderr.split('\n')[0] ?? ''}`,
             settleCommit.code,
             settleCommit.stderr,
           )
@@ -974,6 +991,65 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   async function isFileInTree(path: string): Promise<boolean> {
     const s = await lstat(join(root, path)).catch(() => null)
     return s !== null && (s.isFile() || s.isSymbolicLink())
+  }
+
+  async function listPaths(args: string[]): Promise<string[]> {
+    return (await runGit(root, args, opts)).split('\0').filter((path) => path !== '')
+  }
+
+  async function lostToMerge(
+    arriving: string[],
+  ): Promise<{ localOnly: string[]; deletedHere: string[] } | null> {
+    const deleted = new Set(
+      await listPaths(['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', 'HEAD']),
+    )
+    const deletedHere = arriving.filter((path) => deleted.has(path))
+    const localOnly = await localFilesInTheWay(arriving)
+    return deletedHere.length + localOnly.length === 0 ? null : { localOnly, deletedHere }
+  }
+
+  async function localFilesInTheWay(arriving: string[]): Promise<string[]> {
+    const found = new Set<string>()
+    const kinds = new Map<string, 'folder' | 'file' | 'nothing'>()
+    const kindOf = async (path: string) => {
+      const kind =
+        kinds.get(path) ??
+        (await lstat(join(root, path)).then(
+          (entry) => (entry.isDirectory() ? 'folder' : 'file'),
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return 'nothing'
+            throw error
+          },
+        ))
+      kinds.set(path, kind)
+      return kind
+    }
+    for (const path of arriving) {
+      const parts = path.split('/')
+      for (let depth = 1; depth <= parts.length; depth++) {
+        const place = parts.slice(0, depth).join('/')
+        const kind = await kindOf(place)
+        if (kind === 'nothing') break
+        if (kind === 'file') {
+          if (isPrivateInAnyCase(place)) found.add(place)
+          break
+        }
+        if (depth < parts.length) continue
+        for (const file of await filesUnder(place)) if (isPrivateInAnyCase(file)) found.add(file)
+      }
+    }
+    if (found.size === 0) return []
+    const tracked = new Set(await listPaths(['ls-files', '-z']))
+    return [...found].filter((path) => !tracked.has(path))
+  }
+
+  async function filesUnder(folder: string): Promise<string[]> {
+    const entries = await readdir(join(root, folder), { withFileTypes: true })
+    const nested = entries.map((entry) => {
+      const path = `${folder}/${entry.name}`
+      return entry.isDirectory() ? filesUnder(path) : [path]
+    })
+    return (await Promise.all(nested)).flat()
   }
 
   async function dirtyIncoming(target: string): Promise<string[]> {
