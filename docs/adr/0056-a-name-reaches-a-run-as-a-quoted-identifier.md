@@ -117,6 +117,8 @@ Not changed here:
 
 - The router tells a run a document's path cut to its budget, so a changed file whose path
   is longer does not exist as told.
+  Changed since: the router cuts no name. It names at most five causes, leaves out a whole
+  cause that would take the line past 800 characters, and counts the ones it left out.
 - A Holi's send puts the document's path in its first turn as `Work on <path>.`, unquoted,
   and the path is taken from the UI door without `vaultRelPath`.
   [ADR 0066](0066-a-document-sent-to-a-holi-is-a-file-in-the-vault.md) changes that.
