@@ -56,7 +56,7 @@ function safeCssValue(value: string): string {
 }
 
 function safeStylesheet(css: string): string {
-  return css.replace(/<\//g, '')
+  return css.replace(/<\/+/g, '')
 }
 
 /** @public */
