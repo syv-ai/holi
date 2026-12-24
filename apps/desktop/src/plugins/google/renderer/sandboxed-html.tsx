@@ -9,6 +9,7 @@ import {
   useMailPalette,
   type MailPalette,
 } from './mail-frame'
+import { messageOf } from './google-errors'
 import { sanitizeMailHtml } from './mail-html'
 import { useRemoteContent, type RemoteContentIdentity } from './mail-images'
 import {
@@ -61,7 +62,7 @@ export function SandboxedHtml({
   )
   const palette = useMemo(() => canvasFor(html, themed), [html, themed])
 
-  const [imageError, setImageError] = useState(false)
+  const [imageError, setImageError] = useState<string | null>(null)
   const [savingChoice, setSavingChoice] = useState(false)
   const [retry, setRetry] = useState<(() => Promise<void>) | null>(null)
   const loadOnce = () => {
@@ -71,12 +72,12 @@ export function SandboxedHtml({
   const saveChoice = async (action: () => Promise<void>) => {
     setRetry(() => action)
     setSavingChoice(true)
-    setImageError(false)
+    setImageError(null)
     try {
       await action()
       setRetry(null)
-    } catch {
-      setImageError(true)
+    } catch (cause) {
+      setImageError(messageOf(cause, 'Could not save image preference.'))
     } finally {
       setSavingChoice(false)
     }
@@ -111,9 +112,9 @@ export function SandboxedHtml({
             Always from all senders
           </Button>
           {}
-          {imageError && (
+          {imageError !== null && (
             <span role="status" className="flex items-center gap-1">
-              Could not save image preference.
+              {imageError}
               {retry !== null && (
                 <Button
                   type="button"
