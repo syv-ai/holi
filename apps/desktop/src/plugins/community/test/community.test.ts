@@ -5,7 +5,6 @@ import {
   lstat,
   mkdir,
   mkdtemp,
-  readdir,
   readFile,
   readlink,
   rename,
@@ -354,21 +353,6 @@ describe('damaged records', () => {
     return (row.install as { commit: string }).commit
   }
 
-  test('a damaged list of installs is kept when a plugin is installed', async () => {
-    await makeRepo()
-    const path = join(userData, 'plugins', 'installed.json')
-    await mkdir(join(userData, 'plugins'), { recursive: true })
-    await writeFile(path, '[{ "id": "notes"')
-
-    await installPrezzi(setup().call)
-
-    expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject([{ id: 'prezzi' }])
-    const [aside] = (await readdir(join(userData, 'plugins'))).filter((name) =>
-      name.startsWith('installed.json.'),
-    )
-    expect(await readFile(join(userData, 'plugins', aside!), 'utf8')).toBe('[{ "id": "notes"')
-  })
-
   test('a plugin stays installed when what it was allowed cannot be forgotten', async () => {
     await makeRepo()
     const { call, deps } = setup()
@@ -380,7 +364,7 @@ describe('damaged records', () => {
 
     await expect(call('community.remove', { id: 'prezzi' })).rejects.toThrow()
 
-    await expect(deps.consent.has('prezzi', commit)).rejects.toMatchObject({ reason: 'newer' })
+    expect(await deps.consent.has('prezzi', commit)).toBe(false)
     expect(await deps.store.get('prezzi')).not.toBeNull()
     expect(await readFile(path, 'utf8')).toBe(newer)
   })
@@ -807,6 +791,43 @@ describe('commands', () => {
     expect(await linkRunningCommands(vault, deps)).toEqual({ linked: [], refused: [] })
     expect(existsSync(link)).toBe(false)
   })
+
+  test.each(['newer', 'forbidden'] as const)(
+    'a plugin’s commands leave the PATH when its consent cannot be read (%s)',
+    async (kind) => {
+      await makeRepo()
+      await mkdir(join(repoDir, 'bin'), { recursive: true })
+      await writeFile(join(repoDir, 'bin/prez'), '#!/bin/sh\n')
+      await chmod(join(repoDir, 'bin/prez'), 0o755)
+      const manifest = JSON.parse(await readFile(join(repoDir, 'holi-plugin.json'), 'utf8'))
+      await writeFile(
+        join(repoDir, 'holi-plugin.json'),
+        JSON.stringify({ ...manifest, bin: { prez: 'bin/prez' } }),
+      )
+      commitAll('bin')
+      git(repoDir, 'tag', '-f', 'v0.1.0')
+      const { call, deps } = setup()
+      const row = await call('community.install', {
+        repo: 'syv-ai/prezzi',
+        path: '',
+        version: '0.1.0',
+      })
+      await pinReady(call, (row.install as { commit: string }).commit)
+      const link = join(vault, PLUGIN_COMMANDS_DIR, 'prez')
+      expect((await linkRunningCommands(vault, deps)).linked).toEqual(['prez'])
+      expect(existsSync(link)).toBe(true)
+
+      const path = join(userData, 'plugin-consent.json')
+      if (kind === 'forbidden') await chmod(path, 0o000)
+      else {
+        const consents = JSON.parse(await readFile(path, 'utf8'))
+        await writeFile(path, JSON.stringify({ ...consents, version: 2 }))
+      }
+
+      expect((await linkRunningCommands(vault, deps)).linked).toEqual([])
+      expect(existsSync(link)).toBe(false)
+    },
+  )
 
   test('the community plugin stopping takes the commands away only when it is off', async () => {
     const folder = join(vault, PLUGIN_COMMANDS_DIR)

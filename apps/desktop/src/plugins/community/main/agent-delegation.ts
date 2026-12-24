@@ -1,7 +1,11 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { pluginRunDeny, readPluginAllowList } from '@holi/shared'
-import { jsonFileStore, type PrivateRouteHandler } from '../../../main/plugin-api'
+import {
+  jsonFileStore,
+  JsonFileUnreadableError,
+  type PrivateRouteHandler,
+} from '../../../main/plugin-api'
 import { createCommunityAgentRuns } from './agent-runs'
 
 export interface AgentDelegationGrant {
@@ -84,6 +88,17 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       )
     },
   )
+  const readGrants = async (): Promise<{
+    grants: Record<string, PersistedGrant>
+    unreadable?: string
+  }> => {
+    try {
+      return { grants: await file.read() }
+    } catch (error) {
+      if (!(error instanceof JsonFileUnreadableError)) throw error
+      return { grants: {}, unreadable: error.message }
+    }
+  }
   const keyFor = (id: string) => JSON.stringify([deps.root, deps.remote, id])
   const idOf = (key: string): string | null => {
     try {
@@ -161,7 +176,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       )
         throw new Error('Community agent access is revoked.')
       const current = await fingerprint(id)
-      const persisted = await file.read()
+      const { grants: persisted } = await readGrants()
       if (
         closed ||
         state.revoked ||
@@ -183,7 +198,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     if (closed) return null
     const current = await fingerprint(id)
     if (closed || generation !== generationFor(id) || !current) return null
-    const persisted = (await file.read())[keyFor(id)]
+    const persisted = (await readGrants()).grants[keyFor(id)]
     if (closed || generation !== generationFor(id)) return null
     if (!persisted || persisted.fingerprint !== current.value || !persisted.nonce) return null
     let state = states.get(id)
@@ -192,7 +207,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       (state.fingerprint !== current.value || state.nonce !== persisted.nonce || state.revoked)
     ) {
       await drainState(id, state)
-      const latest = (await file.read())[keyFor(id)]
+      const latest = (await readGrants()).grants[keyFor(id)]
       if (
         closed ||
         generation !== generationFor(id) ||
@@ -236,7 +251,8 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
         refused: true,
       }
     const current = inspected
-    const stored = (await file.read())[keyFor(id)]
+    const { grants, unreadable } = await readGrants()
+    const stored = grants[keyFor(id)]
     if (closed || generation !== generationFor(id))
       return { provider: '', token: '', approved: false, error: 'Plugin is not authorized to run.' }
     const token = current
@@ -259,7 +275,9 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
         ? { error: 'Plugin is not authorized to run.' }
         : !supported(current.provider)
           ? { error: `Unsupported agent provider: ${current.provider}` }
-          : {}),
+          : unreadable !== undefined
+            ? { error: unreadable }
+            : {}),
     }
   }
   const drainState = async (id: string, state: NonNullable<Awaited<ReturnType<typeof active>>>) => {
@@ -330,25 +348,31 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     })
     return approval(id)
   }
+  const forgetGrant = async (id: string) => {
+    try {
+      await file.update((all) => {
+        const next = { ...all }
+        delete next[keyFor(id)]
+        return next
+      })
+    } catch (error) {
+      if (!(error instanceof JsonFileUnreadableError)) throw error
+      console.warn(`[community] agent access of ${id}: ${error.message}`)
+    }
+  }
   const revoke = async (id: string) => {
     invalidate(id)
     const state = states.get(id)
-    if (state) {
-      state.revoked = true
-      for (const route of state.routes) route.dispose()
-      state.routes.clear()
-    }
-    await file.update((all) => {
-      const next = { ...all }
-      delete next[keyFor(id)]
-      return next
-    })
-    if (state) await drainState(id, state)
+    const results = await Promise.allSettled([
+      state === undefined ? undefined : drainState(id, state),
+      forgetGrant(id),
+    ])
+    for (const result of results) if (result.status === 'rejected') throw result.reason
   }
   const reconcile = async () => {
     for (const [id, state] of states) {
       const current = await fingerprint(id)
-      const persisted = (await file.read())[keyFor(id)]
+      const persisted = (await readGrants()).grants[keyFor(id)]
       if (
         !current ||
         current.value !== state.fingerprint ||
@@ -358,7 +382,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       )
         await revoke(id)
     }
-    for (const key of Object.keys(await file.read())) {
+    for (const key of Object.keys((await readGrants()).grants)) {
       const id = idOf(key)
       if (id === null || states.has(id)) continue
       const current = await inspect(id).catch(() => null)

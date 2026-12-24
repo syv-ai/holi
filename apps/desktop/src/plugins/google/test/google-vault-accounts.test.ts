@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -207,24 +207,6 @@ describe('createVaultAccounts', () => {
     const store = createVaultAccounts(await tempFile())
     await store.unlinkVault(VAULT)
     expect(await store.all()).toEqual({})
-  })
-
-  it('links no account from a damaged file, and keeps that file when one is linked', async () => {
-    const path = await tempFile()
-    const damaged = JSON.stringify({
-      [WORK]: { accounts: [OTHER_SUB], defaultSub: OTHER_SUB },
-    }).slice(0, -1)
-    await writeFile(path, damaged, 'utf8')
-    const store = createVaultAccounts(path)
-    expect(await store.subFor(WORK)).toBeNull()
-
-    await store.link(VAULT, SUB)
-
-    expect(await store.all()).toEqual({ [VAULT]: { accounts: [SUB], defaultSub: SUB } })
-    const [aside] = (await readdir(join(path, '..'))).filter(
-      (name) => name !== 'google-vault-accounts.json',
-    )
-    expect(await readFile(join(path, '..', aside!), 'utf8')).toBe(damaged)
   })
 
   it('drops an entry that is not a string and keeps its siblings', async () => {

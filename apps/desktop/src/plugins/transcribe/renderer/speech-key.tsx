@@ -144,6 +144,10 @@ const BLOCKED: Record<MeetingBlock, { title: string; text: string }> = {
     title: 'The speech service refused the key',
     text: 'The audio is kept. Save a working key and it is transcribed.',
   },
+  'no-service': {
+    title: 'Holi cannot read which speech service you chose',
+    text: 'The audio is kept on this Mac and sent nowhere. If a newer Holi has run here, install that one. Otherwise check speech-service.json in Holi’s data folder. Then restart Holi.',
+  },
 }
 
 export function SpeechKeyBlocked({ reason }: { reason: MeetingBlock }): React.JSX.Element {
@@ -151,19 +155,21 @@ export function SpeechKeyBlocked({ reason }: { reason: MeetingBlock }): React.JS
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   return (
-    <Alert variant="warning" aria-label="Speech key">
+    <Alert variant="warning" aria-label={reason === 'no-service' ? 'Speech service' : 'Speech key'}>
       <TriangleAlert aria-hidden />
       <AlertTitle>{BLOCKED[reason].title}</AlertTitle>
       <AlertDescription>
         <span>{BLOCKED[reason].text}</span>
-        <SpeechKeyForm
-          keyValue={key}
-          setKeyValue={setKey}
-          busy={busy}
-          setBusy={setBusy}
-          error={error}
-          setError={setError}
-        />
+        {reason !== 'no-service' && (
+          <SpeechKeyForm
+            keyValue={key}
+            setKeyValue={setKey}
+            busy={busy}
+            setBusy={setBusy}
+            error={error}
+            setError={setError}
+          />
+        )}
       </AlertDescription>
     </Alert>
   )

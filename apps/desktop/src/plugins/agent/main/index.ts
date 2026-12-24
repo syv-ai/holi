@@ -110,11 +110,24 @@ export const agentMain: MainPlugin = {
       if (ownedFailures.length > 0)
         throw new AggregateError(ownedFailures.splice(0), 'agent callbacks failed to drain')
     }
-    const trackMutation = <T>(work: () => Promise<T>): Promise<T> => {
-      if (ctx.activationSignal.aborted)
-        return Promise.reject(new Error(`agent activation for ${ctx.remote} was cancelled`))
-      return trackOwned(work())
+    const joinOwned = <T>(work: Promise<T>): Promise<T> => {
+      const settled = work.then(
+        () => {},
+        () => {},
+      )
+      ownedWork.add(settled)
+      void settled.then(() => ownedWork.delete(settled))
+      return work
     }
+    const admitMutation =
+      (track: <T>(work: Promise<T>) => Promise<T>) =>
+      <T>(work: () => Promise<T>): Promise<T> => {
+        if (ctx.activationSignal.aborted)
+          return Promise.reject(new Error(`agent activation for ${ctx.remote} was cancelled`))
+        return track(work())
+      }
+    const trackMutation = admitMutation(trackOwned)
+    const trackNotice = admitMutation(joinOwned)
     const probes = createAgentProbeOwner(ctx.activationSignal)
     const activationOwners: Array<() => unknown | Promise<unknown>> = [
       probes.stop,
@@ -319,7 +332,7 @@ export const agentMain: MainPlugin = {
       )
       activationOwners.push(() => fenced.leave())
       const inbox = createInbox({
-        store: jsonFileStore(join(ctx.root, INBOX_FILE), parseInbox),
+        store: jsonFileStore(join(ctx.root, INBOX_FILE), parseInbox, { guard: false }),
         enabled: async () => (await readVaultSettings(ctx.root)).agentInbox,
         notify: (notice) => {
           if (!ctx.activationSignal.aborted) return ctx.notify(notice)
@@ -367,7 +380,7 @@ export const agentMain: MainPlugin = {
           killAgentSessionWhenClosing: async () =>
             (await readVaultSettings(ctx.root)).killAgentSessionWhenClosing,
         }),
-        ...inboxCapabilities({ inbox, liveRemote, trackMutation }),
+        ...inboxCapabilities({ inbox, liveRemote, trackMutation: trackNotice }),
         ...harnessCapabilities({
           registry: harnesses,
           probes,
@@ -386,20 +399,17 @@ export const agentMain: MainPlugin = {
       })
       let needsYouStop: Promise<void> | undefined
       const stopNeedsYou = (): Promise<void> => (needsYouStop ??= unwatchNeedsYou())
-      const needsYouFailures: unknown[] = []
       const revokeNeedsYou = (): void => {
-        void stopNeedsYou().catch((error: unknown) => needsYouFailures.push(error))
+        void stopNeedsYou()
       }
       ctx.activationSignal.addEventListener('abort', revokeNeedsYou, { once: true })
       activationOwners.push(async () => {
         ctx.activationSignal.removeEventListener('abort', revokeNeedsYou)
         await stopNeedsYou()
-        if (needsYouFailures.length > 0)
-          throw new AggregateError(needsYouFailures.splice(0), 'needs-you watcher failed to stop')
       })
       const unmention = ctx.onMention((mention) => {
         if (ctx.activationSignal.aborted) return
-        void trackOwned(inbox.raise(mentionNotice(mention))).catch((err: unknown) =>
+        void joinOwned(inbox.raise(mentionNotice(mention))).catch((err: unknown) =>
           console.error('[agent] mention:', err),
         )
       })

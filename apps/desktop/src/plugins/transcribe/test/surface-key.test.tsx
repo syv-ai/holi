@@ -12,6 +12,7 @@ import {
   shownMeetingIdAtom,
   speechKeyAtom,
 } from '../renderer/state'
+import type { MeetingBlock } from '../shared/meeting'
 import { meeting, profile } from './meeting-fixture'
 
 const SYV = { url: null, model: null }
@@ -65,7 +66,7 @@ beforeEach(() => {
   })
 })
 
-function show(opts: { key: SpeechKeyStatus; blocked?: 'no-key' | 'bad-key' }) {
+function show(opts: { key: SpeechKeyStatus; blocked?: MeetingBlock }) {
   status = opts.key
   const store = createStore()
   store.set(activeRemoteAtom, 'syv/vault')
@@ -199,6 +200,15 @@ test('a meeting waiting for a key shows its own fix instead of the notice', () =
   expect(
     within(fixes[0]!).getByText('Transcription is waiting for a speech key'),
   ).toBeInTheDocument()
+}, 15_000)
+
+test('a meeting whose speech service cannot be read asks for no key', () => {
+  show({
+    key: { set: true, source: 'vault', service: SYV, ready: true, elsewhere: false },
+    blocked: 'no-service',
+  })
+  expect(screen.getAllByRole('alert', { name: 'Speech service' })).toHaveLength(1)
+  expect(screen.queryByLabelText('syv.ai speech key')).toBeNull()
 }, 15_000)
 
 test('the header’s control says where the key comes from, and removes this Mac’s', async () => {

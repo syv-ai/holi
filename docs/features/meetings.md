@@ -96,7 +96,9 @@ would wait for it until Stop. Quitting Holi, or turning the plugin off, asks the
 recording first (the capture's last chunk, its uploads, then the stop), and main keeps its verbs for
 up to 15 s while it does. A missing key, or one the service refuses (401, 403), is no retry's to
 fix: the chunk stays queued and untried, the meeting shows `blocked` (`no-key`, `bad-key`) as a badge
-in the header with the fix under it, and saving a key sends what waited, in every vault here. A meeting does
+in the header with the fix under it, and saving a key sends what waited, in every vault here. A chunk
+waits the same way (`no-service`) when the choice of speech service cannot be read, for instance because
+a newer Holi wrote it: the audio goes nowhere, not to syv.ai's service instead. A meeting does
 not finish past a chunk waiting for its key, and the scribe's final pass gets its 3 minutes from when
 the last upload is done, so slow transcription or a wait for the key never eats the pass. A meeting that ended with chunks failed for the key alone, their audio still on disk, is
 transcribed again at the next start, without its scribe, and finishes again.

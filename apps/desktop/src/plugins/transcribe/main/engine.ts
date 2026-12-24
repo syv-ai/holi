@@ -41,7 +41,7 @@ import {
 } from '../shared/meeting'
 import { DEFAULT_ASR_MODEL, DEFAULT_PROFILE, type Profiles } from './profiles'
 import { relatedWindows, type Related } from './related'
-import { isSyv, SYV_SERVICE } from './speech-service'
+import { isSyv } from './speech-service'
 import {
   createScribe,
   type AgentCalls,
@@ -75,10 +75,18 @@ const LEGACY_NO_KEY = "SYV_API_KEY is not set in the vault's .env.local"
 const NO_KEY = 'no speech key is set'
 const LOST = 'never reached Holi'
 const BAD_KEY = 'the speech key was refused'
+const BLOCK_ERROR: Record<MeetingBlock, string> = {
+  'no-key': NO_KEY,
+  'bad-key': BAD_KEY,
+  'no-service': 'the chosen speech service cannot be read',
+}
 
-const keyFailure = (c: ChunkInfo): boolean =>
+const blockedFailure = (c: ChunkInfo): boolean =>
   (c.state === 'failed' || c.state === 'queued') &&
-  (c.reason === 'no-key' || c.reason === 'bad-key' || savedKeyFailure(c.error))
+  (c.reason === 'no-key' ||
+    c.reason === 'bad-key' ||
+    c.reason === 'no-service' ||
+    savedKeyFailure(c.error))
 
 const savedKeyFailure = (error: string | undefined): boolean =>
   error !== undefined &&
@@ -831,7 +839,13 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     if (l === undefined || chunk === undefined || chunk.state === 'done') return
     const { meeting, profile } = l.stored
     const epoch = keyEpoch
-    const service = await deps.service().catch(() => SYV_SERVICE)
+    const service = await deps.service().catch(() => null)
+    if (disposed) return
+    if (service === null) {
+      if (epoch !== keyEpoch) enqueue(id, n)
+      else park(l, chunk, 'no-service')
+      return
+    }
     const apiKey = await deps.apiKey(service).catch(() => null)
     if (disposed) return
     const missing = isSyv(service) && (apiKey === null || apiKey === '')
@@ -922,7 +936,7 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
   function park(l: Live, chunk: ChunkInfo, why: MeetingBlock): void {
     chunk.state = 'queued'
     chunk.tries = 0
-    chunk.error = why === 'no-key' ? NO_KEY : BAD_KEY
+    chunk.error = BLOCK_ERROR[why]
     chunk.reason = why
     l.parked.add(chunk.n)
     l.stored.meeting.blocked = why
@@ -1581,7 +1595,7 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     const id = meeting.id
     const again: ChunkInfo[] = []
     for (const c of meeting.chunks) {
-      if (keyFailure(c) && (await exists(wavOf(id, c.n)))) again.push(c)
+      if (blockedFailure(c) && (await exists(wavOf(id, c.n)))) again.push(c)
     }
     if (again.length === 0) return
     const l = liveOf(stored)

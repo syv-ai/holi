@@ -769,9 +769,11 @@ refused when the vault's agent is Claude Code and taken unbound elsewhere. See
   directory, the Google cache, the mail scheduled to send from this machine, which schedules
   this machine runs (and their run log), the
   browser's page zoom and the `holi` CLIs. It is a machine fact: a second laptop starts empty.
-  A JSON file there that cannot be parsed is renamed and kept, not written over, and one from a
-  newer Holi is left alone, unless its caller opts out of the shared store's guard
-  ([decision 0053](adr/0053-unreadable-machine-files-are-set-aside.md)).
+  A JSON file there that goes through the shared store (`main/json-file-store.ts`) and cannot be
+  parsed is renamed and kept, not written over, and one from a newer Holi is left alone, unless its
+  caller opts out of the store's guard
+  ([decision 0053](adr/0053-unreadable-machine-files-are-set-aside.md)). Saved PDF signatures, the
+  speech key and the GitHub sign-in do not go through it and are replaced at the next save.
 - Demo mode (`main/demo-mode.ts`, for `pnpm demo`'s recordings) is the one other
   profile: an unpackaged Holi started with `HOLI_DEMO_PROFILE=<dir>` uses `<dir>` as
   `userData`, signs in from a plaintext session file there and answers every GitHub call

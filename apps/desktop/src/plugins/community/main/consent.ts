@@ -1,4 +1,4 @@
-import { jsonFileStore } from '../../../main/plugin-api'
+import { jsonFileStore, JsonFileUnreadableError } from '../../../main/plugin-api'
 
 export interface ConsentStore {
   has(id: string, commit: string): Promise<boolean>
@@ -17,7 +17,14 @@ export function createConsentStore(path: string, now = () => Date.now()): Consen
       : {},
   )
   return {
-    has: async (id, commit) => keyOf(id, commit) in (await file.read()),
+    has: async (id, commit) => {
+      try {
+        return keyOf(id, commit) in (await file.read())
+      } catch (error) {
+        if (error instanceof JsonFileUnreadableError) return false
+        throw error
+      }
+    },
     grant: async (id, commit) => {
       await file.update((all) => ({ ...all, [keyOf(id, commit)]: now() }))
     },

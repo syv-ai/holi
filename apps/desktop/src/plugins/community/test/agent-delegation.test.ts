@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -314,6 +314,47 @@ describe('community agent delegation', () => {
     })
     await delegation.reconcile()
     expect(await storedGrants(userData)).toHaveProperty([grantKey('plugin')])
+    await delegation.close()
+  })
+
+  it.each(['revoke', 'drainInstall', 'reconcile'] as const)(
+    '%s stops the running agent when a newer Holi wrote the grants',
+    async (operation) => {
+      const userData = await directory()
+      const { delegation, routeCall, stops, disposed, routes } = setup(userData)
+      await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+      expect((await routeCall('plugin', { method: 'start', prompt: 'work' })).status).toBe(200)
+      const path = join(userData, 'plugin-agent-consent.json')
+      const newer = JSON.stringify({ ...(await storedGrants(userData)), version: 2 })
+      await writeFile(path, newer)
+
+      await delegation[operation]('plugin')
+
+      expect(stops.map((stop) => stop.sessionId)).toEqual(['session-1'])
+      expect(disposed).toHaveLength(1)
+      expect(routes.size).toBe(0)
+      const after = await delegation.approval('plugin')
+      expect(after).toMatchObject({ approved: false, error: expect.any(String) })
+      await expect(delegation.grant('plugin', after.token)).rejects.toMatchObject({
+        reason: 'newer',
+      })
+      expect(await readFile(path, 'utf8')).toBe(newer)
+      await delegation.close()
+    },
+  )
+
+  it('tells the running agent to stop before it writes the revocation', async () => {
+    const userData = await directory()
+    const { delegation, routeCall, stops } = setup(userData)
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    await routeCall('plugin', { method: 'start', prompt: 'work' })
+    const path = join(userData, 'plugin-agent-consent.json')
+    await rm(path)
+    await mkdir(path)
+
+    await expect(delegation.revoke('plugin')).rejects.toMatchObject({ code: 'EISDIR' })
+
+    expect(stops.map((stop) => stop.sessionId)).toEqual(['session-1'])
     await delegation.close()
   })
 

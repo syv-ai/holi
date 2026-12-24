@@ -104,10 +104,25 @@ with `reason: 'stuck'` and the file is not touched either. A damaged file that i
 rename runs is read as missing. Any other failure to read the file, such as a missing permission,
 is passed on as it is: the read or update rejects and the file is not touched.
 
-Consent fails closed in each of these cases. A file set aside reads as no approvals, and one that
-cannot be read rejects, so nothing is taken as approved. Removing a community plugin forgets its
-consent before its install, so a consent that cannot be forgotten leaves the plugin installed
-rather than approved for its next install.
+Consent fails closed in each of these cases. A file set aside reads as no approvals. A newer or stuck
+file of app grants, hook allowances, Holi or automation approvals rejects, so what asks for the
+approval does not go on. The two community plugin files are asked by code that also has to take
+something away, so there a newer or stuck file reads as no approvals and only a write is refused:
+
+- With plugin consent, the plugins from a release show as not allowed, their commands leave the
+  agent's `PATH` and their servers stop. The commands also leave when the file may not be read just
+  now. Removing a plugin forgets its consent before its install, so a consent that cannot be
+  forgotten leaves the plugin installed rather than approved for its next install.
+- With agent access, a running plugin loses it and its agent runs are told to stop. Revoking stops
+  them first, whether or not the file can be written. The file does not hold up installing, updating
+  or removing a plugin, and allowing agent access says why it is refused.
+
+The speech service is a choice of who gets the audio. When it cannot be read, a meeting keeps its audio
+on this machine and says so. It does not fall back to the default service.
+
+No failed read or write of a guarded file or of the agent's inbox stops Holi from quitting or a vault
+from being left. Leaving waits for writes that have started, and what fails goes to the caller or the
+log. A write that does not end still does, since it could land after the vault has been left.
 
 These callers pass `guard: false`:
 
@@ -116,9 +131,10 @@ These callers pass `guard: false`:
   revisions, the agent harness file, and the vault's `.claude/settings.json`, which is the person's
   own file.
 - Scheduled send, which has its own copy of the rule.
-- Starting over costs little: link previews, the browser zoom, the turn log and the past agent
-  sessions, and update preferences. A newer file must not stop the last two: past sessions are read
-  as the agent starts, and the updater is the way to the Holi that can read the file.
+- Starting over costs little: link previews, the browser zoom, the turn log, the agent's inbox, the
+  past agent sessions and update preferences. A newer file must not stop the last three: an inbox
+  that refuses its file raises no notice at all, past sessions are read as the agent starts, and the
+  updater is the way to the Holi that can read the file.
 
 `holis.json` and `schedules.json` are guarded at version 1 (`holis/main/store.ts`,
 `automations/main/store.ts`). Neither writes a version: a file without one is version 1, so what
@@ -144,14 +160,15 @@ After a file is set aside, every Holi on this machine needs approval again, or e
 is off until it is turned on again, in every vault, and the run history shown starts empty. For the
 other files the person adds each vault again (a clone still at its place is adopted, not cloned),
 connects Google to each vault again, installs or allows community plugins again, approves apps and
-allows a vault's hooks again, or finds the default meeting profile, the default speech service or
-an empty agent inbox.
+allows a vault's hooks again, or finds the default meeting profile or the default speech service. A
+speech service file that is set aside therefore lets the next meeting go to the default service, if
+there is a key for it.
 
 A log line is the only notice. For the two approval files it lands in the activity log of the vault
 that was active when the file was read, and for the others in the Logs. Both logs are rings in
-memory, shown in the bottom panel and gone when Holi quits. After a restart only the `.unreadable-` file in the app data folder tells what happened.
-Getting the old approvals back means repairing that file by hand and putting it back while Holi
-is closed.
+memory, shown in the bottom panel and gone when Holi quits. After a restart only the `.unreadable-`
+file in the app data folder tells what happened. Getting the old approvals back means repairing that
+file by hand and putting it back while Holi is closed.
 
 Files set aside are never pruned.
 
@@ -161,9 +178,14 @@ be replaced at the first write.
 A newer or stuck file makes every call that reads it fail with `UNAVAILABLE`: the Holis and
 automations lists do not load, nothing is approved, removed or run. The scheduler checks on each of
 its ticks and logs a failure once, until its reason changes or a check passes. The other
-guarded files fail their reads and writes too, with the store's own message. A vault registry that is damaged and cannot
-be set aside leaves the window on its loading screen, where it used to offer a first vault. Holi still
-quits then: no vault was opened, so there is nothing to save.
+guarded files fail their writes with the store's own message, and their reads too, except the two
+community plugin files. A newer or stuck file of Google accounts keeps Google from starting: no mail
+and no calendar. A newer or stuck vault registry leaves the window on its loading screen, where it used
+to offer a first vault. Holi still quits then: no vault was opened, so there is nothing to save.
+
+Agent access that is revoked, or whose plugin is removed, while a newer Holi's file cannot be written
+stays in that file. This Holi does not honour it. A newer Holi does, if the same release of the plugin
+is installed and allowed again.
 
 An older build opens what this build writes as before. It knows nothing of the files set aside
 and leaves them. It still replaces a damaged or newer file at its next write.

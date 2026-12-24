@@ -1,9 +1,11 @@
-import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { jsonFileStore } from '../../../main/plugin-api'
 import type { MeetingState } from '../shared/meeting'
 import type { Fetch } from '../main/asr'
-import { endpointOf, SYV_SERVICE } from '../main/speech-service'
+import { endpointOf, parseServiceFile, SYV_SERVICE } from '../main/speech-service'
 import { parseWav } from '../main/wav'
 import { chunkWav, engineRig, SCRIBE, settle, settleUntil, until } from './engine-helpers'
 
@@ -806,6 +808,32 @@ describe('another speech service', () => {
     const [url, init] = rig.service.fetch.mock.calls[0]!
     expect(url).toBe('http://localhost:8000/v1/audio/transcriptions')
     expect((init.body as FormData).get('model')).toBe('whisper-large-v3')
+  })
+})
+
+describe('a choice of speech service that cannot be read', () => {
+  it('sends the audio nowhere, and to the chosen service once it can be read', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'holi-speech-service-'))
+    const path = join(dir, 'speech-service.json')
+    const chosen = { url: 'https://speech.example.com/v1', model: 'whisper-1' }
+    await writeFile(path, JSON.stringify({ version: 2, ...chosen }))
+    const services = jsonFileStore(path, parseServiceFile)
+    const rig = await engineRig({
+      service: () => services.read(),
+      apiKey: async () => 'hv_a_key_from_the_vault',
+    })
+    const { meeting, send } = await started(rig)
+    await send(0)
+    await until(() => meeting.blocked === 'no-service')
+    expect(rig.service.fetch).not.toHaveBeenCalled()
+    expect(meeting.chunks[0]).toMatchObject({ state: 'queued', tries: 0, reason: 'no-service' })
+
+    await writeFile(path, JSON.stringify(chosen))
+    rig.meetings.wake()
+    await until(() => meeting.chunks[0]?.state === 'done')
+    expect(meeting.blocked).toBeUndefined()
+    expect(rig.service.fetch.mock.calls.map(([url]) => url)).toEqual([endpointOf(chosen)])
+    await rm(dir, { recursive: true, force: true })
   })
 })
 

@@ -159,10 +159,13 @@ describe('activation-owned inbox writes', () => {
   )
 
   it.each(['notify', 'log', 'dismiss', 'seen'] as const)(
-    'retains delayed native %s failure on the original activation',
+    'answers a delayed native %s failure to its caller and still stops and reopens',
     async (operation) => {
-      const { host, enter, call, capabilities, machineCall, roots, setActive, expectFailedDrain } =
-        await rig(undefined, undefined, true)
+      const { host, enter, call, capabilities, machineCall, roots, setActive } = await rig(
+        undefined,
+        undefined,
+        true,
+      )
       await enter(A)
       await enter(B)
       setActive(A)
@@ -199,35 +202,18 @@ describe('activation-owned inbox writes', () => {
       )
       await entered.promise
       if (!isLog) await writeFile(join(roots[A], '.holi/settings/app.yaml'), 'agentInbox: false\n')
-      expectFailedDrain()
-      const stopping = host.stop(A).then(
-        () => ({ error: new Error('vault stop unexpectedly succeeded') }),
-        (error: unknown) => ({ error }),
-      )
+      const stopping = host.stop(A)
       await new Promise((resolve) => setImmediate(resolve))
       setActive(B)
       await expect(
         machineCall(B, 'agent', 'notify', 'B remains live', 'yes'),
       ).resolves.toMatchObject({ status: 200 })
       let replacementSettled = false
-      const replacement = enter(A).then(
-        () => {
-          replacementSettled = true
-          return undefined
-        },
-        (error: unknown) => {
-          replacementSettled = true
-          return error
-        },
-      )
+      const replacement = enter(A).finally(() => (replacementSettled = true))
       await new Promise((resolve) => setImmediate(resolve))
       expect(replacementSettled).toBe(false)
       release.resolve()
-      const [result, failureResult, replacementFailure] = await Promise.all([
-        observedInvocation,
-        stopping,
-        replacement,
-      ])
+      const [result] = await Promise.all([observedInvocation, stopping, replacement])
       if (operation === 'notify' || operation === 'log') {
         expect(result).toHaveProperty('value.status', 422)
         expect((result as { value: { body: string } }).value.body).toContain(nativeFailure.message)
@@ -235,22 +221,6 @@ describe('activation-owned inbox writes', () => {
         expect(result).toHaveProperty('error')
         expect((result as { error: unknown }).error).toBeInstanceOf(Error)
       }
-      const failure = failureResult.error
-      expect(replacementFailure).toBe(failure)
-      expect(failure).toBeInstanceOf(AggregateError)
-      expect((failure as Error).message).toBe('plugins in fixture/a failed to stop')
-      expect(nestedErrors(failure)).toContain(nativeFailure)
-      const repeatedStop = host.stop(A).then(
-        () => ({ error: new Error('repeated stop unexpectedly succeeded') }),
-        (error: unknown) => ({ error }),
-      )
-      const repeatedEnter = enter(A).then(
-        () => ({ error: new Error('replacement unexpectedly succeeded') }),
-        (error: unknown) => ({ error }),
-      )
-      const [sameStop, sameEnter] = await Promise.all([repeatedStop, repeatedEnter])
-      expect(sameStop.error).toBe(failure)
-      expect(sameEnter.error).toBe(failure)
       expect(await call(B, 'agent.inbox')).toMatchObject({
         entries: [expect.objectContaining({ title: 'B remains live', line: 'yes' })],
       })
@@ -359,12 +329,8 @@ describe('activation-owned inbox writes', () => {
     await host.stop(A)
   })
 
-  it('retains a FORBIDDEN-shaped admitted failure while settings disable inbox', async () => {
-    const { host, enter, machineCall, roots, expectFailedDrain } = await rig(
-      undefined,
-      undefined,
-      true,
-    )
+  it('does not take a FORBIDDEN-shaped write failure for a disabled inbox', async () => {
+    const { host, enter, machineCall, roots } = await rig(undefined, undefined, true)
     await enter(A)
     const settings = join(roots[A], '.holi/settings/app.yaml')
     const entered = deferred()
@@ -380,23 +346,13 @@ describe('activation-owned inbox writes', () => {
     const pending = machineCall(A, 'agent', 'notify', 'Failure', 'Still fails')
     await entered.promise
     await writeFile(settings, 'agentInbox: false\n')
-    expectFailedDrain()
     release.resolve()
     const result = await pending
     expect(result.status).toBe(422)
     expect(result.body).toContain(failure.message)
     await writeFile(settings, 'agentInbox: true\n')
-    const stopFailure = await host.stop(A).then(
-      () => undefined,
-      (error: unknown) => error,
-    )
-    const enterFailure = await enter(A).then(
-      () => undefined,
-      (error: unknown) => error,
-    )
-    expect(stopFailure).toBeInstanceOf(AggregateError)
-    expect(nestedErrors(stopFailure)).toContain(failure)
-    expect(enterFailure).toBe(stopFailure)
+    await host.stop(A)
+    await enter(A)
   })
 
   it('cancels disabled publication without a phantom notice when re-enabled', async () => {

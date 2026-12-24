@@ -354,7 +354,9 @@ credentials does not keep running once a retained grant becomes available again.
 
 A machine-private grant in `userData/plugin-agent-consent.json` is bound to the vault, installation,
 manifest and pin snapshot, declaration and configured provider. A changed identity requires approval
-again. Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
+again. Revoking tells the plugin's running sessions to stop before it writes the file, and stops them
+also when the file cannot be written ([ADR 0053](../adr/0053-unreadable-machine-files-are-set-aside.md)).
+Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
 run-launch member in preload, the iframe or its hint bridge. This is a trusted-code approval, not an operating-system
 sandbox: community processes already run with the person's machine permissions.
 

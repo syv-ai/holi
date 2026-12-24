@@ -44,9 +44,13 @@ the entry is enough there.
 adding an entry, logging the notice or raising a banner. This ordinary settings
 refusal does not poison teardown: stopping and reopening the vault still work.
 Turning Inbox off before a pending publication commits cancels that publication;
-turning it back on does not replay the cancelled notice. Genuine admitted inbox
-persistence failures still veto teardown and reopening, even while Inbox is off.
-Work-log appends remain best-effort; teardown must still wait for admitted work.
+turning it back on does not replay the cancelled notice.
+
+**When the inbox cannot be read or written.** `holi agent notify`, a dismiss and
+marking as seen fail with the reason, and a needs-you or mention notice goes to the log. None of
+it stops Holi from quitting or the vault from being left and reopened: teardown waits for
+the writes it admitted, not for them to succeed. Only one that does not end in time
+stops it. Work-log appends of a notice remain best-effort.
 
 **The inbox.** `.holi/state/inbox.local.json`, machine-local, newest first, at most 50 entries:
 each has a time, a title, a line, and optionally a path or a session. Main pushes it to the

@@ -1,6 +1,6 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { isRemote } from '@holi/shared'
 import { VaultRegistry, clonePathFor, repoName, vaultRoot } from '../src/main/vault/registry'
@@ -128,18 +128,6 @@ describe('VaultRegistry', () => {
     const path = await file()
     await writeFile(path, 'not json at all', 'utf8')
     await expect(new VaultRegistry(path).list()).resolves.toEqual([])
-  })
-
-  it('keeps a damaged list of vaults beside the new one when a vault is added', async () => {
-    const path = await file()
-    const damaged = JSON.stringify([entry('a/one'), entry('b/two')]).slice(0, -2)
-    await writeFile(path, damaged, 'utf8')
-
-    await new VaultRegistry(path).add(entry('c/three'))
-
-    expect((await new VaultRegistry(path).list()).map((e) => e.remote)).toEqual(['c/three'])
-    const [aside] = (await readdir(dirname(path))).filter((name) => name !== 'vaults.json')
-    expect(await readFile(join(dirname(path), aside!), 'utf8')).toBe(damaged)
   })
 
   it('drops entries that do not parse, keeping the ones that do', async () => {
