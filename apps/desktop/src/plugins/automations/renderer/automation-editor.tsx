@@ -4,7 +4,7 @@
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ChevronDown, Ellipsis, Play, Plus, ShieldCheck } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { activeRemoteAtom, cn } from '@/plugin-api'
 import { cronOfTrigger, runRuleReasonText } from '@holi/shared'
 import { HoliPicker } from './holi-picker'
@@ -62,8 +62,8 @@ function AllowPill({
   allow: string[]
   onChange: (allow: string[]) => void
 }): React.JSX.Element {
-  const [text, setText] = useState(allow.join('\n'))
-  useEffect(() => setText(allow.join('\n')), [allow])
+  const [edit, setEdit] = useState<{ text: string; rules: string[] } | null>(null)
+  const text = edit?.rules === allow ? edit.text : allow.join('\n')
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -85,13 +85,12 @@ function AllowPill({
           placeholder={'Bash(holi google read:*)\nEdit(**/task.*.md)'}
           value={text}
           onChange={(e) => {
-            setText(e.target.value)
-            onChange(
-              e.target.value
-                .split('\n')
-                .map((l) => l.trim())
-                .filter((l) => l !== ''),
-            )
+            const rules = e.target.value
+              .split('\n')
+              .map((l) => l.trim())
+              .filter((l) => l !== '')
+            setEdit({ text: e.target.value, rules })
+            onChange(rules)
           }}
         />
       </PopoverContent>
@@ -176,7 +175,7 @@ export function AutomationEditor({
       })
       if (
         draft.active &&
-        (draft.active !== baseline.active || summary?.status === 'on') &&
+        (isNew || draft.active !== baseline.active || summary?.status === 'on') &&
         saved.status !== 'on' &&
         saved.fingerprint !== undefined
       ) {

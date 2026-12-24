@@ -259,6 +259,30 @@ test('stale account responses do not replace the active vault list or update an 
   })
 })
 
+test('creating an active schedule approves its saved fingerprint', async () => {
+  const user = userEvent.setup()
+  const store = createStore()
+  store.set(activeRemoteAtom, 'syv/vault')
+  render(
+    <Provider store={store}>
+      <AutomationEditor summary={undefined} initial={{ ...draftOf(SUMMARY), active: true }} />
+    </Provider>,
+  )
+  await user.click(screen.getByRole('button', { name: 'Create' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.enable' })),
+  )
+})
+
+test('typing a second permission keeps the line break and spaces in the rule', async () => {
+  const user = userEvent.setup()
+  setup()
+  await user.click(screen.getByRole('button', { name: 'Asks for everything' }))
+  const field = screen.getByRole('textbox', { name: 'Allowed without asking' })
+  await user.type(field, 'Edit(inbox/**){Enter}Bash(holi google read:*)')
+  expect(field).toHaveValue('Edit(inbox/**)\nBash(holi google read:*)')
+})
+
 test('a refresh updates untouched fields while preserving edits and optional clears', async () => {
   const user = userEvent.setup()
   const { rerender, store } = setup({ ...SUMMARY, holi: 'writer' })
