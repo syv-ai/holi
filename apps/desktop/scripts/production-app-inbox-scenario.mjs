@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { encodeScreencast } from './native-smoke-recording.mjs'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
 import { listNativeProcesses, listPtySession } from './production-native-processes.mjs'
+import { closeToasts } from './production-toasts.mjs'
 
 const waitMs = 30_000
 const maxImageBytes = 4 * 1024 * 1024
@@ -1027,14 +1028,14 @@ export async function runProductionInboxScenario({
           unusedDefaultHistory = { path: candidate, sha256: completeHistory.sha256 }
         }
         const refusalEvents = await observed()
-        await evaluate(
-          `window.__productionPriorRefusals = new WeakSet(document.querySelectorAll('[data-sonner-toast]'))`,
+        await wait('earlier refusal toasts closed', () =>
+          closeToasts(evaluate, 'Could not open agent session'),
         )
         await openInbox()
         await click('unavailable archived completion notice', savedRow)
         const refusal = await wait('visible unavailable completion refusal', async () => {
           const visible = await evaluate(
-            `[...document.querySelectorAll('[data-sonner-toast]')].filter(e=>!window.__productionPriorRefusals.has(e) && e.checkVisibility() && e.innerText.includes('Could not open agent session')).map(e=>e.innerText)`,
+            `[...document.querySelectorAll('[data-sonner-toast]')].filter(e=>e.checkVisibility() && e.innerText.includes('Could not open agent session')).map(e=>e.innerText)`,
           )
           return visible.at(-1) ?? null
         })
@@ -1069,8 +1070,8 @@ export async function runProductionInboxScenario({
       assert(unknownEntry)
       await openInbox()
       const unknownEvents = await observed()
-      await evaluate(
-        `window.__productionPriorRefusals = new WeakSet(document.querySelectorAll('[data-sonner-toast]'))`,
+      await wait('earlier refusal toasts closed', () =>
+        closeToasts(evaluate, 'Could not open agent session'),
       )
       await click('unknown-target notice', {
         selector: `li[data-inbox-entry=${JSON.stringify(unknownEntry.id)}] > button`,
@@ -1078,7 +1079,7 @@ export async function runProductionInboxScenario({
       })
       const unknownRefusal = await wait('unknown target visible refusal', () =>
         evaluate(
-          `[...document.querySelectorAll('[data-sonner-toast]')].find(e=>!window.__productionPriorRefusals.has(e) && e.checkVisibility() && e.innerText.includes('Could not open agent session'))?.innerText`,
+          `[...document.querySelectorAll('[data-sonner-toast]')].find(e=>e.checkVisibility() && e.innerText.includes('Could not open agent session'))?.innerText`,
         ),
       )
       assert.deepEqual(await cap('sessions'), [])
@@ -1762,7 +1763,6 @@ export async function runProductionInboxScenario({
         await evaluate(`(() => {
         if (window.__productionInboxObservation) window.__productionInboxObservation.unsubscribe();
         delete window.__productionInboxObservation;
-        delete window.__productionPriorRefusals;
       })()`)
     } catch (error) {
       errors.push(error)
