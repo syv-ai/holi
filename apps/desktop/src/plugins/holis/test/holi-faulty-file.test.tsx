@@ -13,6 +13,7 @@ const cap = vi.hoisted(() => ({
   list: vi.fn(),
   files: vi.fn(),
   update: vi.fn(),
+  save: vi.fn(),
   remove: vi.fn(async () => ({ ok: true })),
 }))
 vi.mock('../renderer/holis-cap', () => ({ holiCap: cap }))
@@ -102,6 +103,7 @@ test('a Holi whose file cannot be read shows the reason in place of its settings
 test('a fault in the file itself offers no text to correct', () => {
   open({ ...UNREAD, unread: { path: READ.path, fix: 'file' } })
   expect(within(screen.getByRole('alert')).queryAllByRole('button')).toEqual([])
+  expect(screen.getByRole('button', { name: 'Check again' })).toBeVisible()
 })
 
 test("a Holi's page opens the file at fault, not always its definition", async () => {
@@ -178,6 +180,22 @@ test('a typed soul stays when its file cannot be read again', async () => {
   await readAgain(READ)
   expect(field('Soul')).toHaveValue('Be brief. Always.')
   expect(screen.getByRole('alert')).toBeVisible()
+})
+
+test('a failed memory add keeps its draft', async () => {
+  const user = userEvent.setup()
+  cap.save.mockRejectedValue(new Error('refused'))
+  open(READ, Memory)
+  await user.click(await screen.findByRole('button', { name: 'Remember something' }))
+  const draft = field('Something it should remember')
+  await user.type(draft, 'Prices in DKK{Enter}')
+  expect(await screen.findByRole('textbox', { name: 'Something it should remember' })).toHaveValue(
+    'Prices in DKK',
+  )
+  expect(cap.save).toHaveBeenCalledWith(
+    REMOTE,
+    expect.objectContaining({ holi: READ.id, file: 'memory', expected: FILES.memoryHash }),
+  )
 })
 
 test('a fact being written stays when the memory cannot be read again', async () => {

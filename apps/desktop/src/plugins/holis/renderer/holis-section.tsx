@@ -122,9 +122,11 @@ function HoliRow({ holi }: { holi: HoliSummary }): React.JSX.Element {
             >
               Settings…
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => openFile(holi.unread?.path ?? holi.path)}>
-              Edit its file
-            </DropdownMenuItem>
+            {holi.unread?.fix !== 'file' && (
+              <DropdownMenuItem onSelect={() => openFile(holi.unread?.path ?? holi.path)}>
+                Edit its file
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </span>

@@ -12,6 +12,7 @@ import {
 import { holiCap, type HoliEdits } from './holis-cap'
 import {
   failed,
+  loadHolisAtom,
   holiSettingsAtom,
   openHoliFileAtom,
   pendingApprovalAtom,
@@ -263,6 +264,7 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
   const remote = useAtomValue(activeRemoteAtom)
   const close = useSetAtom(holiSettingsAtom)
   const openFile = useSetAtom(openHoliFileAtom)
+  const reload = useSetAtom(loadHolisAtom)
   const [removing, setRemoving] = useState(false)
   const { read, edited, refusal, ...fields } = useHoliEdits(holi)
   const { unread } = holi
@@ -290,7 +292,11 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
           }}
         />
       )}
-
+      {unread?.fix === 'file' && (
+        <Button size="xs" variant="secondary" onClick={() => void reload()}>
+          Check again
+        </Button>
+      )}
       <Group title="Remove">
         <Row
           label={`Remove ${holi.name}`}
