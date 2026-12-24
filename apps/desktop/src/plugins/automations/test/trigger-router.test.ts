@@ -181,25 +181,40 @@ describe("the run's line", () => {
   })
   const MAIL = { path: 'm', on: [{ source: 'mail', query: 'q', account: 'a' }] as Trigger[] }
 
-  it('quotes each identifier, strips control and line characters, and cuts paths short', () => {
+  it('quotes each identifier and strips control and line characters', () => {
     const r = createTriggerRouter()
     r.hear(added('inbox/a\u200bb\u0007"c.md'), [INBOX], 0)
-    r.hear(added(`inbox/${'x'.repeat(300)}`), [INBOX], 0)
     const text = line(r, INBOX.path, BATCH_MS)!
-    expect(text).toContain('file "inbox/ab\\"c.md" added')
+    expect(text).toBe('file "inbox/ab\\"c.md" added')
     expect(text).not.toMatch(/[\p{C}\p{Zl}\p{Zp}]/u)
-    expect(text.match(/x{2,}/)![0].length).toBeLessThan(300)
   })
 
-  it('cuts a long identifier between characters, never inside one', () => {
-    for (const lead of [96, 97, 98, 99, 100]) {
-      const r = createTriggerRouter()
-      r.hear(added(`inbox/${'a'.repeat(lead - 'inbox/'.length)}${'😀'.repeat(40)}`), [INBOX], 0)
-      const text = line(r, INBOX.path, BATCH_MS)!
-      expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
-      expect(text).not.toMatch(/\\u[dD][89a-fA-F]/)
-      expect((text.match(/😀/gu) ?? []).length).toBeLessThan(40)
-    }
+  it('tells the whole of a long path', () => {
+    const r = createTriggerRouter()
+    const path = `inbox/${'a'.repeat(93)}${'😀'.repeat(40)}.md`
+    r.hear(added(path), [INBOX], 0)
+    expect(line(r, INBOX.path, BATCH_MS)).toBe(`file ${JSON.stringify(path)} added`)
+  })
+
+  it('leaves out whole causes to stay within its length, and counts them', () => {
+    const ids = [450, 200, 400, 20].map((n, i) => `inbox/${i}${'x'.repeat(n)}`)
+    const file = (id: string) => ({ source: 'file' as const, kind: 'added' as const, id })
+    const text = describeBatch({ causes: ids.map(file) })
+    expect(text.length).toBeLessThanOrEqual(800)
+    expect(ids.map((id) => text.includes(JSON.stringify(id)))).toEqual([true, true, false, true])
+    expect(text).not.toContain('inbox/2')
+    expect(text).toMatch(/\b1\b/)
+  })
+
+  it('gives no part of a name that does not fit on its own', () => {
+    const causes = [900, 901].map((n) => ({
+      source: 'file' as const,
+      kind: 'added' as const,
+      id: `inbox/${'x'.repeat(n)}`,
+    }))
+    const text = describeBatch({ causes })
+    expect(text).toMatch(/\b2\b/)
+    expect(text).not.toContain('inbox/')
   })
 
   it('names a sender only when it is a plain address', () => {
