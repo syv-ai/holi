@@ -78,6 +78,7 @@ export interface HoliSummary {
   provider: AgentProviderId
   reachesCommands?: boolean
   error?: string
+  unreadFile?: string
   link?: true
   mascot?: HoliMascot
   color?: string
@@ -317,6 +318,17 @@ function valid(entry: Entry): ValidEntry {
     throw new CapabilityError('BAD_REQUEST', `${entry.path} does not parse: ${entry.parsed.error}`)
   }
   return entry as ValidEntry
+}
+
+function editedText(path: string, text: string, keys: Record<string, unknown>): string {
+  try {
+    return editHoliText(text, keys)
+  } catch {
+    throw new CapabilityError(
+      'BAD_REQUEST',
+      `${path} was not saved: the file repeats a value through a YAML alias, and this change removes the value. Write it out in the file, then try again.`,
+    )
+  }
 }
 
 function unloaded(dropped: number, over: boolean): string[] {
@@ -566,6 +578,7 @@ export function createHolis(deps: HolisDeps): Holis {
         folder: entry.path.endsWith(`/${HOLI_FILE}`),
         name: id,
         error: entry.parsed.error,
+        unreadFile: entry.fault?.path ?? entry.path,
         ...(entry.link ? { link: entry.link } : {}),
       }
     }
@@ -892,8 +905,10 @@ export function createHolis(deps: HolisDeps): Holis {
 
     async update(vault, ref, edits) {
       const entry = find(await readHolis(vault.root), ref)
+      if (entry.fault !== undefined) throw entry.fault
       const text = await readFound(vault.root, entry.path)
       if (text === null) throw noHoli(ref)
+      valid({ ...entry, parsed: parseHoliFile(text, entry.path) })
       const keys: Record<string, unknown> = {}
       const clean = (v: string | undefined): string | undefined =>
         v === undefined || v.trim() === '' ? undefined : v.trim()
@@ -904,7 +919,7 @@ export function createHolis(deps: HolisDeps): Holis {
       if ('model' in edits) keys['model'] = clean(edits.model ?? undefined)
       if ('accepts' in edits) keys['accepts'] = edits.accepts?.length ? edits.accepts : undefined
       if ('allow' in edits) keys['allow'] = edits.allow?.length ? edits.allow : undefined
-      const next = editHoliText(text, keys)
+      const next = editedText(entry.path, text, keys)
       const parsed = parseHoliFile(next, entry.path)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
       assertActive()

@@ -6,6 +6,7 @@ import {
   agentSessionRowsAtom,
   agentsSelectionAtom,
   appModeAtom,
+  openPathAtom,
   showAgentSessionAtom,
   type AgentSessionRow,
   type AgentsSessionItem,
@@ -132,6 +133,11 @@ export const selectedHoliAtom = atom((get) => {
 export const openHoliAtom = atom(null, (_get, set, id: string) => {
   set(appModeAtom, 'agents')
   set(agentsSelectionAtom, { owner: HOLIS_OWNER, id })
+})
+
+export const openHoliFileAtom = atom(null, (_get, set, path: string) => {
+  set(appModeAtom, 'documents')
+  set(openPathAtom, path)
 })
 
 export function sendableFor(

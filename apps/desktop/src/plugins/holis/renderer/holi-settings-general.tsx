@@ -1,21 +1,24 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useState } from 'react'
-import { activeRemoteAtom, appModeAtom, openPathAtom } from '@/plugin-api'
+import { activeRemoteAtom } from '@/plugin-api'
 import {
   DEFAULT_HOLI_COLOUR,
   HOLI_COLOURS,
   HOLI_MASCOTS,
   HOLI_MASCOT_LABELS,
+  runRuleReasonText,
   type HoliMascot,
 } from '@holi/shared'
 import { holiCap } from './holis-cap'
 import {
   failed,
   holiSettingsAtom,
+  openHoliFileAtom,
   pendingApprovalAtom,
   updateHoliAtom,
   type HoliSummary,
 } from './state'
+import { FaultyFileNotice } from '@/composites/faulty-file-notice'
 import { PixelPersona } from '@/composites/pixel-persona/pixel-persona'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -37,15 +40,12 @@ const MODELS = [
   { value: 'haiku', label: 'Haiku' },
 ]
 
-export function General({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
+function Definition({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
   const update = useSetAtom(updateHoliAtom)
-  const remote = useAtomValue(activeRemoteAtom)
   const close = useSetAtom(holiSettingsAtom)
   const approve = useSetAtom(pendingApprovalAtom)
-  const setMode = useSetAtom(appModeAtom)
-  const openPath = useSetAtom(openPathAtom)
+  const openFile = useSetAtom(openHoliFileAtom)
   const [name, setName] = useState(holi.name)
-  const [removing, setRemoving] = useState(false)
   useEffect(() => setName(holi.name), [holi.name])
 
   const save = (edits: Parameters<typeof update>[0]['edits']) =>
@@ -188,7 +188,7 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
                 : 'Not approved here yet.'
           }
           control={
-            holi.status === 'approved' || holi.status === 'invalid' ? undefined : (
+            holi.status === 'approved' ? undefined : (
               <Button size="xs" variant="secondary" onClick={() => approve({ holi })}>
                 Review and approve
               </Button>
@@ -204,8 +204,7 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
               variant="ghost"
               onClick={() => {
                 close(null)
-                setMode('documents')
-                void openPath(holi.path)
+                openFile(holi.path)
               }}
             >
               Open
@@ -213,6 +212,32 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
           }
         />
       </Group>
+    </div>
+  )
+}
+
+export function General({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
+  const remote = useAtomValue(activeRemoteAtom)
+  const close = useSetAtom(holiSettingsAtom)
+  const openFile = useSetAtom(openHoliFileAtom)
+  const [removing, setRemoving] = useState(false)
+  const { unreadFile } = holi
+
+  return (
+    <div className="flex flex-col gap-6">
+      {unreadFile === undefined ? (
+        <Definition holi={holi} onError={onError} />
+      ) : (
+        <FaultyFileNotice
+          title="Faulty Holi file"
+          path={unreadFile}
+          reason={runRuleReasonText(holi.error ?? '')}
+          onOpen={() => {
+            close(null)
+            openFile(unreadFile)
+          }}
+        />
+      )}
 
       <Group title="Remove">
         <Row

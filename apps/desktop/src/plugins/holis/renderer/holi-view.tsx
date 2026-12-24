@@ -15,6 +15,7 @@ import {
   holisEpochAtom,
   holisLoadedAtom,
   loadHolisAtom,
+  openHoliFileAtom,
   pendingApprovalAtom,
   type HoliSummary,
 } from './state'
@@ -163,6 +164,7 @@ export function HoliView({ id }: { id: string }): React.JSX.Element {
   const state = useAtomValue(holiStateAtom)[id] ?? 'idle'
   const openSettings = useSetAtom(holiSettingsAtom)
   const approve = useSetAtom(pendingApprovalAtom)
+  const openFile = useSetAtom(openHoliFileAtom)
   const holi = holis.find((h) => h.id === id)
 
   if (holi === undefined) {
@@ -238,9 +240,13 @@ export function HoliView({ id }: { id: string }): React.JSX.Element {
                 ? 'Its soul or rules changed since this machine approved it. Sends wait until you look again.'
                 : 'Not approved on this machine yet. Approve what it says now, and sends run without asking again.'}
           </span>
-          {holi.status !== 'invalid' && (
+          {holi.unreadFile === undefined ? (
             <Button size="xs" variant="secondary" onClick={() => approve({ holi })}>
               Review and approve
+            </Button>
+          ) : (
+            <Button size="xs" variant="secondary" onClick={() => openFile(holi.unreadFile!)}>
+              Open file
             </Button>
           )}
         </div>

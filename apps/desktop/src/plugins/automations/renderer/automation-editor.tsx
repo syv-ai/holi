@@ -37,6 +37,7 @@ import { type Draft, same } from './automation-draft'
 import { cronFor, Pill, KINDS, retype, TriggerRow } from './automation-triggers'
 import { EVENTS, eventError, EventRow } from './automation-events'
 import { RunHistory } from './automation-run-history'
+import { UnreadAutomation } from './unread-automation'
 
 const MODELS = [
   { value: 'default', label: 'Default model' },
@@ -190,6 +191,10 @@ export function AutomationEditor({
       } else await schedulesCap.disable(remote!, { schedule: summary.path })
       set({ active: on })
     })
+  }
+
+  if (summary?.unreadFile !== undefined && !dirty) {
+    return <UnreadAutomation summary={summary} file={summary.unreadFile} />
   }
 
   const header = (

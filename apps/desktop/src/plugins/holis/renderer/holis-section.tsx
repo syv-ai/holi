@@ -4,7 +4,7 @@
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { CircleHelp, Ellipsis, Plus } from 'lucide-react'
-import { appModeAtom, cn, openPathAtom, useTabDrag } from '@/plugin-api'
+import { cn, useTabDrag } from '@/plugin-api'
 import { DEFAULT_HOLI_COLOUR, HOLI_COLOURS, HOLI_MASCOTS } from '@holi/shared'
 import { HoliDialogs } from './holi-dialogs'
 import {
@@ -16,6 +16,7 @@ import {
   HOLIS_OWNER,
   loadHolisAtom,
   openHoliAtom,
+  openHoliFileAtom,
   selectedHoliAtom,
   type HoliSummary,
 } from './state'
@@ -38,8 +39,7 @@ function HoliRow({ holi }: { holi: HoliSummary }): React.JSX.Element {
   const selected = useAtomValue(selectedHoliAtom)
   const open = useSetAtom(openHoliAtom)
   const settings = useSetAtom(holiSettingsAtom)
-  const setMode = useSetAtom(appModeAtom)
-  const openPath = useSetAtom(openPathAtom)
+  const openFile = useSetAtom(openHoliFileAtom)
   const state = useAtomValue(holiStateAtom)[holi.id] ?? 'idle'
   const tabDrag = useTabDrag()
   const current = selected === holi.id
@@ -122,12 +122,7 @@ function HoliRow({ holi }: { holi: HoliSummary }): React.JSX.Element {
             >
               Settings…
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => {
-                setMode('documents')
-                void openPath(holi.path)
-              }}
-            >
+            <DropdownMenuItem onSelect={() => openFile(holi.unreadFile ?? holi.path)}>
               Edit its file
             </DropdownMenuItem>
           </DropdownMenuContent>

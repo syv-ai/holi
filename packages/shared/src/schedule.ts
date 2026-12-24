@@ -128,7 +128,7 @@ export function parseScheduleFile(text: string, path: string): ScheduleParse {
     return { ok: false, error: 'no frontmatter: it needs a `cron`, an `at` or an `on`' }
   let fm: unknown
   try {
-    fm = parseYaml(yaml)
+    fm = parseYaml(`\n${yaml}`)
   } catch (err) {
     return { ok: false, error: `the frontmatter is not YAML: ${(err as Error).message}` }
   }

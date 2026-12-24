@@ -418,6 +418,14 @@ refuses with the same three reasons. A hard link is a regular file and is read a
 like one. The check and the write are two steps: a folder or file swapped for a link between
 them is written through, and `schedules.remove` deletes the listed file the same way.
 
+A schedule or a Holi whose file does not read is listed with the reason and the file's path
+(`unreadFile`), and none of what it holds. `schedules.save` and `holis.update` refuse to write over
+it and leave it as it is. The app shows a notice in place of the settings, with the reason, the path and
+a button that opens the file as text; it can still be deleted there. A file that reads and cannot
+run (its Holi is gone, a Google account is not connected) keeps its editor. A scan that finds a file
+under `.holi/schedules` or `.holi/holis` added, changed or removed makes the app read that list
+again. See [ADR 0078](adr/0078-a-definition-that-does-not-read-is-not-edited-by-field.md).
+
 A time in `schedules.json` is read when it is an ISO 8601 date and time with its zone (`Z` or
 an offset); Holi writes `toISOString()`. A run whose own time, trigger or outcome cannot be
 read is dropped, and an optional field that cannot be read is left out of the run it is on.

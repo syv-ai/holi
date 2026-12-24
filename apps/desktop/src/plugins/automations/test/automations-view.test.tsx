@@ -2,7 +2,7 @@ import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { activeRemoteAtom } from '@/plugin-api'
+import { activeRemoteAtom, appModeAtom } from '@/plugin-api'
 import { AutomationsView } from '../renderer/automations-view'
 import { automationMenuEntriesAtom } from '../renderer/command-menu'
 import type { ScheduleList } from '../main/scheduler'
@@ -105,6 +105,59 @@ test('unsaved edits of an automation survive a fault of the schedules folder', a
     expect(screen.queryAllByRole('alert')).toHaveLength(answer === FAULTY ? 1 : 0)
     expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue('Only invoices.')
   }
+})
+
+const UNREAD: ScheduleList = {
+  schedules: [
+    {
+      path: '.holi/schedules/inbox.local.md',
+      slug: 'inbox',
+      local: true,
+      name: 'inbox',
+      status: 'invalid',
+      error: 'the frontmatter is not YAML',
+      unreadFile: '.holi/schedules/inbox.local.md',
+      runs: [],
+    },
+  ],
+}
+
+test('a schedule file that cannot be read shows its reason and path in place of an editor', async () => {
+  const user = userEvent.setup()
+  answers.list = UNREAD
+  const { store } = open('.holi/schedules/inbox.local.md')
+
+  const notice = await screen.findByRole('alert')
+  expect(notice).toHaveTextContent('.holi/schedules/inbox.local.md')
+  expect(notice).toHaveTextContent('the frontmatter is not YAML')
+  expect(screen.queryByRole('textbox', { name: 'Instructions' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+
+  await user.click(within(notice).getByRole('button', { name: 'Open file' }))
+  expect(store.get(appModeAtom)).toBe('documents')
+
+  answers.list = FIXED
+  await act(async () => {
+    automationEvents['schedules']!({ remote: REMOTE, payload: null }, store)
+  })
+  expect(screen.getByRole('textbox', { name: 'Automation name' })).toHaveValue('Sort the inbox')
+})
+
+test('unsaved edits stay on screen when their file stops being readable', async () => {
+  const user = userEvent.setup()
+  answers.list = FIXED
+  const { store } = open('.holi/schedules/inbox.local.md')
+  await user.type(await screen.findByRole('textbox', { name: 'Instructions' }), 'Only invoices.')
+
+  answers.list = UNREAD
+  await act(async () => {
+    automationEvents['schedules']!({ remote: REMOTE, payload: null }, store)
+  })
+  expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue('Only invoices.')
+
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(screen.queryByRole('textbox', { name: 'Instructions' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Open file' })).toBeEnabled()
 })
 
 test('a scheduler fault replaces stale rows and can be retried', async () => {

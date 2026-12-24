@@ -22,6 +22,7 @@ import {
   scheduleFileText,
   scheduleSlug,
   SCHEDULES_DIR,
+  filesDiffer,
   startsTooSoon,
   triggerAccountError,
   type ScheduleDef,
@@ -135,6 +136,7 @@ export interface ScheduleSummary {
   name: string
   status: ScheduleStatus
   error?: string
+  unreadFile?: string
   when?: string
   crons?: string[]
   on?: Trigger[]
@@ -460,6 +462,20 @@ async function readSchedules(root: string): Promise<SchedulesFolder> {
 const cannotRun = (entry: FileEntry, error: string): CapabilityError =>
   new CapabilityError('BAD_REQUEST', `${quoteIdentifier(entry.path)} cannot run: ${oneLine(error)}`)
 
+const notSaved = (path: string, why: string): CapabilityError =>
+  new CapabilityError('BAD_REQUEST', `${quoteIdentifier(path)} was not saved: ${why}`)
+
+function savedText(draft: ScheduleDraft, held: string | undefined, path: string): string {
+  try {
+    return Buffer.from(scheduleFileText(draft, held)).toString()
+  } catch {
+    throw notSaved(
+      path,
+      'the file repeats a value through a YAML alias, and this change removes the value. Write it out in the file, then try again.',
+    )
+  }
+}
+
 function statusOf(entry: FileEntry, state: ScheduleState | undefined): ScheduleStatus {
   if (errorOf(entry) !== null) return 'invalid'
   if (state?.approved === undefined) return 'off'
@@ -715,7 +731,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       ...(session === undefined ? {} : { live: { id: session.id, state: session.state } }),
     }
     if (!entry.parsed.ok)
-      return { ...base, name: scheduleSlug(entry.path), error: entry.parsed.error }
+      return {
+        ...base,
+        name: scheduleSlug(entry.path),
+        error: entry.parsed.error,
+        unreadFile: entry.path,
+      }
     const def = entry.parsed.def
     const since = new Date(state?.lastRun ?? state?.approvedAt ?? at.toISOString())
     const waiting = def.when?.kind === 'at' ? dueRun(def.when, since, at) : null
@@ -1382,7 +1403,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (attached === null) return
       const before = lastScan
       lastScan = snapshot
-      if (before === null || !routed.some((r) => r.on.some((t) => t.source === 'file'))) return
+      if (before === null) return
+      if (filesDiffer(before, snapshot, SCHEDULES_DIR)) changed(attached.remote)
+      if (!routed.some((r) => r.on.some((t) => t.source === 'file'))) return
       const at = now().getTime()
       for (const event of fileEvents(before, snapshot)) router.hear(event, routed, at)
     },
@@ -1552,13 +1575,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (path !== undefined && before === undefined) {
         throw new CapabilityError('NOT_FOUND', `${target} is gone`)
       }
-      const text = Buffer.from(scheduleFileText(draft, before)).toString()
+      const previous = before === undefined ? undefined : parseScheduleFile(before, target)
+      if (previous?.ok === false) {
+        throw notSaved(
+          target,
+          `Holi cannot read what the file holds now, and saving would replace it. Correct the file as text, then try again. ${oneLine(previous.error)}`,
+        )
+      }
+      const text = savedText(draft, before, target)
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
       assertActive(epoch)
-      const previous = before === undefined ? undefined : parseScheduleFile(before, target)
       if (
-        !previous?.ok ||
+        previous === undefined ||
         scheduleApprovalText(previous.def) !== scheduleApprovalText(parsed.def)
       ) {
         generations.set(target, (generations.get(target) ?? 0) + 1)

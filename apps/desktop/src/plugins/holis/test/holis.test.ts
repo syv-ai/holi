@@ -200,6 +200,29 @@ describe('approval', () => {
     })
   })
 
+  it.each([
+    ['is not YAML', `${PROPOSAL}color: a: b\n`, { allow: ['Read'] }],
+    [
+      'holds a rule Holi does not take',
+      PROPOSAL.replace('Edit(tilbud/**)', 'Edit(.claude/**)'),
+      { allow: ['Read'] },
+    ],
+    [
+      'repeats a value through an alias',
+      'accepts: &paths [Read]\nallow: *paths\n',
+      { accepts: ['tilbud/**'] },
+    ],
+  ])(
+    'refuses an edit of a definition that %s, and leaves it as it is',
+    async (_what, yaml, edits) => {
+      await writeHoli({ yaml, soul: SOUL })
+      await expect(holis.update(vault(), 'proposal', edits)).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+      expect(await readFile(join(root, '.holi/holis/proposal/holi.yaml'), 'utf8')).toBe(yaml)
+    },
+  )
+
   it('approves only what the dialog showed, not a soul written since', async () => {
     await writeHoli({ yaml: PROPOSAL, soul: SOUL })
     const shown = (await holis.list(vault()))[0]!.fingerprint!
@@ -2103,12 +2126,17 @@ describe('a file a Holi cannot read', () => {
     expect(await statuses()).toEqual({ assistant: 'invalid', proposal: 'approved' })
     const assistant = (await holis.list(vault())).find((h) => h.id === 'assistant')!
     expect(assistant.error).toContain(`${OTHER}/SOUL.md`)
+    expect(assistant.unreadFile).toBe(`${OTHER}/SOUL.md`)
     expect(assistant.error).not.toContain(root)
     await expect(holis.context(vault(), 'proposal')).resolves.toMatchObject({ id: 'proposal' })
     const refusal = fault('too-large', `${OTHER}/SOUL.md`)
     await expect(holis.context(vault(), 'assistant')).rejects.toMatchObject(refusal)
     await expect(holis.approve(vault(), 'assistant', 'seen')).rejects.toMatchObject(refusal)
     await expect(holis.send(vault(), 'assistant', 'kunder/a.md')).rejects.toMatchObject(refusal)
+    await expect(
+      holis.update(vault(), 'assistant', { allow: ['Edit(tilbud/**)'] }),
+    ).rejects.toMatchObject(refusal)
+    expect(await readFile(join(root, OTHER, 'holi.yaml'), 'utf8')).toBe('name: Assistant\n')
   })
 
   it('gives the reason its definition does not parse before the one for its soul', async () => {
