@@ -1531,6 +1531,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         generations.set(target, (generations.get(target) ?? 0) + 1)
         router.reset(target)
       }
+      if (
+        previous?.ok &&
+        neverStartsError(previous.def) !== null &&
+        neverStartsError(parsed.def) === null
+      ) {
+        await changeState(vault.remote, target, ({ runs, lastRun }) => ({
+          runs,
+          ...(lastRun === undefined ? {} : { lastRun }),
+        }))
+      }
       await mkdir(join(vault.root, SCHEDULES_DIR), { recursive: true })
       assertActive(epoch)
       await writeFile(file, text, before === undefined ? { flag: 'wx' } : {})
