@@ -994,7 +994,9 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function listPaths(args: string[]): Promise<string[]> {
-    return (await runGit(root, args, opts)).split('\0').filter((path) => path !== '')
+    const result = await tryGit(root, args, opts)
+    if (!result.ok) throw new GitError('Cannot list merge paths', result.code, result.stderr)
+    return result.stdout.split('\0').filter((path) => path !== '')
   }
 
   async function lostToMerge(
