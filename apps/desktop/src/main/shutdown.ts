@@ -16,12 +16,23 @@ export async function drainShutdown(steps: {
   await steps.closeBridge()
 }
 
-export async function settleVaultForQuit(
-  vault: {
-    commitNow(): Promise<unknown>
-    pushNow(): Promise<unknown>
-  } | null,
-): Promise<void> {
+interface QuitVault {
+  commitNow(): Promise<unknown>
+  pushNow(): Promise<unknown>
+}
+
+export async function settleVaultsForQuit(vaults: {
+  list(): Promise<readonly { remote: string }[]>
+  get(remote: string): QuitVault | null
+}): Promise<void> {
+  const entries = await vaults.list().catch((err: unknown) => {
+    console.error('[quit] the vault list cannot be read:', err)
+    return []
+  })
+  for (const { remote } of entries) await settleVaultForQuit(vaults.get(remote))
+}
+
+async function settleVaultForQuit(vault: QuitVault | null): Promise<void> {
   if (vault === null) return
   await vault.commitNow().catch((err: unknown) => console.error('[quit] commit failed:', err))
   let timer: ReturnType<typeof setTimeout> | undefined

@@ -527,6 +527,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       deps.activationSignal?.addEventListener('abort', abort, { once: true })
     })
   let ticking: Promise<void> | null = null
+  let failedCheck: string | null = null
   const sleepers = new Set<() => void>()
   const admitted = new Set<Promise<unknown>>()
   const track = <T>(work: Promise<T>): Promise<T> => {
@@ -1596,7 +1597,18 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
     async tick() {
       if (ticking !== null) return ticking
-      ticking = track(tickNow().catch((err: unknown) => log(`check failed: ${String(err)}`)))
+      ticking = track(
+        tickNow().then(
+          () => {
+            failedCheck = null
+          },
+          (err: unknown) => {
+            const reason = String(err)
+            if (reason !== failedCheck) log(`check failed: ${reason}`)
+            failedCheck = reason
+          },
+        ),
+      )
       try {
         await ticking
       } finally {

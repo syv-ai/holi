@@ -798,11 +798,7 @@ it('binds real hook reports, inbox delivery, and native commands to activation v
 it.each(['success', 'failure'] as const)(
   'drains a real needs-you inbox write before stopping vault A (%s)',
   async (outcome) => {
-    const { host, enter, call, roots, bridge, expectFailedDrain } = await rig(
-      undefined,
-      undefined,
-      true,
-    )
+    const { host, enter, call, roots, bridge } = await rig(undefined, undefined, true)
     const sessions = { [A]: 'abc12345', [B]: 'abc12345' }
     const listingStatus: Record<typeof A | typeof B, 'idle' | 'waiting'> = {
       [A]: 'idle',
@@ -971,13 +967,10 @@ it.each(['success', 'failure'] as const)(
           })
         })
       } else {
-        const stopFailure = await stoppingA
-        expect(stopFailure).toBeInstanceOf(Error)
-        expect(nestedErrors(stopFailure)).toEqual(
-          expect.arrayContaining([expect.objectContaining({ message: 'held inbox write failed' })]),
-        )
-        expectFailedDrain()
-        await expect(host.stop(A)).rejects.toThrow('failed to stop')
+        expect(await stoppingA).toBeUndefined()
+        expect(await inboxFile(A)).toMatchObject({ entries: [] })
+        extraWaitingSession = false
+        await enter(A)
         host.setDisplayed(B)
         expect(await inboxFile(B)).toMatchObject({
           entries: [expect.objectContaining({ session: 'abc12345' })],

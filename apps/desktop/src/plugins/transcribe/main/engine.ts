@@ -41,7 +41,7 @@ import {
 } from '../shared/meeting'
 import { DEFAULT_ASR_MODEL, DEFAULT_PROFILE, type Profiles } from './profiles'
 import { relatedWindows, type Related } from './related'
-import { isSyv, SYV_SERVICE } from './speech-service'
+import { isSyv } from './speech-service'
 import {
   createScribe,
   type AgentCalls,
@@ -66,6 +66,7 @@ import { transcribeChunk, type ChunkVad } from './vad'
 import { parseWav, wavSeconds, type Pcm } from './wav'
 
 const UPLOAD_RETRY_MS = [1000, 3000, 9000, 27_000] as const
+const SERVICE_RETRY_MS = 10_000
 const CONCURRENCY = 2
 const FINISH_MS = 3 * 60_000
 const EMIT_MS = 250
@@ -75,10 +76,18 @@ const LEGACY_NO_KEY = "SYV_API_KEY is not set in the vault's .env.local"
 const NO_KEY = 'no speech key is set'
 const LOST = 'never reached Holi'
 const BAD_KEY = 'the speech key was refused'
+const BLOCK_ERROR: Record<MeetingBlock, string> = {
+  'no-key': NO_KEY,
+  'bad-key': BAD_KEY,
+  'no-service': 'the chosen speech service cannot be read',
+}
 
-const keyFailure = (c: ChunkInfo): boolean =>
+const blockedFailure = (c: ChunkInfo): boolean =>
   (c.state === 'failed' || c.state === 'queued') &&
-  (c.reason === 'no-key' || c.reason === 'bad-key' || savedKeyFailure(c.error))
+  (c.reason === 'no-key' ||
+    c.reason === 'bad-key' ||
+    c.reason === 'no-service' ||
+    savedKeyFailure(c.error))
 
 const savedKeyFailure = (error: string | undefined): boolean =>
   error !== undefined &&
@@ -151,7 +160,7 @@ export interface MeetingsDeps {
   profiles: Pick<Profiles, 'get' | 'list'>
   fetch: Fetch
   apiKey(service: SpeechService): Promise<string | null>
-  service(): Promise<SpeechService>
+  service(): Promise<SpeechService | null>
   writeFile(rel: string, text: string, guard?: () => Promise<boolean>): Promise<boolean | void>
   folderExists(rel: string): Promise<boolean>
   removeFiles(
@@ -356,6 +365,7 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
   const cloneOf = new Map<string, string | undefined>()
   const missing = new Map<string, number>()
   let followTimer: ReturnType<typeof setTimeout> | null = null
+  let serviceTimer: ReturnType<typeof setTimeout> | null = null
   let following: Promise<void> = Promise.resolve()
 
   const summarize = (m: MeetingState): MeetingSummary =>
@@ -825,19 +835,45 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     retryTimers.add(timer)
   }
 
+  const staleEpoch = Symbol('stale service epoch')
+
   async function upload(id: string, n: number): Promise<void> {
     const l = live.get(id)
     const chunk = l?.stored.meeting.chunks.find((c) => c.n === n)
     if (l === undefined || chunk === undefined || chunk.state === 'done') return
     const { meeting, profile } = l.stored
     const epoch = keyEpoch
-    const service = await deps.service().catch(() => SYV_SERVICE)
+    const stale = () => epoch !== keyEpoch
+    const requeue = () => {
+      chunk.state = 'queued'
+      chunk.tries = 0
+      delete chunk.error
+      changed(id)
+      enqueue(id, n)
+    }
+    const service = await deps.service().catch((err: unknown) => {
+      if (stale()) return null
+      throw err
+    })
+    if (disposed) return
+    if (stale()) {
+      requeue()
+      return
+    }
+    if (service === null) {
+      park(l, chunk, 'no-service')
+      awaitService()
+      return
+    }
     const apiKey = await deps.apiKey(service).catch(() => null)
     if (disposed) return
+    if (stale()) {
+      requeue()
+      return
+    }
     const missing = isSyv(service) && (apiKey === null || apiKey === '')
     if (missing || (apiKey !== null && apiKey === badKey)) {
-      if (epoch !== keyEpoch) enqueue(id, n)
-      else park(l, chunk, missing ? 'no-key' : 'bad-key')
+      park(l, chunk, missing ? 'no-key' : 'bad-key')
       return
     }
     chunk.state = 'uploading'
@@ -846,6 +882,10 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     let pcm: Pcm
     try {
       pcm = parseWav(new Uint8Array(await readFile(wavOf(id, n))))
+      if (stale()) {
+        requeue()
+        return
+      }
     } catch (err) {
       chunk.state = 'failed'
       chunk.error = err instanceof Error ? err.message : String(err)
@@ -855,8 +895,9 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
       return
     }
     try {
-      const ask = (wav: Uint8Array) =>
-        transcribe(deps.fetch, {
+      const ask = (wav: Uint8Array) => {
+        if (stale()) throw staleEpoch
+        return transcribe(deps.fetch, {
           service,
           wav,
           apiKey,
@@ -866,9 +907,14 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
           vocab: profile.glossary.map((g) => g.term),
           duration: chunk.duration,
         })
+      }
       const roomDiarize = profile.roomDiarize === true
       const segments = await transcribeChunk({ pcm, chunk, roomDiarize, vad: deps.vad, ask })
       if (disposed) return
+      if (stale()) {
+        requeue()
+        return
+      }
       l.stored.pending[n] = segments
       chunk.state = 'done'
       delete chunk.error
@@ -890,14 +936,11 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
       }
     } catch (err) {
       if (disposed) return
+      if (err === staleEpoch || stale()) {
+        requeue()
+        return
+      }
       if (keyRefused(err)) {
-        if (epoch !== keyEpoch) {
-          chunk.state = 'queued'
-          chunk.tries = 0
-          changed(id)
-          enqueue(id, n)
-          return
-        }
         badKey = apiKey
         park(l, chunk, 'bad-key')
         return
@@ -922,11 +965,23 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
   function park(l: Live, chunk: ChunkInfo, why: MeetingBlock): void {
     chunk.state = 'queued'
     chunk.tries = 0
-    chunk.error = why === 'no-key' ? NO_KEY : BAD_KEY
+    chunk.error = BLOCK_ERROR[why]
     chunk.reason = why
     l.parked.add(chunk.n)
     l.stored.meeting.blocked = why
     changed(l.stored.meeting.id)
+  }
+
+  function awaitService(): void {
+    if (serviceTimer !== null || disposed) return
+    serviceTimer = setTimeout(() => {
+      serviceTimer = null
+      void deps.service().then((service) => {
+        if (disposed) return
+        if (service === null) awaitService()
+        else release()
+      })
+    }, SERVICE_RETRY_MS)
   }
 
   function release(): void {
@@ -1555,6 +1610,7 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     async dispose() {
       disposed = true
       if (followTimer !== null) clearTimeout(followTimer)
+      if (serviceTimer !== null) clearTimeout(serviceTimer)
       scribe.dispose()
       for (const timer of retryTimers) clearTimeout(timer)
       queue.length = 0
@@ -1581,7 +1637,7 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     const id = meeting.id
     const again: ChunkInfo[] = []
     for (const c of meeting.chunks) {
-      if (keyFailure(c) && (await exists(wavOf(id, c.n)))) again.push(c)
+      if (blockedFailure(c) && (await exists(wavOf(id, c.n)))) again.push(c)
     }
     if (again.length === 0) return
     const l = liveOf(stored)

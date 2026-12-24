@@ -32,18 +32,22 @@ export async function reconcileMemoryOverviewHook(
   const script = await exactPath(root, scriptRel)
   const hasScript = script !== null && (await stat(script)).isFile()
   let expectedText: string | null = null
-  const store = jsonFileStore<Json | null>(path, (_raw, text) => {
-    expectedText = text
-    if (text === null) return null
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      throw new Error(`Malformed Claude settings: ${settingsRel}`)
-    }
-    if (!isObject(parsed)) throw new Error(`Malformed Claude settings: ${settingsRel}`)
-    return parsed
-  })
+  const store = jsonFileStore<Json | null>(
+    path,
+    (_raw, text) => {
+      expectedText = text
+      if (text === null) return null
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        throw new Error(`Malformed Claude settings: ${settingsRel}`)
+      }
+      if (!isObject(parsed)) throw new Error(`Malformed Claude settings: ${settingsRel}`)
+      return parsed
+    },
+    { guard: false },
+  )
   const owned = () => active() && exactPathSync(root, settingsRel) === path
   const unchanged = (): boolean => {
     if (!owned()) return false

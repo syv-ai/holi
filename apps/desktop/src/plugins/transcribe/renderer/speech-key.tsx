@@ -31,7 +31,7 @@ import {
 
 const NOTE = 'Stored encrypted on this Mac, never in the vault or git.'
 
-const syv = (s: SpeechService | undefined): boolean => s?.url == null
+const syv = (s: SpeechService | null | undefined): boolean => s === undefined || s?.url === null
 
 function SpeechKeyForm({
   keyValue,
@@ -124,7 +124,9 @@ export function SpeechKeyNotice({
         {narrow ? 'Set up transcription' : 'Set up transcription before you record'}
       </AlertTitle>
       <AlertDescription>
-        Save your syv.ai speech key, or choose another speech service.
+        {status.service === null
+          ? 'Holi cannot read which speech service you chose. Choose one again.'
+          : 'Save your syv.ai speech key, or choose another speech service.'}
       </AlertDescription>
       <AlertAction placement={narrow ? 'below' : 'default'}>
         <Button size="sm" variant="outline" onClick={onSetUp}>
@@ -144,27 +146,46 @@ const BLOCKED: Record<MeetingBlock, { title: string; text: string }> = {
     title: 'The speech service refused the key',
     text: 'The audio is kept. Save a working key and it is transcribed.',
   },
+  'no-service': {
+    title: 'Holi cannot read which speech service you chose',
+    text: 'The audio is kept on this Mac and sent nowhere. Choose a service and it is transcribed there.',
+  },
 }
 
-export function SpeechKeyBlocked({ reason }: { reason: MeetingBlock }): React.JSX.Element {
+export function SpeechKeyBlocked({
+  reason,
+  onChooseService,
+}: {
+  reason: MeetingBlock
+  onChooseService: () => void
+}): React.JSX.Element {
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   return (
-    <Alert variant="warning" aria-label="Speech key">
+    <Alert variant="warning" aria-label={reason === 'no-service' ? 'Speech service' : 'Speech key'}>
       <TriangleAlert aria-hidden />
       <AlertTitle>{BLOCKED[reason].title}</AlertTitle>
       <AlertDescription>
         <span>{BLOCKED[reason].text}</span>
-        <SpeechKeyForm
-          keyValue={key}
-          setKeyValue={setKey}
-          busy={busy}
-          setBusy={setBusy}
-          error={error}
-          setError={setError}
-        />
+        {reason !== 'no-service' && (
+          <SpeechKeyForm
+            keyValue={key}
+            setKeyValue={setKey}
+            busy={busy}
+            setBusy={setBusy}
+            error={error}
+            setError={setError}
+          />
+        )}
       </AlertDescription>
+      {reason === 'no-service' && (
+        <AlertAction>
+          <Button size="sm" variant="outline" onClick={onChooseService}>
+            Choose…
+          </Button>
+        </AlertAction>
+      )}
     </Alert>
   )
 }
@@ -176,7 +197,7 @@ const TESTED = {
     'The service could not be reached, or did not answer as a speech service. Check its address and model.',
 } as const
 
-type ServiceDraft = { kind: 'syv' | 'other'; url: string; model: string; moveKey: boolean }
+type ServiceDraft = { kind: 'syv' | 'other' | null; url: string; model: string; moveKey: boolean }
 
 function ServiceForm({
   draft,
@@ -226,7 +247,7 @@ function ServiceForm({
         size="sm"
         spacing={0}
         aria-label="Speech service"
-        value={kind}
+        value={kind ?? ''}
         disabled={busy}
         onValueChange={(v) => {
           if (v !== 'syv' && v !== 'other') return
@@ -248,6 +269,7 @@ function ServiceForm({
           <FieldLabel htmlFor={moveId}>Move this Mac’s saved key to the new service</FieldLabel>
         </Field>
       )}
+      {kind !== 'other' && error !== null && <FieldError>{error}</FieldError>}
       {kind === 'other' && (
         <>
           <Field data-invalid={error !== null || undefined}>
@@ -340,15 +362,17 @@ export function SpeechKeyDialog({
   const where =
     status === null
       ? 'Holi could not say whether a key is set.'
-      : status.source === 'app'
-        ? 'A key is set on this Mac.'
-        : status.source === 'vault'
-          ? 'The key comes from SYV_API_KEY in the vault’s .env.local. A key saved here takes its place.'
-          : status.elsewhere
-            ? 'The key saved on this Mac is for another speech service, so it is not sent to this one.'
-            : syv(status.service)
-              ? 'No key is set.'
-              : 'No key is set: the service is asked without one.'
+      : status.service === null
+        ? 'Holi cannot read which speech service you chose. Choose one above.'
+        : status.source === 'app'
+          ? 'A key is set on this Mac.'
+          : status.source === 'vault'
+            ? 'The key comes from SYV_API_KEY in the vault’s .env.local. A key saved here takes its place.'
+            : status.elsewhere
+              ? 'The key saved on this Mac is for another speech service, so it is not sent to this one.'
+              : syv(status.service)
+                ? 'No key is set.'
+                : 'No key is set: the service is asked without one.'
 
   return (
     <Dialog open={open && visible} modal={open && visible} onOpenChange={setOpen}>
@@ -365,9 +389,9 @@ export function SpeechKeyDialog({
             <ServiceForm
               draft={
                 serviceDraft ?? {
-                  kind: syv(status.service) ? 'syv' : 'other',
-                  url: status.service.url ?? '',
-                  model: status.service.model ?? '',
+                  kind: status.service === null ? null : syv(status.service) ? 'syv' : 'other',
+                  url: status.service?.url ?? '',
+                  model: status.service?.model ?? '',
                   moveKey: false,
                 }
               }
@@ -384,20 +408,24 @@ export function SpeechKeyDialog({
               <Badge variant="success">Key set</Badge>
             ) : status?.ready === true ? (
               <Badge variant="secondary">No key</Badge>
+            ) : status?.service === null ? (
+              <Badge variant="warning">No service</Badge>
             ) : (
               <Badge variant="warning">Key not set</Badge>
             )}
             <span>{where}</span>
           </div>
-          <SpeechKeyForm
-            keyValue={keyDraft}
-            setKeyValue={setKeyDraft}
-            busy={keyBusy}
-            setBusy={setKeyBusy}
-            error={keyError}
-            setError={setKeyError}
-            onSaved={() => setSaid('Saved.')}
-          />
+          {status?.service !== null && (
+            <SpeechKeyForm
+              keyValue={keyDraft}
+              setKeyValue={setKeyDraft}
+              busy={keyBusy}
+              setBusy={setKeyBusy}
+              error={keyError}
+              setError={setKeyError}
+              onSaved={() => setSaid('Saved.')}
+            />
+          )}
           {said !== null && (
             <p role="status" className="type-label">
               {said}

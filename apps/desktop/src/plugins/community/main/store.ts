@@ -54,7 +54,10 @@ function parseInstalls(raw: unknown): Install[] {
 
 export function createInstallStore(userData: string): InstallStore {
   const dir = pluginsDir(userData)
-  const file = jsonFileStore(join(dir, 'installed.json'), parseInstalls, { cache: true })
+  const file = jsonFileStore(join(dir, 'installed.json'), parseInstalls, {
+    cache: true,
+    guard: { holds: 'list' },
+  })
   const releaseDir = (id: string, commit: string) => join(dir, id, commit)
   return {
     list: () => file.read(),

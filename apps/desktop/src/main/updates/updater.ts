@@ -32,7 +32,9 @@ export function createUpdater(deps: {
   beforeInstall: () => Promise<boolean>
   installFailed: (message: string) => void
 }): Updater {
-  const prefs = jsonFileStore(join(app.getPath('userData'), 'updates.json'), parseUpdatePrefs)
+  const prefs = jsonFileStore(join(app.getPath('userData'), 'updates.json'), parseUpdatePrefs, {
+    guard: false,
+  })
   let status = initialStatus({
     supported: app.isPackaged,
     enabled: true,
