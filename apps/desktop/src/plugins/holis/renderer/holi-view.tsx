@@ -18,7 +18,7 @@ import {
   pendingApprovalAtom,
   type HoliSummary,
 } from './state'
-import { EmptyState } from '@/composites/empty-state'
+import { EmptyState, ErrorState } from '@/composites/empty-state'
 import { PixelPersona } from '@/composites/pixel-persona/pixel-persona'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -49,6 +49,7 @@ function Habits({ holi }: { holi: HoliSummary }): React.JSX.Element {
   const select = useSetAtom(agentsSelectionAtom)
   const has = useHasCapability('schedules.list')
   const [habits, setHabits] = useState<HabitSummary[] | null>(null)
+  const [fault, setFault] = useState<string | null>(null)
   const [error, setError] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
@@ -58,7 +59,9 @@ function Habits({ holi }: { holi: HoliSummary }): React.JSX.Element {
     setError(false)
     void habitsCap.list(remote).then(
       (all) => {
-        if (!gone) setHabits(all.filter((h) => h.holi === holi.id))
+        if (gone) return
+        setFault('fault' in all ? all.message : null)
+        setHabits('fault' in all ? [] : all.schedules.filter((h) => h.holi === holi.id))
       },
       () => {
         if (!gone) setError(true)
@@ -86,6 +89,15 @@ function Habits({ holi }: { holi: HoliSummary }): React.JSX.Element {
         role="alert"
         title="Could not read the automations"
         action={{ label: 'Retry', onClick: () => setAttempt((n) => n + 1) }}
+      />
+    )
+  }
+  if (fault !== null) {
+    return (
+      <ErrorState
+        title="The schedules folder cannot be used"
+        message={fault}
+        onRetry={() => setAttempt((n) => n + 1)}
       />
     )
   }
