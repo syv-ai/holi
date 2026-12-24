@@ -1542,6 +1542,27 @@ describe('final launch admission', () => {
     expect(launched).toHaveLength(2)
     expect((await listed(scheduler.list(vault())))[0]!.runs[0]!.outcome).toBe('skipped')
   })
+
+  it('gives a reason when its file changes while Run now is starting', async () => {
+    let edit = async (): Promise<void> => {}
+    await scheduler.dispose()
+    scheduler = make({
+      async watched() {
+        await edit()
+        return true
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', 'cron: "0 * * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    await scheduler.run(vault(), 'inbox', 'ui')
+    idleAll()
+    edit = () => writeSchedule('inbox.local.md', 'cron: "0 * * * *"', 'Something else.')
+    const run = await scheduler.run(vault(), 'inbox', 'ui')
+    expect(launched).toHaveLength(1)
+    expect(run.outcome).toBe('skipped')
+    expect(run.message).toBeTruthy()
+  })
 })
 
 it('emits schedule updates for folder fault transitions seen by ticks and mutations', async () => {

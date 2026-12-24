@@ -889,7 +889,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const requestedModel = def.model ?? holi?.model
     const model = provider === 'pi' && !requestedModel?.includes('/') ? undefined : requestedModel
     if (!(await stillApproved().catch(() => false)) || !admittedNow())
-      return { at: at.toISOString(), trigger, outcome: 'skipped' }
+      return {
+        at: at.toISOString(),
+        trigger,
+        outcome: 'skipped',
+        message: 'Schedule was cancelled.',
+      }
     at = now()
     const admissionLive = deps.sessions.sessions()
     if (scheduled !== undefined && missedWindow(def, due, at, awakeSince))
