@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { renameSync } from 'node:fs'
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, posix, relative, sep, win32 } from 'node:path'
 import {
@@ -129,6 +130,7 @@ export async function writeAtomic(
   rel: VaultRelPath,
   data: string | Uint8Array,
   assertCurrent?: () => void | Promise<void>,
+  assertUnchanged?: () => void,
 ): Promise<void> {
   const abs = absPathFor(root, rel)
   const tmp = tmpPathIn(dirname(abs))
@@ -140,7 +142,11 @@ export async function writeAtomic(
     tempMayExist = true
     await writeFile(tmp, data)
     await assertCurrent?.()
-    await rename(tmp, abs)
+    if (assertUnchanged === undefined) await rename(tmp, abs)
+    else {
+      assertUnchanged()
+      renameSync(tmp, abs)
+    }
   } finally {
     if (tempMayExist) await rm(tmp, { force: true }).catch(() => {})
   }
