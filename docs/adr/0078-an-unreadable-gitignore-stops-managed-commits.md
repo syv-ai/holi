@@ -83,8 +83,7 @@ Committing one held-back file with **Commit anyway** is not refused: the person 
 Edits stay on disk, uncommitted and unpushed, until the file is corrected or removed. Commits made
 before that are still pushed, unless the remote has commits this clone lacks.
 
-Leave and Delete are refused while sync is paused over `.gitignore`, as they are for every other
-pause.
+Leaving a vault is refused while sync is paused over `.gitignore`, as it is for every other pause.
 
 If the pull that brings the correction also changes a file with uncommitted edits, git refuses all
 of it, and the file has to be corrected in that clone. The same goes for a clone with a commit the

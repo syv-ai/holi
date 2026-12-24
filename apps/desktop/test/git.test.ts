@@ -484,6 +484,17 @@ describe('pull', () => {
     expect(await repo.head()).toBe(head)
   })
 
+  it('does not overwrite an ignored file while .gitignore is unusable', async () => {
+    const { ours, theirs } = await pair()
+    await writeFile(join(ours, '.git', 'info', 'exclude'), 'own.txt\n')
+    await writeFile(join(ours, 'own.txt'), 'mine\n')
+    await mkdir(join(ours, '.gitignore'))
+    await publish(theirs, 'own.txt', 'theirs\n')
+
+    expect(await openRepo(ours).pull()).toMatchObject({ kind: 'conflict', paths: [] })
+    expect(await readFile(join(ours, 'own.txt'), 'utf8')).toBe('mine\n')
+  })
+
   it('merges rather than rebases, so local commits keep their identity', async () => {
     const { ours, theirs } = await pair()
     await publish(theirs, 'theirs.md', 'theirs\n')
