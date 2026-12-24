@@ -142,7 +142,7 @@ export type DefaultBranchPreparation =
 
 export type PullResult =
   | { kind: 'up-to-date' }
-  | { kind: 'merged'; commits: number; from: string; to: string }
+  | { kind: 'merged'; commits: number; from: string; to: string; restored: string[] }
   | {
       kind: 'conflict'
       paths: string[]
@@ -558,7 +558,7 @@ async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<G
   })
 }
 
-function isPrivateCommitPath(path: string): boolean {
+export function isPrivateCommitPath(path: string): boolean {
   return isLocalOnlyPath(path) || isSecretPath(path)
 }
 
@@ -778,7 +778,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function mergeRemote(
-    bringIn: (branch: string, runStep: MergeStep, before: string) => Promise<PullResult | null>,
+    bringIn: (
+      branch: string,
+      runStep: MergeStep,
+      before: string,
+    ) => Promise<PullResult | { restored: string[] }>,
   ): Promise<PullResult> {
     const recorder = deps.commitProvenance
     let ticket: unknown = null
@@ -838,8 +842,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         traceComplete &&= complete && traceHasOnlyManagedBuiltins(trace, command, outcome.code)
         return outcome
       }
-      const refusal = await bringIn(verified.branch, runStep, before)
-      if (refusal !== null) return refusal
+      const brought = await bringIn(verified.branch, runStep, before)
+      if ('kind' in brought) return brought
       if (!traceComplete) console.error('[git] merge execution observation unavailable')
 
       const after = await runGit(root, ['rev-parse', 'HEAD'], opts)
@@ -894,6 +898,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         commits: Number(await runGit(root, ['rev-list', '--count', `${before}..${after}`], opts)),
         from: before,
         to: after,
+        restored: brought.restored,
       }
     } finally {
       await finishProvenance(null)
@@ -904,7 +909,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     branch: string,
     runStep: MergeStep,
     before: string,
-  ): Promise<PullResult | null> {
+  ): Promise<PullResult | { restored: string[] }> {
     const target = `origin/${branch}`
     const incoming = await runGit(root, ['rev-parse', target], opts)
     const nothingMoved = async () =>
@@ -929,18 +934,21 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
 
     const range = `${before}..${next}`
-    const { localOnly, deletedHere, replaces } = await lostToMerge(await arrivingIn(range))
-    if (localOnly.length + deletedHere.length > 0)
-      return { kind: 'conflict', paths: [], localOnly, deletedHere }
-    const keepsIgnored = !replaces || (await ignoreFileProblem()) !== null
+    const lost = await lostToMerge(await arrivingIn(range))
+    const restored = lost.deletedHere.filter(isPrivateInAnyCase)
+    const deletedHere = lost.deletedHere.filter((path) => !restored.includes(path))
+    if (lost.localOnly.length + deletedHere.length > 0)
+      return { kind: 'conflict', paths: [], localOnly: lost.localOnly, deletedHere }
+    const keepsIgnored = !lost.replaces || (await ignoreFileProblem()) !== null
     if (!(await nothingMoved())) return { kind: 'conflict', paths: [] }
     const moved = await runStep(
       'merge',
       ['--ff-only', ...(keepsIgnored ? ['--no-overwrite-ignore'] : []), next],
       ['-c', 'merge.autoStash=false'],
     )
-    if (moved.ok) return null
+    if (moved.ok) return { restored }
     if (moved.code === GIT_USAGE_ERROR) throw commandFailed('merge', moved)
+    if (isIndexLockFailure(moved)) return { kind: 'conflict', paths: [] }
     return { kind: 'conflict', paths: [], overwrites: await dirtyIncoming(range) }
   }
 
@@ -1023,7 +1031,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
   }
 
-  async function mergeInTree(branch: string, runStep: MergeStep): Promise<PullResult | null> {
+  async function mergeInTree(
+    branch: string,
+    runStep: MergeStep,
+  ): Promise<PullResult | { restored: string[] }> {
     const target = `origin/${branch}`
     const range = `HEAD...${target}`
     const arriving = await arrivingIn(range).catch(() => null)
@@ -1046,14 +1057,14 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       ],
     )
     if (merge.code === GIT_USAGE_ERROR) throw commandFailed('merge', merge)
-    if (merge.ok) return null
+    if (merge.ok) return { restored: [] }
     if (!(await isMerging()))
       return { kind: 'conflict', paths: [], overwrites: await dirtyIncoming(range) }
     const paths = await settleOneAnswerConflicts()
     if (paths.length > 0) return { kind: 'conflict', paths }
     const settled = await runStep('commit', ['--no-verify', '--no-edit'], await identityArgs())
     if (!settled.ok) throw commandFailed('commit', settled)
-    return null
+    return { restored: [] }
   }
 
   async function settleOneAnswerConflicts(): Promise<string[]> {
@@ -1150,8 +1161,9 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       }
     }
     if (found.size === 0) return []
-    const tracked = new Set(await listPaths(['ls-files', '-z']))
-    return [...found].filter((path) => !tracked.has(path))
+    const fold = await pathFolder()
+    const tracked = new Set((await listPaths(['ls-files', '-z'])).map(fold))
+    return [...found].filter((path) => !tracked.has(fold(path)))
   }
 
   async function filesUnder(folder: string): Promise<string[]> {
@@ -1163,14 +1175,20 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return (await Promise.all(nested)).flat()
   }
 
+  async function pathFolder(): Promise<(path: string) => string> {
+    const args = ['config', '--type=bool', '--get', 'core.ignoreCase']
+    const ignoresCase = (await tryGit(root, args, opts)).stdout.trim() === 'true'
+    return ignoresCase ? (path) => path.normalize('NFC').toLowerCase() : (path) => path
+  }
+
   async function dirtyIncoming(range: string): Promise<string[]> {
-    const incoming = new Set(
-      await listPaths(['diff', '--name-only', '--no-renames', '-z', range]).catch(() => []),
-    )
+    const fold = await pathFolder()
+    const changed = ['diff', '--name-only', '--no-renames', '-z', range]
+    const incoming = new Set((await listPaths(changed).catch(() => [])).map(fold))
     const dirty = await status()
       .then((s) => s.dirtyPaths)
       .catch(() => [])
-    return dirty.filter((p) => incoming.has(p))
+    return dirty.filter((p) => incoming.has(fold(p)))
   }
 
   async function unmergedStages(): Promise<ConflictStages> {

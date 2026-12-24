@@ -62,6 +62,10 @@ Reconcile is not part of this. It still runs `git merge` in the tree, and abando
 
 ## Consequences
 
+A pull no longer waits for a clean tree. It used to, and a change Holi never commits, such as an edit
+to a local file that git tracks, stopped every pull. Now a pull is refused only when it meets a change
+here, and sync pauses with the reason.
+
 An edit saved to a file at the moment git writes that same file can still be overwritten. That is git's
 own window, and it is the same for every fast-forward.
 

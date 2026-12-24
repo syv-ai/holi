@@ -22,7 +22,7 @@ With no read permission git usually refuses the commit, because it also tries to
 `.gitignore` itself. That is a side effect, not a rule, and it does not cover every case. A
 `.gitignore` that is a link counts as unusable too, also when the link works: git does not follow it.
 
-A third question is what else a dirty tree stops. A pull waits until the tree is clean. Without
+A third question is what else a dirty tree stops. When this was decided, a pull waited until the tree was clean. Without
 Holi's lines its own local files show as untracked and are never committed, so the tree would never
 be clean again, in any clone that has such a `.gitignore`.
 
@@ -71,9 +71,8 @@ opens.
 
 `commitAll` refuses while `.gitignore` is there and git cannot use it: it cannot be opened, or it is
 a folder, another special file or any link. `status` reports the same check, so sync shows as paused
-with the reason and clears when the file is corrected. Pulls do not wait for the commit
-in that state, because the correction may be what they bring, and they never overwrite an ignored
-file (`mergeThenMove` in `apps/desktop/src/main/git.ts`). A reconcile only fast-forwards in that state.
+with the reason and clears when the file is corrected. Pulls go on, because the correction may be what
+they bring, and in that state they never overwrite an ignored file (`mergeThenMove` in `apps/desktop/src/main/git.ts`). A reconcile only fast-forwards in that state.
 
 Every merge Holi runs sets `merge.autoStash=false`, so that git setting cannot make a pull move
 uncommitted edits aside and leave conflict markers in a note. It is a setting and not the
@@ -86,7 +85,9 @@ in two cases, whether or not `.gitignore` is usable:
 - A local or secret file is in the way: something arrives at its path, a file replaces a folder that
   holds it, or a folder replaces it. Names are compared without regard to case.
 - A file deleted here, with the deletion not committed yet, was changed on the remote. Git restores
-  such a file without a word.
+  such a file without a word. A pull makes one exception, for a local file that git tracks: it comes
+  back, and the activity log says so. Holi never commits that deletion, so refusing would stop every
+  later pull.
 
 The refusal names the files in the sync item's tooltip. A pull reads what arrives from the finished
 merge, so a file that git moves along with a folder renamed here is checked at the path it ends up at.

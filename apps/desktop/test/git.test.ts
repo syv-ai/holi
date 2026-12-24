@@ -680,6 +680,34 @@ describe('pull', () => {
     expect(await readFile(join(ours, '.DS_Store'), 'utf8')).toBe('mine\n')
   })
 
+  it.skipIf(process.platform === 'win32')(
+    'names no reason when git was only busy, and pulls the next time',
+    async () => {
+      const { ours, theirs } = await pair()
+      await publish(theirs, 'theirs.md', 'theirs\n')
+      const gitPath = await gitThat(
+        'case " $* " in *" merge --ff-only "*) echo "fatal: Unable to create index.lock" >&2; exit 128;; esac',
+      )
+
+      expect(await openRepo(ours, { gitPath }).pull()).toEqual({ kind: 'conflict', paths: [] })
+      expect((await openRepo(ours).pull()).kind).toBe('merged')
+    },
+  )
+
+  it('counts a tracked local file as tracked when only the case of its name changed', async () => {
+    const { ours, theirs } = await pair()
+    await writeFile(join(theirs, 'x.local.md'), 'base\n')
+    await plainGit(theirs, ['add', '-f', 'x.local.md'])
+    await publish(theirs, 'first.md', 'first\n')
+    await openRepo(ours).pull()
+    await plainGit(theirs, ['mv', 'x.local.md', 'moving.local.md'])
+    await plainGit(theirs, ['mv', 'moving.local.md', 'X.local.md'])
+    await plainGit(theirs, ['commit', '-m', 'rename'])
+    await plainGit(theirs, ['push', 'origin', 'main'])
+
+    expect((await openRepo(ours).pull()).kind).toBe('merged')
+  })
+
   it('merges into no other branch checked out while it computes', async () => {
     const { ours, theirs } = await pair()
     await publish(theirs, 'theirs.md', 'theirs\n')

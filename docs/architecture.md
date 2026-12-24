@@ -648,7 +648,8 @@ by remote so they cannot drift to whichever vault happens to be displayed. Agent
 
 Runtime availability does not grant display authority. Agent-driven opens and screenshots retain the originating displayed-vault, window and document leases. Main-side receipt admission precedes renderer mutation; acknowledgements distinguish displayed results from refused or expired requests. Explicit user notifications and Holi links retain cross-vault navigation. See [ADR 0033](adr/0033-displayed-vault-agent-navigation.md).
 
-- **Autosave commits** keep each working tree clean, so a pull can always merge.
+- **Autosave commits** keep each working tree clean. A pull does not wait for that: it goes on around
+  what stays uncommitted, and is refused where it meets it.
 - **Auto-push** sends them within seconds; quit commits and pushes every active vault.
 - **Managed sync is restricted to the verified repository default branch.** Unsafe or unknown branch state pauses without rewriting local work; see [ADR 0022](adr/0022-default-branch-sync-safety.md).
 - **Auto-pull merges, never rebases.**
