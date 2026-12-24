@@ -1,23 +1,18 @@
 import { snapshotTasks } from '@holi/shared'
 import { readVaultStatuses, type AppCtx } from '../../../../main/plugin-api'
-import { createReads, StillReadingError } from './reads'
+import { createReads, type Reads } from './reads'
 import type { VaultTasks } from './sweep'
 
 export interface ReminderCorpus {
-  all(): Promise<VaultTasks[]>
+  read(found: (vault: VaultTasks) => void): Promise<void>
   rootFor(remote: string): string | null
-  close(): void
 }
 
 type Listed = Awaited<ReturnType<AppCtx['vaults']>>
 
-export function createReminderCorpus(
-  ctx: Pick<AppCtx, 'vaults' | 'scan'>,
-  log: (message: string) => void,
-): ReminderCorpus {
-  const roots = new Map<string, string>()
+export function createReminderCorpus(ctx: Pick<AppCtx, 'vaults' | 'scan'>): ReminderCorpus {
   const lists = createReads<Listed>()
-  const scans = createReads<VaultTasks>()
+  const known = new Map<string, { root: string; reads: Reads<VaultTasks> }>()
 
   async function readTasks(remote: string, root: string): Promise<VaultTasks> {
     const snapshot = await ctx.scan(root)
@@ -26,27 +21,20 @@ export function createReminderCorpus(
   }
 
   return {
-    async all() {
-      const vaults = await lists.read('the list of vaults', () => ctx.vaults())
-      roots.clear()
-      for (const v of vaults) roots.set(v.remote, v.root)
-      scans.keepOnly(new Set(roots.values()))
-      const read = await Promise.all(
-        vaults.map((v) =>
-          scans
-            .read(v.root, () => readTasks(v.remote, v.root))
-            .catch((error: unknown) => {
-              if (error instanceof StillReadingError) log(error.message)
-              return null
-            }),
-        ),
+    async read(found) {
+      const listed = await lists.newest(() => ctx.vaults())
+      if (listed === null) return
+      const remotes = new Set(listed.map((v) => v.remote))
+      for (const remote of known.keys()) if (!remotes.has(remote)) known.delete(remote)
+      await Promise.all(
+        listed.map(async ({ remote, root }) => {
+          const reads = known.get(remote)?.reads ?? createReads<VaultTasks>()
+          known.set(remote, { root, reads })
+          const vault = await reads.newest(() => readTasks(remote, root)).catch(() => null)
+          if (vault !== null && known.get(remote)?.reads === reads) found(vault)
+        }),
       )
-      return read.flatMap((v) => (v === null ? [] : [v]))
     },
-    rootFor: (remote) => roots.get(remote) ?? null,
-    close() {
-      lists.close()
-      scans.close()
-    },
+    rootFor: (remote) => known.get(remote)?.root ?? null,
   }
 }

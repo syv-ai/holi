@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DeliveredLog } from '../main/reminders/delivered-log'
 import { createNotifier } from '../main/reminders/notify'
-import { createReminderRuntime, REMINDER_TICK_MS } from '../main/reminders/runtime'
+import {
+  createReminderRuntime,
+  REMINDER_TICK_MS,
+  type ReminderRuntimeDeps,
+} from '../main/reminders/runtime'
 import type { Delivered, VaultTasks } from '../main/reminders/sweep'
 import type { RemindersEvent } from '../main/reminders/types'
 
@@ -44,6 +48,10 @@ const firingVault = (): VaultTasks => ({
   ],
 })
 
+const corpusOf = (all: () => Promise<VaultTasks[]>): ReminderRuntimeDeps['corpus'] => ({
+  read: async (found) => (await all()).forEach(found),
+})
+
 const flush = async () => {
   await Promise.resolve()
   await Promise.resolve()
@@ -55,7 +63,7 @@ describe('createReminderRuntime', () => {
     const delivered = makeDelivered()
     const rt = createReminderRuntime({
       now: () => NOW,
-      corpus: { all: async () => [firingVault()] },
+      corpus: corpusOf(async () => [firingVault()]),
       notifier: { fire: (e) => events.push(e) },
       delivered,
       tickMs: GIVEN_TICK_MS,
@@ -73,7 +81,7 @@ describe('createReminderRuntime', () => {
     const events: RemindersEvent[] = []
     const rt = createReminderRuntime({
       now: () => NOW,
-      corpus: { all: async () => [firingVault()] },
+      corpus: corpusOf(async () => [firingVault()]),
       notifier: { fire: (e) => events.push(e) },
       delivered: makeDelivered(),
       tickMs: GIVEN_TICK_MS,
@@ -106,7 +114,7 @@ describe('createReminderRuntime', () => {
     }
     const rt = createReminderRuntime({
       now: () => '2026-07-28T10:00',
-      corpus: { all: async () => [vault] },
+      corpus: corpusOf(async () => [vault]),
       notifier: {
         fire: () => {
           attempts += 1
@@ -130,7 +138,7 @@ describe('createReminderRuntime', () => {
     const events: RemindersEvent[] = []
     const rt = createReminderRuntime({
       now: () => NOW,
-      corpus: { all: () => gate },
+      corpus: corpusOf(() => gate),
       notifier: { fire: (e) => events.push(e) },
       delivered: makeDelivered(),
       tickMs: GIVEN_TICK_MS,
@@ -149,7 +157,7 @@ describe('createReminderRuntime', () => {
     vi.useFakeTimers()
     const all = vi.fn(async (): Promise<VaultTasks[]> => [])
     const rt = createReminderRuntime({
-      corpus: { all },
+      corpus: corpusOf(all),
       notifier: { fire: () => {} },
       delivered: makeDelivered(),
       ...deps,
@@ -166,7 +174,7 @@ describe('createReminderRuntime', () => {
   it('leaves no timer running after close', () => {
     vi.useFakeTimers()
     const rt = createReminderRuntime({
-      corpus: { all: async () => [] },
+      corpus: corpusOf(async () => []),
       notifier: { fire: () => {} },
       delivered: makeDelivered(),
     })
@@ -179,7 +187,7 @@ describe('createReminderRuntime', () => {
     vi.useFakeTimers()
     const all = vi.fn(async (): Promise<VaultTasks[]> => [])
     const rt = createReminderRuntime({
-      corpus: { all },
+      corpus: corpusOf(all),
       notifier: { fire: () => {} },
       delivered: makeDelivered(),
     })
@@ -204,7 +212,7 @@ describe('createReminderRuntime', () => {
     const log = vi.fn()
     const rt = createReminderRuntime({
       now: () => NOW,
-      corpus: { all },
+      corpus: corpusOf(all),
       notifier: { fire: (e) => events.push(e) },
       delivered: makeDelivered(),
       log,
@@ -231,7 +239,7 @@ describe('createReminderRuntime', () => {
       throw new Error('vaults unreadable')
     })
     const rt = createReminderRuntime({
-      corpus: { all },
+      corpus: corpusOf(all),
       notifier: { fire: () => {} },
       delivered: makeDelivered(),
       log: () => {
@@ -279,12 +287,12 @@ describe('createReminderRuntime', () => {
       }
     }
 
-    function run(vault: VaultTasks, delivered: DeliveredLog) {
+    function run(vaults: VaultTasks[], delivered: DeliveredLog) {
       const notified: string[] = []
       const log = vi.fn()
       const rt = createReminderRuntime({
         now: () => NOW,
-        corpus: { all: async () => [vault] },
+        corpus: corpusOf(async () => vaults),
         notifier: { fire: (e) => void notified.push(...e.fires.map((f) => f.path)) },
         delivered,
         log,
@@ -301,7 +309,7 @@ describe('createReminderRuntime', () => {
       const store = makeDelivered()
       let broken = true
       const { rt, notified, log } = run(
-        vault,
+        [vault],
         failing(store, () => broken),
       )
       await vi.advanceTimersByTimeAsync(3 * REMINDER_TICK_MS)
@@ -311,11 +319,22 @@ describe('createReminderRuntime', () => {
       broken = false
       await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
       rt.close()
-      const restarted = run(vault, store)
+      const restarted = run([vault], store)
       await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
       restarted.rt.close()
       expect(notified).toHaveLength(1)
       expect(restarted.notified).toEqual([])
+    })
+
+    it('notifies for the same overdue task in each vault', async () => {
+      vi.useFakeTimers()
+      const { rt, notified } = run(
+        [overdue, { ...overdue, remote: 'o/other' }],
+        failing(makeDelivered(), () => true),
+      )
+      await vi.advanceTimersByTimeAsync(2 * REMINDER_TICK_MS)
+      rt.close()
+      expect(notified).toEqual(['task.late.md', 'task.late.md'])
     })
 
     it('notifies again after a restart when the mark was never written', async () => {
@@ -323,7 +342,7 @@ describe('createReminderRuntime', () => {
       const store = makeDelivered()
       for (let start = 0; start < 2; start++) {
         const { rt, notified } = run(
-          vaultOf({}),
+          [vaultOf({})],
           failing(store, () => true),
         )
         await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
@@ -336,7 +355,7 @@ describe('createReminderRuntime', () => {
       vi.useFakeTimers()
       const store = makeDelivered()
       const { rt, notified } = run(
-        twoReminders,
+        [twoReminders],
         failing(store, (path) => path === 'task.a.md'),
       )
       await vi.advanceTimersByTimeAsync(2 * REMINDER_TICK_MS)
@@ -351,7 +370,7 @@ describe('createReminderRuntime', () => {
       let broken = true
       const vault = vaultOf({})
       const { rt, notified } = run(
-        vault,
+        [vault],
         failing(store, () => broken),
       )
       await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
@@ -364,56 +383,38 @@ describe('createReminderRuntime', () => {
       expect(store.read('o/r')).toEqual({ 'task.t.md': '2026-07-28T09:30' })
     })
 
-    it('tries only the reminder whose notification failed again', async () => {
+    it.each([
+      { kind: 'reminder', task: {} },
+      { kind: 'overdue task', task: { due: '2026-07-27', reminder: undefined } },
+    ])('tries only the $kind whose notification failed again', async ({ task }) => {
       vi.useFakeTimers()
-      const store = makeDelivered()
       const shown: string[] = []
       let refused = false
       const rt = createReminderRuntime({
         now: () => NOW,
-        corpus: { all: async () => [twoReminders] },
+        corpus: corpusOf(async () => [
+          vaultOf(
+            { ...task, path: 'task.a.md', title: 'first' },
+            { ...task, path: 'task.b.md', title: 'second' },
+          ),
+        ]),
         notifier: createNotifier({
           open: () => {},
           notify: ({ title }) => {
-            if (title === 'a' && !refused) {
+            if (title.endsWith('first') && !refused) {
               refused = true
               throw new Error('no notification centre')
             }
             shown.push(title)
           },
         }),
-        delivered: store,
+        delivered: makeDelivered(),
         log: () => {},
       })
       rt.start()
-      await flush()
-      expect(store.read('o/r')).toEqual({ 'task.b.md': '2026-07-28T09:00' })
       await vi.advanceTimersByTimeAsync(2 * REMINDER_TICK_MS)
       rt.close()
-      expect(shown).toEqual(['b', 'a'])
+      expect(shown).toEqual([expect.stringMatching(/second$/), expect.stringMatching(/first$/)])
     })
-  })
-
-  it('joins a check that is still running', async () => {
-    vi.useFakeTimers()
-    let settle!: (vaults: VaultTasks[]) => void
-    const all = vi.fn(async (): Promise<VaultTasks[]> => [])
-    all.mockReturnValueOnce(
-      new Promise((resolve) => {
-        settle = resolve
-      }),
-    )
-    const rt = createReminderRuntime({
-      corpus: { all },
-      notifier: { fire: () => {} },
-      delivered: makeDelivered(),
-    })
-    rt.start()
-    await vi.advanceTimersByTimeAsync(3 * REMINDER_TICK_MS)
-    expect(all).toHaveBeenCalledTimes(1)
-    settle([])
-    await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
-    expect(all).toHaveBeenCalledTimes(2)
-    rt.close()
   })
 })

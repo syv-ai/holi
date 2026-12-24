@@ -5,7 +5,7 @@ export interface Attempts {
   read(remote: string): Delivered
   fallbackReceipts(): FallbackReceipt
   remember(marks: SweepMark[], fallbackMarks: SweepMark[]): void
-  write(remotes: ReadonlySet<string>): void
+  write(remote: string): void
 }
 
 const keyOf = (...parts: string[]): string => JSON.stringify(parts)
@@ -43,10 +43,10 @@ export function createAttempts(
         })
       }
     },
-    write(remotes) {
+    write(remote) {
       const failures: unknown[] = []
       for (const [key, mark] of unwritten) {
-        if (!remotes.has(mark.remote)) continue
+        if (mark.remote !== remote) continue
         try {
           mark.write()
           unwritten.delete(key)

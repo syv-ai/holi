@@ -17,7 +17,7 @@ export interface ReminderRuntime {
 
 export interface ReminderRuntimeDeps {
   now?: () => string
-  corpus: { all(): Promise<VaultTasks[]> }
+  corpus: { read(found: (vault: VaultTasks) => void): Promise<void> }
   notifier: { fire(event: RemindersEvent): void }
   delivered: DeliveredLog
   tickMs?: number
@@ -39,7 +39,6 @@ export function createReminderRuntime(deps: ReminderRuntimeDeps): ReminderRuntim
   const attempts = createAttempts(deps.delivered, report)
   let closed = false
   let clock: MachineClock | null = null
-  let checking: Promise<void> | null = null
 
   function show(event: RemindersEvent): (mark: SweepMark) => boolean {
     try {
@@ -48,15 +47,14 @@ export function createReminderRuntime(deps: ReminderRuntimeDeps): ReminderRuntim
     } catch (error) {
       report(`notification failed: ${String(error)}`)
       const notShown = error instanceof RemindersNotShownError ? error.fires : event.fires
-      return (mark) => !notShown.some((f) => f.remote === mark.remote && f.path === mark.path)
+      return (mark) => !notShown.some((f) => f.path === mark.path)
     }
   }
 
-  async function checkNow(): Promise<void> {
-    const vaults = await deps.corpus.all()
+  function remind(vault: VaultTasks): void {
     if (closed) return
     const { event, marks, fallbackMarks } = sweep(
-      vaults,
+      [vault],
       now(),
       attempts.read,
       deps.viewerLogin?.() ?? null,
@@ -66,18 +64,14 @@ export function createReminderRuntime(deps: ReminderRuntimeDeps): ReminderRuntim
       const shown = show(event)
       attempts.remember(marks.filter(shown), fallbackMarks.filter(shown))
     }
-    attempts.write(new Set(vaults.map((v) => v.remote)))
+    attempts.write(vault.remote)
   }
 
   async function check(): Promise<void> {
-    if (checking !== null) return checking
-    checking = checkNow().catch((error: unknown) => {
-      if (!closed) report(`check failed: ${String(error)}`)
-    })
     try {
-      await checking
-    } finally {
-      checking = null
+      await deps.corpus.read(remind)
+    } catch (error) {
+      if (!closed) report(`check failed: ${String(error)}`)
     }
   }
 

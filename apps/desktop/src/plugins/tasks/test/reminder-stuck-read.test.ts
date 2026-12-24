@@ -1,4 +1,4 @@
-import type { Task, VaultSnapshot } from '@holi/shared'
+import { SETTINGS_LOCAL_FILE, type Task, type VaultSnapshot } from '@holi/shared'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,7 +35,7 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true })
 })
 
-const reminding = (title: string): Task => ({
+const reminding = (title: string, extra: Partial<Task> = {}): Task => ({
   path: 'task.t.md',
   title,
   status: 'todo',
@@ -44,19 +44,17 @@ const reminding = (title: string): Task => ({
   description: '',
   due: '2026-11-13',
   reminder: '2026-11-12T09:00',
+  ...extra,
 })
 
-const snapshot = (title: string): VaultSnapshot => ({
+const snapshot = (title: string, extra: Partial<Task> = {}): VaultSnapshot => ({
   docs: [],
   files: [],
   dirs: [],
   icons: {},
   ignored: [],
   claimed: {
-    tasks: {
-      broken: [],
-      items: [reminding(title)],
-    },
+    tasks: { broken: [], items: [reminding(title, extra)] },
   },
 })
 
@@ -77,92 +75,175 @@ function begin(names: string[], over: Partial<AppCtx> = {}) {
   return { shown, listed }
 }
 
-it('notifies for the other vaults while one vault never finishes reading', async () => {
+function heldScans() {
+  const reads: { finish(read: VaultSnapshot): void; fail(error: Error): void }[] = []
+  const scan = vi.fn<AppCtx['scan']>(
+    () => new Promise((finish, fail) => void reads.push({ finish, fail })),
+  )
+  return { reads, scan }
+}
+
+const HOUR = 60 * REMINDER_TICK_MS
+
+async function startsPerHour(read: { mock: { calls: unknown[] } }, hours: number) {
+  const starts: number[] = []
+  for (let hour = 0; hour < hours; hour++) {
+    const before = read.mock.calls.length
+    await vi.advanceTimersByTimeAsync(HOUR)
+    starts.push(read.mock.calls.length - before)
+  }
+  return starts
+}
+
+it('notifies for the other vaults without waiting for one that never finishes reading', async () => {
   const { shown } = begin(['stuck', 'well'], {
     scan: (root) => (root.endsWith('stuck') ? never() : Promise.resolve(snapshot('well'))),
   })
-  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+  await vi.advanceTimersByTimeAsync(1)
   expect(shown).toEqual(['well'])
 })
 
-it('reads a stuck vault again, and ever more rarely', async () => {
-  const scan = vi.fn<AppCtx['scan']>(() => never())
-  begin(['stuck'], { scan })
-  await vi.advanceTimersByTimeAsync(60 * REMINDER_TICK_MS)
-  const inTheFirstHour = scan.mock.calls.length
-  await vi.advanceTimersByTimeAsync(60 * REMINDER_TICK_MS)
-  const inTheSecondHour = scan.mock.calls.length - inTheFirstHour
-  expect(inTheFirstHour).toBeGreaterThan(1)
-  expect(inTheSecondHour).toBeLessThan(inTheFirstHour)
-})
-
-it('notifies for a stuck vault once a new read of it succeeds', async () => {
+it('recovers at the next check from one read of a vault that hangs', async () => {
   const scan = vi
     .fn<AppCtx['scan']>()
     .mockReturnValueOnce(never())
     .mockResolvedValue(snapshot('back'))
   const { shown } = begin(['stuck'], { scan })
-  await vi.advanceTimersByTimeAsync(60 * REMINDER_TICK_MS)
+  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
   expect(shown).toEqual(['back'])
 })
 
-it('uses a read that finished after its check had stopped waiting', async () => {
-  let finish!: (read: VaultSnapshot) => void
-  const scan = vi.fn<AppCtx['scan']>(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve
-      }),
-  )
-  const { shown } = begin(['stuck'], { scan })
-  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS - 1)
-  finish(snapshot('slow'))
-  await vi.advanceTimersByTimeAsync(1)
-  expect(shown).toEqual(['slow'])
-})
-
-it('drops the read of a vault that is no longer listed', async () => {
-  let finish!: (read: VaultSnapshot) => void
-  const scan = vi.fn<AppCtx['scan']>(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve
-      }),
-  )
-  const { shown, listed } = begin(['stuck'], { scan })
-  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS - 1)
-  const [removed] = listed.splice(0)
-  await vi.advanceTimersByTimeAsync(1)
-  finish(snapshot('old'))
-  listed.push(removed!)
-  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
-  expect(scan).toHaveBeenCalledTimes(2)
-  expect(shown).toEqual([])
-})
-
-it('checks again after the list of vaults never arrived', async () => {
+it('recovers at the next check from one list of vaults that hangs', async () => {
   const vaults = vi
     .fn<AppCtx['vaults']>()
     .mockReturnValueOnce(never())
     .mockResolvedValue([{ remote: 'fixture/well', root: join(folder, 'well') }])
   const { shown } = begin([], { vaults })
-  await vi.advanceTimersByTimeAsync(60 * REMINDER_TICK_MS)
+  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
   expect(shown).toEqual(['well'])
 })
 
-it('leaves no timer and notifies nothing once stopped during a stuck read', async () => {
-  let finish!: (read: VaultSnapshot) => void
-  const { shown } = begin(['stuck'], {
-    scan: () =>
-      new Promise((resolve) => {
-        finish = resolve
-      }),
-  })
+it('uses a slow read the moment it finishes', async () => {
+  const { reads, scan } = heldScans()
+  const { shown } = begin(['stuck'], { scan })
+  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS + 5_000)
+  reads[0]!.finish(snapshot('slow'))
   await vi.advanceTimersByTimeAsync(1)
-  expect(vi.getTimerCount()).toBeGreaterThan(1)
-  stop?.()
-  expect(vi.getTimerCount()).toBe(0)
-  finish(snapshot('old'))
+  expect(shown).toEqual(['slow'])
+})
+
+it('goes by the newest read when an older one finishes after it', async () => {
+  const { reads, scan } = heldScans()
+  const { shown } = begin(['stuck'], { scan })
+  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+  reads[1]!.finish(snapshot('moved', { reminder: '2026-11-12T12:03' }))
+  await vi.advanceTimersByTimeAsync(1)
+  reads[0]!.finish(snapshot('before the move'))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(shown).toEqual([])
+})
+
+it('notifies for what has come due since the newest read when an older one finishes', async () => {
+  const { reads, scan } = heldScans()
+  const { shown } = begin(['stuck'], { scan })
+  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+  reads[1]!.finish(snapshot('now due', { reminder: '2026-11-12T12:03' }))
+  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+  expect(shown).toEqual([])
+  reads[0]!.finish(snapshot('now due', { reminder: '2026-11-12T12:03' }))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(shown).toEqual(['now due'])
+})
+
+it('reads again at the next check after a slow read fails', async () => {
+  const { reads, scan } = heldScans()
+  const { shown } = begin(['stuck'], { scan })
+  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS - 1)
+  reads[0]!.fail(new Error('unreadable'))
+  await vi.advanceTimersByTimeAsync(1)
+  reads[1]!.finish(snapshot('back'))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(shown).toEqual(['back'])
+})
+
+it.each(['vault', 'list of vaults'])(
+  'reads a stuck %s less often, at a pace that holds, and at every check once it answers',
+  async (what) => {
+    let hangs = true
+    const listed = [{ remote: 'fixture/well', root: join(folder, 'well') }]
+    const scan = vi.fn<AppCtx['scan']>(async () =>
+      what === 'vault' && hangs ? never() : snapshot('back'),
+    )
+    const vaults = vi.fn<AppCtx['vaults']>(async () =>
+      what !== 'vault' && hangs ? never() : listed,
+    )
+    const { shown } = begin([], { scan, vaults })
+    const read = what === 'vault' ? scan : vaults
+    const checksPerHour = HOUR / REMINDER_TICK_MS
+    const [, second, ...later] = await startsPerHour(read, 12)
+    expect(second).toBeGreaterThan(1)
+    expect(second).toBeLessThan(checksPerHour / 2)
+    expect(new Set(later)).toEqual(new Set([second]))
+
+    hangs = false
+    const [, afterwards] = await startsPerHour(read, 2)
+    expect(shown).toEqual(['back'])
+    expect(afterwards).toBe(checksPerHour)
+  },
+)
+
+it('drops the read of a vault that is no longer listed', async () => {
+  const { reads, scan } = heldScans()
+  const { shown, listed } = begin(['stuck'], { scan })
+  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS - 1)
+  listed.splice(0)
+  await vi.advanceTimersByTimeAsync(1)
+  reads[0]!.finish(snapshot('old'))
   await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
   expect(shown).toEqual([])
 })
+
+it('keeps an unwritten mark while its vault is not listed', async () => {
+  const blocked = join(folder, 'stuck', SETTINGS_LOCAL_FILE)
+  await mkdir(blocked, { recursive: true })
+  const names = ['stuck', 'well']
+  const { shown, listed } = begin(names)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(shown).toHaveLength(2)
+
+  const [removed] = listed.splice(0, 1)
+  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+  await rm(blocked, { recursive: true })
+  listed.push(removed!)
+  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+  stop?.()
+  const restarted = begin(names)
+  await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+  expect(restarted.shown).toEqual([])
+})
+
+it.each(['finishes', 'fails'] as const)(
+  'says and shows nothing when a read %s after the reminders stopped',
+  async (how) => {
+    const { reads, scan } = heldScans()
+    let failList!: (error: Error) => void
+    const { shown } = begin([], {
+      scan,
+      vaults: vi
+        .fn<AppCtx['vaults']>()
+        .mockResolvedValueOnce([{ remote: 'fixture/stuck', root: join(folder, 'stuck') }])
+        .mockImplementation(() => new Promise((_, fail) => (failList = fail))),
+    })
+    await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+    stop?.()
+    expect(vi.getTimerCount()).toBe(0)
+    if (how === 'finishes') reads[0]!.finish(snapshot('old'))
+    else {
+      reads[0]!.fail(new Error('unreadable'))
+      failList(new Error('unreadable'))
+    }
+    await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+    expect(shown).toEqual([])
+    expect(console.warn).not.toHaveBeenCalled()
+  },
+)
