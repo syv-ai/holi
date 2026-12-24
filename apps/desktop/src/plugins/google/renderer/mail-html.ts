@@ -29,9 +29,9 @@ const FETCHING_ATTRS = ['src', 'poster']
 
 const REMOTE = /^\s*(?:https?:)?\/\//i
 const DATA_URI = /^\s*data:/i
-const CSS_REMOTE_URL = /url\(\s*['"]?\s*(?:https?:)?\/\//i
+const CSS_REMOTE_URL = /url\(\s*(?:['"]\s*)?(?:https?:)?\/\//i
 
-const STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi
+const STYLE_BLOCK = /<style\b(?:[^>]*>([\s\S]*?)<\/style\s*>|[\s\S]*)/gi
 
 const CSS_IMPORT = /@import\b[^;}]*;?/gi
 
@@ -52,7 +52,8 @@ function decodeCid(value: string): string {
   }
 }
 
-const CSS_REMOTE_DECLARATION = /[a-zA-Z-]+\s*:\s*[^;{}]*url\(\s*['"]?\s*(?:https?:)?\/\/[^;{}]*/g
+const CSS_SEGMENT = /[^;{}]+/g
+const CSS_PROPERTY = /(?<![a-zA-Z-])[a-zA-Z-]+\s*:/
 
 export function sanitizeMailHtml(html: string, options: SanitizeMailOptions = {}): SanitizedMail {
   const fragment = DOMPurify.sanitize(html, {
@@ -124,9 +125,13 @@ function stylesheetOf(html: string, allowRemote: boolean): { css: string; blocke
 
   let blocked = 0
   if (!allowRemote) {
-    css = css.replace(CSS_REMOTE_DECLARATION, () => {
+    css = css.replace(CSS_SEGMENT, (segment) => {
+      const property = CSS_PROPERTY.exec(segment)
+      if (property === null) return segment
+      const value = segment.slice(property.index + property[0].length)
+      if (!CSS_REMOTE_URL.test(value)) return segment
       blocked++
-      return ''
+      return segment.slice(0, property.index)
     })
   }
 

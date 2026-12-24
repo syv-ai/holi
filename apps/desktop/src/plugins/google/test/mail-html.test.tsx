@@ -208,6 +208,16 @@ describe('sanitizeMailHtml — remote content', () => {
     expect(result.blockedRemoteCount).toBe(1)
   })
 
+  it('strips a remote image from the stylesheet whatever the case of its url', () => {
+    const result = sanitizeMailHtml(
+      '<style>.hero{background:URL(HTTPS://tracker.test/p.png);color:red}</style>',
+    )
+
+    expect(result.css).not.toContain('tracker.test')
+    expect(result.css).toContain('color:red')
+    expect(result.blockedRemoteCount).toBe(1)
+  })
+
   it('leaves the stylesheet’s remote images alone once the user has loaded them', () => {
     const result = sanitizeMailHtml(
       '<style>.hero{background:url(https://cdn.test/p.png)}</style>',
