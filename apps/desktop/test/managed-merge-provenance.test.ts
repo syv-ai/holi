@@ -153,7 +153,9 @@ describe('managed merge provenance', () => {
 case " $* " in *" cat-file -p "*) printf 'read\\n' >> "$EVIDENCE_PROOF";; esac
 git "$@"
 status=$?
-if [ "$1" = merge ] && [ $status -eq 0 ]; then
+merging=no
+case " $* " in *" merge "*) merging=yes;; esac
+if [ $merging = yes ] && [ $status -eq 0 ]; then
   merge=$(env -u GIT_TRACE2_EVENT git rev-parse HEAD)
   tree=$(env -u GIT_TRACE2_EVENT git rev-parse 'HEAD^{tree}')
   wrong=$(printf wrong | env -u GIT_TRACE2_EVENT git commit-tree "$tree" -p "$ours")
@@ -244,7 +246,7 @@ exit $status
     const wrapper = join(await tmp('holi-race-'), 'git')
     await writeFile(
       wrapper,
-      `#!/bin/sh\ngit "$@"\nstatus=$?\nif [ "$1" = merge ] && [ $status -eq 0 ]; then\n  git -c maintenance.auto=false commit --amend --no-edit >/dev/null\n  git reflog delete 'HEAD@{1}'\nfi\nexit $status\n`,
+      `#!/bin/sh\ngit "$@"\nstatus=$?\nmerging=no\ncase " $* " in *" merge "*) merging=yes;; esac\nif [ $merging = yes ] && [ $status -eq 0 ]; then\n  touch .git/amended\n  git -c maintenance.auto=false commit --amend --no-edit >/dev/null\n  git reflog delete 'HEAD@{1}'\nfi\nexit $status\n`,
     )
     await chmod(wrapper, 0o755)
     const records: Array<string | null> = []
@@ -261,6 +263,7 @@ exit $status
         }).pull()
       ).kind,
     ).toBe('merged')
+    await expect(readFile(join(local, '.git/amended'), 'utf8')).resolves.toBe('')
     expect(records).toEqual([null])
   })
 

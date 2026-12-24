@@ -156,7 +156,7 @@ describe('managed merge evidence', () => {
       const calls = join(dir, 'calls')
       await writeFile(
         script,
-        `#!/bin/sh\nprintf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$1" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in\n  *--no-replace-objects*${probe === 'reflog' ? '*reflog*' : probe === 'object' ? '*"cat-file -p"*' : '*rev-parse*'})\n    if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; head -c 2097152 /dev/zero | tr '\\000' x; exit 0; fi\n    ;;\nesac\nexec git "$@"\n`,
+        `#!/bin/sh\nprintf '%s\n' "$*" >> "$EVIDENCE_CALLS"\ncase " $* " in *" merge "*) git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status";; esac\ncase " $* " in\n  *--no-replace-objects*${probe === 'reflog' ? '*reflog*' : probe === 'object' ? '*"cat-file -p"*' : '*rev-parse*'})\n    if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; head -c 2097152 /dev/zero | tr '\\000' x; exit 0; fi\n    ;;\nesac\nexec git "$@"\n`,
       )
       await chmod(script, 0o755)
       const records: Array<string | null> = []
@@ -200,7 +200,7 @@ describe('managed merge evidence', () => {
     const calls = join(dir, 'calls')
     await writeFile(
       script,
-      `#!/bin/sh\nprintf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$1" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then exit 1; fi;; esac\nexec git "$@"\n`,
+      `#!/bin/sh\nprintf '%s\n' "$*" >> "$EVIDENCE_CALLS"\ncase " $* " in *" merge "*) git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status";; esac\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; exit 1; fi;; esac\nexec git "$@"\n`,
     )
     await chmod(script, 0o755)
     const records: Array<string | null> = []
@@ -208,7 +208,11 @@ describe('managed merge evidence', () => {
       (
         await openRepo(local, {
           gitPath: script,
-          env: { EVIDENCE_ROOT: local, EVIDENCE_CALLS: calls },
+          env: {
+            EVIDENCE_ROOT: local,
+            EVIDENCE_CALLS: calls,
+            EVIDENCE_FIRED: join(dir, 'fired'),
+          },
           commitProvenance: {
             begin: () => ({}),
             record: async (_ticket, _root, oid) => {
@@ -219,11 +223,7 @@ describe('managed merge evidence', () => {
       ).kind,
     ).toBe('merged')
     expect(records).toEqual([null])
-    expect(
-      (await readFile(calls, 'utf8'))
-        .split('\n')
-        .some((line) => line.includes('--no-replace-objects rev-parse')),
-    ).toBe(true)
+    await expect(access(join(dir, 'fired'))).resolves.toBeUndefined()
   })
 
   it('bounds a timed-out evidence read without failing the merge', async () => {
@@ -237,7 +237,7 @@ describe('managed merge evidence', () => {
     const script = join(dir, 'git')
     await writeFile(
       script,
-      '#!/bin/sh\nif [ "$1" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; exec sleep 10; fi;; esac\nexec git "$@"\n',
+      '#!/bin/sh\ncase " $* " in *" merge "*) git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status";; esac\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; exec sleep 10; fi;; esac\nexec git "$@"\n',
     )
     await chmod(script, 0o755)
     const records: Array<string | null> = []

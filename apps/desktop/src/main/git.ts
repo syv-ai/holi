@@ -555,6 +555,14 @@ type MergeStep = (
   config?: string[],
 ) => Promise<GitOutcome>
 
+function stepFailed(command: string, outcome: GitOutcome): GitError {
+  return new GitError(
+    `git ${command} failed (${outcome.code}): ${outcome.stderr.split('\n')[0] ?? ''}`,
+    outcome.code,
+    outcome.stderr,
+  )
+}
+
 function isPrivateCommitPath(path: string): boolean {
   return isLocalOnlyPath(path) || isSecretPath(path)
 }
@@ -626,7 +634,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   function uncommittedReason(problem: string): string {
-    return `${problem}, so changes stay uncommitted until it is corrected or removed`
+    return `${problem}, so changes stay uncommitted until .gitignore is a readable file with your ignore rules`
   }
 
   async function requireUsableIgnoreFile(): Promise<void> {
@@ -838,14 +846,20 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         paths: [],
         overwrites: await dirtyIncoming(target),
       })
-      const moveTo = async (commit: string, extra: string[] = []) =>
-        runStep('merge', [
-          '--ff-only',
-          '--no-autostash',
-          ...((await ignoreFileProblem()) === null ? [] : ['--no-overwrite-ignore']),
-          ...extra,
-          commit,
-        ])
+      const moveTo = async (commit: string, extra: string[] = []) => {
+        const moved = await runStep(
+          'merge',
+          [
+            '--ff-only',
+            ...((await ignoreFileProblem()) === null ? [] : ['--no-overwrite-ignore']),
+            ...extra,
+            commit,
+          ],
+          ['-c', 'merge.autoStash=false'],
+        )
+        if (moved.code === GIT_USAGE_ERROR) throw stepFailed('merge', moved)
+        return moved
+      }
 
       let next = incoming
       if (own !== '0') {
@@ -936,11 +950,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     if (outcome.code === GIT_USAGE_ERROR) throw new GitTooOldError()
     const [tree = '', ...entries] = outcome.stdout.split('\0')
     if (outcome.code > 1 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tree)) {
-      throw new GitError(
-        `git merge-tree failed (${outcome.code}): ${outcome.stderr.split('\n')[0] ?? ''}`,
-        outcome.code,
-        outcome.stderr,
-      )
+      throw stepFailed('merge-tree', outcome)
     }
     const conflicts = new Map<string, string[]>()
     for (const entry of entries.filter((e) => e !== '')) {
@@ -971,11 +981,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       await identityArgs(),
     )
     if (!outcome.ok) {
-      throw new GitError(
-        `git commit-tree failed (${outcome.code}): ${outcome.stderr.split('\n')[0] ?? ''}`,
-        outcome.code,
-        outcome.stderr,
-      )
+      throw stepFailed('commit-tree', outcome)
     }
     return outcome.stdout.trim()
   }

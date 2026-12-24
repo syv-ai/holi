@@ -19,6 +19,7 @@ import { installLocalExcludes } from '../src/main/vault/ignore-rules'
 import { VaultRegistry } from '../src/main/vault/registry'
 import {
   cleanupFixtures,
+  commitFile,
   makeClone,
   makeEmptyRemote,
   makeRemote,
@@ -1982,6 +1983,48 @@ describe('ActiveVault — sync', () => {
       )
       await waitFor('the pause to end', () => active.syncState().kind !== 'paused')
       expect(await readFile(join(dir, 'shared.md'), 'utf8')).toBe('mine\n')
+    })
+
+    it('leaves a held-back edit alone and pushes nothing when both sides have commits', async () => {
+      const origin = await makeRemote()
+      const dir = await makeClone(origin)
+      const teammate = await makeClone(origin, 'teammate')
+      const repo = await preparedRepo(dir)
+      await commitFile(dir, SETTINGS_FILE, 'maxCommittedFileBytes: 1024\n')
+      await mkdir(join(dir, '.gitignore'))
+      await writeFile(join(dir, '.gitignore', 'notes.md'), 'in the folder\n')
+      const heldBack = 'mine\n'.repeat(400)
+      await writeFile(join(dir, 'README.md'), heldBack)
+      await theyPublish(teammate, 'README.md', 'theirs\n')
+      await plainGit(dir, ['fetch', 'origin'])
+      const head = await repo.head()
+      const merges = vi.spyOn(repo, 'pull')
+      const pushes = vi.spyOn(repo, 'push')
+      const active = await openActiveVault({
+        claims: CLAIMS,
+        remote: 'syv-ai/notes',
+        repo,
+        onSnapshot: () => {},
+        onSyncState: () => {},
+        timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000, commitQuietMs: 60_000 },
+      })
+      open.push(active)
+      await active.drainSync()
+      expect(pushes).not.toHaveBeenCalled()
+
+      await active.syncNow()
+
+      expect(merges.mock.settledResults).toMatchObject([
+        { type: 'fulfilled', value: { kind: 'conflict', paths: [] } },
+      ])
+      expect(pushes).not.toHaveBeenCalled()
+      expect(active.syncInfo().lastError).toContain('README.md')
+      const reason = (await repo.status()).commitBlockedReason
+      expect(reason).toBeDefined()
+      expect(active.syncState()).toEqual({ kind: 'paused', reason })
+      expect(await repo.head()).toBe(head)
+      expect(await readFile(join(dir, 'README.md'), 'utf8')).toBe(heldBack)
+      expect(await readFile(join(dir, '.gitignore', 'notes.md'), 'utf8')).toBe('in the folder\n')
     })
 
     it('shows a conflict before the pause', async () => {

@@ -441,6 +441,19 @@ describe('pull', () => {
     expect(await readFile(join(ours, 'README.md'), 'utf8')).toBe('# Ours\n')
   })
 
+  it.skipIf(process.platform === 'win32')(
+    'reports a merge git does not understand as a failure, not as a conflict',
+    async () => {
+      const { ours, theirs } = await pair()
+      await publish(theirs, 'theirs.md', 'theirs\n')
+      const gitPath = join(ours, '.git', 'older-git')
+      const script = '#!/bin/sh\ncase " $* " in *" merge "*) exit 129;; esac\nexec git "$@"\n'
+      await writeFile(gitPath, script, { mode: 0o755 })
+
+      await expect(openRepo(ours, { gitPath }).pull()).rejects.toMatchObject({ code: 129 })
+    },
+  )
+
   it('refuses rather than stashing an edit git was configured to stash', async () => {
     const { ours, theirs } = await pair()
     await plainGit(ours, ['config', 'merge.autoStash', 'true'])
