@@ -10,7 +10,11 @@ import {
 } from '@holi/shared'
 
 import { trpc } from '@/lib/trpc'
-import { activeVaultSettingsAtom, loadVaultSettingsAtom } from '@/state/settings'
+import {
+  activeVaultSettingsAtom,
+  loadVaultSettingsAtom,
+  reportSettingNotSaved,
+} from '@/state/settings'
 import { activeRemoteAtom } from '@/state/vaults'
 import { SettingsLayerContext } from './settings-layer-context'
 
@@ -78,10 +82,7 @@ export function useSettingsWrite(): SettingsWrite {
           })
         }
       } catch (error) {
-        toast.error("Couldn't save the setting.", {
-          description:
-            error instanceof Error ? error.message : 'The settings file could not be written.',
-        })
+        reportSettingNotSaved(error)
       }
       await load({ force: true }).catch(() => undefined)
     },
