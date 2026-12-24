@@ -189,7 +189,7 @@ patchedDependencies:
   codemirror-markdown-tables@1.0.0: 523f0b81ff5752a6e3a8e46891bc5868d731068af7bdd7b8b41e9a3ef5b6a2fb
   docx-preview@0.4.1: dae881cac7eb0da07bce8b24466094e8643c9882dde9a373bc42d92d485be87d
   sonner@2.0.7: f2092d70d5dda921a9e9708a9b4410b75c2b42af879718ef35635091329fa1f0
-  turndown@7.2.4: 37a2b55b9ee0129b7e139f3d7ded362dc05e4c27cb97a8eb95c7a09dbf2481ad
+  turndown@7.2.4: 5c6e88a6e23ab7a8c97d7364723c6ff4277759b06f4e3028da805a6ff4cb1eea
 
 importers:
 
@@ -569,7 +569,7 @@ importers:
         version: 3.6.0
       turndown:
         specifier: ^7.2.4
-        version: 7.2.4(patch_hash=37a2b55b9ee0129b7e139f3d7ded362dc05e4c27cb97a8eb95c7a09dbf2481ad)
+        version: 7.2.4(patch_hash=5c6e88a6e23ab7a8c97d7364723c6ff4277759b06f4e3028da805a6ff4cb1eea)
       turndown-plugin-gfm:
         specifier: ^1.0.2
         version: 1.0.2
@@ -20171,7 +20171,7 @@ snapshots:
 
   turndown-plugin-gfm@1.0.2: {}
 
-  turndown@7.2.4(patch_hash=37a2b55b9ee0129b7e139f3d7ded362dc05e4c27cb97a8eb95c7a09dbf2481ad):
+  turndown@7.2.4(patch_hash=5c6e88a6e23ab7a8c97d7364723c6ff4277759b06f4e3028da805a6ff4cb1eea):
     dependencies:
       '@mixmark-io/domino': 2.2.0
 

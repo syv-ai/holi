@@ -1,8 +1,74 @@
 diff --git a/lib/turndown.browser.cjs.js b/lib/turndown.browser.cjs.js
-index bbfa7d1ce96f574b21bdd537af7c0224fd8105a0..0a23338fae0c145fb9775c8e81f4876bdc1cef81 100644
+index bbfa7d1ce96f574b21bdd537af7c0224fd8105a0..2330559abbd456818afc2a3c979592b03ef3c786 100644
 --- a/lib/turndown.browser.cjs.js
 +++ b/lib/turndown.browser.cjs.js
-@@ -746,7 +746,7 @@ function postProcess(output) {
+@@ -12,6 +12,19 @@ function extend(destination) {
+ function repeat(character, count) {
+   return Array(count + 1).join(character);
+ }
++function elementIndex(element) {
++  // continue from the nearest counted sibling, so a long list is counted once
++  var index = 0;
++  for (var sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
++    index++;
++    if (sibling.elementIndex !== undefined) {
++      index += sibling.elementIndex;
++      break;
++    }
++  }
++  element.elementIndex = index;
++  return index;
++}
+ function trimLeadingNewlines(string) {
+   return string.replace(/^\n*/, '');
+ }
+@@ -107,7 +120,7 @@ rules.listItem = {
+     var parent = node.parentNode;
+     if (parent.nodeName === 'OL') {
+       var start = parent.getAttribute('start');
+-      var index = Array.prototype.indexOf.call(parent.children, node);
++      var index = elementIndex(node);
+       prefix = (start ? Number(start) + index : index + 1) + '.  ';
+     }
+     var isParagraph = /\n$/.test(content);
+@@ -222,7 +235,7 @@ rules.code = {
+   replacement: function (content) {
+     if (!content) return '';
+     content = content.replace(/\r?\n|\r/g, ' ');
+-    var extraSpace = /^`|^ .*?[^ ].* $|`$/.test(content) ? ' ' : '';
++    var extraSpace = /^`|^ (?: *[^ ]|.*[\n\r\u2028\u2029]).* $|`$/.test(content) ? ' ' : '';
+     var delimiter = '`';
+     var matches = content.match(/`+/gm) || [];
+     while (matches.indexOf(delimiter) !== -1) delimiter = delimiter + '`';
+@@ -560,16 +573,19 @@ function flankingWhitespace(node, options) {
+   };
+ }
+ function edgeWhitespace(string) {
+-  var m = string.match(/^(([ \t\r\n]*)(\s*))(?:(?=\S)[\s\S]*\S)?((\s*?)([ \t\r\n]*))$/);
++  var leading = string.substring(0, string.length - string.trimStart().length);
++  var leadingAscii = leading.match(/^[ \t\r\n]*/)[0];
++  // empty for whitespace-only strings
++  var trailing = leading === string ? '' : string.substring(string.trimEnd().length);
++  var trailingAscii = trailing.replace(/^[\s\S]*[^ \t\r\n]/, '');
+   return {
+-    leading: m[1],
++    leading: leading,
+     // whole string for whitespace-only strings
+-    leadingAscii: m[2],
+-    leadingNonAscii: m[3],
+-    trailing: m[4],
+-    // empty for whitespace-only strings
+-    trailingNonAscii: m[5],
+-    trailingAscii: m[6]
++    leadingAscii: leadingAscii,
++    leadingNonAscii: leading.substring(leadingAscii.length),
++    trailing: trailing,
++    trailingNonAscii: trailing.substring(0, trailing.length - trailingAscii.length),
++    trailingAscii: trailingAscii
+   };
+ }
+ function isFlankedByWhitespace(side, node, options) {
+@@ -746,7 +762,7 @@ function postProcess(output) {
        output = join(output, rule.append(self.options));
      }
    });
@@ -12,10 +78,76 @@ index bbfa7d1ce96f574b21bdd537af7c0224fd8105a0..0a23338fae0c145fb9775c8e81f4876b
  
  /**
 diff --git a/lib/turndown.browser.es.js b/lib/turndown.browser.es.js
-index da7f1c45b505af4293f8501704a1242536e2dabb..7394f729c9a9f03fa5807edb58245b0d40035191 100644
+index da7f1c45b505af4293f8501704a1242536e2dabb..fc544decc2618a801f67e56b354ee5f7ea116285 100644
 --- a/lib/turndown.browser.es.js
 +++ b/lib/turndown.browser.es.js
-@@ -744,7 +744,7 @@ function postProcess(output) {
+@@ -10,6 +10,19 @@ function extend(destination) {
+ function repeat(character, count) {
+   return Array(count + 1).join(character);
+ }
++function elementIndex(element) {
++  // continue from the nearest counted sibling, so a long list is counted once
++  var index = 0;
++  for (var sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
++    index++;
++    if (sibling.elementIndex !== undefined) {
++      index += sibling.elementIndex;
++      break;
++    }
++  }
++  element.elementIndex = index;
++  return index;
++}
+ function trimLeadingNewlines(string) {
+   return string.replace(/^\n*/, '');
+ }
+@@ -105,7 +118,7 @@ rules.listItem = {
+     var parent = node.parentNode;
+     if (parent.nodeName === 'OL') {
+       var start = parent.getAttribute('start');
+-      var index = Array.prototype.indexOf.call(parent.children, node);
++      var index = elementIndex(node);
+       prefix = (start ? Number(start) + index : index + 1) + '.  ';
+     }
+     var isParagraph = /\n$/.test(content);
+@@ -220,7 +233,7 @@ rules.code = {
+   replacement: function (content) {
+     if (!content) return '';
+     content = content.replace(/\r?\n|\r/g, ' ');
+-    var extraSpace = /^`|^ .*?[^ ].* $|`$/.test(content) ? ' ' : '';
++    var extraSpace = /^`|^ (?: *[^ ]|.*[\n\r\u2028\u2029]).* $|`$/.test(content) ? ' ' : '';
+     var delimiter = '`';
+     var matches = content.match(/`+/gm) || [];
+     while (matches.indexOf(delimiter) !== -1) delimiter = delimiter + '`';
+@@ -558,16 +571,19 @@ function flankingWhitespace(node, options) {
+   };
+ }
+ function edgeWhitespace(string) {
+-  var m = string.match(/^(([ \t\r\n]*)(\s*))(?:(?=\S)[\s\S]*\S)?((\s*?)([ \t\r\n]*))$/);
++  var leading = string.substring(0, string.length - string.trimStart().length);
++  var leadingAscii = leading.match(/^[ \t\r\n]*/)[0];
++  // empty for whitespace-only strings
++  var trailing = leading === string ? '' : string.substring(string.trimEnd().length);
++  var trailingAscii = trailing.replace(/^[\s\S]*[^ \t\r\n]/, '');
+   return {
+-    leading: m[1],
++    leading: leading,
+     // whole string for whitespace-only strings
+-    leadingAscii: m[2],
+-    leadingNonAscii: m[3],
+-    trailing: m[4],
+-    // empty for whitespace-only strings
+-    trailingNonAscii: m[5],
+-    trailingAscii: m[6]
++    leadingAscii: leadingAscii,
++    leadingNonAscii: leading.substring(leadingAscii.length),
++    trailing: trailing,
++    trailingNonAscii: trailing.substring(0, trailing.length - trailingAscii.length),
++    trailingAscii: trailingAscii
+   };
+ }
+ function isFlankedByWhitespace(side, node, options) {
+@@ -744,7 +760,7 @@ function postProcess(output) {
        output = join(output, rule.append(self.options));
      }
    });
@@ -25,10 +157,76 @@ index da7f1c45b505af4293f8501704a1242536e2dabb..7394f729c9a9f03fa5807edb58245b0d
  
  /**
 diff --git a/lib/turndown.browser.umd.js b/lib/turndown.browser.umd.js
-index 9a746a4726709555b5fbf275780737f0a067531c..3790f4193326f2618df491795d33f5651b54c6a5 100644
+index 9a746a4726709555b5fbf275780737f0a067531c..fa2e067ecdf6d8d125b46c214244497c890e97c5 100644
 --- a/lib/turndown.browser.umd.js
 +++ b/lib/turndown.browser.umd.js
-@@ -750,7 +750,7 @@
+@@ -16,6 +16,19 @@
+   function repeat(character, count) {
+     return Array(count + 1).join(character);
+   }
++  function elementIndex(element) {
++    // continue from the nearest counted sibling, so a long list is counted once
++    var index = 0;
++    for (var sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
++      index++;
++      if (sibling.elementIndex !== undefined) {
++        index += sibling.elementIndex;
++        break;
++      }
++    }
++    element.elementIndex = index;
++    return index;
++  }
+   function trimLeadingNewlines(string) {
+     return string.replace(/^\n*/, '');
+   }
+@@ -111,7 +124,7 @@
+       var parent = node.parentNode;
+       if (parent.nodeName === 'OL') {
+         var start = parent.getAttribute('start');
+-        var index = Array.prototype.indexOf.call(parent.children, node);
++        var index = elementIndex(node);
+         prefix = (start ? Number(start) + index : index + 1) + '.  ';
+       }
+       var isParagraph = /\n$/.test(content);
+@@ -226,7 +239,7 @@
+     replacement: function (content) {
+       if (!content) return '';
+       content = content.replace(/\r?\n|\r/g, ' ');
+-      var extraSpace = /^`|^ .*?[^ ].* $|`$/.test(content) ? ' ' : '';
++      var extraSpace = /^`|^ (?: *[^ ]|.*[\n\r\u2028\u2029]).* $|`$/.test(content) ? ' ' : '';
+       var delimiter = '`';
+       var matches = content.match(/`+/gm) || [];
+       while (matches.indexOf(delimiter) !== -1) delimiter = delimiter + '`';
+@@ -564,16 +577,19 @@
+     };
+   }
+   function edgeWhitespace(string) {
+-    var m = string.match(/^(([ \t\r\n]*)(\s*))(?:(?=\S)[\s\S]*\S)?((\s*?)([ \t\r\n]*))$/);
++    var leading = string.substring(0, string.length - string.trimStart().length);
++    var leadingAscii = leading.match(/^[ \t\r\n]*/)[0];
++    // empty for whitespace-only strings
++    var trailing = leading === string ? '' : string.substring(string.trimEnd().length);
++    var trailingAscii = trailing.replace(/^[\s\S]*[^ \t\r\n]/, '');
+     return {
+-      leading: m[1],
++      leading: leading,
+       // whole string for whitespace-only strings
+-      leadingAscii: m[2],
+-      leadingNonAscii: m[3],
+-      trailing: m[4],
+-      // empty for whitespace-only strings
+-      trailingNonAscii: m[5],
+-      trailingAscii: m[6]
++      leadingAscii: leadingAscii,
++      leadingNonAscii: leading.substring(leadingAscii.length),
++      trailing: trailing,
++      trailingNonAscii: trailing.substring(0, trailing.length - trailingAscii.length),
++      trailingAscii: trailingAscii
+     };
+   }
+   function isFlankedByWhitespace(side, node, options) {
+@@ -750,7 +766,7 @@
          output = join(output, rule.append(self.options));
        }
      });
@@ -38,10 +236,76 @@ index 9a746a4726709555b5fbf275780737f0a067531c..3790f4193326f2618df491795d33f565
  
    /**
 diff --git a/lib/turndown.cjs.js b/lib/turndown.cjs.js
-index 8488044eb09e603def55397cf547315b1bd972a2..3702c5be0db6c952f1645866c7ac1bba03d81fa3 100644
+index 8488044eb09e603def55397cf547315b1bd972a2..a092e29bc9b25a8732c193100d26802354a58d06 100644
 --- a/lib/turndown.cjs.js
 +++ b/lib/turndown.cjs.js
-@@ -723,7 +723,7 @@ function postProcess(output) {
+@@ -12,6 +12,19 @@ function extend(destination) {
+ function repeat(character, count) {
+   return Array(count + 1).join(character);
+ }
++function elementIndex(element) {
++  // continue from the nearest counted sibling, so a long list is counted once
++  var index = 0;
++  for (var sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
++    index++;
++    if (sibling.elementIndex !== undefined) {
++      index += sibling.elementIndex;
++      break;
++    }
++  }
++  element.elementIndex = index;
++  return index;
++}
+ function trimLeadingNewlines(string) {
+   return string.replace(/^\n*/, '');
+ }
+@@ -107,7 +120,7 @@ rules.listItem = {
+     var parent = node.parentNode;
+     if (parent.nodeName === 'OL') {
+       var start = parent.getAttribute('start');
+-      var index = Array.prototype.indexOf.call(parent.children, node);
++      var index = elementIndex(node);
+       prefix = (start ? Number(start) + index : index + 1) + '.  ';
+     }
+     var isParagraph = /\n$/.test(content);
+@@ -222,7 +235,7 @@ rules.code = {
+   replacement: function (content) {
+     if (!content) return '';
+     content = content.replace(/\r?\n|\r/g, ' ');
+-    var extraSpace = /^`|^ .*?[^ ].* $|`$/.test(content) ? ' ' : '';
++    var extraSpace = /^`|^ (?: *[^ ]|.*[\n\r\u2028\u2029]).* $|`$/.test(content) ? ' ' : '';
+     var delimiter = '`';
+     var matches = content.match(/`+/gm) || [];
+     while (matches.indexOf(delimiter) !== -1) delimiter = delimiter + '`';
+@@ -537,16 +550,19 @@ function flankingWhitespace(node, options) {
+   };
+ }
+ function edgeWhitespace(string) {
+-  var m = string.match(/^(([ \t\r\n]*)(\s*))(?:(?=\S)[\s\S]*\S)?((\s*?)([ \t\r\n]*))$/);
++  var leading = string.substring(0, string.length - string.trimStart().length);
++  var leadingAscii = leading.match(/^[ \t\r\n]*/)[0];
++  // empty for whitespace-only strings
++  var trailing = leading === string ? '' : string.substring(string.trimEnd().length);
++  var trailingAscii = trailing.replace(/^[\s\S]*[^ \t\r\n]/, '');
+   return {
+-    leading: m[1],
++    leading: leading,
+     // whole string for whitespace-only strings
+-    leadingAscii: m[2],
+-    leadingNonAscii: m[3],
+-    trailing: m[4],
+-    // empty for whitespace-only strings
+-    trailingNonAscii: m[5],
+-    trailingAscii: m[6]
++    leadingAscii: leadingAscii,
++    leadingNonAscii: leading.substring(leadingAscii.length),
++    trailing: trailing,
++    trailingNonAscii: trailing.substring(0, trailing.length - trailingAscii.length),
++    trailingAscii: trailingAscii
+   };
+ }
+ function isFlankedByWhitespace(side, node, options) {
+@@ -723,7 +739,7 @@ function postProcess(output) {
        output = join(output, rule.append(self.options));
      }
    });
@@ -51,10 +315,76 @@ index 8488044eb09e603def55397cf547315b1bd972a2..3702c5be0db6c952f1645866c7ac1bba
  
  /**
 diff --git a/lib/turndown.es.js b/lib/turndown.es.js
-index 65ae1183687a68cebeb34771e8064d85fd0a66ec..969cf831b9fd026ef7a9349f8cff1a4755cb2b94 100644
+index 65ae1183687a68cebeb34771e8064d85fd0a66ec..cdbb554085918c57d0cbc449e6615f33da5c2aa0 100644
 --- a/lib/turndown.es.js
 +++ b/lib/turndown.es.js
-@@ -721,7 +721,7 @@ function postProcess(output) {
+@@ -10,6 +10,19 @@ function extend(destination) {
+ function repeat(character, count) {
+   return Array(count + 1).join(character);
+ }
++function elementIndex(element) {
++  // continue from the nearest counted sibling, so a long list is counted once
++  var index = 0;
++  for (var sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
++    index++;
++    if (sibling.elementIndex !== undefined) {
++      index += sibling.elementIndex;
++      break;
++    }
++  }
++  element.elementIndex = index;
++  return index;
++}
+ function trimLeadingNewlines(string) {
+   return string.replace(/^\n*/, '');
+ }
+@@ -105,7 +118,7 @@ rules.listItem = {
+     var parent = node.parentNode;
+     if (parent.nodeName === 'OL') {
+       var start = parent.getAttribute('start');
+-      var index = Array.prototype.indexOf.call(parent.children, node);
++      var index = elementIndex(node);
+       prefix = (start ? Number(start) + index : index + 1) + '.  ';
+     }
+     var isParagraph = /\n$/.test(content);
+@@ -220,7 +233,7 @@ rules.code = {
+   replacement: function (content) {
+     if (!content) return '';
+     content = content.replace(/\r?\n|\r/g, ' ');
+-    var extraSpace = /^`|^ .*?[^ ].* $|`$/.test(content) ? ' ' : '';
++    var extraSpace = /^`|^ (?: *[^ ]|.*[\n\r\u2028\u2029]).* $|`$/.test(content) ? ' ' : '';
+     var delimiter = '`';
+     var matches = content.match(/`+/gm) || [];
+     while (matches.indexOf(delimiter) !== -1) delimiter = delimiter + '`';
+@@ -535,16 +548,19 @@ function flankingWhitespace(node, options) {
+   };
+ }
+ function edgeWhitespace(string) {
+-  var m = string.match(/^(([ \t\r\n]*)(\s*))(?:(?=\S)[\s\S]*\S)?((\s*?)([ \t\r\n]*))$/);
++  var leading = string.substring(0, string.length - string.trimStart().length);
++  var leadingAscii = leading.match(/^[ \t\r\n]*/)[0];
++  // empty for whitespace-only strings
++  var trailing = leading === string ? '' : string.substring(string.trimEnd().length);
++  var trailingAscii = trailing.replace(/^[\s\S]*[^ \t\r\n]/, '');
+   return {
+-    leading: m[1],
++    leading: leading,
+     // whole string for whitespace-only strings
+-    leadingAscii: m[2],
+-    leadingNonAscii: m[3],
+-    trailing: m[4],
+-    // empty for whitespace-only strings
+-    trailingNonAscii: m[5],
+-    trailingAscii: m[6]
++    leadingAscii: leadingAscii,
++    leadingNonAscii: leading.substring(leadingAscii.length),
++    trailing: trailing,
++    trailingNonAscii: trailing.substring(0, trailing.length - trailingAscii.length),
++    trailingAscii: trailingAscii
+   };
+ }
+ function isFlankedByWhitespace(side, node, options) {
+@@ -721,7 +737,7 @@ function postProcess(output) {
        output = join(output, rule.append(self.options));
      }
    });
@@ -64,10 +394,76 @@ index 65ae1183687a68cebeb34771e8064d85fd0a66ec..969cf831b9fd026ef7a9349f8cff1a47
  
  /**
 diff --git a/lib/turndown.umd.js b/lib/turndown.umd.js
-index 852ff52d0020198115c6ac7f95ae64c005359456..a5f559ad32e628e107c316fde4f2cb1aa490a674 100644
+index 852ff52d0020198115c6ac7f95ae64c005359456..f0e34918b3a6627c9e8af742ae02cb44ed1b172d 100644
 --- a/lib/turndown.umd.js
 +++ b/lib/turndown.umd.js
-@@ -727,7 +727,7 @@
+@@ -16,6 +16,19 @@
+   function repeat(character, count) {
+     return Array(count + 1).join(character);
+   }
++  function elementIndex(element) {
++    // continue from the nearest counted sibling, so a long list is counted once
++    var index = 0;
++    for (var sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
++      index++;
++      if (sibling.elementIndex !== undefined) {
++        index += sibling.elementIndex;
++        break;
++      }
++    }
++    element.elementIndex = index;
++    return index;
++  }
+   function trimLeadingNewlines(string) {
+     return string.replace(/^\n*/, '');
+   }
+@@ -111,7 +124,7 @@
+       var parent = node.parentNode;
+       if (parent.nodeName === 'OL') {
+         var start = parent.getAttribute('start');
+-        var index = Array.prototype.indexOf.call(parent.children, node);
++        var index = elementIndex(node);
+         prefix = (start ? Number(start) + index : index + 1) + '.  ';
+       }
+       var isParagraph = /\n$/.test(content);
+@@ -226,7 +239,7 @@
+     replacement: function (content) {
+       if (!content) return '';
+       content = content.replace(/\r?\n|\r/g, ' ');
+-      var extraSpace = /^`|^ .*?[^ ].* $|`$/.test(content) ? ' ' : '';
++      var extraSpace = /^`|^ (?: *[^ ]|.*[\n\r\u2028\u2029]).* $|`$/.test(content) ? ' ' : '';
+       var delimiter = '`';
+       var matches = content.match(/`+/gm) || [];
+       while (matches.indexOf(delimiter) !== -1) delimiter = delimiter + '`';
+@@ -541,16 +554,19 @@
+     };
+   }
+   function edgeWhitespace(string) {
+-    var m = string.match(/^(([ \t\r\n]*)(\s*))(?:(?=\S)[\s\S]*\S)?((\s*?)([ \t\r\n]*))$/);
++    var leading = string.substring(0, string.length - string.trimStart().length);
++    var leadingAscii = leading.match(/^[ \t\r\n]*/)[0];
++    // empty for whitespace-only strings
++    var trailing = leading === string ? '' : string.substring(string.trimEnd().length);
++    var trailingAscii = trailing.replace(/^[\s\S]*[^ \t\r\n]/, '');
+     return {
+-      leading: m[1],
++      leading: leading,
+       // whole string for whitespace-only strings
+-      leadingAscii: m[2],
+-      leadingNonAscii: m[3],
+-      trailing: m[4],
+-      // empty for whitespace-only strings
+-      trailingNonAscii: m[5],
+-      trailingAscii: m[6]
++      leadingAscii: leadingAscii,
++      leadingNonAscii: leading.substring(leadingAscii.length),
++      trailing: trailing,
++      trailingNonAscii: trailing.substring(0, trailing.length - trailingAscii.length),
++      trailingAscii: trailingAscii
+     };
+   }
+   function isFlankedByWhitespace(side, node, options) {
+@@ -727,7 +743,7 @@
          output = join(output, rule.append(self.options));
        }
      });
