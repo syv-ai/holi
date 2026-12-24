@@ -191,6 +191,11 @@ export interface HolisDeps {
     system?: string
   }): Promise<Launched>
   lastMessage?(jobId: string): Promise<string | null>
+  lastResult?(jobId: string): Promise<{
+    output: string | null
+    outcome?: 'completed' | 'failed'
+    error?: string
+  } | null>
   log?(message: string): void
   cleanupLaunch?(vault: HolisVault, sessionId: string): Promise<void>
   emit(remote: string, name: string, payload: unknown): void
@@ -605,11 +610,13 @@ export function createHolis(deps: HolisDeps): Holis {
     const at = now().toISOString()
     if (session === undefined) return { failure: { reason: LOST_RUN, at } }
     if (session.state !== 'idle' || session.outcome === undefined) return null
-    if (session.outcome !== 'completed') {
-      const reason = shownText(session.error ?? '')
+    const result = await deps.lastResult?.(jobId)
+    const outcome = result?.outcome ?? session.outcome
+    if (outcome !== 'completed') {
+      const reason = shownText(result?.error ?? session.error ?? '')
       return { failure: { reason: reason === '' ? 'The run failed.' : reason, at } }
     }
-    const text = shownText((await deps.lastMessage?.(jobId)) ?? '')
+    const text = shownText(result?.output ?? (await deps.lastMessage?.(jobId)) ?? '')
     if (text !== '') return { report: { text, at, needsYou: false } }
     return heard()?.state === 'working' ? null : {}
   }

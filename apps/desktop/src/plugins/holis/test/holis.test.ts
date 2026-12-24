@@ -1662,6 +1662,10 @@ describe('the last message of a run as its report', () => {
   const working = (id: string): Session => ({ id, state: 'working' })
   const ended = (id: string): Session => ({ id, state: 'idle', outcome: 'completed' })
   let said: Map<string, string | null>
+  let results: Map<
+    string,
+    { output: string | null; outcome: 'completed' | 'failed'; error?: string }
+  >
   let duringLaunch: ((sessionId: string) => void) | undefined
   let duringRead: ((sessionId: string) => void) | undefined
 
@@ -1680,6 +1684,7 @@ describe('the last message of a run as its report', () => {
         duringRead?.(id)
         return said.get(id) ?? null
       },
+      lastResult: async (id) => results.get(id) ?? null,
       emit: (_remote, name) => emitted.push(name),
       needsYou: (n) => asked.push(n),
       now: () => today,
@@ -1691,6 +1696,7 @@ describe('the last message of a run as its report', () => {
   beforeEach(async () => {
     await holis.stop()
     said = new Map()
+    results = new Map()
     duringLaunch = undefined
     duringRead = undefined
     holis = open()
@@ -1717,6 +1723,19 @@ describe('the last message of a run as its report', () => {
     expect((await runs())[1]!.report?.text).toBe('Draft in tilbud/a.md.')
     expect(emitted).toHaveLength(told)
     expect(asked).toEqual([])
+  })
+
+  it('settles from the initial chain outcome rather than a later independent turn', async () => {
+    const [completed, failed] = [await send(), await send('kunder/b.md')]
+    results.set(completed, { outcome: 'completed', output: 'Initial report.' })
+    results.set(failed, { outcome: 'failed', output: null, error: 'Initial failure.' })
+    await holis.hearSessions(vault(), [
+      { id: completed, state: 'idle', outcome: 'failed', error: 'Later failure.' },
+      ended(failed),
+    ])
+    const [failure, report] = await runs()
+    expect(report).toMatchObject({ report: { text: 'Initial report.' } })
+    expect(failure).toMatchObject({ failure: { reason: 'Initial failure.' } })
   })
 
   it('lands when the run ended before it was recorded', async () => {

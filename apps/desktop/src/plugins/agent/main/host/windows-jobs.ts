@@ -66,6 +66,8 @@ interface Job {
   finalizing?: boolean
   reply?: string | null
   firstReply?: string | null
+  firstOutcome?: 'completed' | 'failed'
+  firstMessage?: string
   outcome?: 'completed' | 'failed'
   message?: string
   stopped?: string
@@ -483,7 +485,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     write: readonly string[],
   ): Promise<{ ok: true } | { ok: false; message: string }> {
     const { id, provider } = job
-    if (run.resume === undefined) job.firstReply = null
     job.busy = true
     job.reply = null
     delete job.windowsStopOperation
@@ -710,13 +711,17 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       if (ownership === 'not-started') job.queue = []
       job.finalizing = false
       job.busy = false
-      if (job.outcome === 'completed') {
-        job.reply = reply.output()
-        if (run.resume === undefined) job.firstReply = job.reply
-      }
+      if (job.outcome === 'completed') job.reply = reply.output()
       scheduleDrop(job)
       followUp(job)
-      if (!job.busy) push()
+      if (!job.busy) {
+        if (job.firstReply === undefined) {
+          job.firstReply = job.outcome === 'completed' ? (job.reply ?? null) : null
+          job.firstOutcome = job.outcome ?? 'failed'
+          if (job.outcome === 'failed' && job.message !== undefined) job.firstMessage = job.message
+        }
+        push()
+      }
     }
     job.turnSettled = Promise.resolve()
       .then(turn)
@@ -728,6 +733,11 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
         job.busy = false
         job.finalizing = false
         job.queue = []
+        if (job.firstReply === undefined) {
+          job.firstReply = null
+          job.firstOutcome = 'failed'
+          job.firstMessage = failure.message
+        }
         admit({ ok: false, message: failure.message })
         push()
         throw failure
@@ -988,6 +998,17 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
         job.outcome === 'completed'
         ? (job.reply ?? null)
         : null
+    },
+
+    firstResult(id) {
+      const job = jobs.get(id)
+      return job?.firstOutcome === undefined
+        ? null
+        : {
+            outcome: job.firstOutcome,
+            ...(job.firstMessage === undefined ? {} : { message: job.firstMessage }),
+            reply: job.firstReply ?? null,
+          }
     },
 
     async start(spec) {

@@ -142,11 +142,14 @@ paths, or Codex's empty-scope job, for [mail classification](google.md#personal-
 `agent.reply` is a UI-door read of `{ output: string | null }` for a known job or
 Pi run in the current vault. Output is the final successful assistant reply, at
 most 64 KB, not terminal text or a transcript. It is unavailable while running or
-after failure/abort; a new turn clears the previous reply. Holi's runs can also
-read the job's first successful turn after later turns, so an independent message
-cannot replace the report that belongs to the original run. Empty or oversized
-job replies return null. An unknown run is refused. Callers must bound their own
-waiting, validate the reply and stop runs they own; this capability neither grants
+after failure/abort; a new turn clears the previous reply. Holi reads the reply from
+the final successful turn of the initial continuous chain, including queued follow-ups.
+A failed or empty final turn leaves no report, even if an earlier turn replied. Once
+the chain ends, later independent turns cannot replace its result. Holi's initial-chain read also carries that chain's frozen
+outcome and failure reason; Holi sanitizes those before saving. Ordinary reads still
+return the latest reply. Empty or oversized job replies return null. An unknown run
+is refused. Callers must bound their own waiting, validate the reply and stop runs they
+own; this capability neither grants
 permission nor guarantees an application's response schema.
 
 **Unattended Codex jobs can read the whole computer.** Their sandbox bounds what they write,

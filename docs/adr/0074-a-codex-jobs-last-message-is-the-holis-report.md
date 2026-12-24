@@ -66,10 +66,14 @@ only the plugin was restarted, settles by its message.
 
 **It lands on its own run, once.** The run is found by its job id among the awaiting runs, inside
 the store update that writes it, and that write settles it. A message sent to the job
-later starts another turn and changes nothing. A message queued while the job ran is part of it:
-the run settles after the turn that message starts. A job retains its first successful turn's reply
-separately from its latest reply, so a later independent turn cannot replace the report if Holis
-was inactive when the first turn ended. Windows jobs keep the same reply distinction.
+later starts another turn and changes nothing. Messages queued while the job ran are
+part of the same continuous chain: the run settles with the last message and
+outcome in that chain, after no queued turn remains. A failure or empty final message produces no
+report even if an earlier turn in the chain had a message. The chain result is frozen before the
+job becomes idle, so a later independent turn cannot replace it if Holis was inactive when the
+chain ended. The frozen result includes its outcome and failure reason as well as its reply, so a
+later outcome cannot change whether Holi records a report or a failure. Windows jobs keep the
+same distinction.
 
 **A report that names no run cannot take its place.** A run on Codex names no job, and neither does
 a person's terminal or another Codex session in the vault, so a `holi holis report` from one landed
