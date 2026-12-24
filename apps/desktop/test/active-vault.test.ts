@@ -1667,6 +1667,139 @@ describe('ActiveVault — sync', () => {
     expect(drained).toBe(true)
   })
 
+  describe('while a reconcile runs', () => {
+    async function inConflict() {
+      const { active, dir, teammate } = await withTeammate({
+        pullIntervalMs: 60_000,
+        healIntervalMs: 60_000,
+        commitQuietMs: 60_000,
+        pushQuietMs: 60_000,
+      })
+      await theyPublish(teammate, 'README.md', '# Theirs\n')
+      await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
+      await active.syncNow()
+      expect(active.syncState().kind).toBe('conflict')
+      await writeFile(join(dir, 'other.md'), 'edited\n')
+      return { active, dir }
+    }
+
+    it('commits nothing, from its first step to its last', async () => {
+      const { active, dir } = await inConflict()
+      const { head, remerge } = active.repo
+      const commits = vi.spyOn(active.repo, 'commitAll')
+      active.repo.head = async () => {
+        await active.commitNow()
+        return head()
+      }
+      active.repo.remerge = async () => {
+        await active.commitNow()
+        const result = await remerge()
+        await active.commitNow()
+        return result
+      }
+
+      expect(await active.reconcile()).toEqual({ paths: ['README.md'] })
+      expect(commits).not.toHaveBeenCalled()
+      expect(await plainGit(dir, ['show', 'HEAD:README.md'])).toBe('# Ours')
+    })
+
+    it('starts after a commit that was already running', async () => {
+      const { active } = await inConflict()
+      const { commitAll, remerge } = active.repo
+      const order: string[] = []
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      active.repo.commitAll = async (...args) => {
+        order.push('commit starts')
+        await gate
+        const sha = await commitAll(...args)
+        order.push('commit ends')
+        return sha
+      }
+      active.repo.remerge = async () => {
+        order.push('reconcile')
+        return remerge()
+      }
+
+      const committing = active.commitNow()
+      await waitFor('the commit', () => order.length > 0)
+      const reconciling = active.reconcile()
+      await sleep(50)
+      release()
+      await Promise.all([committing, reconciling])
+      expect(order).toEqual(['commit starts', 'commit ends', 'reconcile'])
+    })
+  })
+
+  it('says why it will not reconcile over staged files', async () => {
+    const { active, dir, teammate } = await withTeammate({
+      pullIntervalMs: 60_000,
+      healIntervalMs: 60_000,
+      commitQuietMs: 60_000,
+    })
+    await theyPublish(teammate, 'README.md', '# Theirs\n')
+    await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
+    await active.syncNow()
+    await writeFile(join(dir, 'staged.md'), 'mine\n')
+    await userGit(dir, ['add', 'staged.md'])
+
+    expect(await active.reconcile()).toEqual({ paths: [] })
+    const state = active.syncState()
+    expect(state.kind === 'paused' && state.reason).toContain('staged.md')
+
+    await active.syncNow()
+    expect(active.syncState()).toEqual({ kind: 'conflict', paths: ['README.md'] })
+  })
+
+  it.skipIf(process.platform === 'win32').each(['finishes', 'stops halfway'] as const)(
+    'does not leave markers behind when it closes in a reconcile that %s',
+    async (how) => {
+      const origin = await makeRemote()
+      const dir = await makeClone(origin)
+      const teammate = await makeClone(origin, 'teammate')
+      await theyPublish(teammate, 'README.md', '# Theirs\n')
+      await commitFile(dir, 'README.md', '# Ours\n')
+      const gitPath = join(await tmp('holi-slow-'), 'git')
+      await writeFile(
+        gitPath,
+        `#!/bin/sh\n[ -e "$0.stopped" ] && exit 1\ncase " $* " in *" read-tree -m -u "*) git "$@"; touch "$0.moved"; while [ ! -e "$0.go" ]; do sleep 0.05; done; ${how === 'finishes' ? 'exit 0' : 'touch "$0.stopped"; exit 1'};; esac\nexec git "$@"\n`,
+        { mode: 0o755 },
+      )
+      const quiet = { pullIntervalMs: 60_000, healIntervalMs: 60_000, commitQuietMs: 60_000 }
+      const opening = {
+        claims: CLAIMS,
+        remote: 'syv-ai/notes',
+        onSnapshot: () => {},
+        onSyncState: () => {},
+        timings: quiet,
+      }
+      await preparedRepo(dir)
+      const active = await openActiveVault({ ...opening, repo: openRepo(dir, { gitPath }) })
+      await active.drainSync()
+      const reconciling = active.reconcile().catch(() => {})
+      await waitFor('the files', () => arrived(join(gitPath, '..'), 'git.moved'))
+      let closed = false
+      const closing = active.close().then(() => (closed = true))
+      await sleep(50)
+      expect(closed).toBe(false)
+      await writeFile(`${gitPath}.go`, '')
+      await closing
+
+      if (how === 'finishes') {
+        expect(await openRepo(dir).status()).toMatchObject({ merging: true, halfMoved: false })
+      } else {
+        const again = await openActiveVault({ ...opening, repo: openRepo(dir) })
+        open.push(again)
+        expect(await plainGit(dir, ['show', 'HEAD:README.md'])).toBe('# Ours')
+        expect(again.syncState().kind).toBe('paused')
+        await again.syncNow()
+        expect(again.syncState()).toEqual({ kind: 'conflict', paths: ['README.md'] })
+        expect(await readFile(join(dir, 'README.md'), 'utf8')).toBe('# Ours\n')
+      }
+      await reconciling
+    },
+  )
+
   it('reconcile() clears the banner when the merge now applies cleanly', async () => {
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')

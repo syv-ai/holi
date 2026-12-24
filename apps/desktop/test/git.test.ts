@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { commitChanges } from './commit-changes'
 import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import {
@@ -16,6 +16,7 @@ import {
 import {
   GitError,
   GitMissingError,
+  PullRefusedError,
   classifyPushFailure,
   cloneRepo,
   ensureAskpass,
@@ -233,6 +234,26 @@ describe('commitAll', () => {
     await repo.commitAll('Update managed.md', ['managed.md'])
     expect(records).toEqual([null])
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'leaves nothing staged when a hook refuses the commit',
+    async () => {
+      const dir = await makeClone(await makeRemote())
+      await writeFile(join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', {
+        mode: 0o755,
+      })
+      await writeFile(join(dir, 'README.md'), 'edited\n')
+      await writeFile(join(dir, 'fresh.md'), 'new\n')
+      await writeFile(join(dir, 'by-hand.md'), 'staged\n')
+      await plainGit(dir, ['add', 'by-hand.md'])
+
+      await expect(
+        openRepo(dir).commitAll('Update', ['README.md', 'fresh.md', 'by-hand.md']),
+      ).rejects.toThrow()
+      expect(await plainGit(dir, ['diff', '--cached', '--name-only'])).toBe('by-hand.md')
+      expect(await readFile(join(dir, 'fresh.md'), 'utf8')).toBe('new\n')
+    },
+  )
 
   it('returns null when the pathspec is empty', async () => {
     const repo = openRepo(await makeClone(await makeRemote()))
@@ -583,6 +604,273 @@ describe('pull', () => {
 
     expect(await openRepo(ours).pull()).toMatchObject({ kind: 'conflict', paths: [] })
     expect(await readFile(join(ours, 'own.txt'), 'utf8')).toBe('mine\n')
+  })
+
+  it.each([
+    ['nothing to commit on this side', false],
+    ['commits on both sides', true],
+  ])('refuses a pull over a file deleted here and not committed, with %s', async (_, diverged) => {
+    const { ours, theirs } = await pair()
+    await publish(theirs, 'README.md', '# Theirs\n')
+    if (diverged) await commitFile(ours, 'ours.md', 'ours\n')
+    await rm(join(ours, 'README.md'))
+
+    expect(await openRepo(ours).pull()).toMatchObject({
+      kind: 'conflict',
+      paths: [],
+      overwrites: ['README.md'],
+    })
+    expect(await plainGit(ours, ['ls-files', '--deleted'])).toBe('README.md')
+  })
+
+  describe('with an ignored file where an incoming one goes', () => {
+    async function ignoring(rel: string) {
+      const { ours, theirs } = await pair()
+      await publish(theirs, 'sub/note.md', 'note\n')
+      await publish(theirs, '.gitignore', '.env\n*.local.*\n.DS_Store\n')
+      await openRepo(ours).pull()
+      await mkdir(dirname(join(ours, rel)), { recursive: true })
+      await writeFile(join(ours, rel), 'mine\n')
+      const send = async (path: string) => {
+        await mkdir(dirname(join(theirs, path)), { recursive: true })
+        await writeFile(join(theirs, path), 'theirs\n')
+        await plainGit(theirs, ['add', '-f', path])
+        await plainGit(theirs, ['commit', '-qm', 'theirs'])
+        await plainGit(theirs, ['push', 'origin', 'main'])
+      }
+      const replaceFolder = async () => {
+        await plainGit(theirs, ['rm', '-rq', 'sub'])
+        await send('sub')
+      }
+      const left = () => readFile(join(ours, rel), 'utf8').catch(() => null)
+      return { ours, theirs, send, replaceFolder, left }
+    }
+
+    it.each(['pull', 'merge', 'reconcile'] as const)('keeps a local file in a %s', async (kind) => {
+      const { ours, theirs, send, left } = await ignoring('sub/.env')
+      await send('sub/.env')
+      if (kind === 'merge') await commitFile(ours, 'ours.md', 'ours\n')
+      if (kind === 'reconcile') {
+        await publish(theirs, 'README.md', '# Theirs\n')
+        await commitFile(ours, 'README.md', '# Ours\n')
+      }
+      const repo = openRepo(ours)
+
+      expect(await (kind === 'reconcile' ? repo.remerge() : repo.pull())).toMatchObject({
+        kind: 'conflict',
+        paths: [],
+        overwrites: ['sub/.env'],
+      })
+      expect(await left()).toBe('mine\n')
+      expect((await repo.status()).merging).toBe(false)
+    })
+
+    it('keeps a local file when a file replaces its folder', async () => {
+      const { ours, replaceFolder, left } = await ignoring('sub/me.local.md')
+      await replaceFolder()
+
+      expect(await openRepo(ours).pull()).toMatchObject({ overwrites: ['sub/me.local.md'] })
+      expect(await left()).toBe('mine\n')
+    })
+
+    it('lets the system files of a folder go with it', async () => {
+      const { ours, replaceFolder } = await ignoring('sub/.DS_Store')
+      await replaceFolder()
+
+      expect((await openRepo(ours).pull()).kind).toBe('merged')
+      expect(await readFile(join(ours, 'sub'), 'utf8')).toBe('theirs\n')
+    })
+  })
+
+  it('merges with a driver that prints', async () => {
+    const { ours, theirs } = await pair()
+    await publish(theirs, 'note.txt', '1\n2\n3\n4\n5\n6\n7\n')
+    await openRepo(ours).pull()
+    await plainGit(ours, [
+      'config',
+      'merge.prints.driver',
+      `printf 'merging %P\\0'; git merge-file %A %O %B`,
+    ])
+    await writeFile(join(ours, '.git', 'info', 'attributes'), 'note.txt merge=prints\n')
+    await publish(theirs, 'note.txt', 'theirs\n2\n3\n4\n5\n6\n7\n')
+    await commitFile(ours, 'note.txt', '1\n2\n3\n4\n5\n6\nours\n')
+
+    expect((await openRepo(ours).pull()).kind).toBe('merged')
+    expect(await readFile(join(ours, 'note.txt'), 'utf8')).toBe('theirs\n2\n3\n4\n5\n6\nours\n')
+  })
+
+  it('refuses a remote whose history was started over', async () => {
+    const { ours, theirs } = await pair()
+    await commitFile(ours, 'ours.md', 'ours\n')
+    await plainGit(theirs, ['checkout', '-q', '--orphan', 'again'])
+    await plainGit(theirs, ['commit', '-qm', 'again'])
+    await plainGit(theirs, ['push', '-f', 'origin', 'again:main'])
+
+    await expect(openRepo(ours).pull()).rejects.toBeInstanceOf(PullRefusedError)
+  })
+
+  it('starts no reconcile over staged files', async () => {
+    const { ours, theirs } = await pair()
+    await publish(theirs, 'README.md', '# Theirs\n')
+    await commitFile(ours, 'README.md', '# Ours\n')
+    await writeFile(join(ours, 'fresh.local.md'), 'mine\n')
+    await plainGit(ours, ['add', '-f', 'fresh.local.md'])
+    const repo = openRepo(ours)
+
+    await expect(repo.remerge()).rejects.toMatchObject({
+      name: 'PullRefusedError',
+      message: expect.stringContaining('fresh.local.md'),
+    })
+    expect((await repo.status()).merging).toBe(false)
+    expect(await readFile(join(ours, 'README.md'), 'utf8')).toBe('# Ours\n')
+  })
+
+  describe.skipIf(process.platform === 'win32')('that stops halfway', () => {
+    async function conflicted() {
+      const { ours, theirs } = await pair()
+      await publish(theirs, 'open.md', 'base\n')
+      await publish(theirs, 'locked/note.md', 'base\n')
+      await publish(theirs, 'gone.md', 'base\n')
+      await openRepo(ours).pull()
+      await publish(theirs, 'README.md', '# Theirs\n')
+      await publish(theirs, 'locked/note.md', 'theirs\n')
+      await publish(theirs, 'new.md', 'new\n')
+      await plainGit(theirs, ['rm', '-q', 'gone.md'])
+      await plainGit(theirs, ['commit', '-qm', 'remove'])
+      await plainGit(theirs, ['push', 'origin', 'main'])
+      await commitFile(ours, 'README.md', '# Ours\n')
+      await writeFile(join(ours, 'open.md'), 'unsaved\n')
+      await plainGit(ours, ['fetch', 'origin'])
+      return { ours, theirs, lock: (mode: number) => chmod(join(ours, 'locked'), mode) }
+    }
+
+    async function gitThatStops(at: string, runs: 'before' | 'after') {
+      const gitPath = join(await tmp('holi-stops-'), 'git')
+      await writeFile(
+        gitPath,
+        `#!/bin/sh\n[ -e "$0.stopped" ] && exit 1\ncase " $* " in *" ${at} "*) ${runs === 'after' ? 'git "$@"; ' : ''}touch "$0.stopped"; exit 1;; esac\nexec git "$@"\n`,
+        { mode: 0o755 },
+      )
+      return gitPath
+    }
+
+    async function expectUntouched(ours: string) {
+      const repo = openRepo(ours)
+      expect(await repo.status()).toMatchObject({
+        merging: false,
+        halfMoved: false,
+        dirtyPaths: ['open.md'],
+      })
+      expect(await plainGit(ours, ['diff', '--cached', '--name-only'])).toBe('')
+      expect(await readFile(join(ours, 'README.md'), 'utf8')).toBe('# Ours\n')
+      expect(await readFile(join(ours, 'locked/note.md'), 'utf8')).toBe('base\n')
+      expect(await readFile(join(ours, 'gone.md'), 'utf8')).toBe('base\n')
+      expect(await readFile(join(ours, 'open.md'), 'utf8')).toBe('unsaved\n')
+      expect(await readFile(join(ours, 'new.md'), 'utf8').catch(() => null)).toBeNull()
+    }
+
+    it.each([
+      ['before the index', 'update-index -z --index-info', 'before', false],
+      ['before MERGE_HEAD', 'update-index -z --index-info', 'after', false],
+      ['before the files', 'read-tree -m -u', 'before', false],
+      ['between two files', 'read-tree -m -u', 'after', true],
+      ['after the files', 'read-tree -m -u', 'after', false],
+    ] as const)(
+      'commits no markers and is undone at the next open: %s',
+      async (_, at, runs, locked) => {
+        const { ours, lock } = await conflicted()
+        const head = await openRepo(ours).head()
+        if (locked) await lock(0o555)
+        await openRepo(ours, { gitPath: await gitThatStops(at, runs) })
+          .remerge()
+          .catch(() => {})
+        await lock(0o755)
+
+        const stopped = await openRepo(ours).status()
+        const markers = (await readFile(join(ours, 'README.md'), 'utf8')).includes('<<<<<<<')
+        expect(stopped).toMatchObject({ halfMoved: true, ...(markers ? { merging: true } : {}) })
+        await expect(openRepo(ours).commitAll('Update', ['README.md'])).rejects.toThrow()
+        await plainGit(ours, ['commit', '-m', 'by hand']).catch(() => {})
+        expect(await openRepo(ours).head()).toBe(head)
+
+        await openRepo(ours).prepareDefaultBranch()
+        await expectUntouched(ours)
+        expect(await openRepo(ours).remerge()).toEqual({ kind: 'conflict', paths: ['README.md'] })
+      },
+    )
+
+    it.each(['reconcile', 'pull'] as const)(
+      'puts the files back when one cannot be replaced: %s',
+      async (kind) => {
+        const { ours, lock } = await conflicted()
+        if (kind === 'pull') await plainGit(ours, ['reset', '-q', '--hard', 'HEAD~1'])
+        await writeFile(join(ours, 'open.md'), 'unsaved\n')
+        const readme = await readFile(join(ours, 'README.md'), 'utf8')
+        const repo = openRepo(ours)
+        const move = () => (kind === 'pull' ? repo.pull() : repo.remerge())
+        await lock(0o555)
+
+        await expect(move()).rejects.toMatchObject({
+          name: 'PullRefusedError',
+          message: expect.stringContaining('locked/note.md'),
+        })
+        expect(await plainGit(ours, ['status', '--porcelain'])).toBe('M open.md')
+        expect(await readFile(join(ours, 'README.md'), 'utf8')).toBe(readme)
+        expect(await repo.status()).toMatchObject({ merging: false, halfMoved: false })
+
+        await lock(0o755)
+        expect((await move()).kind).toBe(kind === 'pull' ? 'merged' : 'conflict')
+        expect(await readFile(join(ours, 'locked/note.md'), 'utf8')).toBe('theirs\n')
+      },
+    )
+
+    it('waits when a file with markers was edited since, until the merge is abandoned', async () => {
+      const { ours } = await conflicted()
+      await openRepo(ours, { gitPath: await gitThatStops('read-tree -m -u', 'after') })
+        .remerge()
+        .catch(() => {})
+      const edited = `${await readFile(join(ours, 'README.md'), 'utf8')}more\n`
+      await writeFile(join(ours, 'README.md'), edited)
+      const repo = openRepo(ours)
+
+      await expect(repo.settleMove()).rejects.toMatchObject({
+        name: 'PullRefusedError',
+        message: expect.stringContaining('README.md'),
+      })
+      expect(await readFile(join(ours, 'README.md'), 'utf8')).toBe(edited)
+      expect((await repo.status()).syncBlockedReason).toBeDefined()
+
+      await repo.abortMerge()
+      await expectUntouched(ours)
+    })
+
+    it('puts back a file that was only written in part', async () => {
+      const { ours } = await conflicted()
+      await openRepo(ours, { gitPath: await gitThatStops('read-tree -m -u', 'after') })
+        .remerge()
+        .catch(() => {})
+      await writeFile(join(ours, 'README.md'), '<<<<<')
+
+      await openRepo(ours).settleMove()
+      await expectUntouched(ours)
+    })
+  })
+
+  it('merges into no other branch checked out while it computes', async () => {
+    const { ours, theirs } = await pair()
+    await publish(theirs, 'theirs.md', 'theirs\n')
+    await commitFile(ours, 'ours.md', 'ours\n')
+    const driver = join(await tmp('holi-switching-'), 'git')
+    await writeFile(
+      driver,
+      '#!/bin/sh\n[ "$1" = merge-tree ] && git checkout -q -b feature\nexec git "$@"\n',
+      { mode: 0o755 },
+    )
+    const repo = openRepo(ours, { gitPath: driver })
+    const head = await repo.head()
+
+    expect(await repo.pull()).toMatchObject({ kind: 'conflict', paths: [] })
+    expect(await repo.head()).toBe(head)
   })
 
   it('merges rather than rebases, so local commits keep their identity', async () => {

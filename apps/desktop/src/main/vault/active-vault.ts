@@ -10,7 +10,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
-import { GitTooOldError, isIndexLockError, openRepo } from '../git'
+import { PullRefusedError, isIndexLockError, openRepo } from '../git'
 import { errorText, type ActivityWrite } from '../activity/log'
 import {
   installGitHook,
@@ -419,6 +419,7 @@ export async function openActiveVault(args: {
       return { kind: 'reconciling', paths: conflictPaths }
     }
     if (manualPause !== null) return { kind: 'paused', reason: manualPause, manual: true }
+    if (status.halfMoved && pullRefused !== null) return { kind: 'paused', reason: pullRefused }
     const blocked = blockedReason(status)
     if (blocked !== null) return { kind: 'paused', reason: blocked }
     if (conflictPaths !== null) return { kind: 'conflict', paths: conflictPaths }
@@ -533,13 +534,27 @@ export async function openActiveVault(args: {
   function notePullRefused(result: PullResult): void {
     const held = new Set(heldBack.map((f) => f.path))
     const inTheWay = result.kind === 'conflict' ? (result.overwrites ?? []) : []
-    const stuck = inTheWay.filter((p) => held.has(p))
-    pullRefused =
-      stuck.length === 0
-        ? null
-        : `cannot pull: held back as too large, and changed on the remote: ${stuck.join(', ')}`
-    if (pullRefused === null) return
-    lastError = pullRefused
+    const tooLarge = inTheWay.filter((p) => held.has(p))
+    const uncommitted = inTheWay.filter((p) => !held.has(p))
+    const reasons = [
+      ...(uncommitted.length === 0
+        ? []
+        : [
+            `cannot pull: changed or deleted here without a commit, and changed on the remote: ${uncommitted.join(', ')}`,
+          ]),
+      ...(tooLarge.length === 0
+        ? []
+        : [
+            `cannot pull: held back as too large, and changed on the remote: ${tooLarge.join(', ')}`,
+          ]),
+    ]
+    if (reasons.length === 0) pullRefused = null
+    else refusePull(reasons.join('. '))
+  }
+
+  function refusePull(reason: string): void {
+    pullRefused = reason
+    lastError = reason
     noteFailure()
   }
 
@@ -557,6 +572,11 @@ export async function openActiveVault(args: {
     pullInFlight = true
     try {
       let status = await args.repo.status().catch(() => null)
+      if (status?.halfMoved) {
+        await args.repo.settleMove()
+        pullRefused = null
+        status = await args.repo.status().catch(() => null)
+      }
       if (status === null) return null
       if (blockedReason(status) !== null) {
         if (manualPause !== null || conflictPaths !== null) {
@@ -599,7 +619,7 @@ export async function openActiveVault(args: {
         log(
           'git',
           'error',
-          `Merge conflict in ${result.paths.length} file${result.paths.length === 1 ? '' : 's'}; merge aborted`,
+          `Merge conflict in ${result.paths.length} file${result.paths.length === 1 ? '' : 's'}; nothing was merged`,
           result.paths.join('\n'),
         )
       }
@@ -622,9 +642,9 @@ export async function openActiveVault(args: {
       const text = errorText(err)
       if (text !== lastError) log('git', 'warn', 'Pull failed', text)
       lastError = text
-      if (err instanceof GitTooOldError) {
-        pullRefused = text
-        noteFailure()
+      if (err instanceof PullRefusedError) {
+        offline = false
+        refusePull(text)
       } else if (!isIndexLockError(err)) {
         offline = true
         noteFailure('network')
@@ -1040,12 +1060,24 @@ export async function openActiveVault(args: {
           while (!closed && (committing || pullInFlight)) {
             await new Promise((resolve) => setTimeout(resolve, 10))
           }
-          const from = await args.repo.head().catch(() => null)
           if (closed || manualPause !== null) return { paths: [] }
           committing = true
-          const result = await args.repo.remerge().finally(() => {
+          let from: string | null
+          let result: PullResult
+          try {
+            from = await args.repo.head().catch(() => null)
+            if (closed || manualPause !== null) return { paths: [] }
+            result = await args.repo.remerge()
+          } catch (err) {
+            if (!(err instanceof PullRefusedError)) throw err
+            log('git', 'warn', 'Reconcile refused', err.message)
+            conflictPaths = null
+            refusePull(err.message)
+            await refreshState()
+            return { paths: [] }
+          } finally {
             committing = false
-          })
+          }
           notePullRefused(result)
           if (result.kind === 'conflict' && result.paths.length > 0) {
             log(
@@ -1077,9 +1109,10 @@ export async function openActiveVault(args: {
         }
       },
       async abandon() {
-        if (closed || manualPause !== null || !reconciling) return
+        if (closed || manualPause !== null) return
         maintenanceInFlight++
         try {
+          if (!reconciling && !(await args.repo.status()).halfMoved) return
           if (closed || manualPause !== null) return
           await args.repo.abortMerge()
           log('git', 'info', 'Merge abandoned: the conflict is waiting again')
@@ -1104,6 +1137,7 @@ export async function openActiveVault(args: {
         if (failingTimer !== null) clearTimeout(failingTimer)
         failingTimer = null
         const cleanupErrors: unknown[] = []
+        await args.repo.stopMoving()
         try {
           await watcher?.close()
         } catch (error) {
