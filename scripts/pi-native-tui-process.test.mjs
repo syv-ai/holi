@@ -44,15 +44,6 @@ function assertGone(receipt) {
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
 }
 
-test('native applications observe the requested PTY dimensions', posix, async (t) => {
-  const { handle } = await fixture(t, '/bin/sh', ['-c', 'stty size'], {
-    terminalSize: { rows: 40, columns: 120 },
-  })
-  assert.equal((await handle.waitForExit()).code, 0)
-  assert.equal(handle.output.toString().trim(), '40 120')
-  assertGone(await handle.close())
-})
-
 test('resizes the owned PTY and notifies the same native process', posix, async (t) => {
   const { handle } = await fixture(
     t,

@@ -293,6 +293,44 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     expect(stopped).toBe(true)
   })
 
+  it('stops a vault while the draft of a scheduled send is being read', async () => {
+    const r = await rig()
+    const answered = fetcher.getMockImplementation()!
+    let draftSignal: AbortSignal | null | undefined
+    let due = false
+    const reading = deferred<void>()
+    fetcher.mockImplementation(async (input, init) => {
+      if (!String(input).includes('/drafts/r1')) return answered(input, init)
+      if (!due)
+        return Response.json({
+          id: 'r1',
+          message: {
+            id: 'm-1',
+            payload: { headers: [{ name: 'To', value: 'ada@syv.ai' }] },
+          },
+        })
+      draftSignal = init?.signal
+      reading.resolve()
+      return new Promise<Response>(() => {})
+    })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    await r.enter(A)
+    const { scheduledSends } = await getGoogleOwner(dir, testCredentials)
+    const entry = await scheduledSends.schedule(A, {
+      connectionId: manager.list(A)[0]!.sub,
+      draftId: 'r1',
+      origin: 'ui',
+      sendAt: Date.now() + SCHEDULED_SEND_TICK_MS / 2,
+    })
+    due = true
+    await vi.advanceTimersByTimeAsync(SCHEDULED_SEND_TICK_MS)
+    await reading.promise
+
+    await r.host.stop(A)
+    expect(draftSignal?.aborted).toBe(true)
+    expect(await scheduledSends.list(A)).toEqual([entry])
+  })
+
   it('preserves unlinked markers and purges only an owned connection', async () => {
     const subA = manager.list(A)[0]!.sub
     const subB = manager.list(B)[0]!.sub
