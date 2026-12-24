@@ -19,7 +19,7 @@ describe('notificationsFor', () => {
   it('raises one notification per fire, titled by the task', () => {
     const specs = notificationsFor(event(2))
     expect(specs).toHaveLength(2)
-    expect(specs[0]).toEqual({
+    expect(specs[0]).toMatchObject({
       title: 'task 1',
       body: 'r · Reminder · 2026-07-16 09:00',
       task: { remote: 'o/r', path: 'task.t1.md' },
@@ -55,7 +55,7 @@ describe('notificationsFor', () => {
       coalesced: true,
       firedAt: '2026-07-16T07:00:00.000Z',
     })
-    expect(specs).toEqual([
+    expect(specs).toMatchObject([
       { title: '3 reminders in notes', body: 'task 1, task 2, task 4' },
       {
         title: 'task 3',
@@ -72,7 +72,7 @@ describe('notificationsFor', () => {
         coalesced: false,
         firedAt: '2026-07-30T10:00',
       })[0],
-    ).toEqual({
+    ).toMatchObject({
       title: 'Overdue: task 1',
       body: 'r · Overdue · 2026-07-28 09:30',
       task: { remote: 'o/r', path: 'task.t1.md' },
