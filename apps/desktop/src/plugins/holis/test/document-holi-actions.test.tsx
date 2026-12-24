@@ -1,7 +1,8 @@
 import { render, screen } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
-import { expect, test, vi } from 'vitest'
+import { Toaster, toast } from 'sonner'
+import { afterEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
 import { ApproveHoliDialog } from '../renderer/approve-holi-dialog'
 import { DocumentHoliActions } from '../renderer/document-holi-actions'
@@ -14,13 +15,20 @@ import {
 
 const send = vi.fn()
 const create = vi.fn()
+const approve = vi.fn()
 vi.mock('../renderer/holis-cap', () => ({
   holiCap: {
     list: vi.fn(),
     send: (...a: unknown[]) => send(...a),
     create: (...a: unknown[]) => create(...a),
+    approve: (...a: unknown[]) => approve(...a),
   },
 }))
+
+afterEach(() => {
+  toast.dismiss()
+  vi.clearAllMocks()
+})
 
 const holi = (over: Partial<HoliSummary>): HoliSummary => ({
   id: 'x',
@@ -46,6 +54,7 @@ function setup() {
   store.set(holisAtom, [
     holi({ id: 'proposal', name: 'Proposal', accepts: ['kunder/**/*.md'], status: 'new' }),
     holi({ id: 'notes', name: 'Notes tidy', accepts: ['Notes/**'] }),
+    holi({ id: 'any', name: 'Any document' }),
     holi({ id: 'broken', name: 'Broken', status: 'invalid' }),
   ])
   render(
@@ -57,6 +66,7 @@ function setup() {
         </DropdownMenuContent>
       </DropdownMenu>
       <ApproveHoliDialog />
+      <Toaster />
     </Provider>,
   )
   return store
@@ -90,4 +100,24 @@ test('New Holi opens the wizard from the document folder', async () => {
     mode: 'create',
     draft: { accepts: ['kunder/**/*.md'] },
   })
+})
+
+test('a refused send says why', async () => {
+  send.mockRejectedValueOnce(new Error('It is busy.'))
+  setup()
+  await userEvent.click(screen.getByLabelText('More with this document'))
+  await userEvent.click(screen.getByRole('menuitem', { name: /Any document/ }))
+  expect(send).toHaveBeenCalledWith('o/vault', { holi: 'any', path: 'kunder/nordlys.md' })
+  expect(await screen.findByText('It is busy.')).toBeVisible()
+})
+
+test('a send refused after the approval says why once its dialog has closed', async () => {
+  approve.mockResolvedValueOnce(holi({ id: 'proposal', name: 'Proposal' }))
+  send.mockRejectedValueOnce(new Error('It is busy.'))
+  setup()
+  await userEvent.click(screen.getByLabelText('More with this document'))
+  await userEvent.click(screen.getByRole('menuitem', { name: /Proposal/ }))
+  await userEvent.click(await screen.findByRole('button', { name: /Approve/ }))
+  expect(await screen.findByText('It is busy.')).toBeVisible()
+  expect(screen.queryByRole('dialog')).toBeNull()
 })

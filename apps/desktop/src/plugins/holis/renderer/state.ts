@@ -1,5 +1,6 @@
 import { atom } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
+import { toast } from 'sonner'
 import {
   activeRemoteAtom,
   agentProviderSettingAtom,
@@ -268,18 +269,22 @@ export const pendingApprovalAtom = atom(
 
 export const sendToHoliAtom = atom(
   null,
-  async (get, set, args: { holi: HoliSummary; path: string }): Promise<Result> => {
-    const remote = get(activeRemoteAtom)
-    if (remote === null) return noVault
-    if (args.holi.status !== 'approved') {
-      set(pendingApprovalAtom, args)
-      return { ok: true }
+  async (get, set, args: { holi: HoliSummary; path: string }): Promise<void> => {
+    const notSent = (description: string): void => {
+      toast.error(`Couldn’t send the document to ${args.holi.name}.`, { description })
     }
+    const remote = get(activeRemoteAtom)
+    if (remote === null) return notSent(noVault.message)
+    if (args.holi.status !== 'approved') return set(pendingApprovalAtom, args)
+    let session: string
     try {
-      const res = await holiCap.send(remote, { holi: args.holi.id, path: args.path })
-      return await set(showAgentSessionAtom, { session: res.sessionId, live: true })
+      session = (await holiCap.send(remote, { holi: args.holi.id, path: args.path })).sessionId
     } catch (err) {
-      return failed(err)
+      return notSent(failed(err).message)
+    }
+    const shown = await set(showAgentSessionAtom, { session, live: true })
+    if (!shown.ok) {
+      toast.error(`Couldn’t open the session of ${args.holi.name}.`, { description: shown.message })
     }
   },
 )
@@ -297,8 +302,10 @@ export const approvePendingAtom = atom(null, async (get, set): Promise<Result> =
       fingerprint: pending.holi.fingerprint,
     })
     set(pendingApprovalAtom, null)
-    if (pending.path === undefined) return { ok: true }
-    return await set(sendToHoliAtom, { holi: approved, path: pending.path })
+    if (pending.path !== undefined) {
+      await set(sendToHoliAtom, { holi: approved, path: pending.path })
+    }
+    return { ok: true }
   } catch (err) {
     return failed(err)
   }
