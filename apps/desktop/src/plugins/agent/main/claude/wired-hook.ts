@@ -1,5 +1,5 @@
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   CapabilityError,
   isBehindRefusedLink,
@@ -7,6 +7,7 @@ import {
   runGit,
   stringParam,
 } from '../../../../main/plugin-api'
+import type { AcceptsSettings } from './doctor'
 import { rejectedSetting } from './rejected-settings'
 import {
   hookCommand,
@@ -53,32 +54,37 @@ export function wiredHookParams(raw: unknown): HookQuery {
   }
 }
 
-const checkoutOf = (cwd: string): Promise<{ top: string; shared: string } | null> =>
-  runGit(cwd, ['rev-parse', '--show-toplevel', '--git-common-dir']).then(
-    async (out) => {
-      const [top, shared] = out.split(/\r?\n/)
-      return { top: await realpath(top!), shared: await realpath(resolve(cwd, shared!)) }
-    },
-    () => null,
-  )
+async function checkoutOf(folder: string): Promise<{ top: string; shared: string }> {
+  const out = await runGit(folder, ['rev-parse', '--show-toplevel', '--git-common-dir'])
+  const [top, shared] = out.split(/\r?\n/)
+  return { top: await realpath(top!), shared: await realpath(resolve(folder, shared!)) }
+}
+
+function isInside(folder: string, parent: string): boolean {
+  const way = relative(parent, folder)
+  return way !== '..' && !way.startsWith(`..${sep}`) && !isAbsolute(way)
+}
 
 async function runsWithVaultSettings(
   root: string,
   { inHoliSession, cwd }: HookQuery,
 ): Promise<boolean> {
   if (cwd === null) return false
-  if (!inHoliSession) {
-    const [vault, folder] = await Promise.all([realpath(root), realpath(cwd).catch(() => null)])
-    return folder === vault
-  }
-  const [vault, here] = await Promise.all([checkoutOf(root), checkoutOf(cwd)])
-  return here === null || here.shared !== vault?.shared || here.top === vault.top
+  const [vault, folder] = await Promise.all([realpath(root), realpath(cwd).catch(() => null)])
+  if (folder === vault) return true
+  if (!inHoliSession || folder === null || !isInside(folder, vault)) return false
+  const [own, here] = await Promise.all([checkoutOf(vault), checkoutOf(folder)])
+  return here.shared !== own.shared || here.top === own.top
 }
+
+const isUtf16 = (bytes: Buffer): boolean => bytes[0] === 0xff && bytes[1] === 0xfe
 
 async function readThroughLinks(path: string): Promise<string | null> {
   try {
-    if (!(await stat(path)).isFile()) throw new Error(`${path} is not a file`)
-    return new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path))
+    if (!(await stat(path)).isFile())
+      throw Object.assign(new Error(`${path} is not a file`), { code: 'EISDIR' })
+    const bytes = await readFile(path)
+    return new TextDecoder(isUtf16(bytes) ? 'utf-16le' : 'utf-8').decode(bytes)
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException
     if (code === 'ENOENT' || code === 'ENOTDIR') return null
@@ -86,8 +92,34 @@ async function readThroughLinks(path: string): Promise<string | null> {
   }
 }
 
-const readSettingsFile = (path: string): Promise<Json | null> =>
-  readThroughLinks(path).then(settingsIn, () => null)
+const CLOSED_TO_THE_AGENT_TOO = ['EISDIR', 'EACCES', 'EPERM', 'ELOOP']
+
+interface SettingsFile {
+  file: string
+  text: string
+  settings: Json | null
+  rejected: string | null
+}
+
+async function readSettingsFile(root: string, file: string): Promise<SettingsFile> {
+  let text: string
+  try {
+    text = (await readThroughLinks(resolve(root, file))) ?? ''
+  } catch (error) {
+    if (!CLOSED_TO_THE_AGENT_TOO.includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    return { file, text: '', settings: null, rejected: null }
+  }
+  const settings = settingsIn(text)
+  return { file, text, settings, rejected: settings === null ? null : rejectedSetting(settings) }
+}
+
+const isAccepted = (read: SettingsFile): read is SettingsFile & { settings: Json } =>
+  read.settings !== null && read.rejected === null
+
+const mayTurnHooksOff = ({ text, settings }: SettingsFile): boolean =>
+  settings === null
+    ? text.includes('disableAllHooks')
+    : settings.disableAllHooks !== undefined && settings.disableAllHooks !== false
 
 function wiringIn(
   settings: Json,
@@ -112,45 +144,71 @@ export async function wiredHook(
   root: string,
   configDirs: { holi: string; person: string },
   query: HookQuery,
+  accepts: AcceptsSettings,
 ): Promise<WiredHook> {
   const refuse = (
     why: Fault,
     file: string,
     more: { setting?: string; script?: string } = {},
   ): WiredHook => ({ wired: false, why, file, ...more })
+  const refuseFile = ({ file, rejected }: SettingsFile, script?: string): WiredHook =>
+    rejected === null
+      ? refuse('unreadable', file, { script })
+      : refuse('rejected', file, { setting: rejected, script })
   if (!(await runsWithVaultSettings(root, query))) return refuse('elsewhere', root)
 
-  const inVault: { file: string; settings: Json }[] = []
-  for (const file of [LOCAL_SETTINGS, SETTINGS]) {
-    const settings = await readSettingsFile(join(root, file))
-    if (settings === null) return refuse('unreadable', file)
-    const setting = rejectedSetting(settings)
-    if (setting !== null) return refuse('rejected', file, { setting })
-    inVault.push({ file, settings })
-  }
   const ownFile = join(query.inHoliSession ? configDirs.holi : configDirs.person, 'settings.json')
-  const own = await readSettingsFile(ownFile)
-  const switches = [...inVault, { file: ownFile, settings: own ?? {} }].find(
-    ({ settings }) => settings.disableAllHooks !== undefined,
-  )
-  if (switches !== undefined && switches.settings.disableAllHooks !== false)
-    return refuse('hooks-off', switches.file)
+  const own = await readSettingsFile(root, ownFile)
 
-  const rel = hookScript(query.script)
-  let script: string | null
-  try {
-    script = await readThroughLinks(join(root, rel))
-  } catch {
-    return refuse('unreadable', rel)
+  const judge = async (inVault: readonly SettingsFile[]): Promise<WiredHook> => {
+    const accepted = inVault.filter(isAccepted)
+    const leftOut = inVault.filter((read) => !isAccepted(read))
+
+    const unsure = leftOut.find(mayTurnHooksOff)
+    if (unsure !== undefined)
+      return unsure.settings === null ? refuseFile(unsure) : refuse('hooks-off', unsure.file)
+    const switches = [...accepted, own].find(
+      ({ settings }) => settings?.disableAllHooks !== undefined,
+    )
+    if (switches !== undefined && mayTurnHooksOff(switches))
+      return refuse('hooks-off', switches.file)
+
+    const rel = hookScript(query.script)
+    let script: string | null
+    try {
+      script = await readThroughLinks(join(root, rel))
+    } catch {
+      return refuse('unreadable', rel)
+    }
+    if (script === null)
+      return refuse((await isBehindRefusedLink(root, rel)) ? 'linked' : 'no-script', rel)
+
+    const wiring = accepted.map(({ file, settings }) => ({ file, is: wiringIn(settings, query) }))
+    if (wiring.some(({ is }) => is === 'wired')) return { wired: true, script }
+    const faulty = leftOut.find(({ rejected }) => rejected !== null) ?? leftOut[0]
+    if (faulty !== undefined) return refuseFile(faulty, script)
+    const changed = wiring.find(({ is }) => is === 'changed')
+    if (changed !== undefined) return refuse('changed', changed.file, { script })
+    const linked =
+      (await isBehindRefusedLink(root, SETTINGS)) &&
+      (await isBehindRefusedLink(root, LOCAL_SETTINGS))
+    return refuse(linked ? 'linked' : 'not-wired', SETTINGS, { script })
   }
-  if (script === null)
-    return refuse((await isBehindRefusedLink(root, rel)) ? 'linked' : 'no-script', rel)
 
-  const wiring = inVault.map(({ file, settings }) => ({ file, is: wiringIn(settings, query) }))
-  if (wiring.some(({ is }) => is === 'wired')) return { wired: true, script }
-  const changed = wiring.find(({ is }) => is === 'changed')
-  if (changed !== undefined) return refuse('changed', changed.file, { script })
-  const linked =
-    (await isBehindRefusedLink(root, SETTINGS)) && (await isBehindRefusedLink(root, LOCAL_SETTINGS))
-  return refuse(linked ? 'linked' : 'not-wired', SETTINGS, { script })
+  const inVault = await Promise.all(
+    [LOCAL_SETTINGS, SETTINGS].map((file) => readSettingsFile(root, file)),
+  )
+  const answer = await judge(inVault)
+  const refusedByTheList =
+    !answer.wired && inVault.some(({ file, rejected }) => rejected !== null && file === answer.file)
+  if (!refusedByTheList) return answer
+  return judge(
+    await Promise.all(
+      inVault.map(async (read) =>
+        read.rejected !== null && (await accepts(read.file, read.text).catch(() => false))
+          ? { ...read, rejected: null }
+          : read,
+      ),
+    ),
+  )
 }

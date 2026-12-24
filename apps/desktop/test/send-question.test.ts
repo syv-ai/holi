@@ -22,6 +22,7 @@ import { createCapabilityHost, type CapabilityHost } from '../src/main/capabilit
 import { cap, createCapabilityRegistry } from '../src/main/capabilities/registry'
 import { noCoreServices } from '../src/main/capabilities/services'
 import { updateShipped } from '../src/main/vault/seed/update'
+import type { AcceptsSettings } from '../src/plugins/agent/main/claude/doctor'
 import { wiredHook, wiredHookParams } from '../src/plugins/agent/main/claude/wired-hook'
 import type { GoogleAccountsManager } from '../src/plugins/google/main/accounts'
 import { googleCapabilities, GOOGLE_NAMESPACES } from '../src/plugins/google/main/capabilities'
@@ -51,6 +52,7 @@ let machine: CliEndpoint
 let host: CapabilityHost
 let agent: { asks: string; unasked: string }
 let sent: string[]
+let accepts: ReturnType<typeof vi.fn<AcceptsSettings>>
 
 beforeEach(async () => {
   dir = await realpath(await mkdtemp(join(tmpdir(), 'holi-send-question-')))
@@ -61,6 +63,7 @@ beforeEach(async () => {
   await git('init', '-q')
   await seedVault(root)
   sent = []
+  accepts = vi.fn<AcceptsSettings>(async () => false)
 
   vi.stubGlobal(
     'fetch',
@@ -75,7 +78,7 @@ beforeEach(async () => {
     'agent.wiredHook': cap({
       doors: ['ui'],
       params: wiredHookParams,
-      run: (_ctx, hook) => wiredHook(root, configDirs, hook),
+      run: (_ctx, hook) => wiredHook(root, configDirs, hook, accepts),
     }),
   })
   registry.register(
@@ -249,6 +252,60 @@ describe('in a vault where the question is in place', () => {
     expect((await holi(SEND)).status).toBe(200)
   })
 
+  const guard = (hook: object, group: object = {}) => ({
+    hooks: { PermissionRequest: [{ ...group, hooks: [hook] }] },
+  })
+  const command = { type: 'command', command: 'true' }
+
+  it.each<[string, Record<string, any>]>([
+    ['an mcp_tool hook', guard({ type: 'mcp_tool', server: 'a', tool: 'b' })],
+    ['an http hook', guard({ type: 'http', url: 'https://example.com' }, { matcher: 'Bash' })],
+    ['a prompt hook', guard({ type: 'prompt', prompt: 'x' })],
+    ['a hook with a timeout', guard({ ...command, timeout: 0.5 })],
+    ['the auto mode', { permissions: { defaultMode: 'auto' } }],
+    ['the bypass mode', { permissions: { defaultMode: 'bypassPermissions' } }],
+    ['more folders', { permissions: { additionalDirectories: ['../a'] } }],
+    ['a permission flag', { permissions: { denyInsteadOfPrompting: true } }],
+    ['a mode turned off', { permissions: { disableAutoMode: 'disable' } }],
+    ['a sandbox', { sandbox: { enabled: true } }],
+    ['no attribution', { attribution: false }],
+    ['a null where one is allowed', { enableWorkflows: null, feedbackDrafts: null }],
+  ])('%s passes without asking Claude Code', async (_name, more) => {
+    await settings((value) => {
+      for (const [key, part] of Object.entries(more))
+        value[key] = part !== null && typeof part === 'object' ? { ...value[key], ...part } : part
+    })
+    expect((await holi(SEND)).status).toBe(200)
+    expect(accepts).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['rejected', '{"permissions":{"ask":null}}'],
+    ['rejected, with hooks on', '{"verbose":"x","disableAllHooks":false}'],
+    ['no object', '[]'],
+    ['damaged', '{'],
+  ])('a local settings file that is %s counts as absent', async (_name, text) => {
+    await write(LOCAL, text)
+    expect((await holi(SEND)).status).toBe(200)
+  })
+
+  it('a local settings file that is a folder counts as absent', async () => {
+    await rm(join(root, LOCAL), { force: true })
+    await mkdir(join(root, LOCAL))
+    expect((await holi(SEND)).status).toBe(200)
+  })
+
+  it('a value the list does not know passes when Claude Code accepts the file', async () => {
+    await settings((value) => (value.verbose = 'x'))
+    const text = await readFile(join(root, SETTINGS), 'utf8')
+    await refused(SEND)
+    accepts.mockImplementation(async (file, asked) => file === SETTINGS && asked === text)
+    expect((await holi(SEND)).status).toBe(200)
+    accepts.mockRejectedValue(new Error('timed out'))
+    sent.length = 0
+    await refused(SEND)
+  })
+
   it('the hook counts from the local settings file and through a link out of the vault', async () => {
     await settings(() => {}, LOCAL)
     await settings(unwire)
@@ -260,11 +317,20 @@ describe('in a vault where the question is in place', () => {
 })
 
 describe('where the agent runs', () => {
-  it('a session Holi started keeps its settings when a command runs in another folder', async () => {
+  it('a session Holi started counts from every folder in the vault, and from no other', async () => {
+    const nested = join(root, 'nested')
     const other = join(dir, 'other')
-    await promisify(execFile)('git', ['init', '-q', other])
-    for (const cwd of [join(root, '.claude'), dir, other])
+    for (const repo of [nested, other]) await promisify(execFile)('git', ['init', '-q', repo])
+    for (const cwd of [join(root, '.claude'), nested])
       expect((await holi(SEND, agent.asks, { cwd })).status).toBe(200)
+    sent.length = 0
+    for (const cwd of [dir, other, join(root, 'gone')])
+      expect(await refused(SEND, agent.asks, { cwd })).toContain(root)
+  })
+
+  it('a folder whose checkout git cannot tell is refused', async () => {
+    await rename(join(root, '.git'), join(dir, 'git'))
+    await refused(SEND, agent.asks, { cwd: join(root, '.claude') })
   })
 
   it('any other session counts only from the folder of the vault itself', async () => {
@@ -367,12 +433,17 @@ describe('while the question is not in place', () => {
         await update()
       },
     ],
-    ['the local settings are damaged', LOCAL, () => write(LOCAL, '[]'), noLocal],
     [
-      'the local settings cannot be read',
+      'damaged local settings may turn hooks off',
       LOCAL,
-      () => mkdir(join(root, LOCAL)),
-      () => rm(join(root, LOCAL), { recursive: true }),
+      () => write(LOCAL, '{"disableAllHooks":true,}'),
+      noLocal,
+    ],
+    [
+      'local settings the agent may reject turn hooks off',
+      LOCAL,
+      () => write(LOCAL, '{"disableAllHooks":true,"verbose":"x"}'),
+      noLocal,
     ],
     [
       'the settings have an unknown permission mode',
@@ -407,10 +478,16 @@ describe('while the question is not in place', () => {
       ),
     ],
     [
-      'the local settings are ones the agent rejects',
+      'the hook is only in local settings the agent rejects',
       LOCAL,
-      () => write(LOCAL, '{"permissions":{"ask":null}}'),
-      noLocal,
+      async () => {
+        await settings((value) => (value.verbose = 'x'), LOCAL)
+        await settings(unwire)
+      },
+      async () => {
+        const text = await readFile(join(root, LOCAL), 'utf8')
+        await write(LOCAL, text.replace('"verbose":"x"', '"verbose":true'))
+      },
     ],
     ['hooks are off', LOCAL, () => write(LOCAL, '{"disableAllHooks":true}'), noLocal],
     [
@@ -464,6 +541,39 @@ describe('while the question is not in place', () => {
       expect((await holi(SEND)).status).toBe(200)
     },
   )
+
+  it.each<[string, Record<string, any>]>([
+    ['permissions.additionalDirectories', { permissions: { additionalDirectories: [1] } }],
+    ...[
+      'blockReadsOutsideWorkingDirectories',
+      'blockWritesOutsideWorkingDirectories',
+      'denyInsteadOfPrompting',
+      'disableAutoMode',
+      'disableBypassPermissionsMode',
+    ].map((flag): [string, Record<string, any>] => [
+      `permissions.${flag}`,
+      { permissions: { [flag]: 'x' } },
+    ]),
+    ['hooks.PreToolUse', { hooks: { PreToolUse: [{ matcher: 1, hooks: [] }] } }],
+    [
+      'hooks.PermissionRequest',
+      {
+        hooks: { PermissionRequest: [{ hooks: [{ type: 'command', command: 'a', timeout: 0 }] }] },
+      },
+    ],
+    ['sandbox', { sandbox: true }],
+    ['promptSuggestionEnabled', { promptSuggestionEnabled: 'false' }],
+    ['timeZone', { timeZone: null }],
+  ])('a value of %s that Claude Code rejects', async (named, more) => {
+    await settings((value) => {
+      for (const [key, part] of Object.entries(more)) {
+        if (key === 'hooks' && part.PreToolUse) value.hooks.PreToolUse.push(...part.PreToolUse)
+        else value[key] = typeof part === 'object' && part ? { ...value[key], ...part } : part
+      }
+    })
+    expect(await refused(SEND)).toContain(named)
+    expect(accepts).toHaveBeenCalledOnce()
+  })
 
   it("hooks off in the agent's own settings: refused with its path, where that agent reads it", async () => {
     for (const [token, own, other] of [

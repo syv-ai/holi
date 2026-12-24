@@ -39,21 +39,21 @@ const refusal = (why: string, fix: string): CapabilityError =>
 const updateHoli = (): CapabilityError =>
   refusal(
     `${SEND_GATE_FILE} is from a newer Holi than the one on this machine`,
-    'ask the person to update Holi',
+    `ask the person to update Holi; if Holi is up to date, ${FROM_HISTORY}`,
   )
 
 const FAULTS: Record<string, (file: string, setting: string) => CapabilityError> = {
   elsewhere: (root) =>
     refusal(
-      `the command ran outside ${root}, or in another worktree of it`,
-      `a session that was started in ${root} can run it from that folder; for any other, ask the person to start one there`,
+      'the vault settings may not apply where this command ran',
+      `ask the person to start a session in ${root}`,
     ),
   unreadable: (file) =>
     refusal(`${file} cannot be read`, `ask the person to correct ${file}, then ${UPDATE}`),
   rejected: (file, setting) =>
     refusal(
-      `Claude Code does not accept ${setting} in ${file}`,
-      `ask the person to correct ${setting} in ${file} or take it out`,
+      `${setting} in ${file} has a value that Claude Code is not known to accept`,
+      `ask the person to correct ${setting} in ${file} or take it out, or to update Holi if the value is right`,
     ),
   'hooks-off': (file) =>
     refusal(`${file} turns hooks off`, `ask the person to take disableAllHooks out of ${file}`),

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import {
   cap,
   jsonFileStore,
+  nodeFallbackDir,
   readVaultSettings,
   resolveBin,
   runGit,
@@ -12,6 +13,7 @@ import {
 } from '../../../main/plugin-api'
 import { AGENT_INFO } from '../info'
 import { agentConfigDir } from './claude/config-dir'
+import { claudeDoctor } from './claude/doctor'
 import { wiredHook, wiredHookParams } from './claude/wired-hook'
 import { claudeProvider } from './claude'
 import { resolveClaudeBin } from './claude/cli'
@@ -336,6 +338,10 @@ export const agentMain: MainPlugin = {
       const unproviders = harnesses.subscribe(() => ctx.emit(ctx.remote, 'providers', null))
       activationOwners.push(() => unproviders())
       assertActive()
+      const acceptsSettings = claudeDoctor({
+        resolveBin: () => harnesses.resolve('claude'),
+        nodeDir: () => nodeFallbackDir(ctx.binDir()),
+      })
       ctx.register(AGENT_NAMESPACES, {
         'agent.merge': {
           doors: ['ui'],
@@ -364,6 +370,7 @@ export const agentMain: MainPlugin = {
                 person: process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
               },
               hook,
+              (file, text) => probes.run(() => acceptsSettings(file, text)),
             ),
         }),
         ...agentCapabilities({

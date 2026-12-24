@@ -2,7 +2,7 @@ import { defaultShell, shellTitle } from './default-shell'
 import { delimiterFor, nodeFallbackDir, readPath, withPath } from '../bin'
 import { defaultProbePid, type PidState } from '../process-group'
 import { defaultSpawnPty, nativeLoadHint, signalPty, type PtyProcess, type SpawnPty } from './pty'
-import { defaultIntegrationDir, shellLaunch } from './shell-integration'
+import { defaultIntegrationDir, LAST_ON_PATH, shellLaunch } from './shell-integration'
 import {
   createOsc7Scanner,
   gitSummary as defaultGitSummary,
@@ -79,9 +79,10 @@ export function shellEnv(
   env.COLORTERM = 'truecolor'
   env.TERM_PROGRAM = 'Holi'
   if (binDir !== null && binDir !== '') {
+    const last = nodeFallbackDir(binDir, platform)
     return withPath(
-      env,
-      [binDir, readPath(env, platform), nodeFallbackDir(binDir, platform)]
+      platform === 'win32' ? env : { ...env, [LAST_ON_PATH]: last },
+      [binDir, readPath(env, platform), last]
         .filter((dir) => dir !== '')
         .join(delimiterFor(platform)),
       platform,

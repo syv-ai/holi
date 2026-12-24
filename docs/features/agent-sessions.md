@@ -347,7 +347,8 @@ agent's `PATH` is therefore Holi's bin directory, the inherited `PATH`, the logi
 `claude` are found by name), the usual tool directories for when that read fails (`toolPath`:
 Homebrew's, `~/.local/bin` and so on), and last Holi's own `node` (`bin/fallback/node`,
 written at every launch: the app's executable run with `ELECTRON_RUN_AS_NODE`). A `node` the machine
-has is always found first. Holi's terminal tabs end their `PATH` with the same folder. The supervisor keeps the environment of the process that started it, so an
+has is always found first. Holi's terminal tabs end their `PATH` with the same folder, and in zsh and bash on macOS and
+Linux it stays last after the person's shell files have run. The supervisor keeps the environment of the process that started it, so an
 already running one picks this up only after it has exited (it does when idle).
 
 **On Windows the same lookup and launch run under Windows' own names.** None of it changes what

@@ -31,10 +31,12 @@ What the check accepts as Holi's script:
 
 How main knows that Claude Code accepts a settings file:
 
-- Ask Claude Code itself, with `claude doctor`. That takes seconds for each command, and its answer
-  is text for a person.
+- Ask Claude Code itself, with `claude doctor`, at each command. That takes a second or more each
+  time, and its answer is text for a person.
 - Its published schema. It has the keys, but says itself that it can lag behind a release.
-- A small check of our own, made from what Claude Code reports about wrong values.
+- A small check of our own, made from what Claude Code reports about wrong values. It stops being
+  right when Claude Code starts to accept a new kind of value.
+- That small check, and `claude doctor` only where the check would refuse.
 
 How main knows a script of a newer Holi than its own:
 
@@ -59,17 +61,35 @@ not checked.
 **In place means, read from disk at that moment:**
 
 - the command comes from where those settings apply (below);
-- `.claude/settings.json` and `.claude/settings.local.json` can each be read, or are not there, and
-  Claude Code accepts them. Main checks the type of each top-level key that Claude Code 2.1.358 is
-  strict about (`settings-types.json`), the shape and the known values under `permissions`, and the
-  shape of `PreToolUse` and `PermissionRequest` hooks (`rejected-settings.ts`). A key it does not know
-  is no reason to refuse;
 - hooks are on: of the local file, the shared file and the settings in the agent's own folder, the
   first that has `disableAllHooks` has it `false`, or none has it. This is Claude Code's own order;
-- one of the two vault files has the `PreToolUse` hook for `Bash` exactly as Holi writes it;
+- `.claude/settings.json` or `.claude/settings.local.json` is a file Claude Code accepts, and has the
+  `PreToolUse` hook for `Bash` exactly as Holi writes it;
 - the script is there, and its content is a version Holi shipped that asks about this command
   (`shippedStanding`, from the hashes in `shipped-history.json`). Windows line ends and a missing
   newline at the end make no difference, here and in an update.
+
+**A settings file Claude Code does not accept counts as absent**, because Claude Code leaves out the
+whole file and still reads the other one. The same goes for a file that is not JSON or that cannot be
+opened. When no other file has the hook, the refusal names the file that was left out. Such a file
+still refuses when it has `disableAllHooks` other than `false`, or is not JSON and mentions it, in
+case Claude Code reads it after all.
+
+**Main's own check comes first, and Claude Code has the last word on what it finds.** The check
+covers the type of each top-level key for which Claude Code 2.1.358 rejects the file on a wrong type
+(`settings-types.json`), the shape and the known values under `permissions`, and the shape of
+`PreToolUse` and `PermissionRequest` hooks (`rejected-settings.ts`). A key it does not know is no
+reason to refuse. Before main refuses because of this check, it runs the installed Claude Code's
+`claude doctor` on that file (`doctor.ts`), and a file that passes there counts.
+
+- It runs on a copy of the file in a temporary folder, with a home folder and a configuration of its
+  own, no credential, and only Holi's Node on the `PATH`. In such a folder it starts none of the
+  commands the settings name, needs no sign-in, and does not test the network.
+- Beside the copy lies a file that Claude Code is known to reject. Only when the report names that one is it an
+  answer about the copy. A line that says Claude Code left out a single entry does not count against
+  the file.
+- An answer is kept in memory for the text of the file and the version of Claude Code. A run took one
+  to two seconds. After eight seconds, or when the report cannot be read, main refuses.
 
 Main follows links here as Claude Code does, also out of the vault, since the question is whether the
 agent runs the hook. Seeding does not follow those (ADR 0080). The permission rules do not count:
@@ -80,13 +100,14 @@ that does not come is a refusal.
 **Settings belong to the folder a session was started in.** Claude Code reads the shared file from
 that folder alone, not from one above it, and a worktree has its own.
 
-- A session Holi started runs in the vault's folder, and keeps its settings when a command changes
-  folder. Its credential says it is one. Only another worktree of the same vault is refused, since a
-  session that moves there takes that worktree's settings.
+- A session Holi started runs in the vault's folder. Its credential says it is one. A command may run
+  in the vault's folder or any folder inside it. Outside the vault and in another worktree of it, the
+  command is refused, since those folders have settings of their own. When git cannot tell which
+  checkout a subfolder belongs to, main refuses.
 - For any other session the command has to run in the vault's own folder. A subfolder, a worktree and
   a command that names the vault from elsewhere are refused.
 - The agent's own folder is the one Holi keeps for the vault in the first case, and the person's in
-  the second (`CLAUDE_CONFIG_DIR`, or `.claude` in the home folder).
+  the second (`CLAUDE_CONFIG_DIR` as Holi's own process has it, or `.claude` in the home folder).
 
 **Who asks for the send decides whether the check applies:**
 
@@ -106,11 +127,12 @@ puts it right and says that the person can send from Mail. Nothing appears on sc
 
 **The script carries its revision** (`holi-revision`), which `pnpm --filter @holi/desktop
 shipped-history` sets when it adds a changed version. A script main does not know, with a higher
-revision than its own, is from a newer Holi. It is refused as well, and the step is to update Holi.
-The number only chooses that step; it never makes a script count as shipped.
+revision than its own, counts as one from a newer Holi. It is refused as well, and the step is to
+update Holi, or to bring back Holi's file when Holi is up to date. The number only chooses that step; it never makes a script count as shipped.
 
 **Holi's terminal tabs have Holi's own Node last on the `PATH`**, as its sessions do, for the hooks an
-agent runs there.
+agent runs there. In zsh and bash, on macOS and Linux, it stays last after the person's own shell
+files have run. In other shells a folder those files append comes after it.
 
 ## Consequences
 
@@ -124,8 +146,9 @@ agent of someone on the earlier Holi is refused until that person updates.
 An agent someone starts outside Holi sends only from the vault's own folder. Reading and drafting
 work from everywhere, as before.
 
-A new kind of value that Claude Code starts to accept is refused until the check knows it, when it is
-under a key the check covers. The refusal names the key.
+A new kind of value that Claude Code starts to accept costs one run of `claude doctor`, and then
+counts. When Claude Code gives no answer the refusal names the key, and updating Holi is one of its
+steps.
 
 A script a person changed is refused, since Holi cannot tell what it asks. So is a hook entry with
 other options. A script that this machine recorded and a person deleted stays deleted on update
@@ -136,9 +159,9 @@ A Holi's run or an automation on Pi leaves mail as a draft.
 Known limits:
 
 - The check reads files. It covers the files named above, and not an answer given in the agent,
-  settings an organisation manages, or a value the check does not know.
+  settings an organisation manages, or a value inside a key that the check does not look at.
 - The check comes before the command runs, so a file changed while it runs is not seen.
-- For a session Holi did not start, the check covers the folder of the command and the files above,
-  whichever agent it is.
+- The check covers the folder of the command and the files above, whichever session it is.
+- The check does not look at how a terminal outside Holi is set up.
 - The check covers Claude Code's settings. Codex's approvals are Codex's own.
 - The credential guides a cooperating agent, as the hook does. It is not a sandbox.

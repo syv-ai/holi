@@ -354,8 +354,9 @@ Vault path fences and seed ownership follow [canonical path authority](../adr/00
   seed folders (`folder.ts`), core's contribution (`core.ts`, `vault/once/AGENTS.md`), and
   `state.ts`: what Holi seeded, the base an update merges from
 - `apps/desktop/src/plugins/agent/main/claude/seed.ts`: the agent's contribution and its `settings.json`
-  fragments; `settings.ts`: the merge; `wired-hook.ts`: whether a hook is in place, and
-  `rejected-settings.ts`: what Claude Code does not accept in a settings file
+  fragments; `settings.ts`: the merge; `wired-hook.ts`: whether a hook is in place;
+  `rejected-settings.ts`: what Claude Code does not accept in a settings file, and `doctor.ts`: asking
+  the installed Claude Code about one
 - `apps/desktop/src/main/bridge/cli.ts`: the `holi` script, its argv and refusal text;
   `bridge/spill.ts`: long answers to a file; `bridge/server.ts`: `/cli`;
   `apps/desktop/src/plugins/agent/main/claude/routes.ts`: the turn and status-line routes
