@@ -2344,6 +2344,23 @@ describe('updateOnOpen: the update a vault asks for on open', () => {
     return root
   }
 
+  it.skipIf(process.platform === 'win32').each(['manual', 'automatic'])(
+    'reports an unreadable customized skill without replacing it during a %s update',
+    async (mode) => {
+      const root = await vault()
+      const file = join(root, THEME)
+      await chmod(file, 0o000)
+      try {
+        await expect(mode === 'manual' ? updateShipped(root) : run(root)).rejects.toMatchObject({
+          code: 'EACCES',
+        })
+      } finally {
+        await chmod(file, 0o600)
+      }
+      expect(await readFile(file, 'utf8')).toBe('# a teammate changed this\n')
+    },
+  )
+
   it('brings in only what is pending, staging nothing for a file with no base', async () => {
     const root = await vault()
     const report = await run(root)

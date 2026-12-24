@@ -48,10 +48,7 @@ async function baseFromGit(root: string, rel: string): Promise<string | null> {
 }
 
 const readShipped = (root: string, rel: string, askGit?: AskGit): Promise<string | null> =>
-  readSeedFile(root, rel, askGit).then(
-    (bytes) => bytes?.toString('utf8') ?? null,
-    () => null,
-  )
+  readSeedFile(root, rel, askGit).then((bytes) => bytes?.toString('utf8') ?? null)
 
 const isStaged = (root: string, rel: string, which: 'shipped' | 'base'): Promise<boolean> =>
   readShipped(root, stagedPath(rel, which)).then((text) => text !== null)
