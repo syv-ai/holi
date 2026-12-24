@@ -4,8 +4,8 @@
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ChevronDown, Ellipsis, Play, Plus, ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
-import { activeRemoteAtom, cn, useKeptEdit } from '@/plugin-api'
+import { useEffect, useState } from 'react'
+import { activeRemoteAtom, cn } from '@/plugin-api'
 import { cronOfTrigger, runRuleReasonText } from '@holi/shared'
 import { HoliPicker } from './holi-picker'
 import { schedulesCap, type ScheduleSummary } from './schedules-cap'
@@ -63,8 +63,9 @@ function AllowPill({
   onChange: (allow: string[]) => void
 }): React.JSX.Element {
   const [text, setText] = useState(allow.join('\n'))
+  useEffect(() => setText(allow.join('\n')), [allow])
   return (
-    <Popover onOpenChange={(open) => open && setText(allow.join('\n'))}>
+    <Popover>
       <PopoverTrigger asChild>
         <Button variant="secondary" size="xs">
           <ShieldCheck className="size-3.5" />
@@ -108,7 +109,23 @@ export function AutomationEditor({
   const remote = useAtomValue(activeRemoteAtom)
   const faulted = useAtomValue(automationsFaultAtom) !== null
   const select = useSetAtom(selectAutomationAtom)
-  const { value: draft, set: setDraft, edited: dirty } = useKeptEdit(initial, same)
+  const [draft, setDraft] = useState(initial)
+  const [baseline, setBaseline] = useState(initial)
+  const [seen, setSeen] = useState(initial)
+  if (!same(seen, initial)) {
+    const keys = new Set([...Object.keys(baseline), ...Object.keys(initial)]) as Set<keyof Draft>
+    const next = { ...initial }
+    for (const key of keys) {
+      if (JSON.stringify(draft[key]) !== JSON.stringify(baseline[key])) {
+        if (draft[key] === undefined) delete next[key]
+        else Object.assign(next, { [key]: draft[key] })
+      }
+    }
+    setSeen(initial)
+    setBaseline(initial)
+    setDraft(next)
+  }
+  const dirty = !same(draft, initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [advanced, setAdvanced] = useState(false)
@@ -157,12 +174,17 @@ export function AutomationEditor({
           ...(draft.catchUpMinutes === undefined ? {} : { catchUpMinutes: draft.catchUpMinutes }),
         },
       })
-      if (draft.active && saved.status !== 'on' && saved.fingerprint !== undefined) {
+      if (
+        draft.active &&
+        (draft.active !== baseline.active || summary?.status === 'on') &&
+        saved.status !== 'on' &&
+        saved.fingerprint !== undefined
+      ) {
         await schedulesCap.enable(remote!, {
           schedule: saved.path,
           fingerprint: saved.fingerprint,
         })
-      } else if (!draft.active && saved.status === 'on') {
+      } else if (!draft.active && draft.active !== baseline.active && saved.status === 'on') {
         await schedulesCap.disable(remote!, { schedule: saved.path })
       }
       select(saved.path)
@@ -214,6 +236,8 @@ export function AutomationEditor({
                     return
                   }
                   setDraft(initial)
+                  setBaseline(initial)
+                  setSeen(initial)
                   setError(null)
                 }}
               >

@@ -259,6 +259,55 @@ test('stale account responses do not replace the active vault list or update an 
   })
 })
 
+test('a refresh updates untouched fields while preserving edits and optional clears', async () => {
+  const user = userEvent.setup()
+  const { rerender, store } = setup({ ...SUMMARY, holi: 'writer' })
+  await user.clear(screen.getByRole('textbox', { name: 'Automation name' }))
+  await user.type(screen.getByRole('textbox', { name: 'Automation name' }), 'My inbox')
+  await user.click(screen.getByRole('button', { name: 'Carried out by writer' }))
+  await user.click(await screen.findByRole('option', { name: /Claude Code as it is/ }))
+  const updated = { ...SUMMARY, holi: 'other', prompt: 'Updated prompt', allow: ['Edit(inbox/**)'] }
+  rerender(
+    <Provider store={store}>
+      <AutomationEditor summary={updated} initial={draftOf(updated)} />
+    </Provider>,
+  )
+  expect(screen.getByRole('textbox', { name: 'Automation name' })).toHaveValue('My inbox')
+  expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue('Updated prompt')
+  await user.click(screen.getByRole('button', { name: /1 allowed/ }))
+  expect(screen.getByRole('textbox', { name: 'Allowed without asking' })).toHaveValue(
+    'Edit(inbox/**)',
+  )
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
+  )
+  expect(savedDraft()).toMatchObject({
+    name: 'My inbox',
+    prompt: 'Updated prompt',
+    allow: ['Edit(inbox/**)'],
+  })
+  expect(savedDraft()).not.toHaveProperty('holi')
+})
+
+test('a refresh that disables a schedule does not infer renewed approval from stale Active', async () => {
+  const user = userEvent.setup()
+  const { rerender, store } = setup({ ...SUMMARY, status: 'on' }, true)
+  await user.type(screen.getByRole('textbox', { name: 'Instructions' }), ' More.')
+  const refreshed = { ...SUMMARY, status: 'changed' as const }
+  rerender(
+    <Provider store={store}>
+      <AutomationEditor summary={refreshed} initial={draftOf(refreshed)} />
+    </Provider>,
+  )
+  expect(screen.getByRole('switch', { name: 'Active on this machine' })).not.toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
+  )
+  expect(run).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.enable' }))
+})
+
 test('a folder fault blocks the immediate Active mutation', async () => {
   const user = userEvent.setup()
   const { store } = setup()
