@@ -20,7 +20,14 @@ import {
 } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
 import { toast } from 'sonner'
-import { holiWebLink, isSecretPath, TASKS_CLAIM, unreadFolders, vaultPathIndex } from '@holi/shared'
+import {
+  appParentRefusal,
+  holiWebLink,
+  isSecretPath,
+  TASKS_CLAIM,
+  unreadFolders,
+  vaultPathIndex,
+} from '@holi/shared'
 import { cn } from '@/lib/cn'
 
 import { ConfirmDialog } from '@/composites/confirm-dialog'
@@ -98,6 +105,7 @@ import {
   SearchIcon,
 } from 'lucide-react'
 import { AskNameDialog } from './ask-name-dialog'
+import { useNewApp } from '@/features/apps/use-new-app'
 import {
   newActions,
   pluginRowActions,
@@ -205,6 +213,8 @@ export function FilesSection({
   const namingNext = useRef(false)
   const launchingSession = useRef(false)
   const askingNext = useRef<{ create: FileCreate; parent: string } | null>(null)
+  const newApp = useNewApp()
+  const newAppNext = useRef<string | null>(null)
   const [arrived, setArrived] = useState<ReadonlySet<string>>(new Set())
   const [landing, setLanding] = useState<{
     paths: string[]
@@ -846,8 +856,10 @@ export function FilesSection({
     return item.isFolder() && !browsable.has(target) ? target : parentOf(target)
   }
 
-  const newActionsOf = (target: string | null): MenuAction[] => {
+  const newActionsOf = (target: string | null, from: 'row' | 'header'): MenuAction[] => {
     const parent = newParent(target)
+    const appParent =
+      appParentRefusal(parent) === null ? parent : from === 'header' ? '' : undefined
     return newActions({
       creates,
       remote: files.remote,
@@ -872,6 +884,12 @@ export function FilesSection({
               ),
             )
         },
+        newApp:
+          newApp === undefined || appParent === undefined
+            ? undefined
+            : () => {
+                newAppNext.current = appParent
+              },
       },
     })
   }
@@ -897,6 +915,13 @@ export function FilesSection({
       askingNext.current = null
       event.preventDefault()
       setAsking(ask)
+      return
+    }
+    const appParent = newAppNext.current
+    if (appParent !== null) {
+      newAppNext.current = null
+      event.preventDefault()
+      newApp?.(appParent)
       return
     }
     if (namingNext.current) {
@@ -983,7 +1008,7 @@ export function FilesSection({
             <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={openRenameOnClose}>
               <DropdownMenuActions
                 actions={[
-                  ...newActionsOf(focused?.getId() ?? null),
+                  ...newActionsOf(focused?.getId() ?? null, 'header'),
                   ...(hasAgents
                     ? ([
                         {
@@ -1017,7 +1042,7 @@ export function FilesSection({
             <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={openRenameOnClose}>
               <DropdownMenuActions
                 actions={[
-                  ...newActionsOf(focused?.getId() ?? null),
+                  ...newActionsOf(focused?.getId() ?? null, 'header'),
                   { kind: 'separator' },
                   ...viewMenu,
                   { kind: 'item', label: 'Catch up', run: () => onOpen(CATCH_UP_KEY) },
@@ -1291,7 +1316,7 @@ export function FilesSection({
           <ContextMenuContent className="w-52" onCloseAutoFocus={openRenameOnClose}>
             {menuTarget !== null ? <ContextMenuActions actions={rowActionsOf(menuTarget)} /> : null}
             <ContextMenuActions
-              actions={[...newActionsOf(menuTarget), { kind: 'separator' }, ...viewMenu]}
+              actions={[...newActionsOf(menuTarget, 'row'), { kind: 'separator' }, ...viewMenu]}
             />
           </ContextMenuContent>
         </ContextMenu>

@@ -23,21 +23,15 @@ import { useNewApp } from './use-new-app'
 
 const NO_APPS = atom<readonly string[]>([])
 
-export function AppsSidebarHeader({ onOpen }: { onOpen: (key: string) => void }) {
-  const { create, creating } = useNewApp((path) => onOpen(tabKey({ kind: 'vault-app', path })))
+export function AppsSidebarHeader() {
+  const create = useNewApp()
   return (
     <div className="flex items-center gap-2 ps-2">
       <h2 className="type-body min-w-0 flex-1 truncate font-semibold">Apps</h2>
       {create ? (
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="New app"
-              disabled={creating}
-              onClick={() => void create()}
-            >
+            <Button variant="ghost" size="icon-sm" aria-label="New app" onClick={() => create()}>
               <PlusIcon aria-hidden="true" />
             </Button>
           </TooltipTrigger>
