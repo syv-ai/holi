@@ -6,16 +6,34 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
 import { ApproveHoliDialog } from '../renderer/approve-holi-dialog'
 import { DocumentHoliActions } from '../renderer/document-holi-actions'
-import { holisAtom, holiWizardAtom, pendingApprovalAtom, type HoliSummary } from '../renderer/state'
+import {
+  approvePendingAtom,
+  holisAtom,
+  holiWizardAtom,
+  pendingApprovalAtom,
+  sendToHoliAtom,
+  type HoliSummary,
+} from '../renderer/state'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
-const send = vi.fn()
-const create = vi.fn()
-const approve = vi.fn()
+const { send, create, approve, openSession } = vi.hoisted(() => ({
+  send: vi.fn(),
+  create: vi.fn(),
+  approve: vi.fn(),
+  openSession: vi.fn(),
+}))
+vi.mock('@/plugin-api', async (original) => {
+  const { atom } = await import('jotai')
+  return {
+    ...(await original<typeof import('@/plugin-api')>()),
+    showAgentSessionAtom: atom(null, (...args: unknown[]) => openSession(...args)),
+  }
+})
+
 vi.mock('../renderer/holis-cap', () => ({
   holiCap: {
     list: vi.fn(),
@@ -109,6 +127,87 @@ test('a refused send says why', async () => {
   await userEvent.click(screen.getByRole('menuitem', { name: /Any document/ }))
   expect(send).toHaveBeenCalledWith('o/vault', { holi: 'any', path: 'kunder/nordlys.md' })
   expect(await screen.findByText('It is busy.')).toBeVisible()
+})
+
+test('an approval does not dispatch after its request is replaced', async () => {
+  let finishApproval!: (value: HoliSummary) => void
+  approve.mockImplementationOnce(
+    () => new Promise<HoliSummary>((resolve) => (finishApproval = resolve)),
+  )
+  const store = setup()
+  const original = holi({ id: 'proposal', status: 'new' })
+  const replacement = holi({ id: 'any', status: 'new' })
+  store.set(pendingApprovalAtom, { holi: original, path: 'kunder/nordlys.md' })
+  const result = store.set(approvePendingAtom)
+  store.set(pendingApprovalAtom, { holi: replacement, path: 'other.md' })
+  finishApproval(holi({ id: 'proposal', status: 'approved' }))
+  await result
+  expect(send).not.toHaveBeenCalled()
+  expect(store.get(pendingApprovalAtom)?.holi.id).toBe('any')
+})
+
+test('a late approval failure does not replace the current request error', async () => {
+  let failApproval!: (reason: Error) => void
+  approve.mockImplementationOnce(
+    () => new Promise<HoliSummary>((_resolve, reject) => (failApproval = reject)),
+  )
+  const store = setup()
+  store.set(pendingApprovalAtom, {
+    holi: holi({ id: 'proposal', status: 'new' }),
+    path: 'kunder/nordlys.md',
+  })
+  const result = store.set(approvePendingAtom)
+  const replacement = holi({ id: 'any', status: 'new' })
+  store.set(pendingApprovalAtom, { holi: replacement, path: 'other.md' })
+  failApproval(new Error('The old request failed.'))
+  expect(await result).toEqual({ ok: true })
+  expect(store.get(pendingApprovalAtom)?.holi.id).toBe('any')
+})
+
+test('an approval does not dispatch into a different active vault', async () => {
+  let finishApproval!: (value: HoliSummary) => void
+  approve.mockImplementationOnce(
+    () => new Promise<HoliSummary>((resolve) => (finishApproval = resolve)),
+  )
+  const store = setup()
+  store.set(pendingApprovalAtom, {
+    holi: holi({ id: 'proposal', status: 'new' }),
+    path: 'kunder/nordlys.md',
+  })
+  const result = store.set(approvePendingAtom)
+  store.set(activeRemoteAtom, 'o/another-vault')
+  finishApproval(holi({ id: 'proposal', status: 'approved' }))
+  await result
+  expect(send).not.toHaveBeenCalled()
+  expect(store.get(pendingApprovalAtom)?.holi.id).toBe('proposal')
+})
+
+test('a cancelled approval does not dispatch when it completes', async () => {
+  let finishApproval!: (value: HoliSummary) => void
+  approve.mockImplementationOnce(
+    () => new Promise<HoliSummary>((resolve) => (finishApproval = resolve)),
+  )
+  const store = setup()
+  store.set(pendingApprovalAtom, {
+    holi: holi({ id: 'proposal', status: 'new' }),
+    path: 'kunder/nordlys.md',
+  })
+  const result = store.set(approvePendingAtom)
+  store.set(pendingApprovalAtom, null)
+  finishApproval(holi({ id: 'proposal', status: 'approved' }))
+  await result
+  expect(send).not.toHaveBeenCalled()
+  expect(store.get(pendingApprovalAtom)).toBeNull()
+})
+
+test('a session opening failure reports why after the send succeeds', async () => {
+  send.mockResolvedValueOnce({ sessionId: 'session' })
+  openSession.mockRejectedValueOnce(new Error('The session is unavailable.'))
+  setup()
+  await userEvent.click(screen.getByLabelText('More with this document'))
+  await userEvent.click(screen.getByRole('menuitem', { name: /Any document/ }))
+  expect(await screen.findByText('The session is unavailable.')).toBeVisible()
+  expect(send).toHaveBeenCalledTimes(1)
 })
 
 test('a send refused after the approval says why once its dialog has closed', async () => {

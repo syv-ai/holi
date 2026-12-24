@@ -247,6 +247,7 @@ export const failed = (err: unknown): { ok: false; message: string } => ({
 })
 
 const approvalRequestAtom = atom<{ holi: HoliSummary; path?: string } | null>(null)
+const approvalRequestVersionAtom = atom(0)
 
 export const pendingApprovalAtom = atom(
   (get) => {
@@ -263,8 +264,10 @@ export const pendingApprovalAtom = atom(
       },
     }
   },
-  (_get, set, pending: { holi: HoliSummary; path?: string } | null) =>
-    set(approvalRequestAtom, pending),
+  (_get, set, pending: { holi: HoliSummary; path?: string } | null) => {
+    set(approvalRequestVersionAtom, (version) => version + 1)
+    set(approvalRequestAtom, pending)
+  },
 )
 
 export const sendToHoliAtom = atom(
@@ -282,9 +285,17 @@ export const sendToHoliAtom = atom(
     } catch (err) {
       return notSent(failed(err).message)
     }
-    const shown = await set(showAgentSessionAtom, { session, live: true })
-    if (!shown.ok) {
-      toast.error(`Couldn’t open the session of ${args.holi.name}.`, { description: shown.message })
+    try {
+      const shown = await set(showAgentSessionAtom, { session, live: true })
+      if (!shown.ok) {
+        toast.error(`Couldn’t open the session of ${args.holi.name}.`, {
+          description: shown.message,
+        })
+      }
+    } catch (err) {
+      toast.error(`Couldn’t open the session of ${args.holi.name}.`, {
+        description: failed(err).message,
+      })
     }
   },
 )
@@ -292,22 +303,30 @@ export const sendToHoliAtom = atom(
 export const approvePendingAtom = atom(null, async (get, set): Promise<Result> => {
   const remote = get(activeRemoteAtom)
   const pending = get(pendingApprovalAtom)
+  const version = get(approvalRequestVersionAtom)
   if (remote === null) return noVault
   if (pending === null || pending.holi.fingerprint === undefined) {
     return { ok: false, message: 'This Holi does not parse, so it cannot run.' }
   }
+  const isCurrent = (): boolean =>
+    get(activeRemoteAtom) === remote &&
+    get(approvalRequestVersionAtom) === version &&
+    get(approvalRequestAtom) !== null
   try {
     const approved = await holiCap.approve(remote, {
       holi: pending.holi.id,
       fingerprint: pending.holi.fingerprint,
     })
+    if (!isCurrent()) {
+      return { ok: true }
+    }
     set(pendingApprovalAtom, null)
     if (pending.path !== undefined) {
       await set(sendToHoliAtom, { holi: approved, path: pending.path })
     }
     return { ok: true }
   } catch (err) {
-    return failed(err)
+    return isCurrent() ? failed(err) : { ok: true }
   }
 })
 
