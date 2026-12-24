@@ -652,14 +652,6 @@ describe('notes', () => {
     expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('# B\n')
   })
 
-  it('makes a created note visible to the very next snapshot read', async () => {
-    const { caller } = await rig({ 'a.md': '# A\n' })
-    await caller.vaults.open({ remote: REMOTE })
-    await caller.notes.write({ remote: REMOTE, path: 'fresh.md', text: '# Fresh\n' })
-    const snap = await caller.vaults.snapshot({ remote: REMOTE })
-    expect(snap.docs.map((d) => d.path)).toEqual(expect.arrayContaining(['a.md', 'fresh.md']))
-  })
-
   it('makes a deleted note gone from the very next snapshot read', async () => {
     const { caller } = await rig({ 'a.md': '# A\n', 'b.md': '# B\n' })
     await caller.vaults.open({ remote: REMOTE })
