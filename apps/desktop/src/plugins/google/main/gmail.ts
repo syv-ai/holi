@@ -1,3 +1,4 @@
+import { decodeHTML } from 'entities'
 import { Parser } from 'htmlparser2'
 import {
   GoogleApiError,
@@ -179,7 +180,7 @@ export function htmlToText(html: string): string {
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
-    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&#\d+;/g, (code) => decodeHTML(code))
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
