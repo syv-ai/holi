@@ -713,6 +713,11 @@ describe('pull', () => {
 
     it.each<[string, string, (theirs: string) => Promise<void>]>([
       [
+        'a private filename starting with a space',
+        ' private.local.md',
+        (theirs) => writeFile(join(theirs, ' private.local.md'), 'theirs\n'),
+      ],
+      [
         'a file of the same name',
         'team/own.local.md',
         (theirs) => writeFile(join(theirs, 'team', 'own.local.md'), 'theirs\n'),
