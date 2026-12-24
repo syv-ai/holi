@@ -18,6 +18,7 @@ function makeDelivered(): DeliveredLog {
   const receipts = new Set<string>()
   return {
     read: (remote) => store.get(remote) ?? {},
+    readForAttempt: (remote) => store.get(remote) ?? {},
     markDelivered: (remote, path, fireAt) => {
       store.set(remote, { ...(store.get(remote) ?? {}), [path]: fireAt })
     },
@@ -73,6 +74,39 @@ describe('createReminderRuntime', () => {
     expect(events).toHaveLength(1)
     expect(events[0]!.fires[0]!.path).toBe('task.t.md')
     expect(delivered.read('o/r')).toEqual({ 'task.t.md': '2026-07-28T09:00' })
+    rt.close()
+  })
+
+  it('does not publish while receipt settings are unreadable, then recovers', async () => {
+    vi.useFakeTimers()
+    let recovered = false
+    const events: RemindersEvent[] = []
+    const stored = makeDelivered()
+    const delivered: DeliveredLog = {
+      ...stored,
+      readForAttempt: (remote) => {
+        if (!recovered) throw new Error('settings are unreadable')
+        return stored.read(remote)
+      },
+      fallbackReceipts: () => ({
+        has: (remote, path, due) => {
+          if (!recovered) throw new Error('settings are unreadable')
+          return stored.fallbackReceipts().has(remote, path, due)
+        },
+      }),
+    }
+    const rt = createReminderRuntime({
+      now: () => NOW,
+      corpus: corpusOf(async () => [firingVault()]),
+      notifier: { fire: (event) => events.push(event) },
+      delivered,
+    })
+    rt.start()
+    await flush()
+    expect(events).toHaveLength(0)
+    recovered = true
+    await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)
+    expect(events).toHaveLength(1)
     rt.close()
   })
 
@@ -276,6 +310,7 @@ describe('createReminderRuntime', () => {
       }
       return {
         ...delivered,
+        readForAttempt: delivered.readForAttempt,
         markDelivered: (remote, path, fireAt) => {
           refuse(path)
           delivered.markDelivered(remote, path, fireAt)

@@ -3,7 +3,7 @@
  * ../../holis/NOTICE.md).
  */
 import { useAtomValue, useSetAtom } from 'jotai'
-import { Clock, Plus, Search, Zap } from 'lucide-react'
+import { Clock, Plus, Search, TriangleAlert, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { IconStackEmpty } from '@/components/ui/icon-stack-empty'
 import { cn } from '@/plugin-api'
@@ -11,17 +11,22 @@ import { AutomationEditor } from './automation-editor'
 import { useInitialDraft } from './automation-draft'
 import {
   automationsAtom,
+  automationsFaultAtom,
   automationsLoadedAtom,
+  canAddAutomationAtom,
+  lastReadAutomationsAtom,
   loadAutomationsAtom,
   selectAutomationAtom,
   type ScheduleSummary,
 } from './state'
 import { EmptyState } from '@/composites/empty-state'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/composites/icon-button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Spinner } from '@/components/ui/spinner'
 
 const STATUS_BADGE = {
   on: { variant: 'success', label: 'Active' },
@@ -62,7 +67,10 @@ function Card({ a, current }: { a: ScheduleSummary; current: boolean }): React.J
 
 function List({ open }: { open: string }): React.JSX.Element {
   const all = useAtomValue(automationsAtom)
+  const fault = useAtomValue(automationsFaultAtom)
+  const canAdd = useAtomValue(canAddAutomationAtom)
   const loaded = useAtomValue(automationsLoadedAtom)
+  const reading = loaded === 'loading'
   const reload = useSetAtom(loadAutomationsAtom)
   const select = useSetAtom(selectAutomationAtom)
   const [query, setQuery] = useState('')
@@ -82,12 +90,17 @@ function List({ open }: { open: string }): React.JSX.Element {
             onChange={(e) => setQuery(e.target.value)}
           />
         </InputGroup>
-        <IconButton label="New automation" size="icon-xs" onClick={() => select('new')}>
+        <IconButton
+          label="New automation"
+          size="icon-xs"
+          disabled={!canAdd}
+          onClick={() => select('new')}
+        >
           <Plus />
         </IconButton>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5">
-        {loaded === 'loading' && all.length === 0 ? (
+        {reading && fault === null && all.length === 0 ? (
           <div role="status" aria-label="Loading automations" className="flex flex-col gap-1.5">
             <Skeleton className="h-16" />
             <Skeleton className="h-16" />
@@ -98,6 +111,26 @@ function List({ open }: { open: string }): React.JSX.Element {
             title="Could not read the automations"
             action={{ label: 'Retry', onClick: () => void reload() }}
           />
+        ) : fault !== null ? (
+          <Alert variant="warning">
+            <TriangleAlert aria-hidden />
+            <AlertTitle>Faulty schedules folder</AlertTitle>
+            <AlertDescription>{fault}</AlertDescription>
+            <AlertAction placement="below">
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-disabled={reading || undefined}
+                aria-busy={reading || undefined}
+                onClick={() => {
+                  if (!reading) void reload()
+                }}
+              >
+                {reading ? <Spinner aria-hidden="true" /> : null}
+                Retry
+              </Button>
+            </AlertAction>
+          </Alert>
         ) : shown.length === 0 ? (
           <p className="px-2 py-6 text-center type-caption">
             {all.length === 0 ? 'No automations yet' : 'No matching automations'}
@@ -111,13 +144,23 @@ function List({ open }: { open: string }): React.JSX.Element {
 }
 
 function Editor({ open }: { open: string }): React.JSX.Element {
-  const all = useAtomValue(automationsAtom)
+  const all = useAtomValue(lastReadAutomationsAtom)
+  const faulty = useAtomValue(automationsFaultAtom) !== null
   const select = useSetAtom(selectAutomationAtom)
   const isNew = open === 'new' || open.startsWith('new:')
   const holi = open.startsWith('new:') ? open.slice(4) : undefined
   const summary = isNew ? undefined : all.find((a) => a.path === open)
   const initial = useInitialDraft(summary, holi)
   if (!isNew && summary === undefined) {
+    if (faulty) {
+      return (
+        <IconStackEmpty
+          icon={Zap}
+          title="No automation can be opened"
+          description="Put the schedules folder right, then press Retry in the list."
+        />
+      )
+    }
     return all.length === 0 ? (
       <IconStackEmpty
         icon={Zap}

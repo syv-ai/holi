@@ -1,6 +1,6 @@
-import { lstat, realpath } from 'node:fs/promises'
+import { access, constants, lstat, readdir, realpath } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { quoteIdentifier, scheduleFileNameError } from '@holi/shared'
+import { quoteIdentifier, SCHEDULES_DIR, scheduleFileNameError } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
 import { CapabilityError } from '../../../main/plugin-api'
 
@@ -51,4 +51,29 @@ async function refusal(root: string, path: string): Promise<SchedulePath> {
 export async function schedulePath(root: string, path: string): Promise<SchedulePath> {
   const abs = await exactPath(root, path)
   return abs === null ? refusal(root, path) : { abs }
+}
+
+const UNLISTED: Readonly<Record<string, string>> = {
+  EACCES: 'Holi has no permission to open it',
+  EPERM: 'Holi has no permission to open it',
+  ENOTDIR: 'a file is where the folder should be',
+}
+
+export async function listSchedulesFolder(
+  root: string,
+): Promise<{ abs: string; names: string[] } | SchedulesFolderFault> {
+  const folder = await schedulePath(root, SCHEDULES_DIR)
+  if ('fault' in folder) return new SchedulesFolderFault(folder.fault, folder.message)
+  try {
+    const names = await readdir(folder.abs)
+    await access(folder.abs, constants.X_OK)
+    return { abs: folder.abs, names }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? 'unknown error'
+    if (code === 'ENOENT') return { abs: folder.abs, names: [] }
+    return new SchedulesFolderFault(
+      'unreadable',
+      `${quoteIdentifier(SCHEDULES_DIR)} cannot be read: ${UNLISTED[code] ?? code}.`,
+    )
+  }
 }

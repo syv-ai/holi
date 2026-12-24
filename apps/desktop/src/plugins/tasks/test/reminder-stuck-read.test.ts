@@ -209,7 +209,7 @@ it('keeps an unwritten mark while its vault is not listed', async () => {
   const names = ['stuck', 'well']
   const { shown, listed } = begin(names)
   await vi.advanceTimersByTimeAsync(1)
-  expect(shown).toHaveLength(2)
+  expect(shown).toEqual(['well'])
 
   const [removed] = listed.splice(0, 1)
   await vi.advanceTimersByTimeAsync(REMINDER_TICK_MS)

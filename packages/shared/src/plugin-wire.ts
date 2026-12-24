@@ -13,6 +13,8 @@ export interface HabitSummary {
   error?: string
 }
 
+export type HabitList = { schedules: HabitSummary[] } | { fault: string; message: string }
+
 export const HOLIS_READY = false
 
 export interface VaultRun {
