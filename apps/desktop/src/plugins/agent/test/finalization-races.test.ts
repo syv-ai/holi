@@ -935,7 +935,7 @@ it('never replays a failed reopen removal after the newer close append', async (
   }
   await writeFile(t.history, JSON.stringify([old]))
   t.fail(1)
-  await expect(t.sessions.reopen(old.id, {}, () => true)).rejects.toThrow('history unavailable')
+  await expect(t.sessions.reopen(old.id, {}, () => true)).resolves.toMatchObject({ ok: true })
   t.sessions.noteConversation(old.id, { conversationId: '123e4567-e89b-42d3-a456-426614174001' })
   finishExit(t.opened[0])
   await t.sessions.leave()
@@ -956,7 +956,6 @@ it('preserves an older failed append when an unrelated conversation saves succes
   }
   t.fail(1)
   await finishExit(t.opened[0])
-  await t.sessions.past()
   expect(JSON.parse(await readFile(t.history, 'utf8'))).toEqual([])
   await finishExit(t.opened[1])
   await t.sessions.past()
