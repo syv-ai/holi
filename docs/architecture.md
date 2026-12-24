@@ -689,7 +689,8 @@ Holi's memory commands and a Holi's page refuse a `SOUL.md`, `MEMORY.md` or note
 write no text over it, measured after redaction; the refusal names the file by its
 vault-relative path. A soul that cannot be read lists that Holi as invalid with the reason and
 leaves the others as they are. A run starts on what its prompt keeps of the first 256 KB of a
-larger memory and is told the file is over. A full `memory/archive.md` is kept as a dated note
+larger memory, the newest lines of that part, and is told the file is over. A full
+`memory/archive.md` is kept as a dated note
 the commands only read. See [ADR 0060](adr/0060-a-holi-file-fault-stays-with-its-holi.md).
 
 The Holis plugin reaches a Holi's files through one module, `holis/main/files.ts`, which takes
@@ -712,15 +713,21 @@ the file. Main redacts newly added lines with the
 shared secret detector and checks final serialized size before atomic publication; existing
 occurrences already on disk stay unchanged. A memory command answers the lines it redacted, as
 written, so a run can say a fact another way. These best-effort credential-shape rules are not
-universal data-loss prevention. This isolation is provider-dependent, not a sandbox: main
+universal data-loss prevention. `remember` and `revise` keep `MEMORY.md` within the budget a run
+loads by moving struck, expired and then the oldest dated lines to the archive, and move nothing
+when a person's undated lines alone are over it, which the answer says. A run loads the newest
+lines that fit and none past its `until` date; `revise` and `forget` change dated lines only; a
+held fact's `until` is replaced only by a `remember` that gives another. This isolation is
+provider-dependent, not a sandbox: main
 relies on the job identity supplied by the CLI, refuses a run in a lifecycle interval it cannot
 account for, and sends Pi no allow rules. The `holi` script takes that identity from `HOLI_JOB`,
 which Holi sets for a run it starts on Pi, and otherwise from Claude Code's `$CLAUDE_JOB_DIR`; a
 Codex run reaches no Holi command. See [agent memory](features/agent-memory.md),
 [ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md),
 [ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md),
-[ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md) and
-[ADR 0069](adr/0069-holi-names-the-job-of-a-run-it-starts-on-pi.md).
+[ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md),
+[ADR 0069](adr/0069-holi-names-the-job-of-a-run-it-starts-on-pi.md) and
+[ADR 0071](adr/0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
