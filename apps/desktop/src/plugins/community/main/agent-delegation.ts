@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { readAllowList } from '@holi/shared'
+import { pluginRunDeny, readPluginAllowList } from '@holi/shared'
 import { jsonFileStore, type PrivateRouteHandler } from '../../../main/plugin-api'
 import { createCommunityAgentRuns } from './agent-runs'
 
@@ -15,6 +15,11 @@ interface PersistedGrant {
   fingerprint: string
   nonce: string
 }
+export type DelegatedRun = { prompt: string; name: string } & (
+  | { provider: 'claude'; allow: string[]; deny: string[] }
+  | { provider: 'codex'; allow: string[] }
+  | { provider: 'pi' }
+)
 export interface AgentDelegationDeps {
   userData: string
   root: string
@@ -25,7 +30,7 @@ export interface AgentDelegationDeps {
   provider(root: string): Promise<string>
   launch(
     owner: string,
-    input: { provider: string; allow: string[]; prompt: string; name: string },
+    run: DelegatedRun,
   ): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>
   stop(owner: string, sessionId: string): Promise<{ ok: true } | { ok: false; message: string }>
   privateRoute(
@@ -35,6 +40,22 @@ export interface AgentDelegationDeps {
 }
 
 const supported = (provider: string) => ['claude', 'pi', 'codex'].includes(provider)
+function delegatedRun(
+  provider: string,
+  allow: string[],
+  text: { prompt: string; name: string },
+): DelegatedRun {
+  switch (provider) {
+    case 'claude':
+      return { ...text, provider, allow, deny: pluginRunDeny(allow) }
+    case 'codex':
+      return { ...text, provider, allow }
+    case 'pi':
+      return { ...text, provider }
+    default:
+      throw new Error(`Unsupported agent provider: ${provider}`)
+  }
+}
 const stable = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`
   if (value && typeof value === 'object')
@@ -96,8 +117,14 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     const snap = await deps.snapshot(id)
     if (!snap) return null
     const provider = await deps.provider(deps.root)
-    const rules = readAllowList(snap.allow)
-    if (!rules.ok) return { ok: false as const, error: rules.error, provider }
+    const rules = readPluginAllowList(snap.allow, provider)
+    if (!rules.ok)
+      return {
+        ok: false as const,
+        error: rules.error,
+        provider,
+        onClaudeToo: !readPluginAllowList(snap.allow, 'claude').ok,
+      }
     return {
       ok: true as const,
       value: createHash('sha256')
@@ -147,7 +174,8 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
         throw new Error('Community agent access is revoked.')
       return { provider: state.provider, allow: state.allow }
     },
-    launch: deps.launch,
+    launch: async (owner, { provider, allow, prompt, name }) =>
+      deps.launch(owner, delegatedRun(provider, allow, { prompt, name })),
     stop: deps.stop,
   })
   const active = async (id: string) => {
@@ -334,10 +362,18 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       const id = idOf(key)
       if (id === null || states.has(id)) continue
       const current = await inspect(id).catch(() => null)
-      if (current !== null && !current.ok) await revoke(id)
+      if (current?.ok === false && current.onClaudeToo) await revoke(id)
     }
   }
   const drainInstall = (id: string) => revoke(id)
+  const authorizationKey = async (id: string) => {
+    const current = await inspect(id).catch(() => null)
+    if (!current?.ok || !supported(current.provider)) return ''
+    const persisted = (await file.read().catch((): Record<string, PersistedGrant> => ({})))[
+      keyFor(id)
+    ]
+    return persisted?.fingerprint === current.value && persisted.nonce ? current.value : ''
+  }
   const environment = async (id: string) => {
     await reconcile()
     const state = await active(id)
@@ -398,5 +434,15 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     const drains = [...states].map(([id, state]) => drainState(id, state))
     await Promise.all([runs.close(), ...drains])
   }
-  return { approval, grant, revoke, reconcile, drainInstall, close, environment, observe }
+  return {
+    approval,
+    grant,
+    revoke,
+    reconcile,
+    drainInstall,
+    close,
+    environment,
+    authorizationKey,
+    observe,
+  }
 }

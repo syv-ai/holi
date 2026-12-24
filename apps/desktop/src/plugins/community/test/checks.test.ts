@@ -20,6 +20,13 @@ describe('community readiness checks', () => {
     expect(second.answerSince('new pin')).toEqual({ ok: true })
   })
 
+  test('a hint is answered without the characters that break or reorder it', async () => {
+    const checks = createChecks(async () => false)
+    const check = { run: ['tool'], hint: 'Switch\u2028 it\u202e on' }
+    await checks.run('/vault', 'sample', check, '/plugin')
+    expect(checks.get('/vault', 'sample')).toEqual({ ok: false, hint: 'Switch it on' })
+  })
+
   test('stop aborts and invalidates pending answers and refuses later runs', async () => {
     let finish!: (ok: boolean) => void
     let entered!: () => void

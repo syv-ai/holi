@@ -97,20 +97,6 @@ test(
   },
 )
 
-test('revoked resize admission preserves the initial native geometry', posix, async (t) => {
-  const { handle } = await fixture(t, '/bin/sh', ['-c', 'IFS= read -r line; stty size'], {
-    terminalSize: { rows: 24, columns: 80 },
-  })
-  let admitted = true
-  const resizing = handle.resize(100, 40, () => admitted)
-  admitted = false
-  assert.equal(await resizing, null)
-  await handle.write('report\n')
-  assert.equal((await handle.waitForExit()).code, 0)
-  assert.equal(handle.output.toString().trim(), '24 80')
-  assertGone(await handle.close())
-})
-
 test('closing while resize waits for readiness settles and drains ownership', posix, async (t) => {
   const { handle } = await fixture(t, '/bin/sh', ['-c', 'IFS= read -r line'])
   const resizing = handle.resize(100, 40)

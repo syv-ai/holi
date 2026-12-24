@@ -1,4 +1,4 @@
-import type { PluginCli } from '@holi/shared'
+import { shownIdentifier, type PluginCli } from '@holi/shared'
 import { CapabilityError, type CliRun } from '../../../main/plugin-api'
 import { expandCommand } from './setup'
 
@@ -19,7 +19,7 @@ const FOOTER = 'Each verb reads its own arguments: holi plugin <id> <verb> --hel
 function block(plugin: RunningPlugin & { cli: PluginCli }): string[] {
   const lines = Object.entries(plugin.cli.verbs).map(([verb, summary]) => [
     `holi plugin ${plugin.id} ${verb}`,
-    summary,
+    shownIdentifier(summary),
   ])
   const width = Math.max(...lines.map(([line]) => line!.length))
   return [
