@@ -203,7 +203,13 @@ export const claudeSeed: SeedContribution = {
     [SETTINGS]: {
       path: LOCAL_SETTINGS,
       merge: mergeWith(LOCAL_SETTINGS, (existing, fragments, has, read) =>
-        mergeClaudeSettings(existing, CONNECTORS_OFF, fragments, has, read),
+        mergeClaudeSettings(
+          existing,
+          CONNECTORS_OFF,
+          fragments.map((fragment) => ({ ...fragment, retired: undefined })),
+          has,
+          read,
+        ),
       ),
     },
   },

@@ -7,6 +7,8 @@ import {
   leadsToFile,
   leaveRefused,
   readSeedText,
+  readSeedToChange,
+  SeedFileError,
   seedEntryExists,
   writeSeedFile,
   type AskGit,
@@ -111,17 +113,19 @@ export async function runMerges(
     const at = await mergedFileInUse(root, contributions, rel, askGit)
     const mergeAt = at === rel ? merge : besideOf(contributions, rel)!.merge
     await leaveRefused(root, async () => {
-      let onDisk: string | null
+      let onDisk: Awaited<ReturnType<typeof readSeedToChange>>
       try {
-        onDisk = await readSeedText(root, at, askGit)
+        onDisk = await readSeedToChange(root, at, askGit)
       } catch (error) {
         if (isRefusedLink(error)) throw error
         console.error(`[seed] ${at} could not be read and is left as it is:`, error)
         return
       }
-      const next = await mergeAt(onDisk, fragments, has, read)
+      const next = await mergeAt(onDisk.text, fragments, has, read)
       if (next === null) return
-      await writeSeedFile(root, at, next)
+      await writeSeedFile(root, at, next, (entry) => {
+        if (!onDisk.isUnchanged(entry)) throw new SeedFileError(at, 'changed while it was merged')
+      })
       written.push(at)
     })
   }

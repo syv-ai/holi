@@ -1730,6 +1730,46 @@ describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', 
     expect(log).toHaveBeenCalled()
   })
 
+  it.each(['.claude', '.claude/hooks', '.holi', '.holi/state'])(
+    'seeds and updates the rest when %s is a link to a file in the vault',
+    async (folder) => {
+      const SKILL = '.claude/skills/vault-apps/SKILL.md'
+      const root = await repo()
+      await ensureSeeded(root)
+      await writeFile(join(root, 'notes.md'), 'notes\n')
+      await link(root, folder, join(root, 'notes.md'))
+      await rm(join(root, 'AGENTS.md'))
+      const within = SKILL.startsWith(`${folder}/`)
+      if (!within) await writeFile(join(root, SKILL), OLDER_SHIPPED.text)
+
+      const { written } = await ensureSeeded(root)
+      const report = await updateShipped(root)
+
+      expect(written).toContain('AGENTS.md')
+      expect(report.updated).toEqual(within ? [] : [SKILL])
+      expect(report.linked).toEqual(
+        Object.keys(SHIPPED_FILES).filter((rel) => rel.startsWith(`${folder}/`)),
+      )
+      expect(await readFile(join(root, 'notes.md'), 'utf8')).toBe('notes\n')
+      expect((await lstat(join(root, folder))).isSymbolicLink()).toBe(true)
+    },
+  )
+
+  it('keeps a person’s own rules in the local settings that Holi retired elsewhere', async () => {
+    const own = SETTINGS_FRAGMENTS.flatMap((fragment) => fragment.retired?.ask ?? [])
+    expect(own).not.toEqual([])
+    const root = await repo()
+    await mkdir(join(root, '.claude'))
+    await writeFile(join(root, LOCAL_SETTINGS), JSON.stringify({ permissions: { ask: own } }))
+    await link(root, SETTINGS, join(await tempDir(), 'settings.json'))
+
+    await ensureSeeded(root)
+
+    const local = await localSettings(root)
+    expect(local.permissions.ask).toEqual(expect.arrayContaining(own))
+    expect(gateOf(local.hooks.PreToolUse)).toBeDefined()
+  })
+
   it.each(['.git', '.holi/state'])(
     'writes nothing through a linked folder into %s',
     async (target) => {

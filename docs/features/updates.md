@@ -141,7 +141,7 @@ main runs the update itself, in sequence: after the open is through (seeded, ope
 started) and after the vault's first pull has caught up with its remote, which the open asks for
 then rather than waiting for a focus or the pull timer. A teammate may already have brought the
 release in, and an update ahead of the pull would write it twice. It writes only what
-`pendingShipped` reports, with the same rules for a file the vault edited; a file that differs
+`shippedStatus` reports as pending, with the same rules for a file the vault edited; a file that differs
 from every shipped version with no base on this machine is left alone rather than staged as a
 conflict nobody asked about. A
 vault left before then is not touched, and one skills update runs at a time, asked for or not.
@@ -205,7 +205,7 @@ Shipped seed updates and frozen once-seeded files follow [the seed lifecycle dec
   Restart to update, and the vault's skills offer
 - `apps/desktop/src/renderer/src/features/shell/ready-update-dialog.tsx`: the ready update's dialog;
   `composites/release-notes.tsx` and `hooks/use-release-notes.ts`: the notes it shares with Settings
-- `apps/desktop/src/main/vault/seed/update.ts` (`pendingShipped`), `seed/state.ts` (`release`),
+- `apps/desktop/src/main/vault/seed/update.ts` (`shippedStatus`), `seed/state.ts` (`release`),
   `seed/update-on-open.ts`, `state/skills.ts`: the skills offer, the update on open and its notice
 - `apps/desktop/src/renderer/src/features/settings/pages/updates-page.tsx`: Settings → Updates
 - `apps/desktop/electron-builder.yml`, `.github/workflows/release.yml`: packaging and release;

@@ -88,7 +88,7 @@ export async function updateShipped(
     if (only !== null && !only.has(rel)) continue
     const onDisk = await readShipped(root, rel, askGit)
     const record = state.files[rel]
-    let write: string | null = null
+    let change: { as: 'updated' | 'added' | 'merged'; text: string } | null = null
     const pending = await isStaged(root, rel, 'shipped')
 
     if (onDisk === shipped) report.current.push(rel)
@@ -99,22 +99,15 @@ export async function updateShipped(
       continue
     } else if (onDisk === null) {
       if (record !== undefined) report.deleted.push(rel)
-      else {
-        write = shipped
-        report.added.push(rel)
-      }
+      else change = { as: 'added', text: shipped }
     } else if (untouched(record, onDisk) || everShipped(rel, onDisk)) {
-      write = shipped
-      report.updated.push(rel)
+      change = { as: 'updated', text: shipped }
     } else {
       const base = record?.text ?? (await baseFromGit(root, rel))
       const merge = base === null ? null : merge3(base, onDisk, shipped)
       if (merge?.kind === 'merged') {
         if (merge.text === onDisk) report.current.push(rel)
-        else {
-          write = merge.text
-          report.merged.push(rel)
-        }
+        else change = { as: 'merged', text: merge.text }
       } else {
         await writeSeedFile(root, stagedPath(rel, 'shipped'), shipped)
         if (base !== null) await writeSeedFile(root, stagedPath(rel, 'base'), base)
@@ -124,8 +117,15 @@ export async function updateShipped(
       }
     }
 
-    if (write !== null) await writeSeedFile(root, rel, write)
-    if (onDisk !== null || write !== null) await recordSeeded(root, rel, shipped)
+    if (change !== null) {
+      if (await isBehindRefusedLink(root, rel, askGit)) {
+        report.linked.push(rel)
+        continue
+      }
+      await writeSeedFile(root, rel, change.text)
+      report[change.as].push(rel)
+    }
+    if (onDisk !== null || change !== null) await recordSeeded(root, rel, shipped)
     await removeStaged(root, rel)
   }
 
