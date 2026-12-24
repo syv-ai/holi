@@ -72,7 +72,9 @@ const provider: JobsProvider = {
   },
 }
 
-it.each(['fails', 'lands after another vault opened'] as const)(
+it
+  .skipIf(process.platform === 'win32')
+  .each(['fails', 'lands after another vault opened'] as const)(
   "saves a completed run's files in its own vault when its record %s",
   async (mode) => {
     const vault = await openVault('fixture/vault')

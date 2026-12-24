@@ -95,6 +95,7 @@ interface Turn {
   recording?: AbortController
   writing?: true
   tookOver?: true
+  continued?: true
   peer?: Turn
   history?: {
     signal?: AbortSignal
@@ -153,9 +154,16 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     continues: Turn | undefined,
     besideUnrecorded: boolean,
   ): Promise<void> {
-    const head = await vault.head()
-    turn.base = continues?.base ?? head
-    if (!besideUnrecorded) return
+    if (continues !== undefined) await continues.basePending
+    const head = continues !== undefined && !besideUnrecorded ? continues.base : await vault.head()
+    turn.base = continues === undefined ? head : continues.base
+    turn.overlapped ||= continues?.overlapped ?? false
+    if (
+      !besideUnrecorded ||
+      closed ||
+      (!turn.continued && (turn.recording?.signal.aborted || turn.history?.signal?.aborted))
+    )
+      return
     const tree = await deps.snapshot?.(vault.root).catch(() => null)
     if (head === null || tree !== head) turn.overlapped = true
   }
@@ -377,6 +385,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         )
         if (continues !== undefined) {
           unrecorded.delete(continues)
+          continues.continued = true
           continues.recording?.abort()
           turn.tookOver = true
           turn.overlapped ||= continues.overlapped

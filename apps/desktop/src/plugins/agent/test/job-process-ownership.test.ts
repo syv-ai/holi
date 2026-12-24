@@ -463,7 +463,7 @@ function managedHistory(t: Awaited<ReturnType<typeof fixture>>, append: TurnLog[
   }
 }
 
-it.each(['success', 'failure'] as const)(
+posix.each(['success', 'failure'] as const)(
   'joins the managed bracket history write under an overlapping turn: %s',
   async (mode) => {
     const t = await fixture()

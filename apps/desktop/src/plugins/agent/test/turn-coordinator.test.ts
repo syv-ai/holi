@@ -323,7 +323,10 @@ it('gives each managed turn its own receipt in the final flush', async () => {
 describe('a turn that ended before it was recorded', () => {
   const flush = () => new Promise((resolve) => setImmediate(resolve))
 
-  function unrecordedRig(over: Partial<TurnCoordinatorDeps> = {}) {
+  function unrecordedRig(
+    over: Partial<TurnCoordinatorDeps> & { head?: () => Promise<string> } = {},
+  ) {
+    const { head: readHead, ...deps } = over
     const managed = createManagedTurnBrackets()
     const commits: { land(sha: string | null): void; fail(error: Error): void }[] = []
     const appended: TurnRecord[] = []
@@ -333,7 +336,7 @@ describe('a turn that ended before it was recorded', () => {
     const coordinator = createTurnCoordinator({
       vault: () => ({
         root: '/work',
-        head: async () => head,
+        head: readHead ?? (async () => head),
         commitNow: () =>
           new Promise((resolve, reject) => {
             commits.push({ land: resolve, fail: reject })
@@ -348,7 +351,7 @@ describe('a turn that ended before it was recorded', () => {
       }),
       onTurnEnd,
       log: () => {},
-      ...over,
+      ...deps,
     })
     const run = (id: string) => managed.begin(id, (id, edge) => coordinator[edge](id))
     const late = async (id: string) => {
@@ -544,6 +547,69 @@ describe('a turn that ended before it was recorded', () => {
       expect.objectContaining({ sessionId: 'a', end: 'base', overlapped: true }),
       expect.objectContaining({ sessionId: 'b', end: 'end', overlapped: true }),
     ])
+  })
+
+  it('keeps the original base and overlap when its head read finishes after takeover', async () => {
+    let resolveHead!: (sha: string) => void
+    const firstHead = new Promise<string>((resolve) => (resolveHead = resolve))
+    let reads = 0
+    let snapshots = 0
+    const r = unrecordedRig({
+      head: async () => (++reads === 2 ? firstHead : reads === 3 ? 'newer-head' : 'base'),
+      snapshot: async () => (snapshots++ === 0 ? 'dirty-tree' : 'newer-head'),
+    })
+    const peer = r.run('peer')
+    await flush()
+    expect(await peer.settle(Promise.resolve())).toBe('late')
+    const first = r.run('a')
+    await flush()
+    const late = first.settle(Promise.resolve())
+    await flush()
+    expect(await late).toBe('late')
+
+    const next = r.run('a')
+    await flush()
+    resolveHead('original-base')
+    await flush()
+    const settled = next.settle(r.never)
+    await flush()
+    r.commits[1]!.land('end')
+    expect(await settled).toBe('recorded')
+    expect(r.appended).toContainEqual(
+      expect.objectContaining({
+        sessionId: 'a',
+        base: 'original-base',
+        end: 'end',
+        overlapped: true,
+      }),
+    )
+    expect(snapshots).toBe(2)
+  })
+
+  it('does not snapshot for overlap after draining begins during a head read', async () => {
+    let resolveFollowupHead!: (sha: string) => void
+    const followupHead = new Promise<string>((resolve) => (resolveFollowupHead = resolve))
+    let reads = 0
+    const snapshot = vi.fn(async () => 'working-tree')
+    const r = unrecordedRig({
+      head: async () => {
+        reads += 1
+        return reads === 3 ? followupHead : 'base'
+      },
+      snapshot,
+    })
+    const first = r.run('a')
+    await flush()
+    expect(await first.settle(Promise.resolve())).toBe('late')
+    const other = r.run('b')
+    await flush()
+    expect(await other.settle(Promise.resolve())).toBe('late')
+    r.run('a')
+    await flush()
+    const draining = r.coordinator.drain()
+    resolveFollowupHead('base')
+    await draining
+    expect(snapshot).toHaveBeenCalledOnce()
   })
 
   it('is taken over by the next turn of its own session, from its own start', async () => {

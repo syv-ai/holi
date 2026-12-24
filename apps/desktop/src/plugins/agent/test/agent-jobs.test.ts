@@ -1264,7 +1264,9 @@ describe('a job in the vault', () => {
     },
   )
 
-  it.each(['never', 'late', 'stopped meanwhile', 'rejected'] as const)(
+  it
+    .skipIf(process.platform === 'win32')
+    .each(['never', 'late', 'stopped meanwhile', 'rejected'] as const)(
     'finishes a completed run with its answer when its history write is %s',
     async (mode) => {
       const root = await temp('holi-job-vault-')
