@@ -14,7 +14,12 @@ afterEach(async () => {
 })
 
 export async function sidebarFixture(
-  options: { background?: boolean; call?: PluginCtx['call'] } = { background: true },
+  options: {
+    background?: boolean
+    call?: PluginCtx['call']
+    label?: string
+    allow?: string[]
+  } = { background: true },
 ) {
   const { background } = options
   installCommunityCatalogue()
@@ -29,12 +34,12 @@ export async function sidebarFixture(
     version: '1.0.0',
     opens: [],
     sidebar: {
-      label: 'Sample',
+      label: options.label ?? 'Sample',
       icon: 'plug',
       serve: [process.execPath, 'serve.cjs', '{port}'],
       ...(background === undefined ? {} : { background }),
     },
-    agent: { allow: [] },
+    agent: { allow: options.allow ?? [] },
   }
   await writeFile(join(folder, 'holi-plugin.json'), JSON.stringify(manifest))
   await writeFile(
