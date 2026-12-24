@@ -1363,6 +1363,25 @@ describe('ensureSeeded: a file it cannot read', () => {
     log.mockRestore()
   })
 
+  it.skipIf(process.platform === 'win32').each(['in the vault', 'outside it'])(
+    'leaves a .gitignore that links to a file %s, and the file, as they are',
+    async (where) => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const root = await tempDir()
+      const target = join(where === 'in the vault' ? root : await tempDir(), 'rules.txt')
+      await writeFile(target, 'mine/\n')
+      await symlink(target, join(root, '.gitignore'))
+
+      const { written } = await ensureSeeded(root)
+
+      expect((await lstat(join(root, '.gitignore'))).isSymbolicLink()).toBe(true)
+      expect(await readFile(target, 'utf8')).toBe('mine/\n')
+      expect(written).not.toContain('.gitignore')
+      expect(written).toContain(VAULT_MARKER_FILE)
+      log.mockRestore()
+    },
+  )
+
   it('keeps a byte order mark when it merges', async () => {
     const root = await tempDir()
     await writeFile(join(root, '.gitignore'), '\uFEFFprivate/\n')
