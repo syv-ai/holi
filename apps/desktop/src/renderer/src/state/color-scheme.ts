@@ -3,7 +3,7 @@ import { MonitorIcon, MoonIcon, SunIcon, type LucideIcon } from 'lucide-react'
 import { useEffect } from 'react'
 import { VAULT_SETTING_DEFAULTS, resolveColorMode, type ColorScheme } from '@holi/shared'
 import { trpc } from '@/lib/trpc'
-import { loadVaultSettingsAtom, vaultSettingsAtom } from './settings'
+import { loadVaultSettingsAtom, reportSettingNotSaved, vaultSettingsAtom } from './settings'
 import { activeRemoteAtom } from './vaults'
 
 export const COLOR_SCHEMES: readonly { value: ColorScheme; label: string; icon: LucideIcon }[] = [
@@ -58,6 +58,8 @@ export const writeColorSchemeAtom = atom(null, async (get, set, scheme: ColorSch
   if (cached !== null && cached.remote === remote) {
     set(vaultSettingsAtom, { remote, settings: { ...cached.settings, colorScheme: scheme } })
   }
-  await trpc.settings.write.mutate({ remote, localJson: JSON.stringify({ colorScheme: scheme }) })
+  await trpc.settings.write
+    .mutate({ remote, localJson: JSON.stringify({ colorScheme: scheme }) })
+    .catch(reportSettingNotSaved)
   await set(loadVaultSettingsAtom, { force: true })
 })

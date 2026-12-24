@@ -262,6 +262,10 @@ interface ParsedFile {
   readable: boolean
 }
 
+export function isSettingsTextReadable(text: string): boolean {
+  return parseFile(text).readable
+}
+
 function parseFile(text: string | null): ParsedFile {
   if (text === null || text.trim() === '') return { data: {}, readable: true }
   try {

@@ -1,5 +1,5 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
   isPluginsFileKey,
   parsePluginSettingsPatch,
@@ -16,6 +16,7 @@ import {
   SETTINGS_LOCAL_FILE,
 } from '@holi/shared'
 import { installedInfos } from '../plugin-host/installed'
+import { updateSettingsFile } from './settings-file'
 
 async function readOrNull(abs: string): Promise<string | null> {
   try {
@@ -45,38 +46,12 @@ export interface VaultSettingsWrite {
   local?: Record<string, unknown>
 }
 
-const settingsWriteQueues = new Map<string, Promise<void>>()
-
-async function mergeInto(
-  abs: string,
+function mergedText(
+  text: string | null,
   patch: Record<string, unknown>,
   target: SettingTarget,
   file: 'app' | 'plugins',
-  beforeWrite?: () => void | Promise<void>,
-): Promise<void> {
-  const previous = settingsWriteQueues.get(abs) ?? Promise.resolve()
-  const write = previous
-    .catch(() => undefined)
-    .then(async () => {
-      await beforeWrite?.()
-      await mergeIntoNow(abs, patch, target, file, beforeWrite)
-    })
-  settingsWriteQueues.set(abs, write)
-  try {
-    await write
-  } finally {
-    if (settingsWriteQueues.get(abs) === write) settingsWriteQueues.delete(abs)
-  }
-}
-
-async function mergeIntoNow(
-  abs: string,
-  patch: Record<string, unknown>,
-  target: SettingTarget,
-  file: 'app' | 'plugins',
-  beforeWrite?: () => void | Promise<void>,
-): Promise<void> {
-  const text = await readFile(abs, 'utf8').catch(() => null)
+): string {
   const existing = parseSettingsText(text)
   const next: Record<string, unknown> = { ...existing, ...patch }
   for (const [key, value] of Object.entries(patch)) {
@@ -106,20 +81,9 @@ async function mergeIntoNow(
     }
   }
 
-  await mkdir(dirname(abs), { recursive: true })
-  const tmp = `${abs}.tmp`
-  const written =
-    file === 'app'
-      ? writeSettingsText(next, target, installedInfos())
-      : writePluginSettingsText(next, target, installedInfos())
-  try {
-    await writeFile(tmp, written, 'utf8')
-    await beforeWrite?.()
-    await rename(tmp, abs)
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(() => {})
-    throw error
-  }
+  return file === 'app'
+    ? writeSettingsText(next, target, installedInfos())
+    : writePluginSettingsText(next, target, installedInfos())
 }
 
 export async function writeVaultSettings(
@@ -143,7 +107,12 @@ export async function writeVaultSettings(
     for (const file of ['app', 'plugins'] as const) {
       if (Object.keys(split[file]).length === 0) continue
       jobs.push(
-        mergeInto(join(root, files[target][file]), split[file], target, file, options.beforeWrite),
+        updateSettingsFile(
+          root,
+          files[target][file],
+          (text) => mergedText(text, split[file], target, file),
+          options.beforeWrite,
+        ),
       )
     }
   }

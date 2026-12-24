@@ -163,6 +163,13 @@ export function parseVaultTheme(text: string): VaultTheme | null {
   return found ? out : null
 }
 
+const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7})(?: |$)/m
+
+export function isThemeTextReadable(text: string): boolean {
+  const withoutComments = text.replace(COMMENTS, '')
+  return !CONFLICT_MARKER.test(withoutComments) && withoutComments.replace(BLOCK, '').trim() === ''
+}
+
 function blockOf(theme: VaultTheme | null, mode: ThemeMode): ThemeBlock {
   const block = theme?.[mode]
   if (block === null || typeof block !== 'object' || Array.isArray(block)) return {}
