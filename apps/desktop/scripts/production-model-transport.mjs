@@ -246,7 +246,11 @@ export async function prepareProductionModelTransport({ port, completion, comple
     (!completion ||
       !['claude', 'codex', 'pi'].includes(completion.provider) ||
       !Array.isArray(completion.turns) ||
-      completion.turns.length !== (completion.provider === 'claude' ? 1 : 2) ||
+      completion.turns.length !==
+        (completion.provider === 'claude' ||
+        (completion.provider === 'pi' && completion.hold === true)
+          ? 1
+          : 2) ||
       completion.turns.some(
         (turn) =>
           !turn ||
