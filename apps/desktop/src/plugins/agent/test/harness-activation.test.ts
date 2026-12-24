@@ -11,7 +11,17 @@ import {
   waitForGone,
 } from './activation-fixture'
 import * as fs from 'node:fs/promises'
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -356,38 +366,91 @@ it('serializes overlapping PTY history updates across activations and drains sto
   await host.stop(B)
   await enter(A)
   await enter(B)
-  expect(await call(A, 'agent.history')).toEqual(
-    expect.arrayContaining([prior, expect.objectContaining({ id: aStarted.sessionId })]),
-  )
-  expect(await call(B, 'agent.history')).toEqual(
-    expect.arrayContaining([prior, expect.objectContaining({ id: bStarted.sessionId })]),
-  )
+  expect(await call(A, 'agent.history')).toEqual({
+    sessions: expect.arrayContaining([prior, expect.objectContaining({ id: aStarted.sessionId })]),
+    gap: null,
+  })
+  expect(await call(B, 'agent.history')).toEqual({
+    sessions: expect.arrayContaining([prior, expect.objectContaining({ id: bStarted.sessionId })]),
+    gap: null,
+  })
 })
 
-it('stops with a session history it cannot read or write, and says in the inbox what is missing', async () => {
+async function historyRig() {
   const userData = await mkdtemp(join(tmpdir(), 'holi-agent-history-'))
-  const { host, enter, call, roots } = await rig(userData)
-  await enter(A)
+  const t = await rig(userData)
   const pi = {
     ...PRESETS.find((preset) => preset.id === 'pi')!,
     command: { bin: process.execPath, args: [] },
   }
-  await call(A, 'agent.harnessSave', { harness: pi })
-  host.setDisplayed(A)
-  expect(await call(A, 'agent.start', { provider: 'pi', prompt: 'Plan the garden' })).toMatchObject(
-    { ok: true },
-  )
-  await mkdir(join(userData, 'agent-pty-history.json'))
+  return {
+    ...t,
+    userData,
+    file: join(userData, 'agent-pty-history.json'),
+    inboxFile: join(t.roots[A], '.holi/state/inbox.local.json'),
+    async startPi(prompt: string) {
+      await t.call(A, 'agent.harnessSave', { harness: pi })
+      t.host.setDisplayed(A)
+      expect(await t.call(A, 'agent.start', { provider: 'pi', prompt })).toMatchObject({ ok: true })
+    },
+  }
+}
+
+it('runs, stops and opens again with a session history it cannot read, and keeps that file', async () => {
+  const { host, enter, call, startPi, file } = await historyRig()
   const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  await enter(A)
+  await startPi('Plan the garden')
+  await mkdir(file)
 
   await host.stop(A)
-
   expect(logged).toHaveBeenCalled()
-  const inbox = JSON.parse(
-    await readFile(join(roots[A], '.holi/state/inbox.local.json'), 'utf8'),
-  ) as { entries: { line: string }[] }
-  expect(inbox.entries).toHaveLength(1)
-  expect(inbox.entries[0]!.line).toContain('Plan the garden')
+
+  await enter(A)
+  expect(await call(A, 'agent.inbox')).toMatchObject({
+    entries: [{ line: expect.stringContaining('Plan the garden') }],
+  })
+  expect(await call(A, 'agent.history')).toEqual({ sessions: [], gap: 'unreadable' })
+  await startPi('Water the beds')
+  const [running] = (await call(A, 'agent.sessions')) as { id: string }[]
+  await call(A, 'agent.stop', { id: running!.id })
+  const ended = [expect.objectContaining({ id: running!.id })]
+  expect(await call(A, 'agent.history')).toEqual({ sessions: ended, gap: 'unreadable' })
+  expect((await stat(file)).isDirectory()).toBe(true)
+
+  await rm(file, { recursive: true })
+  expect(await call(A, 'agent.history')).toEqual({ sessions: ended, gap: null })
+  await host.stop(A)
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ [A]: ended })
+})
+
+it('sets a damaged session history aside, says so and keeps new sessions', async () => {
+  const { host, enter, call, startPi, userData, file } = await historyRig()
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  await writeFile(file, '{"fixture/a": [')
+
+  await enter(A)
+  expect(await call(A, 'agent.history')).toEqual({ sessions: [], gap: 'set-aside' })
+  await startPi('Plan the garden')
+  await host.stop(A)
+
+  const aside = (await readdir(userData)).filter((name) => name.includes('.unreadable-'))
+  expect(aside).toHaveLength(1)
+  expect(await readFile(join(userData, aside[0]!), 'utf8')).toBe('{"fixture/a": [')
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+    [A]: [expect.objectContaining({ provider: 'pi' })],
+  })
+})
+
+it('stops when neither the session history nor the inbox can be written', async () => {
+  const { host, enter, startPi, file, inboxFile } = await historyRig()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await enter(A)
+  await startPi('Plan the garden')
+  await mkdir(file)
+  await mkdir(inboxFile, { recursive: true })
+
+  await expect(host.stop(A)).resolves.toBeUndefined()
 })
 
 it('finalizes busy native sessions discovered during plugin startup', async () => {

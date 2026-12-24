@@ -564,6 +564,53 @@ describe('sessions Holi runs', () => {
     await expect(t.sessions.leave()).resolves.toEqual({ sessions: kept, error: cause })
   })
 
+  const EARLIER: import('../main/claude/listing').SessionSummary = {
+    id: 'p0123456789ab',
+    provider: 'codex',
+    name: 'Earlier work',
+    state: 'idle',
+    startedAt: 1,
+    conversationId: '123e4567-e89b-42d3-a456-426614174000',
+  }
+
+  it('shows a session it could not save above the earlier ones', async () => {
+    const t = setup('pi', {
+      read: async () => [EARLIER],
+      write: () => Promise.reject(new Error('history write failed')),
+    })
+    await t.sessions.past()
+    const started = await t.sessions.start('pi', { prompt: 'New work' }, () => true)
+    if (!started.ok) throw new Error(started.message)
+    await t.sessions.stop(started.sessionId)
+    expect(t.histories.at(-1)).toEqual([
+      expect.objectContaining({ id: started.sessionId }),
+      EARLIER,
+    ])
+  })
+
+  it('does not call a reopened session missing while the history still lists it', async () => {
+    const t = setup('codex', {
+      read: async () => [EARLIER],
+      write: () => Promise.reject(new Error('history write failed')),
+    })
+    expect(await t.sessions.reopen(EARLIER.id, {}, () => true)).toMatchObject({ ok: true })
+    await t.sessions.stop(EARLIER.id)
+    await expect(t.sessions.leave()).resolves.toMatchObject({ sessions: [] })
+  })
+
+  it('does not leave while a history write is still running', async () => {
+    const write = vi
+      .fn<() => Promise<void>>(() => new Promise(() => {}))
+      .mockRejectedValueOnce(new Error('history write failed'))
+    const t = setup('pi', { read: async () => [], write })
+    const started = await t.sessions.start('pi', { prompt: 'New work' }, () => true)
+    if (!started.ok) throw new Error(started.message)
+    await t.sessions.stop(started.sessionId)
+    const leaving = expect(t.sessions.leave()).rejects.toThrow('did not drain')
+    await vi.advanceTimersByTimeAsync(60_000)
+    await leaving
+  })
+
   it('pastes an ask unsent, and stops by ending its terminal', async () => {
     const t = setup()
     const res = await t.sessions.start('codex', {}, () => true)

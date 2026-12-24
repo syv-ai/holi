@@ -47,6 +47,27 @@ export const agentSessionsAtom = atom<AgentSession[]>([])
 
 export const agentHistoryAtom = atom<AgentSession[]>([])
 
+interface AgentHistory {
+  sessions: AgentSession[]
+  gap: 'unreadable' | 'set-aside' | null
+}
+
+/** @public */
+export const historyGapAtom = atom<AgentHistory['gap']>(null)
+
+const setHistoryAtom = atom(null, (_get, set, { sessions, gap }: AgentHistory) => {
+  set(agentHistoryAtom, sessions)
+  set(historyGapAtom, gap)
+})
+
+export const reloadHistoryAtom = atom(null, async (get, set) => {
+  const remote = get(activeRemoteAtom)
+  if (remote === null) return
+  const history = await agentCap.history(remote)
+  if (get(activeRemoteAtom) === remote && get(activeVaultSettingsAtom)?.agentHistory === true)
+    set(setHistoryAtom, history)
+})
+
 export const agentTerminalsAtom = atom<AgentTerminal[]>([])
 
 const activeSessionAtom = atom<AgentSession | null>((get) => {
@@ -141,7 +162,7 @@ export const agentEvents: Readonly<Record<string, PluginEventHandler>> = {
   },
   history: ({ remote, payload }, store) => {
     if (remote === store.get(activeRemoteAtom) && store.get(activeVaultSettingsAtom)?.agentHistory)
-      store.set(agentHistoryAtom, payload as AgentSession[])
+      store.set(setHistoryAtom, payload as AgentHistory)
   },
   terminals: ({ remote, payload }, store) => {
     if (remote === store.get(activeRemoteAtom)) {
@@ -174,15 +195,15 @@ export function agentVault(remote: string, store: PluginStore): () => void {
     historyEnabled = next
     const request = ++historyGeneration
     if (!next) {
-      store.set(agentHistoryAtom, [])
+      store.set(setHistoryAtom, { sessions: [], gap: null })
       return
     }
     const asked = store.get(agentHistoryAtom)
     void agentCap
       .history(remote)
-      .then((list) => {
+      .then((history) => {
         if (current() && request === historyGeneration && store.get(agentHistoryAtom) === asked)
-          store.set(agentHistoryAtom, list)
+          store.set(setHistoryAtom, history)
       })
       .catch((error: unknown) => console.error('[agent] history:', error))
   }
@@ -219,7 +240,7 @@ export function agentVault(remote: string, store: PluginStore): () => void {
     offSessions()
     offTabs()
     store.set(agentSessionsAtom, [])
-    store.set(agentHistoryAtom, [])
+    store.set(setHistoryAtom, { sessions: [], gap: null })
     store.set(agentTerminalsAtom, [])
     store.set(resetTurnReviewAtom)
     store.set(turnReviewOpenAtom, false)

@@ -19,9 +19,10 @@ import { harnessCapabilities } from './harness/capabilities'
 import { isIntegration, parseHarnessFile } from './harness/record'
 import { acquireHarnessRegistry, withPreset } from './harness/registry'
 import { installSignalCommand, registerSignalRoute } from './harness/signal'
-import { agentCapabilities, AGENT_NAMESPACES } from './host/capabilities'
+import { agentCapabilities, AGENT_NAMESPACES, type AgentHistory } from './host/capabilities'
 import { bounded } from './host/bounded'
-import { createPtySessions, parsePastFile, PTY_SESSION_ID } from './host/pty-sessions'
+import { openPastStore } from './host/past-store'
+import { createPtySessions, PTY_SESSION_ID, type HistoryGap } from './host/pty-sessions'
 import { reportUnsavedHistory } from './inbox/unsaved-history'
 import { createFencedSessions, recoverFencedScratch } from './host/fenced'
 import { activationOwnership } from './host/ownership'
@@ -203,6 +204,7 @@ export const agentMain: MainPlugin = {
       let piSessions: SessionSummary[] = []
       let own: SessionSummary[] = []
       let ownPast: SessionSummary[] = []
+      let ownPastGap: HistoryGap | null = null
       let jobRows: SessionSummary[] = []
       const pushHistory = (): void => {
         void trackOwned(
@@ -210,7 +212,10 @@ export const agentMain: MainPlugin = {
             if (ctx.activationSignal.aborted || !(await readVaultSettings(ctx.root)).agentHistory)
               return
             if (!ctx.activationSignal.aborted)
-              ctx.emit(ctx.remote, 'history', [...backgroundPast, ...ownPast])
+              ctx.emit(ctx.remote, 'history', {
+                sessions: [...backgroundPast, ...ownPast],
+                gap: ownPastGap,
+              } satisfies AgentHistory)
           })(),
         ).catch((error: unknown) => console.error('[agent] history:', error))
       }
@@ -271,20 +276,21 @@ export const agentMain: MainPlugin = {
       })
       pi.setVault(ctx.remote, ctx.root)
       activationOwners.push(() => pi.leave())
-      const ptyHistory = jsonFileStore(
-        join(ctx.userData, 'agent-pty-history.json'),
-        parsePastFile,
-        { guard: false },
-      )
+      const inbox = createInbox({
+        store: jsonFileStore(join(ctx.root, INBOX_FILE), parseInbox, { guard: false }),
+        enabled: async () => (await readVaultSettings(ctx.root)).agentInbox,
+        notify: (notice) => {
+          if (!ctx.activationSignal.aborted) return ctx.notify(notice)
+          return false
+        },
+        changed: (view) => {
+          if (!ctx.activationSignal.aborted) ctx.emit(ctx.remote, 'inbox', view)
+        },
+      })
       const ptySessions = createPtySessions({
         vault: { remote: ctx.remote, root: ctx.root },
         activationSignal: ctx.activationSignal,
-        past: {
-          read: async () => (await ptyHistory.read())[ctx.remote] ?? [],
-          write: async (list) => {
-            await ptyHistory.update((all) => ({ ...all, [ctx.remote]: list }))
-          },
-        },
+        past: openPastStore(ctx.userData, ctx.remote),
         providers,
         terminals,
         bracket: (id, edge) => sessions.bracket(id, edge),
@@ -294,13 +300,19 @@ export const agentMain: MainPlugin = {
           own = list
           pushSessions()
         },
-        onPast: (list) => {
+        onPast: (list, gap) => {
           ownPast = list
+          ownPastGap = gap
           void pushHistory()
         },
       })
-      activationOwners.push(() => ptySessions.leave())
+      const leavePtySessions = async (): Promise<void> => {
+        const unsaved = await ptySessions.leave()
+        if (unsaved !== null) await reportUnsavedHistory(unsaved, inbox)
+      }
+      activationOwners.push(leavePtySessions)
       ownPast = await ptySessions.past()
+      ownPastGap = ptySessions.pastGap()
       assertActive()
       pushHistory()
       assertActive()
@@ -332,17 +344,6 @@ export const agentMain: MainPlugin = {
         () => fenced.closing(),
       )
       activationOwners.push(() => fenced.leave())
-      const inbox = createInbox({
-        store: jsonFileStore(join(ctx.root, INBOX_FILE), parseInbox, { guard: false }),
-        enabled: async () => (await readVaultSettings(ctx.root)).agentInbox,
-        notify: (notice) => {
-          if (!ctx.activationSignal.aborted) return ctx.notify(notice)
-          return false
-        },
-        changed: (view) => {
-          if (!ctx.activationSignal.aborted) ctx.emit(ctx.remote, 'inbox', view)
-        },
-      })
       const unproviders = harnesses.subscribe(() => ctx.emit(ctx.remote, 'providers', null))
       activationOwners.push(() => unproviders())
       assertActive()
@@ -562,10 +563,7 @@ export const agentMain: MainPlugin = {
           () => memorySync,
           () => terminals.joinFailedStarts(),
           () => fenced.closing(),
-          async () => {
-            const unsaved = await ptySessions.leave()
-            if (unsaved !== null) await reportUnsavedHistory(unsaved, inbox)
-          },
+          leavePtySessions,
           () => pi.leave(),
           () => fenced.leave(),
           () => jobs.leave(),

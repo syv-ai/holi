@@ -36,9 +36,10 @@ focused.
 "_name_ mentioned you in _title_" with that line, opening the task ([tasks](tasks.md)).
 
 **Sessions missing from History.** When a session Holi ran could not be saved to History before the
-vault was left, the inbox gets an entry with its name and the reason
-([agent-sessions](agent-sessions.md)). It is there the next time the vault opens. With Inbox off, or
-an inbox that cannot be written, only the log has it.
+vault was left, the inbox gets an entry with its name and the reason, unless the history file still
+lists that session from before ([agent-sessions](agent-sessions.md)). The entry is there the next
+time the vault opens, also while the history still cannot be read. With Inbox off, or an inbox that
+cannot be written, only the log has it.
 
 **Quiet rules.** A notice equal to an entry the inbox got in the last five minutes (same title,
 line, path and session) is a repeat and raises nothing. Banners are at least 30 seconds apart: a

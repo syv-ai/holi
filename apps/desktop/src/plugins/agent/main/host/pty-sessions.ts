@@ -21,9 +21,12 @@ export const CONVERSATION_ID =
 const PAST_MAX = 50
 const FENCED_RESULT_MS = 10 * 60_000
 
-interface PastStore {
+export type HistoryGap = 'unreadable' | 'set-aside'
+
+export interface PastStore {
   read(): Promise<SessionSummary[]>
   write(list: SessionSummary[]): Promise<void>
+  setAside?(): boolean
 }
 
 export function parsePastFile(raw: unknown): Record<string, SessionSummary[]> {
@@ -64,7 +67,7 @@ export interface PtySessionsDeps {
   binDir(): string | null
   onChange(list: SessionSummary[]): void
   past?: PastStore
-  onPast?(list: SessionSummary[]): void
+  onPast?(list: SessionSummary[], gap: HistoryGap | null): void
   idleMs?: number
   log?: (msg: string) => void
   activationSignal?: AbortSignal
@@ -88,6 +91,7 @@ export interface Fence {
 export interface PtySessions {
   sessions(): SessionSummary[]
   past(): Promise<SessionSummary[]>
+  pastGap(): HistoryGap | null
   hasPast(id: string): Promise<boolean>
   reopen(id: string, size: Geometry, lease: PresentationLease): Promise<StartResult>
   duplicate(id: string, size: Geometry, lease: PresentationLease): Promise<StartResult>
@@ -210,17 +214,36 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
   const pastStore = deps.past ?? memoryPast
   let pastQueue: Promise<unknown> = Promise.resolve()
   let storedPast: SessionSummary[] | undefined
+  let pastUnreadable = false
   let lastPastPushed: string | undefined
   const pendingPast: PastChange[] = []
   const withPending = (rows: SessionSummary[]): SessionSummary[] =>
     pendingPast.reduce((changed, { apply }) => apply(changed), rows)
+  const pastGap = (): HistoryGap | null =>
+    pastUnreadable ? 'unreadable' : pastStore.setAside?.() === true ? 'set-aside' : null
   function pushPast(): void {
-    if (storedPast === undefined) return
-    const visible = withPending(storedPast).filter(({ id }) => !sessions.has(id))
-    const encoded = JSON.stringify(visible)
+    if (storedPast === undefined && !pastUnreadable) return
+    const visible = withPending(storedPast ?? []).filter(({ id }) => !sessions.has(id))
+    const gap = pastGap()
+    const encoded = JSON.stringify([visible, gap])
     if (encoded === lastPastPushed) return
-    deps.onPast?.(visible)
+    deps.onPast?.(visible, gap)
     lastPastPushed = encoded
+  }
+  async function readPast(): Promise<SessionSummary[]> {
+    const wasUnreadable = pastUnreadable
+    let rows: SessionSummary[]
+    try {
+      rows = await bounded(pastStore.read(), 'PTY history read')
+      storedPast ??= rows
+      pastUnreadable = false
+    } catch (err) {
+      log(`closed sessions: ${String(err)}`)
+      rows = storedPast ?? []
+      pastUnreadable = storedPast === undefined
+    }
+    if (pastUnreadable !== wasUnreadable) pushPast()
+    return rows
   }
   const flushPast = (): Promise<void> => {
     const next = pastQueue.then(async () => {
@@ -230,6 +253,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       await pastStore.write(rows)
       pendingPast.splice(0, batch.length)
       storedPast = rows
+      pastUnreadable = false
     })
     pastQueue = next.catch((err: unknown) => {
       log(`closed sessions: ${String(err)}`)
@@ -249,9 +273,13 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       'PTY history retry',
     )
     if (failure === null) return null
-    const sessions = new Map<string, SessionSummary>()
-    for (const { closed } of pendingPast) if (closed !== undefined) sessions.set(closed.id, closed)
-    return { sessions: [...sessions.values()], error: failure.error }
+    const kept = await bounded(pastStore.read(), 'PTY history read').catch(() => [])
+    const listed = new Set(kept.map(({ id, conversationId }) => `${id} ${conversationId}`))
+    const unsaved = new Map<string, SessionSummary>()
+    for (const { closed } of pendingPast)
+      if (closed !== undefined && !listed.has(`${closed.id} ${closed.conversationId}`))
+        unsaved.set(closed.id, closed)
+    return { sessions: [...unsaved.values()], error: failure.error }
   }
 
   const reopening = new Set<string>()
@@ -902,10 +930,10 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         'PTY history persistence',
       )
       const open = new Set(sessions.keys())
-      const rows = await bounded(pastStore.read(), 'PTY history read')
-      storedPast ??= rows
+      const rows = await readPast()
       return withPending(rows).filter((p) => !open.has(p.id))
     },
+    pastGap,
     async hasPast(id) {
       return (await api.past()).some((p) => p.id === id)
     },
