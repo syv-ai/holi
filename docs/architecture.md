@@ -685,6 +685,11 @@ bounded tool declarations as metadata and returns only fixed synthetic text; it 
 execute declarations. Its process/profile containment remains the execution security
 boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
+How a job's program ended, and whether its files were copied back, decides the job's outcome. The
+turn is recorded after that, and on macOS and Linux a late or failed record neither fails the run
+nor holds leaving the vault. See
+[ADR 0076](adr/0076-how-its-program-ended-decides-a-jobs-outcome.md).
+
 Holi's memory commands and a Holi's page refuse a `SOUL.md`, `MEMORY.md` or note over 256 KB and
 write no text over it, measured after redaction; the refusal names the file by its
 vault-relative path. A soul that cannot be read lists that Holi as invalid with the reason and

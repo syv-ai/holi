@@ -1264,8 +1264,8 @@ describe('a job in the vault', () => {
     },
   )
 
-  it.each(['timeout', 'stop joins timeout', 'rejection'] as const)(
-    'retains natural managed history %s',
+  it.each(['never', 'late', 'stopped meanwhile', 'rejected'] as const)(
+    'finishes a completed run with its answer when its history write is %s',
     async (mode) => {
       const root = await temp('holi-job-vault-')
       const userData = await temp('holi-job-data-')
@@ -1275,39 +1275,45 @@ describe('a job in the vault', () => {
       const stdout = new PassThrough()
       const drain = vi.fn(async () => {})
       const child = Object.assign(new ChildProcess(), { stdout, [ownedProcessDrain]: { drain } })
+      const spawn = vi.fn(() => child)
       const managed = createManagedTurnBrackets()
-      const historyError = new Error('original history rejection')
       let releaseHistory!: () => void
       let startedHistory!: () => void
       const entered = new Promise<void>((resolve) => (startedHistory = resolve))
       const hold = new Promise<void>((resolve) => (releaseHistory = resolve))
+      const appended: string[] = []
       const onTurnEnd = vi.fn()
+      const resume = vi.fn()
       const coordinator = createTurnCoordinator({
         vault: () => ({
           root,
           head: async () => 'base',
           commitNow: async () => 'end',
-          pauseSync: () => () => {},
+          pauseSync: () => resume,
           claimManagedTurn: managed.claimManagedTurn,
         }),
         turnLogFor: () => ({
           list: async () => [],
-          append: async () => {
+          append: async (record) => {
             startedHistory()
             await hold
-            if (mode === 'rejection') throw historyError
+            if (mode === 'rejected') throw new Error('disk full')
+            appended.push(record.sessionId!)
           },
         }),
         onTurnEnd,
         log: () => {},
       })
+      const states: string[] = []
       const jobs = createJobs({
         vault,
         scratchRoot,
         ...(ownership && { ownership }),
-        spawn: () => child,
+        spawn,
         beginManagedTurn: (id) => managed.begin(id, (id, edge) => coordinator[edge](id)),
-        onChange: () => {},
+        onChange: ([row]) => {
+          if (row !== undefined) states.push(row.outcome ?? row.state)
+        },
         log: () => {},
       })
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -1316,42 +1322,51 @@ describe('a job in the vault', () => {
           provider: scripted('/fixture/job'),
           name: 'fixture',
           prompt: 'go',
-          allow: [],
+          allow: ['Edit(tilbud/**)'],
         })
         if (!started.ok) throw new Error(started.message)
         const id = started.sessionId
         const eof = new Promise<void>((resolve) => stdout.once('end', resolve))
-        stdout.end('{"type":"turn.completed"}\n')
+        stdout.end(
+          [
+            { type: 'item.completed', item: { type: 'agent_message', text: 'The answer.' } },
+            { type: 'turn.completed' },
+          ]
+            .map((line) => `${JSON.stringify(line)}\n`)
+            .join(''),
+        )
         await eof
         child.emit('exit', 0, null)
         child.emit('close', 0, null)
         await entered
+        expect(resume).toHaveBeenCalledOnce()
         await vi.advanceTimersByTimeAsync(4_999)
         expect(jobs.sessions()[0]).toMatchObject({ state: 'working' })
-        const stopping =
-          mode === 'stop joins timeout' ? jobs.stop(id).catch((error: unknown) => error) : undefined
-        if (mode === 'rejection') releaseHistory()
+        const stopping = mode === 'stopped meanwhile' ? jobs.stop(id) : undefined
+        if (mode === 'rejected') releaseHistory()
         await vi.advanceTimersByTimeAsync(1)
-        const message =
-          mode === 'rejection' ? historyError.message : /Finalization of job.*timed out/
-        expect(jobs.sessions()[0]).toMatchObject({
-          state: 'idle',
-          outcome: 'failed',
-          error: expect.stringMatching(message),
-        })
-        const failure = await jobs.stop(id).catch((error: unknown) => error)
-        if (stopping !== undefined) expect(await stopping).toBe(failure)
-        if (mode === 'rejection') expect(failure).toBe(historyError)
-        await expect(jobs.stop(id)).rejects.toBe(failure)
-        await expect(jobs.leave()).rejects.toMatchObject({ errors: [failure] })
+        if (stopping !== undefined) await expect(stopping).resolves.toEqual({ ok: true })
+        const row = jobs.sessions()[0]
+        expect(row).toMatchObject({ id, state: 'idle', outcome: 'completed' })
+        expect(row).not.toHaveProperty('error')
+        expect('message' in row!).toBe(mode === 'rejected')
+        expect(jobs.reply(id)).toBe('The answer.')
+        expect(onTurnEnd.mock.calls).toEqual([[id]])
+        if (ownership)
+          expect(await readFile(join(scratchRoot, `${id}.turn`), 'utf8')).toContain('SETTLED')
+        if (mode === 'late') {
+          releaseHistory()
+          await vi.advanceTimersByTimeAsync(0)
+          expect(appended).toEqual([id])
+          expect(jobs.sessions()[0]).toEqual(row)
+        }
+        await jobs.leave()
+        await coordinator.drain()
         releaseHistory()
         await vi.advanceTimersByTimeAsync(0)
-        expect(onTurnEnd).not.toHaveBeenCalled()
-        expect(jobs.sessions()[0]).toMatchObject({ id, outcome: 'failed' })
-        if (ownership)
-          expect(await readFile(join(scratchRoot, `${id}.turn`), 'utf8')).toContain('FINALIZING')
-        await expect(jobs.stop(id)).rejects.toBe(failure)
-        await expect(jobs.leave()).rejects.toMatchObject({ errors: [failure] })
+        expect(onTurnEnd).toHaveBeenCalledOnce()
+        expect(states).toEqual(['working', 'completed'])
+        expect(spawn).toHaveBeenCalledOnce()
       } finally {
         releaseHistory()
         stdout.destroy()

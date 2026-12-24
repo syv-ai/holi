@@ -128,8 +128,10 @@ on `provider` or else this machine's `agentProvider`, and one of two bounds.
   `sandbox_workspace_write.writable_roots` the rest (read-only with none), and the prompt says
   where the vault is, since every path in it is the vault's. Nothing is copied: the writable
   folders are its bound. Its turns go through the vault's turn bracket, so sync pauses and each
-  turn is recorded under the job's id. A Claude-specific `model` is not passed to
-  another agent.
+  turn is recorded under the job's id. The job waits for that record at most five seconds from the
+  end of its program, and on macOS and Linux finishes the same way when it is late or fails; a
+  failed one is named in the `message` of a completed run that may write. A Claude-specific `model`
+  is not passed to another agent.
 
 **Bounded replies for plugin callers.** `agent.job` also accepts Claude Code with
 `tools: 'none'` and an empty read/write scope. This is a separate `claude --print`
@@ -164,8 +166,8 @@ process exits, what it left running in its process group is killed, before anyth
 back or the next turn starts. A failure says why: the turn's own reason, else the last line Codex
 printed. A job is a session in the one list, named `j` and twelve hex digits, working while a turn
 runs or its writes are copied back, then idle for ten minutes with its `outcome` (`completed` or
-`failed`, as a Pi run's), why it failed as its `error` and what a completed one left out as its
-`message`, and its `usage.total` (input and output tokens, summed over its turns, the field a Pi
+`failed`, as a Pi run's), why it failed as its `error`, what a completed one left out or could not
+record as its `message`, and its `usage.total` (input and output tokens, summed over its turns, the field a Pi
 run reports too) when Codex reported them: a count,
 never a share of a context window, shown beside the model on its row. It has no terminal, so
 Open, Restart and Duplicate are refused in words. **A message** (`agent.message`) to a job in the
@@ -655,7 +657,10 @@ counts "changed since your last turn" from it when its `Stop` hook has saved no 
 conversation yet ([agent-config.md](agent-config.md)), but only the
 session's latest such one is kept, and the chip skips it. A chip under a session's window says
 `Claude changed N files` and opens a review with per-hunk accept and reject, saved as one new
-commit per file. An overlapped turn says so; an unreachable range says its history is gone.
+commit per file. An overlapped turn says so; an unreachable range says its history is gone. A turn
+that starts before a finished job's turn is recorded takes over that turn's start in the same job,
+and in another session is marked overlapped when it started on unsaved changes
+([ADR 0076](../adr/0076-how-its-program-ended-decides-a-jobs-outcome.md)).
 
 **Merge resolver.** "Ask Claude to reconcile" re-runs the merge without aborting and starts a
 session whose first turn names the conflicted paths. The agent resolves and commits the merge in
