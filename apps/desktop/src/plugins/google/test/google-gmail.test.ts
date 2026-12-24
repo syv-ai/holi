@@ -225,6 +225,19 @@ describe('htmlToText', () => {
     )
   })
 
+  it.each([
+    ['beyond what exists', '&#9999999999;', '\ufffd'],
+    ['one past the last', '&#1114112;', '\ufffd'],
+    ['the last', '&#1114111;', '\u{10ffff}'],
+    ['too long for a number', `&#${'9'.repeat(400)};`, '\ufffd'],
+    ['zero', '&#0;', '\ufffd'],
+    ['half a surrogate pair', '&#55357;', '\ufffd'],
+    ['from Windows-1252', '&#146;', '\u2019'],
+    ['an ordinary one', '&#128512;', '\u{1f600}'],
+  ])('reads a character code as a browser does: %s', (_, code, character) => {
+    expect(htmlToText(`<p>a${code}b</p>`)).toBe(`a${character}b`)
+  })
+
   it('strips tags without executing anything — it is a formatter, not a sanitizer', () => {
     expect(htmlToText('<img src=x onerror=alert(1)><b>bold</b>')).toBe('bold')
   })
