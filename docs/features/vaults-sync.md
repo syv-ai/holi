@@ -46,7 +46,7 @@ Default-only sync and safe refusal are recorded in [the default-branch decision]
 
 - Holi never adopts a checkout the user made elsewhere. Autosave in a tree with WIP branches destroys work.
 - Sync follows only the verified repository default branch; detached, non-default or mid-merge checkouts pause and remain usable. Cold migration refuses unsafe state without modifying work.
-- The working tree is clean between commits, apart from held-back files and the time `.gitignore` stops autosave. That is what lets a pull merge; while `.gitignore` stops autosave, a pull only fast-forwards.
+- The working tree is clean between commits, apart from held-back files and the time `.gitignore` stops autosave. A pull goes on around those two, and is refused where it meets one.
 - A transform never blocks a commit: a throw is logged and the commit proceeds; three failures in a row disable it for the session. The size guard is the one veto, because an oversized blob pushed once is in everyone's history forever.
 - Settings say which transforms run, never what one is. The script ships in the binary and lives in `.git/hooks/`, which nothing can push.
 - The sync state never says up to date when it is not.
