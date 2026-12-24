@@ -1,7 +1,7 @@
-# 0053: An unreadable approvals file is set aside by the shared store
+# 0053: An unreadable machine file is set aside by the shared store
 
 - Status: Proposed
-- Date: 2026-12-22
+- Date: 2026-12-22, amended 2026-12-24 (the guard is the store's default)
 
 ## Context
 
@@ -19,11 +19,15 @@ Scheduled Gmail send already decided this for its own file
 ([ADR 0046](0046-machine-local-scheduled-send.md)): an unreadable file is set aside and kept, a
 file from a newer Holi is left alone. It does so with code of its own around the store.
 
-The store's other callers fall in three groups. Some refuse a file they cannot read and never
+This record first guarded those two files only, for callers that asked. The other files kept
+replacing what they could not read ([issue 1453](https://github.com/syv-ai/holi/issues/1453)), so it
+was amended to guard every caller that does not opt out.
+
+The store's other callers fell in three groups. Some refuse a file they cannot read and never
 write over it: mail markers, the invitation journal, reminder receipts, commit provenance,
 subscriptions, the vault's `.claude/settings.json`. The agent harness file reads as empty with a
 note that it was unreadable, and every write is refused until the file is fixed or reset. The
-rest read it as empty and replace it at the next write: the vault registry, a vault's Google
+rest read it as empty and replaced it at the next write: the vault registry, a vault's Google
 accounts, community plugin installs and consents, app grants, hook allowances, meeting profiles,
 the speech service, the agent's inbox, session history and turn log, link previews, the browser
 zoom, update preferences.
@@ -42,9 +46,17 @@ lock.
   read of the schedule wait for a save that has started, which an account change during a save
   depends on. The guard does not give that order, the file decides whether real mail is sent, and
   the move is not needed for these two files.
-- Who is guarded: every caller of the store, or the callers that ask. Caches lose nothing when
-  they start over, and the callers that refuse a bad file chose not to start empty. One default
-  for all would change what every other file does in a fix for two.
+- Who is guarded: the callers that ask, or every caller that does not opt out. The first was
+  built for the two approval files, and it left the vault registry, Google accounts, installs and
+  consents replacing what they could not read, because nothing made their authors ask. With the
+  second, a new file is safe before anyone thinks of it, and a caller for which starting over is
+  right, or whose parser refuses a bad file itself, says so where it opens the store.
+- A file that holds a list (the vault registry, community installs): wrap it in an object, or tell
+  the guard. Wrapping changes the format, and an older build would read the wrapped registry as no
+  vaults and replace it. A `holds` of `'list'` says what a valid file is and changes no file. A
+  list cannot carry a version, so a later format of such a file has to be an object with one.
+- A file Holi may not read just now (no permission, busy): treat it as damaged, or fail. Its
+  content is as likely good as not, so it is neither moved nor replaced.
 - What a newer file is: any shape the parser does not know, or a top-level `version` above the
   caller's own. An unknown shape cannot be told from damage, so only a declared version can say
   "newer". Holi writes a version as a number, so a `version` of any other type is not one: the
@@ -71,9 +83,12 @@ lock.
 
 ## Decision
 
-`jsonFileStore` takes an optional `guard: { version, onSetAside }`. A guarded store holds a JSON
-object. When its file exists and is not one (empty, not JSON, an array, a bare value), or its
-parser throws `JsonFileUnreadableError`, the store renames the file to
+`jsonFileStore` guards every file unless its caller passes `guard: false`. The guard is
+`{ version, holds, onSetAside }`, each with a default: version 1, an `'object'`, and one line to
+main's console, which the bottom panel's Logs shows. A guarded store holds a JSON object, or a list
+when `holds` is `'list'`. When its file exists and is not what it holds (empty, not JSON, a bare
+value, a list for an object or the reverse), or its parser throws `JsonFileUnreadableError`, the
+store renames the file to
 `<name>.unreadable-<time>-<random id>` in the same folder, calls `onSetAside` with that path and
 reads once more. The caller's parser says what a missing file means, as before. A reader that
 meets damage does not rename: it joins the store's per-file write queue, and there the file is
@@ -82,11 +97,28 @@ aside once, and a good file written in between is never moved away. If the secon
 refused as well, the read fails; the store does not try again. A byte order mark at the start
 of a guarded file is skipped. Files set aside are kept; nothing reads them back or removes them.
 
-When the object's top-level `version` is a number above the guard's, the file is from a newer
-Holi: reads and updates reject with `JsonFileUnreadableError` (`reason: 'newer'`) and the file is
-not touched. When a damaged file cannot be set aside (the folder cannot be written), they reject
+When the file is an object whose top-level `version` is a number above the guard's, it is from a
+newer Holi, also where the guard holds a list: reads and updates reject with
+`JsonFileUnreadableError` (`reason: 'newer'`) and the file is not touched. When a damaged file cannot be set aside (the folder cannot be written), they reject
 with `reason: 'stuck'` and the file is not touched either. A damaged file that is gone when the
-rename runs is read as missing.
+rename runs is read as missing. Any other failure to read the file, such as a missing permission,
+is passed on as it is: the read or update rejects and the file is not touched.
+
+Consent fails closed in each of these cases. A file set aside reads as no approvals, and one that
+cannot be read rejects, so nothing is taken as approved. Removing a community plugin forgets its
+consent before its install, so a consent that cannot be forgotten leaves the plugin installed
+rather than approved for its next install.
+
+These callers pass `guard: false`:
+
+- Their parser refuses a bad file, or marks it unreadable, and it is never written over: mail
+  markers, the invitation journal, reminder receipts, commit provenance, subscriptions and seen
+  revisions, the agent harness file, and the vault's `.claude/settings.json`, which is the person's
+  own file.
+- Scheduled send, which has its own copy of the rule.
+- Starting over costs little: link previews, the browser zoom, the turn log and the past agent
+  sessions, and update preferences. A newer file must not stop the last two: past sessions are read
+  as the agent starts, and the updater is the way to the Holi that can read the file.
 
 `holis.json` and `schedules.json` are guarded at version 1 (`holis/main/store.ts`,
 `automations/main/store.ts`). Neither writes a version: a file without one is version 1, so what
@@ -103,15 +135,21 @@ Scheduled send keeps its own copy of the rule for now. Moving it is a change of 
 reviewed alone.
 
 Both plugins write one line to the activity log when a file is set aside (`ctx.log`, level
-`warn`, the path of the file set aside as the detail). Neither shows anything else.
+`warn`, the path of the file set aside as the detail). Every other guarded file gets the store's
+own line in the Logs. Nothing else is shown.
 
 ## Consequences
 
 After a file is set aside, every Holi on this machine needs approval again, or every automation
-is off until it is turned on again, in every vault, and the run history shown starts empty. The
-activity log line is the only notice. It lands in the vault that was active when the file was
-read, and the log is a ring of 2000 lines in memory, shown in the bottom panel's Output and gone when Holi
-quits. After a restart only the `.unreadable-` file in the app data folder tells what happened.
+is off until it is turned on again, in every vault, and the run history shown starts empty. For the
+other files the person adds each vault again (a clone still at its place is adopted, not cloned),
+connects Google to each vault again, installs or allows community plugins again, approves apps and
+allows a vault's hooks again, or finds the default meeting profile, the default speech service or
+an empty agent inbox.
+
+A log line is the only notice. For the two approval files it lands in the activity log of the vault
+that was active when the file was read, and for the others in the Logs. Both logs are rings in
+memory, shown in the bottom panel and gone when Holi quits. After a restart only the `.unreadable-` file in the app data folder tells what happened.
 Getting the old approvals back means repairing that file by hand and putting it back while Holi
 is closed.
 
@@ -121,8 +159,11 @@ A damaged file is now set aside at the first read, such as listing the Holis, wh
 be replaced at the first write.
 
 A newer or stuck file makes every call that reads it fail with `UNAVAILABLE`: the Holis and
-automations lists do not load, nothing is approved, removed or run. The scheduler logs the
-failed check on each of its ticks.
+automations lists do not load, nothing is approved, removed or run. The scheduler checks on each of
+its ticks and logs a failure once, until its reason changes or a check passes. The other
+guarded files fail their reads and writes too, with the store's own message. A vault registry that is damaged and cannot
+be set aside leaves the window on its loading screen, where it used to offer a first vault. Holi still
+quits then: no vault was opened, so there is nothing to save.
 
 An older build opens what this build writes as before. It knows nothing of the files set aside
 and leaves them. It still replaces a damaged or newer file at its next write.
@@ -131,11 +172,8 @@ The guard covers the document, not its entries. An entry inside a readable file 
 does not recognise (a vault that is not an object, a run without its fields) is still dropped at
 the next write.
 
-The store's other callers are unchanged, scheduled send included. Those that read an unreadable
-file as empty still replace it; the ones that hold consent (app grants, community plugin
-consents, a vault's Google accounts) are candidates for the same guard. The vault registry is
-not, as the guard stands: its file is a list, and the guard sets any list aside, so it would
-have to allow a list first.
+Files main reads and writes without the store are not covered. Saved PDF signatures, the speech key
+and the GitHub sign-in still read a file they cannot use as empty and replace it at the next save.
 
 A parsed handle with `cache: true` does not see a file damaged behind its back, as it does not
 see any other edit made outside the store.

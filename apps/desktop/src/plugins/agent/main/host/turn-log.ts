@@ -28,9 +28,13 @@ function isRecord(value: unknown): value is TurnRecord {
 }
 
 export function openTurnLog(vaultRoot: string): TurnLog {
-  const store = jsonFileStore<TurnRecord[]>(join(vaultRoot, TURNS_FILE), (raw) => {
-    return Array.isArray(raw) ? raw.filter(isRecord).slice(0, CAP) : []
-  })
+  const store = jsonFileStore<TurnRecord[]>(
+    join(vaultRoot, TURNS_FILE),
+    (raw) => {
+      return Array.isArray(raw) ? raw.filter(isRecord).slice(0, CAP) : []
+    },
+    { guard: false },
+  )
 
   const list = async (): Promise<TurnRecord[]> => {
     try {

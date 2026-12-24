@@ -22,8 +22,12 @@ export class JsonFileUnreadableError extends Error {
 
 interface JsonFileGuard {
   version: number
+  holds: 'object' | 'list'
   onSetAside(aside: string): void
 }
+
+const isObject = (raw: unknown): raw is Record<string, unknown> =>
+  raw !== null && typeof raw === 'object' && !Array.isArray(raw)
 
 interface FileState {
   tail: Promise<void>
@@ -54,11 +58,22 @@ export interface JsonFileStore<T> {
 export function jsonFileStore<T>(
   path: string,
   parse: (raw: unknown, text: string | null) => T,
-  options: { cache?: boolean; mode?: number; guard?: JsonFileGuard } = {},
+  options: { cache?: boolean; mode?: number; guard?: Partial<JsonFileGuard> | false } = {},
 ): JsonFileStore<T> {
   const filename = resolve(path)
   const state = stateFor(filename)
-  const guard = options.guard
+  const guard: JsonFileGuard | null =
+    options.guard === false
+      ? null
+      : {
+          version: 1,
+          holds: 'object',
+          onSetAside: (aside) =>
+            console.warn(
+              `[storage] ${basename(filename)} could not be read and was set aside. Holi starts without it.\n${aside}`,
+            ),
+          ...options.guard,
+        }
   let cached: { value: T; writes: number } | null = null
 
   const enqueue = <R>(run: () => Promise<R>): Promise<R> => {
@@ -80,20 +95,19 @@ export function jsonFileStore<T>(
     let raw: unknown = null
     if (text !== null) {
       try {
-        raw = JSON.parse(guard === undefined ? text : text.replace(/^\uFEFF/, ''))
+        raw = JSON.parse(guard === null ? text : text.replace(/^\uFEFF/, ''))
       } catch {
         raw = null
       }
     }
-    if (guard !== undefined && text !== null) {
-      if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
-        throw new JsonFileUnreadableError()
-      const version = (raw as { version?: unknown }).version
-      if (typeof version === 'number' && version > guard.version)
+    if (guard !== null && text !== null) {
+      if (isObject(raw) && typeof raw.version === 'number' && raw.version > guard.version)
         throw new JsonFileUnreadableError(
           'newer',
           `${basename(filename)} was written by a newer Holi and is left as it is`,
         )
+      if (!(guard.holds === 'list' ? Array.isArray(raw) : isObject(raw)))
+        throw new JsonFileUnreadableError()
     }
     return parse(raw, text)
   }
@@ -124,7 +138,7 @@ export function jsonFileStore<T>(
       return decode(text)
     } catch (error) {
       const damaged = error instanceof JsonFileUnreadableError && error.reason === 'damaged'
-      if (guard === undefined || !damaged) throw error
+      if (guard === null || !damaged) throw error
       if (!queued) return enqueue(() => load(true))
       if (text !== null) await setAside(guard.onSetAside)
       return decode(await readText())

@@ -1363,7 +1363,11 @@ async function main(): Promise<void> {
             closeTerminals: () => terminals.closeAll(),
             disposeUpdater: () => updater.dispose(),
             settleVault: async () => {
-              for (const { remote } of await registry.list()) {
+              const entries = await registry.list().catch((error: unknown) => {
+                console.error('[quit] the vault list cannot be read:', error)
+                return []
+              })
+              for (const { remote } of entries) {
                 await settleVaultForQuit(host.get(remote))
               }
             },

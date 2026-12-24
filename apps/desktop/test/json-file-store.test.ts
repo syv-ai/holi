@@ -52,8 +52,8 @@ const record = (raw: unknown): Record<string, number> =>
     : {}
 
 describe('jsonFileStore', () => {
-  it('reads a missing or corrupt file as parse(null)', async () => {
-    const store = jsonFileStore(path, record)
+  it('gives a parser that does without the guard null for a missing or corrupt file', async () => {
+    const store = jsonFileStore(path, record, { guard: false })
     expect(await store.read()).toEqual({})
     await store.update((c) => ({ ...c, a: 1 }))
     await writeFile(path, '{ not json')
@@ -272,6 +272,72 @@ describe('a guarded jsonFileStore', () => {
     expect(await store.read()).toEqual({})
     expect(await asides()).toEqual(setAside)
     expect(setAside).toHaveLength(1)
+  })
+
+  it('guards a store that asks for nothing, and logs where the file went', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      await writeFile(path, '{ "kept": 1')
+
+      await jsonFileStore(path, record).update((current) => ({ ...current, added: 2 }))
+
+      const [aside] = await asides()
+      expect(await readFile(aside!, 'utf8')).toBe('{ "kept": 1')
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(aside!))
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('leaves a good file it may not read where it is, and refuses to write over it', async () => {
+    await writeFile(path, '{"kept":1}')
+    await chmod(path, 0o000)
+    const store = guarded()
+    try {
+      await expect(store.read()).rejects.toMatchObject({ code: 'EACCES' })
+      await expect(store.update(() => ({ added: 2 }))).rejects.toMatchObject({ code: 'EACCES' })
+    } finally {
+      await chmod(path, 0o600)
+    }
+
+    expect(await store.read()).toEqual({ kept: 1 })
+    expect(await asides()).toEqual([])
+    expect(setAside).toEqual([])
+  })
+
+  describe('that holds a list', () => {
+    const list = () =>
+      jsonFileStore(path, (raw) => (Array.isArray(raw) ? (raw as number[]) : []), {
+        guard: { version: 1, holds: 'list', onSetAside: (aside) => setAside.push(aside) },
+      })
+
+    it('reads a list as it is', async () => {
+      await writeFile(path, '[1]')
+      expect(await list().update((current) => [...current, 2])).toEqual([1, 2])
+      expect(setAside).toEqual([])
+    })
+
+    it.each(['[1', 'null', '{"kept":1}', '{"version":1}'])(
+      'sets a file that is not one aside before it writes: %s',
+      async (damaged) => {
+        await writeFile(path, damaged)
+
+        expect(await list().update((current) => [...current, 2])).toEqual([2])
+
+        expect(setAside).toHaveLength(1)
+        expect(await readFile(setAside[0]!, 'utf8')).toBe(damaged)
+      },
+    )
+
+    it('leaves a newer file alone when the newer format is an object', async () => {
+      const newer = JSON.stringify({ version: 2, items: [1] })
+      await writeFile(path, newer)
+
+      await expect(list().update(() => [2])).rejects.toMatchObject({ reason: 'newer' })
+
+      expect(await readFile(path, 'utf8')).toBe(newer)
+      expect(setAside).toEqual([])
+    })
   })
 
   it('reads a missing file as empty and a file of its own version as it is', async () => {

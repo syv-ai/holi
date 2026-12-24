@@ -5,6 +5,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   readlink,
   rename,
@@ -340,6 +341,48 @@ describe('installing', () => {
     await call('community.remove', { id: 'prezzi' })
     const [row] = await listPlugins(vault, setup().deps)
     expect(row).toMatchObject({ status: 'not-installed', pin: { commit } })
+  })
+})
+
+describe('damaged records', () => {
+  const installPrezzi = async (call: ReturnType<typeof setup>['call']) => {
+    const row = await call('community.install', {
+      repo: 'syv-ai/prezzi',
+      path: '',
+      version: '0.1.0',
+    })
+    return (row.install as { commit: string }).commit
+  }
+
+  test('a damaged list of installs is kept when a plugin is installed', async () => {
+    await makeRepo()
+    const path = join(userData, 'plugins', 'installed.json')
+    await mkdir(join(userData, 'plugins'), { recursive: true })
+    await writeFile(path, '[{ "id": "notes"')
+
+    await installPrezzi(setup().call)
+
+    expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject([{ id: 'prezzi' }])
+    const [aside] = (await readdir(join(userData, 'plugins'))).filter((name) =>
+      name.startsWith('installed.json.'),
+    )
+    expect(await readFile(join(userData, 'plugins', aside!), 'utf8')).toBe('[{ "id": "notes"')
+  })
+
+  test('a plugin stays installed when what it was allowed cannot be forgotten', async () => {
+    await makeRepo()
+    const { call, deps } = setup()
+    const commit = await installPrezzi(call)
+    await call('community.consent', { id: 'prezzi', commit })
+    const path = join(userData, 'plugin-consent.json')
+    const newer = JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), version: 2 })
+    await writeFile(path, newer)
+
+    await expect(call('community.remove', { id: 'prezzi' })).rejects.toThrow()
+
+    await expect(deps.consent.has('prezzi', commit)).rejects.toMatchObject({ reason: 'newer' })
+    expect(await deps.store.get('prezzi')).not.toBeNull()
+    expect(await readFile(path, 'utf8')).toBe(newer)
   })
 })
 

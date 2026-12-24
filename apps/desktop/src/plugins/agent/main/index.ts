@@ -64,7 +64,7 @@ export const agentMain: MainPlugin = {
     }
     const harnessFile = join(ctx.userData, 'agent-harnesses.json')
     const harnesses = await acquireHarnessRegistry(resolve(harnessFile), {
-      store: jsonFileStore(harnessFile, parseHarnessFile),
+      store: jsonFileStore(harnessFile, parseHarnessFile, { guard: false }),
       keepBad: () =>
         copyFile(harnessFile, `${harnessFile}.bad`).catch((err: NodeJS.ErrnoException) => {
           if (err.code !== 'ENOENT') throw err
@@ -257,7 +257,11 @@ export const agentMain: MainPlugin = {
       })
       pi.setVault(ctx.remote, ctx.root)
       activationOwners.push(() => pi.leave())
-      const ptyHistory = jsonFileStore(join(ctx.userData, 'agent-pty-history.json'), parsePastFile)
+      const ptyHistory = jsonFileStore(
+        join(ctx.userData, 'agent-pty-history.json'),
+        parsePastFile,
+        { guard: false },
+      )
       const ptySessions = createPtySessions({
         vault: { remote: ctx.remote, root: ctx.root },
         activationSignal: ctx.activationSignal,
