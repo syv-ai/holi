@@ -1105,7 +1105,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const staged = await listGit(['diff', '--cached', '--name-only', '-z'], opts)
     if (staged.length > 0) {
       throw new PullRefusedError(
-        `cannot reconcile while files are staged in git: ${named(staged)}. Commit them, or unstage them with "git restore --staged ."`,
+        `cannot reconcile while files are staged in git: ${named(staged)}. Unstage them with "git restore --staged ."`,
       )
     }
     return moveTree(move, () =>
@@ -1160,8 +1160,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
     await writeGitFile(MOVE_FILE, JSON.stringify(move))
     let failure: unknown = null
+    let gitSays = ''
     try {
       const outcome = await act()
+      gitSays = outcome.stderr.split('\n')[0]!.replace(/^(?:error|fatal): /, '')
       if (outcome.ok) {
         await removeGitFile(MOVE_FILE)
         return null
@@ -1177,6 +1179,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     await settleMove()
     if (failure !== null) throw failure
     if (!(await fits(move))) return refusal()
+    if (unmoved.length === 0 || unmoved.length === changes.length)
+      throw new PullRefusedError(`cannot pull: ${gitSays || 'git stopped without a reason'}`)
     throw new PullRefusedError(
       `cannot pull: these files could not be replaced: ${named(unmoved)}. Close them in other programs, unlock them, or free up disk space`,
     )
