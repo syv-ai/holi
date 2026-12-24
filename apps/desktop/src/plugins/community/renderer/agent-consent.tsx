@@ -18,7 +18,7 @@ function RuleReach({ rule, row }: { rule: string; row: PluginRow }): React.JSX.E
   const wide = everyFolderWrite(rule)
   if (wide === null) return null
   const { target, type } = wide
-  const opened = openedTypes(row).map((name) => name.toLowerCase())
+  const opened = openedTypes(row)
   return (
     <p className="text-muted-foreground">
       {type === null
@@ -26,7 +26,7 @@ function RuleReach({ rule, row }: { rule: string; row: PluginRow }): React.JSX.E
         : `A run may create and change every .${type} file in this vault without asking, in any folder, and everything inside a folder whose name ends in .${type}. `}
       {type !== null &&
         opened.length > 0 &&
-        !opened.includes(type.toLowerCase()) &&
+        !opened.includes(type) &&
         `This plugin does not open .${type} files itself. `}
       This rule does not reach hidden files, .local. files or agent instruction files.
     </p>

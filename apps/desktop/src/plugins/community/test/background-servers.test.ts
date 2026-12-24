@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { pluginRunDeny } from '@holi/shared'
 import { expect, test, vi } from 'vitest'
 import * as pluginApi from '../../../main/plugin-api'
+import { writeVaultSettings } from '../../../main/plugin-api'
 import {
   sidebarFixture as harness,
   serverStarts as starts,
@@ -181,6 +182,32 @@ test('granting agent access restarts the held background server and a replacemen
   const nextPid = await response(nextPort)
   await a.call('community.release', { lease: ui.lease })
   expect(await response(nextPort)).toBe(nextPid)
+})
+
+test('a dormant approval removes and restores credentials on its running server', async () => {
+  const h = await harness({ background: true, allow: ['Bash(git log:*)'] })
+  const a = await h.activate('a')
+  await running(a)
+  const approval = (await a.call('community.list'))[0].agentApproval
+  await a.call('community.agentGrant', { id: 'sample', token: approval.token })
+  await expect.poll(async () => (await starts(a.root)).at(-1)?.agent).toBe(true)
+
+  const root = a.root
+  await a.close()
+
+  await writeVaultSettings(root, { local: { agentProvider: 'codex' } })
+  const resumed = await h.activate('a')
+  await running(resumed)
+  await expect.poll(async () => (await starts(root)).at(-1)?.agent).toBe(false)
+  expect((await resumed.call('community.list'))[0].agentApproval.approved).toBe(false)
+
+  await writeVaultSettings(root, { local: { agentProvider: 'claude' } })
+  await resumed.refresh()
+  await expect
+    .poll(async () => (await resumed.call('community.list'))[0].agentApproval.approved)
+    .toBe(true)
+  await expect.poll(async () => (await starts(root)).at(-1)?.agent).toBe(true)
+  expect((await starts(root)).map((start) => start.agent)).toEqual([false, true, false, true])
 })
 
 test('unconfirmed cleanup blocks the exact sidebar replacement without blocking another vault', async () => {

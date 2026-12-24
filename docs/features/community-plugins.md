@@ -346,7 +346,9 @@ refused. Pi refuses every rule that reaches every folder, because it would not k
 A plugin with a refused rule still installs and runs, but cannot be approved: its row in Settings
 says its rules are refused, the dialog shows the reason, its serve process gets no agent route and
 none of its runs start. A stored grant is removed when the rules are refused on every agent, and
-kept unused when only the configured agent refuses them. See
+kept unused when only the configured agent refuses them. A background server is
+replaced when its effective delegation access changes, so one started without
+credentials does not keep running once a retained grant becomes available again. See
 [ADR 0063](../adr/0063-a-community-plugins-allow-list-is-checked-where-a-run-is-delegated.md) and
 [ADR 0073](../adr/0073-a-community-plugin-may-write-by-file-type.md).
 

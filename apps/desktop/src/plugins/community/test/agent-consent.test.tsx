@@ -143,6 +143,17 @@ test('a file type the plugin does not open reads differently from one it opens',
   expect(await reach({ opens: ['*.deck'] })).not.toBe(undeclared)
 })
 
+test('a differently cased extension does not match the declared opener', async () => {
+  reset()
+  const row = { ...baseRow(), opens: ['*.meeting'], agent: { allow: ['Edit(**/*.MEETING)'] } }
+  openSettings(row)
+  fireEvent.click(await screen.findByRole('button', { name: 'Allow agent…' }))
+  const item = within(screen.getByRole('dialog')).getByRole('listitem')
+  expect(item.querySelector('p')).toHaveTextContent(
+    'This plugin does not open .MEETING files itself.',
+  )
+})
+
 test('a refused rule shows no reach, and none of the characters that reorder it', async () => {
   reset()
   const row = baseRow()

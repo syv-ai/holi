@@ -67,6 +67,13 @@ function unkeptRule(allow: readonly string[], provider: string): string | undefi
   if (provider !== 'codex' && provider !== 'pi') return undefined
   const wide = allow.find((rule) => everyFolderWrite(rule) !== null)
   if (wide !== undefined || provider === 'pi') return wide
+  const shell = allow.find((rule) => {
+    const tool = rule.trim().match(/^[A-Za-z_][\w.-]*/)?.[0]
+    return (
+      provider === 'codex' && tool !== undefined && ['Bash', 'PowerShell', 'Monitor'].includes(tool)
+    )
+  })
+  if (shell !== undefined) return shell
   const sandbox = vaultSandbox(allow)
   return sandbox.ok ? undefined : sandbox.rule
 }

@@ -91,10 +91,16 @@ describe('readPluginAllowList', () => {
     expectTaken(['Edit(**/notes.meeting)'])
   })
 
+  it('refuses plugin-declared shell rules on Codex', () => {
+    expectRefused(['Bash(git log:*)', 'Bash(holi status:*)'], 'codex')
+    expectTaken(['Bash(git log:*)', 'Bash(holi status:*)'])
+  })
+
   it('refuses for each agent the rules it cannot start a run with', () => {
     expectRefused(['Edit(**/*.meeting)', 'Edit(/Digest.md)', 'Bash(git log:*)'], 'codex')
     expectRefused(['Edit(**/journal.md)', 'Edit(Tracker.app/data/**)'], 'codex')
     expectTaken(['Read', 'Edit(digests/**)'], 'codex')
+    expectRefused(['Edit(fo{o,oo}/**)', 'Edit(foo[ab]/**)', 'Edit(foo?/**)'], 'codex')
     expectRefused(['Edit(**/*.meeting)', 'Edit(**/journal.md)'], 'pi')
     expectTaken(['Read', 'Edit(digests/**)', 'Bash(git log:*)'], 'pi')
   })

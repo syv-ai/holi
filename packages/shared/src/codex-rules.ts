@@ -1,7 +1,7 @@
 import { isAppFencedPath } from './app-bundle'
 import { isHoliRunRule } from './holi'
 import { isAgentSurfacePath, isHiddenPath, shownPathOrNull } from './path-safety'
-import { RUN_WRITE_TOOLS } from './run-rules'
+import { RULE_WILDCARD, RUN_WRITE_TOOLS } from './run-rules'
 
 function sandboxFolder(folder: string): string | null {
   if (isAgentSurfacePath(folder)) return null
@@ -48,7 +48,7 @@ export function vaultSandbox(
       }
     }
     const folder = path.endsWith('/**') ? path.slice(0, -3) : null
-    const rel = folder === null || folder.includes('*') ? null : sandboxFolder(folder)
+    const rel = folder === null || RULE_WILDCARD.test(folder) ? null : sandboxFolder(folder)
     if (rel === null) {
       return {
         ok: false,

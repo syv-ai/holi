@@ -366,6 +366,14 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     }
   }
   const drainInstall = (id: string) => revoke(id)
+  const authorizationKey = async (id: string) => {
+    const current = await inspect(id).catch(() => null)
+    if (!current?.ok || !supported(current.provider)) return ''
+    const persisted = (await file.read().catch((): Record<string, PersistedGrant> => ({})))[
+      keyFor(id)
+    ]
+    return persisted?.fingerprint === current.value && persisted.nonce ? current.value : ''
+  }
   const environment = async (id: string) => {
     await reconcile()
     const state = await active(id)
@@ -426,5 +434,15 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     const drains = [...states].map(([id, state]) => drainState(id, state))
     await Promise.all([runs.close(), ...drains])
   }
-  return { approval, grant, revoke, reconcile, drainInstall, close, environment, observe }
+  return {
+    approval,
+    grant,
+    revoke,
+    reconcile,
+    drainInstall,
+    close,
+    environment,
+    authorizationKey,
+    observe,
+  }
 }
