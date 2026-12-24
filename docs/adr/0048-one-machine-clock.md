@@ -74,6 +74,10 @@ clock is small: joining and time sources stay per loop, so a rule about those st
 to be made in each. If a second loop comes to share one of those rules, it can move into
 the clock then.
 
+Task reminders have since come to join a running check, as automations do. Each still does so in
+its own loop: an automations check is also asked for outside the clock, so its join has to sit
+where every caller passes.
+
 Other loops on a `setInterval` are not on it, among them Google's calendar reminders,
 mail attention, mail label tasks, mail label classifier and triggers, the agent's memory
 sweep, the updater and the vault's pull and heal timers. They were not part of this

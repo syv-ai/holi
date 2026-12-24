@@ -24,6 +24,7 @@ function loadSettings(root: string): Record<string, unknown> {
 }
 
 function writeSettings(root: string, settings: Record<string, unknown>): void {
+  if (!existsSync(root)) throw new Error(`the vault folder is gone: ${root}`)
   const file = settingsFile(root)
   mkdirSync(dirname(file), { recursive: true })
   const tmp = `${file}.tmp`

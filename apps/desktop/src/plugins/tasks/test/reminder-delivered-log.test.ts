@@ -1,4 +1,5 @@
 import { parseSettingsText, seedSettingsText, SETTINGS_LOCAL_FILE } from '@holi/shared'
+import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -103,5 +104,13 @@ describe('createDeliveredLog', () => {
     const log = createDeliveredLog(rootFor)
     expect(log.read('unknown/vault')).toEqual({})
     expect(log.fallbackReceipts().has('unknown/vault', 'task.a.md', '2026-07-28')).toBe(false)
+  })
+
+  it('refuses a mark for a vault whose folder is gone and does not bring the folder back', () => {
+    const gone = join(root, 'gone')
+    const log = createDeliveredLog(() => gone)
+    expect(() => log.markDelivered('o/r', 'task.a.md', '2026-07-28T09:00')).toThrow()
+    expect(() => log.markFallback('o/r', 'task.a.md', '2026-07-28')).toThrow()
+    expect(existsSync(gone)).toBe(false)
   })
 })

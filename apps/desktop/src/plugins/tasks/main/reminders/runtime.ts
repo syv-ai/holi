@@ -1,8 +1,10 @@
 import { startMachineClock, type MachineClock } from '../../../../main/plugin-api'
+import { createAttempts } from './attempts'
 import { createDeliveredLog } from './delivered-log'
 import type { DeliveredLog } from './delivered-log'
+import { RemindersNotShownError } from './notify'
 import { localNow, sweep } from './sweep'
-import type { VaultTasks } from './sweep'
+import type { SweepMark, VaultTasks } from './sweep'
 import type { RemindersEvent } from './types'
 
 /** @public */
@@ -27,31 +29,56 @@ export function createReminderRuntime(deps: ReminderRuntimeDeps): ReminderRuntim
   const now = deps.now ?? localNow
   const tickMs = deps.tickMs ?? REMINDER_TICK_MS
   const log = deps.log ?? ((message: string) => console.warn(`[reminders] ${message}`))
-  const report = (error: unknown): void => {
+  const report = (message: string): void => {
     try {
-      log(`check failed: ${String(error)}`)
+      log(message)
     } catch {
       return
     }
   }
+  const attempts = createAttempts(deps.delivered, report)
   let closed = false
   let clock: MachineClock | null = null
+  let checking: Promise<void> | null = null
 
-  async function tick(): Promise<void> {
-    if (closed) return
+  function show(event: RemindersEvent): (mark: SweepMark) => boolean {
+    try {
+      deps.notifier.fire(event)
+      return () => true
+    } catch (error) {
+      report(`notification failed: ${String(error)}`)
+      const notShown = error instanceof RemindersNotShownError ? error.fires : event.fires
+      return (mark) => !notShown.some((f) => f.remote === mark.remote && f.path === mark.path)
+    }
+  }
+
+  async function checkNow(): Promise<void> {
     const vaults = await deps.corpus.all()
     if (closed) return
     const { event, marks, fallbackMarks } = sweep(
       vaults,
       now(),
-      (remote) => deps.delivered.read(remote),
+      attempts.read,
       deps.viewerLogin?.() ?? null,
-      deps.delivered.fallbackReceipts(),
+      attempts.fallbackReceipts(),
     )
-    if (!event) return
-    deps.notifier.fire(event)
-    for (const m of marks) deps.delivered.markDelivered(m.remote, m.path, m.fireAt)
-    for (const m of fallbackMarks) deps.delivered.markFallback(m.remote, m.path, m.fireAt)
+    if (event) {
+      const shown = show(event)
+      attempts.remember(marks.filter(shown), fallbackMarks.filter(shown))
+    }
+    attempts.write(new Set(vaults.map((v) => v.remote)))
+  }
+
+  async function check(): Promise<void> {
+    if (checking !== null) return checking
+    checking = checkNow().catch((error: unknown) => {
+      if (!closed) report(`check failed: ${String(error)}`)
+    })
+    try {
+      await checking
+    } finally {
+      checking = null
+    }
   }
 
   return {
@@ -59,7 +86,7 @@ export function createReminderRuntime(deps: ReminderRuntimeDeps): ReminderRuntim
       if (closed || clock !== null) return
       clock = startMachineClock({
         everyMs: tickMs,
-        check: () => tick().catch(report),
+        check,
       })
     },
     close() {

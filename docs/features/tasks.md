@@ -109,6 +109,16 @@ the [planning](planning.md) view shows every task in the vault by them.
   OS delivery: an attempt suppressed by notification preferences or denied by the OS still counts,
   so enabling notifications does not replay that overdue occurrence. Both are stored in that
   vault's machine-local `.holi/settings/app.local.yaml`.
+  A record that cannot be written is remembered while Holi runs, so the person is notified once, and
+  is written again at every check until it lands; if Holi quits before that, the reminder shows once
+  more at the next start. A notification that fails to show is not recorded and is tried again at
+  the next check.
+- **A read that hangs.** One check runs at a time. A check waits 20 seconds for the list of vaults
+  and then 20 seconds for the vaults' tasks, and goes on without a vault that has not answered.
+  Later checks do not wait for that read and start no second one until five checks have passed,
+  then ten, then twenty, doubling each time, so a stuck vault is tried again without piling up
+  reads. A read that finishes late is used by the next check. Listing the vaults reads each one's
+  settings, so a vault whose settings file hangs holds back every vault's reminders.
 - **Assignees** are GitHub logins (`assignees: [ada]`), the identity a vault already has:
   its members are its repo's collaborators. Like `tags`, a task's assignees are always a list,
   empty when the task is no one's, and an empty list is no key at all. A hand-written `@login` or
@@ -216,7 +226,7 @@ the [planning](planning.md) view shows every task in the vault by them.
   transform's toggle; `main/capabilities.ts`, `tasks.list`, `tasks.complete`, `tasks.create` (the
   UI, app and CLI doors, which the planning view, the Google views, vault apps and the agent create
   tasks through), `tasks.update`, `tasks.move` and `tasks.delete`, which apply completion;
-  `main/reminders/`, the sweep, tick, watermark and notifications, started as the plugin's work
+  `main/reminders/`, the sweep, tick, vault reads, watermark and notifications, started as the plugin's work
   across vaults (`start.ts`); `main/archive-done.ts`, `main/task-done.ts`, `main/seed.ts` and
   `main/vault/shipped/`, the commit transform, completing one file, and the seeded `using-tasks`
   skill with its deny rules; `renderer/index.ts`, the task-file claim whose
