@@ -212,10 +212,12 @@ describe('retained asynchronous launches', () => {
       release.resolve()
     }
     expect(await running).toMatchObject({ outcome: 'skipped' })
-    expect(await call(A, 'schedules.list')).toMatchObject([{ status: 'off', runs: [] }])
-    expect(await call(B, 'schedules.list')).toMatchObject([
-      { status: 'on', runs: [{ jobId: 'abc12345' }] },
-    ])
+    expect(await call(A, 'schedules.list')).toMatchObject({
+      schedules: [{ status: 'off', runs: [] }],
+    })
+    expect(await call(B, 'schedules.list')).toMatchObject({
+      schedules: [{ status: 'on', runs: [{ jobId: 'abc12345' }] }],
+    })
     expect(
       adapters.run.mock.calls
         .filter(([, args]) => args[0] === 'stop')
@@ -355,9 +357,9 @@ it('waits for disposer authority on a dependent-only disable and leaves populate
     releaseLaunch.resolve()
     await new Promise((resolve) => setImmediate(resolve))
     expect(disabled).toBe(false)
-    expect(await call(B, 'schedules.list')).toMatchObject([
-      { status: 'on', runs: [{ jobId: 'abc12345' }] },
-    ])
+    expect(await call(B, 'schedules.list')).toMatchObject({
+      schedules: [{ status: 'on', runs: [{ jobId: 'abc12345' }] }],
+    })
   } finally {
     releaseLaunch.resolve()
     releaseWrite.resolve()
@@ -518,9 +520,9 @@ it('recovers one vault after a failed launch without affecting its same-id sibli
     outcome: 'started',
     jobId: 'abc12345',
   })
-  expect(await call(B, 'schedules.list')).toMatchObject([
-    { status: 'on', runs: [{ jobId: 'abc12345' }] },
-  ])
+  expect(await call(B, 'schedules.list')).toMatchObject({
+    schedules: [{ status: 'on', runs: [{ jobId: 'abc12345' }] }],
+  })
 
   adapters.run.mockImplementation(async (_bin, args) =>
     args.includes('--bg') ? 'backgrounded · def67890 · Inbox' : '[]',
@@ -531,9 +533,9 @@ it('recovers one vault after a failed launch without affecting its same-id sibli
     outcome: 'started',
     jobId: 'def67890',
   })
-  expect(await call(B, 'schedules.list')).toMatchObject([
-    { status: 'on', runs: [{ jobId: 'abc12345' }] },
-  ])
+  expect(await call(B, 'schedules.list')).toMatchObject({
+    schedules: [{ status: 'on', runs: [{ jobId: 'abc12345' }] }],
+  })
 })
 
 it('drains actual scheduler turn polling without finishing a sibling same-id run', async () => {
@@ -580,7 +582,9 @@ it('drains actual scheduler turn polling without finishing a sibling same-id run
   expect((await post(A, '/turn/start')).status).toBe(204)
   expect((await post(A, '/turn/end')).ok).toBe(true)
   await stopRemote(A)
-  expect(await call(B, 'schedules.list')).toMatchObject([{ runs: [{ jobId: 'abc12345' }] }])
+  expect(await call(B, 'schedules.list')).toMatchObject({
+    schedules: [{ runs: [{ jobId: 'abc12345' }] }],
+  })
   expect(await call(B, 'agent.sessions')).toMatchObject([{ id: 'abc12345' }])
   expect(
     (await machineCall(B, 'agent', 'notify', 'B remains active', 'after A poll teardown')).status,
@@ -592,7 +596,9 @@ it('drains actual scheduler turn polling without finishing a sibling same-id run
   await call(B, 'agent.sessions')
   expect((await post(B, '/turn/end')).ok).toBe(true)
   await vi.waitFor(async () => {
-    const schedules = (await call(B, 'schedules.list')) as { runs: { finishedAt?: string }[] }[]
+    const { schedules } = (await call(B, 'schedules.list')) as {
+      schedules: { runs: { finishedAt?: string }[] }[]
+    }
     expect(schedules[0]!.runs[0]!.finishedAt).toEqual(expect.any(String))
   })
 })
@@ -631,16 +637,16 @@ it('keeps the sibling scheduler timer running through stop, restart and disable'
   vi.setSystemTime(new Date('2026-01-15T10:02:00'))
   await vi.advanceTimersByTimeAsync(6_000)
   await vi.waitFor(async () => {
-    expect(await call(B, 'schedules.list')).toMatchObject([
-      { runs: [{ trigger: 'schedule', outcome: 'started', jobId: 'abc12345' }] },
-    ])
+    expect(await call(B, 'schedules.list')).toMatchObject({
+      schedules: [{ runs: [{ trigger: 'schedule', outcome: 'started', jobId: 'abc12345' }] }],
+    })
   })
   await enter(A)
   await vi.advanceTimersByTimeAsync(6_000)
   await vi.waitFor(async () => {
-    expect(await call(A, 'schedules.list')).toMatchObject([
-      { runs: [{ trigger: 'schedule', outcome: 'started', jobId: 'abc12345' }] },
-    ])
+    expect(await call(A, 'schedules.list')).toMatchObject({
+      schedules: [{ runs: [{ trigger: 'schedule', outcome: 'started', jobId: 'abc12345' }] }],
+    })
   })
   await writeFile(
     join(roots[A], '.holi/settings/plugins.yaml'),
@@ -652,7 +658,8 @@ it('keeps the sibling scheduler timer running through stop, restart and disable'
   vi.setSystemTime(new Date('2026-01-15T10:04:00'))
   await vi.advanceTimersByTimeAsync(30_000)
   await vi.waitFor(async () => {
-    expect(await call(B, 'schedules.list')).toContainEqual(
+    const { schedules } = (await call(B, 'schedules.list')) as { schedules: unknown[] }
+    expect(schedules).toContainEqual(
       expect.objectContaining({
         name: 'Next timer',
         runs: [expect.objectContaining({ trigger: 'schedule', outcome: 'started' })],
