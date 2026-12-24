@@ -1,3 +1,5 @@
+import type { TextView } from './secrets'
+
 export const UNTRUSTED_TAG = 'untrusted'
 
 export type UntrustedSource = 'mail' | 'calendar' | 'web'
@@ -62,16 +64,62 @@ export function quoteExactIdentifier(id: string): string {
 }
 
 const LINE_BREAK = /\r\n?|[\u2028\u2029]/g
-const EMOJI = '\\p{Extended_Pictographic}[\\uFE0F\\p{Emoji_Modifier}]*'
-const EMOJI_OR_UNSEEN = new RegExp(
-  `(${EMOJI}(?:\\u200D${EMOJI})*)|[^\\P{C}\\n\\t]|\\p{Default_Ignorable_Code_Point}`,
-  'gu',
-)
+
+const TERMINAL_SEQUENCE = [
+  '(?:\\x1b\\[|\\x9b)(?:[0-?]+[ -/]*[@-~]|[ABCDHJKm])',
+  '(?:\\x1b[\\]PX^_]|[\\x90\\x98\\x9d-\\x9f])[^\\x07\\x1b\\x90\\x98\\x9c-\\x9f\\n]*(?:\\x07|\\x1b\\\\|\\x9c)',
+  '\\x1b(?:[()][AB012]|[78=>])',
+].join('|')
+const ARABIC_SIGNS = '\\u0600-\\u0605\\u06DD\\u08E2'
+const HIDDEN = `${TERMINAL_SEQUENCE}|[^\\P{C}\\r\\n\\t${ARABIC_SIGNS}]|\\p{Default_Ignorable_Code_Point}`
+const EACH_HIDDEN = new RegExp(HIDDEN, 'gu')
+
+const FLAG = '\\u{1F3F4}[\\u{E0030}-\\u{E0039}\\u{E0061}-\\u{E007A}]{3,6}\\u{E007F}'
+const PICTURE = '\\p{Extended_Pictographic}[\\uFE0F\\p{Emoji_Modifier}]*'
+const EMOJI = `${FLAG}|${PICTURE}(?:\\u200D${PICTURE})*|[0-9#*]\\uFE0F\\u20E3`
+const LETTER = '[\\p{L}\\p{M}\\p{Nd}]'
+const LATIN = '[\\p{Script=Latin}0-9]'
+const JOINER = `(?<=${LETTER})[\\u200C\\u200D](?=${LETTER})(?:(?!${LATIN})|(?<!${LATIN}.))`
+const DIRECTION_MARK = '[\\u200E\\u200F](?![\\u200E\\u200F])'
+const KEPT_OR_HIDDEN = new RegExp(`(${EMOJI}|${JOINER}|${DIRECTION_MARK})|${HIDDEN}`, 'gu')
+const BLANK = /^[\s\u2800\u{16FE4}\u{1D159}]*$/u
+
+export function withoutHidden(text: string): string {
+  return text.replace(EACH_HIDDEN, '')
+}
 
 export function shownLines(text: string): string {
+  if (BLANK.test(withoutHidden(text))) return ''
   return text
     .replace(LINE_BREAK, '\n')
-    .replace(EMOJI_OR_UNSEEN, (_match, emoji: string | undefined) => emoji ?? '')
+    .replace(KEPT_OR_HIDDEN, (_match, kept: string | undefined) => kept ?? '')
+}
+
+function viewWith(text: string, filler: '' | ' '): TextView {
+  const view: TextView = { text: '', starts: [], ends: [] }
+  let at = 0
+  const show = (end: number): void => {
+    view.text += text.slice(at, end)
+    for (; at < end; at++) {
+      view.starts.push(at)
+      view.ends.push(at + 1)
+    }
+  }
+  for (const { index, 0: hidden } of text.matchAll(EACH_HIDDEN)) {
+    show(index)
+    at = index + hidden.length
+    if (filler === '') continue
+    view.text += filler
+    view.starts.push(index)
+    view.ends.push(at)
+  }
+  show(text.length)
+  return view
+}
+
+export function viewsOfHidden(text: string): TextView[] | undefined {
+  if (withoutHidden(text) === text) return undefined
+  return [viewWith(text, ''), viewWith(text, ' ')]
 }
 
 export function oneLine(text: string): string {

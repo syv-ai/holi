@@ -4,6 +4,7 @@
  */
 
 import { replaceSecrets } from './secrets'
+import { shownLines, viewsOfHidden, withoutHidden } from './untrusted'
 
 export const MEMORY_MAX_LINES = 200
 export const MEMORY_MAX_BYTES = 24 * 1024
@@ -52,7 +53,11 @@ const MARK = ['«redacted ', ' chars»'] as const
 const MARKED = new RegExp(`(${MARK[0]}\\d{1,9}${MARK[1]})`)
 const markOf = (secret: string): string => `${MARK[0]}${secret.length}${MARK[1]}`
 
-function redact(text: string, kept: (start: number, end: number) => boolean): string {
+function redact(
+  text: string,
+  kept: (start: number, end: number) => boolean,
+  replace: typeof replaceSecrets = replaceSecrets,
+): string {
   let offset = 0
   return text
     .split(MARKED)
@@ -60,7 +65,7 @@ function redact(text: string, kept: (start: number, end: number) => boolean): st
       const from = offset
       offset += part.length
       if (index % 2 === 1) return part
-      return replaceSecrets(part, (secret, start) =>
+      return replace(part, (secret, start) =>
         kept(from + start, from + start + secret.length) ? secret : markOf(secret),
       )
     })
@@ -69,6 +74,13 @@ function redact(text: string, kept: (start: number, end: number) => boolean): st
 
 export function redactSecrets(text: string): string {
   return redact(text, () => false)
+}
+
+const replaceHiddenSecrets: typeof replaceSecrets = (text, mark) =>
+  replaceSecrets(text, (secret, start) => mark(withoutHidden(secret), start), viewsOfHidden(text))
+
+export function redactShownLines(text: string): string {
+  return shownLines(redact(text, () => false, replaceHiddenSecrets))
 }
 
 export function redactAddedLines(text: string, before: string): string {

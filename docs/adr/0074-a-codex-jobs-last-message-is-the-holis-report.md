@@ -78,6 +78,11 @@ still awaited or has settled. The refusal reads the run and not the vault's agen
 after the vault's agent was changed. A report that names the run's job is still taken, and replaces
 the last message or is kept in its place: whoever sends it named the run on purpose.
 
+This costs an older run its report in one case. A run on Pi names no job. When the vault's agent is
+then changed to Codex and the Holi is sent another document, the Pi run is no longer the latest and
+its report is refused. Before, it landed on the Codex run, which had not said it. The refusal tells
+the caller to say it to the person in its session instead.
+
 The rest of the limit stands. Where the latest run reports by command and its agent names no job, a
 report that names no run still lands on it. Which agents name their runs is ADR 0059's question and
 not decided here.
@@ -93,14 +98,22 @@ leaves its runs, and a report that lands on them, under the old path.
 lands in the same field, so the feed shows it as plain text. That function cut at 2,000 characters
 and nothing more. For both ways to report, and for the reason a run failed, it now:
 
-1. drops what does not show (`shownLines` in `packages/shared/src/untrusted.ts`): control,
-   zero-width, direction and other invisible characters, except line breaks, tabs and the joiners
-   inside an emoji. A text with nothing left is no report;
-2. redacts credential shapes with the shared detector
-   ([ADR 0058](0058-one-secret-detector-and-memory-redaction-in-main.md)). It runs second so that an
-   invisible character inside a token does not hide it, and before the cut so that no part of a token
-   is left at the end;
-3. cuts at 2,000 characters, between two characters as a reader sees them.
+1. redacts credential shapes with the shared detector
+   ([ADR 0058](0058-one-secret-detector-and-memory-redaction-in-main.md)), in `redactShownLines` of
+   `packages/shared/src/holi-memory.ts`. Where the text holds something that does not show, the
+   detector reads it twice, once with each such thing removed and once with a space in its place,
+   and what either reading finds is replaced. The first finds a token with an invisible character
+   inside it. The second finds one glued to the word before it once the character between them is
+   gone. Neither finds a token that has both at once;
+2. drops what does not show (`shownLines` in `packages/shared/src/untrusted.ts`): whole terminal
+   sequences such as colours and window titles, then control, zero-width and other invisible
+   characters. Line breaks and tabs stay, and so do the invisible characters ordinary writing needs:
+   what joins an emoji, a flag or a keycap, U+200C and U+200D between two letters that are not both
+   Latin, and the marks U+200E and U+200F, one of a run. The controls that embed, override or isolate
+   a direction go. A text with nothing left, or only characters that look blank (U+2800), is no
+   report;
+3. cuts at 2,000 characters, between two characters as a reader sees them. It comes last so that no
+   part of a token is left at the end.
 
 **It never says it needs the person.** `needsYou` is false, so there is no notification and no
 Inbox row. Codex gives no signal for it, and Holi does not guess one.
@@ -138,7 +151,8 @@ Redaction can hide ordinary words, now in reports by command on every agent too.
 name such as `token:` or `access key:` is replaced when it looks like a credential.
 `password: ask-finance-2026` loses its value. The detector now leaves a document's path alone there
 when it is made of plain words and numbers and ends as a document does, so
-`The access key: kunder/acme-2026.md is missing` stays readable. A path with a space in it, or with
+`The access key: kunder/acme-2026.md is missing` stays readable. After a name for a password it does
+not, since a passphrase can look the same. A path with a space in it, or with
 letters and digits run together, can still lose a part.
 
 A run missing from the agent's session list is taken as lost for good. That is safe because the

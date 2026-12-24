@@ -104,7 +104,9 @@ there: `Tokens:`, `passwords:` and `Password policy:` are not names.
     credential: six characters or more, not letters only unless 16 or more, not digits and
     punctuation only, not a call such as `readToken(…)`, not a name itself (ending in `:` or `=`),
     not a document's path or file name (words and numbers with `-`, `_`, `.` or `/` between them,
-    and an ending such as `.md` or `.pdf`) and not a placeholder.
+    and an ending such as `.md` or `.pdf`) and not a placeholder. The rule for a document's path does
+    not hold after a name with `password`, `passwd`, `passphrase`, `pwd`, `adgangskode` or `kodeord`
+    in it, where `correct-horse-battery-staple.json` can be the password.
   - A placeholder starts with `/`, `~/`, `./`, a drive letter, `<`, `>`, `=`, `${`, `$(` or `{{`.
   - A bare value runs to the next whitespace. An opening `(`, `[`, `*`, `_` or backtick and a
     closing run of `)`, `]`, `*`, `_`, backtick, `.`, `,`, `;` or `~` stay outside the marker, so a

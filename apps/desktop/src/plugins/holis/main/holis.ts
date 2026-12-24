@@ -25,10 +25,9 @@ import {
   MEMORY_TOPICS_DIR,
   parseHoliFile,
   quoteExactIdentifier,
-  redactSecrets,
+  redactShownLines,
   serializeHoliFile,
   shownIdentifier,
-  shownLines,
   SOUL_FILE,
   soulText,
   type HoliDef,
@@ -137,14 +136,16 @@ export function parseHolisFile(raw: unknown): HolisFile {
       if (value === null || typeof value !== 'object') continue
       const v = value as Record<string, unknown>
       const runs = Array.isArray(v['runs'])
-        ? (v['runs'] as unknown[]).filter(
-            (r): r is HoliRun =>
-              r !== null &&
-              typeof r === 'object' &&
-              typeof (r as HoliRun).jobId === 'string' &&
-              typeof (r as HoliRun).at === 'string' &&
-              typeof (r as HoliRun).path === 'string',
-          )
+        ? (v['runs'] as unknown[])
+            .filter(
+              (r): r is HoliRun =>
+                r !== null &&
+                typeof r === 'object' &&
+                typeof (r as HoliRun).jobId === 'string' &&
+                typeof (r as HoliRun).at === 'string' &&
+                typeof (r as HoliRun).path === 'string',
+            )
+            .map((run) => (run.lastMessage === 'awaited' ? run : settled(run)))
         : []
       const ids = (key: 'jobs' | 'retired'): string[] =>
         Array.isArray(v[key])
@@ -458,8 +459,7 @@ function cutWhole(text: string, max: number): string {
   return text.slice(0, end || max)
 }
 
-const shownText = (text: string): string =>
-  cutWhole(redactSecrets(shownLines(text)).trim(), REPORT_MAX)
+const shownText = (text: string): string => cutWhole(redactShownLines(text).trim(), REPORT_MAX)
 
 const settled = (run: HoliRun): HoliRun =>
   run.lastMessage === undefined ? run : { ...run, lastMessage: 'settled' }
@@ -1003,7 +1003,7 @@ export function createHolis(deps: HolisDeps): Holis {
         if (job === null && run.lastMessage !== undefined) {
           throw new CapabilityError(
             'FORBIDDEN',
-            `The latest run of the Holi ${id} reports by its last message, and this call names no run.`,
+            `The latest run of the Holi ${id} reports by its last message, and this call names no run. Say it to the person in this session instead.`,
           )
         }
         reported = { ...settled(run), report }

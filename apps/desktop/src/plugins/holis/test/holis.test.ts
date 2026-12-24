@@ -1837,9 +1837,23 @@ describe('the last message of a run as its report', () => {
     expect(last!.report!.text.length).toBeLessThan(text.length)
   })
 
-  it('is no report when nothing in it shows', async () => {
+  it('holds the reason a run failed to the same text rules', async () => {
+    const secret = `ghp_${'a1B2c3D4e5'.repeat(4)}`
     const id = await send()
-    said.set(id, '\u200b\u202e\ufe0f')
+    const error = `\u200bRefused: \u001b[31m${secret}\u001b[0m`
+    await holis.hearSessions(vault(), [{ id, state: 'idle', outcome: 'failed', error }])
+    expect((await runs())[0]!.failure!.reason).toBe(`Refused: «redacted ${secret.length} chars»`)
+  })
+
+  it.each([null, 'later', 7])('reads %j for how a run reports as settled', async (lastMessage) => {
+    const run = { jobId: 'j', at: today.toISOString(), path: 'a.md' }
+    const read = parseHolisFile({ r: { h: { runs: [{ ...run, lastMessage }, run] } } })
+    expect(read['r']!['h']!.runs).toEqual([{ ...run, lastMessage: 'settled' }, run])
+  })
+
+  it.each(['\u200b\u202e\ufe0f', '\u2800'])('is no report when it is %j', async (message) => {
+    const id = await send()
+    said.set(id, message)
     await holis.hearSessions(vault(), [ended(id)])
     const [run] = await runs()
     expect(run).toMatchObject({ jobId: id, lastMessage: 'settled' })

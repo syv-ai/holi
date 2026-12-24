@@ -740,7 +740,8 @@ and does not apply the memory rules to Pi. See [agent memory](features/agent-mem
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
-refused when the vault's agent is Claude Code and taken unbound elsewhere. See
+refused when the vault's agent is Claude Code, and elsewhere taken unbound unless the latest run
+reports by its last message. See
 [ADR 0059](adr/0059-a-holis-report-belongs-to-its-run.md).
 
 On Codex the last message of the job a document was sent to is the report. The run is recorded as

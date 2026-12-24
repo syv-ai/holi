@@ -1,8 +1,6 @@
+const PASSWORD_WORD = ['pass(?:word|wd|phrase)', 'pwd', 'adgangskode', 'kodeord'].join('|')
 const KEY_WORD = [
-  'pass(?:word|wd|phrase)',
-  'pwd',
-  'adgangskode',
-  'kodeord',
+  PASSWORD_WORD,
   'secret[ _-]?(?:access[ _-]?)?key',
   'secret',
   'token',
@@ -12,6 +10,12 @@ const KEY_WORD = [
 const NAME = `[A-Za-z0-9_-]{0,64}?(?:${KEY_WORD})(?:[_-][A-Za-z0-9_-]{0,64})?`
 
 type Span = [number, number]
+
+export interface TextView {
+  text: string
+  starts: number[]
+  ends: number[]
+}
 
 interface ValueRule {
   pattern: RegExp
@@ -35,14 +39,16 @@ const DOCUMENT_PATH = new RegExp(
   'u',
 )
 
-function looksLikeCredential(value: string): boolean {
+const NAMES_PASSWORD = new RegExp(PASSWORD_WORD, 'i')
+
+function looksLikeCredential(value: string, name: string): boolean {
   if (/[:=]$/.test(value)) return false
   const core = withoutClosing(value, `${CLOSING}:!?`)
   if (core.length < 6) return false
   if (/^[\p{L}'’-]+$/u.test(core)) return core.length >= 16
   if (/^[\d.,:%/+-]+$/.test(core)) return false
   if (/^[A-Za-z_$][\w$.]*\(/.test(core)) return false
-  if (DOCUMENT_PATH.test(core)) return false
+  if (DOCUMENT_PATH.test(core)) return NAMES_PASSWORD.test(name)
   return true
 }
 
@@ -54,7 +60,7 @@ function valueSpan(text: string, match: RegExpExecArray, rule: ValueRule): Span 
   const from = OPENING.exec(match.groups!['secret']!)?.[0].length ?? 0
   const seen = text.slice(start + from, shown)
   if (PLACEHOLDER.test(seen) || /^[{[]/.test(seen)) return undefined
-  if (rule.loose(match) && !looksLikeCredential(withoutClosing(seen))) return undefined
+  if (rule.loose(match) && !looksLikeCredential(withoutClosing(seen), match[0])) return undefined
   rule.rest.lastIndex = shown
   const end = shown + (rule.rest.exec(text)?.[0].length ?? 0)
   return [start + from, start + from + withoutClosing(text.slice(start + from, end)).length]
@@ -163,13 +169,19 @@ function secretSpans(text: string): Span[] {
       rule.pattern.lastIndex = Math.max(rule.pattern.lastIndex, span[1])
     }
   }
-  return spans.sort((a, b) => a[0] - b[0] || b[1] - a[1])
+  return spans
 }
 
 export function replaceSecrets(
   text: string,
   mark: (secret: string, start: number) => string,
+  views?: readonly TextView[],
 ): string {
+  const spans =
+    views?.flatMap(({ text: seen, starts, ends }) =>
+      secretSpans(seen).map(([start, end]): Span => [starts[start]!, ends[end - 1]!]),
+    ) ?? secretSpans(text)
+  spans.sort((a, b) => a[0] - b[0] || b[1] - a[1])
   let out = ''
   let at = 0
   let open: Span | undefined
@@ -178,7 +190,7 @@ export function replaceSecrets(
     out += text.slice(at, open[0]) + mark(text.slice(open[0], open[1]), open[0])
     at = open[1]
   }
-  for (const span of secretSpans(text)) {
+  for (const span of spans) {
     if (open !== undefined && span[0] <= open[1]) {
       open[1] = Math.max(open[1], span[1])
       continue

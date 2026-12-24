@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { redactAddedLines, redactSecrets } from '../src/holi-memory'
+import { redactAddedLines, redactSecrets, redactShownLines } from '../src/holi-memory'
 import { replaceSecrets } from '../src/secrets'
 
 const GONE = '<gone>'
@@ -59,6 +59,9 @@ const IN_CONTEXT: [string, string, string, string][] = [
   ],
   ['a credential that ends like a file', 'token: ', `${fake(12)}.md`, ''],
   ['a credential in a folder', 'token: ', `kunder/${fake(12)}.md`, ''],
+  ['a passphrase that ends like a file', 'password: ', 'correct-horse-battery-staple.json', ''],
+  ['a Danish password that ends like a file', 'adgangskode: ', 'Sommer-2026.pdf', ''],
+  ['a query password that ends like a file', '/run?db_pwd=', 'Sommer-2026.pdf', '&a=1'],
   ['a password in a URL', 'postgres://ada:', fake(12), '@db.syv.ai:5432/app'],
   ['a URL password with no user', 'redis://:', fake(12), '@cache.syv.ai:6379'],
   ['pwd= in a connection string', 'Server=db.syv.ai Pwd=', fake(12), ''],
@@ -160,6 +163,54 @@ describe('the secret detector', () => {
   it('replaces a secret once when two patterns find it', () => {
     const token = 'gh' + 'p_' + fake(36)
     expect(gone(`token: ${token}`)).toBe(`token: ${GONE}`)
+  })
+})
+
+describe('redacting the lines that show', () => {
+  const token = 'gh' + 'p_' + fake(36)
+  const marked = `«redacted ${token.length} chars»`
+
+  it.each([
+    ['coloured', `\x1b[31m${token}\x1b[0m`, marked],
+    ['after a coloured word', `\x1b[1mkey\x1b[0m${token}`, `key${marked}`],
+    ['after a window title', `\x1b]0;x\x07${token}`, marked],
+    ['partly coloured', `${token.slice(0, 8)}\x1b[31m${token.slice(8)}`, marked],
+    ...['\u200b', '\0', '\v', '\f', '\u0085', '\u200d', '\u2066'].flatMap(
+      (hidden): [string, string, string][] => [
+        [`after ${JSON.stringify(hidden)}`, `key${hidden}${token}`, `key${marked}`],
+        [
+          `around ${JSON.stringify(hidden)}`,
+          `${token.slice(0, 8)}${hidden}${token.slice(8)}`,
+          marked,
+        ],
+      ],
+    ),
+    ['around a direction mark', `${token.slice(0, 8)}\u200e${token.slice(8)}`, marked],
+    ['after a direction mark', `key\u200e${token}`, `key\u200e${marked}`],
+    ['after a kept mark', `\u05d0\u200f${token}`, `\u05d0\u200f${marked}`],
+  ])('replaces a token %s', (_where, text, shown) => {
+    expect(redactShownLines(text)).toBe(shown)
+  })
+
+  it('replaces a labelled value whatever does not show around it', () => {
+    const value = fake(12)
+    for (const hidden of ['\u200e', '\u200b', '\x1b[31m']) {
+      const text = redactShownLines(`password:${hidden} ${hidden}${value}${hidden}`)
+      expect(text).toContain(`«redacted ${value.length} chars»`)
+      expect(text).not.toContain(value)
+    }
+  })
+
+  it.each(['Token: \u200eexpired', 'password: \u200e<your password>'])(
+    'leaves %j alone',
+    (text) => {
+      expect(redactShownLines(text)).toBe(text)
+    },
+  )
+
+  it('leaves what it already redacted as it is', () => {
+    const once = redactShownLines(`password: \x1b[31m${fake(12)}\x1b[0m`)
+    expect(redactShownLines(`\u200b${once}`)).toBe(once)
   })
 })
 
