@@ -38,6 +38,8 @@ const MODELS = [
   { value: 'haiku', label: 'Haiku' },
 ]
 
+const reveal = (el: HTMLElement | null): void => el?.scrollIntoView({ block: 'nearest' })
+
 export function General({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
   const running = useAtomValue(holiRunsInProgressAtom)[holi.path] ?? 0
   const [leaving, setLeaving] = useState(false)
@@ -260,14 +262,14 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
           }
         >
           {removing && running > 0 && (
-            <p role="note" className="text-sm">
+            <p ref={reveal} role="note" className="text-sm">
               {running === 1
                 ? `A run of ${holi.name} is in progress on this machine. Removing it stops that run. What the run already changed stays.`
                 : `${running} runs of ${holi.name} are in progress on this machine. Removing it stops them. What they already changed stays.`}
             </p>
           )}
           {refusal !== null && (
-            <p role="alert" className="text-sm text-destructive">
+            <p ref={reveal} role="alert" className="text-sm text-destructive">
               {refusal}
             </p>
           )}
