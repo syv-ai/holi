@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util'
 import { replaceSecrets, replaceUrlUserinfo } from '@holi/shared'
 
 export type ActivityChannel = 'git' | 'sync' | 'agent' | 'plugins' | 'app'
@@ -37,6 +38,8 @@ export interface ActivityLog {
 const ACTIVITY_CAPACITY = 2000
 
 const MAX_DETAIL = 4000
+
+const MAX_ERROR_LINE = 200
 
 function scrubLogRules(text: string): string {
   return replaceUrlUserinfo(text, () => '***')
@@ -134,4 +137,14 @@ export function errorText(err: unknown): string {
     if (typeof message === 'string') return message
   }
   return String(err)
+}
+
+export function errorLine(err: unknown): string {
+  const lines = scrubSecrets(stripVTControlCharacters(errorText(err)))
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+  const line = lines.find((l) => !/^(warning|hint):/i.test(l)) ?? lines[0] ?? ''
+  const said = line.replace(/^(fatal|error):\s*/i, '').replace(/[:.]$/, '')
+  return said.length > MAX_ERROR_LINE ? `${said.slice(0, MAX_ERROR_LINE)}…` : said
 }

@@ -2156,6 +2156,43 @@ describe('ActiveVault — sync', () => {
     expect(lines.filter((line) => line === 'Commit failed')).toHaveLength(1)
   })
 
+  describe('while a hook refuses every commit', () => {
+    async function refused(timings?: Partial<SyncTimings>) {
+      const { active, dir, teammate } = await withTeammate({ commitQuietMs: 60_000, ...timings })
+      const hook = join(dir, '.git', 'hooks', 'commit-msg')
+      await writeFile(hook, '#!/bin/sh\necho "no ticket number" >&2\nexit 1\n', { mode: 0o755 })
+      const note = join(dir, 'mine.md')
+      await writeFile(note, 'mine\n')
+      return { active, dir, teammate, hook, note }
+    }
+
+    it.each(['hook', 'note'] as const)(
+      'pauses with the reason, still pulls, and resumes by itself once the %s is gone',
+      async (gone) => {
+        const { active, dir, teammate, ...files } = await refused({ healIntervalMs: 500 })
+        await waitFor('the pause', () => active.syncState().kind === 'paused')
+        expect(syncLabel(active.syncState()).text).toContain('no ticket number')
+
+        await theyPublish(teammate, 'theirs.md', 'theirs\n')
+        await syncUntil('their note', active, () => arrived(dir, 'theirs.md'))
+        expect(active.syncState().kind).toBe('paused')
+
+        await rm(files[gone])
+        await waitFor('the pause to end', () => active.syncState().kind !== 'paused')
+        expect((await active.repo.status()).dirty).toBe(false)
+      },
+    )
+
+    it('says nothing yet about one that may end by itself', async () => {
+      const { active } = await refused({ healIntervalMs: 60_000 })
+
+      await active.syncNow()
+
+      expect((await active.repo.status()).dirty).toBe(true)
+      expect(active.syncState().kind).toBe('up-to-date')
+    })
+  })
+
   it('keeps an earlier reservation of a CLI note it refuses over .gitignore', async () => {
     const reservations = '.holi/state/delivery-reservations.local.json'
     const { active, dir } = await vault(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createActivityLog, errorText, scrubSecrets } from '../src/main/activity/log'
+import { createActivityLog, errorLine, errorText, scrubSecrets } from '../src/main/activity/log'
 import { GitError } from '../src/main/git'
 
 describe('activity log', () => {
@@ -180,5 +180,17 @@ describe('errorText', () => {
   it('falls back to the message', () => {
     expect(errorText(new Error('boom'))).toBe('boom')
     expect(errorText('plain')).toBe('plain')
+  })
+})
+
+describe('errorLine', () => {
+  it.each([
+    ['a warning before it', 'warning: CRLF will be replaced\nfatal: disk full\n', 'disk full'],
+    ['a colour around it', '\u001b[31merror: gpg failed\u001b[0m\n[GNUPG:] KEY 1\n', 'gpg failed'],
+    ['a list after it', '\nToo large:\n  a.bin\n', 'Too large'],
+    ['a secret in it', `refused ghp_${'a'.repeat(36)}\n`, 'refused ***'],
+    ['nothing printed', '', 'git commit failed (1)'],
+  ])('says what git said, with %s', (_, stderr, line) => {
+    expect(errorLine(new GitError('git commit failed (1): ', 1, stderr))).toBe(line)
   })
 })

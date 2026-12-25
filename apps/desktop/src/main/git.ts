@@ -420,8 +420,14 @@ function isMissingObject(stderr: string): boolean {
 
 export async function runGit(cwd: string, args: string[], opts: RunOpts = {}): Promise<string> {
   const result = await tryGit(cwd, args, opts)
-  if (!result.ok) throw commandFailed(args[0], result)
+  if (!result.ok) throw commandFailed(subcommand(args), result)
   return result.stdout.trim()
+}
+
+function subcommand(args: string[]): string | undefined {
+  let at = 0
+  while (args[at]?.startsWith('-')) at += args[at] === '-c' ? 2 : 1
+  return args[at]
 }
 
 function commandFailed(command: string | undefined, { code, stderr }: GitOutcome): GitError {

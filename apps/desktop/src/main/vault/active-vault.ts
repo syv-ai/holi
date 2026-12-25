@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
 import { PullRefusedError, isIndexLockError, isPrivateCommitPath, openRepo } from '../git'
-import { errorText, type ActivityWrite } from '../activity/log'
+import { errorLine, errorText, type ActivityWrite } from '../activity/log'
 import {
   installGitHook,
   partitionBySize,
@@ -263,7 +263,7 @@ export async function openActiveVault(args: {
   let maintenanceInFlight = 0
   let lastSyncAt: string | null = null
   let lastError: string | null = null
-  let commitError: string | null = null
+  let commitFailure: { text: string; since: number; reason: string | null } | null = null
   let loggedState: string | null = null
 
   function noteSynced(): void {
@@ -424,6 +424,8 @@ export async function openActiveVault(args: {
     if (conflictPaths !== null) return { kind: 'conflict', paths: conflictPaths }
     if (status.commitBlockedReason !== undefined)
       return { kind: 'paused', reason: status.commitBlockedReason }
+    if (commitFailure !== null && commitFailure.reason !== null)
+      return { kind: 'paused', reason: commitFailure.reason }
     if (pullRefused !== null) return { kind: 'paused', reason: pullRefused }
     if (syncing !== null) return { kind: 'pulling' }
     if (permissionDenied) return { kind: 'no-access' }
@@ -476,7 +478,7 @@ export async function openActiveVault(args: {
       await persistHeldBack()
 
       if (commitBlocked(status) || partitioned.commit.length === 0) {
-        commitError = null
+        commitFailure = null
         setState(computeState(status))
         return null
       }
@@ -487,7 +489,7 @@ export async function openActiveVault(args: {
       }
       const message = commitMessage(partitioned.commit)
       sha = await args.repo.commitAll(message, partitioned.commit)
-      commitError = null
+      commitFailure = null
       if (sha !== null) {
         log(
           'git',
@@ -503,8 +505,11 @@ export async function openActiveVault(args: {
     } catch (err) {
       console.error('[vault] commit failed:', err)
       const text = errorText(err)
-      if (text !== commitError) log('git', 'error', 'Commit failed', text)
-      commitError = text
+      if (text !== commitFailure?.text) log('git', 'error', 'Commit failed', text)
+      const since = commitFailure?.since ?? Date.now()
+      const lasting = Date.now() - since >= timings.healIntervalMs
+      commitFailure = { text, since, reason: lasting ? `cannot commit: ${errorLine(err)}` : null }
+      await refreshState()
       sha = null
       return null
     } finally {
