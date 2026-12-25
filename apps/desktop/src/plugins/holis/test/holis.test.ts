@@ -158,8 +158,14 @@ it('says the Holis changed when a scan finds one of their files changed', async 
   const told: string[] = []
   const leave = await holisMain.activate!({
     remote: REMOTE,
+    root,
     userData: data,
     activationSignal: new AbortController().signal,
+    hear: () => () => {},
+    call: async (name: string) => {
+      if (name === 'agent.sessions') return []
+      throw new Error(name)
+    },
     onSnapshot: (hear: typeof scanned) => {
       scanned = hear
       return () => {}
