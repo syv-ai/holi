@@ -661,8 +661,9 @@ the same rounds begin for a session the listing shows `busy` in a live process, 
 are still recorded. The cap releases a session that Holi has not seen waiting or at work for 10
 minutes. An answer, or the end of the last turn, calls a round off: if it is still fetching it
 merges nothing, and if it is already committing or merging it finishes before the turn is recorded.
-Leaving the vault waits five seconds for such a round and then goes on; the turns in it then get no
-record of what they did since sync last brought something in. A turn that has just ended on its `Stop`
+Leaving the vault, the agent waits five seconds for such a round and then gives up on its records:
+the turns in it get none of what they did since sync last brought something in. Closing the vault
+still waits for a commit the round is making. A turn that has just ended on its `Stop`
 hook is waited for. A
 conflict met in a round is backed out and shown when the pause ends, with no more rounds until then.
 A `git commit` the session asks to run may find that a round has already committed the files. A

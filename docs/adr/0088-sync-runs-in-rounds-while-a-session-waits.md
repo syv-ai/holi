@@ -69,8 +69,10 @@ How it is built:
   merges nothing, though the `git fetch` it started runs on by itself. One that is already committing
   or merging finishes first. Sync resumes and the turn is recorded after that. Ten minutes calls a
   round off in the same way, so it ends a fetch that hangs, not a commit hook that does.
-- Leaving the vault waits five seconds for a round that is finishing and then goes on without it. The
-  turns in that round get no record of what they did since sync last brought something in. Failing
+- Leaving the vault, the agent waits five seconds for a round that is finishing and then gives up on
+  its records: the turns in that round get none of what they did since sync last brought something
+  in. Closing the vault itself still waits for the commit the round is making, as for any other
+  commit, so a commit hook that never returns holds the leave. Failing
   the leave instead would keep the vault from opening again until Holi restarts. When a turn has just
   ended on its `Stop` hook, the leave waits for the round to finish and the turn is recorded, as it
   already waits for the commit that settles a turn.
