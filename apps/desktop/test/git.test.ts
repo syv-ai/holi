@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { commitChanges } from './commit-changes'
-import { chmod, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readdir, readlink, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -734,6 +734,124 @@ describe('pull', () => {
       expect(await readFile(join(ours, 'a.md'), 'utf8')).toContain('ours')
       expect((await repo.status()).commitBlockedReason).toBeUndefined()
       await chmod(join(ours, 'shut'), 0o755)
+    })
+
+    async function stoppedWithoutRoom() {
+      const { ours } = await moveIntoReadOnlyFolder()
+      const gitPath = await gitThat('[ "$1" = checkout-index ] && [ -e .git/full ] && exit 1')
+      await writeFile(join(ours, '.git', 'full'), '')
+      const repo = openRepo(ours, { gitPath })
+      await expect(repo.pull()).rejects.toThrow(PullRefusedError)
+      await chmod(join(ours, 'shut'), 0o755)
+      return { ours, repo }
+    }
+
+    it('still gives a file back once somebody staged that it is gone', async () => {
+      const { ours, repo } = await stoppedWithoutRoom()
+      const head = await repo.head()
+      await plainGit(ours, ['add', '-A'])
+
+      await expect(repo.pull()).rejects.toThrow(PullRefusedError)
+      await expect(autosave(repo)).rejects.toThrow()
+      expect(await repo.head()).toBe(head)
+
+      await rm(join(ours, '.git', 'full'))
+      expect((await repo.pull()).kind).toBe('merged')
+      expect(await readFile(join(ours, 'shut/a.md'), 'utf8')).toContain('ours')
+    })
+
+    it('refuses to commit even one named file until it could give everything back', async () => {
+      const { ours, repo } = await stoppedWithoutRoom()
+      await writeFile(join(ours, 'named.md'), 'named\n')
+
+      await expect(repo.commitFileNoVerify('named.md')).rejects.toThrow()
+    })
+
+    it.each([
+      ['', async () => {}],
+      [
+        ' and the list of files is damaged',
+        async (ours: string) => {
+          const lists = (await readdir(join(ours, '.git'))).filter((name) => /^holi-/.test(name))
+          expect(lists).toHaveLength(1)
+          await writeFile(join(ours, '.git', lists[0]!), '["a.m')
+        },
+      ],
+    ])('gives everything back after a restart%s', async (_, meanwhile) => {
+      const { ours } = await stoppedWithoutRoom()
+      await meanwhile(ours)
+
+      const reopened = openRepo(ours)
+      expect((await reopened.status()).commitBlockedReason).toContain('a.md')
+      await expect(autosave(reopened)).rejects.toThrow()
+
+      expect((await reopened.pull()).kind).toBe('merged')
+      expect(await readFile(join(ours, 'shut/a.md'), 'utf8')).toContain('ours')
+      expect((await openRepo(ours).status()).commitBlockedReason).toBeUndefined()
+    })
+
+    it('copies nothing that git could not write out whole', async () => {
+      const { ours } = await moveIntoReadOnlyFolder()
+      const gitPath = await gitThat('[ "$1" = checkout-index ] && { git "$@"; exit 1; }')
+
+      await expect(openRepo(ours, { gitPath }).pull()).rejects.toThrow(PullRefusedError)
+
+      await expect(readFile(join(ours, 'a.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+      await chmod(join(ours, 'shut'), 0o755)
+    })
+
+    it('gives a relative link back as it was', async () => {
+      const { ours, theirs } = await pair()
+      await mkdir(join(theirs, 'shut'))
+      await symlink('README.md', join(theirs, 'link.md'))
+      await plainGit(theirs, ['add', 'link.md'])
+      await publish(theirs, 'shut/other.md', 'other\n')
+      await openRepo(ours).pull()
+      await plainGit(theirs, ['rm', 'link.md'])
+      await publish(theirs, 'shut/new.md', 'new\n')
+      await chmod(join(ours, 'shut'), 0o555)
+
+      await openRepo(ours).pull()
+
+      expect(await readlink(join(ours, 'link.md'))).toBe('README.md')
+      await chmod(join(ours, 'shut'), 0o755)
+    })
+
+    describe('and something took the place of a file', () => {
+      async function folderBecameFile() {
+        const { ours, theirs } = await pair()
+        await mkdir(join(theirs, 'shut'))
+        await mkdir(join(theirs, 'notes'))
+        await commitFile(theirs, 'shut/other.md', 'other\n')
+        await publish(theirs, 'notes/n.md', 'n\n')
+        const repo = openRepo(ours)
+        await repo.pull()
+        await rm(join(theirs, 'notes'), { recursive: true })
+        await writeFile(join(theirs, 'notes'), 'a file now\n')
+        await publish(theirs, 'shut/new.md', 'new\n')
+        await chmod(join(ours, 'shut'), 0o555)
+        await expect(repo.pull()).rejects.toThrow(PullRefusedError)
+        await chmod(join(ours, 'shut'), 0o755)
+        return { ours, repo }
+      }
+
+      it('names what is in the way, and goes on once that is moved away', async () => {
+        const { ours, repo } = await folderBecameFile()
+        const reason = (await repo.status()).commitBlockedReason
+        expect(reason).toMatch(/notes(?!\/)/)
+        await rm(join(ours, 'notes'))
+
+        expect((await repo.pull()).kind).toBe('merged')
+        expect(await readFile(join(ours, 'notes'), 'utf8')).toBe('a file now\n')
+      })
+
+      it('goes on by itself past an empty folder', async () => {
+        const { ours, repo } = await stoppedWithoutRoom()
+        await rm(join(ours, '.git', 'full'))
+        await mkdir(join(ours, 'a.md'))
+
+        expect((await repo.pull()).kind).toBe('merged')
+      })
     })
   })
 
