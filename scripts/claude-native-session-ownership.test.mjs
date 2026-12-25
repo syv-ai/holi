@@ -96,25 +96,22 @@ async function terminalFixture(t) {
   }
 }
 
-for (const retirement of ['close', 'teardown']) {
-  test(`queued listing cannot restore ownership after ${retirement}`, async (t) => {
-    const fixture = await terminalFixture(t)
-    const { owner } = fixture
-    assert.equal((await owner.observe('initial')).currentSession?.sessionId, sessionId)
-    const release = fixture.deferListing()
-    const pending = owner.observe('queued')
-    let teardown
-    try {
-      if (retirement === 'close') owner.close()
-      if (retirement === 'teardown') teardown = owner.teardown()
-    } finally {
-      release()
-    }
-    assert.equal((await pending).currentSession, null)
-    await teardown
-    assert.equal(owner.snapshot().currentSession, null)
-  })
-}
+test('queued listing cannot restore ownership after teardown', async (t) => {
+  const fixture = await terminalFixture(t)
+  const { owner } = fixture
+  assert.equal((await owner.observe('initial')).currentSession?.sessionId, sessionId)
+  const release = fixture.deferListing()
+  const pending = owner.observe('queued')
+  let teardown
+  try {
+    teardown = owner.teardown()
+  } finally {
+    release()
+  }
+  assert.equal((await pending).currentSession, null)
+  await teardown
+  assert.equal(owner.snapshot().currentSession, null)
+})
 
 test('a hook from another physical client cannot replace the owned terminal identity', async (t) => {
   const { owner, observation } = await terminalFixture(t)

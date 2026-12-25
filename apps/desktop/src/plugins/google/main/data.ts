@@ -48,7 +48,11 @@ import {
 
 export interface GoogleData {
   agenda(window: AgendaWindow, overrides: CalendarOverrides): Promise<CalendarEvent[]>
-  fetchAgenda(window: AgendaWindow, overrides: CalendarOverrides): Promise<CalendarEvent[]>
+  fetchAgenda(
+    window: AgendaWindow,
+    overrides: CalendarOverrides,
+    signal?: AbortSignal,
+  ): Promise<CalendarEvent[]>
   cachedAgenda(window: AgendaWindow, overrides: CalendarOverrides): CalendarEvent[] | null
   threads(options: ListThreadsOptions, context?: MailListRead): Promise<MailPage>
   mailListDetails(
@@ -98,7 +102,7 @@ export interface ComposeWrite {
 }
 
 export interface GoogleDataDeps {
-  api: () => GoogleApi
+  api: (signal?: AbortSignal) => GoogleApi
   cache: GoogleCache
   markers?: MailMarkerStore
 }
@@ -198,9 +202,9 @@ export function createGoogleData({
       return events
     },
 
-    async fetchAgenda(window, overrides) {
+    async fetchAgenda(window, overrides, signal) {
       assertActive()
-      const events = await listAgenda(api(), window, { overrides, includeDeclined: false })
+      const events = await listAgenda(api(signal), window, { overrides, includeDeclined: false })
       assertActive()
       return events
     },

@@ -104,7 +104,7 @@ on `provider` or else this machine's `agentProvider`, and one of two bounds.
   that scope (`Read(./x)`, `Edit`/`Write(./folder/**)`); a `jobs` provider runs it in
   `<userData>/agent-jobs/<id>/`, the readable files copied in at their vault paths. **Such a job is
   bounded by what it writes back, not by what it reads**: Codex's sandbox keeps its writes to the
-  scratch folder but can read the disk. When the turn completed and the process exited 0, Holi
+  scratch folder and the computer's temporary folders but can read the disk. When the turn completed and the process exited 0, Holi
   copies back only the regular files it wrote inside the write scope that are the vault's shared
   content (`isSharedContentPath`: nothing hidden, local, secret, machine state, on the agent
   surface, or an instruction file at any depth: `AGENTS.md`, `CLAUDE.md`, `AGENTS.override.md`, `CLAUDE.local.md`), each checked as a vault path and read with
@@ -126,8 +126,9 @@ on `provider` or else this machine's `agentProvider`, and one of two bounds.
   a command or a web tool, refuses the run with that rule named, never widening it and never
   running it on Claude Code instead. Codex then runs with `-C` the first writable folder,
   `sandbox_workspace_write.writable_roots` the rest (read-only with none), and the prompt says
-  where the vault is, since every path in it is the vault's. Nothing is copied: the writable
-  folders are its bound. Its turns go through the vault's turn bracket, so sync pauses and each
+  where the vault is, since every path in it is the vault's. Nothing is copied: in the vault the writable
+  folders are its bound. Codex also lets a run that may write anything write in the computer's
+  temporary folders ([ADR 0074](../adr/0074-a-codex-jobs-last-message-is-the-holis-report.md)). Its turns go through the vault's turn bracket, so sync pauses and each
   turn is recorded under the job's id. A Claude-specific `model` is not passed to
   another agent.
 
@@ -141,9 +142,14 @@ paths, or Codex's empty-scope job, for [mail classification](google.md#personal-
 `agent.reply` is a UI-door read of `{ output: string | null }` for a known job or
 Pi run in the current vault. Output is the final successful assistant reply, at
 most 64 KB, not terminal text or a transcript. It is unavailable while running or
-after failure/abort; a new turn clears the previous reply. Empty or oversized job
-replies return null. An unknown run is refused. Callers must bound their own
-waiting, validate the reply and stop runs they own; this capability neither grants
+after failure/abort; a new turn clears the previous reply. Holi reads the reply from
+the final successful turn of the initial continuous chain, including queued follow-ups.
+A failed or empty final turn leaves no report, even if an earlier turn replied. Once
+the chain ends, later independent turns cannot replace its result. Holi's initial-chain read also carries that chain's frozen
+outcome and failure reason; Holi sanitizes those before saving. Ordinary reads still
+return the latest reply. Empty or oversized job replies return null. An unknown run
+is refused. Callers must bound their own waiting, validate the reply and stop runs they
+own; this capability neither grants
 permission nor guarantees an application's response schema.
 
 **Unattended Codex jobs can read the whole computer.** Their sandbox bounds what they write,
@@ -425,8 +431,10 @@ Jobs above),
 `agent.scoped` (the same, as a session the person can watch; Fenced sessions above),
 `agent.providers` (the agents a session can run, and which are installed),
 `agent.vaultRun` (what the run a Holi or an automation is started as on an agent can do: whether
-it can run a `holi` command, which the Codex job cannot; nothing for an agent that starts no such
-run; [ADR 0061](../adr/0061-a-run-is-told-only-the-commands-its-agent-reaches.md)),
+it can run a `holi` command, what happens to an action its rules do not allow, and how it reports;
+nothing for an agent that starts no such run;
+[ADR 0061](../adr/0061-a-run-is-told-only-the-commands-its-agent-reaches.md),
+[ADR 0074](../adr/0074-a-codex-jobs-last-message-is-the-holis-report.md)),
 and the session verbs.
 The turn bracket's outside driver is the agent's own
 sessions Holi runs: the listing never names their ids, so its reconcile forgets only the turns of
