@@ -57,6 +57,7 @@ export interface TurnCoordinatorDeps {
   drainCapMs?: number
   snapshot?: (vaultRoot: string) => Promise<string | null>
   turnSafetyMs?: number
+  waitGraceMs?: number
   idleConfirmMs?: number
   now?: () => number
   onChange?: () => void
@@ -69,10 +70,21 @@ export interface TurnCoordinator {
   end(sessionId: string): Promise<string | null>
   noteIdle(sessionId: string): void
   noteBusy(sessionId: string): void
+  noteWaiting(sessionId: string): void
+  resume(sessionId: string): void
   forget(sessionId: string): void
   protectPtyTurn(sessionId: string): (() => void) | undefined
   drain(): Promise<void>
   readonly working: ReadonlySet<string>
+  readonly away: ReadonlySet<string>
+}
+
+const RESUME_SEEN_MS = 5_000
+
+interface Away {
+  hadTurn: boolean
+  waitingSince: number | null
+  idleSince: number | null
 }
 
 interface Turn {
@@ -90,17 +102,21 @@ interface Turn {
   }
   overlapped: boolean
   safety: ReturnType<typeof setTimeout> | null
+  waiting: ReturnType<typeof setTimeout> | null
+  waited: TurnRecord['waited']
   idleSince: number | null
 }
 
 export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinator {
   const log = deps.log ?? ((msg: string) => console.log(`[turn] ${msg}`))
   const turnSafetyMs = deps.turnSafetyMs ?? 600_000
+  const waitGraceMs = deps.waitGraceMs ?? 30_000
   const idleConfirmMs = deps.idleConfirmMs ?? 1_000
   const drainCapMs = deps.drainCapMs ?? 5_000
   const now = deps.now ?? (() => Date.now())
 
   const turns = new Map<string, Turn>()
+  const away = new Map<string, Away>()
   let settling: Turn[] = []
   let release: (() => void) | null = null
   let writing: Promise<void> = Promise.resolve()
@@ -132,6 +148,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       at,
       sessionId: turn.sessionId,
       overlapped: turn.overlapped,
+      ...(turn.waited === undefined ? {} : { waited: turn.waited }),
     }
     const turnLog = deps.turnLogFor(vault.root)
     const next = writing.then(() => {
@@ -211,11 +228,12 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     return { commit, end, at: new Date().toISOString() }
   }
 
-  function leave(sessionId: string, record: boolean): Promise<string | null> {
+  function leave(sessionId: string, record: boolean, ended = record): Promise<string | null> {
     let settled: Promise<string | null> = Promise.resolve(null)
     const turn = turns.get(sessionId)
     if (turn === undefined) return settled
     if (turn.safety !== null) clearTimeout(turn.safety)
+    if (turn.waiting !== null) clearTimeout(turn.waiting)
     turns.delete(sessionId)
 
     const vault = turn.vault
@@ -237,8 +255,30 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       }
     }
     deps.onChange?.()
-    if (record && !turn.managed) deps.onTurnEnd?.(sessionId)
+    if (ended && !turn.managed) deps.onTurnEnd?.(sessionId)
     return settled
+  }
+
+  function giveBack(sessionId: string, waitingSince: number | null): void {
+    away.set(sessionId, { hadTurn: true, waitingSince, idleSince: null })
+    void leave(sessionId, true, false)
+  }
+
+  function endAway(sessionId: string, left: Away): Promise<string | null> {
+    if (left.waitingSince !== null) {
+      begin(sessionId)
+      return leave(sessionId, true)
+    }
+    away.delete(sessionId)
+    deps.onTurnEnd?.(sessionId)
+    return Promise.resolve(null)
+  }
+
+  function idleConfirmed(candidate: { idleSince: number | null }): boolean {
+    const at = now()
+    if (candidate.idleSince !== null) return at - candidate.idleSince >= idleConfirmMs
+    candidate.idleSince = at
+    return false
   }
 
   function managedTurn(turn: Turn): ManagedTurn {
@@ -272,76 +312,120 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     }
   }
 
-  return {
-    begin(sessionId) {
-      if (closed) return
-      if (turns.has(sessionId)) return
-      const vault = deps.vault()
-      const wasEmpty = turns.size === 0
-      if (!wasEmpty) for (const open of turns.values()) open.overlapped = true
+  function begin(sessionId: string): void {
+    if (closed) return
+    if (turns.has(sessionId)) return
+    const since = away.get(sessionId)?.waitingSince ?? null
+    away.delete(sessionId)
+    const vault = deps.vault()
+    const wasEmpty = turns.size === 0
+    if (!wasEmpty) for (const open of turns.values()) open.overlapped = true
 
-      const turn: Turn = {
-        sessionId,
-        vault,
-        base: null,
-        finalize:
-          typeof vault?.captureFinalization === 'function'
-            ? vault.captureFinalization()
-            : async (work) => work(),
-        basePending: Promise.resolve(),
-        managed: false,
-        overlapped: !wasEmpty,
-        safety: null,
-        idleSince: null,
-      }
-      if (vault !== null && deps.turnLogFor !== undefined) {
-        turn.basePending = track(
-          turn
-            .finalize(() => vault.head())
-            .then((sha) => {
-              turn.base = sha
-            }),
-        )
-      }
-      if (wasEmpty && vault !== null)
-        release = vault.pauseSync('the assistant is working', {
-          retainOnFailure: process.platform !== 'win32',
-        })
-      turns.set(sessionId, turn)
-      turn.managed = vault?.claimManagedTurn?.(sessionId, managedTurn(turn)) ?? false
-      if (!turn.managed) {
-        turn.safety = setTimeout(() => {
-          log(`session ${sessionId} released by the ${turnSafetyMs}ms safety cap`)
-          void leave(sessionId, true)
-        }, turnSafetyMs)
-      }
-      deps.onChange?.()
-    },
+    const turn: Turn = {
+      sessionId,
+      vault,
+      base: null,
+      finalize:
+        typeof vault?.captureFinalization === 'function'
+          ? vault.captureFinalization()
+          : async (work) => work(),
+      basePending: Promise.resolve(),
+      managed: false,
+      overlapped: !wasEmpty,
+      safety: null,
+      waiting: null,
+      waited:
+        since === null
+          ? undefined
+          : {
+              from: new Date(since).toISOString(),
+              to: new Date(Math.max(since, now() - RESUME_SEEN_MS)).toISOString(),
+            },
+      idleSince: null,
+    }
+    if (vault !== null && deps.turnLogFor !== undefined) {
+      turn.basePending = track(
+        turn
+          .finalize(() => vault.head())
+          .then((sha) => {
+            turn.base = sha
+          }),
+      )
+    }
+    if (wasEmpty && vault !== null)
+      release = vault.pauseSync('the assistant is working', {
+        retainOnFailure: process.platform !== 'win32',
+      })
+    turns.set(sessionId, turn)
+    turn.managed = vault?.claimManagedTurn?.(sessionId, managedTurn(turn)) ?? false
+    if (!turn.managed) {
+      turn.safety = setTimeout(() => {
+        log(`session ${sessionId} released by the ${turnSafetyMs}ms safety cap`)
+        giveBack(sessionId, null)
+      }, turnSafetyMs)
+    }
+    deps.onChange?.()
+  }
+
+  return {
+    begin,
 
     end(sessionId) {
       const turn = turns.get(sessionId)
+      const left = away.get(sessionId)
+      if (turn === undefined && left !== undefined) return endAway(sessionId, left)
       return turn?.managed || turn?.ptyDraining ? Promise.resolve(null) : leave(sessionId, true)
     },
 
     noteBusy(sessionId) {
       const turn = turns.get(sessionId)
-      if (turn !== undefined) turn.idleSince = null
+      const known = turn ?? away.get(sessionId)
+      if (known !== undefined) known.idleSince = null
+      if (turn === undefined || turn.waiting === null) return
+      clearTimeout(turn.waiting)
+      turn.waiting = null
+    },
+
+    noteWaiting(sessionId) {
+      if (closed) return
+      const turn = turns.get(sessionId)
+      if (turn === undefined) {
+        const left = away.get(sessionId)
+        away.set(sessionId, {
+          hadTurn: left?.hadTurn ?? false,
+          waitingSince: left?.waitingSince ?? now(),
+          idleSince: null,
+        })
+        return
+      }
+      if (turn.managed || turn.ptyDraining) return
+      turn.idleSince = null
+      turn.waiting ??= setTimeout(() => {
+        log(`session ${sessionId} gave sync back after waiting ${waitGraceMs}ms for an answer`)
+        giveBack(sessionId, now())
+      }, waitGraceMs)
+    },
+
+    resume(sessionId) {
+      if ((away.get(sessionId)?.waitingSince ?? null) !== null) begin(sessionId)
     },
 
     noteIdle(sessionId) {
       const turn = turns.get(sessionId)
-      if (turn === undefined || turn.managed || turn.ptyDraining) return
-      const at = now()
-      if (turn.idleSince === null) {
-        turn.idleSince = at
+      if (turn === undefined) {
+        const left = away.get(sessionId)
+        if (left === undefined || !idleConfirmed(left)) return
+        if (left.hadTurn) void endAway(sessionId, left)
+        else away.delete(sessionId)
         return
       }
-      if (at - turn.idleSince < idleConfirmMs) return
+      if (turn.managed || turn.ptyDraining || !idleConfirmed(turn)) return
       log(`session ${sessionId} released by a confirmed idle`)
       void leave(sessionId, true)
     },
 
     forget(sessionId) {
+      away.delete(sessionId)
       const turn = turns.get(sessionId)
       if (!turn?.managed && !turn?.ptyDraining) void leave(sessionId, false)
     },
@@ -359,6 +443,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
     async drain() {
       closed = true
+      away.clear()
       let timer: ReturnType<typeof setTimeout> | undefined
       const bounded = new Promise<never>((_, reject) => {
         timer = setTimeout(
@@ -386,6 +471,10 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
     get working() {
       return new Set(turns.keys())
+    },
+
+    get away() {
+      return new Set(away.keys())
     },
   }
 }

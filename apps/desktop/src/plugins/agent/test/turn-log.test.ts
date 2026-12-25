@@ -202,6 +202,18 @@ describe('appending', () => {
     expect(persisted).toEqual([idle('b', 3), idle('a', 9), { ...record(1), sessionId: 'a' }])
   })
 
+  it('keeps a changed-nothing turn that says when its session waited', async () => {
+    const log = openTurnLog(root)
+    const same = { base: 'same', end: 'same', at: '2026-09-09T02:00:00Z', sessionId: 'a' }
+    const waited = {
+      ...same,
+      waited: { from: '2026-09-09T00:00:00Z', to: '2026-09-09T01:00:00Z' },
+    }
+    await log.append(waited)
+    await log.append(same)
+    expect(await log.list()).toEqual([same, waited])
+  })
+
   it('never syncs, because the name says so', () => {
     expect(file().endsWith('.local.json')).toBe(true)
   })

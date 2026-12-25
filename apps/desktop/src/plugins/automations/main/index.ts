@@ -76,10 +76,20 @@ export const automationsMain: MainPlugin = {
       },
       tell: (event) => ctx.events.emit(event),
       onPowerChange: (listener) => onAutomationPowerChange(powerMonitor, listener),
-      lastTurnAt: async (jobId) => {
-        const turns = (await ctx.call('agent.turns', {})) as { at: string; sessionId?: string }[]
-        const turn = Array.isArray(turns) ? turns.find((t) => t.sessionId === jobId) : undefined
-        return turn === undefined ? null : Date.parse(turn.at)
+      lastTurn: async (jobId) => {
+        const turns = (await ctx.call('agent.turns', {})) as {
+          at: string
+          sessionId?: string
+          waited?: { from: string; to: string }
+        }[]
+        const own = Array.isArray(turns) ? turns.filter((t) => t.sessionId === jobId) : []
+        if (own[0] === undefined) return null
+        return {
+          at: Date.parse(own[0].at),
+          waits: own.flatMap(({ waited }) =>
+            waited ? [{ from: Date.parse(waited.from), to: Date.parse(waited.to) }] : [],
+          ),
+        }
       },
     })
     ctx.register(SCHEDULE_NAMESPACES, scheduleCapabilities({ scheduler }))

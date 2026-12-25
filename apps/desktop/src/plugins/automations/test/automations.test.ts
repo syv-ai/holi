@@ -24,6 +24,7 @@ import {
   parseSchedulesFile,
   RUNS_KEPT,
   type HoliContext,
+  type LastTurn,
   type Scheduler,
   type SchedulerDeps,
   type SessionSummary,
@@ -94,7 +95,7 @@ let afterHoliRead: (() => void) | null
 let turnEnd: ((id: string, pending: number | null) => void) | null
 let scheduler: Scheduler
 let emitted: string[]
-let lastTurn: number | null
+let lastTurn: LastTurn | null
 let workLog: string[]
 let ownedAccounts: Set<string>
 let powerChange: ((state: 'suspend' | 'resume') => void) | null
@@ -145,7 +146,7 @@ function make(
         return { ok: true, sessionId: `holi${holiLaunched.length}` }
       },
     },
-    lastTurnAt: async () => lastTurn,
+    lastTurn: async () => lastTurn,
     onPowerChange(listener) {
       powerChange = listener
       return () => {
@@ -2551,7 +2552,7 @@ describe('a file someone else changed while the run worked', () => {
     live[0]!.state = 'idle'
     turnEnd!(id, 0)
     await vi.waitFor(() => expect(stopped).toEqual([id]))
-    lastTurn = at(10, 6).getTime() + 2_000
+    lastTurn = { at: at(10, 6).getTime() + 2_000, waits: [] }
     clock = at(10, 8)
     await scheduler.tick()
     expect(launched).toHaveLength(1)
@@ -2560,6 +2561,62 @@ describe('a file someone else changed while the run worked', () => {
     expect(launched).toHaveLength(2)
     expect(launched[1]!.prompt).toContain('file "inbox/b.pdf" added.')
     expect(launched[1]!.prompt).not.toContain('summary.md')
+  })
+
+  it('tells what the run wrote from what came in while it waited for an answer', async () => {
+    await writeSchedule('inbox.local.md', 'on:\n  - file: inbox/**')
+    await scheduler.enable(vault(), 'inbox')
+    scheduler.snapshot(scan({}))
+    scheduler.snapshot(scan({ 'inbox/a.pdf': at(10, 1) }))
+    clock = at(10, 2)
+    await scheduler.tick()
+    const id = (await listed(scheduler.list(vault())))[0]!.runs[0]!.jobId!
+
+    scheduler.snapshot(
+      scan({
+        'inbox/a.pdf': at(10, 1),
+        'inbox/before.md': at(10, 3),
+        'inbox/theirs.pdf': at(10, 40),
+        'inbox/after.md': at(11, 1),
+      }),
+    )
+    clock = at(11, 2)
+    live[0]!.state = 'idle'
+    turnEnd!(id, 0)
+    await vi.waitFor(() => expect(stopped).toEqual([id]))
+    lastTurn = {
+      at: at(11, 2).getTime() + 2_000,
+      waits: [{ from: at(10, 5).getTime(), to: at(11, 0).getTime() }],
+    }
+    for (const minute of [3, 4, 5]) {
+      clock = at(11, minute)
+      await scheduler.tick()
+    }
+    expect(launched).toHaveLength(2)
+    expect(launched[1]!.prompt).toContain('theirs.pdf')
+    expect(launched[1]!.prompt).not.toContain('before.md')
+    expect(launched[1]!.prompt).not.toContain('after.md')
+  })
+
+  it('still starts on a file that came in while a run waited and was then stopped', async () => {
+    await writeSchedule('inbox.local.md', 'on:\n  - file: inbox/**')
+    await scheduler.enable(vault(), 'inbox')
+    scheduler.snapshot(scan({}))
+    scheduler.snapshot(scan({ 'inbox/a.pdf': at(10, 1) }))
+    clock = at(10, 2)
+    await scheduler.tick()
+    clock = at(10, 4)
+    live[0]!.state = 'needs-you'
+    scheduler.sessionsChanged(live)
+    lastTurn = { at: at(10, 5).getTime(), waits: [] }
+    scheduler.snapshot(scan({ 'inbox/a.pdf': at(10, 1), 'inbox/theirs.pdf': at(10, 40) }))
+    live = []
+    for (const minute of [41, 42, 43]) {
+      clock = at(10, minute)
+      await scheduler.tick()
+    }
+    expect(launched).toHaveLength(2)
+    expect(launched[1]!.prompt).toContain('theirs.pdf')
   })
 
   it('drops them as before when the run has no recorded turn', async () => {

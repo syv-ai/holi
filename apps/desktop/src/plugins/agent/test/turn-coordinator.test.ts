@@ -47,6 +47,7 @@ function rig(
     commitNow?: () => Promise<string | null | 'busy'>
     snapshot?: () => Promise<string | null>
     turnSafetyMs?: number
+    waitGraceMs?: number
     idleConfirmMs?: number
     drainCapMs?: number
     withLog?: boolean
@@ -58,6 +59,7 @@ function rig(
   const pauses: string[] = []
   let resumes = 0
   const appended: TurnRecord[] = []
+  const ended: string[] = []
 
   const left = () => Promise.reject(new Error(`${VAULT} is not open`))
   const ctx: TurnVault = {
@@ -80,6 +82,8 @@ function rig(
     log: () => {},
     now: () => clock,
     settleRetryMs: 0,
+    onTurnEnd: (id) => ended.push(id),
+    ...(opts.waitGraceMs === undefined ? {} : { waitGraceMs: opts.waitGraceMs }),
     ...(opts.drainCapMs === undefined ? {} : { drainCapMs: opts.drainCapMs }),
     ...(opts.snapshot === undefined ? {} : { snapshot: opts.snapshot }),
     ...(opts.turnSafetyMs === undefined ? {} : { turnSafetyMs: opts.turnSafetyMs }),
@@ -99,6 +103,7 @@ function rig(
   return {
     coordinator,
     appended,
+    ended,
     pauses: () => pauses,
     resumes: () => resumes,
     tick: (ms: number) => (clock += ms),
@@ -387,9 +392,99 @@ describe('the safety cap', () => {
       vi.useRealTimers()
       await settle()
       expect(r.appended[0]).toMatchObject({ base: 'base-sha', end: 'end-sha', sessionId: 'a' })
+      expect(r.ended).toEqual([])
+      await r.coordinator.end('a')
+      expect(r.ended).toEqual(['a'])
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('a turn that waits for an answer', () => {
+  const waited = async (opts: Parameters<typeof rig>[0] = {}) => {
+    const r = rig({ waitGraceMs: 20, idleConfirmMs: 1000, ...opts })
+    r.coordinator.begin('a')
+    r.coordinator.noteWaiting('a')
+    await vi.waitFor(() => expect(r.coordinator.working.size).toBe(0))
+    await settle()
+    return r
+  }
+
+  it('gives sync back with its first half recorded, and opens a second one when it goes on', async () => {
+    const r = await waited()
+    expect(r.resumes()).toBe(1)
+    expect(r.appended).toMatchObject([{ sessionId: 'a', base: 'base-sha', end: 'end-sha' }])
+    expect(r.ended).toEqual([])
+
+    r.tick(60_000)
+    r.setHead('pulled-sha')
+    r.coordinator.noteWaiting('a')
+    r.coordinator.resume('a')
+    r.coordinator.resume('a')
+    expect([...r.coordinator.working]).toEqual(['a'])
+    expect(r.pauses()).toHaveLength(2)
+    await r.coordinator.end('a')
+    await settle()
+    expect(r.appended).toHaveLength(2)
+    expect(r.appended[0]).toMatchObject({
+      base: 'pulled-sha',
+      waited: { from: new Date(0).toISOString(), to: new Date(55_000).toISOString() },
+    })
+    expect(r.ended).toEqual(['a'])
+    expect(r.resumes()).toBe(2)
+  })
+
+  it('stays one turn when the answer comes at once', async () => {
+    const r = rig({ waitGraceMs: 20 })
+    r.coordinator.begin('a')
+    r.coordinator.noteWaiting('a')
+    r.coordinator.noteBusy('a')
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect([...r.coordinator.working]).toEqual(['a'])
+    expect(r.resumes()).toBe(0)
+    r.coordinator.forget('a')
+  })
+
+  it('records what it did when it ends before it was seen going on', async () => {
+    const r = await waited()
+    await r.coordinator.end('a')
+    await settle()
+    expect(r.appended).toHaveLength(2)
+    expect(r.appended[0]!.waited).toBeDefined()
+    expect(r.ended).toEqual(['a'])
+    expect(r.resumes()).toBe(2)
+  })
+
+  it('is over once when the answer was no and it reads idle', async () => {
+    const r = await waited()
+    r.coordinator.noteIdle('a')
+    expect(r.ended).toEqual([])
+    r.tick(1000)
+    r.coordinator.noteIdle('a')
+    r.tick(1000)
+    r.coordinator.noteIdle('a')
+    expect(r.ended).toEqual(['a'])
+    expect(r.coordinator.working.size).toBe(0)
+  })
+
+  it('leaves the vault paused for another session that works', async () => {
+    const r = rig({ waitGraceMs: 20, snapshot: async () => 'tree-sha' })
+    for (const id of ['a', 'b', 'c']) r.coordinator.begin(id)
+    r.coordinator.noteWaiting('a')
+    r.coordinator.noteWaiting('b')
+    await vi.waitFor(() => expect([...r.coordinator.working]).toEqual(['c']))
+    expect(r.resumes()).toBe(0)
+    await r.coordinator.end('c')
+    expect(r.resumes()).toBe(1)
+  })
+
+  it('opens nothing after it was forgotten', async () => {
+    const r = await waited()
+    r.coordinator.forget('a')
+    r.coordinator.resume('a')
+    expect(r.coordinator.working.size).toBe(0)
+    expect(r.ended).toEqual([])
   })
 })
 

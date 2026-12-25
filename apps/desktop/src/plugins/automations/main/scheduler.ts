@@ -257,6 +257,12 @@ interface SchedulerVault {
   root: string
 }
 
+/** @public */
+export interface LastTurn {
+  at: number
+  waits: { from: number; to: number }[]
+}
+
 export interface SchedulerDeps {
   activationSignal?: AbortSignal
   store: JsonFileStore<SchedulesFile>
@@ -276,7 +282,7 @@ export interface SchedulerDeps {
     watched(id: string): boolean | Promise<boolean>
     onTurnEnd(listener: (id: string, pending: number | null) => void): () => void
   }
-  lastTurnAt?: (jobId: string) => Promise<number | null>
+  lastTurn?: (jobId: string) => Promise<LastTurn | null>
   emit(remote: string, name: string, payload: unknown): void
   holi?: HoliRuns
   workLog?: (root: string, at: Date, text: string) => Promise<void>
@@ -584,6 +590,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   let lastScan: VaultSnapshot | null = null
   let faultSaid: { remote: string; message: string } | null = null
   const turnEnds = new Map<string, number>()
+  const waitingSince = new Map<string, number>()
   const settling = new Map<
     string,
     { jobId: string; from: number; turnEnd: number | undefined; checks: number }
@@ -996,18 +1003,22 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   async function settleRun(path: string): Promise<void> {
     const run = settling.get(path)
     if (run === undefined) return
-    const end =
-      run.turnEnd === undefined || deps.lastTurnAt === undefined
+    const last =
+      run.turnEnd === undefined || deps.lastTurn === undefined
         ? null
-        : await deps.lastTurnAt(run.jobId).catch(() => null)
+        : await deps.lastTurn(run.jobId).catch(() => null)
     if (settling.get(path) !== run) return
-    if (end !== null && run.turnEnd !== undefined && end >= run.turnEnd) {
+    if (last !== null && run.turnEnd !== undefined && last.at >= run.turnEnd) {
       settling.delete(path)
-      const held = router.settle(path, { from: run.from, to: end }, now().getTime())
+      const held = router.settle(
+        path,
+        { from: run.from, to: last.at, waits: last.waits },
+        now().getTime(),
+      )
       if (held > 0) log(`${path}: ${held} file(s) changed during run ${run.jobId} by someone else`)
       return
     }
-    const waiting = run.turnEnd !== undefined && deps.lastTurnAt !== undefined
+    const waiting = run.turnEnd !== undefined && deps.lastTurn !== undefined
     if (waiting && ++run.checks < SETTLE_CHECKS) return
     settling.delete(path)
     router.settle(path, null, now().getTime())
@@ -1028,10 +1039,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     settling.set(path, {
       jobId,
       from: started === undefined ? Date.parse(at) : Date.parse(started),
-      turnEnd: turnEnds.get(jobId),
+      turnEnd: turnEnds.get(jobId) ?? waitingSince.get(jobId),
       checks: 0,
     })
     turnEnds.delete(jobId)
+    waitingSince.delete(jobId)
     await settleRun(path)
     log(`${path}: run ${jobId} finished${kept ? ', left open' : ', closed'}`)
     await logRun(
@@ -1062,6 +1074,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     router.running(path, false)
     settling.delete(path)
     turnEnds.delete(jobId)
+    waitingSince.delete(jobId)
     log(`${path}: run ${jobId} failed: ${error}`)
     await logRun(vault.root, await nameOf(vault.root, path), path, `failed: ${error}`)
     changed(vault.remote)
@@ -1353,6 +1366,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const epoch = activation
       if (vault === null || !valid(epoch)) return
       for (const session of sessions) {
+        if (session.state === 'working') waitingSince.delete(session.id)
+        else if (session.state === 'needs-you' && !waitingSince.has(session.id))
+          waitingSince.set(session.id, now().getTime())
         if (session.outcome !== 'failed' && session.outcome !== 'aborted') continue
         if (closing.has(session.id)) continue
         closing.add(session.id)

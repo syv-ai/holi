@@ -56,6 +56,7 @@ export interface AgentSessionsDeps {
   turnLogFor?: (vaultRoot: string) => TurnLog
   snapshot?: (vaultRoot: string) => Promise<string | null>
   turnSafetyMs?: number
+  waitGraceMs?: number
   idleRecheckMs?: number
   idleConfirmMs?: number
   leaveCapMs?: number
@@ -218,6 +219,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     ...(deps.turnLogFor === undefined ? {} : { turnLogFor: deps.turnLogFor }),
     ...(deps.snapshot === undefined ? {} : { snapshot: deps.snapshot }),
     ...(deps.turnSafetyMs === undefined ? {} : { turnSafetyMs: deps.turnSafetyMs }),
+    ...(deps.waitGraceMs === undefined ? {} : { waitGraceMs: deps.waitGraceMs }),
     ...(deps.idleConfirmMs === undefined ? {} : { idleConfirmMs: deps.idleConfirmMs }),
     onChange: () => push(),
     onTurnEnd: (id) => {
@@ -688,6 +690,8 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       const running = [known?.hook, known?.listing].some((p) => p !== undefined && alive(p))
       if (!running) coordinator.forget(id)
     }
+    for (const id of coordinator.away)
+      if (!bracketed.has(id) && !liveIds.has(id)) coordinator.forget(id)
     for (const id of workingPid.keys()) if (!coordinator.working.has(id)) workingPid.delete(id)
     for (const id of contextPercent.keys()) if (!liveIds.has(id)) contextPercent.delete(id)
     for (const id of modelName.keys()) if (!liveIds.has(id)) modelName.delete(id)
@@ -698,13 +702,17 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     let wantsRecheck = false
     for (const row of liveRows) {
       if (row.status !== undefined && row.status !== 'idle') inventory.unprompted.delete(row.id)
-      if (row.status !== 'idle') {
-        coordinator.noteBusy(row.id)
+      if (row.status === 'waiting') {
+        coordinator.noteWaiting(row.id)
         continue
       }
-      if (!coordinator.working.has(row.id)) continue
+      if (row.status !== 'idle') {
+        coordinator.noteBusy(row.id)
+        if (row.status === 'busy') coordinator.resume(row.id)
+        continue
+      }
       coordinator.noteIdle(row.id)
-      if (coordinator.working.has(row.id)) wantsRecheck = true
+      if (coordinator.working.has(row.id) || coordinator.away.has(row.id)) wantsRecheck = true
     }
     if (wantsRecheck && idleRecheck === null) {
       idleRecheck = setTimeout(() => {

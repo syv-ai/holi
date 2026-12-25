@@ -127,6 +127,7 @@ function setup(
     async (_channel: SessionChannel, _text: string, _signal?: AbortSignal) => {},
   )
   const pauses: string[] = []
+  const resumes = vi.fn()
   let watched!: () => void
   const running = new Set<number>()
   const vault: AgentVault = {
@@ -136,7 +137,7 @@ function setup(
     commitNow: () => Promise.resolve(null),
     pauseSync: (reason: string) => {
       pauses.push(reason)
-      return () => {}
+      return resumes
     },
   }
   const sessions = createAgentSessions({
@@ -168,6 +169,7 @@ function setup(
     binDir: () => '/holi/bin',
     idleRecheckMs: 5,
     idleConfirmMs: 10,
+    waitGraceMs: 20,
     leaveCapMs: 50,
     alive: (pid) => running.has(pid),
     log: () => {},
@@ -186,6 +188,7 @@ function setup(
       listing = rows
     },
     pauses,
+    resumes,
     attach: () => sessions.ensure(vault),
     notifyWatch: () => watched(),
   }
@@ -550,6 +553,30 @@ describe('agent sessions', () => {
     t.setListing([row('aaaaaaaa', { status: 'idle' })])
     await t.sessions.refresh()
     await vi.waitFor(() => expect(t.sessions.sessions()[0]?.state).toBe('idle'))
+  })
+
+  it('gives sync back while the listing says a run waits, and holds it again when it goes on', async () => {
+    const t = setup([row('aaaaaaaa', { status: 'busy', state: 'working' })])
+    await t.attach()
+    t.setListing([row('aaaaaaaa', { status: 'waiting', state: 'blocked' })])
+    await t.sessions.refresh()
+    await vi.waitFor(() => expect(t.resumes).toHaveBeenCalledOnce())
+    expect(t.sessions.sessions()[0]?.state).toBe('needs-you')
+
+    t.setListing([row('aaaaaaaa', { status: 'busy', state: 'working' })])
+    await t.sessions.refresh()
+    expect(t.pauses).toHaveLength(2)
+    await t.sessions.noteTurn(REMOTE, 'aaaaaaaa', false)
+    expect(t.resumes).toHaveBeenCalledTimes(2)
+  })
+
+  it('holds sync once a run that waited when the vault opened goes on', async () => {
+    const t = setup([row('aaaaaaaa', { status: 'waiting', state: 'blocked' })])
+    await t.attach()
+    expect(t.pauses).toEqual([])
+    t.setListing([row('aaaaaaaa', { status: 'busy', state: 'working' })])
+    await t.sessions.refresh()
+    expect(t.pauses).toHaveLength(1)
   })
 
   it('takes the turn bracket from the hook, for this vault only', async () => {

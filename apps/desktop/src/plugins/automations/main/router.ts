@@ -47,6 +47,12 @@ export interface MomentFloor {
   approvedAt: number
 }
 
+interface RunSpan {
+  from: number
+  to: number
+  waits?: readonly { from: number; to: number }[]
+}
+
 export interface TriggerRouter {
   hear(event: VaultEvent, schedules: readonly RoutedSchedule[], now: number): void
   sweep(
@@ -55,7 +61,7 @@ export interface TriggerRouter {
     now: number,
   ): Partial<Record<MomentSource, number>>
   running(path: string, working: boolean): void
-  settle(path: string, span: { from: number; to: number } | null, now: number): number
+  settle(path: string, span: RunSpan | null, now: number): number
   due(path: string, now: number): boolean
   holds(path: string, source: MomentSource): boolean
   batch(path: string): Batch
@@ -194,9 +200,12 @@ export function createTriggerRouter(): TriggerRouter {
       const set = aside.get(path)
       aside.delete(path)
       if (set === undefined || span === null) return 0
+      const waits = span.waits ?? []
+      const ownTime = (at: number): boolean =>
+        at >= span.from && at <= span.to && !waits.some((w) => at > w.from && at < w.to)
       let held = 0
       for (const [id, { cause, seenKey, at }] of set) {
-        if (Number.isNaN(at) || (at >= span.from && at <= span.to)) continue
+        if (Number.isNaN(at) || ownTime(at)) continue
         if (seen.has(seenKey)) continue
         seen.set(seenKey, now + DEDUPE_MS)
         hold(path, `file\u0000${id}`, cause, now)
