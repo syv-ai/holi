@@ -95,6 +95,7 @@ export interface ActiveVault {
   pause(reason: string): void
   drainSync(): Promise<void>
   resume(): void
+  syncUnderHold(still: () => boolean): Promise<{ from: string; to: string } | null>
   retry(): Promise<void>
   reconcile(): Promise<{ paths: string[] }>
   abandon(): Promise<void>
@@ -230,6 +231,7 @@ export async function openActiveVault(args: {
   let commitTimer: NodeJS.Timeout | null = null
   let pushTimer: NodeJS.Timeout | null = null
   let manualPause: string | null = null
+  const notPaused = (): boolean => manualPause === null
   let syncing: 'pulling' | null = null
   let pullInFlight = false
   let pushInFlight = false
@@ -422,8 +424,12 @@ export async function openActiveVault(args: {
     setState(next)
   }
 
-  async function maybeCommit(duringPull = false, duringDelivery = false): Promise<string | null> {
-    if (closed || manualPause !== null || (deliveryVerifying && !duringDelivery)) return null
+  async function maybeCommit(
+    duringPull = false,
+    duringDelivery = false,
+    may = notPaused,
+  ): Promise<string | null> {
+    if (closed || !may() || (deliveryVerifying && !duringDelivery)) return null
     if ((!duringPull && pullInFlight) || (committing && !duringPull)) {
       scheduleCommit()
       return null
@@ -459,7 +465,7 @@ export async function openActiveVault(args: {
         return null
       }
       const latest = await args.repo.status()
-      if (blockedReason(latest) !== null || manualPause !== null) {
+      if (blockedReason(latest) !== null || !may()) {
         setState(computeState(latest))
         return null
       }
@@ -505,13 +511,13 @@ export async function openActiveVault(args: {
     return args.repo.status().catch(() => null)
   }
 
-  async function maybePull(): Promise<PullResult | null> {
+  async function maybePull(may = notPaused): Promise<PullResult | null> {
     if (
       closed ||
       pullInFlight ||
       committing ||
       deliveryVerifying ||
-      manualPause !== null ||
+      !may() ||
       conflictPaths !== null
     ) {
       return null
@@ -521,7 +527,7 @@ export async function openActiveVault(args: {
       let status = await args.repo.status().catch(() => null)
       if (status === null) return null
       if (blockedReason(status) !== null) {
-        if (manualPause !== null || conflictPaths !== null) {
+        if (!may() || conflictPaths !== null) {
           setState(computeState(status))
           return null
         }
@@ -533,14 +539,14 @@ export async function openActiveVault(args: {
       }
 
       if (status.dirty) {
-        await maybeCommit(true)
+        await maybeCommit(true, false, may)
         status = await args.repo.status().catch(() => null)
         const held = new Set(heldBack.map((f) => f.path))
         if (status === null || status.dirtyPaths.some((p) => !held.has(p))) return null
       }
 
       status = await args.repo.status().catch(() => null)
-      if (status === null || blockedReason(status) !== null || manualPause !== null) {
+      if (status === null || blockedReason(status) !== null || !may()) {
         if (status !== null) setState(computeState(status))
         return null
       }
@@ -629,10 +635,14 @@ export async function openActiveVault(args: {
     }, timings.pushQuietMs)
   }
 
-  function pushNow(duringDelivery = false, deliveryPath?: string): Promise<boolean> {
+  function pushNow(
+    duringDelivery = false,
+    deliveryPath?: string,
+    may = notPaused,
+  ): Promise<boolean> {
     if (
       closed ||
-      manualPause !== null ||
+      !may() ||
       conflictPaths !== null ||
       (deliveryVerifying && !duringDelivery) ||
       reservationWriteFailed ||
@@ -654,22 +664,22 @@ export async function openActiveVault(args: {
       return pushFollowUp
     }
     pushInFlight = true
-    pushRun = runPush(duringDelivery ? deliveryPath : undefined).finally(() => {
+    pushRun = runPush(duringDelivery ? deliveryPath : undefined, may).finally(() => {
       pushRun = null
     })
     return pushRun
   }
 
-  async function runPush(deliveryPath?: string): Promise<boolean> {
+  async function runPush(deliveryPath?: string, may = notPaused): Promise<boolean> {
     try {
       let status = await args.repo.status().catch(() => null)
-      if (status === null || manualPause !== null || conflictPaths !== null) {
+      if (status === null || !may() || conflictPaths !== null) {
         if (status !== null) setState(computeState(status))
         return false
       }
       if (blockedReason(status) !== null) {
         status = await refreshDefaultBranch(status)
-        if (status === null || blockedReason(status) !== null || manualPause !== null) {
+        if (status === null || blockedReason(status) !== null || !may()) {
           if (status !== null) setState(computeState(status))
           return false
         }
@@ -988,6 +998,18 @@ export async function openActiveVault(args: {
           await new Promise((resolve) => setTimeout(resolve, 10))
         }
         if (closed) throw new Error('vault closed while waiting for sync to drain')
+      },
+      async syncUnderHold(still) {
+        if (closed || committing || pullInFlight || pushInFlight || deliveryVerifying) return null
+        maintenanceInFlight++
+        try {
+          await maybeCommit(false, false, still)
+          const pulled = await maybePull(still)
+          await pushNow(false, undefined, still)
+          return pulled?.kind === 'merged' ? { from: pulled.from, to: pulled.to } : null
+        } finally {
+          maintenanceInFlight--
+        }
       },
       resume() {
         manualPause = null

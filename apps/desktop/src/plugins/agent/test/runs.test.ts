@@ -1,14 +1,18 @@
 import { createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
-import { runFilesAtom, loadRunChangesAtom } from '../renderer/state/runs'
+import { runFilesAtom, loadRunChangesAtom, revertRunAtom } from '../renderer/state/runs'
 
 const turns = vi.fn()
 const files = vi.fn()
+const diff = vi.fn()
+const revert = vi.fn()
 vi.mock('../renderer/agent-cap', () => ({
   agentCap: {
     turns: (...args: unknown[]) => turns(...args),
     turnFiles: (...args: unknown[]) => files(...args),
+    turnDiff: (...args: unknown[]) => diff(...args),
+    revert: (...args: unknown[]) => revert(...args),
   },
 }))
 
@@ -41,4 +45,36 @@ test('does not apply an in-flight result after the vault changes', async () => {
   release([])
   await pending
   expect(store.get(runFilesAtom)).toEqual({})
+})
+
+test('takes back each turn of a run and leaves what came in between them', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, remote)
+  turns.mockResolvedValue([
+    { base: 'c', end: 'd', at: '2026-01-01T00:02:00Z', sessionId: 'job' },
+    { base: 'a', end: 'b', at: '2026-01-01T00:00:00Z', sessionId: 'job' },
+  ])
+  const changed: Record<string, { path: string; status: string }[]> = {
+    'a..b': [{ path: 'first.md', status: 'M' }],
+    'c..d': [{ path: 'second.md', status: 'A' }],
+    'a..d': [
+      { path: 'first.md', status: 'M' },
+      { path: 'colleague.md', status: 'A' },
+      { path: 'second.md', status: 'A' },
+    ],
+  }
+  files.mockImplementation(async (_remote, { base, end }) =>
+    changed[`${base}..${end}`]!.map((file) => ({ ...file, added: 1, removed: 0 })),
+  )
+  diff.mockResolvedValue({ before: 'old', after: 'new' })
+  await store.set(loadRunChangesAtom, ['job'])
+  expect(store.get(runFilesAtom)['job']!.map((file) => file.path)).toEqual([
+    'first.md',
+    'second.md',
+  ])
+  await expect(store.set(revertRunAtom, 'job')).resolves.toEqual({ ok: true })
+  expect(revert.mock.calls.map(([, change]) => change)).toEqual([
+    { path: 'second.md', delete: true },
+    { path: 'first.md', text: 'old', base: 'new' },
+  ])
 })

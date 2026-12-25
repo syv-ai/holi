@@ -50,7 +50,7 @@ export interface MomentFloor {
 interface RunSpan {
   from: number
   to: number
-  waits?: readonly { from: number; to: number }[]
+  brought?: ReadonlyMap<string, number>
 }
 
 export interface TriggerRouter {
@@ -200,12 +200,11 @@ export function createTriggerRouter(): TriggerRouter {
       const set = aside.get(path)
       aside.delete(path)
       if (set === undefined || span === null) return 0
-      const waits = span.waits ?? []
-      const ownTime = (at: number): boolean =>
-        at >= span.from && at <= span.to && !waits.some((w) => at > w.from && at < w.to)
+      const own = (id: string, at: number): boolean =>
+        at >= span.from && at <= span.to && at > (span.brought?.get(id) ?? -Infinity)
       let held = 0
       for (const [id, { cause, seenKey, at }] of set) {
-        if (Number.isNaN(at) || ownTime(at)) continue
+        if (Number.isNaN(at) || own(id, at)) continue
         if (seen.has(seenKey)) continue
         seen.set(seenKey, now + DEDUPE_MS)
         hold(path, `file\u0000${id}`, cause, now)

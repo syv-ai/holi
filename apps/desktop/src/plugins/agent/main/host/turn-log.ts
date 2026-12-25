@@ -10,7 +10,7 @@ export interface TurnRecord {
   at: string
   sessionId?: string
   overlapped?: boolean
-  waited?: { from: string; to: string }
+  incoming?: { base: string; end: string; at: string }
 }
 
 export interface TurnLog {
@@ -26,6 +26,19 @@ function isRecord(value: unknown): value is TurnRecord {
   return (
     typeof r['base'] === 'string' && typeof r['end'] === 'string' && typeof r['at'] === 'string'
   )
+}
+
+function withinCap(records: TurnRecord[]): TurnRecord[] {
+  const kept = [...records]
+  while (kept.length > CAP) {
+    const counts = new Map<string | undefined, number>()
+    for (const { sessionId } of kept) counts.set(sessionId, (counts.get(sessionId) ?? 0) + 1)
+    const most = Math.max(...counts.values())
+    let oldest = kept.length - 1
+    while (counts.get(kept[oldest]!.sessionId) !== most) oldest--
+    kept.splice(oldest, 1)
+  }
+  return kept
 }
 
 export function openTurnLog(vaultRoot: string): TurnLog {
@@ -44,12 +57,9 @@ export function openTurnLog(vaultRoot: string): TurnLog {
   const append = async (record: TurnRecord): Promise<void> => {
     await store.update((previous) => {
       const noChange = (r: TurnRecord): boolean =>
-        r.base === r.end &&
-        r.waited === undefined &&
-        r.sessionId !== undefined &&
-        r.sessionId === record.sessionId
+        r.base === r.end && r.sessionId !== undefined && r.sessionId === record.sessionId
       const retained = noChange(record) ? previous.filter((r) => !noChange(r)) : previous
-      return [record, ...retained].slice(0, CAP)
+      return withinCap([record, ...retained])
     })
   }
 

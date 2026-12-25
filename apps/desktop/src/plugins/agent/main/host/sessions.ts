@@ -57,6 +57,7 @@ export interface AgentSessionsDeps {
   snapshot?: (vaultRoot: string) => Promise<string | null>
   turnSafetyMs?: number
   waitGraceMs?: number
+  syncEveryMs?: number
   idleRecheckMs?: number
   idleConfirmMs?: number
   leaveCapMs?: number
@@ -77,7 +78,7 @@ export interface AgentSessions {
   ensure(vault?: AgentVault): Promise<void>
   sessions(): SessionSummary[]
   past(): SessionSummary[]
-  refresh(): Promise<void>
+  refresh(): Promise<boolean>
   open(
     args: Geometry & { attach?: string; fork?: string },
     lease: PresentationLease,
@@ -123,6 +124,7 @@ export interface AgentSessions {
     pending?: number | null,
     pid?: number,
   ): Promise<string | null>
+  noteAsked(remote: string, jobId: string): void
   noteStatus(remote: string, jobId: string, status: unknown): void
   noteChannel(remote: string, jobId: string, channel: SessionChannel): void
   message(id: string, text: string): Promise<void>
@@ -220,6 +222,8 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     ...(deps.snapshot === undefined ? {} : { snapshot: deps.snapshot }),
     ...(deps.turnSafetyMs === undefined ? {} : { turnSafetyMs: deps.turnSafetyMs }),
     ...(deps.waitGraceMs === undefined ? {} : { waitGraceMs: deps.waitGraceMs }),
+    ...(deps.syncEveryMs === undefined ? {} : { syncEveryMs: deps.syncEveryMs }),
+    readSessions: () => refresh(),
     ...(deps.idleConfirmMs === undefined ? {} : { idleConfirmMs: deps.idleConfirmMs }),
     onChange: () => push(),
     onTurnEnd: (id) => {
@@ -638,12 +642,12 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     return current
   }
 
-  let reading: Promise<void> | null = null
+  let reading: Promise<boolean> | null = null
   let readAgain = false
 
-  async function readOnce(): Promise<void> {
+  async function readOnce(): Promise<boolean> {
     const c = current
-    if (c === null) return
+    if (c === null) return false
     const before = inventory.revision
     let stdout: string | null
     try {
@@ -662,7 +666,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       before !== inventory.revision ||
       admission.inventoryFailure()
     )
-      return
+      return false
     inventory.rows = bg
       .parseListing(stdout, c.root)
       .filter(
@@ -690,8 +694,6 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       const running = [known?.hook, known?.listing].some((p) => p !== undefined && alive(p))
       if (!running) coordinator.forget(id)
     }
-    for (const id of coordinator.away)
-      if (!bracketed.has(id) && !liveIds.has(id)) coordinator.forget(id)
     for (const id of workingPid.keys()) if (!coordinator.working.has(id)) workingPid.delete(id)
     for (const id of contextPercent.keys()) if (!liveIds.has(id)) contextPercent.delete(id)
     for (const id of modelName.keys()) if (!liveIds.has(id)) modelName.delete(id)
@@ -707,12 +709,15 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         continue
       }
       if (row.status !== 'idle') {
-        coordinator.noteBusy(row.id)
-        if (row.status === 'busy') coordinator.resume(row.id)
+        coordinator.noteBusy(
+          row.id,
+          row.status === 'busy' && row.pid !== undefined && alive(row.pid),
+        )
         continue
       }
+      if (!coordinator.working.has(row.id)) continue
       coordinator.noteIdle(row.id)
-      if (coordinator.working.has(row.id) || coordinator.away.has(row.id)) wantsRecheck = true
+      if (coordinator.working.has(row.id)) wantsRecheck = true
     }
     if (wantsRecheck && idleRecheck === null) {
       idleRecheck = setTimeout(() => {
@@ -722,23 +727,29 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     }
     push()
     pushPast()
+    return true
   }
 
-  async function refresh(): Promise<void> {
-    if (admissionClosed) return
+  async function refresh(): Promise<boolean> {
+    if (admissionClosed) return false
     if (reading !== null) {
       readAgain = true
       return reading
     }
-    if (admission.inventoryFailure()) return
+    if (admission.inventoryFailure()) return false
     reading = (async () => {
+      let read: boolean
       do {
         readAgain = false
-        await readOnce().catch((err: unknown) => log(`refresh failed: ${String(err)}`))
+        read = await readOnce().catch((err: unknown) => {
+          log(`refresh failed: ${String(err)}`)
+          return false
+        })
       } while (readAgain && !admissionClosed && !admission.inventoryFailure())
+      return read
     })()
     try {
-      await reading
+      return await reading
     } finally {
       reading = null
     }
@@ -982,6 +993,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (current === null) await ensureCurrent()
       if (current?.remote !== remote) return null
       let settled: Promise<string | null> = Promise.resolve(null)
+      inventory.revision++
       if (active) inventory.unprompted.delete(jobId)
       if (active && pid !== undefined)
         workingPid.set(jobId, { ...workingPid.get(jobId), hook: pid })
@@ -993,6 +1005,10 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       }
       void refresh()
       return settled
+    },
+
+    noteAsked(remote, jobId) {
+      if (current?.remote === remote) coordinator.noteAsked(jobId)
     },
 
     noteStatus(remote, jobId, report) {

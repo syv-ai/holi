@@ -2552,7 +2552,7 @@ describe('a file someone else changed while the run worked', () => {
     live[0]!.state = 'idle'
     turnEnd!(id, 0)
     await vi.waitFor(() => expect(stopped).toEqual([id]))
-    lastTurn = { at: at(10, 6).getTime() + 2_000, waits: [] }
+    lastTurn = { at: at(10, 6).getTime() + 2_000, brought: new Map() }
     clock = at(10, 8)
     await scheduler.tick()
     expect(launched).toHaveLength(1)
@@ -2563,7 +2563,7 @@ describe('a file someone else changed while the run worked', () => {
     expect(launched[1]!.prompt).not.toContain('summary.md')
   })
 
-  it('tells what the run wrote from what came in while it waited for an answer', async () => {
+  it('starts on what sync brought during the run, not on what the run wrote', async () => {
     await writeSchedule('inbox.local.md', 'on:\n  - file: inbox/**')
     await scheduler.enable(vault(), 'inbox')
     scheduler.snapshot(scan({}))
@@ -2571,22 +2571,25 @@ describe('a file someone else changed while the run worked', () => {
     clock = at(10, 2)
     await scheduler.tick()
     const id = (await listed(scheduler.list(vault())))[0]!.runs[0]!.jobId!
-
     scheduler.snapshot(
       scan({
         'inbox/a.pdf': at(10, 1),
-        'inbox/before.md': at(10, 3),
         'inbox/theirs.pdf': at(10, 40),
-        'inbox/after.md': at(11, 1),
+        'inbox/edited.md': at(11, 1),
+        'inbox/own.md': at(11, 1),
       }),
     )
     clock = at(11, 2)
     live[0]!.state = 'idle'
     turnEnd!(id, 0)
     await vi.waitFor(() => expect(stopped).toEqual([id]))
+    const pulled = at(10, 41).getTime()
     lastTurn = {
       at: at(11, 2).getTime() + 2_000,
-      waits: [{ from: at(10, 5).getTime(), to: at(11, 0).getTime() }],
+      brought: new Map([
+        ['inbox/theirs.pdf', pulled],
+        ['inbox/edited.md', pulled],
+      ]),
     }
     for (const minute of [3, 4, 5]) {
       clock = at(11, minute)
@@ -2594,29 +2597,36 @@ describe('a file someone else changed while the run worked', () => {
     }
     expect(launched).toHaveLength(2)
     expect(launched[1]!.prompt).toContain('theirs.pdf')
-    expect(launched[1]!.prompt).not.toContain('before.md')
-    expect(launched[1]!.prompt).not.toContain('after.md')
+    expect(launched[1]!.prompt).not.toContain('edited.md')
+    expect(launched[1]!.prompt).not.toContain('own.md')
   })
 
-  it('still starts on a file that came in while a run waited and was then stopped', async () => {
+  it('starts on what sync brought to a run that was stopped while it waited', async () => {
     await writeSchedule('inbox.local.md', 'on:\n  - file: inbox/**')
     await scheduler.enable(vault(), 'inbox')
     scheduler.snapshot(scan({}))
     scheduler.snapshot(scan({ 'inbox/a.pdf': at(10, 1) }))
     clock = at(10, 2)
     await scheduler.tick()
-    clock = at(10, 4)
-    live[0]!.state = 'needs-you'
-    scheduler.sessionsChanged(live)
-    lastTurn = { at: at(10, 5).getTime(), waits: [] }
-    scheduler.snapshot(scan({ 'inbox/a.pdf': at(10, 1), 'inbox/theirs.pdf': at(10, 40) }))
+    scheduler.snapshot(
+      scan({
+        'inbox/a.pdf': at(10, 1),
+        'inbox/theirs.pdf': at(10, 40),
+        'inbox/own.md': at(10, 3),
+      }),
+    )
+    lastTurn = {
+      at: at(10, 42).getTime(),
+      brought: new Map([['inbox/theirs.pdf', at(10, 41).getTime()]]),
+    }
     live = []
-    for (const minute of [41, 42, 43]) {
+    for (const minute of [42, 43, 44, 45, 46, 47]) {
       clock = at(10, minute)
       await scheduler.tick()
     }
     expect(launched).toHaveLength(2)
     expect(launched[1]!.prompt).toContain('theirs.pdf')
+    expect(launched[1]!.prompt).not.toContain('own.md')
   })
 
   it('drops them as before when the run has no recorded turn', async () => {

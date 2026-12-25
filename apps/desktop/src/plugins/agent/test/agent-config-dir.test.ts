@@ -68,6 +68,30 @@ describe('ensureAgentConfigDir', () => {
     expect((await settings(configDir)).disableClaudeAiConnectors).toBe(true)
   })
 
+  it('adds its prompt hook once, beside hooks somebody else put there', async () => {
+    const userData = await tempDir()
+    const configDir = await ensureAgentConfigDir(userData, VAULT)
+    const { PermissionRequest } = (await settings(configDir)).hooks as {
+      PermissionRequest: { hooks: { async?: boolean }[] }[]
+    }
+    const ours = PermissionRequest[0]!
+    expect(ours.hooks[0]!.async).toBe(true)
+
+    const theirs = { hooks: [{ type: 'command', command: 'say hello' }] }
+    const old = { hooks: [{ type: 'command', command: 'curl http://127.0.0.1/turn/ask?old' }] }
+    await writeFile(
+      join(configDir, 'settings.json'),
+      JSON.stringify({ hooks: { Stop: [theirs], PermissionRequest: [old, theirs] } }),
+    )
+    await ensureAgentConfigDir(userData, VAULT)
+    await ensureAgentConfigDir(userData, VAULT)
+
+    expect((await settings(configDir)).hooks).toEqual({
+      Stop: [theirs],
+      PermissionRequest: [theirs, ours],
+    })
+  })
+
   it("stamps Claude Code's theme, and re-stamps it on every spawn", async () => {
     const userData = await tempDir()
     const configDir = await ensureAgentConfigDir(userData, VAULT, { theme: 'light' })

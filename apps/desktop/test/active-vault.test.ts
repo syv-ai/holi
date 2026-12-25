@@ -1102,6 +1102,40 @@ describe('ActiveVault — sync', () => {
     )
   })
 
+  it('syncs once under a hold, and says what the pull brought', async () => {
+    const { active, dir, teammate } = await withTeammate()
+    active.pause('the assistant is working')
+    await writeFile(join(dir, 'mine.md'), 'my note\n', 'utf8')
+    await theyPublish(teammate, 'theirs.md', 'their note\n')
+
+    const came = await active.syncUnderHold(() => true)
+
+    const brought = await active.repo.rangeFiles(came!.from, came!.to)
+    expect(brought.map((file) => file.path)).toEqual(['theirs.md'])
+    expect(came!.to).toBe(await active.repo.head())
+    await plainGit(teammate, ['pull', '--no-rebase', 'origin', 'main'])
+    expect(await readFile(join(teammate, 'mine.md'), 'utf8')).toBe('my note\n')
+    expect(active.syncState().kind).toBe('paused')
+    await writeFile(join(dir, 'later.md'), 'later\n', 'utf8')
+    expect(await active.commitNow()).toBeNull()
+    expect(await active.syncUnderHold(() => false)).toBeNull()
+    expect((await active.repo.status()).dirtyPaths).toEqual(['later.md'])
+  })
+
+  it('leaves a file written while it fetches out of every commit of the step', async () => {
+    const { active, dir, teammate } = await withTeammate()
+    active.pause('the assistant is working')
+    await theyPublish(teammate, 'theirs.md', 'their note\n')
+    const pull = active.repo.pull.bind(active.repo)
+    active.repo.pull = async () => {
+      await writeFile(join(dir, 'answered.md'), 'after the yes\n', 'utf8')
+      return pull()
+    }
+    const came = await active.syncUnderHold(() => true)
+    expect(came!.to).toBe(await active.repo.head())
+    expect((await active.repo.status()).dirtyPaths).toEqual(['answered.md'])
+  })
+
   it('reports a merged pull as history moving for any file', async () => {
     const committed: (string[] | null)[] = []
     const { teammate } = await withTeammate({ pullIntervalMs: 80 }, (paths) =>

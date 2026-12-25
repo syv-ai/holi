@@ -641,25 +641,26 @@ sync, the last to end resumes it and takes one settle commit (when the resume's 
 already running, the settle commit waits for it and takes what it left; with nothing left, that commit
 is the settle commit). A session also leaves the set when
 its process goes, on two consecutive `idle` readings (escaping a permission prompt fires no `Stop`),
-or on a 10 minute cap, and gives its place back while it waits for an answer (below). Whether its process went is the process's own answer, not the listing's:
+or on a 10 minute cap when the listing does not show it at work. Whether its process went is the process's own answer, not the listing's:
 a working session the listing does not name stays in the set while either pid known for it (from the turn's
 start, or from the listing while it named the session) still runs, since the listing can lose
 sight of a live session after a resume. With no pid known, as from a hook older than it, the
 listing's silence is enough. A reused pid could hold the set past a crash, but only until the cap. Sessions keep running while Holi is closed, so the first read after a vault
 opens puts any session already busy into the set.
 
-**A session that waits gives sync back.** When the listing has read `waiting` for 30 seconds, the
-session leaves the set as if its turn had stopped: autosave, pull and push run again unless another
-session works, and what it did so far is committed and recorded. No turn end is announced, since
-the turn is not over. When the listing reads `busy` again, a new turn opens, which pauses sync and
-is recorded on its own. A session already waiting when a vault opens gets its turn the same way
-once it goes on. The answer reaches Holi through the listing, up to about a second late, because no
-Claude Code hook fires between an answer and the tool it allows. This holds for every Claude Code
-session, watched or not. Codex jobs and Pi runs never wait for an answer, and a session in a
-terminal of another agent keeps the 10 minute cap.
-A session that works past the cap leaves the set and stays out until its next turn or its next
-wait: sync runs while it writes and those edits are in no turn record. Its turn end is announced
-when it does end ([ADR 0088](../adr/0088-a-waiting-session-gives-sync-back.md)).
+**Sync runs in steps while a session waits.** A session that waits for an answer stays in the set
+and sync stays paused, since nothing tells Holi of the answer before the allowed tool writes. When
+every session in the set has waited for 30 seconds since its newest prompt, Holi commits, pulls and
+pushes once under the pause (`syncUnderHold`), and again each minute. Before each step it reads the
+listing afresh, and a failed reading or any other state runs none. A `PermissionRequest` hook in the
+config directory's settings ([agent-config](agent-config.md)) posts each prompt to `/turn/ask`, so a
+new prompt starts the 30 seconds again. A session already waiting when a vault opens joins the set.
+At the 10 minute cap, a session that a fresh listing shows `busy` in a live process stays in the set
+and the same steps begin, so its later edits are still recorded; any other is released. The cap
+counts again from the last confirmed wait. A `git commit` the session asks to run may find that a step
+has already committed the files. A subagent that writes while its session waits is inside the turn.
+Codex jobs and Pi runs never wait for an answer, and a session in a terminal of another agent has no
+steps ([ADR 0088](../adr/0088-sync-runs-in-steps-while-a-session-waits.md)).
 
 **Native terminal status.** Sessions Holi runs may report their root program status
 through OSC 7501. Holi answers the feature query directly to the PTY and accepts
@@ -678,12 +679,13 @@ ended. Records go to `.holi/state/turns.local.json` (50, newest first), keyed by
 diffs come from git when shown. A turn that changed nothing is recorded too, since the prompt hook
 counts "changed since your last turn" from it when its `Stop` hook has saved no tree for the
 conversation yet ([agent-config.md](agent-config.md)), but only the
-session's latest such one is kept (beside those that carry a wait), and the chip skips it. A chip under a session's window says
+session's latest such one is kept, and the chip skips it. A chip under a session's window says
 `Claude changed N files` and opens a review with per-hunk accept and reject, saved as one new
-commit per file. A turn that waited for an answer longer than 30 seconds is two records or more, so
-the review shows what the session changed since it last went on. A record made after a wait says when
-the session waited (`waited`), which is how an automation tells its run's own writes from a file
-that came in meanwhile. An overlapped turn says so; an unreachable range says its history is gone.
+commit per file. When a step during a turn brings something in, the turn is recorded in parts, so
+that a review or a reject never touches what came from others, and the review shows the last part that
+changed something. The later part names the range that came in (`incoming`), which is how an
+automation tells such a file from its run's own. A full log drops from the session with the most
+records. An overlapped turn says so; an unreachable range says its history is gone.
 
 **Merge resolver.** "Ask Claude to reconcile" re-runs the merge without aborting and starts a
 session whose first turn names the conflicted paths. The agent resolves and commits the merge in
