@@ -564,13 +564,12 @@ describe('sync while a session waits or runs long', () => {
     let resumes = 0
     let head = 'base'
     const sync = vi.fn(syncUnderHold ?? (async () => null))
-    const read = (): boolean => {
-      if (!readable) return false
+    const read = (): void => {
+      if (!readable) return
       for (const [id, status] of listing) {
         if (status === 'waiting') coordinator.noteWaiting(id)
         else coordinator.noteBusy(id, status === 'busy')
       }
-      return true
     }
     const coordinator = createTurnCoordinator({
       vault: () => ({

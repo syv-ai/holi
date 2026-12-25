@@ -59,7 +59,7 @@ export interface TurnCoordinatorDeps {
   turnSafetyMs?: number
   waitGraceMs?: number
   syncEveryMs?: number
-  readSessions?: () => Promise<boolean>
+  readSessions?: () => Promise<void>
   idleConfirmMs?: number
   now?: () => number
   onChange?: () => void
@@ -286,7 +286,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     checking = true
     const startedAt = now()
     try {
-      const read = (await deps.readSessions?.().catch(() => false)) ?? false
+      await deps.readSessions?.()
       if (closed) return
       for (const turn of [...turns.values()]) {
         if (!mayYield(turn) || now() < turn.seenAt + turnSafetyMs) continue
@@ -296,7 +296,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       const open = [...turns.values()]
       const ready = (turn: Turn): boolean =>
         mayYield(turn) && turn.seenAt >= startedAt && dueAt(turn) <= now()
-      if (read && open.length > 0 && open.every(ready)) await syncRound(open)
+      if (open.length > 0 && open.every(ready)) await syncRound(open)
     } finally {
       checking = false
       lastCheck = now()

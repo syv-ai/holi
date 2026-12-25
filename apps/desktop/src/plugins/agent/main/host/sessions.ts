@@ -78,7 +78,7 @@ export interface AgentSessions {
   ensure(vault?: AgentVault): Promise<void>
   sessions(): SessionSummary[]
   past(): SessionSummary[]
-  refresh(): Promise<boolean>
+  refresh(): Promise<void>
   open(
     args: Geometry & { attach?: string; fork?: string },
     lease: PresentationLease,
@@ -642,12 +642,12 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     return current
   }
 
-  let reading: Promise<boolean> | null = null
+  let reading: Promise<void> | null = null
   let readAgain = false
 
-  async function readOnce(): Promise<boolean> {
+  async function readOnce(): Promise<void> {
     const c = current
-    if (c === null) return false
+    if (c === null) return
     const before = inventory.revision
     let stdout: string | null
     try {
@@ -666,7 +666,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       before !== inventory.revision ||
       admission.inventoryFailure()
     )
-      return false
+      return
     inventory.rows = bg
       .parseListing(stdout, c.root)
       .filter(
@@ -727,29 +727,23 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     }
     push()
     pushPast()
-    return true
   }
 
-  async function refresh(): Promise<boolean> {
-    if (admissionClosed) return false
+  async function refresh(): Promise<void> {
+    if (admissionClosed) return
     if (reading !== null) {
       readAgain = true
       return reading
     }
-    if (admission.inventoryFailure()) return false
+    if (admission.inventoryFailure()) return
     reading = (async () => {
-      let read: boolean
       do {
         readAgain = false
-        read = await readOnce().catch((err: unknown) => {
-          log(`refresh failed: ${String(err)}`)
-          return false
-        })
+        await readOnce().catch((err: unknown) => log(`refresh failed: ${String(err)}`))
       } while (readAgain && !admissionClosed && !admission.inventoryFailure())
-      return read
     })()
     try {
-      return await reading
+      await reading
     } finally {
       reading = null
     }
