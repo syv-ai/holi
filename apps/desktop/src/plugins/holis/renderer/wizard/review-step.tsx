@@ -1,4 +1,5 @@
 import { HOLI_MASCOT_LABELS } from '@holi/shared'
+import { beyondRulesWords, type AgentRun } from '../agent-run-words'
 import { DAYS, type WizardDraft } from './draft'
 import { PixelPersona } from '@/composites/pixel-persona/pixel-persona'
 import { Frame, FramePanel } from '@/components/ui/frame'
@@ -18,9 +19,11 @@ function Line({ label, children }: { label: string; children: React.ReactNode })
 export function ReviewStep({
   draft,
   habits,
+  agentRun,
 }: {
   draft: WizardDraft
   habits: boolean
+  agentRun: AgentRun
 }): React.JSX.Element {
   const name = (draft.name ?? HOLI_MASCOT_LABELS[draft.mascot]).trim()
   const accepts = lines(draft.accepts)
@@ -48,9 +51,9 @@ export function ReviewStep({
             <code className="font-mono text-xs">{accepts.join(', ')}</code>
           )}
         </Line>
-        <Line label="Without asking">
+        <Line label="Its rules allow">
           {draft.allow.length === 0 ? (
-            'Nothing: it asks before each action'
+            beyondRulesWords(agentRun).noRules
           ) : (
             <code className="font-mono text-xs">{draft.allow.join(', ')}</code>
           )}

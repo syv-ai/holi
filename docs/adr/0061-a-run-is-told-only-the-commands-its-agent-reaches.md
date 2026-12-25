@@ -115,6 +115,10 @@ not fenced on that path, as it is not for any file a run opens in the vault.
 With an added harness as the default agent, a Holi's run does not start at all. `reachesCommands`
 is then left out and no notice is shown; the refusal at launch says why.
 
+[ADR 0074](0074-a-codex-jobs-last-message-is-the-holis-report.md) takes a Codex job's last message as
+the report, answers the whole `VaultRun` as `agentRun` in place of `reachesCommands`, and corrects
+the list below.
+
 Not changed here, and still untrue of a Codex job, which has no terminal and never asks:
 
 - the first lines of the prompt, which say that a person is there to answer the run's questions
