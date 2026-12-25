@@ -70,7 +70,10 @@ export interface JobsDeps {
 export interface Jobs {
   sessions(): SessionSummary[]
   has(id: string): boolean
-  reply(id: string): string | null
+  reply(id: string, firstTurn?: boolean): string | null
+  firstResult?(
+    id: string,
+  ): { outcome: 'completed' | 'failed'; message?: string; reply: string | null } | null
   start(spec: JobSpec): Promise<JobResult>
   message(id: string, text: string): void
   stop(id: string): Promise<ActionResult>
@@ -111,6 +114,9 @@ interface Job {
   copyController?: AbortController
   finalizing?: boolean
   reply?: string | null
+  firstReply?: string | null
+  firstOutcome?: 'completed' | 'failed'
+  firstMessage?: string
   outcome?: 'completed' | 'failed'
   message?: string
   stopped?: string
@@ -682,8 +688,9 @@ export function createJobs(deps: JobsDeps): Jobs {
           if (job.finalizationError === undefined) receipt.settle(job.dir !== null)
           job.outcome = job.stopped === undefined ? outcome : 'failed'
           job.message = job.finalizationError?.message ?? job.stopped ?? why
-          if (job.outcome === 'completed' && job.finalizationError === undefined)
+          if (job.outcome === 'completed' && job.finalizationError === undefined) {
             job.reply = output.reply
+          }
           settledUnstopped = job.stopped === undefined
           if (
             managed !== undefined &&
@@ -719,10 +726,25 @@ export function createJobs(deps: JobsDeps): Jobs {
         }
         if (job.finalizationError !== undefined || turn.refusal !== undefined) job.queue = []
         scheduleDrop(job)
+      }
+      if (job.finalizationError !== undefined) {
+        if (job.firstReply === undefined) {
+          job.firstReply = null
+          job.firstOutcome = 'failed'
+          job.firstMessage = job.finalizationError.message
+        }
+        push()
+        throw job.finalizationError
+      }
+      followUp(job)
+      if (!job.busy) {
+        if (job.firstReply === undefined) {
+          job.firstReply = job.outcome === 'completed' ? (job.reply ?? null) : null
+          job.firstOutcome = job.outcome ?? 'failed'
+          if (job.outcome === 'failed' && job.message !== undefined) job.firstMessage = job.message
+        }
         push()
       }
-      if (job.finalizationError !== undefined) throw job.finalizationError
-      followUp(job)
     })().then(resolveExited, rejectExited)
     if (turn.refusal !== undefined) return { ok: false, message: turn.refusal }
     push()
@@ -973,8 +995,9 @@ export function createJobs(deps: JobsDeps): Jobs {
   return {
     sessions: summaries,
     has: (id) => jobs.has(id),
-    reply(id) {
+    reply(id, firstTurn = false) {
       const job = jobs.get(id)
+      if (firstTurn) return job?.firstReply ?? null
       return job !== undefined &&
         !job.busy &&
         !job.retiring &&
@@ -982,6 +1005,17 @@ export function createJobs(deps: JobsDeps): Jobs {
         job.outcome === 'completed'
         ? (job.reply ?? null)
         : null
+    },
+
+    firstResult(id) {
+      const job = jobs.get(id)
+      return job?.firstOutcome === undefined
+        ? null
+        : {
+            outcome: job.firstOutcome,
+            ...(job.firstMessage === undefined ? {} : { message: job.firstMessage }),
+            reply: job.firstReply ?? null,
+          }
     },
 
     async start(spec) {
