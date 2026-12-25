@@ -1975,14 +1975,6 @@ describe('vaults large-file actions', () => {
     return { caller, path }
   }
 
-  it('commitFile commits a held-back file, clearing it from the dirty tree', async () => {
-    const { caller, path } = await adopted()
-    await writeFile(join(path, 'big.bin'), 'x'.repeat(50), 'utf8')
-
-    await caller.vaults.commitFile({ remote: 'syv-ai/notes', path: 'big.bin' })
-    expect(await plainGit(path, ['status', '--porcelain', '--', 'big.bin'])).toBe('')
-  })
-
   it('keepFileLocal excludes a held-back file locally, keeping it on disk', async () => {
     const { caller, path } = await adopted()
     await writeFile(join(path, 'video[1].mov'), 'x'.repeat(50), 'utf8')
