@@ -118,7 +118,7 @@ export async function rig(
     VAULT_NAMESPACES,
     vaultCapabilities({
       updateSkills: async () => ({ summary: '', conflicts: null, changed: [] }),
-      skillsStatus: async () => ({ pending: [], release: null, autoUpdate: false }),
+      skillsStatus: async () => ({ pending: [], linked: [], release: null, autoUpdate: false }),
       open: () => {},
       screenshot: async () => new Uint8Array(),
     }),
