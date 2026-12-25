@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   createManagedTurnBrackets,
   createTurnCoordinator,
+  type TurnCoordinatorDeps,
   type TurnVault,
 } from '../main/host/turn-coordinator'
 import type { TurnRecord } from '../main/host/turn-log'
@@ -317,6 +318,456 @@ it('gives each managed turn its own receipt in the final flush', async () => {
   await expect(receipt).resolves.toMatchObject({ sessionId: 'second', end: 'settled' })
   expect(onTurnEnd.mock.calls).toEqual([['second']])
   await expect(coordinator.drain()).rejects.toMatchObject({ errors: [firstFailure] })
+})
+
+describe('a turn that ended before it was recorded', () => {
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+
+  function unrecordedRig(
+    over: Partial<TurnCoordinatorDeps> & { head?: () => Promise<string> } = {},
+  ) {
+    const { head: readHead, ...deps } = over
+    const managed = createManagedTurnBrackets()
+    const commits: { land(sha: string | null): void; fail(error: Error): void }[] = []
+    const appended: TurnRecord[] = []
+    const onTurnEnd = vi.fn()
+    let head = 'base'
+    let tree = 'base'
+    const coordinator = createTurnCoordinator({
+      vault: () => ({
+        root: '/work',
+        head: readHead ?? (async () => head),
+        commitNow: () =>
+          new Promise((resolve, reject) => {
+            commits.push({ land: resolve, fail: reject })
+          }),
+        pauseSync: () => () => {},
+        claimManagedTurn: managed.claimManagedTurn,
+      }),
+      snapshot: async () => tree,
+      turnLogFor: () => ({
+        list: async () => appended,
+        append: async (record) => void appended.push(record),
+      }),
+      onTurnEnd,
+      log: () => {},
+      ...deps,
+    })
+    const run = (id: string) => managed.begin(id, (id, edge) => coordinator[edge](id))
+    const late = async (id: string) => {
+      const turn = run(id)
+      await flush()
+      expect(await turn.settle(Promise.resolve())).toBe('late')
+    }
+    return {
+      coordinator,
+      commits,
+      appended,
+      onTurnEnd,
+      run,
+      late,
+      never: new Promise<never>(() => {}),
+      vault: (next: { head: string; tree: string }) => ({ head, tree } = next),
+    }
+  }
+
+  it('drains an admitted snapshot before teardown and skips its late record', async () => {
+    let enterSnapshot!: () => void
+    let finishSnapshot!: (sha: string) => void
+    const snapshotStarted = new Promise<void>((resolve) => (enterSnapshot = resolve))
+    const snapshot = new Promise<string>((resolve) => (finishSnapshot = resolve))
+    const r = unrecordedRig({
+      snapshot: async () => {
+        enterSnapshot()
+        return snapshot
+      },
+    })
+    const ending = r.run('a')
+    r.run('b')
+    await ending.settle(Promise.resolve())
+    await snapshotStarted
+
+    let drained = false
+    const draining = r.coordinator.drain().then(() => {
+      drained = true
+    })
+    await flush()
+    expect(drained).toBe(false)
+
+    finishSnapshot('tree')
+    await draining
+    expect(r.appended).toEqual([])
+  })
+
+  it('is recorded once when its commit lands late, and told once', async () => {
+    const r = unrecordedRig()
+    await r.late('a')
+    expect(r.onTurnEnd.mock.calls).toEqual([['a']])
+    r.commits[0]!.land('end')
+    await flush()
+    expect(r.appended).toEqual([
+      expect.objectContaining({ sessionId: 'a', base: 'base', end: 'end', overlapped: false }),
+    ])
+    expect(r.onTurnEnd).toHaveBeenCalledOnce()
+    r.vault({ head: 'end', tree: 'end' })
+    r.coordinator.begin('b')
+    void r.coordinator.end('b')
+    await flush()
+    r.commits[1]!.land('end-b')
+    await flush()
+    expect(r.appended[1]).toMatchObject({ sessionId: 'b', base: 'end', overlapped: false })
+  })
+
+  it.each(['lands', 'fails'] as const)(
+    'does not hold leaving, and records nothing when its commit then %s',
+    async (mode) => {
+      const r = unrecordedRig()
+      await r.late('a')
+      await r.coordinator.drain()
+      if (mode === 'lands') r.commits[0]!.land('end')
+      else r.commits[0]!.fail(new Error('index locked'))
+      await flush()
+      expect(r.appended).toEqual([])
+      expect(r.commits).toHaveLength(1)
+    },
+  )
+
+  it('is late, not lost, when a listener to its end throws', async () => {
+    const r = unrecordedRig({
+      onTurnEnd: () => {
+        throw new Error('listener')
+      },
+    })
+    await r.late('a')
+    r.commits[0]!.land('end')
+    await flush()
+    expect(r.appended).toHaveLength(1)
+    await r.coordinator.drain()
+  })
+
+  it('is recorded when a listener to its end throws', async () => {
+    const r = unrecordedRig({
+      onTurnEnd: () => {
+        throw new Error('listener')
+      },
+    })
+    const turn = r.run('a')
+    await flush()
+    const settled = turn.settle(r.never)
+    await flush()
+    r.commits[0]!.land('end')
+    expect(await settled).toBe('recorded')
+    await r.coordinator.drain()
+  })
+
+  it.each(['during it', 'while it is recorded', 'after it was late'] as const)(
+    'hands on that another session had a turn %s',
+    async (when) => {
+      const r = unrecordedRig()
+      const peer = async () => {
+        r.coordinator.begin('peer')
+        void r.coordinator.end('peer')
+        await flush()
+      }
+      const turn = r.run('a')
+      await flush()
+      if (when === 'during it') await peer()
+      let deadline!: () => void
+      const settled = turn.settle(new Promise<void>((resolve) => (deadline = resolve)))
+      await flush()
+      if (when === 'while it is recorded') await peer()
+      deadline()
+      expect(await settled).toBe('late')
+      if (when === 'after it was late') await peer()
+      r.vault({ head: 'middle', tree: 'middle' })
+      const next = r.run('a')
+      await flush()
+      for (const commit of r.commits) commit.land('middle')
+      await flush()
+      const recorded = next.settle(r.never)
+      await flush()
+      r.commits.at(-1)!.land('end')
+      expect(await recorded).toBe('recorded')
+      expect(r.appended.filter((record) => record.sessionId === 'a')).toEqual([
+        expect.objectContaining({ base: 'base', end: 'end', overlapped: true }),
+      ])
+    },
+  )
+
+  function heldLogRig() {
+    const appended: TurnRecord[] = []
+    let write!: () => void
+    const held = new Promise<void>((resolve) => (write = resolve))
+    const r = unrecordedRig({
+      turnLogFor: () => ({
+        list: async () => appended,
+        append: async (record) => {
+          await held
+          appended.push(record)
+        },
+      }),
+    })
+    return { ...r, appended, write }
+  }
+
+  it('keeps its own record when that is being written as the next turn starts', async () => {
+    const r = heldLogRig()
+    await r.late('a')
+    r.commits[0]!.land('middle')
+    await flush()
+    r.vault({ head: 'middle', tree: 'middle' })
+    const next = r.run('a')
+    await flush()
+    r.write()
+    const settled = next.settle(r.never)
+    await flush()
+    r.commits[1]!.land('end')
+    expect(await settled).toBe('recorded')
+    expect(r.appended.map(({ base, end }) => [base, end])).toEqual([
+      ['base', 'middle'],
+      ['middle', 'end'],
+    ])
+  })
+
+  it('is written before leaving is done when its write has begun', async () => {
+    const r = heldLogRig()
+    await r.late('a')
+    r.commits[0]!.land('end')
+    await flush()
+    const drained = vi.fn()
+    const draining = r.coordinator.drain().then(drained)
+    await flush()
+    expect(drained).not.toHaveBeenCalled()
+    r.write()
+    await draining
+    expect(r.appended).toHaveLength(1)
+  })
+
+  it("holds the leaving for another session's turn all the same", async () => {
+    const r = unrecordedRig()
+    await r.late('a')
+    r.coordinator.begin('b')
+    void r.coordinator.end('b')
+    await flush()
+    const drained = vi.fn()
+    const draining = r.coordinator.drain().then(drained)
+    r.commits[0]!.land('late')
+    await flush()
+    expect(drained).not.toHaveBeenCalled()
+    r.commits[1]!.land('end')
+    await draining
+    expect(r.appended.map((t) => t.sessionId)).toEqual(['b'])
+  })
+
+  it('shares its range with another session that starts before it is recorded', async () => {
+    const r = unrecordedRig()
+    await r.late('a')
+    r.vault({ head: 'base', tree: 'unsaved' })
+    r.coordinator.begin('b')
+    await flush()
+    r.commits[0]!.land(null)
+    await flush()
+    void r.coordinator.end('b')
+    await flush()
+    r.commits[1]!.land('end')
+    await flush()
+    expect(r.appended).toEqual([
+      expect.objectContaining({ sessionId: 'a', end: 'base', overlapped: true }),
+      expect.objectContaining({ sessionId: 'b', end: 'end', overlapped: true }),
+    ])
+  })
+
+  it('keeps the original base and overlap when its head read finishes after takeover', async () => {
+    let resolveHead!: (sha: string) => void
+    const firstHead = new Promise<string>((resolve) => (resolveHead = resolve))
+    let reads = 0
+    let snapshots = 0
+    const r = unrecordedRig({
+      head: async () => (++reads === 2 ? firstHead : reads === 3 ? 'newer-head' : 'base'),
+      snapshot: async () => (snapshots++ === 0 ? 'dirty-tree' : 'newer-head'),
+    })
+    const peer = r.run('peer')
+    await flush()
+    expect(await peer.settle(Promise.resolve())).toBe('late')
+    const first = r.run('a')
+    await flush()
+    const late = first.settle(Promise.resolve())
+    await flush()
+    expect(await late).toBe('late')
+
+    const next = r.run('a')
+    await flush()
+    resolveHead('original-base')
+    await flush()
+    const settled = next.settle(r.never)
+    await flush()
+    r.commits[1]!.land('end')
+    expect(await settled).toBe('recorded')
+    expect(r.appended).toContainEqual(
+      expect.objectContaining({
+        sessionId: 'a',
+        base: 'original-base',
+        end: 'end',
+        overlapped: true,
+      }),
+    )
+    expect(snapshots).toBe(2)
+  })
+
+  it('does not snapshot for overlap after draining begins during a head read', async () => {
+    let resolveFollowupHead!: (sha: string) => void
+    const followupHead = new Promise<string>((resolve) => (resolveFollowupHead = resolve))
+    let reads = 0
+    const snapshot = vi.fn(async () => 'working-tree')
+    const r = unrecordedRig({
+      head: async () => {
+        reads += 1
+        return reads === 3 ? followupHead : 'base'
+      },
+      snapshot,
+    })
+    const first = r.run('a')
+    await flush()
+    expect(await first.settle(Promise.resolve())).toBe('late')
+    const other = r.run('b')
+    await flush()
+    expect(await other.settle(Promise.resolve())).toBe('late')
+    r.run('a')
+    await flush()
+    const draining = r.coordinator.drain()
+    resolveFollowupHead('base')
+    await draining
+    expect(snapshot).toHaveBeenCalledOnce()
+  })
+
+  it('is taken over by the next turn of its own session, from its own start', async () => {
+    const r = unrecordedRig()
+    await r.late('a')
+    r.vault({ head: 'middle', tree: 'middle' })
+    const next = r.run('a')
+    await flush()
+    r.commits[0]!.land('middle')
+    await flush()
+    expect(r.appended).toEqual([])
+    const settled = next.settle(r.never)
+    await flush()
+    r.commits[1]!.land('end')
+    expect(await settled).toBe('recorded')
+    expect(r.appended).toEqual([
+      expect.objectContaining({ sessionId: 'a', base: 'base', end: 'end', overlapped: false }),
+    ])
+    expect(r.onTurnEnd.mock.calls).toEqual([['a'], ['a']])
+  })
+
+  it('is recorded when the turn that took it over never ran', async () => {
+    const r = unrecordedRig()
+    await r.late('a')
+    const next = r.run('a')
+    await flush()
+    next.forget()
+    r.commits[0]!.land('end')
+    await flush()
+    r.commits[1]!.land('end')
+    await flush()
+    expect(r.appended).toEqual([
+      expect.objectContaining({ sessionId: 'a', base: 'base', end: 'end', overlapped: false }),
+    ])
+    expect(r.onTurnEnd.mock.calls).toEqual([['a']])
+    await r.coordinator.drain()
+  })
+
+  it.each([
+    { holds: 'only its own changes', end: 'saved', overlapped: false },
+    { holds: "the other session's too", end: 'later', overlapped: true },
+  ])(
+    'beside a session that started once its changes were committed holds $holds',
+    async ({ end, overlapped }) => {
+      const r = unrecordedRig()
+      await r.late('a')
+      r.vault({ head: 'saved', tree: 'saved' })
+      r.coordinator.begin('b')
+      await flush()
+      r.commits[0]!.land(end)
+      await flush()
+      expect(r.appended).toEqual([expect.objectContaining({ sessionId: 'a', end, overlapped })])
+    },
+  )
+
+  it('leaves the next session unmarked once it is recorded', async () => {
+    const r = unrecordedRig()
+    const turn = r.run('a')
+    await flush()
+    const settled = turn.settle(r.never)
+    await flush()
+    r.commits[0]!.land('end')
+    expect(await settled).toBe('recorded')
+    r.vault({ head: 'end', tree: 'unsaved' })
+    r.coordinator.begin('b')
+    void r.coordinator.end('b')
+    await flush()
+    r.commits[1]!.land('end-b')
+    await flush()
+    expect(r.appended[1]).toMatchObject({ sessionId: 'b', overlapped: false })
+  })
+
+  async function failedRig() {
+    const r = unrecordedRig()
+    const turn = r.run('a')
+    await flush()
+    const settled = turn.settle(r.never)
+    await flush()
+    r.commits[0]!.fail(new Error('index locked'))
+    expect(await settled).toBe('failed')
+    r.vault({ head: 'saved', tree: 'unsaved' })
+    return r
+  }
+
+  it('that failed is not taken over by the next turn of its session', async () => {
+    const r = await failedRig()
+    const next = r.run('a')
+    await flush()
+    const settled = next.settle(r.never)
+    await flush()
+    r.commits[1]!.land('end')
+    expect(await settled).toBe('recorded')
+    expect(r.appended).toEqual([expect.objectContaining({ base: 'saved', end: 'end' })])
+  })
+
+  it('that failed marks only the first turn after it', async () => {
+    const r = await failedRig()
+    for (const [at, id] of ['b', 'c'].entries()) {
+      r.coordinator.begin(id)
+      void r.coordinator.end(id)
+      await flush()
+      r.commits[at + 1]!.land('saved')
+      await flush()
+    }
+    expect(r.appended.map((record) => [record.sessionId, record.overlapped])).toEqual([
+      ['b', true],
+      ['c', false],
+    ])
+  })
+
+  it.each(['unsaved', 'saved'] as const)(
+    'that failed marks the next session only while its changes are %s',
+    async (mode) => {
+      const r = await failedRig()
+      r.vault({ head: 'saved', tree: mode })
+      r.coordinator.begin('b')
+      void r.coordinator.end('b')
+      await flush()
+      r.commits[1]!.land('end')
+      await flush()
+      expect(r.appended).toEqual([
+        expect.objectContaining({
+          sessionId: 'b',
+          base: 'saved',
+          overlapped: mode === 'unsaved',
+        }),
+      ])
+      await r.coordinator.drain()
+    },
+  )
 })
 
 describe('the safety cap', () => {

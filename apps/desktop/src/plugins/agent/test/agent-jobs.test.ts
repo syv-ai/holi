@@ -1371,8 +1371,10 @@ describe('a job in the vault', () => {
     },
   )
 
-  it.each(['timeout', 'stop joins timeout', 'rejection'] as const)(
-    'retains natural managed history %s',
+  it
+    .skipIf(process.platform === 'win32')
+    .each(['never', 'late', 'stopped meanwhile', 'rejected'] as const)(
+    'finishes a completed run with its answer when its history write is %s',
     async (mode) => {
       const root = await temp('holi-job-vault-')
       const userData = await temp('holi-job-data-')
@@ -1382,39 +1384,45 @@ describe('a job in the vault', () => {
       const stdout = new PassThrough()
       const drain = vi.fn(async () => {})
       const child = Object.assign(new ChildProcess(), { stdout, [ownedProcessDrain]: { drain } })
+      const spawn = vi.fn(() => child)
       const managed = createManagedTurnBrackets()
-      const historyError = new Error('original history rejection')
       let releaseHistory!: () => void
       let startedHistory!: () => void
       const entered = new Promise<void>((resolve) => (startedHistory = resolve))
       const hold = new Promise<void>((resolve) => (releaseHistory = resolve))
+      const appended: string[] = []
       const onTurnEnd = vi.fn()
+      const resume = vi.fn()
       const coordinator = createTurnCoordinator({
         vault: () => ({
           root,
           head: async () => 'base',
           commitNow: async () => 'end',
-          pauseSync: () => () => {},
+          pauseSync: () => resume,
           claimManagedTurn: managed.claimManagedTurn,
         }),
         turnLogFor: () => ({
           list: async () => [],
-          append: async () => {
+          append: async (record) => {
             startedHistory()
             await hold
-            if (mode === 'rejection') throw historyError
+            if (mode === 'rejected') throw new Error('disk full')
+            appended.push(record.sessionId!)
           },
         }),
         onTurnEnd,
         log: () => {},
       })
+      const states: string[] = []
       const jobs = createJobs({
         vault,
         scratchRoot,
         ...(ownership && { ownership }),
-        spawn: () => child,
+        spawn,
         beginManagedTurn: (id) => managed.begin(id, (id, edge) => coordinator[edge](id)),
-        onChange: () => {},
+        onChange: ([row]) => {
+          if (row !== undefined) states.push(row.outcome ?? row.state)
+        },
         log: () => {},
       })
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -1423,48 +1431,154 @@ describe('a job in the vault', () => {
           provider: scripted('/fixture/job'),
           name: 'fixture',
           prompt: 'go',
-          allow: [],
+          allow: ['Edit(tilbud/**)'],
         })
         if (!started.ok) throw new Error(started.message)
         const id = started.sessionId
         const eof = new Promise<void>((resolve) => stdout.once('end', resolve))
-        stdout.end('{"type":"turn.completed"}\n')
+        stdout.end(
+          [
+            { type: 'item.completed', item: { type: 'agent_message', text: 'The answer.' } },
+            { type: 'turn.completed' },
+          ]
+            .map((line) => `${JSON.stringify(line)}\n`)
+            .join(''),
+        )
         await eof
         child.emit('exit', 0, null)
         child.emit('close', 0, null)
         await entered
+        expect(resume).toHaveBeenCalledOnce()
         await vi.advanceTimersByTimeAsync(4_999)
         expect(jobs.sessions()[0]).toMatchObject({ state: 'working' })
-        const stopping =
-          mode === 'stop joins timeout' ? jobs.stop(id).catch((error: unknown) => error) : undefined
-        if (mode === 'rejection') releaseHistory()
+        const stopping = mode === 'stopped meanwhile' ? jobs.stop(id) : undefined
+        if (mode === 'rejected') releaseHistory()
         await vi.advanceTimersByTimeAsync(1)
-        const message =
-          mode === 'rejection' ? historyError.message : /Finalization of job.*timed out/
-        expect(jobs.sessions()[0]).toMatchObject({
-          state: 'idle',
-          outcome: 'failed',
-          error: expect.stringMatching(message),
-        })
-        const failure = await jobs.stop(id).catch((error: unknown) => error)
-        if (stopping !== undefined) expect(await stopping).toBe(failure)
-        if (mode === 'rejection') expect(failure).toBe(historyError)
-        await expect(jobs.stop(id)).rejects.toBe(failure)
-        await expect(jobs.leave()).rejects.toMatchObject({ errors: [failure] })
-        releaseHistory()
-        await vi.advanceTimersByTimeAsync(0)
-        expect(onTurnEnd).not.toHaveBeenCalled()
-        expect(jobs.sessions()[0]).toMatchObject({ id, outcome: 'failed' })
+        if (stopping !== undefined) await expect(stopping).resolves.toEqual({ ok: true })
+        const row = jobs.sessions()[0]
+        expect(row).toMatchObject({ id, state: 'idle', outcome: 'completed' })
+        expect(row).not.toHaveProperty('error')
+        expect(jobs.reply(id)).toBe('The answer.')
+        expect(onTurnEnd.mock.calls).toEqual([[id]])
         if (ownership)
-          expect(await readFile(join(scratchRoot, `${id}.turn`), 'utf8')).toContain('FINALIZING')
-        await expect(jobs.stop(id)).rejects.toBe(failure)
-        await expect(jobs.leave()).rejects.toMatchObject({ errors: [failure] })
+          expect(await readFile(join(scratchRoot, `${id}.turn`), 'utf8')).toContain('SETTLED')
+        if (mode === 'late') {
+          releaseHistory()
+          await vi.advanceTimersByTimeAsync(0)
+          expect(appended).toEqual([id])
+          expect(jobs.sessions()[0]).toEqual(row)
+        }
+        await jobs.leave()
+        releaseHistory()
+        await coordinator.drain()
+        expect(onTurnEnd).toHaveBeenCalledOnce()
+        expect(states).toEqual(['working', 'completed'])
+        expect(spawn).toHaveBeenCalledOnce()
       } finally {
         releaseHistory()
         stdout.destroy()
         await vi.advanceTimersByTimeAsync(0)
         await jobs.leave().catch(() => {})
         await coordinator.drain().catch(() => {})
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  async function recordingRig(release?: JobsProvider['release']) {
+    const children: ChildProcess[] = []
+    const spawn = vi.fn(() => {
+      const child = Object.assign(new ChildProcess(), {
+        stdout: new PassThrough(),
+        [ownedProcessDrain]: { drain: async () => {} },
+      })
+      children.push(child)
+      return child
+    })
+    let record!: () => void
+    const settle = vi.fn(
+      (until: Promise<unknown>) =>
+        new Promise<'recorded' | 'late'>((resolve) => {
+          record = () => resolve('recorded')
+          void until.then(() => resolve('late'))
+        }),
+    )
+    const jobs = createJobs({
+      vault: { remote: 'fixture/vault', root: await temp('holi-job-vault-') },
+      scratchRoot: join(await temp('holi-job-data-'), 'jobs'),
+      spawn,
+      beginManagedTurn: () => ({ end: vi.fn(), settle, forget: vi.fn() }),
+      onChange: () => {},
+      log: () => {},
+    })
+    const started = await jobs.start({
+      provider: { ...scripted('/fixture/job'), ...(release && { release }) },
+      name: 'fixture',
+      prompt: 'go',
+      allow: ['Edit(tilbud/**)'],
+    })
+    if (!started.ok) throw new Error(started.message)
+    const complete = async (child: ChildProcess) => {
+      const stdout = child.stdout as PassThrough
+      const eof = new Promise<void>((resolve) => stdout.once('end', resolve))
+      stdout.end(
+        '{"type":"thread.started","thread_id":"0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51"}\n{"type":"turn.completed"}\n',
+      )
+      await eof
+      child.emit('exit', 0, null)
+      child.emit('close', 0, null)
+    }
+    return {
+      jobs,
+      id: started.sessionId,
+      children,
+      spawn,
+      settle,
+      complete,
+      record: () => record(),
+    }
+  }
+
+  it.skipIf(process.platform === 'win32')(
+    'runs a follow-up to a run that was stopped only while it was recorded',
+    async () => {
+      const r = await recordingRig()
+      await r.complete(r.children[0]!)
+      await vi.waitFor(() => expect(r.settle).toHaveBeenCalledOnce())
+      const stopping = r.jobs.stop(r.id)
+      r.record()
+      expect(await stopping).toEqual({ ok: true })
+      expect(r.jobs.sessions()[0]).toMatchObject({ state: 'idle', outcome: 'completed' })
+      expect(r.spawn).toHaveBeenCalledOnce()
+      r.jobs.message(r.id, 'follow up')
+      expect(r.spawn).toHaveBeenCalledTimes(2)
+      await r.complete(r.children[1]!)
+      await vi.waitFor(() => expect(r.settle).toHaveBeenCalledTimes(2))
+      r.record()
+      await vi.waitFor(() => expect(r.jobs.sessions()[0]).toMatchObject({ state: 'idle' }))
+      await r.jobs.leave()
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'gives the record what is left of the five seconds, not five more',
+    async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        let released!: () => void
+        const release = vi.fn(() => new Promise<void>((resolve) => (released = resolve)))
+        const r = await recordingRig(release)
+        await r.complete(r.children[0]!)
+        while (release.mock.calls.length === 0) await vi.advanceTimersByTimeAsync(0)
+        await vi.advanceTimersByTimeAsync(3_000)
+        released()
+        while (r.settle.mock.calls.length === 0) await vi.advanceTimersByTimeAsync(0)
+        await vi.advanceTimersByTimeAsync(1_999)
+        expect(r.jobs.sessions()[0]).toMatchObject({ state: 'working' })
+        await vi.advanceTimersByTimeAsync(1)
+        expect(r.jobs.sessions()[0]).toMatchObject({ state: 'idle', outcome: 'completed' })
+        await r.jobs.leave()
+      } finally {
         vi.useRealTimers()
       }
     },
