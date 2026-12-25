@@ -827,6 +827,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
     try {
       await putBackTaken()
+      await unstageLocalFiles()
       await runGit(root, ['fetch', 'origin'], opts)
       const verified = await requireDefaultBranch()
       const target = `origin/${verified.branch}`
@@ -952,8 +953,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       )
       if (conflicts.length > 0) {
         if (!(await nothingMoved())) return { kind: 'conflict', paths: [] }
-        const { localOnly, deletedHere } = await lostToMerge(arriving)
-        const overwrites = await dirtyIncoming(bothSides)
+        const { localOnly, deletedHere, deleted } = await lostToMerge(arriving)
+        const overwrites = (await dirtyIncoming(bothSides)).filter(
+          (path) => !(deleted.has(path) && isPrivateInAnyCase(path)),
+        )
         const inTheWay = overwrites.length + localOnly.length + deletedHere.length > 0
         return {
           kind: 'conflict',
@@ -972,8 +975,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const lost = await lostToMerge(arriving)
     const alreadyHere = await localFilesAlreadyHere(next, arriving)
     const localOnly = lost.localOnly.filter((path) => !alreadyHere.has(path))
-    const restored = lost.deletedHere.filter(isPrivateInAnyCase)
-    const deletedHere = lost.deletedHere.filter((path) => !restored.includes(path))
+    const { deletedHere, restored } = lost
     if (localOnly.length + deletedHere.length > 0)
       return { kind: 'conflict', paths: [], localOnly, deletedHere }
     const keepsIgnored = !lost.replaces || (await ignoreFileProblem()) !== null
@@ -990,10 +992,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     )
     if (moved.ok) return { restored }
     takenAway = Promise.resolve(changing.filter((path) => !lost.deleted.has(path)))
-    if (alreadyHere.size > 0) {
-      const unstage = ['--literal-pathspecs', 'reset', '-q', 'HEAD', '--', ...alreadyHere.keys()]
-      await tryGit(root, unstage, opts)
-    }
+    await unstage([...alreadyHere.keys()])
     await putBackTaken()
     if (moved.code === GIT_USAGE_ERROR) throw commandFailed('merge', moved)
     if (isIndexLockFailure(moved)) return { kind: 'conflict', paths: [] }
@@ -1072,7 +1071,14 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     if (reason !== null) throw new PullRefusedError(reason)
   }
 
+  async function unstageLocalFiles(): Promise<void> {
+    const staged = await listPaths(['diff', '--cached', '--name-only', '--no-renames', '-z'])
+    const local = staged.filter(isPrivateInAnyCase)
+    if (local.length > 0 && !(await operationBlocked())) await unstage(local)
+  }
+
   async function unstage(paths: string[]): Promise<void> {
+    if (paths.length === 0) return
     const args = ['reset', '-q', '--pathspec-from-file=-', '--pathspec-file-nul', 'HEAD']
     await tryGit(root, ['--literal-pathspecs', ...args], { ...opts, input: paths.join('\0') })
   }
@@ -1225,7 +1231,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const range = `HEAD...${target}`
     const arriving = await arrivingIn(range).catch(() => null)
     if (arriving === null) return { kind: 'conflict', paths: [] }
-    const { localOnly, deletedHere } = await lostToMerge(arriving)
+    const { localOnly, deletedHere, restored } = await lostToMerge(arriving)
     if (localOnly.length + deletedHere.length > 0)
       return { kind: 'conflict', paths: [], localOnly, deletedHere }
 
@@ -1239,14 +1245,14 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       ['-c', 'merge.autoStash=false', ...directoryRenamesFor(arriving)],
     )
     if (merge.code === GIT_USAGE_ERROR) throw commandFailed('merge', merge)
-    if (merge.ok) return { restored: [] }
+    if (merge.ok) return { restored }
     if (!(await isMerging()))
       return { kind: 'conflict', paths: [], overwrites: await dirtyIncoming(range) }
     const paths = await settleOneAnswerConflicts()
     if (paths.length > 0) return { kind: 'conflict', paths }
     const settled = await runStep('commit', ['--no-verify', '--no-edit'], await identityArgs())
     if (!settled.ok) throw commandFailed('commit', settled)
-    return { restored: [] }
+    return { restored }
   }
 
   async function settleOneAnswerConflicts(): Promise<string[]> {
@@ -1305,14 +1311,16 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   async function lostToMerge(arriving: string[]): Promise<{
     localOnly: string[]
     deletedHere: string[]
+    restored: string[]
     deleted: Set<string>
     replaces: boolean
   }> {
     const deleted = new Set(await missingFromHead())
-    const deletedHere = arriving.filter((path) => deleted.has(path))
+    const restored = arriving.filter((path) => deleted.has(path) && isPrivateInAnyCase(path))
+    const deletedHere = arriving.filter((path) => deleted.has(path) && !isPrivateInAnyCase(path))
     const inTheWay = await untrackedInTheWay(arriving)
     const localOnly = inTheWay.filter(isPrivateInAnyCase)
-    return { localOnly, deletedHere, deleted, replaces: inTheWay.length > 0 }
+    return { localOnly, deletedHere, restored, deleted, replaces: inTheWay.length > 0 }
   }
 
   async function untrackedInTheWay(arriving: string[]): Promise<string[]> {

@@ -993,6 +993,57 @@ describe('pull', () => {
       },
     )
 
+    it.each(['mine\n', 'theirs\n'])(
+      'lets a reconcile start once a local file is moved away, and brings the other one (%j)',
+      async (content) => {
+        const ours = await sameLocalFiles()
+        await rm(join(ours, 'new.local.md'))
+        await plainGit(ours, ['checkout', '--', 'x.local.md'])
+        await commitFile(ours, 'theirs.md', 'ours\n')
+        await writeFile(join(ours, 'x.local.md'), content)
+        const repo = openRepo(ours)
+        expect(await repo.pull()).toMatchObject({
+          paths: ['theirs.md'],
+          overwrites: ['x.local.md'],
+        })
+
+        await rm(join(ours, 'x.local.md'))
+
+        const conflict = { kind: 'conflict', paths: ['theirs.md'] }
+        expect(await repo.pull()).toEqual(conflict)
+        expect(await repo.remerge()).toEqual(conflict)
+        expect((await repo.status()).merging).toBe(true)
+        expect(await readFile(join(ours, 'x.local.md'), 'utf8')).toBe('theirs\n')
+      },
+    )
+
+    it('commits and pulls again after one was left staged, with no remote too', async () => {
+      const ours = await sameLocalFiles()
+      const repo = openRepo(ours)
+      await plainGit(ours, ['add', '-f', 'x.local.md', 'new.local.md'])
+      const remote = (await plainGit(ours, ['remote', 'get-url', 'origin'])).trim()
+      await plainGit(ours, ['remote', 'set-url', 'origin', `${remote}-gone`])
+      await writeFile(join(ours, 'more.md'), 'more\n')
+
+      await expect(repo.pull()).rejects.toThrow()
+      expect(await repo.commitAll('Update more.md', ['more.md'])).not.toBeNull()
+
+      await plainGit(ours, ['remote', 'set-url', 'origin', remote])
+      expect((await repo.pull()).kind).toBe('merged')
+      expect(await readFile(join(ours, 'new.local.md'), 'utf8')).toBe('theirs\n')
+    })
+
+    it('leaves what an open merge staged', async () => {
+      const ours = await sameLocalFiles()
+      for (const file of ['x.local.md', 'new.local.md']) await rm(join(ours, file))
+      await plainGit(ours, ['fetch', 'origin'])
+      await plainGit(ours, ['merge', '--no-commit', 'origin/main'])
+
+      await expect(openRepo(ours).pull()).rejects.toThrow()
+
+      expect(await plainGit(ours, ['diff', '--cached', '--name-only'])).toContain('new.local.md')
+    })
+
     it.skipIf(process.platform === 'win32')(
       'leaves none of them staged when git refuses the move',
       async () => {

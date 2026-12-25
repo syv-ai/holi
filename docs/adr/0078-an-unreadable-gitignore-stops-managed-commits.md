@@ -83,17 +83,24 @@ uncommitted edits aside and leave conflict markers in a note. It is a setting an
 in two cases, whether or not `.gitignore` is usable:
 
 - A local or secret file is in the way: something arrives at its path, a file replaces a folder that
-  holds it, or a folder replaces it. Names are compared without regard to case. In a pull, a file with
-  exactly the content that arrives is not in the way.
+  holds it, or a folder replaces it. Names are compared without regard to case. In a pull without a
+  conflict, a file with exactly the content that arrives is not in the way. With a conflict it is, because
+  git starts no reconcile over it.
 - A file deleted here, with the deletion not committed yet, was changed on the remote. Git restores
-  such a file without a word. A pull makes one exception, for a local file that git tracks: it comes
-  back, and the activity log says so. Holi never commits that deletion, so refusing would stop every
-  later pull.
+  such a file without a word. There is one exception, for a local file that git tracks: a pull or
+  a reconcile brings it back, and after a pull the activity log says so. Holi never commits that
+  deletion, so refusing would stop every later pull.
 
 The refusal names the files in the sync item's tooltip. A pull reads what arrives from the finished
 merge, so a file that git moves along with a folder renamed here is checked at the path it ends up at.
 A reconcile checks before it merges, and runs with `merge.directoryRenames=false` when a local or
 secret path arrives, so that git moves no such file to a path that was not checked.
+
+**A local or secret file does not stay staged.** While one is, `commitAll` refuses every commit, so each
+pull starts by unstaging them, also offline, unless a merge is open. Holi stages one itself for the
+moment a pull moves past a file that already has the arriving content, and git or Holi can be killed in
+that moment. The file on disk stays as it is. An agent's own `git add -f x.local.md` or
+`git rm --cached x.local.md` is undone too when a pull runs before its commit.
 
 A missing `.gitignore` is not a fault. Neither is one that is not UTF-8: git matches its bytes, so
 the person's Latin-1 lines work. Autosave goes on.
