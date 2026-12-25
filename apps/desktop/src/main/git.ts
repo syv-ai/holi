@@ -1066,7 +1066,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const place = parts.slice(0, depth).join('/')
       const entry = await lstat(join(root, place)).catch(() => null)
       if (entry === null) return null
-      if (entry.isDirectory() === (depth === parts.length)) return place
+      if (depth === parts.length) return entry.isDirectory() ? `${place}/` : null
+      if (!entry.isDirectory()) return place
     }
     return null
   }

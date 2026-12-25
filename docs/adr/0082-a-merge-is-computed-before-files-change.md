@@ -68,7 +68,7 @@ and autosave does not run during a pull. What did arrive stays.
 If a file cannot be put back, because the disk is still full or something else is in its place, Holi
 commits nothing, **Commit anyway** included. Sync pauses, names the file and what is in its place, and
 every later pull tries again first. The names, and nothing else about the move, are kept in
-`.git/holi-taken-away.json` until the files are back, so a restart changes nothing. When that file
+a small file in the clone's `.git` folder until the files are back, so a restart changes nothing. When that file
 cannot be read, every file that `HEAD` holds and the disk does not is put back. That may bring back a
 file somebody deleted on purpose, which they can delete again. Ignoring the file could lose an edit for
 everyone, and refusing to go on would stop sync for good.
