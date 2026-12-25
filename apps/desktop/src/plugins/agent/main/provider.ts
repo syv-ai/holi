@@ -111,6 +111,7 @@ interface ProviderCapabilities {
   fenced?: 'sandbox' | 'folder'
   turns?: { routes(server: RouteServer, deps: TurnRouteDeps): () => void }
   documentContext?: boolean
+  asksFirst?: true
   vaultRun?: VaultRun
   status?: {
     contextPercent(status: unknown): number | null

@@ -58,6 +58,7 @@ function setup(
   })
   const registry = createCapabilityRegistry()
   const capabilities = googleCapabilities({
+    sendQuestion: async () => {},
     accounts,
     dataFor: async () => null,
     dataForSession,

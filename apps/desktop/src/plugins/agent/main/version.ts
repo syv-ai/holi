@@ -1,6 +1,7 @@
-import { cap, execProgram, noParams, UnconfirmedOwnedProgramError } from '../../../main/plugin-api'
+import { cap, noParams, UnconfirmedOwnedProgramError } from '../../../main/plugin-api'
 import { buildAgentEnv, resolveClaudeBin } from './claude/cli'
 import type { AgentProbeOwner } from './probe-owner'
+import { runProbe } from './run-probe'
 
 const VERSION_TIMEOUT_MS = 5_000
 
@@ -11,44 +12,6 @@ interface VersionDeps {
   run?: (bin: string, args: string[], timeoutMs: number) => Promise<string>
 }
 
-function defaultRun(bin: string, args: string[], timeoutMs: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = execProgram(
-      bin,
-      args,
-      {
-        timeoutMs,
-        maxBuffer: 64 * 1024,
-        encoding: 'utf8',
-        env: buildAgentEnv(process.env),
-      },
-      (err, stdout, _stderr, ownership) => {
-        if (ownership?.kind === 'unconfirmed') {
-          reject(
-            err instanceof UnconfirmedOwnedProgramError &&
-              err.cause === ownership.cause &&
-              err.lease === ownership.lease
-              ? err
-              : new UnconfirmedOwnedProgramError(ownership.cause, ownership.lease, err),
-          )
-        } else if (err instanceof UnconfirmedOwnedProgramError) {
-          reject(err)
-        } else if (process.platform === 'win32' && ownership?.kind !== 'settled') {
-          reject(
-            new UnconfirmedOwnedProgramError(
-              new Error('Windows version probe did not report ownership completion'),
-              undefined,
-              err,
-            ),
-          )
-        } else if (err) reject(err)
-        else resolve(stdout)
-      },
-    )
-    child.stdin?.end()
-  })
-}
-
 interface Versions {
   holi: string
   claudeCode: string
@@ -56,7 +19,9 @@ interface Versions {
 
 export const versionCapabilities = (deps: VersionDeps) => {
   const claudeBin = deps.claudeBin ?? (() => resolveClaudeBin())
-  const run = deps.run ?? defaultRun
+  const run =
+    deps.run ??
+    ((bin, args, timeoutMs) => runProbe(bin, args, { timeoutMs, env: buildAgentEnv(process.env) }))
 
   async function claudeCode(): Promise<string> {
     try {
