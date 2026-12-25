@@ -4,6 +4,7 @@ import type { RendererPlugin, SurfaceTabLook } from '@/plugin-api'
 import { AGENT_INFO } from '../info'
 import { AgentSurface } from './agent-surface'
 import { agentIndicator } from './lib/notices'
+import { isPiRun } from './lib/pi-run'
 import { AGENT_SERVICE } from './service'
 import { SessionActions } from './session-actions'
 import { AgentsView } from './agents/agents-view'
@@ -82,10 +83,7 @@ export const agentRenderer: RendererPlugin = {
     main: AgentsView,
     keepsSelectionMounted: (selection) => {
       const view = agentsViewOf(selection)
-      return (
-        view.kind === 'session' &&
-        !(view.id.length === 8 && sessionInVault?.(view.id)?.provider === 'pi')
-      )
+      return view.kind === 'session' && !isPiRun(sessionInVault?.(view.id)?.provider, view.id)
     },
     status: agentsStatusAtom,
     tabLook: sessionTabLookAtom,

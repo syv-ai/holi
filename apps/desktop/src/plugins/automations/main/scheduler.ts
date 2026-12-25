@@ -35,6 +35,7 @@ import {
   CapabilityError,
   startMachineClock,
   stopRunsOfRemoved,
+  within,
   type Door,
   type EndedRuns,
   type JsonFileStore,
@@ -101,6 +102,7 @@ export const RUNS_KEPT = 20
 const CLOSE_POLL_MS = 2_000
 const CLOSE_POLLS = 15
 const MISSED_STOP_MS = 60_000
+const GONE_WAIT_MS = 5_000
 const SETTLE_CHECKS = 4
 const TURN_ENDS_KEPT = 200
 
@@ -292,6 +294,7 @@ export interface SchedulerDeps {
   firstTickMs?: number
   closePollMs?: number
   stopWaitMs?: number
+  goneWaitMs?: number
   note?: (msg: string) => void
   log?: (msg: string) => void
   warn?: (msg: string) => void
@@ -1100,8 +1103,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     })
   }
 
-  const goneOf = async (ids: readonly string[]): Promise<ReadonlySet<string>> =>
-    new Set(ids.length === 0 ? [] : await deps.sessions.goneRuns(ids))
+  const goneOf = async (ids: readonly string[]): Promise<ReadonlySet<string>> => {
+    if (ids.length === 0) return new Set()
+    const gone = await within(deps.sessions.goneRuns(ids), deps.goneWaitMs ?? GONE_WAIT_MS).catch(
+      (error: unknown) => {
+        log(`asking which runs have ended failed: ${String(error)}`)
+        return [] as const
+      },
+    )
+    return new Set(gone === 'late' ? [] : gone)
+  }
 
   async function closeWhenDone(jobId: string, pending: number | null = null): Promise<void> {
     const vault = attached

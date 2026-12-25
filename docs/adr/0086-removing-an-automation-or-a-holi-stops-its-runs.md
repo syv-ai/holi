@@ -47,8 +47,9 @@ progress, and confirming stops the run. What the run already changed in the vaul
 1. No run of it starts from here on, and a launch under way is cancelled. `remove` waits for that
    launch to settle.
 2. It asks the agent to stop every unfinished run it recorded, through `agent.stopRuns`.
-3. It marks the stopped runs in the history it keeps, also when their stop is confirmed after the
-   removal was refused for taking too long.
+3. It marks the stopped runs in the history it keeps, also when the agent answers after the removal
+   was refused for taking too long. A stop the agent itself gave up on is not marked if the run ends
+   later.
 4. It deletes the file or folder, and then the state.
 
 `stopRunsOfRemoved` in `apps/desktop/src/main/stop-runs.ts` holds the first two steps, the refusal and
@@ -77,7 +78,8 @@ finished one. Stopping a finished one only closes its session.
 
 `agent.goneRuns` gives the second answer alone, by the same rule and without stopping anything. The
 scheduler asks it before it records an end for a run that is missing from the session list, so a
-list that was never read ends no run.
+list that was never read ends no run. It waits five seconds at most, and without an answer it asks
+again at its next check.
 
 One `failed` run, or no answer within the limit, refuses the removal. The refusal says why, to try
 again, and that the file can be deleted by hand, which does not stop the run.

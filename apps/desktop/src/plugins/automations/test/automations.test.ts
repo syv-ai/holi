@@ -2891,6 +2891,20 @@ describe('deleting an automation that has a run', () => {
     expect((await run()).finishedAt).toBe(clock.toISOString())
   })
 
+  it.each([
+    ['never answers', () => new Promise<string[]>(() => {})],
+    ['cannot be asked', async () => Promise.reject(new Error('no agent'))],
+  ])('finishes its check when the agent %s about an earlier run', async (_, goneRuns) => {
+    await scheduler.dispose()
+    scheduler = make({ goneRuns }, { goneWaitMs: 20 })
+    scheduler.attach(vault())
+    live = []
+    clock = minutesAfter(clock, 2)
+    await scheduler.tick()
+    const run = (await listed(scheduler.list(vault())))[0]!.runs[0]!
+    expect(run.finishedAt).toBeUndefined()
+  })
+
   it('leaves a finished run open that a person was reading', async () => {
     live = live.map((s) => ({ ...s, state: 'idle' }))
     watched.add('job1')
