@@ -319,7 +319,7 @@ describe('abandoning a merge', () => {
     expect(await repo.remerge()).toEqual(OPEN)
     await write(ours, 'box/mine.md', 'mine\n')
 
-    await expect(repo.abortMerge([])).rejects.toThrow('box/')
+    await expect(repo.abortMerge([])).rejects.toThrow(/box\/(?!a\.md)/)
     expect(await read(ours, 'box/mine.md')).toBe('mine\n')
 
     await rename(join(ours, 'box'), join(ours, 'moved'))
