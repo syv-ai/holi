@@ -30,21 +30,21 @@ function hostileInheritedEnv(userData: string) {
   vi.stubEnv('HOLI_BIN', join(userData, 'wrong-bin', 'holi'))
 }
 
-const unasked = (bin: string): string => join(bin, 'unasked')
-
 async function fixture() {
   const userData = await ownedDirectory('holi-launch-binding-')
   const bins = { [A]: join(userData, 'commands-a'), [B]: join(userData, 'commands-b') }
-  for (const bin of Object.values(bins)) await mkdir(unasked(bin), { recursive: true })
+  const unasked = { [A]: join(userData, 'unasked-a'), [B]: join(userData, 'unasked-b') }
+  const allBins = [...Object.values(bins), ...Object.values(unasked)]
+  for (const bin of allBins) await mkdir(bin)
   const result = await rig(userData, undefined, true, {
     retainedContexts: true,
     context: (ctx) => {
-      const bin = bins[ctx.remote as typeof A | typeof B]
-      ctx.binDir = () => bin
-      ctx.unaskedBinDir = async () => unasked(bin)
+      const remote = ctx.remote as typeof A | typeof B
+      ctx.binDir = () => bins[remote]
+      ctx.unaskedBinDir = async () => unasked[remote]
     },
   })
-  return { ...result, bins }
+  return { ...result, bins, unasked, allBins }
 }
 
 function binding(env: Record<string, string>, bin: string) {
@@ -54,7 +54,7 @@ function binding(env: Record<string, string>, bin: string) {
 }
 
 it('binds retained activation terminals and regenerated background settings after presets', async () => {
-  const { host, enter, call, bins, userData, roots } = await fixture()
+  const { host, enter, call, bins, unasked, allBins, userData, roots } = await fixture()
   await enter(A)
   await enter(B)
   const personHome = join(userData, 'person-home')
@@ -90,7 +90,7 @@ it('binds retained activation terminals and regenerated background settings afte
         ok: true,
       })
       const launched = adapters.pty.at(-1)!
-      binding(launched.env, provider === 'codex' ? bins[remote] : unasked(bins[remote]))
+      binding(launched.env, provider === 'codex' ? bins[remote] : unasked[remote])
       expect(launched.env.KEEP_ME).toBe('yes')
     }
     for (const provider of ['codex', 'pi'] as const) {
@@ -121,7 +121,7 @@ it('binds retained activation terminals and regenerated background settings afte
       expect(await call(remote, 'agent.start', { provider, resume: id })).toMatchObject({
         ok: true,
       })
-      binding(adapters.pty.at(-1)!.env, provider === 'codex' ? bins[remote] : unasked(bins[remote]))
+      binding(adapters.pty.at(-1)!.env, provider === 'codex' ? bins[remote] : unasked[remote])
       expect(
         await call(remote, 'agent.scoped', {
           provider,
@@ -132,9 +132,8 @@ it('binds retained activation terminals and regenerated background settings afte
       ).toMatchObject({ ok: true })
       const fencedEnv = adapters.pty.at(-1)!.env
       expect(fencedEnv.HOLI_BIN).toBeUndefined()
-      for (const bin of Object.values(bins)) {
+      for (const bin of allBins) {
         expect(fencedEnv.PATH?.split(delimiter)).not.toContain(bin)
-        expect(fencedEnv.PATH?.split(delimiter)).not.toContain(unasked(bin))
       }
     }
     expect(await call(remote, 'agent.open', { login: true })).toMatchObject({ ok: true })
@@ -174,13 +173,13 @@ it('binds retained activation terminals and regenerated background settings afte
   await host.stop(A)
   host.setDisplayed(B)
   expect(await call(B, 'agent.start', { provider: 'pi' })).toMatchObject({ ok: true })
-  binding(adapters.pty.at(-1)!.env, unasked(bins[B]))
+  binding(adapters.pty.at(-1)!.env, unasked[B])
 })
 
 it.skipIf(process.platform === 'win32')(
   'excludes CLI authority from actual Codex jobs while binding Pi RPC children',
   async () => {
-    const { host, enter, call, bins, userData } = await fixture()
+    const { host, enter, call, unasked, allBins, userData } = await fixture()
     const executable = join(userData, 'native-launch-fixture')
     await writeFile(
       executable,
@@ -190,7 +189,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const args = process.argv.slice(2);
 const rpc = args.includes('--mode');
-const capture = rpc ? path.basename(path.resolve(process.env.HOLI_BIN, '../..')) + '-rpc' : 'job';
+const capture = rpc ? path.basename(path.dirname(process.env.HOLI_BIN)) + '-rpc' : 'job';
 const env = Object.fromEntries(
   ['PATH', 'HOLI_BIN', 'HOLI_AGENT_SESSION', 'CODEX_HOME', 'CAPTURE_DIR']
     .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]])
@@ -261,20 +260,19 @@ if (!rpc) {
       for (const kind of ['job', 'rpc']) {
         const captured = JSON.parse(
           await waitForFile(
-            join(userData, kind === 'job' ? 'job' : `${basename(bins[remote])}-rpc`),
+            join(userData, kind === 'job' ? 'job' : `${basename(unasked[remote])}-rpc`),
           ),
         )
         if (kind === 'job') {
           expect(captured.env.HOLI_BIN).toBeUndefined()
           expect(captured.env.HOLI_AGENT_SESSION).toBeUndefined()
-          for (const bin of Object.values(bins)) {
+          for (const bin of allBins) {
             expect(captured.env.PATH?.split(delimiter)).not.toContain(bin)
-            expect(captured.env.PATH?.split(delimiter)).not.toContain(unasked(bin))
           }
           expect(captured.env.CODEX_HOME).not.toBe(personHome)
           await unlink(join(userData, 'job'))
         } else {
-          binding(captured.env, unasked(bins[remote]))
+          binding(captured.env, unasked[remote])
         }
         expect(captured.args).not.toContain('--dangerously-skip-permissions')
       }
