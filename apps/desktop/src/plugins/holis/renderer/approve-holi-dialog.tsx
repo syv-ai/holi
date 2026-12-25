@@ -1,5 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useState } from 'react'
+import { beyondRulesWords, memoryWords } from './agent-run-words'
 import { approvePendingAtom, pendingApprovalAtom } from './state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -37,6 +38,8 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
   const { holi, path } = pending
   const accepts = holi.accepts ?? []
   const allow = holi.allow ?? []
+  const words = beyondRulesWords(holi.agentRun)
+  const memory = memoryWords(holi.agentRun)
 
   return (
     <Dialog
@@ -76,16 +79,10 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
                 </>
               ) : (
                 <>
-                  It asks you before anything its rules do not allow.{' '}
-                  {holi.reachesCommands === false ? (
-                    <span role="note">
-                      Its memory is notes, and is not part of what you approve. On this
-                      machine&apos;s agent a run cannot reach Holi: it reads those notes without
-                      adding to them, and it does not report back.
-                    </span>
-                  ) : (
-                    'Its memory is notes its runs keep, and is not part of what you approve.'
-                  )}
+                  {words.approval}{' '}
+                  <span role={memory.readOnly ? 'note' : undefined}>{memory.approval}</span>
+                  {holi.agentRun?.reports === 'last-message' &&
+                    ' Its last message about a document you send is its report.'}
                 </>
               )}
             </p>
@@ -95,11 +92,7 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
               </p>
             </Part>
             <Part
-              label={
-                holi.provider === 'pi'
-                  ? 'Configured allow rules (not enforced)'
-                  : 'Allowed without asking'
-              }
+              label={holi.provider === 'pi' ? 'Configured allow rules (not enforced)' : words.rules}
             >
               {holi.provider === 'pi' ? (
                 allow.length === 0 ? (
@@ -114,7 +107,7 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
                   </p>
                 )
               ) : allow.length === 0 ? (
-                <p className="type-label">Nothing: it asks before each action.</p>
+                <p className="type-label">{words.noRules}</p>
               ) : (
                 <p className="rounded-xl bg-foreground/[0.04] p-2.5 font-mono text-xs leading-relaxed">
                   {allow.map((r) => (
