@@ -67,6 +67,7 @@ async function rig() {
     logged: [] as string[],
     lost: 0,
     sendFails: null as unknown,
+    beforeAnswer: null as (() => void) | null,
     dispatched: null as (() => void) | null,
     sendWaits: null as Promise<void> | null,
     readFails: null as unknown,
@@ -100,6 +101,7 @@ async function rig() {
       }
       await world.beforeDispatch?.()
       ready()
+      world.beforeAnswer?.()
       if (world.sendFails !== null) throw world.sendFails
       world.dispatched?.()
       await world.sendWaits
@@ -938,6 +940,71 @@ describe('scheduled sends', () => {
     },
   )
 
+  const announcedAsMissed = async () => {
+    const made = await rig()
+    await made.schedule()
+    made.world.now = AT + 60 * MINUTE
+    await made.sends.runDue(VAULT)
+    expect(await made.announced()).toEqual(['missed'])
+    return { ...made, before: (await made.only())! }
+  }
+
+  it.each(['read', 'token'] as const)(
+    'puts back a held message and tells of it again when its vault stops while Send now waits for a %s',
+    async (wait) => {
+      const { world, sends, open, only, announced, before } = await announcedAsMissed()
+      world.neverAnswers = wait
+      const waiting = new Promise<void>((resolve) => (world.waits = resolve))
+      const vault = new AbortController()
+      const sending = sends.sendNow(VAULT, before.id, vault.signal)
+      await waiting
+
+      vault.abort()
+      expect(await sending).toEqual({ outcome: 'stopped' })
+      const { announced: _announced, ...untold } = before
+      expect(await only()).toEqual(untold)
+      const restarted = open()
+      expect(await announced(restarted)).toEqual(['missed'])
+      expect(await announced(restarted)).toEqual([])
+    },
+  )
+
+  it.each([
+    ['refused', new GoogleApiError('unknown', 400, 'Refused.')],
+    ['unconfirmed', new GoogleWriteUncertainError(new Error('no answer'))],
+  ])(
+    'tells of a Send now that ends %s at the next start only when its vault stopped meanwhile',
+    async (hold, failure) => {
+      for (const stops of [false, true]) {
+        const { world, sends, open, announced, before } = await announcedAsMissed()
+        world.sendFails = failure
+        const vault = new AbortController()
+        world.beforeAnswer = () => {
+          if (stops) vault.abort()
+        }
+        expect(await sends.sendNow(VAULT, before.id, vault.signal)).toEqual({
+          outcome: 'held',
+          hold,
+        })
+        const restarted = open()
+        expect(await announced(restarted)).toEqual(stops ? [hold] : [])
+        expect(await announced(restarted)).toEqual([])
+      }
+    },
+  )
+
+  it('does not tell again of a held message Send now could not reach Google for', async () => {
+    const { world, sends, only, announced, before } = await announcedAsMissed()
+    world.beforeDispatch = async () => {
+      throw new ScheduledSendNotDispatched('Holi could not reach Google.')
+    }
+    expect(await refusal(sends.sendNow(VAULT, before.id, new AbortController().signal))).toBe(
+      'UNAVAILABLE',
+    )
+    expect(await only()).toEqual(before)
+    expect(await announced()).toEqual([])
+  })
+
   it('keeps a message scheduled when its vault stops as the request is about to leave', async () => {
     const { world, sends, schedule, only } = await rig()
     const before = await schedule()
@@ -1093,6 +1160,21 @@ describe('scheduled sends', () => {
       })
       .catch(() => undefined)
     expect(await only()).toMatchObject({ state: 'scheduled', sendAt: AT })
+  })
+
+  it('leaves a newly held message unannounced when the vault stops during publication', async () => {
+    const { world, sends, schedule, only, announced } = await rig()
+    const scheduled = await schedule()
+    world.drafts.set('r1', draft({ subject: 'Changed plan' }))
+    const vault = new AbortController()
+    const unsubscribe = sends.onChange(() => vault.abort())
+
+    await sends.sendNow(VAULT, scheduled.id, vault.signal)
+    unsubscribe()
+
+    expect((await only())?.hold).toBe('draft-changed')
+    expect((await only())?.announced).toBeUndefined()
+    expect(await announced()).toEqual(['draft-changed'])
   })
 
   it('announces a hold the clock made at the time', async () => {
