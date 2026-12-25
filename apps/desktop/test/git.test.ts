@@ -832,6 +832,42 @@ describe('pull', () => {
     expect((await openRepo(ours).pull()).kind).toBe('merged')
   })
 
+  describe('with local files that already have the content that arrives', () => {
+    async function sameLocalFiles() {
+      const { ours, theirs } = await pair()
+      await writeFile(join(ours, '.git', 'info', 'exclude'), '*.local.*\n')
+      await writeFile(join(theirs, 'x.local.md'), 'base\n')
+      await plainGit(theirs, ['add', '-f', 'x.local.md'])
+      await publish(theirs, 'first.md', 'first\n')
+      await openRepo(ours).pull()
+      for (const file of ['x.local.md', 'new.local.md']) {
+        await writeFile(join(theirs, file), 'theirs\n')
+        await plainGit(theirs, ['add', '-f', file])
+        await writeFile(join(ours, file), 'theirs\n')
+      }
+      await publish(theirs, 'theirs.md', 'theirs\n')
+      await commitFile(ours, 'ours.md', 'ours\n')
+      return ours
+    }
+
+    it('pulls past them', async () => {
+      const repo = openRepo(await sameLocalFiles())
+      expect((await repo.pull()).kind).toBe('merged')
+      expect((await repo.status()).dirtyPaths).toEqual([])
+    })
+
+    it.skipIf(process.platform === 'win32')(
+      'leaves none of them staged when git refuses the move',
+      async () => {
+        const ours = await sameLocalFiles()
+        const gitPath = await gitThat('case " $* " in *" merge --ff-only "*) exit 1;; esac')
+        expect((await openRepo(ours, { gitPath }).pull()).kind).toBe('conflict')
+        expect(await plainGit(ours, ['diff', '--cached', '--name-only'])).toBe('')
+        expect(await readFile(join(ours, 'new.local.md'), 'utf8')).toBe('theirs\n')
+      },
+    )
+  })
+
   it('merges into no other branch checked out while it computes', async () => {
     const { ours, theirs } = await pair()
     await publish(theirs, 'theirs.md', 'theirs\n')

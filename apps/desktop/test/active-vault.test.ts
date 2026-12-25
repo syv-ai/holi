@@ -2213,7 +2213,7 @@ describe('ActiveVault — sync', () => {
   )
 
   describe('with a local file', () => {
-    async function withLocal(rel: string, tracked: boolean) {
+    async function withLocal(rel: string, tracked: boolean, publishedBefore = false) {
       const origin = await makeRemote()
       const teammate = await makeClone(origin, 'teammate')
       const publishLocal = async () => {
@@ -2230,6 +2230,7 @@ describe('ActiveVault — sync', () => {
       const dir = await makeClone(origin)
       const repo = await preparedRepo(dir)
       await writeFile(join(dir, rel), 'mine\n')
+      if (publishedBefore) await publishLocal()
       const log: string[] = []
       const active = await openActiveVault({
         claims: CLAIMS,
@@ -2272,9 +2273,7 @@ describe('ActiveVault — sync', () => {
     it.each([true, false])(
       'keeps it and names it when a teammate commits it too (tracked here: %s)',
       async (tracked) => {
-        const { active, dir, publishLocal } = await withLocal('x.local.md', tracked)
-        await publishLocal()
-        await active.syncNow()
+        const { active, dir } = await withLocal('x.local.md', tracked, true)
 
         const state = active.syncState()
         expect(state.kind === 'paused' && state.reason).toContain('x.local.md')

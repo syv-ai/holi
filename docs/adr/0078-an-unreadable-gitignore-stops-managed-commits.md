@@ -83,7 +83,8 @@ uncommitted edits aside and leave conflict markers in a note. It is a setting an
 in two cases, whether or not `.gitignore` is usable:
 
 - A local or secret file is in the way: something arrives at its path, a file replaces a folder that
-  holds it, or a folder replaces it. Names are compared without regard to case.
+  holds it, or a folder replaces it. Names are compared without regard to case. In a pull, a file with
+  exactly the content that arrives is not in the way.
 - A file deleted here, with the deletion not committed yet, was changed on the remote. Git restores
   such a file without a word. A pull makes one exception, for a local file that git tracks: it comes
   back, and the activity log says so. Holi never commits that deletion, so refusing would stop every

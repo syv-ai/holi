@@ -965,14 +965,21 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
 
     const range = `${before}..${next}`
-    const lost = await lostToMerge(await arrivingIn(range))
+    const arriving = await arrivingIn(range)
+    const lost = await lostToMerge(arriving)
+    const alreadyHere = await localFilesAlreadyHere(next, arriving)
+    const localOnly = lost.localOnly.filter((path) => !alreadyHere.has(path))
     const restored = lost.deletedHere.filter(isPrivateInAnyCase)
     const deletedHere = lost.deletedHere.filter((path) => !restored.includes(path))
-    if (lost.localOnly.length + deletedHere.length > 0)
-      return { kind: 'conflict', paths: [], localOnly: lost.localOnly, deletedHere }
+    if (localOnly.length + deletedHere.length > 0)
+      return { kind: 'conflict', paths: [], localOnly, deletedHere }
     const keepsIgnored = !lost.replaces || (await ignoreFileProblem()) !== null
     const changing = await listPaths(['diff', '--name-only', '--no-renames', '-z', range])
     if (!(await nothingMoved())) return { kind: 'conflict', paths: [] }
+    if (alreadyHere.size > 0) {
+      const input = [...alreadyHere.values()].join('\0')
+      await runGit(root, ['update-index', '-z', '--index-info'], { ...opts, input })
+    }
     const moved = await runStep(
       'merge',
       ['--ff-only', ...(keepsIgnored ? ['--no-overwrite-ignore'] : []), next],
@@ -980,10 +987,33 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     )
     if (moved.ok) return { restored }
     takenAway = changing.filter((path) => !lost.deleted.has(path))
+    if (alreadyHere.size > 0) {
+      const unstage = ['--literal-pathspecs', 'reset', '-q', 'HEAD', '--', ...alreadyHere.keys()]
+      await tryGit(root, unstage, opts)
+    }
     await putBackTaken()
     if (moved.code === GIT_USAGE_ERROR) throw commandFailed('merge', moved)
     if (isIndexLockFailure(moved)) return { kind: 'conflict', paths: [] }
     return { kind: 'conflict', paths: [], overwrites: await dirtyIncoming(range) }
+  }
+
+  async function localFilesAlreadyHere(
+    commit: string,
+    arriving: string[],
+  ): Promise<Map<string, string>> {
+    const local = arriving.filter(isPrivateInAnyCase)
+    const found = new Map<string, string>()
+    if (local.length === 0) return found
+    const tree = ['--literal-pathspecs', 'ls-tree', '-z', commit, '--', ...local]
+    for (const entry of await listPaths(tree)) {
+      const tab = entry.indexOf('\t')
+      const path = entry.slice(tab + 1)
+      const hash = ['hash-object', `--path=${path}`, '--', join(root, path)]
+      const here = await tryGit(root, hash, opts)
+      if (here.ok && here.stdout.trim() === entry.slice(0, tab).split(' ')[2])
+        found.set(path, entry)
+    }
+    return found
   }
 
   async function putBackTaken(): Promise<void> {
