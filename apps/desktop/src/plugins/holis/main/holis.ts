@@ -16,14 +16,17 @@ import {
   holiIdOf,
   holiSlug,
   holiSoul,
+  isLocalOnlyPath,
   HOLIS_DIR,
   isHoliFilePath,
+  isRunWriteRule,
   loadedMemory,
   memoryDate,
   MEMORY_FILE,
   MEMORY_TOPICS_DIR,
   parseHoliFile,
   quoteExactIdentifier,
+  redactShownLines,
   serializeHoliFile,
   shownIdentifier,
   SOUL_FILE,
@@ -49,11 +52,25 @@ interface RunReport {
   needsYou: boolean
 }
 
+interface RunFailure {
+  reason: string
+  at: string
+}
+
 export interface HoliRun {
   jobId: string
   at: string
   path: string
+  lastMessage?: 'awaited' | 'settled'
   report?: RunReport
+  failure?: RunFailure
+}
+
+interface HeardSession {
+  id: string
+  state: string
+  outcome?: string
+  error?: string
 }
 
 interface HoliState {
@@ -76,7 +93,7 @@ export interface HoliSummary {
   name: string
   status: HoliStatus
   provider: AgentProviderId
-  reachesCommands?: boolean
+  agentRun?: VaultRun | null
   error?: string
   link?: true
   mascot?: HoliMascot
@@ -120,14 +137,16 @@ export function parseHolisFile(raw: unknown): HolisFile {
       if (value === null || typeof value !== 'object') continue
       const v = value as Record<string, unknown>
       const runs = Array.isArray(v['runs'])
-        ? (v['runs'] as unknown[]).filter(
-            (r): r is HoliRun =>
-              r !== null &&
-              typeof r === 'object' &&
-              typeof (r as HoliRun).jobId === 'string' &&
-              typeof (r as HoliRun).at === 'string' &&
-              typeof (r as HoliRun).path === 'string',
-          )
+        ? (v['runs'] as unknown[])
+            .filter(
+              (r): r is HoliRun =>
+                r !== null &&
+                typeof r === 'object' &&
+                typeof (r as HoliRun).jobId === 'string' &&
+                typeof (r as HoliRun).at === 'string' &&
+                typeof (r as HoliRun).path === 'string',
+            )
+            .map((run) => (run.lastMessage === 'awaited' ? run : settled(run)))
         : []
       const ids = (key: 'jobs' | 'retired'): string[] =>
         Array.isArray(v[key])
@@ -172,6 +191,13 @@ export interface HolisDeps {
     allow?: readonly string[]
     system?: string
   }): Promise<Launched>
+  lastMessage?(jobId: string): Promise<string | null>
+  lastResult?(jobId: string): Promise<{
+    output: string | null
+    outcome?: 'completed' | 'failed'
+    error?: string
+  } | null>
+  log?(message: string): void
   cleanupLaunch?(vault: HolisVault, sessionId: string): Promise<void>
   emit(remote: string, name: string, payload: unknown): void
   needsYou?(n: NeedsYou, lease: () => boolean): void
@@ -210,6 +236,7 @@ export interface Holis {
     text: string,
     needsYou: boolean,
   ): Promise<HoliRun>
+  hearSessions(vault: HolisVault, sessions: readonly HeardSession[]): Promise<void>
   create(vault: HolisVault, draft?: Partial<HoliDraft>): Promise<HoliSummary>
   update(vault: HolisVault, ref: string, edits: HoliEdits): Promise<HoliSummary>
   remove(vault: HolisVault, ref: string, link: boolean): Promise<void>
@@ -331,6 +358,51 @@ function unloaded(dropped: number, over: boolean): string[] {
   ]
 }
 
+const UNWATCHED =
+  'Nobody answers questions or permission prompts during this run: decide what you can, and say what you could not do.'
+const READ_ONLY = 'This run can change no file: its rules name no folder to write.'
+
+function openingLines(args: {
+  id: string
+  sent: boolean
+  run: VaultRun | null
+  writes: boolean
+}): string[] {
+  const { id, sent, run, writes } = args
+  const asks = run?.beyondRules === 'asks'
+  const readOnly = run?.beyondRules === 'refused' && !writes
+  if (!sent) {
+    const started = 'An automation on this machine started this run.'
+    if (asks) {
+      return [
+        `${started} The person answers your permission prompts when they get to them; leave what you made in the vault, and end with a short summary.`,
+      ]
+    }
+    return [
+      `${started} ${UNWATCHED}`,
+      readOnly
+        ? `${READ_ONLY} End with a short summary.`
+        : 'Leave what you made in the vault, and end with a short summary.',
+    ]
+  }
+  return [
+    asks
+      ? 'A person sent you a document from Holi and is here to answer your questions and permission prompts.'
+      : `A person sent you a document from Holi. ${UNWATCHED}`,
+    ...(readOnly ? [READ_ONLY] : []),
+    ...(run?.reports === 'command'
+      ? [
+          `When you are done, say what came of it in a sentence or two with \`holi holis report ${id} "…"\` (add \`--needs-you\` if the person must act). If nothing came of it, report nothing.`,
+        ]
+      : []),
+    ...(run?.reports === 'last-message'
+      ? [
+          'Your last message is your report, and the only one of your messages the person sees: say in it what came of the document, in a sentence or two.',
+        ]
+      : []),
+  ]
+}
+
 function holiSystemPrompt(args: {
   def: HoliDef
   dir: string
@@ -340,9 +412,11 @@ function holiSystemPrompt(args: {
   date: string
   topics: readonly string[]
   sent: boolean
-  reachesCommands: boolean
+  run: VaultRun | null
+  writes: boolean
 }): string {
-  const { def, dir, soul, sent, reachesCommands } = args
+  const { def, dir, soul, sent, run, writes } = args
+  const reachesCommands = run?.holiCommands === true
   const read = args.over ? args.memory.slice(0, args.memory.lastIndexOf('\n') + 1) : args.memory
   const { text: loaded, dropped } = loadedMemory(read, args.date)
   const fence = fenceId()
@@ -367,14 +441,7 @@ function holiSystemPrompt(args: {
   ].join('\n')
   return [
     `You are the Holi \`${def.id}\`, an agent of this vault, defined in ${dir}/.`,
-    sent
-      ? 'A person sent you a document from Holi and is here to answer your questions and permission prompts.'
-      : 'An automation on this machine started this run. The person answers your permission prompts when they get to them; leave what you made in the vault, and end with a short summary.',
-    ...(sent && reachesCommands
-      ? [
-          `When you are done, say what came of it in a sentence or two with \`holi holis report ${def.id} "…"\` (add \`--needs-you\` if the person must act). If nothing came of it, report nothing.`,
-        ]
-      : []),
+    ...openingLines({ id: def.id, sent, run, writes }),
     '',
     promptBlock(
       'soul',
@@ -388,10 +455,50 @@ function holiSystemPrompt(args: {
   ].join('\n')
 }
 
+function cutWhole(text: string, max: number): string {
+  if (text.length <= max) return text
+  let end = 0
+  for (const { index, segment } of new Intl.Segmenter().segment(text)) {
+    if (index + segment.length > max) break
+    end = index + segment.length
+  }
+  return text.slice(0, end || max)
+}
+
+const shownText = (text: string): string => cutWhole(redactShownLines(text).trim(), REPORT_MAX)
+
+const settled = (run: HoliRun): HoliRun =>
+  run.lastMessage === undefined ? run : { ...run, lastMessage: 'settled' }
+
+const withRun = (
+  states: Record<string, HoliState>,
+  path: string,
+  jobId: string,
+  change: (run: HoliRun) => HoliRun,
+): Record<string, HoliState> => {
+  const state = states[path]!
+  return {
+    ...states,
+    [path]: { ...state, runs: state.runs.map((r) => (r.jobId === jobId ? change(r) : r)) },
+  }
+}
+
+const awaitedIn = (states: Record<string, HoliState>): { path: string; jobId: string }[] =>
+  Object.entries(states).flatMap(([path, { runs }]) =>
+    runs.flatMap(({ jobId, lastMessage }) => (lastMessage === 'awaited' ? [{ path, jobId }] : [])),
+  )
+
+interface RunWatch {
+  heard: readonly HeardSession[] | null
+  awaited: Set<string> | null
+}
+
+const LOST_RUN = 'Holi closed or lost track of this run before its last message arrived.'
+
 const retire = (state: HoliState): HoliState => {
-  const { jobs = [], retired = [], ...rest } = state
+  const { jobs = [], retired = [], runs, ...rest } = state
   const all = [...jobs, ...retired].slice(0, JOBS_KEPT)
-  return { ...rest, ...(all.length === 0 ? {} : { retired: all }) }
+  return { ...rest, runs: runs.map(settled), ...(all.length === 0 ? {} : { retired: all }) }
 }
 
 const jobsWith = (jobs: readonly string[] | undefined, jobId: string): string[] =>
@@ -487,6 +594,69 @@ export function createHolis(deps: HolisDeps): Holis {
 
   const changed = (remote: string): void => deps.emit(remote, 'holis', null)
 
+  const watches = new Map<string, RunWatch>()
+  const watchOf = (remote: string): RunWatch => {
+    const watch = watches.get(remote) ?? { heard: null, awaited: null }
+    watches.set(remote, watch)
+    return watch
+  }
+  let settling: Promise<void> = Promise.resolve()
+
+  const endOf = async (
+    watch: RunWatch,
+    jobId: string,
+  ): Promise<Pick<HoliRun, 'report' | 'failure'> | null> => {
+    const heard = (): HeardSession | undefined => watch.heard?.find((s) => s.id === jobId)
+    const session = heard()
+    const at = now().toISOString()
+    if (session === undefined) return { failure: { reason: LOST_RUN, at } }
+    if (session.state !== 'idle' || session.outcome === undefined) return null
+    const result = await deps.lastResult?.(jobId)
+    const outcome = result?.outcome ?? session.outcome
+    if (outcome !== 'completed') {
+      const reason = shownText(result?.error ?? session.error ?? '')
+      return { failure: { reason: reason === '' ? 'The run failed.' : reason, at } }
+    }
+    const text = shownText(result?.output ?? (await deps.lastMessage?.(jobId)) ?? '')
+    if (text !== '') return { report: { text, at, needsYou: false } }
+    return heard()?.state === 'working' ? null : {}
+  }
+
+  const settleRuns = async (vault: HolisVault, started?: string): Promise<void> => {
+    const watch = watchOf(vault.remote)
+    if (watch.heard === null) return
+    watch.awaited ??= new Set(awaitedIn(await stateOf(vault.remote)).map(({ jobId }) => jobId))
+    if (started !== undefined) watch.awaited.add(started)
+    for (const jobId of [...watch.awaited]) {
+      const end = await endOf(watch, jobId).catch((error: unknown) => {
+        deps.log?.(`Could not read the last message of ${jobId}: ${String(error)}`)
+        return null
+      })
+      if (end === null) continue
+      assertActive()
+      let landed = false
+      await changeVault(vault.remote, (states) => {
+        const run = awaitedIn(states).find((r) => r.jobId === jobId)
+        landed = run !== undefined
+        return run === undefined
+          ? states
+          : withRun(states, run.path, jobId, (r) => ({ ...settled(r), ...end }))
+      })
+      watch.awaited.delete(jobId)
+      if (landed) changed(vault.remote)
+    }
+  }
+
+  const settleSoon = (vault: HolisVault, started?: string): Promise<void> => {
+    settling = settling
+      .then(() => admit(() => settleRuns(vault, started)))
+      .catch((error: unknown) => {
+        if (stopping || deps.activationSignal?.aborted) return
+        deps.log?.(`Could not settle a Holi's run: ${String(error)}`)
+      })
+    return settling
+  }
+
   const holiOf = async (vault: HolisVault, ref: string): Promise<HoliSummary> => {
     const found = (await list(vault)).filter((h) => h.id === ref || h.path === ref)
     if (found.length !== 1) throw new CapabilityError('NOT_FOUND', `No Holi ${ref}`)
@@ -555,7 +725,7 @@ export function createHolis(deps: HolisDeps): Holis {
       path: entry.path,
       dir: dirOf(entry.path),
       id,
-      local: entry.path.includes('.local.'),
+      local: isLocalOnlyPath(entry.path),
       status: statusOf(entry, state, provider),
       provider,
       runs: state?.runs ?? [],
@@ -624,8 +794,9 @@ export function createHolis(deps: HolisDeps): Holis {
   async function systemFor(
     vault: HolisVault,
     entry: ValidEntry,
-    provider: AgentProviderId,
     sent: boolean,
+    run: VaultRun | null,
+    allow: readonly string[],
   ): Promise<string> {
     const dir = dirOf(entry.path)
     const [memory, topics] = await Promise.all([
@@ -641,7 +812,8 @@ export function createHolis(deps: HolisDeps): Holis {
       date: memoryDate(now()),
       topics: topics.filter(isTopicName),
       sent,
-      reachesCommands: (await deps.vaultRun(provider))?.holiCommands === true,
+      run,
+      writes: allow.some(isRunWriteRule),
     })
   }
 
@@ -687,7 +859,8 @@ export function createHolis(deps: HolisDeps): Holis {
       try {
         const base = shownIdentifier(path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, ''))
         const model = provider === 'pi' && !def.model?.includes('/') ? undefined : def.model
-        const system = await systemFor(vault, entry, provider, true)
+        const agentRun = await deps.vaultRun(provider)
+        const system = await systemFor(vault, entry, true, agentRun, def.allow)
         if (stopping || deps.activationSignal?.aborted) {
           throw new CapabilityError('UNAVAILABLE', 'This Holi activation has stopped.')
         }
@@ -714,7 +887,13 @@ export function createHolis(deps: HolisDeps): Holis {
           )
         }
         if (!res.ok) throw new CapabilityError('UNAVAILABLE', res.message)
-        const run: HoliRun = { jobId: res.sessionId, at: now().toISOString(), path }
+        const awaited = agentRun?.reports === 'last-message'
+        const run: HoliRun = {
+          jobId: res.sessionId,
+          at: now().toISOString(),
+          path,
+          ...(awaited ? { lastMessage: 'awaited' } : {}),
+        }
         try {
           await changeState(vault.remote, entry.path, (s) => ({
             ...s,
@@ -726,6 +905,7 @@ export function createHolis(deps: HolisDeps): Holis {
           throw error
         }
         changed(vault.remote)
+        if (awaited) void settleSoon(vault, run.jobId)
         return { sessionId: res.sessionId }
       } finally {
         sending.delete(entry.path)
@@ -739,16 +919,16 @@ export function createHolis(deps: HolisDeps): Holis {
       if (approvalOf(entry, args.provider) !== args.approval) {
         return { ok: false, message: `The Holi ${def.id} changed since this was approved.` }
       }
-      const system = await systemFor(vault, entry, args.provider, false)
+      const allow = [...new Set([...args.allow, ...def.allow, ...holiMemoryRules(def.id)])]
+      const agentRun = await deps.vaultRun(args.provider)
+      const system = await systemFor(vault, entry, false, agentRun, allow)
       assertActive()
       const res = await deps.launch({
         name: args.name,
         prompt: args.prompt,
         provider: args.provider,
         ...(args.model === undefined ? {} : { model: args.model }),
-        ...(args.provider === 'pi'
-          ? {}
-          : { allow: [...new Set([...args.allow, ...def.allow, ...holiMemoryRules(def.id)])] }),
+        ...(args.provider === 'pi' ? {} : { allow }),
         system,
       })
       if (
@@ -787,7 +967,7 @@ export function createHolis(deps: HolisDeps): Holis {
 
     async report(vault, ref, job, text, needsYou) {
       const lease = deps.presentationLease?.() ?? (() => true)
-      const clean = text.trim().slice(0, REPORT_MAX)
+      const clean = shownText(text)
       if (clean === '') throw new CapabilityError('BAD_REQUEST', 'Say what came of the run.')
       const entry = find(await readHolis(vault.root), ref)
       const id = holiIdOf(entry.path)
@@ -828,14 +1008,14 @@ export function createHolis(deps: HolisDeps): Holis {
                 `This run is not in ${id}'s history, so there is nothing to report on.`,
               )
         }
-        reported = { ...run, report }
-        return {
-          ...states,
-          [entry.path]: {
-            ...state,
-            runs: state.runs.map((r) => (r.jobId === run.jobId ? { ...r, report } : r)),
-          },
+        if (job === null && run.lastMessage !== undefined) {
+          throw new CapabilityError(
+            'FORBIDDEN',
+            `The latest run of the Holi ${id} reports by its last message, and this call names no run. Say it to the person in this session instead.`,
+          )
         }
+        reported = { ...settled(run), report }
+        return withRun(states, entry.path, run.jobId, (r) => ({ ...settled(r), report }))
       })
       changed(vault.remote)
       if (needsYou) {
@@ -843,6 +1023,11 @@ export function createHolis(deps: HolisDeps): Holis {
         deps.needsYou?.({ remote: vault.remote, id, name, text: clean }, lease)
       }
       return reported
+    },
+
+    hearSessions(vault, sessions) {
+      watchOf(vault.remote).heard = sessions
+      return settleSoon(vault)
     },
 
     async create(vault, draft = {}) {

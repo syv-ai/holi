@@ -1,6 +1,7 @@
 import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import type { PluginCtx } from '../../../main/plugin-api'
 import { PRESETS } from '../main/harness/record'
 import { A, adapters, rig } from './activation-fixture'
 
@@ -15,6 +16,7 @@ save();
 const emit = (record) => process.stdout.write(JSON.stringify(record) + '\\n');
 if (seen.argv[0] === 'exec') {
   emit({ type: 'turn.started' });
+  emit({ type: 'item.completed', item: { type: 'agent_message', text: 'Draft in tilbud/note.md.' } });
   emit({ type: 'turn.completed' });
   process.exit(0);
 }
@@ -32,10 +34,15 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });
 `
 
-it("tells a Holi's run about Holi commands on the agents whose runs reach them", async () => {
-  const { enter, call, roots, userData } = await rig(undefined, undefined, true, {
-    retainedContexts: true,
-  })
+const LIMIT = 90_000
+vi.setConfig({ testTimeout: LIMIT })
+const until = (check: () => Promise<void>) => vi.waitFor(check, { timeout: LIMIT })
+
+async function recordAgents({
+  enter,
+  call,
+  userData,
+}: Pick<Awaited<ReturnType<typeof rig>>, 'enter' | 'call' | 'userData'>): Promise<string> {
   const seen = join(userData, 'spawned')
   const executable = join(userData, 'agent-recorder')
   const person = join(userData, 'synthetic-codex-home')
@@ -54,6 +61,14 @@ it("tells a Holi's run about Holi commands on the agents whose runs reach them",
       },
     })
   }
+  return seen
+}
+
+it("tells a Holi's run about Holi commands on the agents whose runs reach them", async () => {
+  const { enter, call, roots, userData } = await rig(undefined, undefined, true, {
+    retainedContexts: true,
+  })
+  const seen = await recordAgents({ enter, call, userData })
   adapters.run.mockImplementation(async (_bin, args) =>
     args.includes('--bg') ? 'backgrounded · abc12345 · Scout' : '[]',
   )
@@ -81,10 +96,10 @@ it("tells a Holi's run about Holi commands on the agents whose runs reach them",
     const [listed] = (await call(A, 'holis.list')) as {
       provider: string
       fingerprint: string
-      reachesCommands?: boolean
+      agentRun?: { holiCommands: boolean }
     }[]
     expect(listed!.provider).toBe(provider)
-    shown[provider] = listed!.reachesCommands
+    shown[provider] = listed!.agentRun?.holiCommands
     await call(A, 'holis.approve', { holi: holi.id, fingerprint: listed!.fingerprint })
     const before = new Set(await spawned())
     await call(A, 'holis.send', { holi: holi.id, path: 'note.md' })
@@ -95,7 +110,7 @@ it("tells a Holi's run about Holi commands on the agents whose runs reach them",
         .at(-1)!
       continue
     }
-    await vi.waitFor(async () => {
+    await until(async () => {
       const fresh = (await spawned()).filter(
         (text) => !before.has(text) && text.includes('note.md'),
       )
@@ -103,6 +118,17 @@ it("tells a Holi's run about Holi commands on the agents whose runs reach them",
       prompts[provider] = fresh[0]!
     })
   }
+
+  await until(async () => {
+    const [listed] = (await call(A, 'holis.list')) as { runs: Record<string, unknown>[] }[]
+    expect(listed!.runs).toEqual([
+      expect.objectContaining({
+        report: expect.objectContaining({ text: 'Draft in tilbud/note.md.', needsYou: false }),
+      }),
+      expect.not.objectContaining({ report: expect.anything() }),
+      expect.not.objectContaining({ report: expect.anything() }),
+    ])
+  })
 
   const onCodex = (await call(A, 'holis.context', { holi: holi.id })) as {
     approval: string
@@ -120,7 +146,7 @@ it("tells a Holi's run about Holi commands on the agents whose runs reach them",
       allow: [],
     }),
   ).toMatchObject({ ok: true })
-  await vi.waitFor(async () => {
+  await until(async () => {
     const named = (await spawned()).filter((text) => text.includes('Read the digest notes.'))
     expect(named).toHaveLength(1)
     prompts['named'] = named[0]!
@@ -139,4 +165,37 @@ it("tells a Holi's run about Holi commands on the agents whose runs reach them",
   }).toEqual({ claude: true, pi: true, codex: false })
   expect(prompts['codex']).not.toContain('holi holis')
   expect(shown).toEqual({ claude: true, pi: true, codex: false })
+})
+
+it('hears a job in the session list before the call that started it answers', async () => {
+  let plugin!: PluginCtx
+  let listed: string[] = []
+  const { enter, call, userData } = await rig(undefined, undefined, true, {
+    retainedContexts: true,
+    plugins: [
+      {
+        info: {
+          id: 'probe',
+          label: 'Probe',
+          default: true,
+          builtIn: true,
+          requires: ['agent'],
+        },
+        activate: async (ctx) => {
+          plugin = ctx
+          return ctx.hear('agent', 'sessions', (list) => {
+            listed = (list as { id: string }[]).map(({ id }) => id)
+          })
+        },
+      },
+    ],
+  })
+  await recordAgents({ enter, call, userData })
+  const { sessionId } = (await plugin.call('agent.job', {
+    provider: 'codex',
+    name: 'Scout',
+    prompt: 'Read the note.',
+    allow: [],
+  })) as { sessionId: string }
+  expect(listed).toContain(sessionId)
 })

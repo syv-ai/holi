@@ -109,6 +109,9 @@ function writeRuleError(rule: string, spec: string | undefined): string | null {
   return null
 }
 
+export const isRunWriteRule = (rule: string): boolean =>
+  RUN_WRITE_TOOLS.includes(rule.trim().split('(', 1)[0]!)
+
 export interface WriteRule {
   rule: string
   tool: string
