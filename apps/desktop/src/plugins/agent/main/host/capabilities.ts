@@ -85,7 +85,7 @@ export interface AgentCapabilitiesDeps {
     | 'send'
     | 'stop'
   >
-  jobs: Pick<Jobs, 'sessions' | 'has' | 'start' | 'message' | 'stop' | 'reply'>
+  jobs: Pick<Jobs, 'sessions' | 'has' | 'start' | 'message' | 'stop' | 'reply' | 'firstResult'>
   fenced: Pick<FencedSessions, 'start'>
   defaultProvider(): Promise<ProviderId>
   providers(): readonly AgentProvider[]
@@ -683,10 +683,37 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
 
     'agent.reply': cap({
       doors: ['ui'],
-      params: (raw) => ({ session: stringParam(paramsObject(raw), 'session') }),
-      run: async (ctx, { session }): Promise<{ output: string | null }> => {
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return {
+          session: stringParam(p, 'session'),
+          firstTurn: p.firstTurn === true,
+        }
+      },
+      run: async (
+        ctx,
+        { session, firstTurn },
+      ): Promise<{
+        output: string | null
+        outcome?: 'completed' | 'failed'
+        error?: string
+      }> => {
         if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
-        if (deps.jobs.has(session)) return { output: deps.jobs.reply(session) }
+        if (deps.jobs.has(session)) {
+          if (!firstTurn) return { output: deps.jobs.reply(session) }
+          const result = deps.jobs.firstResult?.(session) ?? null
+          return {
+            output: result?.reply ?? null,
+            ...(result === null
+              ? {}
+              : {
+                  outcome: result.outcome,
+                  ...(result.outcome === 'failed' && result.message !== undefined
+                    ? { error: result.message }
+                    : {}),
+                }),
+          }
+        }
         if (!deps.pi?.sessions().some((item) => item.id === session)) {
           throw new CapabilityError('NOT_FOUND', `no Pi run ${session}`)
         }

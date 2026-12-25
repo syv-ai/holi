@@ -89,7 +89,8 @@ export const holiSessionItemsAtom = atom((get): AgentsSessionItem[] => {
   const seen = get(holiSeenAtom)
   return get(holisAtom).flatMap((h) =>
     h.runs.slice(0, LISTED_RUNS).map((run): AgentsSessionItem => {
-      const ended = run.report === undefined ? undefined : Date.parse(run.report.at)
+      const endedAt = run.report?.at ?? run.failure?.at
+      const ended = endedAt === undefined ? undefined : Date.parse(endedAt)
       const asks = reportNeedsYou(run, seen[h.id])
       return {
         key: `${HOLIS_OWNER}:${run.jobId}`,
@@ -191,7 +192,7 @@ export const loadHolisAtom = atom(null, async (get, set) => {
   await set(refreshHolisAtom, { remote, reportError: true }).catch(() => {})
 })
 
-function askSoon(ask: () => Promise<void>): () => void {
+export function askSoon(ask: () => Promise<void>): () => void {
   let gone = false
   let timer: ReturnType<typeof setTimeout> | null = null
   const attempt = (n: number): void => {
@@ -258,7 +259,7 @@ export const pendingApprovalAtom = atom(
       holi: {
         ...pending.holi,
         provider: current.provider,
-        reachesCommands: current.reachesCommands,
+        agentRun: current.agentRun,
       },
     }
   },
