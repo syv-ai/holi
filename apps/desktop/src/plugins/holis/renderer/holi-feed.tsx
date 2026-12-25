@@ -93,8 +93,10 @@ function Entry({
                   : 'Changed files'}
               <Churn added={added} removed={removed} />
             </span>
+          ) : run.failure !== undefined ? (
+            <span>Did not finish</span>
           ) : run.report === undefined ? (
-            <span>Nothing to report</span>
+            <span>No report</span>
           ) : (
             <StateLabel state="done" />
           )}
@@ -103,6 +105,9 @@ function Entry({
 
       {run.report !== undefined && (
         <p className="whitespace-pre-wrap type-body leading-relaxed">{run.report.text}</p>
+      )}
+      {run.failure !== undefined && (
+        <p className="whitespace-pre-wrap type-caption">{run.failure.reason}</p>
       )}
 
       <div className="flex flex-wrap items-center gap-1.5">
@@ -160,7 +165,7 @@ function Quiet({
         onClick={() => setOpen((v) => !v)}
       >
         <ChevronRight className={cn('size-3.5', cn('motion-respond', open && 'rotate-90'))} />
-        {runs.length} quiet {runs.length === 1 ? 'run' : 'runs'}, nothing to report
+        {runs.length} quiet {runs.length === 1 ? 'run' : 'runs'} without a report
       </Button>
       {open &&
         runs.map((r) => <Entry key={r.jobId} holi={holi} run={r} now={now} focused={false} />)}
@@ -213,6 +218,7 @@ export function HoliFeed({
       const quiet =
         r.jobId !== focus &&
         r.report === undefined &&
+        r.failure === undefined &&
         !runNeedsYou(r, sessions, seen) &&
         runState(r, sessions) === 'done' &&
         files[r.jobId] !== undefined &&

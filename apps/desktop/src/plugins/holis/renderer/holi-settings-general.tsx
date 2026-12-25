@@ -9,6 +9,7 @@ import {
   runRuleReasonText,
   type HoliMascot,
 } from '@holi/shared'
+import { beyondRulesWords } from './agent-run-words'
 import { holiCap, type HoliEdits } from './holis-cap'
 import {
   failed,
@@ -196,7 +197,7 @@ function Definition({
         />
         <Row
           label="Permissions"
-          hint="What it may do without asking, one Claude Code rule a line. Everything else asks you."
+          hint={`What it may do, one Claude Code rule a line. ${beyondRulesWords(holi.agentRun).rest}`}
         >
           <LinesField
             label="Permissions"
