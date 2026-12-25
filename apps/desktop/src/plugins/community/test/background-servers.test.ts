@@ -387,7 +387,7 @@ test('a run started through the activated plugin reaches the agent with its deny
     name: 'agent.launch',
     params: { provider: 'claude', allow, deny, prompt: 'write it up' },
   })
-  expect(launched[0]!.params).not.toHaveProperty('pinPermissions')
+  expect(launched[0]!.params).not.toHaveProperty('permissions')
 })
 
 test('a sidebar label is listed without the characters that reorder it', async () => {

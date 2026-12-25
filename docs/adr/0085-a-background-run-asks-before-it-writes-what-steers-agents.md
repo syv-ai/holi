@@ -1,6 +1,6 @@
 # 0085: A background run asks before it writes what steers agents
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-25
 
 ## Context
@@ -28,6 +28,12 @@ chooses to do.
   for `Write` and `Edit`, and for a subagent's write.
 - The session then lists as `blocked`, waiting on a `permission prompt`, which Holi shows as Needs
   you. After a yes in its terminal the write was made and the run went on.
+- With the ask rules and no mode flag a session still started in `auto`. It wrote an ordinary file
+  without asking, asked before `AGENTS.md` and `.holi/memory/`, and went on to the end after a yes
+  to each. It also stopped at `AGENTS.md` when `Edit(**)` was allowed on the command line and in the
+  vault's settings, when those settings chose `acceptEdits`, and when it was started in
+  `bypassPermissions`. In `dontAsk` the protected writes were refused without a question, and the
+  run went on.
 - A relative rule matched in another letter case, through `./`, `..`, an absolute path and a symlinked
   parent, after a `cd`, and in a folder that did not exist yet. `AGENTS.md`, `CLAUDE.md` and
   `.claude/**` matched in any folder; `.holi/memory/**` matched only at the top of the vault.
@@ -52,50 +58,63 @@ chooses to do.
 
 ## Decision
 
-`sessions.launch` (`agent/main/host/sessions.ts`) pins permissions unless its caller passes
-`pinPermissions: false`. A pinned start carries `--permission-mode default` and `--settings` with
-`permissions.ask` set to `RUN_ASK_RULES` (`packages/shared/src/run-rules.ts`): `AGENTS.md`,
-`AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `MEMORY.md`, `USER.local.md`, `.mcp.json`, `.claude/**`, `.holi/memory/**`,
-`.holi/holis/**`, `.holi/schedules/**` and `.holi/settings/**`. A caller cannot shorten the list.
-`default` is the config name of the mode Claude Code shows as manual.
+`sessions.launch` (`agent/main/host/sessions.ts`) takes what the run asks about as `permissions`,
+one of three words (`RunPermissions` in `packages/shared/src/run-rules.ts`):
 
-| Caller                                                  | Pinned |
-| ------------------------------------------------------- | ------ |
-| A document sent to a Holi, and an automation's Holi run | yes    |
-| An automation's own run                                 | yes    |
-| A community plugin's delegated run                      | yes    |
-| `agent.job` on Claude Code, when it has tools           | yes    |
-| Ask AI on a document                                    | no     |
-| `agent.scoped`, a vault app made from a note            | no     |
-| A meeting's scribe                                      | no     |
-| A build or action sent from a meeting                   | no     |
+- `asking`, when the caller says nothing: `--permission-mode default`, and `--settings` with
+  `permissions.ask` set to `RUN_ASK_RULES`.
+- `guarded`: the same ask rules without a mode. The session starts in the mode it would have
+  started in anyway and asks only before a file tool writes one of those files.
+- `unguarded`: neither.
 
-The last four keep the behaviour they had. Ask AI and `agent.scoped` do what a person at that
-document just asked, which may be to edit `AGENTS.md`. The scribe has every file tool denied, and in
-the asking mode a call to one of its profile's MCP servers would stop it during the meeting. A build
-or an action from a meeting carries no allow rules, so it would stop at its first edit. It starts in
-the vault and can still write the protected files without asking. Giving it, and `agent.scoped`, the
-ask rules without the mode is open.
+`RUN_ASK_RULES` is `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `MEMORY.md`,
+`USER.local.md`, `.mcp.json`, `.claude/**`, `.holi/memory/**`, `.holi/holis/**`,
+`.holi/schedules/**` and `.holi/settings/**`. A caller cannot shorten the list. `default` is the
+config name of the mode Claude Code shows as manual.
+
+| Caller                                                  | Permissions | Mode              | Ask rules |
+| ------------------------------------------------------- | ----------- | ----------------- | --------- |
+| A document sent to a Holi, and an automation's Holi run | `asking`    | `default`         | yes       |
+| An automation's own run                                 | `asking`    | `default`         | yes       |
+| A community plugin's delegated run                      | `asking`    | `default`         | yes       |
+| `agent.job` on Claude Code, when it has tools           | `asking`    | `default`         | yes       |
+| A build or action sent from a meeting                   | `guarded`   | Claude Code's own | yes       |
+| `agent.scoped`, a vault app made from a note            | `guarded`   | Claude Code's own | yes       |
+| Ask AI on a document                                    | `unguarded` | Claude Code's own | no        |
+| A meeting's scribe                                      | `unguarded` | Claude Code's own | no        |
+
+A build or an action from a meeting carries no allow rules, so in the asking mode it would stop at
+its first edit. It and `agent.scoped` are work a person just started, and neither is expected to
+change what steers agents, so they keep their mode and ask only there. A person can answer both:
+the session waits at Needs you, on the meeting's task or on the note, and opens in its terminal.
+
+Ask AI does what a person at that document just asked, which may be to edit `AGENTS.md`. The scribe
+has every file tool denied, so an ask rule would add nothing, and in the asking mode a call to one
+of its profile's MCP servers would stop it during the meeting.
 
 A Holi's own memory commands are shell commands that Holi carries out, allowed by name
 ([ADR 0049](0049-holi-memory-reaches-a-run-as-notes.md)), so remembering needs no answer.
 
 ## Consequences
 
-- A run now stops at Needs you for anything its rules do not cover. One that got by without a rule
-  before, because auto mode let it, needs the rule or an answer. That includes reading outside the
-  vault.
+- An asking run now stops at Needs you for anything its rules do not cover. One that got by without
+  a rule before, because auto mode let it, needs the rule or an answer. That includes reading
+  outside the vault.
 - A run that waits still counts as working. An automation skips its next times until it is answered,
   and Holi holds the vault's sync during the run's turn, for ten minutes at most. A community plugin
   that lists its runs sees `running`.
 - Writing shared vault memory with a file tool waits for a person, as the owner decided.
+- A build from a meeting that is asked to change agent instructions, a Holi or an automation waits
+  for a yes at each such file.
+- Where a vault's settings choose `dontAsk`, a guarded run is refused those files instead of
+  waiting.
 - **Shell rules stay open.** A run with a rule for a program that can write files can write the
   protected ones too. The approval dialog showing that rule is what a person decides on.
 - MCP tools that write files are not covered by the ask rules either, once a rule allows them.
-- Files that steer other agents (`.codex/`, `.agents/`, `.pi/`) are not on the list. A pinned run
-  asks for them unless an allow rule matches.
+- Files that steer other agents (`.codex/`, `.agents/`, `.pi/`) are not on the list. An asking
+  run asks for them unless an allow rule matches. A guarded run can write them.
 - A duplicate of a run is a session a person starts, without the run's rules.
 - A session started before this change keeps the options it was started with.
-- Codex and Pi are unchanged. A Codex job writes only the folders its rules name, none of them
-  hidden. Pi enforces neither allow nor ask rules.
+- Codex and Pi are unchanged, meeting builds and `agent.scoped` included. A Codex job writes only
+  the folders its rules name, none of them hidden. Pi enforces neither allow nor ask rules.
 - Not tried: Windows, a case-sensitive disk, and other versions of Claude Code.

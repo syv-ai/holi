@@ -280,7 +280,7 @@ export function useDocumentAgent(path: string, focused = true) {
               prompt,
               provider,
               ...(provider === 'claude'
-                ? { model: AGENT_MODEL, allow, pinPermissions: false }
+                ? { model: AGENT_MODEL, allow, permissions: 'unguarded' }
                 : {}),
               system: SYSTEM,
             },

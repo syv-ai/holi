@@ -1104,7 +1104,7 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
         ? await deps.agent.launch({
             name,
             prompt,
-            pinPermissions: false,
+            permissions: 'guarded',
             ...(profile.buildModel === undefined ? {} : { model: profile.buildModel }),
             ...(profile.mcpConfig === undefined ? {} : { mcpConfig: profile.mcpConfig }),
           })

@@ -181,7 +181,7 @@ are refused. A deny cannot say "all of Bash but `holi meeting`", since an allow 
 exception out of a deny. Any other command is up to the permission mode the session starts in,
 Claude Code's own default, unless the vault's rules allow it (`holi agent notify`, say), and a
 script that opens files itself is past what rules see. The profile's MCP servers stay available. The
-scribe and build runs are not pinned to the mode that asks
+scribe starts with neither the mode that asks nor the ask rules
 ([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)).
 
 **It is fed per group, not per minute.** Main sends the new transcript lines as one batch when the
@@ -286,7 +286,8 @@ was made but sending it failed, a retry makes it again in place from the form as
 again from the task as it now reads (when that write fails nothing is sent: the agent reads the file
 as its instructions, and would carry out what it said before), and starts a session named
 `Build · <title>` (`Action ·` for a to-do) on the vault's chosen agent: Claude Code as a background
-session with the profile's model and MCP config, Pi as its background run, any other in a session
+session with the profile's model and MCP config, which asks before a file tool writes what steers
+agents ([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)), Pi as its background run, any other in a session
 of its own the person watches (`agent.start`); what that agent cannot do is the error, never a run
 on another. One send runs at a time per task, whichever panel or caller asks. The brief: what the person asks, the group it came from (title, time, bullets), how they
 want it done if said, and what was said, every line of the task up to 100,000 characters, under its

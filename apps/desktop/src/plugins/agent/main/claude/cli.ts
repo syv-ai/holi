@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { PLUGIN_COMMANDS_DIR, RUN_ASK_RULES } from '@holi/shared'
+import { PLUGIN_COMMANDS_DIR, RUN_ASK_RULES, type RunPermissions } from '@holi/shared'
 import {
   delimiterFor,
   execProgram,
@@ -162,7 +162,7 @@ interface StartBgOptions {
   deny?: readonly string[]
   appendSystemPrompt?: string
   mcpConfig?: string
-  pinPermissions?: boolean
+  permissions?: RunPermissions
 }
 
 const MAX_NAME = 60
@@ -192,12 +192,13 @@ export function parseBackgrounded(stdout: string, retained = false): string | nu
   return id
 }
 
-const PINNED_PERMISSIONS: readonly string[] = [
-  '--permission-mode',
-  'default',
-  '--settings',
-  JSON.stringify({ permissions: { ask: RUN_ASK_RULES } }),
-]
+const ASK_RULE_ARGS = ['--settings', JSON.stringify({ permissions: { ask: RUN_ASK_RULES } })]
+
+const PERMISSION_ARGS: Record<RunPermissions, readonly string[]> = {
+  asking: ['--permission-mode', 'default', ...ASK_RULE_ARGS],
+  guarded: ASK_RULE_ARGS,
+  unguarded: [],
+}
 
 function promptArgs(prompt: string | undefined): string[] {
   return prompt ? ['--', prompt] : []
@@ -435,7 +436,7 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
         deny = [],
         appendSystemPrompt,
         mcpConfig,
-        pinPermissions = false,
+        permissions = 'unguarded',
       },
     ) {
       const label = sessionName(name)
@@ -444,7 +445,7 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
         ...(model === undefined ? [] : ['--model', model]),
         ...(appendSystemPrompt === undefined ? [] : ['--append-system-prompt', appendSystemPrompt]),
         ...(mcpConfig === undefined ? [] : [`--mcp-config=${mcpConfig}`]),
-        ...(pinPermissions ? PINNED_PERMISSIONS : []),
+        ...PERMISSION_ARGS[permissions],
         ...allow.map((rule) => `--allowedTools=${rule}`),
         ...deny.map((rule) => `--disallowedTools=${rule}`),
         ...(label === null

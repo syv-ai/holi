@@ -296,9 +296,10 @@ with an ask rule for each path that steers agents (`RUN_ASK_RULES`): `AGENTS.md`
 `.claude/` in any folder, and
 `.holi/memory/`, `.holi/holis/`, `.holi/schedules/` and `.holi/settings/`. No allow rule answers
 for those; the run waits at Needs you. The rules cover Claude Code's file tools, not what a
-program started by an allowed shell rule writes. Sessions a person starts, Ask AI on a document,
-a vault app made from a note and a meeting's sessions are not pinned and start in Claude Code's
-own default, which is auto mode in current versions
+program started by an allowed shell rule writes. A build or an action sent from a meeting and a
+vault app made from a note carry the same ask rules but no mode: they start in Claude Code's own
+default, which is auto mode in current versions, and ask only before writing those paths. Sessions a
+person starts, Ask AI on a document and a meeting's scribe carry neither
 ([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)).
 The seeded rules ask for `curl`, `wget` and
 `holi google send|reply|respond` (one rule per verb) and

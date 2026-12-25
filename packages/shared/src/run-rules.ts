@@ -14,6 +14,9 @@ const CHECKED_TOOLS = new Map(
 
 const RUN_RULE_MAX_LENGTH = 1000
 
+export const RUN_PERMISSIONS = ['asking', 'guarded', 'unguarded'] as const
+export type RunPermissions = (typeof RUN_PERMISSIONS)[number]
+
 export const RUN_ASK_RULES: readonly string[] = [
   'AGENTS.md',
   'AGENTS.override.md',

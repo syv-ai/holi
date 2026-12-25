@@ -75,14 +75,14 @@ describe('agent.launch', () => {
     expect(launch).not.toHaveBeenCalled()
   })
 
-  it('passes on that a caller lets the run write without asking, and only as a boolean', async () => {
+  it('passes on what a caller says the run asks about, and refuses a word it does not know', async () => {
     const { launch, run } = rig()
-    await run('ui', { name: 'M', prompt: 'go', pinPermissions: false })
-    expect(launch).toHaveBeenCalledWith({ name: 'M', prompt: 'go', pinPermissions: false })
+    await run('ui', { name: 'M', prompt: 'go', permissions: 'guarded' })
+    expect(launch).toHaveBeenCalledWith({ name: 'M', prompt: 'go', permissions: 'guarded' })
     launch.mockClear()
-    await expect(
-      run('ui', { name: 'M', prompt: 'go', pinPermissions: 'false' }),
-    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    await expect(run('ui', { name: 'M', prompt: 'go', permissions: 'none' })).rejects.toMatchObject(
+      { code: 'BAD_REQUEST' },
+    )
     expect(launch).not.toHaveBeenCalled()
   })
 

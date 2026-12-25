@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import {
+  RUN_PERMISSIONS,
   shownPathOrNull,
   merge3,
   vaultRelPath,
@@ -461,9 +462,13 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (mcpConfig !== undefined && !mcpConfig.endsWith('.json')) {
           throw new CapabilityError('BAD_REQUEST', 'mcpConfig must be a .json file')
         }
-        const pinPermissions = p['pinPermissions']
-        if (pinPermissions !== undefined && typeof pinPermissions !== 'boolean') {
-          throw new CapabilityError('BAD_REQUEST', 'pinPermissions is true, false or absent')
+        const asked = p['permissions']
+        const permissions = RUN_PERMISSIONS.find((word) => word === asked)
+        if (asked !== undefined && permissions === undefined) {
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            `permissions is ${RUN_PERMISSIONS.join(', ')} or absent`,
+          )
         }
         return {
           name: stringParam(p, 'name'),
@@ -474,7 +479,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(deny === undefined ? {} : { deny }),
           ...(system === undefined ? {} : { appendSystemPrompt: system }),
           ...(mcpConfig === undefined ? {} : { mcpConfig }),
-          ...(pinPermissions === undefined ? {} : { pinPermissions }),
+          ...(permissions === undefined ? {} : { permissions }),
           ...(tools === undefined ? {} : { noTools: true }),
           ...(keep ? { keep } : {}),
         }
@@ -617,7 +622,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             name: args.name,
             prompt: args.prompt,
             allow: scopeRules(scope),
-            pinPermissions: false,
+            permissions: 'guarded',
             ...(model === undefined ? {} : { model }),
             ...(system === undefined ? {} : { appendSystemPrompt: system }),
           })

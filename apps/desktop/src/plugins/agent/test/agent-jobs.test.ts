@@ -2010,7 +2010,7 @@ describe('agent.scoped', () => {
       model: 'claude-sonnet-5-5',
       appendSystemPrompt: 'Make the app.',
       allow: scopeRules(ASK.scope),
-      pinPermissions: false,
+      permissions: 'guarded',
     })
   })
 
