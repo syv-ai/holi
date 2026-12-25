@@ -20,6 +20,7 @@ import {
 import { readJobEvent } from '../../agent/main/codex'
 import { createJobs } from '../../agent/main/host/jobs'
 import { scheduleCapabilities } from '../main/capabilities'
+import { draftOf } from '../renderer/automation-draft'
 import {
   createScheduler,
   parseSchedulesFile,
@@ -700,6 +701,12 @@ describe('approval', () => {
     const caps = scheduleCapabilities({ scheduler })
     expect(caps['schedules.enable'].doors).toEqual(['ui'])
     expect(caps['schedules.run'].doors).toContain('cli')
+  })
+
+  it('marks a secret-named schedule as machine-local', async () => {
+    await writeSchedule('.env.md', 'name: Private\ncron: "*/30 * * * *"')
+    const [row] = await listed(scheduler.list(vault()))
+    expect(row).toMatchObject({ path: '.holi/schedules/.env.md', local: true })
   })
 
   it('lists a committed schedule as one that cannot run, with its rename', async () => {
@@ -1558,6 +1565,27 @@ describe('final launch admission', () => {
     await scheduler.tick()
     expect(launched).toHaveLength(2)
     expect((await listed(scheduler.list(vault())))[0]!.runs[0]!.outcome).toBe('skipped')
+  })
+
+  it('gives a reason when its file changes while Run now is starting', async () => {
+    let edit = async (): Promise<void> => {}
+    await scheduler.dispose()
+    scheduler = make({
+      async watched() {
+        await edit()
+        return true
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', 'cron: "0 * * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    await scheduler.run(vault(), 'inbox', 'ui')
+    idleAll()
+    edit = () => writeSchedule('inbox.local.md', 'cron: "0 * * * *"', 'Something else.')
+    const run = await scheduler.run(vault(), 'inbox', 'ui')
+    expect(launched).toHaveLength(1)
+    expect(run.outcome).toBe('skipped')
+    expect(run.message).toBeTruthy()
   })
 })
 
@@ -3144,6 +3172,60 @@ describe('automations a Holi carries out', () => {
     expect(await listed(scheduler.list(vault()))).toMatchObject([
       { path: made.path, fingerprint: made.fingerprint },
     ])
+  })
+
+  it('saves no line whose date never comes, and keeps running a file that has one', async () => {
+    const crons = ['0 0 31 2 *', '0 9 * * *']
+    await expect(
+      scheduler.save(vault(), { name: 'Digest', crons, prompt: 'Summarise.' }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect(await listed(scheduler.list(vault()))).toEqual([])
+
+    await writeSchedule('digest.local.md', `cron: ${JSON.stringify(crons)}`)
+    await scheduler.enable(vault(), 'digest')
+    clock = new Date(2026, 9, 9, 9, 0)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+  })
+
+  it('starts nothing from a file whose only date never comes, and still shows what it holds', async () => {
+    holis['assistant'] = HOLI
+    const rest =
+      'name: Digest\nholi: assistant\nmodel: opus\nallow: [Edit(inbox/**)]\ncatch-up: 30m'
+    await writeSchedule('digest.local.md', `cron: '0 9 * * *'\n${rest}`, 'Summarise.')
+    await scheduler.enable(vault(), 'digest')
+    await writeSchedule('digest.local.md', `cron: '0 0 31 2 *'\n${rest}`, 'Summarise.')
+
+    const [entry] = await listed(scheduler.list(vault()))
+    const held = {
+      name: 'Digest',
+      holi: 'assistant',
+      model: 'opus',
+      allow: ['Edit(inbox/**)'],
+      catchUpMinutes: 30,
+      prompt: 'Summarise.',
+    }
+    expect(entry).toMatchObject({ ...held, status: 'invalid', crons: ['0 0 31 2 *'] })
+    expect(entry!.error).toEqual(expect.any(String))
+    expect(entry!.fingerprint).toBeUndefined()
+    expect(entry!.nextRun).toBeUndefined()
+    await expect(scheduler.enable(vault(), 'digest')).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    await expect(scheduler.run(vault(), 'digest')).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    clock = new Date(2027, 2, 3, 9, 0)
+    await scheduler.tick()
+    expect(holiLaunched).toEqual([])
+    expect((await listed(scheduler.list(vault())))[0]!.runs).toEqual([])
+
+    const { triggers: _, active: __, ...draft } = draftOf(entry!)
+    const saved = await scheduler.save(vault(), { ...draft, crons: ['0 9 * * *'] }, entry!.path)
+    expect(saved).toMatchObject({ ...held, status: 'off', crons: ['0 9 * * *'] })
+    await scheduler.tick()
+    expect(holiLaunched).toEqual([])
+    const enabled = await scheduler.enable(vault(), entry!.path)
+    expect(enabled.status).toBe('on')
+    clock = new Date(2027, 2, 4, 9, 0)
+    await scheduler.tick()
+    expect(holiLaunched).toHaveLength(1)
   })
 
   it('writes a new automation from the editor, and edits one in place', async () => {

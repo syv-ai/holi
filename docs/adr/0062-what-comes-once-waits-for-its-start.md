@@ -182,3 +182,5 @@ are not part of this decision. They belong to the walk in `cron.ts`. On the nigh
 goes back that walk passes over the second pass of the repeated hour, and answers a question
 asked inside it with a time before it. `latestDueRun` ends where that walk ends, so a time
 in the second pass is not found, as before this decision.
+[ADR 0075](0075-a-cron-line-has-one-set-of-moments-over-a-clock-change.md) has since settled
+both: the walk always moves forward, and `latestDueRun` no longer walks inside a repeated hour.

@@ -1,8 +1,10 @@
 import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
+import { toast } from 'sonner'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
+import { Toaster } from '@/components/ui/sonner'
 import { AutomationEditor } from '../renderer/automation-editor'
 import {
   automationsFaultAtom,
@@ -11,7 +13,7 @@ import {
   selectAutomationAtom,
 } from '../renderer/state'
 import { draftOf } from '../renderer/automation-draft'
-import type { ScheduleSummary } from '../renderer/schedules-cap'
+import type { RunRecord, ScheduleSummary } from '../renderer/schedules-cap'
 
 const run = vi.hoisted(() => vi.fn())
 const status = vi.hoisted(() => vi.fn())
@@ -46,6 +48,7 @@ const accountA = { sub: 'account-a', email: 'ada@example.com', missingScopes: []
 const accountB = { sub: 'account-b', email: 'grace@example.com', missingScopes: [] }
 
 beforeEach(() => {
+  toast.dismiss()
   run.mockReset()
   status.mockReset().mockResolvedValue({
     account: null,
@@ -77,6 +80,7 @@ function setup(summary = SUMMARY, active = false) {
   const view = render(
     <Provider store={store}>
       <AutomationEditor summary={summary} initial={{ ...draftOf(summary), active }} />
+      <Toaster />
     </Provider>,
   )
   return { store, ...view }
@@ -294,6 +298,45 @@ test('a rejected disable restores Active without losing edits', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('The schedules folder cannot be read.')
   expect(screen.getByRole('switch', { name: 'Active on this machine' })).toBeChecked()
   expect(instructions).toHaveValue('Sort what came in. Keep the receipts.')
+})
+
+const SKIPPED: RunRecord = {
+  at: '2026-10-24T10:00:00Z',
+  trigger: 'manual',
+  outcome: 'skipped',
+  message: 'The reason main gave.',
+}
+
+const toasts = () => document.querySelectorAll('[data-sonner-toast]')
+
+test('a Run now that was skipped says why', async () => {
+  const user = userEvent.setup()
+  setup({ ...SUMMARY, status: 'on' }, true)
+  run.mockResolvedValueOnce(SKIPPED)
+  await user.click(screen.getByRole('button', { name: 'Run now' }))
+  await vi.waitFor(() => expect(toasts()).toHaveLength(1))
+  expect(toasts()[0]).toHaveTextContent(SKIPPED.message!)
+})
+
+test('a skipped run says nothing in the vault opened since', async () => {
+  const user = userEvent.setup()
+  const { store } = setup({ ...SUMMARY, status: 'on' }, true)
+  let answer!: (record: RunRecord) => void
+  run.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+  await user.click(screen.getByRole('button', { name: 'Run now' }))
+  await act(async () => {
+    store.set(activeRemoteAtom, 'other/vault')
+  })
+  await act(async () => answer(SKIPPED))
+  expect(toasts()).toHaveLength(0)
+})
+
+test('its file is on the page, with what does not show written out', () => {
+  const { unmount } = setup()
+  expect(screen.getByText(SUMMARY.path)).toBeInTheDocument()
+  unmount()
+  setup({ ...SUMMARY, status: 'invalid', path: '.holi/schedules/in\u200bbox.local.md' })
+  expect(screen.getByText(/in\\u200bbox/)).toBeInTheDocument()
 })
 
 test('a run events started reads Event, with its cause', async () => {

@@ -2,6 +2,7 @@ import { Document, parse as parseYaml, parseDocument } from 'yaml'
 import {
   CronError,
   describeCron,
+  neverComes,
   nextCronTime,
   parseCron,
   shortestGapMinutes,
@@ -114,6 +115,17 @@ function localStamp(stamp: string): Date | null {
     d.getUTCHours(),
     d.getUTCMinutes(),
   )
+}
+
+export function neverComesError(when: ScheduleWhen | undefined): string | null {
+  const cron = when?.kind === 'cron' ? when.crons.find(neverComes) : undefined
+  return cron === undefined ? null : `cron: "${cron.source}" names a date that never comes`
+}
+
+export function neverStartsError({ when, on }: Pick<ScheduleDef, 'when' | 'on'>): string | null {
+  return on.length === 0 && when?.kind === 'cron' && when.crons.every(neverComes)
+    ? neverComesError(when)
+    : null
 }
 
 export function parseScheduleFile(text: string, path: string): ScheduleParse {
@@ -275,26 +287,12 @@ export function dueRun(when: ScheduleWhen, since: Date, now: Date): Date | null 
 function latestOfCron(cron: Cron, since: Date, now: Date, next: typeof nextCronTime): Date | null {
   const end = now.getTime()
   const after = (from: number): number => next(cron, new Date(from))?.getTime() ?? Infinity
-  const walkedTo = (from: number, limit: number): [last: number, beyond: number] => {
-    let last = from
-    let later = after(last)
-    while (later > last && later <= limit) {
-      last = later
-      later = after(last)
-    }
-    return [last, later > last ? later : Infinity]
-  }
   let lo = after(since.getTime())
   if (!(lo <= end)) return null
   let hi = end
   while (hi - lo >= 60_000) {
     const mid = lo + Math.floor((hi - lo) / 2)
-    let later = after(mid)
-    if (later <= mid) {
-      const [last, beyond] = walkedTo(later, mid)
-      lo = Math.max(lo, last)
-      later = beyond
-    }
+    const later = after(mid)
     if (later <= end) lo = later
     else hi = mid
   }

@@ -18,7 +18,14 @@ import {
 } from '@/plugin-api'
 import { relativeAge } from '@holi/shared'
 import { StateLabel } from './state-label'
-import { holiSeenAtom, runNeedsYou, runState, type HoliRun, type HoliSummary } from './state'
+import {
+  failed,
+  holiSeenAtom,
+  runNeedsYou,
+  runState,
+  type HoliRun,
+  type HoliSummary,
+} from './state'
 import { Churn } from '@/composites/churn'
 import { Button } from '@/components/ui/button'
 
@@ -59,7 +66,7 @@ function Entry({
   const act = (p: Promise<{ ok: boolean; message?: string } | void>) => {
     setBusy(true)
     setError(null)
-    void p.then((res) => {
+    void p.catch(failed).then((res) => {
       setBusy(false)
       if (res !== undefined && !res.ok) setError(res.message ?? 'That did not work.')
     })
