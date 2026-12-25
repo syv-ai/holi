@@ -18,6 +18,7 @@ import {
   removeDocFile,
   stringParam,
   VAULT_NOT_OPEN,
+  within,
   withFileLock,
   withFileLocks,
   writableFile,
@@ -68,6 +69,7 @@ export interface AgentCapabilitiesDeps {
     | 'send'
     | 'message'
     | 'stop'
+    | 'goneRuns'
     | 'stopRuns'
     | 'respawn'
     | 'duplicate'
@@ -118,6 +120,7 @@ export interface AgentCapabilitiesDeps {
 const notOpen = { ok: false as const, message: VAULT_NOT_OPEN }
 
 const MAX_MESSAGE = 100_000
+const STOP_WAIT_MS = 20_000
 const TURN_READ_BUDGET = { maxBuffer: 4 * 1024 * 1024, timeout: 10_000 }
 
 function turnPathAllowed(path: string): boolean {
@@ -151,6 +154,13 @@ function providerParam(raw: Record<string, unknown>): ProviderId | undefined {
 }
 
 const idParams = (raw: unknown): { id: string } => ({ id: stringParam(paramsObject(raw), 'id') })
+
+const runParams = (raw: unknown): { ids: string[] } => {
+  const { ids } = paramsObject(raw)
+  if (!Array.isArray(ids) || ids.length > 1000 || ids.some((id) => typeof id !== 'string'))
+    throw new CapabilityError('BAD_REQUEST', 'Expected session ids.')
+  return { ids: ids as string[] }
+}
 
 const rangeParams = (raw: unknown): { base: string; end: string } => {
   const p = paramsObject(raw)
@@ -239,6 +249,23 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
     if (retiredOkay && !deps.sessions.sessions().some((session) => session.id === id))
       return { ok: true }
     return deps.sessions.stop(id)
+  }
+  const held = (id: string): boolean =>
+    [...deps.jobs.sessions(), ...deps.own.sessions(), ...(deps.pi?.sessions() ?? [])].some(
+      (session) => session.id === id,
+    )
+  const claudeRuns = (ids: readonly string[]): string[] =>
+    ids.filter((id) => !held(id) && JOB_ID.test(id))
+  const endedRuns = (ids: readonly string[]): string[] =>
+    ids.filter((id) => !held(id) && !JOB_ID.test(id))
+  const stopHeld = async (id: string): Promise<ActionResult> => {
+    const result = await within(stop(id), STOP_WAIT_MS).catch((error: unknown) => ({
+      ok: false as const,
+      message: error instanceof Error ? error.message : String(error),
+    }))
+    return result === 'late'
+      ? { ok: false, message: 'The agent did not stop the run in time.' }
+      : result
   }
   const closeTabs = createAgentTabClose({
     enabled: () => deps.killAgentSessionWhenClosing?.() ?? false,
@@ -733,7 +760,12 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       params: (raw) => {
         const p = paramsObject(raw)
         const session = stringParam(p, 'session')
-        if (!JOB_ID.test(session) && !deps.own.has(session) && !deps.jobs.has(session)) {
+        if (
+          !JOB_ID.test(session) &&
+          !deps.own.has(session) &&
+          !deps.jobs.has(session) &&
+          !deps.pi?.sessions().some((item) => item.id === session)
+        ) {
           throw new CapabilityError('BAD_REQUEST', `not a session id: ${session}`)
         }
         const text = stringParam(p, 'text')
@@ -774,43 +806,40 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
+    'agent.goneRuns': cap({
+      doors: ['ui'],
+      params: runParams,
+      run: async (ctx, { ids }): Promise<string[]> => {
+        if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
+        const claude = claudeRuns(ids)
+        return [
+          ...endedRuns(ids),
+          ...(claude.length === 0 ? [] : await deps.sessions.goneRuns(claude)),
+        ]
+      },
+    }),
+
     'agent.stopRuns': cap({
       doors: ['ui'],
-      params: (raw): { ids: string[] } => {
-        const { ids } = paramsObject(raw)
-        if (!Array.isArray(ids) || ids.length > 1000 || ids.some((id) => typeof id !== 'string'))
-          throw new CapabilityError('BAD_REQUEST', 'Expected session ids.')
-        return { ids: ids as string[] }
-      },
+      params: runParams,
       run: async (ctx, { ids }): Promise<EndedRuns> => {
         if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
-        const held = (id: string): boolean =>
-          [...deps.jobs.sessions(), ...deps.own.sessions(), ...(deps.pi?.sessions() ?? [])].some(
-            (session) => session.id === id,
-          )
-        const ended: EndedRuns = { stopped: [], gone: [], failed: [] }
-        const background: string[] = []
-        await Promise.all(
-          ids.map(async (id) => {
-            if (!held(id)) {
-              const retired = !JOB_ID.test(id) || (await deps.pi?.stopOwned(id))?.ok === true
-              return void (retired ? ended.gone : background).push(id)
-            }
-            const result = await stop(id).catch((error: unknown) => ({
-              ok: false as const,
-              message: error instanceof Error ? error.message : String(error),
-            }))
+        const none = (): EndedRuns => ({ stopped: [], gone: [], failed: [] })
+        const ended = { ...none(), gone: endedRuns(ids) }
+        const claude = claudeRuns(ids)
+        const [rest] = await Promise.all([
+          claude.length === 0 ? none() : deps.sessions.stopRuns(claude),
+          ...ids.filter(held).map(async (id) => {
+            const result = await stopHeld(id)
             if (result.ok) ended.stopped.push(id)
             else if (held(id)) ended.failed.push({ id, message: result.message })
             else ended.gone.push(id)
           }),
-        )
-        if (background.length === 0) return ended
-        const claude = await deps.sessions.stopRuns(background)
+        ])
         return {
-          stopped: [...ended.stopped, ...claude.stopped],
-          gone: [...ended.gone, ...claude.gone],
-          failed: [...ended.failed, ...claude.failed],
+          stopped: [...ended.stopped, ...rest.stopped],
+          gone: [...ended.gone, ...rest.gone],
+          failed: [...ended.failed, ...rest.failed],
         }
       },
     }),

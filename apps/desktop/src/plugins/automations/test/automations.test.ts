@@ -133,6 +133,7 @@ function make(
         return { ok: true, sessionId: id }
       },
       sessions: () => live,
+      goneRuns: async (ids) => ids.filter((id) => !live.some((s) => s.id === id)),
       stopRuns: (ids) => stopEach(ids, deps.sessions.stop),
       async stop(id) {
         stopped.push(id)
@@ -2094,7 +2095,7 @@ describe('a start that launched and could not be kept', () => {
     await check(1)
     await writeSchedule('inbox.local.md', MAIL)
     expect((await listed(scheduler.list(vault())))[0]!.runs).toEqual([])
-    await disposeWithItsUnstoppedSession()
+    await scheduler.dispose()
   })
 
   it('leaves the last run where a later change put it when its record is written', async () => {
@@ -2874,6 +2875,22 @@ describe('deleting an automation that has a run', () => {
     expect(stopped).toEqual(['job1'])
   })
 
+  it('does not end a run the agent cannot account for until it can', async () => {
+    await scheduler.dispose()
+    let known = false
+    scheduler = make({ goneRuns: async (ids) => (known ? ids : []) })
+    scheduler.attach(vault())
+    live = []
+    const run = async () => (await listed(scheduler.list(vault())))[0]!.runs[0]!
+    await scheduler.turnEnded('job1')
+    clock = minutesAfter(clock, 2)
+    await scheduler.tick()
+    expect((await run()).finishedAt).toBeUndefined()
+    known = true
+    await scheduler.tick()
+    expect((await run()).finishedAt).toBe(clock.toISOString())
+  })
+
   it('leaves a finished run open that a person was reading', async () => {
     live = live.map((s) => ({ ...s, state: 'idle' }))
     watched.add('job1')
@@ -2901,6 +2918,17 @@ describe('deleting an automation that has a run', () => {
     await Promise.all(removals)
     expect(stopped).toEqual(['job1'])
     expect(await there()).toBe(false)
+  })
+
+  it('marks a run whose stop is confirmed after the delete gave up', async () => {
+    await open(50)
+    let release!: () => void
+    answer = () => new Promise((resolve) => (release = () => resolve({ ok: true })))
+    await expect(scheduler.remove(vault(), 'inbox')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    release()
+    await vi.waitFor(async () =>
+      expect((await listed(scheduler.list(vault())))[0]!.runs).toMatchObject([{ stopped: true }]),
+    )
   })
 
   it('keeps the true end of a run that outlived a stop without an answer', async () => {

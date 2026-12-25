@@ -26,7 +26,7 @@ interface RunsOfRemoved {
   waitMs?: number
 }
 
-async function within<T>(work: Promise<T>, waitMs: number): Promise<T | 'late'> {
+export async function within<T>(work: Promise<T>, waitMs: number): Promise<T | 'late'> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
@@ -61,10 +61,13 @@ export async function stopRunsOfRemoved(args: RunsOfRemoved): Promise<void> {
       `A run of ${name} may still be going, so it was not ${args.verb}. ${reason} Try again, or delete ${quoteIdentifier(args.path)} from the vault's folder yourself: that does not stop the run.`,
     )
   }
-  const ended = await within(args.stop(ids), left()).catch((error: unknown) => {
+  const stopping = args.stop(ids).then(async (ended) => {
+    if (ended.stopped.length > 0) await args.stopped(ended.stopped)
+    return ended
+  })
+  const ended = await within(stopping, left()).catch((error: unknown) => {
     throw refused(error instanceof Error ? error.message : String(error))
   })
   if (ended === 'late') throw refused('The agent did not answer in time.')
-  if (ended.stopped.length > 0) await args.stopped(ended.stopped)
   if (ended.failed.length > 0) throw refused(ended.failed[0]!.message)
 }

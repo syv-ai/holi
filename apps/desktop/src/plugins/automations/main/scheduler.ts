@@ -277,6 +277,7 @@ export interface SchedulerDeps {
     }): Promise<Launched>
     sessions(): SessionSummary[]
     stop(id: string): Promise<{ ok: true } | { ok: false; message: string }>
+    goneRuns(ids: readonly string[]): Promise<readonly string[]>
     stopRuns(ids: readonly string[]): Promise<EndedRuns>
     watched(id: string): boolean | Promise<boolean>
     onTurnEnd(listener: (id: string, pending: number | null) => void): () => void
@@ -551,7 +552,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     void work.finally(() => admitted.delete(work)).catch(() => {})
     return work
   }
-  const cleanupFailures: unknown[] = []
+  const unstoppedLaunches = new Map<string, unknown>()
   const assertActive = (epoch = activation): void => {
     if (!valid(epoch))
       throw new CapabilityError('UNAVAILABLE', 'This automation activation has stopped.')
@@ -592,7 +593,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (!result.ok) throw new Error(result.message)
       return true
     } catch (error) {
-      cleanupFailures.push(error)
+      unstoppedLaunches.set(id, error)
       return false
     }
   }
@@ -1099,6 +1100,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     })
   }
 
+  const goneOf = async (ids: readonly string[]): Promise<ReadonlySet<string>> =>
+    new Set(ids.length === 0 ? [] : await deps.sessions.goneRuns(ids))
+
   async function closeWhenDone(jobId: string, pending: number | null = null): Promise<void> {
     const vault = attached
     const epoch = activation
@@ -1124,7 +1128,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
             session.error ?? `The session ${session.outcome}.`,
           )
         }
-        if (session === undefined) return await finish(vault, path, jobId, null)
+        if (session === undefined) {
+          const gone = await goneOf([jobId])
+          if (attached !== vault || !valid(epoch) || beingStopped(path, jobId)) return
+          return gone.has(jobId) ? await finish(vault, path, jobId, null) : undefined
+        }
         if (session.state === 'needs-you') return
         if (session.state === 'idle') {
           const isWatched = await deps.sessions.watched(jobId)
@@ -1158,18 +1166,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     at: Date,
   ): Promise<void> {
     const live = deps.sessions.sessions()
-    for (const s of Object.values(state)) {
-      for (const run of s.runs) {
-        if (run.jobId === undefined || run.outcome !== 'started' || run.finishedAt !== undefined) {
-          continue
-        }
-        if (paused.has(run.jobId) || closing.has(run.jobId)) continue
-        if (at.getTime() - new Date(run.at).getTime() < MISSED_STOP_MS) continue
-        const session = live.find((l) => l.id === run.jobId)
-        if (session !== undefined && session.state !== 'idle') continue
-        if (attached !== vault) return
-        await closeWhenDone(run.jobId)
-      }
+    const missed = Object.values(state).flatMap((s) =>
+      s.runs.flatMap(({ jobId, outcome, finishedAt, at: startedAt }) => {
+        if (jobId === undefined || outcome !== 'started' || finishedAt !== undefined) return []
+        if (paused.has(jobId) || closing.has(jobId)) return []
+        if (at.getTime() - new Date(startedAt).getTime() < MISSED_STOP_MS) return []
+        const session = live.find((l) => l.id === jobId)?.state
+        return session === undefined || session === 'idle' ? [{ jobId, session }] : []
+      }),
+    )
+    const gone = await goneOf(missed.flatMap((r) => (r.session === undefined ? [r.jobId] : [])))
+    for (const { jobId, session } of missed) {
+      if (attached !== vault) return
+      if (session === 'idle' || gone.has(jobId)) await closeWhenDone(jobId)
     }
   }
 
@@ -1371,6 +1380,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
     await stopRunsOf(vault, entry)
     assertActive(epoch)
+    for (const { jobId } of (await stateOf(vault.remote))[entry.path]?.runs ?? [])
+      if (jobId !== undefined) unstoppedLaunches.delete(jobId)
     await rm(join(vault.root, entry.path), { force: true })
     launchedAt.delete(entry.path)
     unrecorded.delete(entry.path)
@@ -1482,8 +1493,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       for (const wake of [...sleepers]) wake()
       deps.activationSignal?.removeEventListener('abort', abort)
       while (admitted.size > 0) await Promise.allSettled([...admitted])
-      if (cleanupFailures.length)
-        throw new AggregateError(cleanupFailures, 'Failed to clean up automation launches.')
+      if (unstoppedLaunches.size > 0)
+        throw new AggregateError(
+          unstoppedLaunches.values(),
+          'Failed to clean up automation launches.',
+        )
     },
 
     async enable(vault, ref, seen) {

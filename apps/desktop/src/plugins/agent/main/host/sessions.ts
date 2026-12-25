@@ -50,7 +50,7 @@ export interface AgentSessionsDeps {
   activationSignal?: AbortSignal
   provider: Pick<
     BackgroundProvider,
-    'id' | 'notInstalled' | 'configure' | 'terminal' | 'firstSpawn' | 'capabilities'
+    'id' | 'installed' | 'notInstalled' | 'configure' | 'terminal' | 'firstSpawn' | 'capabilities'
   >
   terminals: AgentTerminals
   binDir(): string | null
@@ -77,7 +77,7 @@ export interface AgentSessions {
   ensure(vault?: AgentVault): Promise<void>
   sessions(): SessionSummary[]
   past(): SessionSummary[]
-  refresh(): Promise<void>
+  refresh(): Promise<boolean>
   open(
     args: Geometry & { attach?: string; fork?: string },
     lease: PresentationLease,
@@ -110,6 +110,7 @@ export interface AgentSessions {
     lease: PresentationLease,
   ): Promise<OpenResult>
   stop(id: string): Promise<ActionResult>
+  goneRuns(ids: readonly string[]): Promise<string[]>
   stopRuns(ids: readonly string[]): Promise<EndedRuns>
   respawn(id: string, lease: PresentationLease): Promise<ActionResult>
   duplicate(
@@ -648,12 +649,12 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     return current
   }
 
-  let reading: Promise<void> | null = null
+  let reading: Promise<boolean> | null = null
   let readAgain = false
 
-  async function readOnce(): Promise<void> {
+  async function readOnce(): Promise<boolean> {
     const c = current
-    if (c === null) return
+    if (c === null) return false
     const before = inventory.revision
     let stdout: string | null
     try {
@@ -672,7 +673,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       before !== inventory.revision ||
       admission.inventoryFailure()
     )
-      return
+      return false
     inventory.rows = bg
       .parseListing(stdout, c.root)
       .filter(
@@ -726,23 +727,29 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     }
     push()
     pushPast()
+    return true
   }
 
-  async function refresh(): Promise<void> {
-    if (admissionClosed) return
+  async function refresh(): Promise<boolean> {
+    if (admissionClosed) return false
     if (reading !== null) {
       readAgain = true
       return reading
     }
-    if (admission.inventoryFailure()) return
+    if (admission.inventoryFailure()) return false
     reading = (async () => {
+      let read: boolean
       do {
         readAgain = false
-        await readOnce().catch((err: unknown) => log(`refresh failed: ${String(err)}`))
+        read = await readOnce().catch((err: unknown) => {
+          log(`refresh failed: ${String(err)}`)
+          return false
+        })
       } while (readAgain && !admissionClosed && !admission.inventoryFailure())
+      return read
     })()
     try {
-      await reading
+      return await reading
     } finally {
       reading = null
     }
@@ -803,6 +810,12 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   }
 
   const noVault = { ok: false as const, message: 'No vault is open.' }
+  const unlisted = {
+    ok: false as const,
+    message: 'Claude Code did not say which sessions are running.',
+  }
+  const running = (id: string): boolean =>
+    inventory.pending.has(id) || live().some((row) => row.id === id)
 
   const api: AgentSessions = {
     async ensure(vault) {
@@ -947,34 +960,38 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       return admittedFor(c, owner) ? stopSession(c, id) : noVault
     },
 
+    async goneRuns(ids) {
+      const owner = attached
+      const c = await ensureCurrent()
+      if (!admittedFor(c, owner)) return []
+      const read = await refresh()
+      return read || !provider.installed() ? ids.filter((id) => !running(id)) : []
+    },
+
     async stopRuns(ids) {
       const owner = attached
       const c = await ensureCurrent()
-      const none = (message: string): EndedRuns => ({
-        stopped: [],
-        gone: [],
-        failed: ids.map((id) => ({ id, message })),
-      })
-      if (!admittedFor(c, owner)) return none(noVault.message)
-      await refresh()
-      if (!c.seeded) return none('Claude Code did not say which sessions are running.')
-      const running = (id: string): boolean =>
-        inventory.pending.has(id) || live().some((row) => row.id === id)
-      const died = (id: string): boolean => {
-        const pid = inventory.rows.find((row) => row.id === id)?.pid
-        return pid !== undefined && !alive(pid)
-      }
+      if (!admittedFor(c, owner)) throw new CapabilityError('UNAVAILABLE', noVault.message)
+      const gone = await api.goneRuns(ids)
       const answers = await Promise.all(
-        ids.filter(running).map(async (id) => ({ id, result: await stopSession(c, id) })),
+        ids
+          .filter((id) => !gone.includes(id))
+          .map(async (id) => ({ id, result: running(id) ? await stopSession(c, id) : unlisted })),
       )
+      const stopped = answers.flatMap(({ id, result }) => (result.ok ? [id] : []))
       const refused = answers.flatMap(({ id, result }) =>
         result.ok ? [] : [{ id, message: result.message }],
       )
-      if (refused.length > 0) await refresh()
-      const stopped = answers.flatMap(({ id, result }) => (result.ok ? [id] : []))
-      const failed = refused.filter(({ id }) => running(id) && !died(id))
-      const accounted = new Set([...stopped, ...failed.map(({ id }) => id)])
-      return { stopped, gone: ids.filter((id) => !accounted.has(id)), failed }
+      const read = refused.length > 0 && (await refresh())
+      const ended = ({ id }: { id: string }): boolean => {
+        const pid = inventory.rows.find((row) => row.id === id)?.pid
+        return read && (!running(id) || (pid !== undefined && !alive(pid)))
+      }
+      return {
+        stopped,
+        gone: [...gone, ...refused.filter(ended).map(({ id }) => id)],
+        failed: refused.filter((run) => !ended(run)),
+      }
     },
 
     async respawn(id, lease) {

@@ -129,6 +129,7 @@ function setup(
   const pauses: string[] = []
   let watched!: () => void
   const running = new Set<number>()
+  const claude = { installed: true }
   const vault: AgentVault = {
     remote,
     root,
@@ -145,6 +146,7 @@ function setup(
     emit: (_remote: string, name: string, payload: unknown) => sent.push([name, payload]),
     provider: {
       id: 'claude',
+      installed: () => claude.installed,
       notInstalled: 'not installed',
       configure: async () => ({ dir: remote === REMOTE ? '/cfg/vault' : '/cfg/other' }),
       terminal: () => ({ bin: '/usr/local/bin/claude', args: [], env: {} }),
@@ -174,6 +176,7 @@ function setup(
   })
   return {
     running,
+    claude,
     sessions,
     vault,
     cli,
@@ -691,24 +694,50 @@ describe('agent sessions', () => {
       expect(t.cli.stop).toHaveBeenCalledTimes(1)
     })
 
-    it('says nothing is gone while no listing has ever been read', async () => {
-      const t = setup([row('aaaaaaaa')])
+    it.each(['ever', 'now'])('says nothing is gone when no listing is read %s', async (when) => {
+      const t = setup([row('aaaaaaaa', { pid: undefined })])
+      if (when === 'now') await t.attach()
       t.cli.list.mockRejectedValue(new Error('no answer'))
       await t.attach()
+      expect(await t.sessions.goneRuns(['aaaaaaaa'])).toEqual([])
       expect(await t.sessions.stopRuns(['aaaaaaaa'])).toEqual({ stopped: [], gone: [], failed })
     })
 
+    it('reads a run from before as gone without Claude Code, not one it started', async () => {
+      const t = setup()
+      t.cli.list.mockRejectedValue(new Error('no answer'))
+      await t.attach()
+      await t.sessions.launch({ name: 'Digest', prompt: 'Read.' })
+      t.claude.installed = false
+      t.cli.stop.mockImplementation(refusing)
+      expect(await t.sessions.stopRuns(['aaaaaaaa', 'launch00'])).toEqual({
+        stopped: [],
+        gone: ['aaaaaaaa'],
+        failed: [{ id: 'launch00', message: expect.any(String) }],
+      })
+    })
+
+    it('stops a run it started that no listing has shown', async () => {
+      const t = setup()
+      t.cli.list.mockRejectedValue(new Error('no answer'))
+      await t.attach()
+      await t.sessions.launch({ name: 'Digest', prompt: 'Read.' })
+      expect(await t.sessions.stopRuns(['launch00'])).toMatchObject({ stopped: ['launch00'] })
+      expect(t.cli.stop).toHaveBeenCalledTimes(1)
+    })
+
     it.each([
-      ['is alive', true],
-      ['has died', false],
-    ])('goes by the process when neither stop nor listing answers and it %s', async (_, alive) => {
+      ['a listed process that lives', true, true, false],
+      ['a listed process that has died', false, true, true],
+      ['no listing', false, false, false],
+    ])('goes by %s when the stop fails', async (_, alive, listed, gone) => {
       const t = setup([row('aaaaaaaa')])
       await t.attach()
       if (alive) t.running.add(100)
       t.cli.stop.mockImplementation(refusing)
-      t.cli.list.mockRejectedValue(new Error('no answer'))
+      if (!listed) t.cli.list.mockRejectedValue(new Error('no answer'))
       expect(await t.sessions.stopRuns(['aaaaaaaa'])).toEqual(
-        alive ? { stopped: [], gone: [], failed } : { stopped: [], gone: ['aaaaaaaa'], failed: [] },
+        gone ? { stopped: [], gone: ['aaaaaaaa'], failed: [] } : { stopped: [], gone: [], failed },
       )
     })
 

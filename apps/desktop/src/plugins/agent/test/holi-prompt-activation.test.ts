@@ -235,3 +235,27 @@ it.each(['codex', 'pi'] as const)(
     })
   },
 )
+
+it.each(['codex', 'pi'] as const)(
+  'removes a Holi whose %s run is from before the vault was opened, with no answer from Claude Code',
+  async (provider) => {
+    const { enter, call, roots, userData, stopRemote } = await rig(undefined, undefined, true, {
+      retainedContexts: true,
+    })
+    await recordAgents({ enter, call, userData })
+    adapters.run.mockRejectedValue(new Error('no Claude Code here'))
+    await writeFile(join(roots[A], '.holi/settings/app.local.yaml'), `agentProvider: ${provider}\n`)
+    await writeFile(join(roots[A], 'note.md'), 'A note.\n')
+    const holi = (await call(A, 'holis.create', { name: 'Scout' })) as {
+      id: string
+      fingerprint: string
+    }
+    await call(A, 'holis.approve', { holi: holi.id, fingerprint: holi.fingerprint })
+    await call(A, 'holis.send', { holi: holi.id, path: 'note.md' })
+    await stopRemote(A)
+    await enter(A)
+    expect(await call(A, 'holis.list')).toMatchObject([{ jobs: [expect.any(String)] }])
+    await call(A, 'holis.remove', { holi: holi.id })
+    expect(await call(A, 'holis.list')).toEqual([])
+  },
+)
