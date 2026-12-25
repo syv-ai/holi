@@ -275,7 +275,9 @@ additions are commands in a directory prepended to `PATH`, plus skills that docu
   outside the fence. Claude's regenerated settings also supply the owning vault's
   CLI path to background sessions. Pi and an agent a person added get an executable with a credential of
   its own, from which main refuses what reaches someone
-  ([ADR 0083](../adr/0083-an-agents-send-waits-for-the-question.md)). Tokens travel
+  ([ADR 0083](../adr/0083-an-agents-send-waits-for-the-question.md)); in a Pi terminal session main
+  accepts the one command the person said yes to
+  ([ADR 0084](../adr/0084-pi-asks-through-holis-extension.md)). Tokens travel
   in a private curl configuration, not URLs or process arguments. The person's
   terminal keeps the machine-wide executable, including inside a vault. These CLI
   credentials do not sandbox native processes' filesystem access or replace native

@@ -5,6 +5,7 @@ import { realpath } from 'node:fs/promises'
 import type { Dispatch } from '../capabilities/dispatch'
 import type { CliCommand } from '../capabilities/registry'
 import { CapabilityError } from '../capabilities/error'
+import { createAnswers, type AnsweredCommand } from './answers'
 import { refusalText, resolveArgv, runScript } from './cli'
 import { SPILL_BYTES, spillNotice, spillOutput } from './spill'
 import { projectJsonFields } from './json-fields'
@@ -55,6 +56,7 @@ export interface BridgeServer {
   stop(): Promise<void>
   port(): number | null
   tokenForVault(remote: string, asks?: boolean): string
+  acceptOnce(remote: string, command: AnsweredCommand): string
   route(path: string, route: Route, remote?: string): () => void
   privateRoute(path: string, handler: PrivateRouteHandler, signal?: AbortSignal): PrivateRouteLease
 }
@@ -87,6 +89,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
   const log = deps.log ?? ((msg: string) => console.log(`[bridge] ${msg}`))
   const tokens = new Map<string, { remote: string; asks: boolean }>()
   const vaultTokens = new Map<string, string>()
+  const answers = createAnswers()
   type RouteLease = { route: Route }
   const routes = new Map<string, RouteLease>()
   const scopedRoutes = new Map<string, Map<string, RouteLease>>()
@@ -285,11 +288,17 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
       return { status: 422, body: 'holi: a vault-local credential cannot select another vault' }
     }
     if (request.kind === 'stdin') return { status: 428 }
+    const answered = !asks && answers.take(form.get('answer'), remote, argv, form.get('stdin'))
     let output: string
     try {
       const result = await cli.dispatch({
         door: 'cli',
-        caller: { asks, inHoliSession: !machine, cwd: form.get('cwd') },
+        caller: {
+          asks,
+          ...(answered && { answered }),
+          inHoliSession: !machine,
+          cwd: form.get('cwd'),
+        },
         remote: targetRemote,
         name: request.name,
         params: request.params,
@@ -446,7 +455,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
         privateLease.controller.signal.removeEventListener('abort', abort)
         if (!res.writableFinished) controller.abort()
       })
-      let body = ''
+      const chunks: Buffer[] = []
       let received = 0
       req.on('data', (chunk: Buffer) => {
         received += chunk.length
@@ -454,13 +463,13 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
           req.destroy()
           return
         }
-        body += chunk.toString('utf8')
+        chunks.push(chunk)
       })
       req.on('end', () => {
         void Promise.resolve()
           .then(() => {
             if (!privateLease.active || controller.signal.aborted) return { status: 404 }
-            return privateLease.handler(body, controller.signal)
+            return privateLease.handler(Buffer.concat(chunks).toString('utf8'), controller.signal)
           })
           .then((reply) => {
             if (
@@ -568,6 +577,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
       }
       return token
     },
+    acceptOnce: answers.accept,
     privateRoute(path, handler, signal) {
       if (path === CLI_PATH || !path.startsWith('/') || path.includes('?') || path.includes('#'))
         throw new Error(`invalid private bridge route ${path}`)
