@@ -56,15 +56,15 @@ function setup() {
   return store
 }
 
-test('a new session starts in the default agent and its tab comes forward', async () => {
+test('a new session leaves the agent to main and its tab comes forward', async () => {
   const store = setup()
   act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'Notes/A.md')))
   await act(async () => {
     await store.set(newSessionAtom)
   })
-  expect(agentCap.start).toHaveBeenCalledWith(
+  expect(agentCap.start).toHaveBeenLastCalledWith(
     'o/r',
-    expect.objectContaining({ provider: 'claude' }),
+    expect.not.objectContaining({ provider: expect.anything() }),
   )
   expect(focusedTab(store.get(shellWorkspaceAtom))).toBe(SESSION)
 })
