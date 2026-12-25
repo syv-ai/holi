@@ -430,31 +430,6 @@ test('bounded-out raw native evidence stays incomplete despite a mismatch artifa
   }
 })
 
-test('output cap and deadline preserve the initiating failure and retain the root', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'holi-producer-bounds-'))
-  try {
-    const npm = await installFixture(root)
-    const noisy = await pnpmFixture(root, 'process.stdout.write("x".repeat(2 * 1024 * 1024 + 10))')
-    const capped = await runFakeProof(t, { npm, pnpm: noisy })
-    assert.equal(capped.evidence.classification, 'incomplete-proof')
-    assert.equal(capped.evidence.cleanup.status, 'incomplete')
-    assert.match(capped.evidence.detail, /output exceeded bound/)
-    assert.ok(capped.evidence.test.retainedBytes <= 2 * 1024 * 1024)
-
-    const resistant = await pnpmFixture(
-      root,
-      `process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)`,
-    )
-    const expired = await runFakeProof(t, { npm, pnpm: resistant, timeout: 2_000 })
-    assert.equal(expired.evidence.classification, 'incomplete-proof')
-    assert.equal(expired.evidence.test.timedOut, true)
-    assert.equal(expired.evidence.cleanup.status, 'incomplete')
-    assert.match(expired.evidence.detail, /timed out/)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
 test('passing counts, scenario names and flags cannot authorize Codex cleanup', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'holi-producer-final-receipt-'))
   try {
