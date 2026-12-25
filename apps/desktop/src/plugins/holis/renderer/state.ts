@@ -14,7 +14,13 @@ import {
   type PluginEventHandler,
   type PluginStore,
 } from '@/plugin-api'
-import { globToRegExp, HOLI_COLOURS, type HabitDraft, type HoliDraft } from '@holi/shared'
+import {
+  globToRegExp,
+  HOLI_COLOURS,
+  runUnfinished,
+  type HabitDraft,
+  type HoliDraft,
+} from '@holi/shared'
 import { habitsCap } from './habits-cap'
 import { holiCap, type HoliEdits, type HoliRun, type HoliSummary } from './holis-cap'
 
@@ -67,12 +73,19 @@ export const holiStateAtom = atom((get) => {
   return out
 })
 
-export const holiRunsInProgressAtom = atom((get): Readonly<Record<string, number>> => {
-  const working = get(agentSessionRowsAtom).filter((s) => s.state !== 'idle')
-  return Object.fromEntries(
-    get(holisAtom).map((h) => [h.path, working.filter((s) => h.jobs?.includes(s.id)).length]),
-  )
-})
+export const holiOpenRunsAtom = atom(
+  (get): Readonly<Record<string, { count: number; idle: boolean }>> => {
+    const sessions = get(agentSessionRowsAtom)
+    return Object.fromEntries(
+      get(holisAtom).map((h) => {
+        const open = sessions.filter(
+          (s) => h.jobs?.includes(s.id) && runUnfinished(undefined, s.state),
+        )
+        return [h.path, { count: open.length, idle: open.some((s) => s.state === 'idle') }]
+      }),
+    )
+  },
+)
 
 export const holiAsksAtom = atom((get) => {
   const seen = get(holiSeenAtom)
@@ -370,3 +383,33 @@ export const updateHoliAtom = atom(
 
 export type SettingsSection = 'general' | 'soul' | 'memory'
 export const holiSettingsAtom = atom<{ id: string; section: SettingsSection } | null>(null)
+
+const removalsAtom = atom<ReadonlySet<string>>(new Set<string>())
+
+const removalKey = (remote: string | null, path: string): string => `${remote}\0${path}`
+
+export const holisRemovingAtom = atom((get): ReadonlySet<string> => {
+  const removals = get(removalsAtom)
+  const remote = get(activeRemoteAtom)
+  return new Set(
+    get(holisAtom).flatMap((h) => (removals.has(removalKey(remote, h.path)) ? [h.path] : [])),
+  )
+})
+
+export const removeHoliAtom = atom(null, async (get, set, holi: HoliSummary): Promise<Result> => {
+  const remote = get(activeRemoteAtom)
+  if (remote === null) return noVault
+  const key = removalKey(remote, holi.path)
+  if (get(removalsAtom).has(key)) return { ok: true }
+  set(removalsAtom, (all) => new Set([...all, key]))
+  try {
+    await holiCap.remove(remote, { holi: holi.id, link: holi.link === true })
+    if (get(activeRemoteAtom) === remote && get(holiSettingsAtom)?.id === holi.id)
+      set(holiSettingsAtom, null)
+    return { ok: true }
+  } catch (err) {
+    return failed(err)
+  } finally {
+    set(removalsAtom, (all) => new Set([...all].filter((k) => k !== key)))
+  }
+})

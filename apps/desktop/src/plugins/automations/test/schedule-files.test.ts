@@ -41,7 +41,7 @@ beforeEach(async () => {
     sessions: {
       launch: () => launch(),
       sessions: () => [],
-      listed: async () => [],
+      stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       stop: async () => ({ ok: true }),
       watched: () => false,
       onTurnEnd: () => () => {},

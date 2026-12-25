@@ -1,6 +1,7 @@
 import {
   CapabilityError,
   UnconfirmedOwnedProgramError,
+  type EndedRuns,
   type PluginCtx,
 } from '../../../../main/plugin-api'
 import type { VaultCliTarget } from '../claude/cli'
@@ -109,6 +110,7 @@ export interface AgentSessions {
     lease: PresentationLease,
   ): Promise<OpenResult>
   stop(id: string): Promise<ActionResult>
+  stopRuns(ids: readonly string[]): Promise<EndedRuns>
   respawn(id: string, lease: PresentationLease): Promise<ActionResult>
   duplicate(
     id: string,
@@ -582,6 +584,16 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     }
   }
 
+  const stopping = new Map<string, Promise<ActionResult>>()
+
+  function stopSession(c: Current, id: string): Promise<ActionResult> {
+    const under = stopping.get(id)
+    if (under !== undefined) return under
+    const work = changeSession(c, id, 'stop').finally(() => stopping.delete(id))
+    stopping.set(id, work)
+    return work
+  }
+
   async function activate(vault: AgentVault): Promise<Current | null> {
     const config = await provider
       .configure({ remote: vault.remote, root: vault.root })
@@ -932,7 +944,37 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     async stop(id) {
       const owner = attached
       const c = await ensureCurrent()
-      return admittedFor(c, owner) ? changeSession(c, id, 'stop') : noVault
+      return admittedFor(c, owner) ? stopSession(c, id) : noVault
+    },
+
+    async stopRuns(ids) {
+      const owner = attached
+      const c = await ensureCurrent()
+      const none = (message: string): EndedRuns => ({
+        stopped: [],
+        gone: [],
+        failed: ids.map((id) => ({ id, message })),
+      })
+      if (!admittedFor(c, owner)) return none(noVault.message)
+      await refresh()
+      if (!c.seeded) return none('Claude Code did not say which sessions are running.')
+      const running = (id: string): boolean =>
+        inventory.pending.has(id) || live().some((row) => row.id === id)
+      const died = (id: string): boolean => {
+        const pid = inventory.rows.find((row) => row.id === id)?.pid
+        return pid !== undefined && !alive(pid)
+      }
+      const answers = await Promise.all(
+        ids.filter(running).map(async (id) => ({ id, result: await stopSession(c, id) })),
+      )
+      const refused = answers.flatMap(({ id, result }) =>
+        result.ok ? [] : [{ id, message: result.message }],
+      )
+      if (refused.length > 0) await refresh()
+      const stopped = answers.flatMap(({ id, result }) => (result.ok ? [id] : []))
+      const failed = refused.filter(({ id }) => running(id) && !died(id))
+      const accounted = new Set([...stopped, ...failed.map(({ id }) => id)])
+      return { stopped, gone: ids.filter((id) => !accounted.has(id)), failed }
     },
 
     async respawn(id, lease) {

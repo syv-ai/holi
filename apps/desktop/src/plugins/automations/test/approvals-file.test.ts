@@ -38,7 +38,7 @@ beforeEach(async () => {
     sessions: {
       launch: async () => ({ ok: true, sessionId: 'job1' }),
       sessions: () => [],
-      listed: async () => [],
+      stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       stop: async () => ({ ok: true }),
       watched: () => false,
       onTurnEnd: () => () => {},

@@ -1,4 +1,5 @@
 import { atom } from 'jotai'
+import { runUnfinished } from '@holi/shared'
 import {
   activeRemoteAtom,
   agentSessionRowsAtom,
@@ -62,11 +63,39 @@ export const automationsRunningAtom = atom((get): ReadonlySet<string> => {
   const inProgress = (run: ScheduleSummary['runs'][number]): boolean => {
     const session = sessions.find((s) => s.id === run.jobId)
     if (run.outcome !== 'started' || session === undefined) return false
-    return run.finishedAt === undefined || session.state !== 'idle'
+    return runUnfinished(run.finishedAt, session.state)
   }
   return new Set(
     get(lastReadAutomationsAtom).flatMap((s) => (s.runs.some(inProgress) ? [s.path] : [])),
   )
+})
+
+const removalsAtom = atom<ReadonlySet<string>>(new Set<string>())
+
+const removalKey = (remote: string | null, path: string): string => `${remote}\0${path}`
+
+export const automationsRemovingAtom = atom((get): ReadonlySet<string> => {
+  const removals = get(removalsAtom)
+  const remote = get(activeRemoteAtom)
+  return new Set(
+    get(lastReadAutomationsAtom).flatMap((s) =>
+      removals.has(removalKey(remote, s.path)) ? [s.path] : [],
+    ),
+  )
+})
+
+export const removeAutomationAtom = atom(null, async (get, set, path: string): Promise<void> => {
+  const remote = get(activeRemoteAtom)
+  const key = removalKey(remote, path)
+  if (remote === null || get(removalsAtom).has(key)) return
+  set(removalsAtom, (all) => new Set([...all, key]))
+  try {
+    await schedulesCap.remove(remote, { schedule: path })
+    if (get(activeRemoteAtom) === remote && get(openAutomationAtom) === path)
+      set(selectAutomationAtom, 'list')
+  } finally {
+    set(removalsAtom, (all) => new Set([...all].filter((k) => k !== key)))
+  }
 })
 
 const readsStartedAtom = atom(0)

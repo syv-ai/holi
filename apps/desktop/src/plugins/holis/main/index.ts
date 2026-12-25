@@ -1,9 +1,9 @@
 import type { AgentProviderId, VaultRun } from '@holi/shared'
-import { readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
+import { readVaultSettings, type EndedRuns, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
 import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
-import { createHolis, type HolisDeps, type Launched, type NeedsYou } from './holis'
+import { createHolis, type Launched, type NeedsYou } from './holis'
 import { holisStore } from './store'
 
 export const holisMain: MainPlugin = {
@@ -41,10 +41,16 @@ export const holisMain: MainPlugin = {
               provider,
               ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
             }))) as Launched,
-      sessions: async () =>
-        (await ctx.call('agent.sessions', {})) as Awaited<ReturnType<HolisDeps['sessions']>>,
-      runsStopped: async (jobs, holi) => {
-        await ctx.call('schedules.runsStopped', { jobs, holi })
+      stopRuns: async (jobs, holi) => {
+        await ctx.call('schedules.runsStopping', { jobs }).catch(() => {})
+        let stopped: string[] = []
+        try {
+          const ended = (await ctx.call('agent.stopRuns', { ids: jobs })) as EndedRuns
+          stopped = ended.stopped
+          return ended
+        } finally {
+          await ctx.call('schedules.runsStopped', { jobs, stopped, holi }).catch(() => {})
+        }
       },
       note: (message) => ctx.log('info', message),
       emit: ctx.emit,

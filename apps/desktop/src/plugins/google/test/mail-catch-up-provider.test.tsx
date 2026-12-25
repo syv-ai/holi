@@ -238,6 +238,7 @@ async function setup(
       send: claudeAccess,
       message: claudeAccess,
       stop: claudeAccess,
+      stopRuns: claudeAccess,
       respawn: claudeAccess,
       duplicate: claudeAccess,
     },

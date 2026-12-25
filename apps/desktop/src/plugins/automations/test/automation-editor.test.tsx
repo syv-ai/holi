@@ -4,12 +4,19 @@ import { Provider, createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
 import { AutomationEditor } from '../renderer/automation-editor'
-import { automationsFaultAtom } from '../renderer/state'
+import {
+  automationsFaultAtom,
+  lastReadAutomationsAtom,
+  openAutomationAtom,
+  selectAutomationAtom,
+} from '../renderer/state'
 import { draftOf } from '../renderer/automation-draft'
 import type { ScheduleSummary } from '../renderer/schedules-cap'
 
 const run = vi.hoisted(() => vi.fn())
 const status = vi.hoisted(() => vi.fn())
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: { error: toastError } }))
 vi.mock('@/lib/trpc', () => ({
   trpc: { cap: { run: { mutate: (input: unknown) => run(input) } } },
 }))
@@ -354,4 +361,54 @@ test('watching an owned connection does not require missing outgoing scopes', as
   )
   expect(savedDraft().on[0].account).toBe('account-b')
   expect(savedDraft().allow).toEqual(['Bash(holi google read:*)'])
+})
+
+async function deleting() {
+  const user = userEvent.setup()
+  let settle!: { resolve: () => void; reject: (error: Error) => void }
+  const answer = run.getMockImplementation()!
+  run.mockImplementation((input: { name: string }) =>
+    input.name === 'schedules.remove'
+      ? new Promise((resolve, reject) => {
+          settle = { resolve: () => resolve({ ok: true }), reject }
+        })
+      : answer(input),
+  )
+  const view = setup()
+  act(() => {
+    view.store.set(lastReadAutomationsAtom, [SUMMARY])
+    view.store.set(selectAutomationAtom, SUMMARY.path)
+  })
+  await user.click(screen.getByRole('button', { name: 'More' }))
+  await user.click(await screen.findByRole('menuitem', { name: /Delete/ }))
+  await user.click(screen.getByRole('button', { name: /^Delet/ }))
+  return { ...view, settle: () => settle }
+}
+
+test('a delete under way can be neither confirmed again nor cancelled', async () => {
+  const { store, settle } = await deleting()
+  expect(screen.getByRole('button', { name: /^Delet/ })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+  await act(async () => settle().resolve())
+  expect(store.get(openAutomationAtom)).toBe('list')
+})
+
+test('a delete that ends leaves the automation opened meanwhile open', async () => {
+  const { store, settle } = await deleting()
+  act(() => store.set(selectAutomationAtom, 'other'))
+  await act(async () => settle().resolve())
+  expect(store.get(openAutomationAtom)).toBe('other')
+})
+
+test('a refused delete is told where the person is', async () => {
+  toastError.mockReset()
+  const here = await deleting()
+  await act(async () => here.settle().reject(new Error('It may still be going.')))
+  expect(screen.getByText('It may still be going.')).toBeInTheDocument()
+  expect(toastError).not.toHaveBeenCalled()
+  here.unmount()
+  const left = await deleting()
+  left.unmount()
+  await act(async () => left.settle().reject(new Error('It may still be going.')))
+  expect(toastError).toHaveBeenCalledTimes(1)
 })

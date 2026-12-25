@@ -1,6 +1,7 @@
 import { useAtomValue, useSetAtom } from 'jotai'
-import { useEffect, useState } from 'react'
-import { activeRemoteAtom, appModeAtom, openPathAtom } from '@/plugin-api'
+import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { appModeAtom, openPathAtom } from '@/plugin-api'
 import {
   DEFAULT_HOLI_COLOUR,
   HOLI_COLOURS,
@@ -9,12 +10,12 @@ import {
   type HoliMascot,
 } from '@holi/shared'
 import { beyondRulesWords } from './agent-run-words'
-import { holiCap } from './holis-cap'
 import {
-  failed,
-  holiRunsInProgressAtom,
+  holiOpenRunsAtom,
   holiSettingsAtom,
+  holisRemovingAtom,
   pendingApprovalAtom,
+  removeHoliAtom,
   updateHoliAtom,
   type HoliSummary,
 } from './state'
@@ -39,14 +40,31 @@ const MODELS = [
   { value: 'haiku', label: 'Haiku' },
 ]
 
+function runNote(name: string, count: number, idle: boolean, leaving: boolean): string {
+  const one = count === 1
+  if (leaving)
+    return `Stopping ${one ? 'the run. What it' : 'the runs. What they'} already changed stays.`
+  const state = `${idle ? 'still open' : 'in progress'} on this machine`
+  return one
+    ? `A run of ${name} is ${state}. Removing it stops that run. What the run already changed stays.`
+    : `${count} runs of ${name} are ${state}. Removing it stops them. What they already changed stays.`
+}
+
 const reveal = (el: HTMLElement | null): void => el?.scrollIntoView({ block: 'nearest' })
 
 export function General({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
-  const running = useAtomValue(holiRunsInProgressAtom)[holi.path] ?? 0
-  const [leaving, setLeaving] = useState(false)
+  const { count, idle } = useAtomValue(holiOpenRunsAtom)[holi.path] ?? { count: 0, idle: false }
+  const leaving = useAtomValue(holisRemovingAtom).has(holi.path)
+  const remove = useSetAtom(removeHoliAtom)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const [refusal, setRefusal] = useState<string | null>(null)
   const update = useSetAtom(updateHoliAtom)
-  const remote = useAtomValue(activeRemoteAtom)
   const close = useSetAtom(holiSettingsAtom)
   const approve = useSetAtom(pendingApprovalAtom)
   const setMode = useSetAtom(appModeAtom)
@@ -59,6 +77,15 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
     void update({ holi: holi.id, edits }).then((res) => {
       if (!res.ok) onError(res.message)
     })
+
+  const leave = () => {
+    setRefusal(null)
+    void remove(holi).then((res) => {
+      if (res.ok) return
+      if (mounted.current) setRefusal(res.message)
+      else toast.error(`${holi.name} was not removed.`, { description: res.message })
+    })
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -230,29 +257,15 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
               : 'Its folder leaves the vault, soul and memory with it. Git keeps the history.'
           }
           control={
-            removing ? (
+            removing || leaving ? (
               <div className="flex items-center gap-1">
-                <Button size="xs" variant="ghost" onClick={() => setRemoving(false)}>
-                  Cancel
-                </Button>
-                <Button
-                  size="xs"
-                  variant="destructive"
-                  disabled={leaving}
-                  onClick={() => {
-                    if (remote === null) return
-                    setLeaving(true)
-                    setRefusal(null)
-                    void holiCap.remove(remote, { holi: holi.id, link: holi.link === true }).then(
-                      () => close(null),
-                      (err: unknown) => {
-                        setLeaving(false)
-                        setRefusal(failed(err).message)
-                      },
-                    )
-                  }}
-                >
-                  Remove
+                {!leaving && (
+                  <Button size="xs" variant="ghost" onClick={() => setRemoving(false)}>
+                    Cancel
+                  </Button>
+                )}
+                <Button size="xs" variant="destructive" disabled={leaving} onClick={leave}>
+                  {leaving ? 'Removing…' : 'Remove'}
                 </Button>
               </div>
             ) : (
@@ -262,11 +275,9 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
             )
           }
         >
-          {removing && running > 0 && (
+          {(removing || leaving) && count > 0 && (
             <p ref={reveal} role="note" className="text-sm">
-              {running === 1
-                ? `A run of ${holi.name} is in progress on this machine. Removing it stops that run. What the run already changed stays.`
-                : `${running} runs of ${holi.name} are in progress on this machine. Removing it stops them. What they already changed stays.`}
+              {runNote(holi.name, count, idle, leaving)}
             </p>
           )}
           {refusal !== null && (

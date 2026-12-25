@@ -114,7 +114,7 @@ beforeEach(async () => {
   mkdirSync(join(out, 'memory'))
   writeFileSync(join(out, 'memory', 'prices.md'), OUTSIDE)
   holis = createHolis({
-    sessions: async () => [],
+    stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
     store: jsonFileStore(join(top, 'holis.json'), parseHolisFile),
     files,
     provider: async () => 'claude',

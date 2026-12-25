@@ -23,6 +23,7 @@ import {
   writableFile,
   writeAtomic,
   type CapabilityContext,
+  type EndedRuns,
   type RangeFile,
 } from '../../../../main/plugin-api'
 import type { ActionResult, AgentSessions, Geometry, OpenResult, StartResult } from './sessions'
@@ -67,6 +68,7 @@ export interface AgentCapabilitiesDeps {
     | 'send'
     | 'message'
     | 'stop'
+    | 'stopRuns'
     | 'respawn'
     | 'duplicate'
   >
@@ -769,6 +771,47 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       run: async (ctx, { id }): Promise<ActionResult> => {
         if (!live(ctx)) return notOpen
         return stop(id)
+      },
+    }),
+
+    'agent.stopRuns': cap({
+      doors: ['ui'],
+      params: (raw): { ids: string[] } => {
+        const { ids } = paramsObject(raw)
+        if (!Array.isArray(ids) || ids.length > 1000 || ids.some((id) => typeof id !== 'string'))
+          throw new CapabilityError('BAD_REQUEST', 'Expected session ids.')
+        return { ids: ids as string[] }
+      },
+      run: async (ctx, { ids }): Promise<EndedRuns> => {
+        if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
+        const held = (id: string): boolean =>
+          [...deps.jobs.sessions(), ...deps.own.sessions(), ...(deps.pi?.sessions() ?? [])].some(
+            (session) => session.id === id,
+          )
+        const ended: EndedRuns = { stopped: [], gone: [], failed: [] }
+        const background: string[] = []
+        await Promise.all(
+          ids.map(async (id) => {
+            if (!held(id)) {
+              const retired = !JOB_ID.test(id) || (await deps.pi?.stopOwned(id))?.ok === true
+              return void (retired ? ended.gone : background).push(id)
+            }
+            const result = await stop(id).catch((error: unknown) => ({
+              ok: false as const,
+              message: error instanceof Error ? error.message : String(error),
+            }))
+            if (result.ok) ended.stopped.push(id)
+            else if (held(id)) ended.failed.push({ id, message: result.message })
+            else ended.gone.push(id)
+          }),
+        )
+        if (background.length === 0) return ended
+        const claude = await deps.sessions.stopRuns(background)
+        return {
+          stopped: [...ended.stopped, ...claude.stopped],
+          gone: [...ended.gone, ...claude.gone],
+          failed: [...ended.failed, ...claude.failed],
+        }
       },
     }),
 

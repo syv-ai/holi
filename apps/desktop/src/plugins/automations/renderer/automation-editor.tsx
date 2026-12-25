@@ -5,11 +5,18 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ChevronDown, Ellipsis, Play, Plus, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { activeRemoteAtom, cn } from '@/plugin-api'
 import { cronOfTrigger, runRuleReasonText } from '@holi/shared'
 import { HoliPicker } from './holi-picker'
 import { schedulesCap, type ScheduleSummary } from './schedules-cap'
-import { automationsFaultAtom, automationsRunningAtom, selectAutomationAtom } from './state'
+import {
+  automationsFaultAtom,
+  automationsRemovingAtom,
+  automationsRunningAtom,
+  removeAutomationAtom,
+  selectAutomationAtom,
+} from './state'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -115,7 +122,17 @@ export function AutomationEditor({
     shown.current = initial
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial])
-  const [busy, setBusy] = useState(false)
+  const remove = useSetAtom(removeAutomationAtom)
+  const leaving = useAtomValue(automationsRemovingAtom).has(summary?.path ?? '')
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const [applying, setBusy] = useState(false)
+  const busy = applying || leaving
   const [error, setError] = useState<string | null>(null)
   const [advanced, setAdvanced] = useState(false)
   const [removing, setRemoving] = useState(false)
@@ -147,6 +164,17 @@ export function AutomationEditor({
     } finally {
       setBusy(false)
     }
+  }
+
+  const leave = (path: string) => {
+    setError(null)
+    void remove(path).catch((err: unknown) => {
+      if (mounted.current) fail(err)
+      else
+        toast.error(`“${draft.name}” was not deleted.`, {
+          description: err instanceof Error ? err.message : String(err),
+        })
+    })
   }
 
   const save = () =>
@@ -276,32 +304,30 @@ export function AutomationEditor({
             </>
           )}
         </div>
-        {removing && summary !== undefined && (
+        {(removing || leaving) && summary !== undefined && (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
             {running.has(summary.path) && (
               <p role="note" className="basis-full">
-                A run is in progress. Deleting this automation stops it. What the run already
-                changed stays.
+                {leaving
+                  ? 'Stopping the run. What it already changed stays.'
+                  : 'A run is in progress. Deleting this automation stops it. What the run already changed stays.'}
               </p>
             )}
             <span className="min-w-0 flex-1 text-muted-foreground">
               Delete “{summary.name}”? Its file leaves the vault for everyone; git keeps it.
             </span>
-            <Button size="xs" variant="ghost" onClick={() => setRemoving(false)}>
-              Cancel
-            </Button>
+            {!leaving && (
+              <Button size="xs" variant="ghost" onClick={() => setRemoving(false)}>
+                Cancel
+              </Button>
+            )}
             <Button
               size="xs"
               variant="destructive"
               disabled={busy || faulted}
-              onClick={() =>
-                void apply(async () => {
-                  await schedulesCap.remove(remote!, { schedule: summary.path })
-                  select('list')
-                })
-              }
+              onClick={() => leave(summary.path)}
             >
-              Delete
+              {leaving ? 'Deleting…' : 'Delete'}
             </Button>
           </div>
         )}

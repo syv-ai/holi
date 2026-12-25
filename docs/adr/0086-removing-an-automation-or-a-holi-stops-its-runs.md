@@ -24,8 +24,15 @@ progress, and confirming stops the run. What the run already changed in the vaul
   when the delete fails, which a person sees and can try again.
 - A stop that fails or does not answer: delete anyway and say so, or refuse. Refusing keeps the
   automation or the Holi listed with its run.
+- What to go by when a stop fails. The session list (`agent.sessions`) answers with the rows of the
+  last listing that worked, or with none when there was none, so a caller cannot tell "ended" from
+  "not known". Making that list fail would break every screen that shows it. The stop itself
+  answers instead, for each run by its recorded id.
+- How a person gets past a run that cannot be stopped. A "delete anyway" button would make leaving a
+  run going a normal answer. The refusal names the file instead, and deleting it by hand is a
+  person's own act.
 - How the automation learns that its run was stopped with its Holi. A plugin hears only plugins it
-  requires, and automations do not require Holis. Holis calls a capability instead, as the
+  requires, and automations do not require Holis. Holis calls capabilities instead, as the
   scheduler calls `holis.run`.
 - Whether to stop a run when its file goes away outside Holi, by hand or by a pull. The decision is
   about a person who confirmed a question. Nobody was asked here, so nothing is stopped.
@@ -36,26 +43,42 @@ progress, and confirming stops the run. What the run already changed in the vaul
 
 1. No run of it starts from here on, and a launch under way is cancelled. `remove` waits for that
    launch to settle.
-2. It finds the runs in progress and asks the agent to stop them, through `agent.stop`.
+2. It asks the agent to stop every unfinished run it recorded, through `agent.stopRuns`.
 3. It marks the stopped runs in the history it keeps.
 4. It deletes the file or folder, and then the state.
 
-`stopRuns` in `apps/desktop/src/main/stop-runs.ts` holds what the two share. A stop that fails or
-has not answered in 30 seconds (`STOP_WAIT_MS`) refuses the removal, unless the agent no longer
-lists the session, which means that it ended by itself. The removal is also refused when the
-agent cannot say which sessions are live or a launch does not settle in that time.
+`stopRunsOfRemoved` in `apps/desktop/src/main/stop-runs.ts` holds the first two steps, the refusal and
+one limit of 30 seconds for all of it. The agent's own limits, 20 seconds for a stop by Claude Code
+and 3 for a listing, end before that, so its reason is normally the one a person reads.
 
-**What is in progress.** For an automation, a started run without an end in its history, or one
-whose session is working or waiting on the person. A run that finished and was left open because a
-person was reading it is not stopped while it is idle. Holis keeps no end of a run, so for a Holi
-it is any job it recorded, sent or started by an automation, whose session is working or waiting
-on the person. An idle session of a Holi stays open.
+**What is unfinished.** One rule, `runUnfinished` in `packages/shared`, for both: a run whose end is
+not recorded, or whose session is working or waiting on the person. The scheduler records an end,
+so a run that finished and was left open because a person was reading it is not stopped while it is
+idle. Holis records no end, so every run it recorded that still has a live session is stopped, an
+idle one too: an idle session can be paused on background work, and Holi cannot tell it from a
+finished one. Stopping a finished one only closes its session.
+
+**What `agent.stopRuns` answers.** For each id one of three:
+
+- `stopped`: the stop was confirmed. A stop already under way, the scheduler closing a finished run
+  for example, is waited for and counts.
+- `gone`: there is no such session. For Claude Code that takes a listing that was read at least once
+  since the vault was opened and does not show it as live, or, when a stop failed, a session whose
+  process has died.
+- `failed`: the stop failed and the session may be live, or Claude Code's sessions have not been
+  listed once since the vault was opened.
+
+One `failed` run, or no answer within the limit, refuses the removal. The refusal says why, to try
+again, and that the file can be deleted by hand, which does not stop the run.
 
 **What is kept.** A stopped run has `stopped: true`, and in `schedules.json` also an end and a line
 that says why. That history goes with the automation or the Holi once it is deleted. The line in
 the activity log stays for as long as the app is open, and a Claude Code session stays in the
 agent's own history. When a Holi's removal stops a run an automation started, Holis calls
-`schedules.runsStopped`, so that the automation's history says stopped and not finished.
+`schedules.runsStopping` before and `schedules.runsStopped` after. In between the scheduler records no
+end for those runs, because a stopped Codex or Pi run is published as failed before its stop
+answers. The automation's history then says stopped, and a run that was not stopped keeps the end it
+comes to by itself.
 
 **A launch that was cancelled and could not be stopped** is a run of the automation
 ([ADR 0062](0062-what-comes-once-waits-for-its-start.md)) or, in memory, a job of the Holi. The
@@ -63,7 +86,9 @@ removal tries it again and is refused when it still cannot be stopped.
 
 **The question only informs.** It names a run when the renderer knows of one, and says "on this
 machine" for a Holi, because a Holi is shared and another machine's runs are not known here. A run
-that starts after the question opened is stopped all the same.
+that starts after the question opened is stopped all the same. Once confirmed it can be neither
+confirmed again nor cancelled. When the removal ends, the screen moves only if it still shows what
+was removed, and a refusal is a toast for a person who has left.
 
 ## Consequences
 
@@ -78,7 +103,9 @@ Not covered:
   is turned on, and can then start beside that run.
 - A Holi deleted or renamed by hand or by a pull, another machine's removal included. Its runs go
   on and their reports are refused.
-- A Claude Code session that Claude Code's listing has not shown yet. A Holi's removal does not see
-  it as in progress. Holi reads that listing after each launch, so it takes a listing that failed.
+- Claude Code's sessions cannot be listed at all, because it is not installed or its background
+  service does not start. A Holi or an automation with an unfinished run on record is then refused
+  each time, and deleting the file by hand is the way out. That includes a Pi run from before Holi
+  was restarted, whose id looks like Claude Code's.
 - A job Holi no longer has on record: older than the last 200 of a Holi, or one that could be
   neither recorded nor stopped before Holi was restarted.

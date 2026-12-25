@@ -44,6 +44,7 @@ export function admitAgentSessions(
     onSessions: (listener) => api.onSessions(listener),
     send: (args, lease) => asyncCall(() => api.send(args, lease)),
     stop: (id) => asyncCall(() => api.stop(id)),
+    stopRuns: (ids) => asyncCall(() => api.stopRuns(ids)),
     respawn: (id, lease) => asyncCall(() => api.respawn(id, lease)),
     duplicate: (id, geometry, lease) => asyncCall(() => api.duplicate(id, geometry, lease)),
     noteTurn: (remote, jobId, active, pending, pid) =>

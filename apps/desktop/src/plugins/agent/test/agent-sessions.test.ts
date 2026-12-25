@@ -676,6 +676,71 @@ describe('agent sessions', () => {
     expect(t.sessions.sessions()[1]?.contextPercent).toBeUndefined()
   })
 
+  describe('stopping the runs of what is being removed', () => {
+    const refusing = async () => ({ ok: false as const, message: 'service is down' })
+    const failed = [{ id: 'aaaaaaaa', message: expect.any(String) }]
+
+    it('stops the live ones, idle too, and reads the others as gone', async () => {
+      const t = setup([row('aaaaaaaa'), row('bbbbbbbb', { pid: undefined }), row('cccccccc')])
+      await t.attach()
+      expect(await t.sessions.stopRuns(['aaaaaaaa', 'bbbbbbbb', 'dddddddd'])).toEqual({
+        stopped: ['aaaaaaaa'],
+        gone: ['bbbbbbbb', 'dddddddd'],
+        failed: [],
+      })
+      expect(t.cli.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it('says nothing is gone while no listing has ever been read', async () => {
+      const t = setup([row('aaaaaaaa')])
+      t.cli.list.mockRejectedValue(new Error('no answer'))
+      await t.attach()
+      expect(await t.sessions.stopRuns(['aaaaaaaa'])).toEqual({ stopped: [], gone: [], failed })
+    })
+
+    it.each([
+      ['is alive', true],
+      ['has died', false],
+    ])('goes by the process when neither stop nor listing answers and it %s', async (_, alive) => {
+      const t = setup([row('aaaaaaaa')])
+      await t.attach()
+      if (alive) t.running.add(100)
+      t.cli.stop.mockImplementation(refusing)
+      t.cli.list.mockRejectedValue(new Error('no answer'))
+      expect(await t.sessions.stopRuns(['aaaaaaaa'])).toEqual(
+        alive ? { stopped: [], gone: [], failed } : { stopped: [], gone: ['aaaaaaaa'], failed: [] },
+      )
+    })
+
+    it('reads a run that ended while it was being stopped as gone', async () => {
+      const t = setup([row('aaaaaaaa')])
+      await t.attach()
+      t.running.add(100)
+      t.cli.stop.mockImplementation(async () => {
+        t.setListing([])
+        return refusing()
+      })
+      expect(await t.sessions.stopRuns(['aaaaaaaa'])).toMatchObject({ gone: ['aaaaaaaa'] })
+    })
+
+    it('waits for a stop already under way', async () => {
+      const t = setup([row('aaaaaaaa')])
+      await t.attach()
+      t.running.add(100)
+      const answer = deferred<{ ok: true }>()
+      t.cli.stop.mockImplementation(() => answer.promise)
+      const first = t.sessions.stop('aaaaaaaa')
+      await vi.waitFor(() => expect(t.cli.stop).toHaveBeenCalledTimes(1))
+      const runs = t.sessions.stopRuns(['aaaaaaaa'])
+      const listings = t.cli.list.mock.calls.length
+      await vi.waitFor(() => expect(t.cli.list.mock.calls.length).toBeGreaterThan(listings))
+      answer.resolve({ ok: true })
+      await first
+      expect(await runs).toMatchObject({ failed: [] })
+      expect(t.cli.stop).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('messages a session through the inbox its hook reported, until it stops', async () => {
     const inbox = { socket: '/tmp/cc-socks/1.sock', token: 'abc123' }
     const t = setup([row('aaaaaaaa')])

@@ -23,7 +23,7 @@ export const SCHEDULE_NAMESPACES = ['schedules'] as const
 export interface ScheduleCapabilitiesDeps {
   scheduler: Pick<
     Scheduler,
-    'list' | 'enable' | 'disable' | 'run' | 'save' | 'remove' | 'runsStopped'
+    'list' | 'enable' | 'disable' | 'run' | 'save' | 'remove' | 'runsStopping' | 'runsStopped'
   >
 }
 
@@ -139,14 +139,27 @@ export const scheduleCapabilities = (deps: ScheduleCapabilitiesDeps) => ({
     },
   }),
 
+  'schedules.runsStopping': cap({
+    doors: ['ui'],
+    params: (raw) => ({ jobs: texts(paramsObject(raw)['jobs'], 'jobs') }),
+    run: async (_ctx, { jobs }): Promise<{ ok: true }> => {
+      await deps.scheduler.runsStopping(jobs)
+      return { ok: true }
+    },
+  }),
+
   'schedules.runsStopped': cap({
     doors: ['ui'],
     params: (raw) => {
       const p = paramsObject(raw)
-      return { jobs: texts(p['jobs'], 'jobs'), holi: stringParam(p, 'holi') }
+      return {
+        jobs: texts(p['jobs'], 'jobs'),
+        stopped: texts(p['stopped'], 'stopped'),
+        holi: stringParam(p, 'holi'),
+      }
     },
-    run: async (ctx, { jobs, holi }): Promise<{ ok: true }> => {
-      await deps.scheduler.runsStopped(vaultOf(ctx), jobs, holi)
+    run: async (ctx, args): Promise<{ ok: true }> => {
+      await deps.scheduler.runsStopped(vaultOf(ctx), args)
       return { ok: true }
     },
   }),

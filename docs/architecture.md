@@ -741,8 +741,9 @@ and does not apply the memory rules to Pi. See [agent memory](features/agent-mem
 [ADR 0071](adr/0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
 
 Deleting an automation (`schedules.remove`) or removing a Holi (`holis.remove`), both on the UI
-door only, stops the runs in progress first and deletes nothing when one cannot be stopped.
-Main decides which runs those are; the question on screen only says that there is one. See
+door only, first stops every run not known to have ended (`agent.stopRuns`), and deletes nothing
+when one may still be live. Main decides which runs those are; the question on screen only says
+that there is one. See
 [ADR 0086](adr/0086-removing-an-automation-or-a-holi-stops-its-runs.md).
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main

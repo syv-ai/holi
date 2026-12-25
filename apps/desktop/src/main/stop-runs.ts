@@ -1,21 +1,38 @@
-export const STOP_WAIT_MS = 30_000
+import { oneLine, quoteIdentifier, runUnfinished } from '@holi/shared'
+import { CapabilityError } from './capabilities/error'
 
-export interface UnstoppedRun {
-  id: string
-  message: string
+const REMOVAL_WAIT_MS = 30_000
+
+export interface EndedRuns {
+  stopped: string[]
+  gone: string[]
+  failed: { id: string; message: string }[]
 }
 
-export async function within<T>(
-  work: Promise<T>,
-  waitMs: number,
-  late = 'The agent did not answer in time.',
-): Promise<T> {
+interface RecordedRun {
+  id: string
+  finishedAt?: string
+  session?: 'needs-you' | 'working' | 'idle'
+}
+
+interface RunsOfRemoved {
+  name: string
+  path: string
+  verb: 'deleted' | 'removed'
+  starting: readonly Promise<unknown>[]
+  runs(): Promise<readonly RecordedRun[]>
+  stop(ids: readonly string[]): Promise<EndedRuns>
+  stopped(ids: readonly string[]): Promise<void>
+  waitMs?: number
+}
+
+async function within<T>(work: Promise<T>, waitMs: number): Promise<T | 'late'> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
       work,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(late)), waitMs)
+      new Promise<'late'>((resolve) => {
+        timer = setTimeout(() => resolve('late'), waitMs)
       }),
     ])
   } finally {
@@ -23,26 +40,31 @@ export async function within<T>(
   }
 }
 
-export async function stopRuns(args: {
-  ids: readonly string[]
-  stop(id: string): Promise<void>
-  listed(): Promise<readonly { id: string }[]>
-  waitMs?: number
-}): Promise<UnstoppedRun[]> {
-  const waitMs = args.waitMs ?? STOP_WAIT_MS
-  const answers = await Promise.all(
-    args.ids.map((id) =>
-      within(args.stop(id), waitMs).then(
-        () => null,
-        (error: unknown) => ({
-          id,
-          message: error instanceof Error ? error.message : String(error),
-        }),
-      ),
-    ),
-  )
-  const unstopped = answers.filter((answer) => answer !== null)
-  if (unstopped.length === 0) return []
-  const live = await within(args.listed(), waitMs).catch(() => null)
-  return live === null ? unstopped : unstopped.filter(({ id }) => live.some((s) => s.id === id))
+export async function stopRunsOfRemoved(args: RunsOfRemoved): Promise<void> {
+  const name = quoteIdentifier(args.name)
+  const deadline = performance.now() + (args.waitMs ?? REMOVAL_WAIT_MS)
+  const left = (): number => Math.max(0, deadline - performance.now())
+  if ((await within(Promise.allSettled(args.starting), left())) === 'late') {
+    throw new CapabilityError(
+      'UNAVAILABLE',
+      `A run of ${name} is still starting, so it was not ${args.verb}. Try again in a moment.`,
+    )
+  }
+  const ids = (await args.runs())
+    .filter((run) => runUnfinished(run.finishedAt, run.session))
+    .map((run) => run.id)
+  if (ids.length === 0) return
+  const refused = (raw: string): CapabilityError => {
+    const reason = oneLine(raw).replace(/[^.!?]$/, '$&.')
+    return new CapabilityError(
+      'UNAVAILABLE',
+      `A run of ${name} may still be going, so it was not ${args.verb}. ${reason} Try again, or delete ${quoteIdentifier(args.path)} from the vault's folder yourself: that does not stop the run.`,
+    )
+  }
+  const ended = await within(args.stop(ids), left()).catch((error: unknown) => {
+    throw refused(error instanceof Error ? error.message : String(error))
+  })
+  if (ended === 'late') throw refused('The agent did not answer in time.')
+  if (ended.stopped.length > 0) await args.stopped(ended.stopped)
+  if (ended.failed.length > 0) throw refused(ended.failed[0]!.message)
 }

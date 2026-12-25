@@ -1,4 +1,4 @@
-import { readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
+import { readVaultSettings, type EndedRuns, type MainPlugin } from '../../../main/plugin-api'
 import { AUTOMATIONS_INFO } from '../info'
 import { automationsSeed } from './seed'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
@@ -54,7 +54,7 @@ export const automationsMain: MainPlugin = {
                 ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
               }))) as Launched,
         sessions: () => live,
-        listed: async () => (await ctx.call('agent.sessions', {})) as SessionSummary[],
+        stopRuns: async (ids) => (await ctx.call('agent.stopRuns', { ids })) as EndedRuns,
         stop: async (id) => {
           if (ctx.activationSignal.aborted && !draining) await drainStarted
           return (await ctx.call('agent.stop', { id })) as Result
