@@ -3,6 +3,7 @@ import { copyFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
   jsonFileStore,
+  stateFileStore,
   readVaultSettings,
   resolveBin,
   runGit,
@@ -236,6 +237,16 @@ export const agentMain: MainPlugin = {
       activationOwners.push(() => sessions.leave({ stopSessions: false }))
       await sessions.ensure({ ...ctx, claimManagedTurn: managedTurns.claimManagedTurn })
       assertActive()
+      let settingsRefresh = Promise.resolve()
+      const unrefresh = ctx.onSnapshot(() => {
+        settingsRefresh = settingsRefresh
+          .then(async () => {
+            if (!ctx.activationSignal.aborted)
+              await claude.refresh?.({ remote: ctx.remote, root: ctx.root })
+          })
+          .catch((error: unknown) => console.error('[agent] settings:', error))
+      })
+      activationOwners.push(unrefresh, () => settingsRefresh)
       const piRuns = piCommand({
         resolveBin: () => harnesses.resolve('pi'),
         env: () => harnesses.get('pi')?.env ?? {},
@@ -315,7 +326,7 @@ export const agentMain: MainPlugin = {
       )
       activationOwners.push(() => fenced.leave())
       const inbox = createInbox({
-        store: jsonFileStore(join(ctx.root, INBOX_FILE), parseInbox),
+        store: stateFileStore(ctx.root, INBOX_FILE, parseInbox),
         enabled: async () => (await readVaultSettings(ctx.root)).agentInbox,
         notify: (notice) => {
           if (!ctx.activationSignal.aborted) return ctx.notify(notice)
@@ -535,6 +546,7 @@ export const agentMain: MainPlugin = {
       return async () => {
         clearInterval(sweepTimer)
         unmemory()
+        unrefresh()
         unsignal()
         unreport()
         unmention()
@@ -545,6 +557,7 @@ export const agentMain: MainPlugin = {
           stopNeedsYou,
           () => sweeping,
           () => memorySync,
+          () => settingsRefresh,
           () => terminals.joinFailedStarts(),
           () => fenced.closing(),
           () => ptySessions.leave(),
