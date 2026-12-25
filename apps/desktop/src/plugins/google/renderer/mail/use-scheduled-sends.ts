@@ -58,8 +58,8 @@ export function announceHeldScheduled(remote: string, store: PluginStore): void 
       if (held === null) return
       toast.warning(
         held.count === 1
-          ? 'A scheduled message was not sent.'
-          : `${held.count} scheduled messages were not sent.`,
+          ? 'A scheduled message needs review. Check whether it was sent before trying again.'
+          : `${held.count} scheduled messages need review. Check whether they were sent before trying again.`,
         {
           action: {
             label: 'Review',
