@@ -10,7 +10,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
-import { isIndexLockError, openRepo } from '../git'
+import { PullRefusedError, isIndexLockError, openRepo } from '../git'
 import { errorText, type ActivityWrite } from '../activity/log'
 import {
   installGitHook,
@@ -557,14 +557,13 @@ export async function openActiveVault(args: {
         }
       }
 
-      let fastForwardOnly = false
       if (status.dirty) {
         await maybeCommit(true)
         status = await args.repo.status().catch(() => null)
         const held = new Set(heldBack.map((f) => f.path))
         if (status === null) return null
-        fastForwardOnly = status.commitBlockedReason !== undefined
-        if (!fastForwardOnly && status.dirtyPaths.some((p) => !held.has(p))) return null
+        if (status.commitBlockedReason === undefined && status.dirtyPaths.some((p) => !held.has(p)))
+          return null
       }
 
       status = await args.repo.status().catch(() => null)
@@ -574,7 +573,7 @@ export async function openActiveVault(args: {
       }
       syncing = 'pulling'
       await refreshState()
-      const result = await args.repo.pull({ fastForwardOnly })
+      const result = await args.repo.pull()
       offline = false
       noteSynced()
       const held = new Set(heldBack.map((f) => f.path))
@@ -589,6 +588,8 @@ export async function openActiveVault(args: {
       const reasons = refusals
         .filter(([, files]) => files.length > 0)
         .map(([why, files]) => `${why}: ${files.join(', ')}`)
+      if (reasons.length > 0 && refused.paths !== undefined && refused.paths.length > 0)
+        reasons.push(`in conflict, to settle after that: ${refused.paths.join(', ')}`)
       pullRefused = reasons.length === 0 ? null : `cannot pull: ${reasons.join('; ')}`
       if (pullRefused !== null) {
         lastError = pullRefused
@@ -597,13 +598,13 @@ export async function openActiveVault(args: {
       if (result.kind !== 'conflict') settleCaughtUp(true)
       if (result.kind !== 'conflict' && !permissionDenied) noteGotThrough()
       if (result.kind === 'conflict') {
-        if (result.paths.length === 0) return null
+        if (result.paths.length === 0 || pullRefused !== null) return null
         conflictPaths = result.paths
-        if (pullRefused === null) noteFailure()
+        noteFailure()
         log(
           'git',
           'error',
-          `Merge conflict in ${result.paths.length} file${result.paths.length === 1 ? '' : 's'}; merge aborted`,
+          `Merge conflict in ${result.paths.length} file${result.paths.length === 1 ? '' : 's'}; nothing was merged`,
           result.paths.join('\n'),
         )
       }
@@ -626,7 +627,11 @@ export async function openActiveVault(args: {
       const text = errorText(err)
       if (text !== lastError) log('git', 'warn', 'Pull failed', text)
       lastError = text
-      if (!isIndexLockError(err)) {
+      if (err instanceof PullRefusedError) {
+        offline = false
+        pullRefused = text
+        noteFailure()
+      } else if (!isIndexLockError(err)) {
         offline = true
         noteFailure('network')
       }

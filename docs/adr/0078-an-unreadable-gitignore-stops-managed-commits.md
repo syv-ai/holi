@@ -44,10 +44,8 @@ be clean again, in any clone that has such a `.gitignore`.
 For pulls while autosave is stopped, with uncommitted edits in the tree:
 
 - Do not pull. A teammate's correction would never arrive.
-- Merge as usual. When both sides have commits, git's three-way merge can take every uncommitted edit
-  off the disk and put it back, also when it ends up refusing. A save at that moment can stop it from
-  putting them back.
-- Only fast-forward. Git checks each file it would change first, and refuses with the tree untouched.
+- Pull. Git refuses with the tree untouched when an incoming change meets an uncommitted edit
+  ([ADR 0082](0082-a-merge-is-computed-before-files-change.md)).
 
 For files that no commit holds, when a merge brings something to their path:
 
@@ -58,7 +56,7 @@ For files that no commit holds, when a merge brings something to their path:
 
 ## Decision
 
-Holi's lines in `.git/info/exclude`, no autosave until git can use the file, and fast-forward pulls.
+Holi's lines in `.git/info/exclude`, no autosave until git can use the file, and pulls that go on.
 
 Seeding leaves a merged file it cannot read as it is, logs the failure to the console and seeds the
 rest (`runMerges` in `apps/desktop/src/main/vault/seed/seed.ts`). A `.gitignore` that is a link is left
@@ -74,9 +72,8 @@ opens.
 `commitAll` refuses while `.gitignore` is there and git cannot use it: it cannot be opened, or it is
 a folder, another special file or any link. `status` reports the same check, so sync shows as paused
 with the reason and clears when the file is corrected. Pulls do not wait for the commit
-in that state, because the correction may be what they bring, but they only fast-forward
-(`mergeRemote` in `apps/desktop/src/main/git.ts`) and never overwrite an ignored file. When both sides have commits nothing is merged or
-pushed, and the reason says the file must be corrected on this computer.
+in that state, because the correction may be what they bring, and they never overwrite an ignored
+file (`mergeThenMove` in `apps/desktop/src/main/git.ts`). A reconcile only fast-forwards in that state.
 
 Every merge Holi runs sets `merge.autoStash=false`, so that git setting cannot make a pull move
 uncommitted edits aside and leave conflict markers in a note. It is a setting and not the
@@ -91,9 +88,10 @@ in two cases, whether or not `.gitignore` is usable:
 - A file deleted here, with the deletion not committed yet, was changed on the remote. Git restores
   such a file without a word.
 
-The refusal names the files in the sync item's tooltip. When a local or secret path arrives, the merge
-also runs with `merge.directoryRenames=false`. Otherwise git may move that file along with a folder
-renamed here, to a path that was not checked.
+The refusal names the files in the sync item's tooltip. A pull reads what arrives from the finished
+merge, so a file that git moves along with a folder renamed here is checked at the path it ends up at.
+A reconcile checks before it merges, and runs with `merge.directoryRenames=false` when a local or
+secret path arrives, so that git moves no such file to a path that was not checked.
 
 A missing `.gitignore` is not a fault. Neither is one that is not UTF-8: git matches its bytes, so
 the person's Latin-1 lines work. Autosave goes on.
@@ -108,16 +106,17 @@ before that are still pushed, unless the remote has commits this clone lacks.
 Leaving a vault is refused while sync is paused over `.gitignore`, as it is for every other pause.
 
 If the pull that brings the correction also changes a file with uncommitted edits, git refuses all
-of it, and the file has to be corrected in that clone. The same goes for a clone with a commit the
-remote does not have.
+of it, and the file has to be corrected in that clone.
 
 A clone that has its own copy of a local or secret file somebody committed pulls nothing until that
 copy is moved or renamed, or the file is gone from the remote. An uncommitted deletion that meets a
 remote change waits for the next commit, so while autosave is stopped it waits for the `.gitignore`.
 
-Other ignored files are safe only in a fast-forward-only pull. In an ordinary one git replaces them.
+Other ignored files are replaced, except while `.gitignore` is unusable.
 
-The check runs just before the merge, not during it: a file made or deleted in between is not seen.
+The check runs just before the files move, not while they do. A file deleted in between comes back. An
+ignored file made in between is kept by a pull, which then passes `--no-overwrite-ignore`, unless
+another untracked file such as `.DS_Store` is in the way at the same time. A reconcile has no such flag.
 
 A `.gitignore` in UTF-16 is one git reads no rules from. Holi's lines still hold, the person's never
 did, and autosave does not stop for it.
