@@ -75,6 +75,17 @@ describe('agent.launch', () => {
     expect(launch).not.toHaveBeenCalled()
   })
 
+  it('passes on that a caller lets the run write without asking, and only as a boolean', async () => {
+    const { launch, run } = rig()
+    await run('ui', { name: 'M', prompt: 'go', pinPermissions: false })
+    expect(launch).toHaveBeenCalledWith({ name: 'M', prompt: 'go', pinPermissions: false })
+    launch.mockClear()
+    await expect(
+      run('ui', { name: 'M', prompt: 'go', pinPermissions: 'false' }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect(launch).not.toHaveBeenCalled()
+  })
+
   it('stays the UI door alone', async () => {
     const { run } = rig()
     await expect(run('cli', { name: 'M', prompt: 'go' })).rejects.toThrow(/no such method/)

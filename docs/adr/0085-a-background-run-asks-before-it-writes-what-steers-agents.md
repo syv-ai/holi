@@ -20,7 +20,7 @@ chooses to do.
 
 - With no flag a `--bg` session starts in `auto`. It wrote a file no rule covered, and
   a file in `.holi/memory/`, without asking.
-- With `--permission-mode default` it wrote what a rule covered, read files and ran read-only shell
+- With `--permission-mode default` it wrote what a rule covered, read files in the vault and ran read-only shell
   commands without asking, and asked for any other write, command or web fetch. The flag won over
   `defaultMode` in the vault's `.claude/settings.local.json`.
 - An `Edit(<path>)` rule under `permissions.ask` in `--settings` asked in `default`, `acceptEdits`
@@ -55,7 +55,7 @@ chooses to do.
 `sessions.launch` (`agent/main/host/sessions.ts`) pins permissions unless its caller passes
 `pinPermissions: false`. A pinned start carries `--permission-mode default` and `--settings` with
 `permissions.ask` set to `RUN_ASK_RULES` (`packages/shared/src/run-rules.ts`): `AGENTS.md`,
-`AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**`, `.holi/memory/**`,
+`AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `MEMORY.md`, `USER.local.md`, `.mcp.json`, `.claude/**`, `.holi/memory/**`,
 `.holi/holis/**`, `.holi/schedules/**` and `.holi/settings/**`. A caller cannot shorten the list.
 `default` is the config name of the mode Claude Code shows as manual.
 
@@ -73,7 +73,9 @@ chooses to do.
 The last four keep the behaviour they had. Ask AI and `agent.scoped` do what a person at that
 document just asked, which may be to edit `AGENTS.md`. The scribe has every file tool denied, and in
 the asking mode a call to one of its profile's MCP servers would stop it during the meeting. A build
-works in a code repository and carries no allow rules, so it would stop at its first edit.
+or an action from a meeting carries no allow rules, so it would stop at its first edit. It starts in
+the vault and can still write the protected files without asking. Giving it, and `agent.scoped`, the
+ask rules without the mode is open.
 
 A Holi's own memory commands are shell commands that Holi carries out, allowed by name
 ([ADR 0049](0049-holi-memory-reaches-a-run-as-notes.md)), so remembering needs no answer.
@@ -81,7 +83,11 @@ A Holi's own memory commands are shell commands that Holi carries out, allowed b
 ## Consequences
 
 - A run now stops at Needs you for anything its rules do not cover. One that got by without a rule
-  before, because auto mode let it, needs the rule or an answer.
+  before, because auto mode let it, needs the rule or an answer. That includes reading outside the
+  vault.
+- A run that waits still counts as working. An automation skips its next times until it is answered,
+  and Holi holds the vault's sync during the run's turn, for ten minutes at most. A community plugin
+  that lists its runs sees `running`.
 - Writing shared vault memory with a file tool waits for a person, as the owner decided.
 - **Shell rules stay open.** A run with a rule for a program that can write files can write the
   protected ones too. The approval dialog showing that rule is what a person decides on.

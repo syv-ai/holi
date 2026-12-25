@@ -292,7 +292,8 @@ outranks an allow in every scope, so getting a tool back means removing it from 
 A Claude Code run that Holi starts for a Holi, an automation or a community plugin starts in the
 permission mode that asks (`--permission-mode default`), whatever the vault's settings say, and
 with an ask rule for each path that steers agents (`RUN_ASK_RULES`): `AGENTS.md`,
-`AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` in any folder, and
+`AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `MEMORY.md`, `USER.local.md`, `.mcp.json` and
+`.claude/` in any folder, and
 `.holi/memory/`, `.holi/holis/`, `.holi/schedules/` and `.holi/settings/`. No allow rule answers
 for those; the run waits at Needs you. The rules cover Claude Code's file tools, not what a
 program started by an allowed shell rule writes. Sessions a person starts, Ask AI on a document,

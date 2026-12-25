@@ -322,7 +322,8 @@ and `chart-no-axes-combined`. The label is one non-empty line, at most 80 charac
 nothing by itself. Settings asks separately to let the plugin choose prompts, spend agent usage
 and send vault data to the configured provider. This approval is required for development folders
 too; installation consent never implies delegation consent. Native permission prompts remain: on
-Claude Code a run asks for what the rules do not cover, and always before writing what steers agents
+Claude Code a run asks for what the rules do not cover, and before writing what steers agents even
+when a rule covers it
 ([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)).
 Claude Code receives these allow rules, Codex receives its existing job permission rules, and Pi
 does not enforce these declarations as tool restrictions; its approval dialog says so.
@@ -377,7 +378,8 @@ select a vault, another plugin, provider or additional permissions. Prompts are 
 most 100,000 characters; names are one line of at most 100. Results belong in vault files; this
 API does not promise a provider-independent transcript. Runs appear in Holi's ordinary agent
 sessions with a `[community:<id>]` name prefix. Explicit agent completion outcomes update their
-records; an absent session is not treated as proof of physical teardown.
+records; an absent session is not treated as proof of physical teardown. A run that waits for the
+person's answer at Needs you still has the state `running`, so declare every rule the prompt needs.
 
 The private credential is bound to that exact serve generation. It cannot authenticate the CLI or
 another plugin's route. Browser Origin requests and preflights are refused. Credentials are not
