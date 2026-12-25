@@ -91,22 +91,29 @@ function ConflictPanel({
 }) {
   const agent = useDefaultAgent(remote)
   const open = shown.kind === 'reconciling'
+  const halfway = open && shown.halfway === true
+  const copy = halfway
+    ? {
+        title: 'The merge stopped halfway',
+        text: 'Part of it is still in the vault folder. Nothing is committed or synced until you abandon it.',
+      }
+    : open
+      ? {
+          title: `Reconciling ${files(shown.paths.length)}`,
+          text: 'The merge is open in the vault. Your edits are saved on this computer, but nothing is committed or synced until the merge is finished.',
+        }
+      : {
+          title: `${files(shown.paths.length)} conflict${shown.paths.length === 1 ? 's' : ''}`,
+          text: 'Changed both here and on GitHub. Your edits are safe on this computer, but nothing is sent or fetched until this is settled.',
+        }
   return (
     <>
       <PopoverHeader>
-        <PopoverTitle>
-          {open
-            ? `Reconciling ${files(shown.paths.length)}`
-            : `${files(shown.paths.length)} conflict${shown.paths.length === 1 ? 's' : ''}`}
-        </PopoverTitle>
-        <PopoverDescription>
-          {open
-            ? 'The merge is open in the vault. Your edits are saved on this computer, but nothing is committed or synced until the merge is finished.'
-            : 'Changed both here and on GitHub. Your edits are safe on this computer, but nothing is sent or fetched until this is settled.'}
-        </PopoverDescription>
+        <PopoverTitle>{copy.title}</PopoverTitle>
+        <PopoverDescription>{copy.text}</PopoverDescription>
       </PopoverHeader>
       <FileList paths={shown.paths} />
-      {agent.missing === null ? null : <p className="type-label">{agent.missing}</p>}
+      {halfway || agent.missing === null ? null : <p className="type-label">{agent.missing}</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {open ? (
           <Button size="sm" variant="ghost" disabled={busy !== null} onClick={onAbandon}>
@@ -119,10 +126,12 @@ function ConflictPanel({
             Try again
           </Button>
         )}
-        <Button size="sm" disabled={busy !== null || agent.missing !== null} onClick={onAsk}>
-          {busy === 'ask' ? <Spinner data-icon="inline-start" /> : null}
-          Ask {agent.label} to reconcile
-        </Button>
+        {halfway ? null : (
+          <Button size="sm" disabled={busy !== null || agent.missing !== null} onClick={onAsk}>
+            {busy === 'ask' ? <Spinner data-icon="inline-start" /> : null}
+            Ask {agent.label} to reconcile
+          </Button>
+        )}
       </div>
     </>
   )
@@ -180,7 +189,11 @@ export function SyncConflict({
       const started =
         store.get(activeRemoteAtom) === remote
           ? await agent
-              .start({ name: 'Reconcile a sync conflict', prompt: reconcilePrompt(result.paths) })
+              .startOnce({
+                work: result.merge,
+                name: 'Reconcile a sync conflict',
+                prompt: reconcilePrompt(result.paths),
+              })
               .catch((error: unknown) => ({ ok: false as const, message: messageOf(error) }))
           : { ok: false as const, message: 'The vault changed before the session opened.' }
       if (started.ok) {

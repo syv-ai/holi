@@ -663,7 +663,12 @@ commit per file. An overlapped turn says so; an unreachable range says its histo
 
 **Merge resolver.** Asking the agent to reconcile, in the status bar's sync item, opens the merge in
 the vault folder and starts a session whose first turn names the conflicted paths. The agent resolves
-and commits the merge in view. The sync side is in [vaults-sync.md](vaults-sync.md).
+and commits the merge in view. It starts through `agent.startOnce`, which answers with the first
+session for that merge while it still runs, and starts another only once that one has ended
+(`host/one-session.ts`). Main keeps which session it was in `<userData>/agent-started-for.json`, by
+vault. A Claude Code session that outlives Holi is therefore found again after a restart; Codex and Pi
+sessions end with Holi, so a new one starts. While Claude Code's list cannot be read, or another agent
+is working in the vault, nothing starts and the message says so. The sync side is in [vaults-sync.md](vaults-sync.md).
 
 **Display changes keep sessions running.** Switching the displayed vault or adding another
 vault does not stop existing sessions. Stop ends a session explicitly. Removing its vault

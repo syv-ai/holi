@@ -90,7 +90,7 @@ export function syncItemView(state: SyncState): {
     case 'offline':
       return { busy: false, problem: 'offline', click: 'sync' }
     case 'reconciling':
-      return { busy: true, problem: 'warn', click: 'settle' }
+      return { busy: state.halfway !== true, problem: 'warn', click: 'settle' }
     case 'paused':
       return {
         busy: false,

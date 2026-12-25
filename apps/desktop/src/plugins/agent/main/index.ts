@@ -33,6 +33,7 @@ import { createManagedTurnBrackets } from './host/turn-coordinator'
 import { openTurnLog } from './host/turn-log'
 import { createSessionLog } from './host/session-log'
 import { worktreeEnd } from './host/worktree-end'
+import { parseStartedFor } from './host/one-session'
 import { inboxCapabilities } from './inbox/capabilities'
 import { createInbox } from './inbox/inbox'
 import { mentionNotice } from './inbox/mentions'
@@ -258,6 +259,10 @@ export const agentMain: MainPlugin = {
       pi.setVault(ctx.remote, ctx.root)
       activationOwners.push(() => pi.leave())
       const ptyHistory = jsonFileStore(join(ctx.userData, 'agent-pty-history.json'), parsePastFile)
+      const startedFor = jsonFileStore(
+        join(ctx.userData, 'agent-started-for.json'),
+        parseStartedFor,
+      )
       const ptySessions = createPtySessions({
         vault: { remote: ctx.remote, root: ctx.root },
         activationSignal: ctx.activationSignal,
@@ -350,6 +355,12 @@ export const agentMain: MainPlugin = {
           own: ptySessions,
           jobs,
           fenced,
+          startedFor: {
+            read: async () => (await startedFor.read())[ctx.remote] ?? null,
+            write: async (started) => {
+              await startedFor.update((all) => ({ ...all, [ctx.remote]: started }))
+            },
+          },
           providers,
           terminals,
           presentationLease: displayedLease,

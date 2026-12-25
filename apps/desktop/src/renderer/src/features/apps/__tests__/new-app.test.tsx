@@ -27,6 +27,7 @@ function agent(start: Start, show: Show): RendererPlugin {
       targets: atom({ sessions: [], default: 'new' }),
       ask: atom(null, async () => ({ ok: true as const })),
       start: atom(null, (_get, _set, args) => start(args)),
+      startOnce: atom(null, async () => ({ ok: true as const })),
       show: atom(null, (_get, _set, args) => show(args)),
       runs: {
         files: atom({}),

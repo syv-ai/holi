@@ -125,7 +125,9 @@ async function setup() {
     presentationLease: () => () => true,
     sessions: {
       ensure: async () => {},
+      refresh: async () => {},
       sessions: () => [],
+      listed: () => true,
       past: () => [],
       start: unexpected,
       open: unexpected,
@@ -147,6 +149,7 @@ async function setup() {
       stop: unexpected,
     },
     fenced: { start: unexpected },
+    startedFor: { read: async () => null, write: async () => {} },
     defaultProvider: async () => 'codex',
     providers: () => [provider],
     terminals,

@@ -34,6 +34,7 @@ export function admitAgentSessions(
   return {
     ensure: (vault) => asyncCall(() => api.ensure(vault)),
     sessions: () => (isRevoked() ? [] : api.sessions()),
+    listed: () => !isRevoked() && api.listed(),
     past: () => (isRevoked() ? [] : api.past()),
     refresh: () => asyncCall(() => api.refresh()),
     open: (args, lease) => asyncCall(() => api.open(args, lease)),

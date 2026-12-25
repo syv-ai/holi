@@ -102,10 +102,14 @@ each time (`ownMerge`):
   it with `git reset` or `git merge --abort`. Holi commits nothing, and asks no agent to finish it.
 - `MERGE_HEAD` is another commit: the merge is somebody else's.
 
-A merge that is not whole is taken back when the vault is opened and when somebody asks for a reconcile,
-unless that would throw away text in a conflicting file. Then only Abandon does it, after its question.
+A merge that is not whole is taken back when the vault is opened, and before a new one is opened, unless that would throw away text in a conflicting file. Then only Abandon does it, after its question.
 Autosave never moves files for it. It goes on by itself once nothing of the merge is left on the disk
 (`forgetDroppedMerge`), as after `git merge --abort`.
+
+**Who works on it.** Each opening has an id of its own, kept with the merge. Main remembers which session
+was started for that id, and answers a second ask with that session while it still runs. The window only
+shows what main answers, since a window forgets this on reload and there may be two asks at once. After
+the merge is abandoned, a new opening has a new id, and so gets a new session.
 
 ## Consequences
 

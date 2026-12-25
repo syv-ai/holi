@@ -324,6 +324,13 @@ describe('status bar', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
 
+  test('a merge that stopped halfway can only be abandoned', async () => {
+    onState({ kind: 'reconciling', paths: ['a.md'], halfway: true })
+    fireEvent.click(await screen.findByRole('button', { name: /^Sync:/ }))
+    expect(await screen.findByRole('button', { name: /abandon/i })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /reconcile|try again/i })).toBeNull()
+  })
+
   test('Terminal and Output toggle the panel on their tab', () => {
     const store = shell()
     const terminal = screen.getByRole('button', { name: /terminal/i })

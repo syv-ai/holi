@@ -229,7 +229,9 @@ async function setup(
     presentationLease: () => () => true,
     sessions: background ?? {
       ensure: claudeAccess,
+      refresh: claudeAccess,
       sessions: claudeAccess,
+      listed: claudeAccess,
       past: claudeAccess,
       start: claudeAccess,
       open: claudeAccess,
@@ -251,6 +253,7 @@ async function setup(
       stop: unexpected,
     },
     fenced: { start: unexpected },
+    startedFor: { read: async () => null, write: async () => {} },
     defaultProvider: async () => machineDefault,
     providers,
     terminals,

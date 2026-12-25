@@ -47,6 +47,7 @@ function setup(enabled: boolean, afterPiCheck?: () => void) {
       },
     } as never,
     fenced: {} as never,
+    startedFor: { read: async () => null, write: async () => {} },
     providers: () => [],
     liveRemote: () => 'owner/vault',
     presentationLease: () => () => true,

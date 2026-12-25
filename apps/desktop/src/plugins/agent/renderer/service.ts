@@ -9,7 +9,7 @@ import {
   runsReviewedAtom,
 } from './state/runs'
 import { agentSessionsAtom, askTargetsAtom, defaultAgentTargetAtom } from './state/sessions'
-import { sendToAgentAtom, startSessionAtom } from './state/send'
+import { sendToAgentAtom, startOnceAtom, startSessionAtom } from './state/send'
 import { showSessionAtom } from './state/session-view'
 
 export const AGENT_SERVICE: AgentServiceSource = {
@@ -21,6 +21,7 @@ export const AGENT_SERVICE: AgentServiceSource = {
   })),
   ask: sendToAgentAtom,
   start: startSessionAtom,
+  startOnce: startOnceAtom,
   show: showSessionAtom,
   runs: {
     files: runFilesAtom,
