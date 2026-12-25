@@ -44,7 +44,7 @@ export function mailHtmlToMarkdown(html: string): string {
   unwrapLayoutTables(host)
   return turndown
     .turndown(host.innerHTML)
-    .replace(/[ \t]+$/gm, '')
+    .replace(/(?<![ \t])[ \t]+$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }

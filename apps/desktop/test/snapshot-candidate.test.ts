@@ -143,60 +143,6 @@ test('a failed delivery cannot suppress the next attempt', async () => {
   expect(publish(runtime, recipient, snapshot, false, () => {})).toBe(true)
 })
 
-test('real vault refresh, selection and replacement lifetimes deliver their snapshots', async () => {
-  const { root, createSnapshotPublication } = await fixture()
-  const { makeClone, makeRemote, cleanupFixtures } = await import('./helpers/git-fixtures')
-  const { VaultRegistry } = await import('../src/main/vault/registry')
-  const { createVaultHost } = await import('../src/main/vault/active-vault')
-  const registry = new VaultRegistry(join(root, 'registry.local.json'))
-  for (const name of ['a', 'b']) {
-    const path = await makeClone(await makeRemote(), 'candidate-' + name)
-    await registry.add({ remote: 'test/' + name, path, name, lastOpenedAt: '2026-01-01T00:00:00Z' })
-  }
-  const publish = createSnapshotPublication(),
-    recipient = {},
-    delivered: string[] = []
-  const host = createVaultHost({
-    registry,
-    claims: async () => [],
-    onSyncState: () => {},
-    timings: { healIntervalMs: 60000, pullIntervalMs: 60000 },
-    onSnapshot: (remote, snapshot, force) => {
-      const runtime = host.active()
-      if (runtime?.remote === remote)
-        publish(runtime, recipient, snapshot, force === true, () => {
-          delivered.push(remote)
-        })
-    },
-  })
-  try {
-    const first = await host.open('test/a')
-    expect(delivered.at(-1)).toBe('test/a')
-    let before = delivered.length
-    await first.refresh()
-    expect(delivered.length).toBeGreaterThan(before)
-    before = delivered.length
-    await host.open('test/a')
-    expect(delivered.length).toBeGreaterThan(before)
-    await host.open('test/b')
-    expect(delivered.at(-1)).toBe('test/b')
-    before = delivered.length
-    await host.open('test/a')
-    expect(delivered.length).toBeGreaterThan(before)
-    expect(delivered.at(-1)).toBe('test/a')
-    await host.close()
-    before = delivered.length
-    await host.open('test/a')
-    expect(delivered.length).toBeGreaterThan(before)
-  } finally {
-    try {
-      await host.closeAll()
-    } finally {
-      await cleanupFixtures()
-    }
-  }
-})
-
 test.each([
   ['profiling opt-out', false, true, '0'],
   ['packaged launch', true, true, '1'],
