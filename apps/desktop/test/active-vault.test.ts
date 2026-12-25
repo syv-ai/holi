@@ -2213,7 +2213,7 @@ describe('ActiveVault — sync', () => {
   )
 
   describe('with a local file', () => {
-    async function withLocal(rel: string, tracked: boolean) {
+    async function withLocal(rel: string) {
       const origin = await makeRemote()
       const teammate = await makeClone(origin, 'teammate')
       const publishLocal = async () => {
@@ -2221,12 +2221,10 @@ describe('ActiveVault — sync', () => {
         await plainGit(teammate, ['add', '-f', rel])
         await theyPublish(teammate, 'arrives.md', 'theirs\n')
       }
-      if (tracked) {
-        await mkdir(dirname(join(teammate, rel)), { recursive: true })
-        await writeFile(join(teammate, rel), 'base\n')
-        await plainGit(teammate, ['add', '-f', rel])
-        await theyPublish(teammate, 'first.md', 'first\n')
-      }
+      await mkdir(dirname(join(teammate, rel)), { recursive: true })
+      await writeFile(join(teammate, rel), 'base\n')
+      await plainGit(teammate, ['add', '-f', rel])
+      await theyPublish(teammate, 'first.md', 'first\n')
       const dir = await makeClone(origin)
       const repo = await preparedRepo(dir)
       await writeFile(join(dir, rel), 'mine\n')
@@ -2254,7 +2252,7 @@ describe('ActiveVault — sync', () => {
       ['x.local.md', false],
       ['.claude/settings.local.json', true],
     ])('pulls around an edit to %s that git tracks', async (rel, diverged) => {
-      const { active, dir, teammate } = await withLocal(rel, true)
+      const { active, dir, teammate } = await withLocal(rel)
       if (diverged) {
         await writeFile(join(dir, 'own.md'), 'own\n')
         await plainGit(dir, ['add', 'own.md'])
@@ -2269,27 +2267,8 @@ describe('ActiveVault — sync', () => {
       expect(active.syncState().kind).not.toBe('paused')
     })
 
-    it.each([true, false])(
-      'keeps it and names it when a teammate commits it too (tracked here: %s)',
-      async (tracked) => {
-        const { active, dir, publishLocal } = await withLocal('x.local.md', tracked)
-        await publishLocal()
-        await active.syncNow()
-
-        const state = active.syncState()
-        expect(state.kind === 'paused' && state.reason).toContain('x.local.md')
-        expect(await readFile(join(dir, 'x.local.md'), 'utf8')).toBe('mine\n')
-
-        if (tracked) return
-        await rm(join(dir, 'x.local.md'))
-        await active.syncNow()
-        expect(await arrived(dir, 'arrives.md')).toBe(true)
-        expect(active.syncState().kind).not.toBe('paused')
-      },
-    )
-
     it('brings a deleted one back when a teammate changed it, and says so', async () => {
-      const { active, dir, publishLocal, log } = await withLocal('x.local.md', true)
+      const { active, dir, publishLocal, log } = await withLocal('x.local.md')
       await rm(join(dir, 'x.local.md'))
       await publishLocal()
       await active.syncNow()
@@ -2297,6 +2276,19 @@ describe('ActiveVault — sync', () => {
       expect(await readFile(join(dir, 'x.local.md'), 'utf8')).toBe('theirs\n')
       expect(log).toContain('x.local.md')
     })
+  })
+
+  it('names a local file in the way of a pull until it is out of the way', async () => {
+    const { active } = await withTeammate({ commitQuietMs: 60_000 })
+    await active.drainSync()
+    active.repo.pull = async () => ({ kind: 'conflict', paths: [], overwrites: ['x.local.md'] })
+    await active.syncNow()
+    const state = active.syncState()
+    expect(state.kind === 'paused' && state.reason).toContain('x.local.md')
+
+    active.repo.pull = async () => ({ kind: 'up-to-date' })
+    await active.syncNow()
+    expect(active.syncState().kind).not.toBe('paused')
   })
 
   it('says that a pull was refused when git names nothing', async () => {

@@ -857,6 +857,24 @@ describe('pull', () => {
       expect((await repo.status()).dirtyPaths).toEqual([])
     })
 
+    it.each([
+      ['x.local.md', 'overwrites'],
+      ['new.local.md', 'localOnly'],
+    ])(
+      'keeps %s and names it when its content is another, and pulls once it is gone',
+      async (file, named) => {
+        const ours = await sameLocalFiles()
+        const repo = openRepo(ours)
+        await writeFile(join(ours, file), 'mine\n')
+
+        expect(await repo.pull()).toMatchObject({ kind: 'conflict', [named]: [file] })
+        expect(await readFile(join(ours, file), 'utf8')).toBe('mine\n')
+
+        await rm(join(ours, file))
+        expect((await repo.pull()).kind).toBe('merged')
+      },
+    )
+
     it.skipIf(process.platform === 'win32')(
       'leaves none of them staged when git refuses the move',
       async () => {
