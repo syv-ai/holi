@@ -8,8 +8,10 @@ import {
   mkdir,
   mkdtemp,
   open,
+  readFile,
   readdir,
   rm,
+  rmdir,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -580,7 +582,8 @@ const isPrivateInAnyCase = (path: string): boolean => isPrivateCommitPath(path.t
 
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   const opts: RunOpts = { token: deps.token, gitPath: deps.gitPath, env: deps.env }
-  let takenAway: string[] = []
+  const takenAwayFile = join(root, '.git', 'holi-taken-away.json')
+  let takenAway: Promise<string[]> | null = null
 
   async function identityArgs(): Promise<string[]> {
     const configured = await runGit(root, ['config', '--get', 'user.email'], opts).catch(() => '')
@@ -986,7 +989,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       ['-c', 'merge.autoStash=false'],
     )
     if (moved.ok) return { restored }
-    takenAway = changing.filter((path) => !lost.deleted.has(path))
+    takenAway = Promise.resolve(changing.filter((path) => !lost.deleted.has(path)))
     if (alreadyHere.size > 0) {
       const unstage = ['--literal-pathspecs', 'reset', '-q', 'HEAD', '--', ...alreadyHere.keys()]
       await tryGit(root, unstage, opts)
@@ -1018,24 +1021,73 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return found
   }
 
+  function filesTakenAway(): Promise<string[]> {
+    takenAway ??= readTakenAway().catch((error) => {
+      takenAway = null
+      throw error
+    })
+    return takenAway
+  }
+
+  async function readTakenAway(): Promise<string[]> {
+    try {
+      const names: unknown = JSON.parse(await readFile(takenAwayFile, 'utf8'))
+      if (Array.isArray(names) && names.every((name) => typeof name === 'string')) return names
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') return []
+    }
+    console.error(
+      '[git] the list of files to put back is unreadable; every missing file is put back',
+    )
+    const missing = await missingFromHead()
+    if (missing.length === 0) await keepTakenAway(missing)
+    return missing
+  }
+
+  async function keepTakenAway(names: string[]): Promise<void> {
+    takenAway = Promise.resolve(names)
+    const kept =
+      names.length === 0
+        ? rm(takenAwayFile, { recursive: true, force: true })
+        : writeFile(takenAwayFile, JSON.stringify(names))
+    await kept.catch((error) => console.error('[git] the files to put back were not kept:', error))
+  }
+
+  async function missingFromHead(): Promise<string[]> {
+    return listPaths(['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', 'HEAD'])
+  }
+
   async function putBackTaken(): Promise<void> {
-    if (takenAway.length === 0) return
-    const taken = new Set(takenAway)
-    const stillMissing = async () =>
-      (await listPaths(['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z'])).filter(
-        (path) => taken.has(path),
-      )
-    takenAway = await stillMissing()
-    if (takenAway.length === 0) return
+    const taken = new Set(await filesTakenAway())
+    if (taken.size === 0) return
+    const stillMissing = async () => (await missingFromHead()).filter((path) => taken.has(path))
+    const missing = await stillMissing()
+    if (missing.length > 0 && !(await operationBlocked())) {
+      await unstage(missing)
+      await copyFromIndex(missing).catch((error) => console.error('[git] put back failed:', error))
+    }
+    await keepTakenAway(missing.length === 0 ? [] : await stillMissing())
+    const reason = await takenAwayReason()
+    if (reason !== null) throw new PullRefusedError(reason)
+  }
+
+  async function unstage(paths: string[]): Promise<void> {
+    const args = ['reset', '-q', '--pathspec-from-file=-', '--pathspec-file-nul', 'HEAD']
+    await tryGit(root, ['--literal-pathspecs', ...args], { ...opts, input: paths.join('\0') })
+  }
+
+  async function copyFromIndex(paths: string[]): Promise<void> {
     const scratch = await mkdtemp(join(tmpdir(), 'holi-put-back-'))
     try {
       const written = await tryGit(
         root,
         ['checkout-index', '-z', '--stdin', `--prefix=${scratch}/`],
-        { ...opts, input: takenAway.join('\0') },
+        { ...opts, input: paths.join('\0') },
       )
-      for (const path of written.ok ? takenAway : []) {
-        if ((await untrackedInTheWay([path])).length > 0) continue
+      for (const path of written.ok ? paths : []) {
+        await rmdir(join(root, path)).catch(() => {})
+        if ((await inThePlaceOf(path)) !== null) continue
         await cp(join(scratch, path), join(root, path), {
           force: false,
           mode: constants.COPYFILE_EXCL,
@@ -1046,12 +1098,34 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
-    takenAway = await stillMissing()
-    if (takenAway.length > 0) throw new PullRefusedError(takenAwayReason())
   }
 
-  function takenAwayReason(): string {
-    return `a pull stopped halfway and could not put these files back, so changes stay uncommitted until it can: ${takenAway.join(', ')}`
+  async function inThePlaceOf(path: string): Promise<string | null> {
+    const parts = path.split('/')
+    for (let depth = 1; depth <= parts.length; depth++) {
+      const place = parts.slice(0, depth).join('/')
+      const entry = await lstat(join(root, place)).catch(() => null)
+      if (entry === null) return null
+      if (depth === parts.length) return entry.isDirectory() ? `${place}/` : null
+      if (!entry.isDirectory()) return place
+    }
+    return null
+  }
+
+  async function takenAwayReason(): Promise<string | null> {
+    const taken = await filesTakenAway()
+    if (taken.length === 0) return null
+    const places = (await Promise.all(taken.map(inThePlaceOf))).filter((place) => place !== null)
+    const advice =
+      places.length === 0
+        ? ''
+        : `. In their place now: ${[...new Set(places)].join(', ')}. Move that out of the vault to go on`
+    return `a pull stopped halfway and could not put these files back, so changes stay uncommitted until it can: ${taken.join(', ')}${advice}`
+  }
+
+  async function requireNothingTakenAway(): Promise<void> {
+    const reason = await takenAwayReason()
+    if (reason !== null) throw new BranchRefusedError(reason)
   }
 
   function directoryRenamesFor(arriving: string[]): string[] {
@@ -1234,9 +1308,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     deleted: Set<string>
     replaces: boolean
   }> {
-    const deleted = new Set(
-      await listPaths(['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', 'HEAD']),
-    )
+    const deleted = new Set(await missingFromHead())
     const deletedHere = arriving.filter((path) => deleted.has(path))
     const inTheWay = await untrackedInTheWay(arriving)
     const localOnly = inTheWay.filter(isPrivateInAnyCase)
@@ -2008,7 +2080,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     if (paths.length === 0) return null
     await requireLocalDefaultBranch()
     await requireUsableIgnoreFile()
-    if (takenAway.length > 0) throw new BranchRefusedError(takenAwayReason())
+    await requireNothingTakenAway()
     const staged = (await runGit(root, ['diff', '--cached', '--name-only', '-z'], opts))
       .split('\0')
       .filter(Boolean)
@@ -2038,6 +2110,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function commitFileNoVerify(path: string): Promise<string | null> {
     await requireLocalDefaultBranch()
+    await requireNothingTakenAway()
     if (isPrivateCommitPath(path))
       throw new BranchRefusedError('Local or secret files cannot be committed by Holi.')
     const staged = (await runGit(root, ['diff', '--cached', '--name-only', '-z'], opts))
@@ -2147,11 +2220,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const operationBlockedNow = await operationBlocked()
     const ignoreProblem = await ignoreFileProblem()
     const commitBlockedReason =
-      takenAway.length > 0
-        ? takenAwayReason()
-        : ignoreProblem === null
-          ? undefined
-          : uncommittedReason(ignoreProblem)
+      (await takenAwayReason()) ??
+      (ignoreProblem === null ? undefined : uncommittedReason(ignoreProblem))
     return {
       branch,
       defaultBranch: cachedDefault,
