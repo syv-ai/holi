@@ -591,6 +591,8 @@ export async function openActiveVault(args: {
         .map(([why, files]) => `${why}: ${files.join(', ')}`)
       if (reasons.length === 0 && refused.overwrites !== undefined)
         reasons.push('git refused, because the incoming changes meet something in the vault folder')
+      if (reasons.length > 0 && refused.paths !== undefined && refused.paths.length > 0)
+        reasons.push(`in conflict, to settle after that: ${refused.paths.join(', ')}`)
       const advice =
         local.length + localOnly.length === 0
           ? ''
@@ -603,9 +605,9 @@ export async function openActiveVault(args: {
       if (result.kind !== 'conflict') settleCaughtUp(true)
       if (result.kind !== 'conflict' && !permissionDenied) noteGotThrough()
       if (result.kind === 'conflict') {
-        if (result.paths.length === 0) return null
+        if (result.paths.length === 0 || pullRefused !== null) return null
         conflictPaths = result.paths
-        if (pullRefused === null) noteFailure()
+        noteFailure()
         log(
           'git',
           'error',

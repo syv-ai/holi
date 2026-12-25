@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { commitChanges } from './commit-changes'
-import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -585,7 +585,7 @@ describe('pull', () => {
       const repo = openRepo(ours, { gitPath })
       const head = await repo.head()
 
-      await expect(repo.pull()).rejects.toMatchObject({ code: 2 })
+      await expect(repo.pull()).rejects.toThrow(PullRefusedError)
       expect(await repo.head()).toBe(head)
     },
   )
@@ -641,6 +641,130 @@ describe('pull', () => {
       expect(await readFile(join(ours, '.env'), 'utf8')).toBe('mine\n')
     },
   )
+
+  describe.skipIf(process.platform === 'win32')('when git cannot finish the move', () => {
+    async function moveIntoReadOnlyFolder() {
+      const { ours, theirs } = await pair()
+      const lines = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n'
+      await mkdir(join(theirs, 'shut'))
+      await commitFile(theirs, 'shut/other.md', 'other\n')
+      await commitFile(theirs, 'gone.md', 'gone\n')
+      await publish(theirs, 'a.md', lines)
+      await openRepo(ours).pull()
+      await commitFile(ours, 'a.md', lines.replace('one', 'ours'))
+      await plainGit(theirs, ['rm', 'gone.md'])
+      await plainGit(theirs, ['mv', 'a.md', 'shut/a.md'])
+      await publish(theirs, 'shut/a.md', lines.replace('seven', 'theirs'))
+      await chmod(join(ours, 'shut'), 0o555)
+      return { ours, theirs, merged: lines.replace('one', 'ours').replace('seven', 'theirs') }
+    }
+
+    async function autosave(repo: ReturnType<typeof openRepo>) {
+      await repo.commitAll('Update files', (await repo.status()).dirtyPaths)
+    }
+
+    it('gives back what it took away, so both edits reach the remote', async () => {
+      const { ours, theirs, merged } = await moveIntoReadOnlyFolder()
+      const repo = openRepo(ours)
+
+      expect(await repo.pull()).toMatchObject({ kind: 'conflict', paths: [] })
+      await autosave(repo)
+      await chmod(join(ours, 'shut'), 0o755)
+      expect((await repo.pull()).kind).toBe('merged')
+      await repo.push()
+
+      await plainGit(theirs, ['pull'])
+      expect(await readFile(join(theirs, 'shut/a.md'), 'utf8')).toBe(merged)
+    })
+
+    it('leaves a file deleted here before the pull deleted', async () => {
+      const { ours } = await moveIntoReadOnlyFolder()
+      await rm(join(ours, 'gone.md'))
+
+      await openRepo(ours).pull()
+
+      await expect(readFile(join(ours, 'gone.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+      await chmod(join(ours, 'shut'), 0o755)
+    })
+
+    it('does not replace a file written while it gives one back', async () => {
+      const { ours } = await moveIntoReadOnlyFolder()
+      const gitPath = await gitThat('[ "$1" = checkout-index ] && echo newer > a.md')
+
+      await openRepo(ours, { gitPath }).pull()
+
+      expect(await readFile(join(ours, 'a.md'), 'utf8')).toBe('newer\n')
+      await chmod(join(ours, 'shut'), 0o755)
+    })
+
+    it('writes nothing through a link that arrived in the place of a folder', async () => {
+      const { ours, theirs } = await moveIntoReadOnlyFolder()
+      const outside = await tmp('holi-outside-')
+      await mkdir(join(theirs, 'notes'))
+      await chmod(join(ours, 'shut'), 0o755)
+      await publish(theirs, 'notes/n.md', 'n\n')
+      await openRepo(ours).pull()
+      await commitFile(ours, 'shut/late.md', 'late\n')
+      await rm(join(theirs, 'notes'), { recursive: true })
+      await symlink(outside, join(theirs, 'notes'))
+      await plainGit(theirs, ['add', '-A'])
+      await publish(theirs, 'shut/new.md', 'new\n')
+      await chmod(join(ours, 'shut'), 0o555)
+
+      await expect(openRepo(ours).pull()).rejects.toThrow(PullRefusedError)
+
+      expect(await readdir(outside)).toEqual([])
+      await chmod(join(ours, 'shut'), 0o755)
+    })
+
+    it('commits nothing until it could give everything back', async () => {
+      const { ours } = await moveIntoReadOnlyFolder()
+      const gitPath = await gitThat('[ "$1" = checkout-index ] && [ -e .git/full ] && exit 1')
+      await writeFile(join(ours, '.git', 'full'), '')
+      const repo = openRepo(ours, { gitPath })
+      const head = await repo.head()
+
+      await expect(repo.pull()).rejects.toThrow(PullRefusedError)
+      expect((await repo.status()).commitBlockedReason).toContain('a.md')
+      await expect(autosave(repo)).rejects.toThrow()
+      expect(await repo.head()).toBe(head)
+
+      await rm(join(ours, '.git', 'full'))
+      await repo.pull()
+      expect(await readFile(join(ours, 'a.md'), 'utf8')).toContain('ours')
+      expect((await repo.status()).commitBlockedReason).toBeUndefined()
+      await chmod(join(ours, 'shut'), 0o755)
+    })
+  })
+
+  it('names the uncommitted files in the way of a reconcile with the conflict', async () => {
+    const { ours, theirs } = await pair()
+    await publish(theirs, 'large.md', 'large\n')
+    await openRepo(ours).pull()
+    await publish(theirs, 'large.md', 'theirs\n')
+    await publish(theirs, 'README.md', '# Theirs\n')
+    await commitFile(ours, 'README.md', '# Ours\n')
+    await writeFile(join(ours, 'large.md'), 'unsaved\n')
+
+    expect(await openRepo(ours).pull()).toMatchObject({
+      kind: 'conflict',
+      paths: ['README.md'],
+      overwrites: ['large.md'],
+    })
+  })
+
+  it('merges a local file a teammate added to a folder renamed here', async () => {
+    const { ours, theirs } = await pair()
+    await mkdir(join(theirs, 'team'))
+    await publish(theirs, 'team/plan.md', 'plan\n')
+    const repo = openRepo(ours)
+    await repo.pull()
+    await plainGit(ours, ['mv', 'team', 'crew'])
+    await plainGit(ours, ['commit', '-m', 'rename'])
+    await publish(theirs, 'team/own.local.md', 'theirs\n')
+
+    expect((await repo.pull()).kind).toBe('merged')
+  })
 
   it('merges with a driver that prints', async () => {
     const { ours, theirs } = await pair()
@@ -740,6 +864,11 @@ describe('pull', () => {
     }
 
     it.each<[string, string, (theirs: string) => Promise<void>]>([
+      [
+        'a private filename starting with a space',
+        ' private.local.md',
+        (theirs) => writeFile(join(theirs, ' private.local.md'), 'theirs\n'),
+      ],
       [
         'a file of the same name',
         'team/own.local.md',

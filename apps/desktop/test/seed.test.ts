@@ -1292,6 +1292,31 @@ describe('ensureSeeded — the vault-apps skill', () => {
 })
 
 describe('ensureSeeded: a file it cannot read', () => {
+  it.skipIf(process.platform === 'win32')(
+    'does not merge private settings or write through a linked parent',
+    async () => {
+      const root = await tempDir()
+      const outside = await tempDir()
+      await writeFile(join(root, 'settings.local.json'), 'private')
+      await symlink('settings.local.json', join(root, 'settings.json'))
+      await symlink(outside, join(root, 'linked'))
+      const { written } = await ensureSeededWith(root, [
+        {
+          id: 'settings',
+          once: {},
+          shipped: {},
+          merge: {
+            'settings.json': async (text) => text + ' merged',
+            'linked/settings.json': async () => 'new',
+          },
+        },
+      ])
+      expect(written).toEqual([])
+      expect((await lstat(join(root, 'settings.json'))).isSymbolicLink()).toBe(true)
+      expect(await readdir(outside)).toEqual([])
+    },
+  )
+
   const FAULTS = {
     locked: async (abs: string) => {
       await writeFile(abs, 'mine\n')

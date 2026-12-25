@@ -29,18 +29,18 @@ export function absPathFor(root: string, rel: VaultRelPath): string {
 
 export async function readIfPresent(root: string, rel: VaultRelPath): Promise<Buffer | null> {
   const abs = absPathFor(root, rel)
-  for (let at = abs; at.length > root.length; at = dirname(at)) {
+  let at = root
+  for (const part of rel.split('/')) {
+    at = join(at, part)
     const entry = await lstat(at).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return null
       throw error
     })
-    if (entry === null) continue
-    const target = await stat(at)
-    if (at !== abs) return null
-    if (!target.isFile()) throw new Error(`${rel} is not a regular file`)
-    return readFile(abs)
+    if (entry === null) return null
+    if (entry.isSymbolicLink()) throw new Error(`Cannot read ${rel} through a link`)
+    if (at === abs && !entry.isFile()) throw new Error(`${rel} is not a regular file`)
   }
-  return null
+  return readFile(at)
 }
 
 export async function lockPath(root: string, rel: VaultRelPath): Promise<string> {

@@ -360,6 +360,35 @@ describe('mailFrameDocument — the message’s own stylesheet', () => {
     expect(parsed.querySelector('img')).toBeNull()
   })
 
+  it.each(['light', 'dark'] as const)(
+    'keeps every message stylesheet inside its style element, %s theme',
+    (scheme) => {
+      for (const length of [1, 2, 3, 4]) {
+        const closing = `${'<'.repeat(length)}${'/'.repeat(length)}style>`
+        const html = doc({
+          css: `a{b:"${closing}<p>out</p>"}`,
+          palette: { ...PALETTE, scheme },
+        })
+        const parsed = new DOMParser().parseFromString(html, 'text/html')
+
+        expect([...parsed.head.children].map((element) => element.localName)).toEqual([
+          'meta',
+          'meta',
+          'style',
+          'style',
+          'style',
+        ])
+        expect(parsed.body.innerHTML).toBe('<p>hi</p>')
+      }
+    },
+  )
+
+  it.each(['light', 'dark'] as const)('leaves a width comparison alone, %s theme', (scheme) => {
+    const css = '@media (400px<=width<600px){.col{width:65%}}'
+
+    expect(doc({ css, palette: { ...PALETTE, scheme } })).toContain(css)
+  })
+
   it('keeps the no-scroll rule after the message, which cannot override it', () => {
     const html = doc({ css: 'html{overflow-y:scroll}body{overflow:visible}' })
 

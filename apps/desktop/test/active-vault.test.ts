@@ -2308,6 +2308,35 @@ describe('ActiveVault — sync', () => {
     expect(active.syncState().kind).toBe('paused')
   })
 
+  it('waits with a conflict while a held-back file keeps a reconcile from starting', async () => {
+    const origin = await makeRemote()
+    const dir = await makeClone(origin)
+    const teammate = await makeClone(origin, 'teammate')
+    const repo = await preparedRepo(dir)
+    await commitFile(dir, SETTINGS_FILE, 'maxCommittedFileBytes: 1024\n')
+    await commitFile(dir, 'README.md', '# Ours\n')
+    await writeFile(join(dir, 'big.bin'), 'x'.repeat(2000))
+    await theyPublish(teammate, 'big.bin', 'theirs\n')
+    await theyPublish(teammate, 'README.md', '# Theirs\n')
+    const active = await openActiveVault({
+      claims: CLAIMS,
+      remote: 'syv-ai/notes',
+      repo,
+      onSnapshot: () => {},
+      onSyncState: () => {},
+      timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
+    })
+    open.push(active)
+
+    await syncUntil('the pause', active, () => active.syncState().kind === 'paused')
+    expect(active.syncInfo().lastError).toContain('big.bin')
+    expect(active.syncInfo().lastError).toContain('README.md')
+
+    await rm(join(dir, 'big.bin'))
+    await syncUntil('the conflict', active, () => active.syncState().kind === 'conflict')
+    expect(active.syncState()).toEqual({ kind: 'conflict', paths: ['README.md'] })
+  })
+
   it('names a held-back file a teammate changed, rather than retrying in silence', async () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
