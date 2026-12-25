@@ -72,7 +72,8 @@ export async function agentCapability<T>(
   })) as T
 }
 
-type StartResult = { ok: true; sessionId: string } | { ok: false; message: string }
+type StartResult =
+  { ok: true; sessionId: string; provider?: AgentProviderId } | { ok: false; message: string }
 
 let launches = 0
 
@@ -105,11 +106,19 @@ export const launchRunAtom = atom(
         }
         return
       }
+      if (!result.ok) {
+        set(patchRunAtom, { path, patch: { status: 'failed', message: result.message } })
+        return
+      }
+      const { sessionId, provider } = result
       set(patchRunAtom, {
         path,
-        patch: result.ok
-          ? { sessionId: result.sessionId }
-          : { status: 'failed', message: result.message },
+        patch: {
+          sessionId,
+          ...(provider === undefined
+            ? {}
+            : { provider, agent: set(agentLabelAtom, { remote, id: provider, path }) }),
+        },
       })
     } catch (err) {
       if (current() === undefined) return
@@ -261,10 +270,9 @@ export const startVaultAppAtom = atom(null, async (get, set, path: string) => {
     path,
     capabilityName: 'agent.scoped',
     params: {
-      provider,
       name: `${name}: vault app`,
       prompt: vaultAppPrompt(path, appPath),
-      ...(provider === 'claude' ? { model: AGENT_MODEL } : {}),
+      model: AGENT_MODEL,
       system: VAULT_APP_SYSTEM,
       scope: { read: [path], write: [`${appPath}/**`] },
     },

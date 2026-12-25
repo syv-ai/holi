@@ -694,14 +694,19 @@ describe('provider selection', () => {
           started.push('claude')
           return { ok: true as const, sessionId: 'abcd1234' }
         },
+        send: async () => {
+          started.push('claude')
+          return { ok: true as const, terminalId: 't' }
+        },
       } as never,
       own: {
+        has: () => false,
         start: async (provider: string) => {
           started.push(provider)
           return { ok: false as const, message: `${provider} is not an agent on this machine.` }
         },
       } as never,
-      jobs: {} as never,
+      jobs: { has: () => false } as never,
       fenced: {} as never,
       providers: () => providers,
       terminals: {} as never,
@@ -730,6 +735,26 @@ describe('provider selection', () => {
     expect(started).toEqual(['aider'])
     await entry.run(ctx, entry.params({ prompt: 'Go', provider: 'claude' }))
     expect(started).toEqual(['aider', 'claude'])
+  })
+
+  it('sends an ask to a new session on the default agent main reads when it names none', async () => {
+    const { table, started } = caps([claude, custom])
+    const entry = table['agent.send']
+    await entry.run(ctx, entry.params({ text: 'Look', target: 'new' }))
+    expect(started).toEqual(['aider'])
+    await entry.run(ctx, entry.params({ text: 'Look', target: 'new', provider: 'claude' }))
+    expect(started).toEqual(['aider', 'claude'])
+  })
+
+  it.each([
+    ['is missing', [claude]],
+    ['takes no document', [claude, custom]],
+  ])('starts no document session when the default agent %s', async (_why, providers) => {
+    const { table, started } = caps(providers)
+    const entry = table['agent.start']
+    const res = await entry.run(ctx, entry.params({ documentPath: 'notes/Plan.md' }))
+    expect(res).toMatchObject({ ok: false, message: expect.stringMatching(/aider/i) })
+    expect(started).toEqual([])
   })
 
   it('does not run a custom or removed default on Claude Code through agent.launch', async () => {
