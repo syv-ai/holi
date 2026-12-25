@@ -674,25 +674,24 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function gitOperationOpen(): Promise<boolean> {
     if ((await runGit(root, ['ls-files', '-u', '-z'], opts).catch(() => '')) !== '') return true
-    for (const marker of [
+    const markers = [
       'MERGE_HEAD',
       'CHERRY_PICK_HEAD',
       'REVERT_HEAD',
       'rebase-merge',
       'rebase-apply',
       'sequencer',
-    ]) {
-      const path = await runGit(root, ['rev-parse', '--git-path', marker], opts).catch(() => '')
-      if (
-        path !== '' &&
-        (await lstat(join(root, path)).then(
-          () => true,
+    ].flatMap((marker) => ['--git-path', marker])
+    const paths = await runGit(root, ['rev-parse', ...markers], opts).catch(() => '')
+    const found = await Promise.all(
+      paths.split('\n').map((path) =>
+        lstat(join(root, path)).then(
+          () => path !== '',
           () => false,
-        ))
-      )
-        return true
-    }
-    return false
+        ),
+      ),
+    )
+    return found.includes(true)
   }
 
   async function requireLocalDefaultBranch(): Promise<void> {

@@ -904,6 +904,7 @@ export async function openActiveVault(args: {
           console.error('[vault] bridge detach after failed attach:', cleanupError),
         )
     }
+    await takeOutUnfinished()
     watcher = await watchVault({
       root,
       debounceMs: timings.rescanDebounceMs,
@@ -930,8 +931,6 @@ export async function openActiveVault(args: {
     }, timings.healIntervalMs)
 
     pullTimer = setInterval(() => void maybePull(), timings.pullIntervalMs)
-
-    await takeOutUnfinished()
 
     await maybeCommit()
 
