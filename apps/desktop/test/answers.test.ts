@@ -24,6 +24,7 @@ it.each([
   ['another recipient', VAULT, [...ARGV.slice(0, 3), 'grace@syv.ai'], COMMAND.stdin],
   ['words split in another way', VAULT, ['google send', ...ARGV.slice(2)], COMMAND.stdin],
   ['another text', VAULT, ARGV, 'Goodbye\n'],
+  ['a command that reads no text', VAULT, ARGV, null],
 ])('an answer does not count for %s, and is used up', (_name, vault, argv, stdin) => {
   const { answers, id } = answered()
   expect(answers.take(id, vault, argv, stdin)).toBe(false)

@@ -36,7 +36,8 @@ How the person says yes:
 - A list with No first, as Pi asks elsewhere. Letters move the choice and Enter confirms it, so a
   sentence being typed can say yes.
 - A fixed word. It can be the end of a sentence too.
-- A number made for each question. Nothing typed before the question opened can hold it.
+- A number made for each question. What was typed before the question opened holds it only by a
+  rare chance.
 
 What the question covers when a command does more than one thing:
 
@@ -82,8 +83,8 @@ Everything else is a no: other text, Enter alone, Escape, a stopped turn, and a 
 terminal. A no blocks the call, with a reason that names the draft.
 
 **A yes is good for that command only, once, for two minutes** (`bridge/answers.ts`). The extension
-gives main the words and the text the person saw. Main accepts them only while that terminal session
-is open and a plugin with a gate runs, and sends only when the command that arrives has the same words
+gives main the command's words and its whole text, also what the question cut. Main takes them only
+while that terminal session is open and a plugin with a gate runs, and sends only when the command that arrives has the same words
 and the same text. Otherwise it refuses, as it does for any agent that cannot ask (ADR 0083). Neither
 the transcript nor the model gets the answer.
 
@@ -111,10 +112,16 @@ sends from Mail or their own terminal.
 An agent on Pi that writes a send in PowerShell, or together with other commands, is asked to write it
 again. Each shell command in a Pi terminal session starts the gate once, as in Claude Code.
 
+The gate asks for every `holi google api` call that is not a `GET`, and for the help of a sending
+command. So changes a person can undo, such as labels, need a yes in a Pi terminal session too, each
+one by itself, where Pi made them without a question before. Claude Code asks for the same calls.
+
 Known limits:
 
 - The gate knows a mail tool of an MCP server by its name, as with Claude Code. Those tools do not
   pass through main, so the question is all Holi has there.
+- A yes covers the words and the text of the command. What those words name, such as a saved draft, an
+  attached file or a thread's recipients, is read when the command runs, as in Claude Code.
 - Extensions the person added to Pi are theirs, and Holi does not look at them.
 - The body of `holi google api` can name who a call reaches. When it is long, the question shows only
   its start and says how much is left out.

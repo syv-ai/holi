@@ -24,7 +24,7 @@ export function createAnswers(now: () => number = Date.now) {
         now() < answer.until &&
         answer.remote === remote &&
         JSON.stringify(answer.argv) === JSON.stringify(argv) &&
-        (stdin === null || stdin === answer.stdin)
+        (stdin ?? '') === answer.stdin
       )
     },
   }

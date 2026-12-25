@@ -455,7 +455,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
         privateLease.controller.signal.removeEventListener('abort', abort)
         if (!res.writableFinished) controller.abort()
       })
-      let body = ''
+      const chunks: Buffer[] = []
       let received = 0
       req.on('data', (chunk: Buffer) => {
         received += chunk.length
@@ -463,13 +463,13 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
           req.destroy()
           return
         }
-        body += chunk.toString('utf8')
+        chunks.push(chunk)
       })
       req.on('end', () => {
         void Promise.resolve()
           .then(() => {
             if (!privateLease.active || controller.signal.aborted) return { status: 404 }
-            return privateLease.handler(body, controller.signal)
+            return privateLease.handler(Buffer.concat(chunks).toString('utf8'), controller.signal)
           })
           .then((reply) => {
             if (

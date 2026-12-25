@@ -67,7 +67,9 @@ export default function askFirst(pi) {
         ctx,
       )
       if (yes === null)
-        return block('The question does not fit in this terminal window, so nobody was asked.')
+        return block(
+          'The question does not fit in this terminal window, so nobody was asked. The person can make the window larger.',
+        )
       if (!yes) return block('The person did not say yes to this.')
       answered = { gate, command }
     }
@@ -143,7 +145,7 @@ function readPlain(given) {
   const lines = text.slice(at + 1).split('\n')
   const end = tag === null ? -1 : lines.indexOf(tag)
   if (tag !== null && end < 0) return null
-  if (lines.slice(end + 1).some((line) => line.trim() !== '')) return null
+  if (lines.slice(end + 1).some((line) => /[^ \t]/.test(line))) return null
   const body = lines.slice(0, Math.max(end, 0)).map((line) => `${line}\n`)
   return { argv, head: text.slice(0, at), body: body.join('') }
 }

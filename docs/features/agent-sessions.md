@@ -236,7 +236,7 @@ renderer read. A Pi terminal or RPC run is given the vault's `.claude/skills/` w
 `--skill`, except a run with no tools and a fenced session ([agent config](agent-config.md)). Pi's runs use the person's
 normal filesystem permissions, without a sandbox or per-tool approval prompts; their configured
 `allow` rules are not enforced. A Pi terminal session asks the person before a
-call that reaches someone through Google, each time, through an extension Holi passes at
+`holi google` call that reaches someone, and before any `holi google api` write, each time, through an extension Holi passes at
 launch. A yes is a number the question shows, so text typed as it opens is a no
 ([ADR 0084](../adr/0084-pi-asks-through-holis-extension.md)). A run has nobody to ask: main refuses
 it there, so mail stays a draft for the person

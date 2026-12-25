@@ -5,6 +5,7 @@ import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AnsweredCommand } from '../src/main/bridge/answers'
 import { createBridgeServer, type BridgeServer } from '../src/main/bridge/server'
 import { createVaultCliInstallations } from '../src/main/bridge/vault-cli'
 import type { CommandCaller } from '../src/main/capabilities/registry'
@@ -33,6 +34,7 @@ let server: BridgeServer
 let binDir: string
 let gates: readonly ToolGate[]
 let sessionIsOpen: boolean
+let accepted: AnsweredCommand[]
 let callers: (CommandCaller | undefined)[]
 let input: ReturnType<typeof vi.fn<Ask>>
 
@@ -43,6 +45,7 @@ beforeEach(async () => {
   callers = []
   gates = googleToolGates
   sessionIsOpen = true
+  accepted = []
   server = createBridgeServer({
     log: () => {},
     cli: {
@@ -77,7 +80,10 @@ async function load(): Promise<Handler> {
       root: dir,
       toolGates: () => gates,
       privateRoute: server.privateRoute,
-      acceptOnce: (command) => server.acceptOnce(REMOTE, command),
+      acceptOnce: (command) => {
+        accepted.push(command)
+        return server.acceptOnce(REMOTE, command)
+      },
     },
     binDir,
     () => sessionIsOpen,
@@ -114,6 +120,21 @@ describe.skipIf(process.platform === 'win32')('a send from a Pi session', () => 
       expect(await run(event)).toBe(true)
       expect(await run(event)).toBe(false)
     }
+  })
+
+  it('is asked with a new number each time', async () => {
+    const onCall = await load()
+    for (let i = 0; i < 5; i++) await onCall(bash(SEND), person())
+    expect(new Set(input.mock.calls.map(([text]) => codeIn(text))).size).toBeGreaterThan(1)
+  })
+
+  it('is accepted with a long text in any alphabet', async () => {
+    const event = bash(mail('blåbærgrød '.repeat(20_000)))
+    expect(await (await load())(event, person())).toBeUndefined()
+    const stdin = 'blåbærgrød '.repeat(20_000) + '\n'
+    const answer = /^HOLI_ANSWER=(\w+)/.exec(String(event.input.command))![1]!
+    expect(answer).toHaveLength(32)
+    expect(accepted.at(-1)?.stdin).toBe(stdin)
   })
 
   it('keeps the way to an answer out of the environment of its commands', async () => {
@@ -180,6 +201,7 @@ describe.skipIf(process.platform === 'win32')('a send from a Pi session', () => 
     `${HEAD} <<EOF\nHello\nEOF`,
     `${HEAD} <<'EOF'\nHello`,
     `${HEAD} &`,
+    `${SEND}\n\u00a0`,
   ])('is blocked unasked when it is not one plain command: %s', async (command) => {
     expect(await (await load())(bash(command), person())).toMatchObject({ block: true })
     expect(input).not.toHaveBeenCalled()
