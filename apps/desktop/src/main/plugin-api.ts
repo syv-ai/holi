@@ -271,6 +271,7 @@ export { remoteUrl, runGit, GitHistoricalPathMissingError, type RangeFile } from
 export { gitignoreWith } from './vault/seed/core'
 export {
   absPathFor,
+  isLinked,
   listFiles,
   lockPath,
   pruneEmptiedFolder,
@@ -281,6 +282,7 @@ export {
   withFileLocks,
   writeAtomic,
 } from './vault/vault-files'
+export { appendStateFile, writeStateFile } from './vault/state-files'
 export { moveNotes } from './vault/move'
 export { completionStatuses, readVaultStatuses } from './vault/statuses'
 export { renameNote } from './vault/rename'

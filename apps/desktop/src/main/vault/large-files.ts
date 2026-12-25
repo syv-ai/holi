@@ -1,8 +1,8 @@
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { VAULT_SETTING_DEFAULTS, vaultRelPath } from '@holi/shared'
+import { VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { shellJobId, shellReadBridgeEnv } from '../bridge/env-file'
-import { writeAtomic } from './vault-files'
+import { removeStateFile, writeStateFile } from './state-files'
 
 /** @public */
 export const DEFAULT_MAX_COMMITTED_FILE_BYTES = VAULT_SETTING_DEFAULTS.maxCommittedFileBytes
@@ -36,11 +36,11 @@ export const HELD_BACK_FILE = '.holi/state/held-back.local.json'
 
 export async function writeHeldBackFile(root: string, files: HeldBackFile[]): Promise<void> {
   if (files.length === 0) {
-    await rm(join(root, HELD_BACK_FILE), { force: true })
+    await removeStateFile(root, HELD_BACK_FILE)
     return
   }
   const paths = files.map((file) => file.path).sort()
-  await writeAtomic(root, vaultRelPath(HELD_BACK_FILE), `${JSON.stringify({ paths })}\n`)
+  await writeStateFile(root, HELD_BACK_FILE, `${JSON.stringify({ paths })}\n`)
 }
 
 export async function installGitHook(

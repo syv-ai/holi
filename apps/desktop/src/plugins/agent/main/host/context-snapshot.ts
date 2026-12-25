@@ -1,5 +1,5 @@
-import { isSecretPath, vaultRelPath, type LineRange } from '@holi/shared'
-import { writeAtomic } from '../../../../main/plugin-api'
+import { isSecretPath, type LineRange } from '@holi/shared'
+import { writeStateFile } from '../../../../main/plugin-api'
 
 /** @public */
 export const CONTEXT_FILE = '.holi/state/context.local.json'
@@ -91,12 +91,14 @@ export class ContextSnapshot {
       updatedAt: new Date().toISOString(),
     }
     try {
-      await writeAtomic(
+      await writeStateFile(
         this.deps.workRoot,
-        vaultRelPath(CONTEXT_FILE),
+        CONTEXT_FILE,
         `${JSON.stringify(context, null, 2)}\n`,
-        () => {
-          if (this.stopped) throw new SnapshotRevoked('context snapshot activation was cancelled')
+        {
+          assertCurrent: () => {
+            if (this.stopped) throw new SnapshotRevoked('context snapshot activation was cancelled')
+          },
         },
       )
     } catch (error) {

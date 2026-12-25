@@ -1,6 +1,6 @@
 import { SETTINGS_FILE, syncLabel, type VaultSnapshot } from '@holi/shared'
 import { taskClaim } from '@holi/shared'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GitError, openRepo } from '../src/main/git'
@@ -824,6 +824,44 @@ describe('ActiveVault — commit', () => {
         (await plainGit(origin, ['show', 'main:note.md']).catch(() => '')) === corrected.trimEnd(),
     )
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'opens and pulls when a commit brings a linked state folder, and writes nothing in it',
+    async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const elsewhere = await tmp('holi-elsewhere-')
+      const { active, dir, origin } = await vault({
+        commitQuietMs: 60_000,
+        pushQuietMs: 60_000,
+        healIntervalMs: 60_000,
+        pullIntervalMs: 60_000,
+      })
+      const peer = await makeClone(origin, 'peer')
+      await mkdir(join(peer, '.holi'), { recursive: true })
+      await symlink(elsewhere, join(peer, '.holi', 'state'))
+      await plainGit(peer, ['add', '-A'])
+      await plainGit(peer, ['commit', '-m', 'a linked folder'])
+      await plainGit(peer, ['push'])
+      await active.syncNow()
+      expect((await lstat(join(dir, '.holi', 'state'))).isSymbolicLink()).toBe(true)
+
+      await writeFile(join(dir, 'note.md'), 'a note\n')
+      expect(await active.deliverNow('note.md', async () => true)).toBe(false)
+      await active.close()
+      const reopened = await openActiveVault({
+        claims: CLAIMS,
+        remote: 'syv-ai/notes',
+        repo: openRepo(dir),
+        onSnapshot: () => {},
+        onSyncState: () => {},
+      })
+      open.push(reopened)
+      await reopened.syncNow()
+      expect(await plainGit(origin, ['show', 'main:note.md'])).toBe('a note')
+      expect(await readdir(elsewhere)).toEqual([])
+      errors.mockRestore()
+    },
+  )
 
   it('keeps a rejected follow-up commit quarantined after the first push', async () => {
     const { active, dir, origin } = await vault({

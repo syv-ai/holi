@@ -1,5 +1,4 @@
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { removeStateFile, writeStateFile } from '../vault/state-files'
 
 /** @public */
 export const BRIDGE_ENV_FILE = '.holi/state/bridge.local.env'
@@ -49,11 +48,7 @@ export function createBridgeEnv(
     queue(remote, async () => {
       const root = roots.get(remote)
       if (root === undefined) return
-      const path = join(root, BRIDGE_ENV_FILE)
-      await mkdir(dirname(path), { recursive: true })
-      const tmp = `${path}.${process.pid}.tmp`
-      await writeFile(tmp, bridgeEnvText(merged(remote)), { mode: 0o600 })
-      await rename(tmp, path)
+      await writeStateFile(root, BRIDGE_ENV_FILE, bridgeEnvText(merged(remote)), { mode: 0o600 })
     })
 
   return {
@@ -81,7 +76,9 @@ export function createBridgeEnv(
       const root = roots.get(remote)
       roots.delete(remote)
       if (root === undefined) return Promise.resolve()
-      return queue(remote, () => rm(join(root, BRIDGE_ENV_FILE), { force: true }))
+      return queue(remote, async () => {
+        await removeStateFile(root, BRIDGE_ENV_FILE)
+      })
     },
   }
 }

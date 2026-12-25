@@ -4,9 +4,8 @@ import {
   MACHINE_STATE_DIR,
   SCRATCHPAD_PATH,
   syncLabel,
-  vaultRelPath,
 } from '@holi/shared'
-import { readFile, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
@@ -23,18 +22,13 @@ import { readMaxCommittedFileBytes } from './vault-settings'
 import type { VaultRegistry } from './registry'
 import { scanVault, type ScanClaim } from './vault-store'
 import { watchVault, type VaultWatcher } from './watcher'
-import { writeAtomic } from './vault-files'
+import { readStateFile, writeStateFile } from './state-files'
 
 const DELIVERY_RESERVATIONS_FILE = '.holi/state/delivery-reservations.local.json'
 
 async function readDeliveryReservations(root: string): Promise<Set<string>> {
-  let text: string
-  try {
-    text = await readFile(join(root, DELIVERY_RESERVATIONS_FILE), 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Set()
-    throw error
-  }
+  const text = await readStateFile(root, DELIVERY_RESERVATIONS_FILE)
+  if (text === null) return new Set()
   const parsed: unknown = JSON.parse(text)
   if (
     typeof parsed !== 'object' ||
@@ -179,11 +173,12 @@ export async function openActiveVault(args: {
   const rejectedDeliveries = await readDeliveryReservations(root)
   let reservationWriteFailed = false
   async function persistReservations(): Promise<void> {
-    await writeAtomic(
+    const written = await writeStateFile(
       root,
-      vaultRelPath(DELIVERY_RESERVATIONS_FILE),
+      DELIVERY_RESERVATIONS_FILE,
       JSON.stringify({ paths: [...rejectedDeliveries].sort() }),
     )
+    if (!written) throw new Error('the delivery reservations are behind a link')
   }
   let maxCommittedFileBytes = await readMaxCommittedFileBytes(root)
   let heldBack: HeldBackFile[] = []
