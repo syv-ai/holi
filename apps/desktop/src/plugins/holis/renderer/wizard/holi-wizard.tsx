@@ -2,6 +2,7 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import { ArrowLeft, Sparkles, X } from 'lucide-react'
 import { useState } from 'react'
 import { useHasCapability, toast } from '@/plugin-api'
+import { useAgentRun } from '../agent-run-cap'
 import { createHoliAtom, holisAtom, holiWizardAtom } from '../state'
 import { initialDraft, stepProblem, toHabit, toHoliDraft, type WizardDraft } from './draft'
 import { DoesStep } from './does-step'
@@ -57,9 +58,9 @@ const STEPS: readonly StepMeta[] = [
   {
     id: 'may',
     label: 'What it may do',
-    blurb: 'Without asking you.',
-    title: 'What it may do without asking',
-    description: 'Claude Code permission rules, named by folder. Everything else asks you first.',
+    blurb: 'Its rules.',
+    title: 'What it may do',
+    description: 'Claude Code permission rules, named by folder.',
   },
   {
     id: 'habit',
@@ -95,6 +96,7 @@ function Wizard({
   const close = useSetAtom(holiWizardAtom)
   const create = useSetAtom(createHoliAtom)
   const habits = useHasCapability('schedules.save')
+  const agentRun = useAgentRun()
   const steps = STEPS.filter((s) =>
     mode === 'learn' ? EXPLAINING.includes(s.id) : s.id !== 'habit' || habits,
   )
@@ -179,13 +181,15 @@ function Wizard({
               >
                 <div className="flex flex-col gap-8">
                   <StepHeading title={meta.title} description={meta.description} />
-                  {meta.id === 'what' && <WhatStep />}
-                  {meta.id === 'work' && <WorkStep />}
+                  {meta.id === 'what' && <WhatStep agentRun={agentRun} />}
+                  {meta.id === 'work' && <WorkStep agentRun={agentRun} />}
                   {meta.id === 'who' && <WhoStep draft={draft} set={set} />}
                   {meta.id === 'does' && <DoesStep draft={draft} set={set} />}
-                  {meta.id === 'may' && <MayStep draft={draft} set={set} />}
+                  {meta.id === 'may' && <MayStep draft={draft} set={set} agentRun={agentRun} />}
                   {meta.id === 'habit' && <HabitStep draft={draft} set={set} />}
-                  {meta.id === 'review' && <ReviewStep draft={draft} habits={habits} />}
+                  {meta.id === 'review' && (
+                    <ReviewStep draft={draft} habits={habits} agentRun={agentRun} />
+                  )}
                 </div>
                 <div className="mt-auto flex flex-col gap-2 pt-8">
                   {error !== null && (

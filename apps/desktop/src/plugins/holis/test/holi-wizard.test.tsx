@@ -15,6 +15,7 @@ vi.mock('../renderer/holis-cap', () => ({
 vi.mock('../renderer/habits-cap', () => ({
   habitsCap: { save: (...a: unknown[]) => save(...a) },
 }))
+vi.mock('../renderer/agent-run-cap', () => ({ useAgentRun: () => undefined }))
 vi.mock('@/lib/trpc', () => ({
   trpc: { cap: { names: { query: async () => ['schedules.save'] } } },
 }))
