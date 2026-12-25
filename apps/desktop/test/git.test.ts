@@ -760,6 +760,18 @@ describe('pull', () => {
       expect(await readFile(join(ours, 'shut/a.md'), 'utf8')).toContain('ours')
     })
 
+    it('leaves a merge somebody opened meanwhile as it is', async () => {
+      const { ours, repo } = await stoppedWithoutRoom()
+      await rm(join(ours, '.git', 'full'))
+      await plainGit(ours, ['merge', '--no-commit', '--no-ff', 'origin/main'])
+      const staged = await plainGit(ours, ['ls-files', '-s'])
+
+      await expect(repo.pull()).rejects.toThrow()
+
+      expect(await plainGit(ours, ['ls-files', '-s'])).toBe(staged)
+      await expect(readFile(join(ours, 'a.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+
     it('refuses to commit even one named file until it could give everything back', async () => {
       const { ours, repo } = await stoppedWithoutRoom()
       await writeFile(join(ours, 'named.md'), 'named\n')
