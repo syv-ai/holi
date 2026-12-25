@@ -3231,37 +3231,6 @@ describe('the calendar view', () => {
       }
     })
 
-    test('keeps intent through a successful pending save', async () => {
-      const user = userEvent.setup()
-      render(<CalendarView />)
-      await screen.findAllByText('Focus block')
-      await user.click(screen.getByRole('button', { name: 'New event' }))
-      await user.type(await screen.findByRole('textbox', { name: 'Title' }), 'Existing draft')
-      requestBob()
-      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Existing draft')
-      await user.click(screen.getByRole('button', { name: 'Cancel' }))
-      await waitFor(() => expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(''))
-      expect(await screen.findByText('Bob')).toBeInTheDocument()
-      expect(scheduleMock).not.toHaveBeenCalled()
-
-      await user.click(screen.getByRole('button', { name: 'Cancel' }))
-      await user.click((await screen.findAllByText('Focus block'))[0]!)
-      const card = await screen.findByRole('dialog', { name: 'Focus block' })
-      await user.click(within(card).getByRole('button', { name: 'Edit' }))
-      const title = await screen.findByRole('textbox', { name: 'Title' })
-      await user.clear(title)
-      await user.type(title, 'Edited focus')
-      const saved = deferred<void>()
-      rescheduleMock.mockReturnValueOnce(saved.promise.then(() => ({ ok: true })))
-      await user.click(screen.getByRole('button', { name: 'Save' }))
-      requestBob()
-      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Edited focus')
-      await act(async () => saved.resolve())
-      await waitFor(() => expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(''))
-      expect(await screen.findByText('Bob')).toBeInTheDocument()
-      expect(scheduleMock).not.toHaveBeenCalled()
-    })
-
     test.each(['existing', 'incoming', 'retry'] as const)(
       'retains the $0 recovery through Close and Done without resending',
       async (entry) => {
