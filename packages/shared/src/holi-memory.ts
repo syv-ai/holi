@@ -136,7 +136,7 @@ export function memoryEntry(fact: string, date: string, until?: string): string 
 }
 
 function lines(text: string): string[] {
-  return text.trim() === '' ? [] : text.replace(/\s+$/, '').split('\n')
+  return text.trim() === '' ? [] : text.trimEnd().split('\n')
 }
 
 function join(list: readonly string[]): string {
