@@ -257,6 +257,21 @@ describe('while the default agent is unknown', () => {
     expect(launched).toMatchObject([{ provider: 'claude' }])
   })
 
+  it('an approved automation is told apart, and can be turned off', async () => {
+    await writeSchedule('inbox.local.md', 'cron: 0 11 * * *')
+    await writeSchedule('off.local.md', 'cron: 0 11 * * *')
+    await scheduler.enable(vault(), 'inbox')
+    unknown = true
+    expect(await listed(scheduler.list(vault()))).toMatchObject([
+      { slug: 'inbox', waiting: true },
+      { slug: 'off', status: 'invalid' },
+    ])
+    expect((await listed(scheduler.list(vault())))[1]!.waiting).toBeUndefined()
+    expect((await scheduler.disable(vault(), 'inbox')).waiting).toBeUndefined()
+    unknown = false
+    expect((await listed(scheduler.list(vault())))[0]!.status).toBe('off')
+  })
+
   it('mail held for an automation is kept', async () => {
     await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
     await scheduler.enable(vault(), 'inbox')

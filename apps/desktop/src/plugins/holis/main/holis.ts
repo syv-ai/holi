@@ -80,6 +80,7 @@ export interface HoliSummary {
   name: string
   status: HoliStatus
   provider?: AgentProviderId
+  agentUnknown?: string
   reachesCommands?: boolean
   error?: string
   link?: true
@@ -588,7 +589,9 @@ export function createHolis(deps: HolisDeps): Holis {
       allow: def.allow,
       soul: soulOf(ok),
       unknownKeys: def.unknownKeys,
-      ...('unknown' in agent ? {} : { fingerprint: fingerprintOf(ok, agent.provider) }),
+      ...('unknown' in agent
+        ? { agentUnknown: agent.unknown }
+        : { fingerprint: fingerprintOf(ok, agent.provider) }),
     }
   }
 

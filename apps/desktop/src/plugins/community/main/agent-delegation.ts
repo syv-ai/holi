@@ -12,6 +12,7 @@ export interface AgentDelegationGrant {
   provider: string
   token: string
   approved: boolean
+  kept?: true
   error?: string
   refused?: true
 }
@@ -24,13 +25,17 @@ export type DelegatedRun = { prompt: string; name: string } & (
   | { provider: 'codex'; allow: string[] }
   | { provider: 'pi' }
 )
+interface PluginSnapshot {
+  source: unknown
+  manifest: unknown
+  pin: unknown
+  allow: string[]
+}
 export interface AgentDelegationDeps {
   userData: string
   root: string
   remote: string
-  snapshot(
-    id: string,
-  ): Promise<{ source: unknown; manifest: unknown; pin: unknown; allow: string[] } | null>
+  snapshot(id: string): Promise<PluginSnapshot | null>
   provider(root: string): Promise<string>
   launch(
     owner: string,
@@ -43,7 +48,8 @@ export interface AgentDelegationDeps {
   ): { url: string; token: string; dispose(): void }
 }
 
-const supported = (provider: string) => ['claude', 'pi', 'codex'].includes(provider)
+const SUPPORTED = ['claude', 'pi', 'codex']
+const supported = (provider: string) => SUPPORTED.includes(provider)
 function delegatedRun(
   provider: string,
   allow: string[],
@@ -114,9 +120,27 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     }
   >()
   let closed = false
+  const keptWhileUnknown = new Set<string>()
   const generations = new Map<string, number>()
   const generationFor = (id: string) => generations.get(id) ?? 0
   const invalidate = (id: string) => generations.set(id, generationFor(id) + 1)
+  const fingerprintOn = (provider: string, { source, manifest, pin, allow }: PluginSnapshot) =>
+    createHash('sha256')
+      .update(stable([deps.root, deps.remote, source, manifest, pin, allow, provider]))
+      .digest('hex')
+  const grantStands = async (id: string) => {
+    const snap = await deps.snapshot(id)
+    const stored = (await file.read())[keyFor(id)]
+    return (
+      snap !== null &&
+      SUPPORTED.some((provider) => fingerprintOn(provider, snap) === stored?.fingerprint)
+    )
+  }
+  const keepWhileUnknown = async (id: string) => {
+    const stands = await grantStands(id)
+    if (stands) keptWhileUnknown.add(id)
+    return stands
+  }
   const inspect = async (id: string) => {
     const snap = await deps.snapshot(id)
     if (!snap) return null
@@ -131,19 +155,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       }
     return {
       ok: true as const,
-      value: createHash('sha256')
-        .update(
-          stable([
-            deps.root,
-            deps.remote,
-            snap.source,
-            snap.manifest,
-            snap.pin,
-            snap.allow,
-            provider,
-          ]),
-        )
-        .digest('hex'),
+      value: fingerprintOn(provider, snap),
       provider,
       allow: rules.allow,
     }
@@ -234,8 +246,16 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     })
     if (closed || generation !== generationFor(id))
       return { provider: '', token: '', approved: false, error: 'Plugin is not authorized to run.' }
-    if (inspected instanceof DefaultAgentUnknownError)
-      return { provider: '', token: '', approved: false, error: inspected.message }
+    if (inspected instanceof DefaultAgentUnknownError) {
+      const kept = await keepWhileUnknown(id)
+      return {
+        provider: '',
+        token: '',
+        approved: false,
+        error: inspected.message,
+        ...(kept ? { kept } : {}),
+      }
+    }
     if (inspected !== null && !inspected.ok)
       return {
         provider: inspected.provider,
@@ -341,6 +361,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
   }
   const revoke = async (id: string) => {
     invalidate(id)
+    keptWhileUnknown.delete(id)
     const state = states.get(id)
     if (state) {
       state.revoked = true
@@ -363,7 +384,11 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       },
     )
   const reconcile = async () => {
-    if (!(await agentKnown())) return
+    const known = await agentKnown()
+    for (const id of new Set([...keptWhileUnknown, ...(known ? [] : states.keys())]))
+      if (!(await grantStands(id))) await revoke(id)
+    if (!known) return
+    keptWhileUnknown.clear()
     for (const [id, state] of states) {
       const current = await fingerprint(id)
       const persisted = (await file.read())[keyFor(id)]
@@ -393,7 +418,10 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     return persisted?.fingerprint === current.value && persisted.nonce ? current.value : ''
   }
   const environment = async (id: string) => {
-    if (!(await agentKnown())) return { env: {}, dispose() {} }
+    if (!(await agentKnown())) {
+      await keepWhileUnknown(id)
+      return { env: {}, dispose() {} }
+    }
     await reconcile()
     const state = await active(id)
     if (!state || closed) return { env: {}, dispose() {} }

@@ -136,24 +136,8 @@ export function createMailLabelClassifier(deps: MailLabelClassifierDeps) {
     if (!binding || !live()) return
     const current = () => live() && binding.isCurrent()
     const preferences = await deps.labels.preferences(connectionId)
-    const provider = await deps.provider()
-    const eligible = preferences.automatic && preferences.enabled.length > 0
-    const valid = async () => {
-      if (!current()) return false
-      const fresh = await deps.labels.preferences(connectionId)
-      const freshProvider = await deps.provider()
-      const rebound = await deps.bind(connectionId)
-      return (
-        current() &&
-        rebound?.revision === binding.revision &&
-        rebound.isCurrent() &&
-        fresh.classificationRevision === preferences.classificationRevision &&
-        freshProvider === provider &&
-        eligible
-      )
-    }
     const state = await deps.state.read(connectionId)
-    if (!eligible) {
+    if (!preferences.automatic || preferences.enabled.length === 0) {
       if (current())
         await deps.state.update(
           (s) => {
@@ -166,6 +150,20 @@ export function createMailLabelClassifier(deps: MailLabelClassifierDeps) {
           current,
         )
       return
+    }
+    const provider = await deps.provider()
+    const valid = async () => {
+      if (!current()) return false
+      const fresh = await deps.labels.preferences(connectionId)
+      const freshProvider = await deps.provider()
+      const rebound = await deps.bind(connectionId)
+      return (
+        current() &&
+        rebound?.revision === binding.revision &&
+        rebound.isCurrent() &&
+        fresh.classificationRevision === preferences.classificationRevision &&
+        freshProvider === provider
+      )
     }
     const baseline = async (enabledAt: number) => {
       const profile = await binding.api.get<{ historyId?: string }>(`${BASE}/profile`)

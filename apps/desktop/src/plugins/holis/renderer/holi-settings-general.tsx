@@ -185,7 +185,7 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
               ? 'Approved here: sends run at once.'
               : holi.status === 'changed'
                 ? 'Changed since you approved it here.'
-                : 'Not approved here yet.'
+                : (holi.agentUnknown ?? 'Not approved here yet.')
           }
           control={
             holi.status === 'approved' || holi.status === 'invalid' ? undefined : (

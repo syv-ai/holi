@@ -1,5 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { SETTINGS_LOCAL_FILE } from '@holi/shared'
 import { A, B, rig, adapters, deferred } from './activation-fixture'
 
 import { describe, expect, it, vi } from 'vitest'
@@ -161,6 +162,26 @@ describe("an automation's Holi run", () => {
     await expect(remember(other.id)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     expect(await readFile(join(roots[A], other.dir, 'MEMORY.md'), 'utf8')).toBe('')
     await remember(scout.id)
+  })
+})
+
+describe('a broken settings file on this machine', () => {
+  it('keeps an automation approved for Claude Code from running', async () => {
+    const { enter, call, roots } = await rig(undefined, undefined, true)
+    await enter(A)
+    const saved = (await call(A, 'schedules.save', {
+      draft: { name: 'Inbox', crons: ['0 * * * *'], prompt: 'Read notes.', allow: ['Read'] },
+    })) as { path: string; fingerprint: string }
+    await call(A, 'schedules.enable', { schedule: saved.path, fingerprint: saved.fingerprint })
+    const file = join(roots[A], SETTINGS_LOCAL_FILE)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, 'agentProvider: codex\n- half a line: [\n')
+    await expect(call(A, 'schedules.run', { schedule: saved.path })).rejects.toThrow()
+    expect(adapters.run.mock.calls.filter(([, args]) => args.includes('--bg'))).toEqual([])
+    await writeFile(file, 'agentProvider: claude\n')
+    expect(await call(A, 'schedules.run', { schedule: saved.path })).toMatchObject({
+      outcome: 'started',
+    })
   })
 })
 

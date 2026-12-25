@@ -168,7 +168,7 @@ export function AutomationEditor({
           schedule: saved.path,
           fingerprint: saved.fingerprint,
         })
-      } else if (!draft.active && saved.status === 'on') {
+      } else if (!draft.active && (saved.status === 'on' || saved.waiting)) {
         await schedulesCap.disable(remote!, { schedule: saved.path })
       }
       select(saved.path)
@@ -246,9 +246,11 @@ export function AutomationEditor({
           <span>
             {summary?.status === 'changed' && !dirty
               ? 'Changed: turn it on again to approve'
-              : draft.active
-                ? 'Active'
-                : 'Inactive'}
+              : !draft.active
+                ? 'Inactive'
+                : summary?.waiting
+                  ? 'On, waiting'
+                  : 'Active'}
           </span>
           <span aria-hidden="true" className="ms-2 h-3 w-px bg-divider" />
           <HoliPicker

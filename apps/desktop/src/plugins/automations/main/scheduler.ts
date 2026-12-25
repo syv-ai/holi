@@ -135,6 +135,7 @@ export interface ScheduleSummary {
   local: boolean
   name: string
   status: ScheduleStatus
+  waiting?: true
   error?: string
   when?: string
   crons?: string[]
@@ -726,6 +727,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       slug: scheduleSlug(entry.path),
       local: entry.path.includes('.local.'),
       status,
+      ...(entry.agentUnknown === undefined || state?.approved === undefined
+        ? {}
+        : { waiting: true as const }),
       runs,
       ...(state?.lastRun === undefined ? {} : { lastRun: state.lastRun }),
       ...(session === undefined ? {} : { live: { id: session.id, state: session.state } }),

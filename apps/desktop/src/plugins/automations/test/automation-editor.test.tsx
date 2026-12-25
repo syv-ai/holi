@@ -355,3 +355,15 @@ test('watching an owned connection does not require missing outgoing scopes', as
   expect(savedDraft().on[0].account).toBe('account-b')
   expect(savedDraft().allow).toEqual(['Bash(holi google read:*)'])
 })
+
+test('an approved automation that waits for the default agent shows on, and turns off', async () => {
+  const { fingerprint: _none, ...rest } = SUMMARY
+  const summary: ScheduleSummary = { ...rest, status: 'invalid', error: 'Unknown', waiting: true }
+  setup(summary, draftOf(summary).active)
+  const active = screen.getByRole('switch', { name: 'Active on this machine' })
+  expect(active).toBeChecked()
+  await userEvent.setup().click(active)
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.disable' })),
+  )
+})

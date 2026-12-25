@@ -32,6 +32,7 @@ describe("this machine's default agent", () => {
     ['files that do not name one', '# none\n', '', VAULT_SETTING_DEFAULTS.agentProvider],
     ["this machine's choice", 'agentProvider: pi', 'agentProvider: codex', 'codex'],
     ["the vault's choice", 'agentProvider: pi', 'editorFont: mono', 'pi'],
+    ['a blank value, which names none', 'agentProvider: pi', 'agentProvider:', 'pi'],
     ["this machine's choice over a broken vault file", BROKEN, 'agentProvider: codex', 'codex'],
     ['an agent this machine may not have', null, 'agentProvider: gone', 'gone'],
   ])('is read from %s', async (_what, app, local, agent) => {

@@ -187,7 +187,7 @@ function resolveAppSettingsLayers(
   committedJson: SettingsText,
   localJson: SettingsText,
 ): NonNullable<ResolvedVaultSettings['appSettingsLayers']> {
-  const files = [parseFile(committedJson).data, parseFile(localJson).data] as const
+  const files = [parseAppFile(committedJson).data, parseAppFile(localJson).data] as const
   const answers: [Record<string, unknown>, Record<string, unknown>] = [{}, {}]
   const sources: Record<string, SettingTarget | 'default'> = {}
 
@@ -293,6 +293,12 @@ function parseFile(text: SettingsText): ParsedFile {
   }
 }
 
+function parseAppFile(text: SettingsText): ParsedFile {
+  const { data, readable } = parseFile(text)
+  const { agentProvider, ...rest } = data
+  return { data: agentProvider === null ? rest : data, readable }
+}
+
 export function localFaultMessage(fault: LocalSettingsFault): string {
   return fault === 'unreadable'
     ? `Holi cannot read ${SETTINGS_LOCAL_FILE}, so it does not know whether your new files start local. Correct the file by hand, or delete it, which resets every setting you overrode on this machine.`
@@ -347,8 +353,8 @@ export function resolveAppSettings(
   committedJson: SettingsText,
   localJson: SettingsText,
 ): ResolvedAppSettings {
-  const local = parseFile(localJson)
-  const committed = parseFile(committedJson)
+  const local = parseAppFile(localJson)
+  const committed = parseAppFile(committedJson)
   const files = [committed.data, local.data]
   const warnings: string[] = []
   const out: Record<string, unknown> = {}

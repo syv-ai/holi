@@ -244,8 +244,10 @@ asks main for the default as it starts (`agent.default`) and names that agent.
 when `app.local.yaml` cannot be read or its `agentProvider` is not an agent's id, and likewise for
 `app.yaml` when this machine names no agent. The Agents card shows the same sentence and marks no
 agent as the default. An agent picked in the + menu still starts. Meanwhile automations and Holis
-show the sentence and do not run, approvals are kept as they are, and a community plugin's agent
-access is off but not withdrawn. A file that is missing or names no agent is no fault.
+show the sentence and do not run, and approvals are kept as they are; an approved automation can be
+turned off. A community plugin's agent access is off but kept, unless the plugin is turned off,
+removed or changed ([community plugins](community-plugins.md#delegating-agent-runs)). A file that is
+missing, or names no agent (a blank `agentProvider:` too), is no fault.
 
 A Pi terminal or RPC run is given the vault's `.claude/skills/` with `--skill`, except a run with no tools and a fenced session ([agent config](agent-config.md)). Pi's runs use the person's
 normal filesystem permissions, without a sandbox or per-tool approval prompts; their configured

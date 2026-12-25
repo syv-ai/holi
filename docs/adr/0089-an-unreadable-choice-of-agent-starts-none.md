@@ -1,6 +1,6 @@
 # 0089: An unreadable choice of agent starts none
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-25
 
 ## Context
@@ -37,13 +37,15 @@ the file that would answer cannot be opened, does not parse, or names something 
 agent's id. Files are asked in order: this machine's, then the vault's. A vault file that cannot be
 read does not matter when this machine names its agent.
 
-A missing file, an empty one and one that does not name an agent are absent, as before: the next
-file answers, then Claude Code. A well-formed id of an agent this machine does not have is a known
-choice, and is refused where it would start.
+A missing file, an empty one and one that does not name an agent, which includes a blank
+`agentProvider:`, are absent: the next file answers, then Claude Code. A well-formed id of an agent
+this machine does not have is a known choice, and is refused where it would start.
 
 Naming an agent does not read the default, so an agent a person picks starts.
 
-An approval is neither used nor withdrawn while the default is unknown.
+An approval is not used while the default is unknown, and not withdrawn for that reason. What needs
+no agent to decide still counts: a community plugin that is turned off, removed or changed loses its
+agent access and its runs stop, and a person can revoke it or turn an automation off.
 
 ## Consequences
 
