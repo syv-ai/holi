@@ -55,7 +55,10 @@ export function gitignoreWith(
   return `${base}\n${header}\n${missing.join('\n')}\n`
 }
 
-function vaultGitignore(existing: string | null, fragments: readonly string[]): string | null {
+export function vaultGitignore(
+  existing: string | null,
+  fragments: readonly string[] = [],
+): string | null {
   const local = gitignoreWith(existing, [...LOCAL_ONLY_IGNORE_LINES, TMP_IGNORE_LINE, ...fragments])
   return gitignoreWith(local ?? existing, OS_JUNK_FILES, OS_JUNK_HEADER) ?? local
 }

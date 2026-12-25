@@ -1,14 +1,21 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { lstat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { SCRATCHPAD_PATH, vaultRelPath, VAULT_MARKER_FILE } from '@holi/shared'
-import { writeAtomic } from '../vault-files'
+import { readIfPresent, writeAtomic } from '../vault-files'
+import { GITIGNORE } from './core'
 import { readSeedState, recordPlugins, recordRelease, recordSeeded } from './state'
 import type { SeedContribution, SeedResult } from './types'
 
 const exists = async (root: string, rel: string): Promise<boolean> =>
-  readFile(join(root, rel)).then(
+  lstat(join(root, rel)).then(
     () => true,
     (error: NodeJS.ErrnoException) => error.code !== 'ENOENT' && error.code !== 'ENOTDIR',
+  )
+
+const isLink = (root: string, rel: string): Promise<boolean> =>
+  lstat(join(root, rel)).then(
+    (entry) => entry.isSymbolicLink(),
+    () => false,
   )
 
 function tables(contributions: readonly SeedContribution[]) {
@@ -73,17 +80,32 @@ export function shippedFiles(contributions: readonly SeedContribution[]): [strin
   return tables(contributions).shipped.map(([rel, content]) => [rel, content])
 }
 
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+async function readText(root: string, rel: string): Promise<string | null> {
+  if (rel === GITIGNORE && (await isLink(root, rel)))
+    throw new Error(`${rel} is a link, which git does not follow`)
+  const bytes = await readIfPresent(root, vaultRelPath(rel))
+  return bytes === null ? null : utf8.decode(bytes)
+}
+
 export async function runMerges(
   root: string,
   contributions: readonly SeedContribution[],
   pending: ReadonlySet<string> = new Set(),
 ): Promise<string[]> {
   const written: string[] = []
-  const has = async (rel: string) => pending.has(rel) || (await exists(root, rel))
-  const read = (rel: string) => readFile(join(root, rel), 'utf8').catch(() => null)
+  const read = (rel: string) => readText(root, rel).catch(() => null)
+  const has = async (rel: string) => pending.has(rel) || (await read(rel)) !== null
   for (const [rel, merge] of tables(contributions).merged) {
     const fragments = contributions.flatMap((c) => c.fragments?.[rel] ?? [])
-    const onDisk = await readFile(join(root, rel), 'utf8').catch(() => null)
+    let onDisk: string | null
+    try {
+      onDisk = await readText(root, rel)
+    } catch (error) {
+      console.error(`[seed] ${rel} could not be read and is left as it is:`, error)
+      continue
+    }
     const next = await merge(onDisk, fragments, has, read)
     if (next === null) continue
     await writeAtomic(root, vaultRelPath(rel), next)
