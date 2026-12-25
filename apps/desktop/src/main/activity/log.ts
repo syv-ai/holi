@@ -142,9 +142,11 @@ export function errorText(err: unknown): string {
 export function errorLine(err: unknown): string {
   const lines = scrubSecrets(stripVTControlCharacters(errorText(err)))
     .split('\n')
-    .map((line) => line.trim())
+    .map((line) => line.trim().split('\r').at(-1)!)
+    .map((line) => line.replace(/[\s\p{Cc}]+/gu, ' ').trim())
+    .map((line) => line.replace(/^(fatal|error):\s*/i, ''))
     .filter((line) => line !== '')
   const line = lines.find((l) => !/^(warning|hint):/i.test(l)) ?? lines[0] ?? ''
-  const said = line.replace(/^(fatal|error):\s*/i, '').replace(/[:.]$/, '')
+  const said = line.replace(/[:.]$/, '')
   return said.length > MAX_ERROR_LINE ? `${said.slice(0, MAX_ERROR_LINE)}…` : said
 }
