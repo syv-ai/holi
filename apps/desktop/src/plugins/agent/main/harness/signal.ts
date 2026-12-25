@@ -19,7 +19,7 @@ export const SIGNAL_SCRIPT = [
   `case "$kind" in turn-end|status) shift ;; *) echo '${USAGE}' >&2; exit 2 ;; esac`,
   `case "\${${SESSION_ENV}:-}" in p*) ;; *) exit 0 ;; esac`,
   `case "$${SESSION_ENV}" in *[!0-9a-fp]*) exit 0 ;; esac`,
-  ...shellReadBridgeEnv(['HOLI_BRIDGE_PORT', 'HOLI_BRIDGE_TOKEN']),
+  ...shellReadBridgeEnv(['HOLI_BRIDGE_PORT', 'HOLI_BRIDGE_TOKEN'], { refuseLinks: true }),
   '[ -n "$HOLI_BRIDGE_PORT" ] && [ -n "$HOLI_BRIDGE_TOKEN" ] || exit 0',
   'n=$#',
   'while [ "$n" -gt 0 ]; do set -- "$@" --data-urlencode "arg=$1"; shift; n=$((n - 1)); done',

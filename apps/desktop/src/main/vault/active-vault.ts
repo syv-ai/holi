@@ -172,13 +172,19 @@ export async function openActiveVault(args: {
   }
   const rejectedDeliveries = await readDeliveryReservations(root)
   let reservationWriteFailed = false
+  function reservationsFailed(what: string, error: unknown): void {
+    reservationWriteFailed = true
+    console.error(`[vault] delivery reservation ${what} failed:`, error)
+    log('sync', 'error', 'Pushes wait until the vault is opened again', errorText(error))
+  }
   async function persistReservations(): Promise<void> {
     const written = await writeStateFile(
       root,
       DELIVERY_RESERVATIONS_FILE,
       JSON.stringify({ paths: [...rejectedDeliveries].sort() }),
     )
-    if (!written) throw new Error('the delivery reservations are behind a link')
+    if (!written)
+      throw new Error(`${DELIVERY_RESERVATIONS_FILE} is a link, or is in a linked folder`)
   }
   let maxCommittedFileBytes = await readMaxCommittedFileBytes(root)
   let heldBack: HeldBackFile[] = []
@@ -190,10 +196,11 @@ export async function openActiveVault(args: {
       .join('\\0')
     if (key === heldBackWritten) return
     heldBackWritten = key
-    await writeHeldBackFile(root, heldBack).catch((err) => {
-      heldBackWritten = null
+    const written = await writeHeldBackFile(root, heldBack).catch((err) => {
       console.error('[vault] held-back list write failed:', err)
+      return false
     })
+    if (!written) heldBackWritten = null
   }
   await installGitHook(root, maxCommittedFileBytes).catch((err) =>
     console.error('[vault] pre-commit hook install failed:', err),
@@ -886,8 +893,7 @@ export async function openActiveVault(args: {
           try {
             await persistReservations()
           } catch (error) {
-            reservationWriteFailed = true
-            console.error('[vault] delivery reservation write failed:', error)
+            reservationsFailed('write', error)
             return false
           }
           if (pushTimer !== null) clearTimeout(pushTimer)
@@ -915,8 +921,7 @@ export async function openActiveVault(args: {
               await persistReservations()
             } catch (error) {
               rejectedDeliveries.add(path)
-              reservationWriteFailed = true
-              console.error('[vault] delivery reservation clear failed:', error)
+              reservationsFailed('clear', error)
             }
             return false
           }
@@ -935,8 +940,7 @@ export async function openActiveVault(args: {
             await persistReservations()
           } catch (error) {
             rejectedDeliveries.add(path)
-            reservationWriteFailed = true
-            console.error('[vault] delivery reservation clear failed:', error)
+            reservationsFailed('clear', error)
             return false
           }
           schedulePush()

@@ -34,13 +34,10 @@ export function partitionBySize(
 /** @public */
 export const HELD_BACK_FILE = '.holi/state/held-back.local.json'
 
-export async function writeHeldBackFile(root: string, files: HeldBackFile[]): Promise<void> {
-  if (files.length === 0) {
-    await removeStateFile(root, HELD_BACK_FILE)
-    return
-  }
+export async function writeHeldBackFile(root: string, files: HeldBackFile[]): Promise<boolean> {
+  if (files.length === 0) return removeStateFile(root, HELD_BACK_FILE)
   const paths = files.map((file) => file.path).sort()
-  await writeStateFile(root, HELD_BACK_FILE, `${JSON.stringify({ paths })}\n`)
+  return writeStateFile(root, HELD_BACK_FILE, `${JSON.stringify({ paths })}\n`)
 }
 
 export async function installGitHook(
@@ -82,7 +79,7 @@ fi
 # Holi is found the way every command in a vault finds it: the vault's
 # .holi/state/bridge.local.env, read key by key, never sourced. Git runs this
 # at the top of the clone.
-${shellReadBridgeEnv(['HOLI_BRIDGE_PORT', 'HOLI_BRIDGE_TOKEN']).join('\n')}
+${shellReadBridgeEnv(['HOLI_BRIDGE_PORT', 'HOLI_BRIDGE_TOKEN'], { refuseLinks: true }).join('\n')}
 if [ -n "$HOLI_BRIDGE_PORT" ] && [ -n "$HOLI_BRIDGE_TOKEN" ]; then
   # A commit an agent session made names the session (its job id), so what
   # the transforms say goes back to it.

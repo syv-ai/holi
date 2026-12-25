@@ -1,8 +1,20 @@
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BRIDGE_ENV_FILE, createBridgeEnv } from '../src/main/bridge/env-file'
+import { BRIDGE_ENV_FILE, createBridgeEnv, shellReadBridgeEnv } from '../src/main/bridge/env-file'
 import { appendHookLog, HOOKS_LOG_FILE, readHookLog } from '../src/main/vault/hooks/log'
 import { HELD_BACK_FILE, writeHeldBackFile } from '../src/main/vault/large-files'
 import { OUT_DIR, writeOut } from '../src/main/vault/out-files'
@@ -105,6 +117,28 @@ describe.skipIf(process.platform === 'win32')('a link among the machine files', 
     await symlink(join(elsewhere, 'target'), join(root, HOOKS_LOG_FILE))
     expect(await readHookLog(root)).toBe('')
   })
+
+  it.each([undefined, BRIDGE_ENV_FILE, dirname(BRIDGE_ENV_FILE), '.holi'])(
+    "Holi's own scripts read the bridge file only where it is not linked (%s)",
+    async (linked) => {
+      const file = join(root, BRIDGE_ENV_FILE)
+      await mkdir(dirname(file), { recursive: true })
+      await writeFile(join(root, '.holi/vault'), '')
+      await writeFile(file, 'HOLI_BRIDGE_PORT=1234\n')
+      if (linked !== undefined) {
+        await rename(join(root, linked), join(elsewhere, 'moved'))
+        await symlink(join(elsewhere, 'moved'), join(root, linked))
+      }
+      const read = [
+        ...shellReadBridgeEnv(['HOLI_BRIDGE_PORT'], { refuseLinks: true }),
+        'printf %s "$HOLI_BRIDGE_PORT"',
+      ]
+      const { stdout } = await promisify(execFile)('/bin/sh', ['-c', read.join('\n')], {
+        cwd: root,
+      })
+      expect(stdout).toBe(linked === undefined ? '1234' : '')
+    },
+  )
 
   it('sweeps no work log in a linked folder', async () => {
     await mkdir(join(elsewhere, 'log'))

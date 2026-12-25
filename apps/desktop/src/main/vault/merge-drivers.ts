@@ -38,7 +38,7 @@ const SCRIPT = `#!/bin/sh
 base="$1"; ours="$2"; theirs="$3"; route="$4"
 # Holi is found the way every command in a vault finds it: the vault's
 # .holi/state/bridge.local.env, read key by key, never sourced.
-${shellReadBridgeEnv(['HOLI_BRIDGE_PORT', 'HOLI_BRIDGE_TOKEN']).join('\n')}
+${shellReadBridgeEnv(['HOLI_BRIDGE_PORT', 'HOLI_BRIDGE_TOKEN'], { refuseLinks: true }).join('\n')}
 { [ -n "$HOLI_BRIDGE_PORT" ] && [ -n "$HOLI_BRIDGE_TOKEN" ]; } || exit 1
 out=$(mktemp) || exit 1
 # --data-urlencode with @file keeps the file's bytes, newlines included.

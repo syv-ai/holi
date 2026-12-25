@@ -1,3 +1,4 @@
+import { MACHINE_STATE_DIR } from '@holi/shared'
 import { removeStateFile, writeStateFile } from '../vault/state-files'
 
 /** @public */
@@ -89,13 +90,21 @@ export function shellJobId(platform: NodeJS.Platform = process.platform): string
     : 'job=${CLAUDE_JOB_DIR##*/}'
 }
 
-export function shellReadBridgeEnv(keys: readonly string[]): string[] {
+export function shellReadBridgeEnv(
+  keys: readonly string[],
+  { refuseLinks = false }: { refuseLinks?: boolean } = {},
+): string[] {
   for (const key of keys) if (!KEY.test(key)) throw new Error(`${key} is not a HOLI_ key`)
   return [
     'holi_dir=$(pwd -P)',
     'while [ ! -f "$holi_dir/.holi/vault" ] && [ "$holi_dir" != / ]; do holi_dir=$(dirname "$holi_dir"); done',
     `holi_env="$holi_dir/${BRIDGE_ENV_FILE}"`,
     '[ -f "$holi_dir/.holi/vault" ] || holi_env=/dev/null',
+    ...(refuseLinks
+      ? [
+          `for holi_part in .holi ${MACHINE_STATE_DIR} ${BRIDGE_ENV_FILE}; do [ ! -L "$holi_dir/$holi_part" ] || holi_env=/dev/null; done`,
+        ]
+      : []),
     ...keys.flatMap((key) => [
       `${key}=$({ grep '^${key}=' "$holi_env" | head -n 1 | cut -d= -f2-; } 2>/dev/null || true)`,
       `case "$${key}" in *[!0-9a-f]*) ${key}= ;; esac`,

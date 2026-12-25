@@ -1,6 +1,6 @@
 import { SETTINGS_FILE, syncLabel, type VaultSnapshot } from '@holi/shared'
 import { taskClaim } from '@holi/shared'
-import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GitError, openRepo } from '../src/main/git'
@@ -94,6 +94,7 @@ async function preparedRepo(dir: string) {
 async function vault(
   timings?: Parameters<typeof openActiveVault>[0]['timings'],
   prepare?: (dir: string) => Promise<void>,
+  activity?: Parameters<typeof openActiveVault>[0]['activity'],
 ) {
   const origin = await makeRemote()
   const dir = await makeClone(origin)
@@ -109,6 +110,7 @@ async function vault(
     onSyncState: () => {},
     onCommitted: (paths) => committed.push(paths),
     timings,
+    ...(activity === undefined ? {} : { activity }),
   })
   open.push(active)
   return { active, snaps, dir, origin, committed }
@@ -826,38 +828,31 @@ describe('ActiveVault — commit', () => {
   })
 
   it.skipIf(process.platform === 'win32')(
-    'opens and pulls when a commit brings a linked state folder, and writes nothing in it',
+    'opens and syncs with a linked state folder, writes nothing in it and says when pushes wait',
     async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
       const elsewhere = await tmp('holi-elsewhere-')
-      const { active, dir, origin } = await vault({
-        commitQuietMs: 60_000,
-        pushQuietMs: 60_000,
-        healIntervalMs: 60_000,
-        pullIntervalMs: 60_000,
-      })
-      const peer = await makeClone(origin, 'peer')
-      await mkdir(join(peer, '.holi'), { recursive: true })
-      await symlink(elsewhere, join(peer, '.holi', 'state'))
-      await plainGit(peer, ['add', '-A'])
-      await plainGit(peer, ['commit', '-m', 'a linked folder'])
-      await plainGit(peer, ['push'])
+      const said: string[] = []
+      const { active, dir, origin } = await vault(
+        { commitQuietMs: 60_000, pushQuietMs: 60_000, healIntervalMs: 60_000 },
+        async (root) => {
+          await mkdir(join(root, '.holi'), { recursive: true })
+          await symlink(elsewhere, join(root, '.holi', 'state'))
+          await plainGit(root, ['add', '-A'])
+          await plainGit(root, ['commit', '-m', 'a linked folder'])
+          await plainGit(root, ['push'])
+        },
+        ({ level }) => said.push(level),
+      )
+      await writeFile(join(dir, 'first.md'), 'first\n')
       await active.syncNow()
-      expect((await lstat(join(dir, '.holi', 'state'))).isSymbolicLink()).toBe(true)
+      expect(await plainGit(origin, ['show', 'main:first.md'])).toBe('first')
+      expect(said).not.toContain('error')
 
       await writeFile(join(dir, 'note.md'), 'a note\n')
       expect(await active.deliverNow('note.md', async () => true)).toBe(false)
-      await active.close()
-      const reopened = await openActiveVault({
-        claims: CLAIMS,
-        remote: 'syv-ai/notes',
-        repo: openRepo(dir),
-        onSnapshot: () => {},
-        onSyncState: () => {},
-      })
-      open.push(reopened)
-      await reopened.syncNow()
-      expect(await plainGit(origin, ['show', 'main:note.md'])).toBe('a note')
+
+      expect(said).toContain('error')
       expect(await readdir(elsewhere)).toEqual([])
       errors.mockRestore()
     },
