@@ -17,8 +17,6 @@ import type { RunRecord, ScheduleSummary } from '../renderer/schedules-cap'
 
 const run = vi.hoisted(() => vi.fn())
 const status = vi.hoisted(() => vi.fn())
-const toastError = vi.hoisted(() => vi.fn())
-vi.mock('sonner', () => ({ toast: { error: toastError } }))
 vi.mock('@/lib/trpc', () => ({
   trpc: { cap: { run: { mutate: (input: unknown) => run(input) } } },
 }))
@@ -444,7 +442,7 @@ test('a delete that ends leaves the automation opened meanwhile open', async () 
 })
 
 test('a refused delete is told where the person is', async () => {
-  toastError.mockReset()
+  const toastError = vi.spyOn(toast, 'error')
   const here = await deleting()
   await act(async () => here.settle().reject(new Error('It may still be going.')))
   expect(screen.getByText('It may still be going.')).toBeInTheDocument()
@@ -454,4 +452,5 @@ test('a refused delete is told where the person is', async () => {
   left.unmount()
   await act(async () => left.settle().reject(new Error('It may still be going.')))
   expect(toastError).toHaveBeenCalledTimes(1)
+  toastError.mockRestore()
 })
