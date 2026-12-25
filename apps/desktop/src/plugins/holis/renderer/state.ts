@@ -67,6 +67,13 @@ export const holiStateAtom = atom((get) => {
   return out
 })
 
+export const holiRunsInProgressAtom = atom((get): Readonly<Record<string, number>> => {
+  const working = get(agentSessionRowsAtom).filter((s) => s.state !== 'idle')
+  return Object.fromEntries(
+    get(holisAtom).map((h) => [h.path, working.filter((s) => h.jobs?.includes(s.id)).length]),
+  )
+})
+
 export const holiAsksAtom = atom((get) => {
   const seen = get(holiSeenAtom)
   return get(holisAtom).flatMap((h) =>

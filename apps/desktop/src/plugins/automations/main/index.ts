@@ -54,6 +54,7 @@ export const automationsMain: MainPlugin = {
                 ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
               }))) as Launched,
         sessions: () => live,
+        listed: async () => (await ctx.call('agent.sessions', {})) as SessionSummary[],
         stop: async (id) => {
           if (ctx.activationSignal.aborted && !draining) await drainStarted
           return (await ctx.call('agent.stop', { id })) as Result
@@ -67,6 +68,7 @@ export const automationsMain: MainPlugin = {
           }),
       },
       emit: ctx.emit,
+      note: (message) => ctx.log('info', message),
       warn: (message) => ctx.log('warn', message),
       holi: {
         context: async (_vault, id) =>

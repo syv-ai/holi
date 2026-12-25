@@ -1,5 +1,5 @@
 import { ChildProcess } from 'node:child_process'
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -118,6 +118,7 @@ function make(
         return { ok: true, sessionId: id }
       },
       sessions: () => live,
+      listed: async () => live,
       async stop(id) {
         stopped.push(id)
         live = live.filter((s) => s.id !== id)
@@ -2046,7 +2047,9 @@ describe('a start that launched and could not be kept', () => {
       async () => {
         await neitherRecordedNorStopped()
         unwritable = false
-        await scheduler.remove(vault(), 'inbox')
+        await expect(scheduler.remove(vault(), 'inbox')).rejects.toMatchObject({
+          code: 'UNAVAILABLE',
+        })
       },
     ],
     [
@@ -2054,13 +2057,25 @@ describe('a start that launched and could not be kept', () => {
       async () => {
         await hearOneMail()
         refusingStop = true
-        duringLaunch = () => scheduler.remove(vault(), 'inbox')
+        let removal: Promise<void> | undefined
+        duringLaunch = async () => {
+          removal = scheduler.remove(vault(), 'inbox')
+          removal.catch(() => {})
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
         await check(1)
         duringLaunch = null
+        await expect(removal).rejects.toMatchObject({ code: 'UNAVAILABLE' })
       },
     ],
-  ])('is forgotten when its automation is removed %s', async (_, remove) => {
-    await remove()
+  ])('keeps its automation when that is deleted %s, until it can be stopped', async (_, refuse) => {
+    await refuse()
+    expect((await listed(scheduler.list(vault())))[0]!.runs).toMatchObject([
+      { outcome: 'started', jobId: 'job1' },
+    ])
+    refusingStop = false
+    await scheduler.remove(vault(), 'inbox')
+    expect(live).toEqual([])
     await check(1)
     await writeSchedule('inbox.local.md', MAIL)
     expect((await listed(scheduler.list(vault())))[0]!.runs).toEqual([])
@@ -2792,6 +2807,114 @@ describe('closing a run when it is done', () => {
     await scheduler.tick()
     expect(stopped).toEqual([id])
     expect((await latest()).finishedAt).toBeDefined()
+  })
+})
+
+describe('deleting an automation that has a run', () => {
+  const path = '.holi/schedules/inbox.local.md'
+  const there = async () => (await listed(scheduler.list(vault()))).length === 1
+  let answer: (id: string) => Promise<{ ok: true } | { ok: false; message: string }>
+
+  beforeEach(async () => {
+    await scheduler.dispose()
+    answer = async () => ({ ok: true })
+    scheduler = make(
+      {
+        async stop(id) {
+          stopped.push(id)
+          const result = await answer(id)
+          if (result.ok) live = live.filter((s) => s.id !== id)
+          return result
+        },
+      },
+      { stopWaitMs: 500 },
+    )
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', 'cron: "0 9 * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    await scheduler.run(vault(), 'inbox', 'ui')
+    live.push({ id: 'someone-else', name: 'Mine', state: 'working' })
+  })
+
+  it.each(['working', 'needs-you', 'idle'] as const)(
+    'stops a run that is %s and has not finished, and no other session',
+    async (state) => {
+      live = live.map((s) => (s.id === 'job1' ? { ...s, state } : s))
+      await scheduler.remove(vault(), 'inbox')
+      expect(stopped).toEqual(['job1'])
+      expect(live.map((s) => s.id)).toEqual(['someone-else'])
+      expect(await there()).toBe(false)
+      expect(workLog).toHaveLength(1)
+      expect(workLog[0]).not.toMatch(/: done/)
+    },
+  )
+
+  it('stops a run the agent has not listed yet', async () => {
+    live = []
+    await scheduler.remove(vault(), 'inbox')
+    expect(stopped).toEqual(['job1'])
+  })
+
+  it('leaves a finished run open that a person was reading', async () => {
+    live = live.map((s) => ({ ...s, state: 'idle' }))
+    watched.add('job1')
+    await scheduler.turnEnded('job1')
+    await scheduler.remove(vault(), 'inbox')
+    expect(stopped).toEqual([])
+    expect(await there()).toBe(false)
+  })
+
+  it.each([
+    ['is refused', async () => ({ ok: false as const, message: 'busy' })],
+    ['never answers', () => new Promise<never>(() => {})],
+  ])('keeps the automation and its run when the stop %s', async (_, refusing) => {
+    answer = refusing
+    await expect(scheduler.remove(vault(), 'inbox')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    const [entry] = await listed(scheduler.list(vault()))
+    expect(entry).toMatchObject({ status: 'on', live: { id: 'job1', state: 'working' } })
+    expect(entry!.runs[0]!.finishedAt).toBeUndefined()
+    answer = async () => ({ ok: true })
+    await scheduler.remove(vault(), 'inbox')
+    expect(await there()).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'keeps the stopped run in its history when the file cannot be deleted',
+    async () => {
+      const folder = join(root, '.holi/schedules')
+      await chmod(folder, 0o555)
+      try {
+        await expect(scheduler.remove(vault(), 'inbox')).rejects.toThrow()
+      } finally {
+        await chmod(folder, 0o755)
+      }
+      expect((await listed(scheduler.list(vault())))[0]!.runs).toMatchObject([
+        { jobId: 'job1', outcome: 'started', stopped: true, finishedAt: clock.toISOString() },
+      ])
+    },
+  )
+
+  it('starts nothing while it is being deleted', async () => {
+    let release!: () => void
+    answer = () => new Promise((resolve) => (release = () => resolve({ ok: true })))
+    const removal = scheduler.remove(vault(), 'inbox')
+    await vi.waitFor(() => expect(stopped).toEqual(['job1']))
+    live = live.map((session) => ({ ...session, state: 'idle' }))
+    clock = new Date(2026, 9, 9, 9, 0)
+    await scheduler.tick()
+    await scheduler.run(vault(), 'inbox', 'ui')
+    release()
+    await removal
+    expect(launched).toHaveLength(1)
+  })
+
+  it('keeps a run whose Holi was removed as stopped, not as done', async () => {
+    await scheduler.runsStopped(vault(), ['job1', 'unknown'], 'proposal')
+    live = []
+    await scheduler.turnEnded('job1')
+    const stored = await jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile).read()
+    expect(stored[REMOTE]![path]!.runs).toMatchObject([{ jobId: 'job1', stopped: true }])
+    expect(workLog).toHaveLength(1)
   })
 })
 

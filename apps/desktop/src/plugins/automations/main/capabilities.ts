@@ -21,7 +21,10 @@ import type { RunRecord, ScheduleList, Scheduler, ScheduleSummary } from './sche
 export const SCHEDULE_NAMESPACES = ['schedules'] as const
 
 export interface ScheduleCapabilitiesDeps {
-  scheduler: Pick<Scheduler, 'list' | 'enable' | 'disable' | 'run' | 'save' | 'remove'>
+  scheduler: Pick<
+    Scheduler,
+    'list' | 'enable' | 'disable' | 'run' | 'save' | 'remove' | 'runsStopped'
+  >
 }
 
 const texts = (raw: unknown, key: string): string[] => {
@@ -132,6 +135,18 @@ export const scheduleCapabilities = (deps: ScheduleCapabilitiesDeps) => ({
     params: refParams,
     run: async (ctx, { schedule }): Promise<{ ok: true }> => {
       await deps.scheduler.remove(vaultOf(ctx), schedule)
+      return { ok: true }
+    },
+  }),
+
+  'schedules.runsStopped': cap({
+    doors: ['ui'],
+    params: (raw) => {
+      const p = paramsObject(raw)
+      return { jobs: texts(p['jobs'], 'jobs'), holi: stringParam(p, 'holi') }
+    },
+    run: async (ctx, { jobs, holi }): Promise<{ ok: true }> => {
+      await deps.scheduler.runsStopped(vaultOf(ctx), jobs, holi)
       return { ok: true }
     },
   }),

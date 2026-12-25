@@ -97,6 +97,7 @@ function activation(root: string, children: FixtureNative) {
     commit,
   )
   const holis = createHolis({
+    sessions: async () => [],
     store: jsonFileStore(join(root, 'approval-fixture.json'), parseHolisFile),
     provider: async (vault) => (await readVaultSettings(vault)).agentProvider,
     vaultRun: async () => ({ holiCommands: true }),

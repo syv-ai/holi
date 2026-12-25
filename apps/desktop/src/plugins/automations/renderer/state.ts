@@ -1,6 +1,7 @@
 import { atom } from 'jotai'
 import {
   activeRemoteAtom,
+  agentSessionRowsAtom,
   agentsSelectionAtom,
   type AgentsSessionItem,
   type PluginEventHandler,
@@ -55,6 +56,18 @@ export const automationSessionItemsAtom = atom((get): AgentsSessionItem[] =>
       }),
   ),
 )
+
+export const automationsRunningAtom = atom((get): ReadonlySet<string> => {
+  const sessions = get(agentSessionRowsAtom)
+  const inProgress = (run: ScheduleSummary['runs'][number]): boolean => {
+    const session = sessions.find((s) => s.id === run.jobId)
+    if (run.outcome !== 'started' || session === undefined) return false
+    return run.finishedAt === undefined || session.state !== 'idle'
+  }
+  return new Set(
+    get(lastReadAutomationsAtom).flatMap((s) => (s.runs.some(inProgress) ? [s.path] : [])),
+  )
+})
 
 const readsStartedAtom = atom(0)
 const newestAnsweredReadAtom = atom(0)

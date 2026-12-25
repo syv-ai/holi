@@ -3,7 +3,7 @@ import { readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
 import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
-import { createHolis, type Launched, type NeedsYou } from './holis'
+import { createHolis, type HolisDeps, type Launched, type NeedsYou } from './holis'
 import { holisStore } from './store'
 
 export const holisMain: MainPlugin = {
@@ -41,6 +41,12 @@ export const holisMain: MainPlugin = {
               provider,
               ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
             }))) as Launched,
+      sessions: async () =>
+        (await ctx.call('agent.sessions', {})) as Awaited<ReturnType<HolisDeps['sessions']>>,
+      runsStopped: async (jobs, holi) => {
+        await ctx.call('schedules.runsStopped', { jobs, holi })
+      },
+      note: (message) => ctx.log('info', message),
       emit: ctx.emit,
       needsYou: notify,
       presentationLease: ctx.presentationLease,

@@ -236,6 +236,7 @@ export {
   type JsonFileStore,
 } from './json-file-store'
 export { startMachineClock, type MachineClock } from './machine-clock'
+export { STOP_WAIT_MS, stopRuns, within, type UnstoppedRun } from './stop-runs'
 export { delimiterFor, isRunnable, nodeFallbackDir, resolveBin, toolPath, withPath } from './bin'
 export { execProgram, spawnProgram } from './launch'
 export { spawnOwnedProgram, ownedProcessDrain } from './owned-process'

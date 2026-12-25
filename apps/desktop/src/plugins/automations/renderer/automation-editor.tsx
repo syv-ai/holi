@@ -9,7 +9,7 @@ import { activeRemoteAtom, cn } from '@/plugin-api'
 import { cronOfTrigger, runRuleReasonText } from '@holi/shared'
 import { HoliPicker } from './holi-picker'
 import { schedulesCap, type ScheduleSummary } from './schedules-cap'
-import { automationsFaultAtom, selectAutomationAtom } from './state'
+import { automationsFaultAtom, automationsRunningAtom, selectAutomationAtom } from './state'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -105,6 +105,7 @@ export function AutomationEditor({
   initial: Draft
 }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
+  const running = useAtomValue(automationsRunningAtom)
   const faulted = useAtomValue(automationsFaultAtom) !== null
   const select = useSetAtom(selectAutomationAtom)
   const [draft, setDraft] = useState<Draft>(initial)
@@ -277,6 +278,12 @@ export function AutomationEditor({
         </div>
         {removing && summary !== undefined && (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+            {running.has(summary.path) && (
+              <p role="note" className="basis-full">
+                A run is in progress. Deleting this automation stops it. What the run already
+                changed stays.
+              </p>
+            )}
             <span className="min-w-0 flex-1 text-muted-foreground">
               Delete “{summary.name}”? Its file leaves the vault for everyone; git keeps it.
             </span>

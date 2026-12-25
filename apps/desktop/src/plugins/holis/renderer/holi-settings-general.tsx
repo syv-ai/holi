@@ -11,6 +11,7 @@ import {
 import { holiCap } from './holis-cap'
 import {
   failed,
+  holiRunsInProgressAtom,
   holiSettingsAtom,
   pendingApprovalAtom,
   updateHoliAtom,
@@ -38,6 +39,9 @@ const MODELS = [
 ]
 
 export function General({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
+  const running = useAtomValue(holiRunsInProgressAtom)[holi.path] ?? 0
+  const [leaving, setLeaving] = useState(false)
+  const [refusal, setRefusal] = useState<string | null>(null)
   const update = useSetAtom(updateHoliAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const close = useSetAtom(holiSettingsAtom)
@@ -231,11 +235,17 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
                 <Button
                   size="xs"
                   variant="destructive"
+                  disabled={leaving}
                   onClick={() => {
                     if (remote === null) return
+                    setLeaving(true)
+                    setRefusal(null)
                     void holiCap.remove(remote, { holi: holi.id, link: holi.link === true }).then(
                       () => close(null),
-                      (err: unknown) => onError(failed(err).message),
+                      (err: unknown) => {
+                        setLeaving(false)
+                        setRefusal(failed(err).message)
+                      },
                     )
                   }}
                 >
@@ -248,7 +258,20 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
               </Button>
             )
           }
-        />
+        >
+          {removing && running > 0 && (
+            <p role="note" className="text-sm">
+              {running === 1
+                ? `A run of ${holi.name} is in progress on this machine. Removing it stops that run. What the run already changed stays.`
+                : `${running} runs of ${holi.name} are in progress on this machine. Removing it stops them. What they already changed stays.`}
+            </p>
+          )}
+          {refusal !== null && (
+            <p role="alert" className="text-sm text-destructive">
+              {refusal}
+            </p>
+          )}
+        </Row>
       </Group>
     </div>
   )
