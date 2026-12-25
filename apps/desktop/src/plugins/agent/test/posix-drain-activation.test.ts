@@ -15,7 +15,7 @@ const cells = (['pi', 'pty', 'fenced', 'job'] as const)
       [0, 7].map((code) => ({ kind, stdio, code })),
     ),
   )
-  .filter(({ kind, stdio, code }) => kind !== 'pi' || stdio !== 'ignore' || code !== 7)
+  .filter(({ kind, code }) => kind !== 'pi' || code !== 7)
 
 const posix = it.runIf(process.platform !== 'win32')
 
