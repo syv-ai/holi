@@ -469,16 +469,16 @@ describe('pull', () => {
     expect(await plainGit(ours, ['stash', 'list'])).toBe('')
   })
 
-  it('merges nothing in a reconcile with an unusable .gitignore when both sides have commits', async () => {
+  it('opens no merge while .gitignore is unusable', async () => {
     const { ours, theirs } = await pair()
-    await publish(theirs, 'theirs.md', 'theirs\n')
-    await commitFile(ours, 'mine.md', 'mine\n')
+    await publish(theirs, 'README.md', '# Theirs\n')
+    await commitFile(ours, 'README.md', '# Ours\n')
     await mkdir(join(ours, '.gitignore'))
     const repo = openRepo(ours)
-    const head = await repo.head()
 
-    expect(await repo.remerge()).toMatchObject({ kind: 'conflict', paths: [] })
-    expect(await repo.head()).toBe(head)
+    await expect(repo.remerge()).rejects.toBeInstanceOf(PullRefusedError)
+    expect((await repo.status()).merging).toBe(false)
+    expect(await readFile(join(ours, 'README.md'), 'utf8')).toBe('# Ours\n')
   })
 
   async function gitThat(does: string) {
@@ -1301,44 +1301,28 @@ describe('pull', () => {
     expect(index).not.toContain('<<<<<<<')
   })
 
-  it('does not index a held-back shared memory edit while settling an index conflict', async () => {
-    const { ours, theirs } = await pair()
-    const memory = (description: string) => `---\ntype: note\ndescription: ${description}\n---\n`
-    for (const repo of [ours, theirs]) {
-      await mkdir(join(repo, '.holi/memory'), { recursive: true })
-    }
-    await writeFile(join(ours, '.holi/memory/local.md'), memory('base'), 'utf8')
-    await publish(theirs, '.holi/memory/index.md', '# Index\n\n- base\n')
-    await openRepo(ours).pull()
-    await writeFile(join(theirs, '.holi/memory/remote.md'), memory('remote'), 'utf8')
-    await publish(theirs, '.holi/memory/index.md', '# Index\n\n- base\n- remote\n')
-    await commitFile(ours, '.holi/memory/index.md', '# Index\n\n- base\n- local\n')
-    await writeFile(join(ours, '.holi/memory/local.md'), memory('held back'), 'utf8')
+  it.each(['pull', 'remerge'] as const)(
+    'settles the memory index from what is merged, not from the disk: %s',
+    async (run) => {
+      const { ours, theirs } = await pair()
+      const memory = (description: string) => `---\ntype: note\ndescription: ${description}\n---\n`
+      for (const repo of [ours, theirs])
+        await mkdir(join(repo, '.holi/memory'), { recursive: true })
+      await publish(theirs, '.holi/memory/index.md', '# Index\n\n- base\n')
+      await openRepo(ours).pull()
+      await writeFile(join(theirs, '.holi/memory/remote.md'), memory('remote'))
+      await publish(theirs, '.holi/memory/index.md', '# Index\n\n- remote\n')
+      await writeFile(join(ours, '.holi/memory/local.md'), memory('base'))
+      await commitFile(ours, '.holi/memory/index.md', '# Index\n\n- local\n')
+      await writeFile(join(ours, '.holi/memory/local.md'), memory('held back'))
 
-    const result = await openRepo(ours).remerge()
-    expect(result).toEqual({ kind: 'conflict', paths: ['.holi/memory/index.md'] })
-    expect(await readFile(join(ours, '.holi/memory/local.md'), 'utf8')).toContain('held back')
-    expect((await openRepo(ours).status()).dirtyPaths).toContain('.holi/memory/local.md')
-  })
-
-  it('settles the memory index of a pull from what is merged, not from the disk', async () => {
-    const { ours, theirs } = await pair()
-    const memory = (description: string) => `---\ntype: note\ndescription: ${description}\n---\n`
-    for (const repo of [ours, theirs]) await mkdir(join(repo, '.holi/memory'), { recursive: true })
-    await publish(theirs, '.holi/memory/index.md', '# Index\n\n- base\n')
-    await openRepo(ours).pull()
-    await writeFile(join(theirs, '.holi/memory/remote.md'), memory('remote'))
-    await publish(theirs, '.holi/memory/index.md', '# Index\n\n- remote\n')
-    await writeFile(join(ours, '.holi/memory/local.md'), memory('base'))
-    await commitFile(ours, '.holi/memory/index.md', '# Index\n\n- local\n')
-    await writeFile(join(ours, '.holi/memory/local.md'), memory('held back'))
-
-    expect((await openRepo(ours).pull()).kind).toBe('merged')
-    const index = await readFile(join(ours, '.holi/memory/index.md'), 'utf8')
-    expect(index).toContain('[[.holi/memory/remote.md|')
-    expect(index).not.toContain('held back')
-    expect((await openRepo(ours).status()).dirtyPaths).toEqual(['.holi/memory/local.md'])
-  })
+      expect((await openRepo(ours)[run]()).kind).toBe('merged')
+      const index = await readFile(join(ours, '.holi/memory/index.md'), 'utf8')
+      expect(index).toContain('[[.holi/memory/remote.md|')
+      expect(index).not.toContain('held back')
+      expect((await openRepo(ours).status()).dirtyPaths).toEqual(['.holi/memory/local.md'])
+    },
+  )
 
   it.each(['pull', 'remerge'] as const)(
     'leaves the memory index a conflict while a memory still conflicts: %s',
@@ -1630,33 +1614,6 @@ describe('log', () => {
     const dir = join(base, 'fresh')
     await exec('git', ['init', '-b', 'main', dir])
     expect(await openRepo(dir).log()).toEqual([])
-  })
-})
-
-describe('abortMerge', () => {
-  it('restores a clean tree from mid-merge', async () => {
-    const remote = await makeRemote()
-    const dir = await makeClone(remote)
-    const teammate = await makeClone(remote, 'teammate')
-    await commitFile(teammate, 'README.md', '# Theirs\n')
-    await plainGit(teammate, ['push', 'origin', 'main'])
-    await commitFile(dir, 'README.md', '# Ours\n')
-    await runGit(dir, ['fetch', 'origin'])
-    await tryGit(dir, ['merge', '--no-edit', 'origin/main'])
-
-    const repo = openRepo(dir)
-    expect((await repo.status()).merging).toBe(true)
-    await repo.abortMerge()
-
-    const after = await repo.status()
-    expect(after.merging).toBe(false)
-    expect(after.dirty).toBe(false)
-    expect(await readFile(join(dir, 'README.md'), 'utf8')).toBe('# Ours\n')
-  })
-
-  it('is a no-op when no merge is in progress', async () => {
-    const repo = openRepo(await makeClone(await makeRemote()))
-    await expect(repo.abortMerge()).resolves.toBeUndefined()
   })
 })
 

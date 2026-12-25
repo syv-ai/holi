@@ -15,6 +15,7 @@ import {
   type ActivityChannel,
   type ActivityEntry,
 } from '@/state/activity'
+import type { SyncState } from '@holi/shared'
 import { emptyFilterQuery } from '@/lib/filter-query'
 
 const channelQuery = (channel: ActivityChannel) =>
@@ -36,9 +37,11 @@ import { StatusBar, syncedAgo, syncItemView } from '../status-bar'
 
 const calls: { name: string; input: unknown }[] = []
 let syncInfo: unknown = null
+let answers: Record<string, unknown> = {}
 
 vi.mock('@/lib/trpc', () => {
   const answer = (name: string): unknown => {
+    if (name in answers) return answers[name]
     if (name === 'sync.info') return syncInfo
     if (name === 'terminal.list') return []
     if (name === 'terminal.create') return { ok: false, message: 'node-pty did not load' }
@@ -108,6 +111,7 @@ beforeEach(() => {
   Element.prototype.getAnimations ??= () => []
   calls.length = 0
   syncInfo = null
+  answers = {}
   document.documentElement.dataset.platform = 'mac'
 })
 afterEach(() => {
@@ -199,7 +203,7 @@ describe('pure rules', () => {
       problem: 'offline',
     })
     expect(syncItemView({ kind: 'conflict', paths: ['a.md'] })).toMatchObject({
-      click: 'output',
+      click: 'settle',
       problem: 'warn',
     })
     expect(syncItemView({ kind: 'paused', reason: 'an agent turn', manual: true })).toMatchObject({
@@ -277,25 +281,47 @@ describe('status bar', () => {
     await waitFor(() => expect(calls.some((c) => c.name === 'sync.now')).toBe(true))
   })
 
-  test('clicking it on a conflict opens the Output instead', async () => {
-    syncInfo = {
-      remote: 'o/r',
-      ahead: 0,
-      behind: 0,
-      lastSyncAt: null,
-      lastError: null,
-    }
+  function onState(state: SyncState) {
+    syncInfo = { remote: 'o/r', ahead: 0, behind: 0, lastSyncAt: null, lastError: null }
     const store = createStore()
     store.set(activeRemoteAtom, 'o/r')
-    store.set(syncStateAtom, { kind: 'conflict', paths: ['a.md'] })
-    store.set(activityLoadAtom, 'ready')
+    store.set(syncStateAtom, state)
     shell(store)
+    return store
+  }
+
+  test('a conflict offers its ways on, and no agent to ask is said', async () => {
+    onState({ kind: 'conflict', paths: ['a.md'] })
     fireEvent.click(await screen.findByRole('button', { name: /^Sync: 1 file conflict/ }))
-    expect(store.get(bottomPanelAtom)).toMatchObject({
-      open: true,
-      tab: 'output',
-    })
+
+    expect(await screen.findByText('a.md')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /reconcile/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    await waitFor(() =>
+      expect(calls).toContainEqual({ name: 'sync.retry', input: { remote: 'o/r' } }),
+    )
     expect(calls.some((c) => c.name === 'sync.now')).toBe(false)
+  })
+
+  test('abandoning names what is lost, and asks again when there is more', async () => {
+    answers['sync.lostByAbandon'] = ['a.md']
+    answers['sync.abandon'] = { kind: 'loses', paths: ['a.md', 'b.md'] }
+    const store = onState({ kind: 'reconciling', paths: ['a.md', 'b.md'] })
+    fireEvent.click(await screen.findByRole('button', { name: /^Sync: reconciling/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /abandon/i }))
+
+    const dialog = await screen.findByRole('alertdialog')
+    expect(calls.some((c) => c.name === 'sync.abandon')).toBe(false)
+    expect(within(dialog).queryByText('b.md')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: /abandon/i }))
+    expect(await within(dialog).findByText('b.md')).toBeInTheDocument()
+    expect(calls).toContainEqual({
+      name: 'sync.abandon',
+      input: { remote: 'o/r', agreed: ['a.md'] },
+    })
+
+    act(() => store.set(syncStateAtom, { kind: 'up-to-date' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
 
   test('Terminal and Output toggle the panel on their tab', () => {

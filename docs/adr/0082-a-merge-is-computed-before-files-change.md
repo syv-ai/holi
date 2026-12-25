@@ -73,8 +73,8 @@ cannot be read, every file that `HEAD` holds and the disk does not is put back. 
 file somebody deleted on purpose, which they can delete again. Ignoring the file could lose an edit for
 everyone, and refusing to go on would stop sync for good.
 
-Reconcile is not part of this. It still runs `git merge` in the tree, and abandoning it runs
-`git merge --abort`.
+Reconcile is not part of this decision.
+[ADR 0087](0087-a-merge-is-opened-and-abandoned-without-losing-edits.md) covers it.
 
 ## Consequences
 
@@ -110,8 +110,6 @@ takes the commit as meant.
 
 A conflict is reported only when a reconcile could start. While a file that Holi does not commit is
 in its way, sync pauses and names both.
-
-Uncommitted edits can still be lost in a reconcile, in the way described above.
 
 Merge drivers and `.gitattributes` apply as before, and a driver may print. The merge commit runs no
 `pre-merge-commit`, `prepare-commit-msg` or `commit-msg` hook, since `git commit-tree` runs none;

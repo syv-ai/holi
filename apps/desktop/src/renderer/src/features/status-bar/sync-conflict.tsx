@@ -1,0 +1,262 @@
+import { useAtomValue, useStore } from 'jotai'
+import { useEffect, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
+import type { SyncState } from '@holi/shared'
+
+import { Button } from '@/components/ui/button'
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import { Spinner } from '@/components/ui/spinner'
+import { ConfirmDialog } from '@/composites/confirm-dialog'
+import { withSavedBuffers } from '@/lib/buffer-registry'
+import { trpc } from '@/lib/trpc'
+import { useAgentService } from '@/state/agent-service'
+import { agentCapability } from '@/state/document-runs'
+import { agentProviderSettingAtom } from '@/state/settings'
+import { activeRemoteAtom } from '@/state/vaults'
+
+import { reconcilePrompt } from './reconcile-prompt'
+
+type Unsettled = Extract<SyncState, { kind: 'conflict' | 'reconciling' }>
+type Act = 'ask' | 'retry' | 'abandon'
+
+function unsettled(state: SyncState): Unsettled | null {
+  return state.kind === 'conflict' || state.kind === 'reconciling' ? state : null
+}
+
+const files = (count: number): string => `${count} file${count === 1 ? '' : 's'}`
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
+function FileList({ paths }: { paths: readonly string[] }) {
+  return (
+    <ul className="type-body flex max-h-40 flex-col gap-1 overflow-y-auto">
+      {paths.map((path) => (
+        <li key={path} className="break-all">
+          {path}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function useDefaultAgent(remote: string): { label: string; missing: string | null } {
+  const running = useAgentService() !== null
+  const id = useAtomValue(agentProviderSettingAtom)
+  const [providers, setProviders] = useState<
+    readonly { id: string; label: string; installed: boolean }[] | null
+  >(null)
+  useEffect(() => {
+    if (!running) return
+    let live = true
+    agentCapability<typeof providers>(remote, 'agent.providers', {})
+      .then((list) => {
+        if (live && Array.isArray(list)) setProviders(list)
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [remote, running])
+  const provider = providers?.find((candidate) => candidate.id === id)
+  const label = provider?.label ?? 'the agent'
+  if (!running)
+    return { label, missing: 'No agent is running in this vault, so none can be asked.' }
+  if (provider?.installed === false)
+    return { label, missing: `${label} is not installed on this computer, so it cannot be asked.` }
+  return { label, missing: null }
+}
+
+function ConflictPanel({
+  remote,
+  shown,
+  busy,
+  onAsk,
+  onRetry,
+  onAbandon,
+}: {
+  remote: string
+  shown: Unsettled
+  busy: Act | null
+  onAsk: () => void
+  onRetry: () => void
+  onAbandon: () => void
+}) {
+  const agent = useDefaultAgent(remote)
+  const open = shown.kind === 'reconciling'
+  return (
+    <>
+      <PopoverHeader>
+        <PopoverTitle>
+          {open
+            ? `Reconciling ${files(shown.paths.length)}`
+            : `${files(shown.paths.length)} conflict${shown.paths.length === 1 ? 's' : ''}`}
+        </PopoverTitle>
+        <PopoverDescription>
+          {open
+            ? 'The merge is open in the vault. Your edits are saved on this computer, but nothing is committed or synced until the merge is finished.'
+            : 'Changed both here and on GitHub. Your edits are safe on this computer, but nothing is sent or fetched until this is settled.'}
+        </PopoverDescription>
+      </PopoverHeader>
+      <FileList paths={shown.paths} />
+      {agent.missing === null ? null : <p className="type-label">{agent.missing}</p>}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {open ? (
+          <Button size="sm" variant="ghost" disabled={busy !== null} onClick={onAbandon}>
+            {busy === 'abandon' ? <Spinner data-icon="inline-start" /> : null}
+            Abandon the merge
+          </Button>
+        ) : (
+          <Button size="sm" variant="ghost" disabled={busy !== null} onClick={onRetry}>
+            {busy === 'retry' ? <Spinner data-icon="inline-start" /> : null}
+            Try again
+          </Button>
+        )}
+        <Button size="sm" disabled={busy !== null || agent.missing !== null} onClick={onAsk}>
+          {busy === 'ask' ? <Spinner data-icon="inline-start" /> : null}
+          Ask {agent.label} to reconcile
+        </Button>
+      </div>
+    </>
+  )
+}
+
+export function SyncConflict({
+  remote,
+  state,
+  onPlainClick,
+  children,
+}: {
+  remote: string
+  state: SyncState
+  onPlainClick: () => void
+  children: ReactNode
+}) {
+  const store = useStore()
+  const agent = useAgentService()
+  const now = unsettled(state)
+  const [shown, setShown] = useState<Unsettled | null>(now)
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState<Act | null>(null)
+  const [losing, setLosing] = useState<{ paths: readonly string[]; again: boolean } | null>(null)
+
+  if (now !== null && now !== shown) setShown(now)
+  if (now === null && busy === null && open) setOpen(false)
+  if (now?.kind !== 'reconciling' && losing !== null) setLosing(null)
+
+  async function run(act: Act, work: () => Promise<void>): Promise<void> {
+    if (busy !== null) return
+    setBusy(act)
+    try {
+      await work()
+    } catch (error) {
+      toast.error(messageOf(error))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const ask = () =>
+    run('ask', async () => {
+      if (agent === null) return
+      const alreadyOpen = now?.kind === 'reconciling'
+      const result = await withSavedBuffers(() => trpc.sync.reconcile.mutate({ remote }))
+      if (result === undefined) return
+      if (result.kind === 'refused') throw new Error(`The merge was not opened. ${result.reason}`)
+      if (result.kind === 'settled') {
+        setOpen(false)
+        toast.success('The files no longer conflict, and the changes are merged.')
+        return
+      }
+      const started =
+        store.get(activeRemoteAtom) === remote
+          ? await agent
+              .start({ name: 'Reconcile a sync conflict', prompt: reconcilePrompt(result.paths) })
+              .catch((error: unknown) => ({ ok: false as const, message: messageOf(error) }))
+          : { ok: false as const, message: 'The vault changed before the session opened.' }
+      if (started.ok) {
+        setOpen(false)
+        return
+      }
+      const mayRun = 'cleanupUnconfirmed' in started && started.cleanupUnconfirmed === true
+      if (!alreadyOpen && !mayRun) await trpc.sync.abandon.mutate({ remote, agreed: [] })
+      throw new Error(`Couldn’t start the session. ${started.message}`)
+    })
+
+  const retry = () =>
+    run('retry', async () => {
+      const after = await withSavedBuffers(() => trpc.sync.retry.mutate({ remote }))
+      if (after?.kind === 'conflict') toast.info('Tried again, and it still conflicts.')
+    })
+
+  const askToAbandon = () =>
+    run('abandon', async () => {
+      const paths = await withSavedBuffers(() => trpc.sync.lostByAbandon.query({ remote }))
+      setOpen(false)
+      setLosing({ paths: paths ?? [], again: false })
+    })
+
+  async function abandon(): Promise<boolean> {
+    if (losing === null) return true
+    const agreed = [...losing.paths]
+    const result = await withSavedBuffers(() => trpc.sync.abandon.mutate({ remote, agreed }))
+    if (result?.kind === 'refused') throw new Error(result.reason)
+    if (result?.kind === 'loses') {
+      setLosing({ paths: result.paths, again: true })
+      return false
+    }
+    if (result?.kind === 'settled') toast.info('The merge was already finished.')
+    return true
+  }
+
+  return (
+    <>
+      <Popover
+        open={open && shown !== null}
+        onOpenChange={(next) => {
+          if (next && now === null) onPlainClick()
+          else setOpen(next)
+        }}
+      >
+        <PopoverTrigger asChild>{children}</PopoverTrigger>
+        <PopoverContent side="top" align="start" size="xl">
+          {shown === null ? null : (
+            <ConflictPanel
+              remote={remote}
+              shown={shown}
+              busy={busy}
+              onAsk={() => void ask()}
+              onRetry={() => void retry()}
+              onAbandon={() => void askToAbandon()}
+            />
+          )}
+        </PopoverContent>
+      </Popover>
+      <ConfirmDialog
+        open={losing !== null}
+        onOpenChange={(next) => {
+          if (!next) setLosing(null)
+        }}
+        title="Abandon the merge?"
+        description={
+          losing === null || losing.paths.length === 0
+            ? 'The conflicting files go back to how they were here before the merge. Nothing written since then is lost. The conflict stays, and syncing stays stopped until it is settled.'
+            : `${losing.again ? 'More was written while you were asked. ' : ''}What you or an agent wrote in ${losing.paths.length === 1 ? 'this file' : 'these files'} since the merge began is thrown away. Edits to other files are kept. The conflict stays, and syncing stays stopped until it is settled.`
+        }
+        confirmLabel="Abandon the merge"
+        cancelLabel="Keep the merge"
+        destructive
+        onConfirm={abandon}
+      >
+        {losing === null || losing.paths.length === 0 ? null : <FileList paths={losing.paths} />}
+      </ConfirmDialog>
+    </>
+  )
+}

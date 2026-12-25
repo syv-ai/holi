@@ -19,6 +19,8 @@ import { runningPluginsAtom } from '@/state/plugins'
 import { isMac } from '@/lib/platform'
 import { activeRemoteAtom, historyEpochsAtom, syncStateAtom } from '@/state/vaults'
 
+import { SyncConflict } from './sync-conflict'
+
 export function StatusBarItem({
   tooltip,
   onClick,
@@ -77,7 +79,7 @@ export function syncedAgo(iso: string, now: number): string {
 export function syncItemView(state: SyncState): {
   busy: boolean
   problem: 'offline' | 'warn' | null
-  click: 'sync' | 'output'
+  click: 'sync' | 'output' | 'settle'
 } {
   switch (state.kind) {
     case 'up-to-date':
@@ -88,15 +90,16 @@ export function syncItemView(state: SyncState): {
     case 'offline':
       return { busy: false, problem: 'offline', click: 'sync' }
     case 'reconciling':
-      return { busy: true, problem: 'warn', click: 'output' }
+      return { busy: true, problem: 'warn', click: 'settle' }
     case 'paused':
       return {
         busy: false,
         problem: state.manual ? null : 'warn',
         click: 'output',
       }
-    case 'no-access':
     case 'conflict':
+      return { busy: false, problem: 'warn', click: 'settle' }
+    case 'no-access':
       return { busy: false, problem: 'warn', click: 'output' }
   }
 }
@@ -108,6 +111,12 @@ function lastGitLine(entries: readonly ActivityEntry[]): number {
   }
   return 0
 }
+
+const CLICK_HINT = {
+  sync: 'Click to sync now',
+  output: 'Click to open the output',
+  settle: 'Click to settle it',
+} as const
 
 const INFO_INTERVAL_MS = 30_000
 
@@ -157,6 +166,7 @@ function useNow(): number {
 }
 
 function SyncItems() {
+  const remote = useAtomValue(activeRemoteAtom)
   const state = useAtomValue(syncStateAtom)
   const info = useSyncInfo()
   const now = useNow()
@@ -176,7 +186,7 @@ function SyncItems() {
       .finally(() => setRunning(false))
   }, [view.click, showPanel])
 
-  if (info === null) return null
+  if (info === null || remote === null) return null
   const label = syncLabel(state)
   const busy = view.busy || running
   const counts = info.ahead > 0 || info.behind > 0 ? `${info.behind}↓ ${info.ahead}↑` : null
@@ -184,7 +194,7 @@ function SyncItems() {
   const tooltip = [
     `Sync: ${label.text}`,
     info.lastError === null || info.lastError === label.text ? null : info.lastError.split('\n')[0],
-    view.click === 'sync' ? 'Click to sync now' : 'Click to open the output',
+    CLICK_HINT[view.click],
   ]
     .filter((line) => line !== null && line !== undefined)
     .map((line) => line.replace(/\.\s*$/, ''))
@@ -192,28 +202,30 @@ function SyncItems() {
 
   return (
     <>
-      <StatusBarItem
-        tooltip={tooltip}
-        label={`Sync: ${label.text}, ${info.behind} behind, ${info.ahead} ahead`}
-        onClick={syncNow}
-      >
-        {view.problem === 'offline' ? (
-          <CloudOffIcon aria-hidden className="text-warning size-3.5" />
-        ) : view.problem === 'warn' && !busy ? (
-          <TriangleAlertIcon aria-hidden className="text-warning size-3.5" />
-        ) : (
-          <RefreshCwIcon
-            aria-hidden
-            className={cn(
-              'size-3.5',
-              busy && 'animate-spin motion-reduce:animate-none',
-              !busy && !pending && 'invisible',
-            )}
-          />
-        )}
-        {counts === null ? null : <span className="tabular-nums">{counts}</span>}
-        {view.problem === null ? null : <span className="max-w-48 truncate">{label.text}</span>}
-      </StatusBarItem>
+      <SyncConflict key={remote} remote={remote} state={state} onPlainClick={syncNow}>
+        <StatusBarItem
+          tooltip={tooltip}
+          label={`Sync: ${label.text}, ${info.behind} behind, ${info.ahead} ahead`}
+          aria-haspopup={view.click === 'settle' ? 'dialog' : undefined}
+        >
+          {view.problem === 'offline' ? (
+            <CloudOffIcon aria-hidden className="text-warning size-3.5" />
+          ) : view.problem === 'warn' && !busy ? (
+            <TriangleAlertIcon aria-hidden className="text-warning size-3.5" />
+          ) : (
+            <RefreshCwIcon
+              aria-hidden
+              className={cn(
+                'size-3.5',
+                busy && 'animate-spin motion-reduce:animate-none',
+                !busy && !pending && 'invisible',
+              )}
+            />
+          )}
+          {counts === null ? null : <span className="tabular-nums">{counts}</span>}
+          {view.problem === null ? null : <span className="max-w-48 truncate">{label.text}</span>}
+        </StatusBarItem>
+      </SyncConflict>
       {info.lastSyncAt === null ? null : (
         <span className="type-caption hidden px-1 @2xl/status:inline">
           {syncedAgo(info.lastSyncAt, now)}

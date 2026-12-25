@@ -155,8 +155,7 @@ cmd's `$P` does not do. See [status-bar](features/status-bar.md).
 
 **Git LFS setup.** The large-file hook's message mentions LFS; nothing configures it.
 
-**Reconcile lock for task files.** A conflicted task file opened in `TaskFileEditor` is not locked
-during a reconcile; the lock covers note tabs only.
+**Reconcile lock.** A conflicted file is not locked in the editor while its merge is open.
 
 ## Tasks
 

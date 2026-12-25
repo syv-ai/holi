@@ -20,8 +20,9 @@ tooltip, its words and, where it says something, a Lucide icon at `size-3.5`. On
   it keeps its room, so nothing beside it moves when it appears. Offline swaps the glyph for a cloud, and a state that
   wants you (a conflict, no access, a blocked pause) for a warning, with the state's words beside
   the counts; the tooltip adds the last failure's first line. Clicking runs a sync now (commit,
-  pull, push: `sync.now`) when the state is up to date, ahead and behind, or offline, and opens the Output when it is
-  one to read rather than retry.
+  pull, push: `sync.now`) when the state is up to date, ahead and behind, or offline, opens a panel with
+  the ways on when files conflict or a merge is open ([vaults and sync](vaults-sync.md)), and opens the
+  Output when it is one to read rather than retry.
 - **Synced 2m ago**: when the remote last answered a pull or a push, while the bar is wide enough.
 - **Plugins' items** (`statusItems`), then **Terminal** and **Output**, which toggle the panel on
   their tab. Output carries a red dot while an error has been logged since the Output was last on

@@ -661,9 +661,9 @@ session's latest such one is kept, and the chip skips it. A chip under a session
 `Claude changed N files` and opens a review with per-hunk accept and reject, saved as one new
 commit per file. An overlapped turn says so; an unreachable range says its history is gone.
 
-**Merge resolver.** "Ask Claude to reconcile" re-runs the merge without aborting and starts a
-session whose first turn names the conflicted paths. The agent resolves and commits the merge in
-view. The sync side is in [vaults-sync.md](vaults-sync.md).
+**Merge resolver.** Asking the agent to reconcile, in the status bar's sync item, opens the merge in
+the vault folder and starts a session whose first turn names the conflicted paths. The agent resolves
+and commits the merge in view. The sync side is in [vaults-sync.md](vaults-sync.md).
 
 **Display changes keep sessions running.** Switching the displayed vault or adding another
 vault does not stop existing sessions. Stop ends a session explicitly. Removing its vault

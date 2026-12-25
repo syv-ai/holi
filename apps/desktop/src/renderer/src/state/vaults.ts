@@ -618,8 +618,9 @@ export const createFolderAtom = atom(null, async (get, set, path: string) => {
   await set(loadSnapshotAtom)
 })
 
-export const retrySyncAtom = atom(null, async () => {
-  await trpc.sync.retry.mutate()
+export const retrySyncAtom = atom(null, async (get) => {
+  const remote = get(activeRemoteAtom)
+  if (remote !== null) await trpc.sync.retry.mutate({ remote })
 })
 
 async function restorePoint(): Promise<void> {

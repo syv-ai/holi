@@ -323,6 +323,10 @@ function pathsInput(raw: unknown): { remote: string; paths: string[] } {
   return { remote, paths: stringList(raw, 'paths') }
 }
 
+function agreedInput(raw: unknown): { remote: string; agreed: string[] } {
+  return { ...fields({ remote: 'string' })(raw), agreed: stringList(raw, 'agreed') }
+}
+
 function stringList(raw: unknown, key: string): string[] {
   const list = (raw as Record<string, unknown>)[key]
   if (!Array.isArray(list) || list.some((p) => typeof p !== 'string')) {
@@ -404,6 +408,14 @@ export function createRouter(deps: RouterDeps) {
       throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'no vault is open' })
     }
     return active
+  }
+
+  function openVaultOrThrow(remote: string): ActiveVault {
+    const vault = deps.host.get(remote)
+    if (vault === null) {
+      throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'This vault is not open.' })
+    }
+    return vault
   }
 
   async function addVault(
@@ -1727,17 +1739,25 @@ export function createRouter(deps: RouterDeps) {
       return { ok: true as const }
     }),
 
-    reconcile: t.procedure.mutation(() => activeOrThrow().reconcile()),
+    reconcile: t.procedure
+      .input(fields({ remote: 'string' }))
+      .mutation(({ input }) => openVaultOrThrow(input.remote).reconcile()),
 
-    retry: t.procedure.mutation(async () => {
-      await activeOrThrow().retry()
-      return { ok: true as const }
-    }),
+    retry: t.procedure
+      .input(fields({ remote: 'string' }))
+      .mutation(async ({ input }): Promise<SyncState> => {
+        const vault = openVaultOrThrow(input.remote)
+        await vault.retry()
+        return vault.syncState()
+      }),
 
-    abandon: t.procedure.mutation(async () => {
-      await activeOrThrow().abandon()
-      return { ok: true as const }
-    }),
+    lostByAbandon: t.procedure
+      .input(fields({ remote: 'string' }))
+      .query(({ input }) => openVaultOrThrow(input.remote).lostByAbandon()),
+
+    abandon: t.procedure
+      .input(agreedInput)
+      .mutation(({ input }) => openVaultOrThrow(input.remote).abandon(input.agreed)),
   })
 
   const HISTORY_LIMIT = 200
