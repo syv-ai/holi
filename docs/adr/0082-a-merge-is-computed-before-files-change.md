@@ -88,8 +88,8 @@ A file somebody deletes while the move is failing comes back, as in
 not put back while it runs: after a restart, or when Holi itself is killed during the move, autosave
 commits those deletions.
 
-A conflict is reported only when a reconcile could start. While an uncommitted file is in its way, sync
-pauses and names both.
+A conflict is reported only when a reconcile could start. While a file that Holi does not commit is
+in its way, sync pauses and names both.
 
 Uncommitted edits can still be lost in a reconcile, in the way described above.
 
