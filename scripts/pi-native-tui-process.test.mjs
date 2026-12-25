@@ -181,9 +181,9 @@ test('output overflow remains failure after verified cleanup', posix, async (t) 
   const { handle } = await fixture(t, '/bin/sh', ['-c', 'while :; do printf 1234567890; done'], {
     maxOutputBytes: 64,
   })
-  await assert.rejects(handle.waitForExit(), /exceeded/)
+  await assert.rejects(handle.waitForExit(), /output exceeded/)
   assertGone(await handle.close())
-  await assert.rejects(handle.waitForExit(), /exceeded/)
+  await assert.rejects(handle.waitForExit(), /output exceeded/)
 })
 
 test('native exec failure still reaps the producer and session anchor', posix, async (t) => {
