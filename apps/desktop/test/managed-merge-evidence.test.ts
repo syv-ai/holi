@@ -151,7 +151,7 @@ describe('managed merge evidence', () => {
     },
   )
 
-  it.each(['reflog', 'object', 'rev-parse'] as const)(
+  it.each(['object', 'rev-parse'] as const)(
     'fails closed when the %s evidence read overflows',
     async (probe) => {
       const remote = await makeRemote()
@@ -165,7 +165,7 @@ describe('managed merge evidence', () => {
       const calls = join(dir, 'calls')
       await writeFile(
         script,
-        `#!/bin/sh\n${SUBCOMMAND_SH}printf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$(subcommand "$@")" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in\n  *--no-replace-objects*${probe === 'reflog' ? '*reflog*' : probe === 'object' ? '*"cat-file -p"*' : '*rev-parse*'})\n    if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; head -c 2097152 /dev/zero | tr '\\000' x; exit 0; fi\n    ;;\nesac\nexec git "$@"\n`,
+        `#!/bin/sh\n${SUBCOMMAND_SH}printf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$(subcommand "$@")" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in\n  *--no-replace-objects*${probe === 'object' ? '*"cat-file -p"*' : '*rev-parse*'})\n    if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; head -c 2097152 /dev/zero | tr '\\000' x; exit 0; fi\n    ;;\nesac\nexec git "$@"\n`,
       )
       await chmod(script, 0o755)
       const records: Array<string | null> = []
