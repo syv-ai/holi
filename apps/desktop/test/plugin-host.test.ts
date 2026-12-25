@@ -55,7 +55,7 @@ function openVault(
     resume: () => void log.push('resume'),
     drainSync,
     syncUnderHold: async (still) => {
-      log.push(`step ${still()}`)
+      log.push(`round ${still()}`)
       return null
     },
     commitNow: async () => null,
@@ -884,19 +884,23 @@ describe('the lifecycle', () => {
     const { host } = rig({ plugins: [plugin], roots: { A: '/A' } })
     const log: string[] = []
     await host.reconcile(openVault('A', '/A', log), 'open')
-    const steps = () => log.filter((line) => line.startsWith('step'))
+    const stop = new AbortController()
+    const rounds = () => log.filter((line) => line.startsWith('round'))
     const hold = ctx.pauseSync('the assistant is working')
-    await ctx.syncUnderHold(hold)
-    expect(steps()).toEqual(['step true'])
+    await ctx.syncUnderHold(hold, stop.signal)
+    expect(rounds()).toEqual(['round true'])
     const other = ctx.pauseSync('PDF migration')
-    await ctx.syncUnderHold(hold)
-    expect(steps()).toHaveLength(1)
+    await ctx.syncUnderHold(hold, stop.signal)
+    expect(rounds()).toHaveLength(1)
     other()
-    await ctx.syncUnderHold(hold)
-    expect(steps()).toHaveLength(2)
+    await ctx.syncUnderHold(hold, stop.signal)
+    expect(rounds()).toHaveLength(2)
+    stop.abort()
+    await ctx.syncUnderHold(hold, stop.signal)
+    expect(rounds()).toHaveLength(2)
     hold()
-    await ctx.syncUnderHold(hold)
-    expect(steps()).toHaveLength(2)
+    await ctx.syncUnderHold(hold, new AbortController().signal)
+    expect(rounds()).toHaveLength(2)
     await host.stopAll()
   })
 

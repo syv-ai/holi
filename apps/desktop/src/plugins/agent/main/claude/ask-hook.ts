@@ -3,7 +3,7 @@ import { shellJobId, shellReadBridgeEnv } from '../../../../main/plugin-api'
 const EVENT = 'PermissionRequest'
 const ROUTE = '/turn/ask?'
 
-export const ASK_COMMAND = [
+const ASK_COMMAND = [
   shellJobId(),
   ...shellReadBridgeEnv(['HOLI_BRIDGE_PORT', 'HOLI_BRIDGE_TOKEN']),
   `if [ -n "$job" ] && [ -n "$HOLI_BRIDGE_PORT" ] && [ -n "$HOLI_BRIDGE_TOKEN" ]; then curl -s -m 2 -o /dev/null -X POST "http://127.0.0.1:$HOLI_BRIDGE_PORT${ROUTE}t=$HOLI_BRIDGE_TOKEN&job=$job" </dev/null >/dev/null 2>&1; fi`,

@@ -905,16 +905,19 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       writes: true,
       params: (
         raw,
-      ): { path: string; text: string; base?: string } | { path: string; delete: true } => {
+      ):
+        | { path: string; text: string; base?: string }
+        | { path: string; delete: true; base?: string } => {
         const p = paramsObject(raw)
         const path: string = relPath(stringParam(p, 'path'))
-        if (p['delete'] === true) return { path, delete: true }
         const { text, base } = p
-        if (typeof text !== 'string') throw new CapabilityError('BAD_REQUEST', 'text is required')
         if (base !== undefined && typeof base !== 'string') {
           throw new CapabilityError('BAD_REQUEST', 'base must be the text the review showed')
         }
-        return { path, text, ...(base === undefined ? {} : { base }) }
+        const shown = base === undefined ? {} : { base }
+        if (p['delete'] === true) return { path, delete: true, ...shown }
+        if (typeof text !== 'string') throw new CapabilityError('BAD_REQUEST', 'text is required')
+        return { path, text, ...shown }
       },
       run: async (ctx, args): Promise<{ ok: true }> => {
         if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
@@ -922,17 +925,21 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         const finalize = deps.captureFinalization?.() ?? (<T>(work: () => Promise<T>) => work())
         const mutation = async (): Promise<{ ok: true } | { refusal: CapabilityError }> => {
           let mutationStarted = false
+          let conflict = false
           try {
+            const { base } = args
+            const abs = await writableFile(ctx, rel)
             if ('delete' in args) {
-              await writableFile(ctx, rel)
-              await withFileLocks(ctx.root, [rel], () => {
+              await withFileLocks(ctx.root, [rel], async () => {
+                if (base !== undefined && (await readFile(abs, 'utf8')) !== base) {
+                  conflict = true
+                  return
+                }
                 mutationStarted = true
-                return removeDocFile(ctx.root, rel)
+                await removeDocFile(ctx.root, rel)
               })
             } else {
-              const { text, base } = args
-              const abs = await writableFile(ctx, rel)
-              let conflict = false
+              const { text } = args
               await withFileLock(abs, async () => {
                 const current = await readFile(abs, 'utf8').catch(
                   (error: NodeJS.ErrnoException) => {
@@ -952,13 +959,13 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
                 mutationStarted = true
                 await writeAtomic(ctx.root, rel, next)
               })
-              if (conflict) {
-                return {
-                  refusal: new CapabilityError(
-                    'CONFLICT',
-                    `${rel} has changed since this turn, where you are changing it. Nothing was written: open the file to see what changed.`,
-                  ),
-                }
+            }
+            if (conflict) {
+              return {
+                refusal: new CapabilityError(
+                  'CONFLICT',
+                  `${rel} has changed since this turn, where you are changing it. Nothing was written: open the file to see what changed.`,
+                ),
               }
             }
             await finalize(() => deps.commitNow().then(() => undefined))

@@ -55,6 +55,7 @@ function rig(
   let activeRemote: string | null = VAULT
   let head: string | null = 'base-sha'
   let clock = 0
+  const startedAt = Date.now()
   const pauses: string[] = []
   let resumes = 0
   const appended: TurnRecord[] = []
@@ -78,7 +79,7 @@ function rig(
   const coordinator = createTurnCoordinator({
     vault,
     log: () => {},
-    now: () => clock,
+    now: () => clock + (vi.isFakeTimers() ? Date.now() - startedAt : 0),
     settleRetryMs: 0,
     ...(opts.drainCapMs === undefined ? {} : { drainCapMs: opts.drainCapMs }),
     ...(opts.snapshot === undefined ? {} : { snapshot: opts.snapshot }),
@@ -606,7 +607,7 @@ describe('sync while a session waits or runs long', () => {
     }
   }
 
-  it('syncs in steps and keeps the turn open', async () => {
+  it('syncs in rounds and keeps the turn open', async () => {
     const t = waitRig()
     t.coordinator.begin('a')
     t.see('a', 'waiting')
@@ -665,7 +666,7 @@ describe('sync while a session waits or runs long', () => {
     expect(t.sync).toHaveBeenCalled()
   })
 
-  it('stops the steps once the session goes on', async () => {
+  it('stops the rounds once the session goes on', async () => {
     const t = waitRig()
     t.see('a', 'waiting')
     await t.pass(GRACE)
@@ -704,7 +705,7 @@ describe('sync while a session waits or runs long', () => {
     ])
   })
 
-  it('settles a turn that ends during a step after the step', async () => {
+  it('settles a turn that ends during a round after the round', async () => {
     let finish!: (came: { from: string; to: string }) => void
     const t = waitRig(() => new Promise((resolve) => (finish = resolve)))
     t.see('a', 'waiting')
@@ -722,12 +723,55 @@ describe('sync while a session waits or runs long', () => {
     ])
   })
 
-  it('does not wait for a hung step when the vault closes', async () => {
-    const t = waitRig(() => new Promise(() => {}))
+  const untilAborted: TurnVault['syncUnderHold'] = (_hold, signal) =>
+    new Promise((resolve) => signal.addEventListener('abort', () => resolve(null)))
+
+  it('gives sync back when a turn ends while a round hangs', async () => {
+    const t = waitRig(untilAborted)
     t.see('a', 'waiting')
     await t.pass(GRACE)
-    void t.coordinator.end('a')
+    t.setHead('end')
+    await t.coordinator.end('a')
+    expect(t.resumes()).toBe(1)
+    expect(t.records).toMatchObject([{ base: 'base', end: 'end' }])
     await expect(t.coordinator.drain()).resolves.toBeUndefined()
+  })
+
+  it('calls a round off when the answer comes, and ends one that hangs', async () => {
+    const t = waitRig(untilAborted)
+    t.see('a', 'waiting')
+    await t.pass(GRACE)
+    const signal = () => t.sync.mock.calls.at(-1)![1]
+    expect(signal().aborted).toBe(false)
+    t.see('a', 'busy')
+    expect(signal().aborted).toBe(true)
+    t.see('a', 'waiting')
+    await t.pass(EVERY)
+    expect(t.sync).toHaveBeenCalledTimes(2)
+    await t.pass(CAP + EVERY)
+    expect(t.sync).toHaveBeenCalledTimes(3)
+  })
+
+  it('splits the record of every open turn, and starts a new one after the round', async () => {
+    let finish!: (came: { from: string; to: string }) => void
+    const t = waitRig(() => new Promise((resolve) => (finish = resolve)))
+    t.see('a', 'waiting')
+    t.see('b', 'waiting')
+    await t.pass(GRACE)
+    t.coordinator.begin('c')
+    t.setHead('theirs')
+    finish({ from: 'mine', to: 'theirs' })
+    await t.pass(0)
+    t.setHead('end')
+    for (const id of ['a', 'b', 'c']) await t.coordinator.end(id)
+    const of = (id: string) =>
+      t.records.filter((record) => record.sessionId === id).map(({ base, end }) => [base, end])
+    for (const id of ['a', 'b'])
+      expect(of(id)).toEqual([
+        ['theirs', 'end'],
+        ['base', 'mine'],
+      ])
+    expect(of('c')).toEqual([['theirs', 'end']])
   })
 
   it('keeps a session the listing shows at work in its turn past the cap', async () => {
@@ -750,6 +794,19 @@ describe('sync while a session waits or runs long', () => {
     expect(t.coordinator.working).toEqual(new Set())
     expect(t.resumes()).toBe(1)
     expect(t.ended).toEqual(['a'])
+  })
+
+  it('does not release a session it saw at work over one failed reading', async () => {
+    const t = waitRig()
+    t.coordinator.begin('a')
+    await t.pass(EVERY)
+    t.see('a', 'busy')
+    t.setReadable(false)
+    await t.pass(CAP - EVERY)
+    expect(t.coordinator.working).toEqual(new Set(['a']))
+    expect(t.sync).not.toHaveBeenCalled()
+    await t.pass(EVERY * 2)
+    expect(t.coordinator.working).toEqual(new Set())
   })
 
   it('gives a run that goes on after a long wait a full pause again', async () => {

@@ -94,11 +94,10 @@ interface Turn {
     reject(error: unknown): void
   }
   overlapped: boolean
-  safety: ReturnType<typeof setTimeout> | null
-  overdue: boolean
+  pausedSince: number
+  seenAt: number
   waitingSince: number | null
   askedAt: number
-  confirmed: boolean
   incoming: TurnRecord['incoming']
   idleSince: number | null
 }
@@ -122,9 +121,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
   let check: ReturnType<typeof setTimeout> | null = null
   let checking = false
   let lastCheck = -Infinity
-  let syncing: Promise<void> | null = null
-  let stopWaitingForSync: () => void = () => {}
-  const draining = new Promise<void>((resolve) => (stopWaitingForSync = resolve))
+  let round: { stop: AbortController; done: Promise<void> } | null = null
   function track<T>(promise: Promise<T>): Promise<T> {
     pending.add(promise)
     void promise.then(
@@ -234,7 +231,6 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     let settled: Promise<string | null> = Promise.resolve(null)
     const turn = turns.get(sessionId)
     if (turn === undefined) return settled
-    if (turn.safety !== null) clearTimeout(turn.safety)
     turns.delete(sessionId)
 
     const vault = turn.vault
@@ -249,7 +245,8 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     if (turns.size === 0) {
       const resume = release
       release = null
-      if (resume !== null && syncing !== null) void syncing.then(resume)
+      round?.stop.abort()
+      if (resume !== null && round !== null) void round.done.then(resume)
       else resume?.()
       const batch = settling
       settling = []
@@ -265,18 +262,19 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
   const mayYield = (turn: Turn): boolean => !turn.managed && turn.ptyDraining !== true
 
-  const settledSince = (turn: Turn): number =>
-    turn.waitingSince === null ? Infinity : Math.max(turn.waitingSince, turn.askedAt) + waitGraceMs
+  const dueAt = (turn: Turn): number =>
+    Math.min(
+      turn.pausedSince + turnSafetyMs,
+      turn.waitingSince === null
+        ? Infinity
+        : Math.max(turn.waitingSince, turn.askedAt) + waitGraceMs,
+    )
 
   function planCheck(): void {
     if (check !== null) clearTimeout(check)
     check = null
     if (closed || checking) return
-    const due = Math.min(
-      ...[...turns.values()]
-        .filter(mayYield)
-        .map((turn) => (turn.overdue ? -Infinity : settledSince(turn))),
-    )
+    const due = Math.min(...[...turns.values()].filter(mayYield).map(dueAt))
     if (due === Infinity) return
     check = setTimeout(
       () => void checkOpenTurns(),
@@ -286,24 +284,19 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
   async function checkOpenTurns(): Promise<void> {
     checking = true
+    const startedAt = now()
     try {
-      const asked = [...turns.values()]
-      for (const turn of asked) turn.confirmed = false
       const read = (await deps.readSessions?.().catch(() => false)) ?? false
       if (closed) return
-      for (const turn of asked) {
-        if (turns.get(turn.sessionId) !== turn || !mayYield(turn)) continue
-        if (read && turn.confirmed) {
-          if (turn.waitingSince !== null) armSafety(turn)
-        } else if (turn.overdue) {
-          log(`session ${turn.sessionId} released by the ${turnSafetyMs}ms safety cap`)
-          void leave(turn.sessionId, true)
-        }
+      for (const turn of [...turns.values()]) {
+        if (!mayYield(turn) || now() < turn.seenAt + turnSafetyMs) continue
+        log(`session ${turn.sessionId} released by the ${turnSafetyMs}ms safety cap`)
+        void leave(turn.sessionId, true)
       }
       const open = [...turns.values()]
-      const settled = (turn: Turn): boolean =>
-        mayYield(turn) && turn.confirmed && (turn.overdue || settledSince(turn) <= now())
-      if (read && open.length > 0 && open.every(settled)) await syncBetween(open)
+      const ready = (turn: Turn): boolean =>
+        mayYield(turn) && turn.seenAt >= startedAt && dueAt(turn) <= now()
+      if (read && open.length > 0 && open.every(ready)) await syncRound(open)
     } finally {
       checking = false
       lastCheck = now()
@@ -311,44 +304,44 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     }
   }
 
-  async function syncBetween(open: readonly Turn[]): Promise<void> {
+  async function syncRound(open: readonly Turn[]): Promise<void> {
     const vault = open[0]!.vault
     const hold = release
     if (vault?.syncUnderHold === undefined || hold === null) return
     const sync = vault.syncUnderHold
     const bases = open.map((turn) => turn.basePending)
-    const work = (async () => {
+    const stop = new AbortController()
+    const limit = setTimeout(() => stop.abort(), turnSafetyMs)
+    const done = (async () => {
       await Promise.allSettled(bases)
-      const came = await sync(hold)
-      if (came === null || closed) return
-      const at = new Date(now()).toISOString()
-      for (const turn of open) {
-        if (turn.base === null) continue
-        const changed = turn.base !== came.from
-        if (changed) await writeRecord(vault, turn, came.from, at)
-        const since = changed ? undefined : turn.incoming
-        turn.incoming = { base: since?.base ?? came.from, end: came.to, at }
-        turn.base = came.to
-      }
-    })().catch((err: unknown) => log(`sync between turns failed: ${String(err)}`))
-    const done = Promise.race([work, draining])
-    syncing = done
-    open.forEach((turn, i) => {
-      turn.basePending = bases[i]!.then(() => done)
-      turn.basePending.catch(() => {})
-    })
+      const came = await sync(hold, stop.signal)
+      if (came !== null) await splitTurns(vault, open, came)
+    })()
+      .catch((err: unknown) => log(`sync round failed: ${String(err)}`))
+      .finally(() => {
+        clearTimeout(limit)
+        round = null
+      })
+    round = { stop, done }
+    for (const turn of open) turn.basePending = done
     await done
-    syncing = null
   }
 
-  function armSafety(turn: Turn): void {
-    if (turn.safety !== null) clearTimeout(turn.safety)
-    turn.overdue = false
-    turn.safety = setTimeout(() => {
-      turn.safety = null
-      turn.overdue = true
-      planCheck()
-    }, turnSafetyMs)
+  async function splitTurns(
+    vault: TurnVault,
+    open: readonly Turn[],
+    { from, to }: { from: string; to: string },
+  ): Promise<void> {
+    const at = new Date(now()).toISOString()
+    const parts: Turn[] = []
+    for (const turn of open) {
+      if (turn.base === null) continue
+      const changed = turn.base !== from
+      if (changed) parts.push({ ...turn })
+      turn.incoming = { base: changed ? from : (turn.incoming?.base ?? from), end: to, at }
+      turn.base = to
+    }
+    await Promise.all(parts.map((part) => writeRecord(vault, part, from, at)))
   }
 
   function managedTurn(turn: Turn): ManagedTurn {
@@ -401,11 +394,10 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         basePending: Promise.resolve(),
         managed: false,
         overlapped: !wasEmpty,
-        safety: null,
-        overdue: false,
+        pausedSince: now(),
+        seenAt: now(),
         waitingSince: null,
         askedAt: -Infinity,
-        confirmed: false,
         incoming: undefined,
         idleSince: null,
       }
@@ -416,7 +408,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
             .then((sha) => {
               turn.base = sha
             })
-        turn.basePending = track(syncing === null ? readBase() : syncing.then(readBase))
+        turn.basePending = track(round === null ? readBase() : round.done.then(readBase))
       }
       if (wasEmpty && vault !== null)
         release = vault.pauseSync('the assistant is working', {
@@ -424,7 +416,6 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         })
       turns.set(sessionId, turn)
       turn.managed = vault?.claimManagedTurn?.(sessionId, managedTurn(turn)) ?? false
-      if (!turn.managed) armSafety(turn)
       planCheck()
       deps.onChange?.()
     },
@@ -438,8 +429,9 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       const turn = turns.get(sessionId)
       if (turn === undefined) return
       turn.idleSince = null
+      if (turn.waitingSince !== null) round?.stop.abort()
       turn.waitingSince = null
-      turn.confirmed = atWork
+      if (atWork) turn.seenAt = now()
       planCheck()
     },
 
@@ -448,8 +440,10 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       const turn = turns.get(sessionId)
       if (turn === undefined) return
       turn.idleSince = null
-      turn.waitingSince ??= now()
-      turn.confirmed = true
+      const at = now()
+      turn.waitingSince ??= at
+      turn.pausedSince = at
+      turn.seenAt = at
       planCheck()
     },
 
@@ -476,15 +470,14 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     forget(sessionId) {
       const turn = turns.get(sessionId)
       if (turn !== undefined && mayYield(turn))
-        void leave(sessionId, turn.incoming !== undefined, false)
+        void leave(sessionId, turn.incoming !== undefined || round !== null, false)
     },
 
     protectPtyTurn(sessionId) {
       const turn = turns.get(sessionId)
       if (!turn || turn.managed || turn.ptyDraining) return
       turn.ptyDraining = true
-      if (turn.safety !== null) clearTimeout(turn.safety)
-      turn.safety = null
+      planCheck()
       return () => {
         if (turns.get(sessionId) === turn) void leave(sessionId, false)
       }
@@ -493,7 +486,6 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     async drain() {
       closed = true
       if (check !== null) clearTimeout(check)
-      stopWaitingForSync()
       let timer: ReturnType<typeof setTimeout> | undefined
       const bounded = new Promise<never>((_, reject) => {
         timer = setTimeout(

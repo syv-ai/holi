@@ -192,7 +192,7 @@ export interface GitRepo {
   commit(sha: string): Promise<Commit | null>
   changedFiles(sha: string): Promise<string[]>
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
-  pull(): Promise<PullResult>
+  pull(signal?: AbortSignal): Promise<PullResult>
   remerge(): Promise<PullResult>
   push(): Promise<PushResult>
   abortMerge(): Promise<void>
@@ -538,6 +538,20 @@ function isPrivateCommitPath(path: string): boolean {
   return isLocalOnlyPath(path) || isSecretPath(path)
 }
 
+async function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let stop = (): void => {}
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason)
+    if (signal.aborted) stop()
+    else signal.addEventListener('abort', stop, { once: true })
+  })
+  try {
+    return await Promise.race([work, aborted])
+  } finally {
+    signal.removeEventListener('abort', stop)
+  }
+}
+
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   const opts: RunOpts = { token: deps.token, gitPath: deps.gitPath, env: deps.env }
 
@@ -548,8 +562,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`]
   }
 
-  async function pull(): Promise<PullResult> {
-    return mergeRemote({ abortOnConflict: true })
+  async function pull(signal?: AbortSignal): Promise<PullResult> {
+    return mergeRemote({ abortOnConflict: true, signal })
   }
 
   async function remerge(): Promise<PullResult> {
@@ -730,8 +744,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function mergeRemote({
     abortOnConflict,
+    signal,
   }: {
     abortOnConflict: boolean
+    signal?: AbortSignal
   }): Promise<PullResult> {
     const recorder = deps.commitProvenance
     let ticket: unknown = null
@@ -757,8 +773,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       }
     }
     try {
-      await runGit(root, ['fetch', 'origin'], opts)
-      const verified = await requireDefaultBranch()
+      const fetching = runGit(root, ['fetch', 'origin'], opts).then(requireDefaultBranch)
+      const verified = await (signal === undefined ? fetching : unlessAborted(fetching, signal))
       const target = `origin/${verified.branch}`
 
       const before = await runGit(root, ['rev-parse', 'HEAD'], opts)

@@ -343,7 +343,11 @@ describe('agent.revert', () => {
     const repo = openRepo(root)
     await commitFile(root, 'new-note.md', 'the agent made this\n')
     const before = (await repo.head())!
-    await run('agent.revert', { path: 'new-note.md', delete: true })
+    await expect(
+      run('agent.revert', { path: 'new-note.md', delete: true, base: 'what the agent made\n' }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(await repo.head()).toBe(before)
+    await run('agent.revert', { path: 'new-note.md', delete: true, base: 'the agent made this\n' })
     await expect(readFile(join(root, 'new-note.md'), 'utf8')).rejects.toThrow()
     expect(await repo.head()).not.toBe(before)
     expect(await plainGit(root, ['ls-files', 'new-note.md'])).toBe('')

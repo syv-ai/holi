@@ -608,12 +608,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           throw error
         }
       },
-      syncUnderHold: async (hold) => {
+      syncUnderHold: async (hold, signal) => {
         const alone = (): boolean => {
           const reasons = state.holds?.reasons
-          return valid() && reasons?.size === 1 && reasons.has(hold)
+          return valid() && !signal.aborted && reasons?.size === 1 && reasons.has(hold)
         }
-        return alone() ? vault.syncUnderHold(alone) : null
+        return alone() ? vault.syncUnderHold(alone, signal) : null
       },
       commitNow: async () => {
         if (!valid() && !draining() && !finalizing())

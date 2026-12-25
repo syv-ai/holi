@@ -95,7 +95,10 @@ export interface ActiveVault {
   pause(reason: string): void
   drainSync(): Promise<void>
   resume(): void
-  syncUnderHold(still: () => boolean): Promise<{ from: string; to: string } | null>
+  syncUnderHold(
+    still: () => boolean,
+    signal: AbortSignal,
+  ): Promise<{ from: string; to: string } | null>
   retry(): Promise<void>
   reconcile(): Promise<{ paths: string[] }>
   abandon(): Promise<void>
@@ -511,7 +514,7 @@ export async function openActiveVault(args: {
     return args.repo.status().catch(() => null)
   }
 
-  async function maybePull(may = notPaused): Promise<PullResult | null> {
+  async function maybePull(may = notPaused, signal?: AbortSignal): Promise<PullResult | null> {
     if (
       closed ||
       pullInFlight ||
@@ -552,7 +555,7 @@ export async function openActiveVault(args: {
       }
       syncing = 'pulling'
       await refreshState()
-      const result = await args.repo.pull()
+      const result = await args.repo.pull(signal)
       offline = false
       noteSynced()
       const held = new Set(heldBack.map((f) => f.path))
@@ -594,6 +597,7 @@ export async function openActiveVault(args: {
       }
       return result
     } catch (err) {
+      if (signal?.aborted) return null
       console.error('[vault] pull failed:', err)
       const text = errorText(err)
       if (text !== lastError) log('git', 'warn', 'Pull failed', text)
@@ -659,7 +663,7 @@ export async function openActiveVault(args: {
     if (pushInFlight) {
       pushFollowUp ??= pushRun!.then(() => {
         pushFollowUp = null
-        return pushNow()
+        return pushNow(false, undefined, may)
       })
       return pushFollowUp
     }
@@ -999,17 +1003,10 @@ export async function openActiveVault(args: {
         }
         if (closed) throw new Error('vault closed while waiting for sync to drain')
       },
-      async syncUnderHold(still) {
-        if (closed || committing || pullInFlight || pushInFlight || deliveryVerifying) return null
-        maintenanceInFlight++
-        try {
-          await maybeCommit(false, false, still)
-          const pulled = await maybePull(still)
-          await pushNow(false, undefined, still)
-          return pulled?.kind === 'merged' ? { from: pulled.from, to: pulled.to } : null
-        } finally {
-          maintenanceInFlight--
-        }
+      async syncUnderHold(still, signal) {
+        const pulled = await maybePull(still, signal)
+        void pushNow(false, undefined, () => still() || notPaused())
+        return pulled?.kind === 'merged' ? { from: pulled.from, to: pulled.to } : null
       },
       resume() {
         manualPause = null

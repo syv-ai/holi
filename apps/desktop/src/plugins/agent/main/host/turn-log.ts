@@ -28,19 +28,6 @@ function isRecord(value: unknown): value is TurnRecord {
   )
 }
 
-function withinCap(records: TurnRecord[]): TurnRecord[] {
-  const kept = [...records]
-  while (kept.length > CAP) {
-    const counts = new Map<string | undefined, number>()
-    for (const { sessionId } of kept) counts.set(sessionId, (counts.get(sessionId) ?? 0) + 1)
-    const most = Math.max(...counts.values())
-    let oldest = kept.length - 1
-    while (counts.get(kept[oldest]!.sessionId) !== most) oldest--
-    kept.splice(oldest, 1)
-  }
-  return kept
-}
-
 export function openTurnLog(vaultRoot: string): TurnLog {
   const store = jsonFileStore<TurnRecord[]>(join(vaultRoot, TURNS_FILE), (raw) => {
     return Array.isArray(raw) ? raw.filter(isRecord).slice(0, CAP) : []
@@ -59,7 +46,7 @@ export function openTurnLog(vaultRoot: string): TurnLog {
       const noChange = (r: TurnRecord): boolean =>
         r.base === r.end && r.sessionId !== undefined && r.sessionId === record.sessionId
       const retained = noChange(record) ? previous.filter((r) => !noChange(r)) : previous
-      return withinCap([record, ...retained])
+      return [record, ...retained].slice(0, CAP)
     })
   }
 

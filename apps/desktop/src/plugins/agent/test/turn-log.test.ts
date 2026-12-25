@@ -180,16 +180,6 @@ describe('appending', () => {
     expect(list[0]!.base).toBe('b50')
   })
 
-  it('drops from the session with the most records when full', async () => {
-    const log = openTurnLog(root)
-    await log.append({ ...record(1), sessionId: 'short' })
-    for (let n = 0; n < 60; n++)
-      await log.append({ ...record(1), base: `b${n}`, end: `e${n}`, sessionId: 'long' })
-    const list = await log.list()
-    expect(list.filter((r) => r.sessionId === 'short')).toHaveLength(1)
-    expect(list[0]!.base).toBe('b59')
-  })
-
   it('keeps a turn that changed nothing, since it still ends the session turn', async () => {
     const log = openTurnLog(root)
     const same = { base: 'same', end: 'same', at: '2026-09-09T00:00:00Z' }

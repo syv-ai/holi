@@ -1,7 +1,13 @@
 import { createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
-import { runFilesAtom, loadRunChangesAtom, revertRunAtom } from '../renderer/state/runs'
+import {
+  runFilesAtom,
+  loadRunChangesAtom,
+  revertRunAtom,
+  reviewRunAtom,
+} from '../renderer/state/runs'
+import { reviewTurnAtom } from '../renderer/state/turns'
 
 const turns = vi.fn()
 const files = vi.fn()
@@ -72,9 +78,24 @@ test('takes back each turn of a run and leaves what came in between them', async
     'first.md',
     'second.md',
   ])
+  store.set(reviewRunAtom, 'job')
+  expect(store.get(reviewTurnAtom)).toMatchObject({ base: 'c', end: 'd' })
   await expect(store.set(revertRunAtom, 'job')).resolves.toEqual({ ok: true })
   expect(revert.mock.calls.map(([, change]) => change)).toEqual([
-    { path: 'second.md', delete: true },
+    { path: 'second.md', delete: true, base: 'new' },
     { path: 'first.md', text: 'old', base: 'new' },
   ])
+})
+
+test('reviews turns with nothing between them as one range', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, remote)
+  turns.mockResolvedValue([
+    { base: 'b', end: 'c', at: '2026-01-01T00:02:00Z', sessionId: 'job' },
+    { base: 'a', end: 'b', at: '2026-01-01T00:00:00Z', sessionId: 'job', overlapped: true },
+  ])
+  files.mockResolvedValue([])
+  await store.set(loadRunChangesAtom, ['job'])
+  store.set(reviewRunAtom, 'job')
+  expect(store.get(reviewTurnAtom)).toMatchObject({ base: 'a', end: 'c', overlapped: true })
 })
