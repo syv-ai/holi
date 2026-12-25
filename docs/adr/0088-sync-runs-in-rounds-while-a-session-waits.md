@@ -58,15 +58,24 @@ Decided by the owner:
 How it is built:
 
 - Holi reads the listing afresh before each round. If the reading fails, or another session is at
-  work, there is no round.
+  work, there is no round. A session that starts while a round runs does not stop it. Its record
+  starts at its own start and is split like the others if the round merges.
 - The commit comes before the merge, and Holi commits nothing while it fetches and merges. A file
   written in that time stays uncommitted and belongs to the turn.
 - A round that brought something in splits the record of every open turn: one record up to the merge
-  and the next from after it. The later one names the range that came in (`incoming`).
-- The end of the last turn calls the round off, and so does an answer. A round that is still talking
-  to the remote stops there and merges nothing. One that is already merging finishes first. Sync
-  resumes and the turn is recorded after that. A round is called off after ten minutes in any case.
-- The push starts when the round has its record and nobody waits for it. It touches no file.
+  and the next from after it. The later one names the range that came in (`incoming`), and the log
+  keeps it also when the turn changed nothing.
+- The end of the last turn calls the round off, and so does an answer. A round that is still fetching
+  merges nothing, though the `git fetch` it started runs on by itself. One that is already committing
+  or merging finishes first. Sync resumes and the turn is recorded after that. Ten minutes calls a
+  round off in the same way, so it ends a fetch that hangs, not a commit hook that does.
+- Leaving the vault waits five seconds for a round that is finishing and then goes on without it. The
+  turns in that round get no record of what they did since sync last brought something in. Failing
+  the leave instead would keep the vault from opening again until Holi restarts. When a turn has just
+  ended on its `Stop` hook, the leave waits for the round to finish and the turn is recorded, as it
+  already waits for the commit that settles a turn.
+- The push starts as soon as the pull is done, before the records are split, and nobody waits for it.
+  It touches no file.
 - A round runs only while the agent's pause is the only one.
 - The cap releases a session that Holi has not seen waiting, or at work in a live process, for ten
   minutes. A session that goes on after a wait has its full ten minutes of quiet again.
@@ -90,10 +99,20 @@ Not decided, and kept to the smallest behaviour that is true:
   has worked for ten minutes.
 - A file half written as a round commits can be committed in two parts, both in the turn.
 - After the ten minutes sync is up to a minute behind while a session works on, where it ran live
-  before. In return its edits are recorded.
+  before. In return its edits are recorded, with the exceptions named here.
 - A file somebody puts in on this machine during a run counts as the run's, however long the run
   takes. Before, that ended at the cap.
 - A subagent that writes while its session waits writes inside the turn.
+- What an agent writes to a conflicted file in the moment between a merge that stops and Holi backing
+  out of it is lost, since `git merge --abort` puts the old text back. The gap is a few git calls. It
+  was there before for a pull after the cap or beside a person typing; a round can now meet it when an
+  answer comes in that moment, or while a session works past its ten minutes.
+- A commit a session makes itself in the few git calls between a round reading `HEAD` and merging
+  counts as brought in: undo passes over it, and an automation can start on it.
+- The log holds 50 records and a round that brings something in adds one or more. A run with many of
+  them can lose its oldest parts, or the note of a file sync brought in.
+- A session that starts while a round commits can get another session's work in its own record, as two
+  sessions that overlap could before. The record says so (`overlapped`).
 - A conflict met in a round is backed out, and no later round commits, pulls or pushes until the pause
   ends. Only then does the status show it. The alert for failing sync still comes after fifteen
   minutes.

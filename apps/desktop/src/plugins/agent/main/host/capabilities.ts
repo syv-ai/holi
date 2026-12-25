@@ -923,7 +923,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
         const rel = relPath(args.path)
         const finalize = deps.captureFinalization?.() ?? (<T>(work: () => Promise<T>) => work())
-        const mutation = async (): Promise<{ ok: true } | { refusal: CapabilityError }> => {
+        const mutation = async (): Promise<{ ok: true } | { refusal: unknown }> => {
           let mutationStarted = false
           let conflict = false
           try {
@@ -931,7 +931,13 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             const abs = await writableFile(ctx, rel)
             if ('delete' in args) {
               await withFileLocks(ctx.root, [rel], async () => {
-                if (base !== undefined && (await readFile(abs, 'utf8')) !== base) {
+                const current = await readFile(abs, 'utf8').catch(
+                  (error: NodeJS.ErrnoException) => {
+                    if (error.code === 'ENOENT') return null
+                    throw error
+                  },
+                )
+                if (base !== undefined && current !== null && current !== base) {
                   conflict = true
                   return
                 }
@@ -971,7 +977,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             await finalize(() => deps.commitNow().then(() => undefined))
             return { ok: true }
           } catch (error) {
-            if (!mutationStarted && error instanceof CapabilityError) return { refusal: error }
+            if (!mutationStarted) return { refusal: error }
             throw error
           }
         }

@@ -4,14 +4,9 @@ import { automationsSeed } from './seed'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
 import { createScheduler, type HoliContext, type Launched, type SessionSummary } from './scheduler'
 import { schedulesStore } from './store'
+import { readLastTurn } from './last-turn'
 
 type Result = { ok: true } | { ok: false; message: string }
-
-interface TurnRecord {
-  at: string
-  sessionId?: string
-  incoming?: { base: string; end: string; at: string }
-}
 
 export const automationsMain: MainPlugin = {
   info: AUTOMATIONS_INFO,
@@ -82,19 +77,7 @@ export const automationsMain: MainPlugin = {
       },
       tell: (event) => ctx.events.emit(event),
       onPowerChange: (listener) => onAutomationPowerChange(powerMonitor, listener),
-      lastTurn: async (jobId) => {
-        const turns = (await ctx.call('agent.turns', {})) as TurnRecord[]
-        const own = Array.isArray(turns) ? turns.filter((t) => t.sessionId === jobId) : []
-        if (own[0] === undefined) return null
-        const brought = new Map<string, number>()
-        for (const { incoming } of [...own].reverse()) {
-          if (incoming === undefined) continue
-          const { base, end, at } = incoming
-          const files = (await ctx.call('agent.turnFiles', { base, end })) as { path: string }[]
-          for (const { path } of files) brought.set(path, Date.parse(at))
-        }
-        return { at: Date.parse(own[0].at), brought }
-      },
+      lastTurn: (jobId) => readLastTurn((name, params) => ctx.call(name, params), jobId),
     })
     ctx.register(SCHEDULE_NAMESPACES, scheduleCapabilities({ scheduler }))
     const unevents = ctx.events.on((event) => scheduler.hear(event))

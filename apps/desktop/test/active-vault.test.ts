@@ -1156,6 +1156,20 @@ describe('ActiveVault — sync', () => {
     expect(active.syncInfo().lastError).toBeNull()
   })
 
+  it('does not push once the hold of a round is gone and another pause is on', async () => {
+    const { active, dir } = await withTeammate()
+    active.pause('the assistant is working')
+    await writeFile(join(dir, 'mine.md'), 'my note\n', 'utf8')
+    let held = true
+    const pull = active.repo.pull.bind(active.repo)
+    active.repo.pull = (signal) => pull(signal).finally(() => (held = false))
+    const push = vi.spyOn(active.repo, 'push')
+    await active.syncUnderHold(() => held, going)
+    await active.drainSync()
+    expect((await active.repo.status()).dirtyPaths).toEqual([])
+    expect(push).not.toHaveBeenCalled()
+  })
+
   it('backs out of a conflict met in a round, and shows it when the hold ends', async () => {
     const { active, dir, teammate } = await withTeammate()
     active.pause('the assistant is working')

@@ -27,6 +27,8 @@ const remote = 'git@github.com:syv-ai/runs.git'
 beforeEach(() => {
   turns.mockReset()
   files.mockReset()
+  diff.mockReset()
+  revert.mockReset()
   turns.mockResolvedValue([
     { base: 'a'.repeat(40), end: 'b'.repeat(40), at: '2026-01-01T00:00:00Z', sessionId: 'job' },
   ])
@@ -84,6 +86,40 @@ test('takes back each turn of a run and leaves what came in between them', async
   expect(revert.mock.calls.map(([, change]) => change)).toEqual([
     { path: 'second.md', delete: true, base: 'new' },
     { path: 'first.md', text: 'old', base: 'new' },
+  ])
+})
+
+test('takes back a file in one step when nothing came in between its parts', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, remote)
+  turns.mockResolvedValue([
+    { base: 'c', end: 'd', at: '2026-01-01T00:02:00Z', sessionId: 'job' },
+    { base: 'a', end: 'b', at: '2026-01-01T00:00:00Z', sessionId: 'job' },
+  ])
+  const text: Record<string, Record<string, string>> = {
+    'made.md': { b: '1', c: '1', d: '2' },
+    'edited.md': { a: '0', b: '1', c: '1', d: '2' },
+    'shared.md': { a: '0', b: '1', c: 'theirs', d: '2' },
+  }
+  files.mockImplementation(async (_remote, { base }) =>
+    Object.keys(text).map((path) => ({
+      path,
+      status: text[path]![base] === undefined ? 'A' : 'M',
+      added: 1,
+      removed: 1,
+    })),
+  )
+  diff.mockImplementation(async (_remote, { base, end, path }) => ({
+    before: text[path]![base] ?? '',
+    after: text[path]![end],
+  }))
+  await store.set(loadRunChangesAtom, ['job'])
+  await expect(store.set(revertRunAtom, 'job')).resolves.toEqual({ ok: true })
+  expect(revert.mock.calls.map(([, change]) => change)).toEqual([
+    { path: 'made.md', delete: true, base: '2' },
+    { path: 'edited.md', text: '0', base: '2' },
+    { path: 'shared.md', text: 'theirs', base: '2' },
+    { path: 'shared.md', text: '0', base: '1' },
   ])
 })
 

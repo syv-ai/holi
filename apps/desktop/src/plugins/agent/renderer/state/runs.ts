@@ -93,6 +93,33 @@ export const keepRunAtom = atom(null, (_get, set, jobId: string) =>
   set(runsReviewedAtom, (r) => ({ ...r, [jobId]: 'kept' })),
 )
 
+interface UndoStep {
+  path: string
+  before: string
+  after: string
+  created: boolean
+}
+
+async function undoSteps(remote: string, turns: readonly Turn[]): Promise<UndoStep[]> {
+  const steps: UndoStep[] = []
+  const latest = new Map<string, UndoStep>()
+  for (const { base, end } of turns) {
+    for (const { path, status } of await agentCap.turnFiles(remote, { base, end })) {
+      const { before, after } = await agentCap.turnDiff(remote, { base, end, path })
+      const created = status === 'A'
+      const newer = latest.get(path)
+      if (newer !== undefined && newer.before === after) {
+        Object.assign(newer, { before, created })
+        continue
+      }
+      const step = { path, before, after, created }
+      latest.set(path, step)
+      steps.push(step)
+    }
+  }
+  return steps
+}
+
 export const revertRunAtom = atom(
   null,
   async (get, set, jobId: string): Promise<{ ok: true } | { ok: false; message: string }> => {
@@ -102,16 +129,11 @@ export const revertRunAtom = atom(
       return { ok: false, message: 'There is nothing of this run to take back.' }
     }
     try {
-      for (const { base, end } of turns) {
-        for (const { path, status } of await agentCap.turnFiles(remote, { base, end })) {
-          const { before, after } = await agentCap.turnDiff(remote, { base, end, path })
-          await agentCap.revert(
-            remote,
-            status === 'A'
-              ? { path, delete: true, base: after }
-              : { path, text: before, base: after },
-          )
-        }
+      for (const { path, before, after, created } of await undoSteps(remote, turns)) {
+        await agentCap.revert(
+          remote,
+          created ? { path, delete: true, base: after } : { path, text: before, base: after },
+        )
       }
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) }

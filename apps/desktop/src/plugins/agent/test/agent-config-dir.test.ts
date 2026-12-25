@@ -14,7 +14,9 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { registerAgentRoutes } from '../main/claude/routes'
+import type { BridgeRoute } from '../../../main/plugin-api'
 import {
   AGENT_CONFIG_DIR_NAME,
   agentConfigSlug,
@@ -45,6 +47,26 @@ const VAULT = 'owner/repo'
 const OTHER_VAULT = 'owner/other'
 
 describe('ensureAgentConfigDir', () => {
+  it('has a prompt posted to the route that says the session asked', async () => {
+    const configDir = await ensureAgentConfigDir(await tempDir(), VAULT)
+    const { PermissionRequest } = (await settings(configDir)).hooks as {
+      PermissionRequest: { hooks: { command: string }[] }[]
+    }
+    const path = /\$HOLI_BRIDGE_PORT(\/[^?]+)\?/.exec(PermissionRequest[0]!.hooks[0]!.command)![1]!
+    const routes = new Map<string, BridgeRoute>()
+    const onAsked = vi.fn()
+    registerAgentRoutes(
+      { route: (at, route) => (routes.set(at, route), () => {}) },
+      { onTurn: async () => null, onAsked },
+    )
+    const { signal } = new AbortController()
+    const ask = (job: string) =>
+      routes.get(path)!.handle(VAULT, new URLSearchParams({ job }), '', signal)
+    await ask('abc12345')
+    await ask('not a job')
+    expect(onAsked.mock.calls).toEqual([[VAULT, 'abc12345']])
+  })
+
   it("creates the vault's own directory under userData and returns its absolute path", async () => {
     const userData = await tempDir()
     const configDir = await ensureAgentConfigDir(userData, VAULT)

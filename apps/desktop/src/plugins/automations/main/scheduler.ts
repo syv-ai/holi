@@ -260,7 +260,6 @@ interface SchedulerVault {
   root: string
 }
 
-/** @public */
 export interface LastTurn {
   at: number
   brought: ReadonlyMap<string, number>

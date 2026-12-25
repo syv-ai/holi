@@ -44,7 +44,10 @@ export function openTurnLog(vaultRoot: string): TurnLog {
   const append = async (record: TurnRecord): Promise<void> => {
     await store.update((previous) => {
       const noChange = (r: TurnRecord): boolean =>
-        r.base === r.end && r.sessionId !== undefined && r.sessionId === record.sessionId
+        r.base === r.end &&
+        r.incoming === undefined &&
+        r.sessionId !== undefined &&
+        r.sessionId === record.sessionId
       const retained = noChange(record) ? previous.filter((r) => !noChange(r)) : previous
       return [record, ...retained].slice(0, CAP)
     })

@@ -556,7 +556,7 @@ describe('sync while a session waits or runs long', () => {
 
   type Status = 'busy' | 'waiting' | 'shell'
 
-  function waitRig(syncUnderHold?: TurnVault['syncUnderHold']) {
+  function waitRig(syncUnderHold?: TurnVault['syncUnderHold'], snapshots = false) {
     const listing = new Map<string, Status>()
     const records: TurnRecord[] = []
     const ended: string[] = []
@@ -584,6 +584,7 @@ describe('sync while a session waits or runs long', () => {
         append: async (record) => void records.unshift(record),
       }),
       readSessions: async () => read(),
+      ...(snapshots ? { snapshot: async () => head } : {}),
       waitGraceMs: GRACE,
       syncEveryMs: EVERY,
       turnSafetyMs: CAP,
@@ -757,7 +758,9 @@ describe('sync while a session waits or runs long', () => {
     t.see('a', 'waiting')
     t.see('b', 'waiting')
     await t.pass(GRACE)
+    t.setHead('mine')
     t.coordinator.begin('c')
+    await t.pass(0)
     t.setHead('theirs')
     finish({ from: 'mine', to: 'theirs' })
     await t.pass(0)
@@ -772,6 +775,72 @@ describe('sync while a session waits or runs long', () => {
       ])
     expect(of('c')).toEqual([['theirs', 'end']])
   })
+
+  it.each([
+    [
+      'merges',
+      { from: 'own', to: 'theirs' },
+      [
+        ['theirs', 'end'],
+        ['base', 'own'],
+      ],
+    ],
+    ['brings nothing', null, [['base', 'end']]],
+  ])(
+    'records what a session committed itself during a round that %s',
+    async (_name, came, expected) => {
+      let finish!: (came: { from: string; to: string } | null) => void
+      const t = waitRig(() => new Promise((resolve) => (finish = resolve)), true)
+      t.see('a', 'waiting')
+      await t.pass(GRACE)
+      t.coordinator.begin('b')
+      await t.pass(0)
+      t.setHead('own')
+      const ended = t.coordinator.end('b')
+      finish(came)
+      t.setHead('end')
+      await t.pass(0)
+      await t.coordinator.end('a')
+      await ended
+      const of = t.records.filter((record) => record.sessionId === 'b')
+      expect(of.map(({ base, end }) => [base, end])).toEqual(expected)
+    },
+  )
+
+  it('does not split a turn that began after the merge of a round', async () => {
+    let finish!: (came: { from: string; to: string }) => void
+    const t = waitRig(() => new Promise((resolve) => (finish = resolve)))
+    t.see('a', 'waiting')
+    await t.pass(GRACE)
+    t.setHead('theirs')
+    t.coordinator.begin('b')
+    finish({ from: 'mine', to: 'theirs' })
+    await t.pass(0)
+    t.setHead('end')
+    for (const id of ['a', 'b']) await t.coordinator.end(id)
+    const of = t.records.filter((record) => record.sessionId === 'b')
+    expect(of).toMatchObject([{ base: 'theirs', end: 'end' }])
+    expect(of[0]).not.toHaveProperty('incoming')
+  })
+
+  it.each(['forget', 'end'] as const)(
+    'drains when a vault is left with a turn (%s) during a round that is still finishing',
+    async (how) => {
+      let finish!: (came: { from: string; to: string }) => void
+      const t = waitRig(() => new Promise((resolve) => (finish = resolve)))
+      t.see('a', 'waiting')
+      await t.pass(GRACE)
+      t.coordinator.begin('b')
+      const ended = [t.coordinator[how]('a'), t.coordinator[how]('b')]
+      const drained = expect(t.coordinator.drain()).resolves.toBeUndefined()
+      await t.pass(EVERY)
+      await drained
+      await Promise.all(ended)
+      finish({ from: 'mine', to: 'theirs' })
+      await t.pass(0)
+      expect(t.records).toEqual([])
+    },
+  )
 
   it('keeps a session the listing shows at work in its turn past the cap', async () => {
     const t = waitRig()
