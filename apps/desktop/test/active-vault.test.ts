@@ -1,8 +1,10 @@
 import { SETTINGS_FILE, syncLabel, type VaultSnapshot } from '@holi/shared'
 import { taskClaim } from '@holi/shared'
+import { createHash } from 'node:crypto'
 import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createCoreServices, createUiReports } from '../src/main/capabilities/services'
 import { GitError, openRepo } from '../src/main/git'
 import * as vaultWatcher from '../src/main/vault/watcher'
 import * as vaultStore from '../src/main/vault/vault-store'
@@ -2197,40 +2199,123 @@ describe('ActiveVault — sync', () => {
     expect(lines.filter((line) => line === 'Commit failed')).toHaveLength(1)
   })
 
-  describe('while a hook refuses every commit', () => {
-    async function refused(timings?: Partial<SyncTimings>) {
-      const { active, dir, teammate } = await withTeammate({ commitQuietMs: 60_000, ...timings })
+  describe('while commits keep failing', () => {
+    const quiet: Partial<SyncTimings> = {
+      commitQuietMs: 60_000,
+      healIntervalMs: 60_000,
+      commitFailingMs: 1,
+    }
+
+    async function refuseByHook(dir: string) {
       const hook = join(dir, '.git', 'hooks', 'commit-msg')
       await writeFile(hook, '#!/bin/sh\necho "no ticket number" >&2\nexit 1\n', { mode: 0o755 })
       const note = join(dir, 'mine.md')
       await writeFile(note, 'mine\n')
-      return { active, dir, teammate, hook, note }
+      return { dir, hook, note }
     }
 
-    it.each(['hook', 'note'] as const)(
-      'pauses with the reason, still pulls, and resumes by itself once the %s is gone',
-      async (gone) => {
-        const { active, dir, teammate, ...files } = await refused({ healIntervalMs: 500 })
-        await waitFor('the pause', () => active.syncState().kind === 'paused')
-        expect(syncLabel(active.syncState()).text).toContain('no ticket number')
+    async function failing(timings?: Partial<SyncTimings>) {
+      const { active, dir } = await vault({ ...quiet, commitFailingMs: 0, ...timings })
+      await active.drainSync()
+      vi.spyOn(active.repo, 'commitAll').mockRejectedValue(new Error('disk full'))
+      await writeFile(join(dir, 'mine.md'), 'mine\n')
+      return { active, dir }
+    }
 
-        await theyPublish(teammate, 'theirs.md', 'theirs\n')
-        await syncUntil('their note', active, () => arrived(dir, 'theirs.md'))
-        expect(active.syncState().kind).toBe('paused')
+    async function commitByHand(dir: string, rel: string) {
+      await userGit(dir, ['add', rel])
+      await userGit(dir, ['commit', '--no-verify', '-m', rel, '--', rel])
+    }
 
-        await rm(files[gone])
-        await waitFor('the pause to end', () => active.syncState().kind !== 'paused')
-        expect((await active.repo.status()).dirty).toBe(false)
-      },
-    )
+    async function failTwice(active: ActiveVault) {
+      await active.commitNow()
+      expect(active.syncState().kind).not.toBe('paused')
+      await active.commitNow()
+      expect(active.syncState()).toMatchObject({ kind: 'paused', commitFailing: true })
+    }
 
-    it('says nothing yet about one that may end by itself', async () => {
-      const { active } = await refused({ healIntervalMs: 60_000 })
+    it('pauses with the reason and still pulls', async () => {
+      const { active, dir, teammate } = await withTeammate({ ...quiet, commitFailingMs: 0 })
+      await theyPublish(teammate, 'theirs.md', 'theirs\n')
+      await refuseByHook(dir)
 
-      await active.syncNow()
+      await syncUntil('their note', active, () => arrived(dir, 'theirs.md'))
+
+      expect(active.syncState()).toMatchObject({ kind: 'paused', commitFailing: true })
+      expect(syncLabel(active.syncState()).text).toContain('no ticket number')
+    })
+
+    it.each<[string, (vault: { dir: string; hook: string; note: string }) => Promise<void>]>([
+      ['the hook is gone', ({ hook }) => rm(hook)],
+      ['the note is gone', ({ note }) => rm(note)],
+      ['the note is committed by hand', ({ dir }) => commitByHand(dir, 'mine.md')],
+    ])('ends the pause at the next try once %s', async (_, mend) => {
+      const { active, dir } = await vault(quiet)
+      const files = await refuseByHook(dir)
+      await failTwice(active)
+
+      await mend(files)
+      await active.commitNow()
+
+      expect(active.syncState().kind).not.toBe('paused')
+      expect((await active.repo.status()).dirty).toBe(false)
+    })
+
+    it('says nothing yet about a failure that may end by itself', async () => {
+      const { active } = await failing({ commitFailingMs: 60_000 })
+
+      await active.commitNow()
+      await active.commitNow()
 
       expect((await active.repo.status()).dirty).toBe(true)
       expect(active.syncState().kind).toBe('up-to-date')
+    })
+
+    it('says so when git cannot read the vault at all, until it can', async () => {
+      const { active, dir } = await vault(quiet)
+      const index = join(dir, '.git', 'index')
+      const good = await readFile(index)
+      await writeFile(join(dir, 'mine.md'), 'mine\n')
+      await writeFile(index, 'not an index')
+      await expect(active.repo.status()).rejects.toThrow()
+
+      await failTwice(active)
+
+      await writeFile(index, good)
+      await active.commitNow()
+      expect(active.syncState().kind).not.toBe('paused')
+      expect((await active.repo.status()).dirty).toBe(false)
+    })
+
+    it('shows a conflict first', async () => {
+      const { active } = await failing()
+      await active.commitNow()
+      expect(active.syncState()).toMatchObject({ kind: 'paused', commitFailing: true })
+      vi.spyOn(active.repo, 'pull').mockResolvedValue({ kind: 'conflict', paths: ['README.md'] })
+
+      await syncUntil('the conflict', active, async () => active.syncState().kind === 'conflict')
+      await active.commitNow()
+
+      expect((await active.repo.status()).dirty).toBe(true)
+      expect(active.syncState().kind).toBe('conflict')
+    })
+
+    it('still settles a note that is committed', async () => {
+      const { active, dir } = await failing()
+      await writeFile(join(dir, 'ok.md'), 'ok\n')
+      await commitByHand(dir, 'ok.md')
+      await active.commitNow()
+      expect(active.syncState()).toMatchObject({ kind: 'paused', commitFailing: true })
+      const core = createCoreServices({
+        get: () => active,
+        reports: createUiReports(),
+        members: { get: async () => [] } as never,
+      })(active.remote, active.root)
+
+      const revision = createHash('sha256').update('ok\n').digest('hex')
+      expect(await core.settle('ok.md', revision)).toMatchObject({ pushed: true })
+      expect(await plainGit(dir, ['ls-tree', '--name-only', 'origin/main'])).toContain('ok.md')
+      expect(active.syncState()).toMatchObject({ kind: 'paused', commitFailing: true })
     })
   })
 

@@ -558,7 +558,8 @@ export function createRouter(deps: RouterDeps) {
       return 'the repository default branch is unknown; sync is paused'
     if (status.branch !== status.defaultBranch)
       return `the checkout is on ${status.branch}, not the default branch ${status.defaultBranch}`
-    if (syncState.kind === 'paused') return syncState.reason
+    if (syncState.kind === 'paused' && (status.dirty || !syncState.commitFailing))
+      return syncState.reason
     if (syncState.kind === 'conflict') return 'a merge conflict is waiting to be resolved'
     if (syncState.kind === 'reconciling') return 'a merge conflict is being reconciled'
     return null

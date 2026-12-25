@@ -189,6 +189,9 @@ describe('errorLine', () => {
     ['a colour around it', '\u001b[31merror: gpg failed\u001b[0m\n[GNUPG:] KEY 1\n', 'gpg failed'],
     ['a list after it', '\nToo large:\n  a.bin\n', 'Too large'],
     ['a secret in it', `refused ghp_${'a'.repeat(36)}\n`, 'refused ***'],
+    ['progress on the same line', 'Checking 1%\rChecking 100%\rerror: bad file\r\n', 'bad file'],
+    ['control characters in it', 'bad\u0007 \u0000file\n', 'bad file'],
+    ['nothing after the prefix', 'fatal:\nno key\n', 'no key'],
     ['nothing printed', '', 'git commit failed (1)'],
   ])('says what git said, with %s', (_, stderr, line) => {
     expect(errorLine(new GitError('git commit failed (1): ', 1, stderr))).toBe(line)
