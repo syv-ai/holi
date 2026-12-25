@@ -2,11 +2,17 @@
  * After MonoCode's automation editor (MIT, Copyright (c) 2026 Nick; see
  * ../../holis/NOTICE.md).
  */
-import { useAtomValue, useSetAtom } from 'jotai'
+import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { ChevronDown, Ellipsis, Play, Plus, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { activeRemoteAtom, cn } from '@/plugin-api'
-import { cronOfTrigger, runRuleReasonText } from '@holi/shared'
+import {
+  cronOfTrigger,
+  isWholeIdentifier,
+  quoteExactIdentifier,
+  runRuleReasonText,
+} from '@holi/shared'
 import { HoliPicker } from './holi-picker'
 import { schedulesCap, type ScheduleSummary } from './schedules-cap'
 import { automationsFaultAtom, selectAutomationAtom } from './state'
@@ -104,6 +110,7 @@ export function AutomationEditor({
   summary?: ScheduleSummary
   initial: Draft
 }): React.JSX.Element {
+  const store = useStore()
   const remote = useAtomValue(activeRemoteAtom)
   const faulted = useAtomValue(automationsFaultAtom) !== null
   const select = useSetAtom(selectAutomationAtom)
@@ -174,6 +181,16 @@ export function AutomationEditor({
       select(saved.path)
     })
 
+  const runNow = ({ path, name }: ScheduleSummary) =>
+    apply(async () => {
+      const run = await schedulesCap.run(remote!, { schedule: path })
+      if (run.outcome !== 'skipped' || store.get(activeRemoteAtom) !== remote) return
+      toast.info(`“${name}” was skipped`, {
+        id: `automation-skipped:${path}`,
+        description: run.message,
+      })
+    })
+
   const toggle = (on: boolean) => {
     if (faulted && summary !== undefined && !dirty) return
     if (summary === undefined || dirty) {
@@ -220,11 +237,7 @@ export function AutomationEditor({
                 variant="outline"
                 size="sm"
                 disabled={busy || faulted || summary.status !== 'on' || dirty}
-                onClick={() =>
-                  void apply(async () => {
-                    await schedulesCap.run(remote!, { schedule: summary.path })
-                  })
-                }
+                onClick={() => void runNow(summary)}
               >
                 <Play className="size-3.5" />
                 Run now
@@ -272,13 +285,21 @@ export function AutomationEditor({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              <span className="min-w-0 font-mono break-all">
+                {isWholeIdentifier(summary.path)
+                  ? summary.path
+                  : quoteExactIdentifier(summary.path)}
+              </span>
             </>
           )}
         </div>
         {removing && summary !== undefined && (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
             <span className="min-w-0 flex-1 text-muted-foreground">
-              Delete “{summary.name}”? Its file leaves the vault for everyone; git keeps it.
+              Delete “{summary.name}”?{' '}
+              {summary.local
+                ? 'Its file is only on this machine, so deleting it is final.'
+                : 'Its file leaves the vault for everyone; git keeps it.'}
             </span>
             <Button size="xs" variant="ghost" onClick={() => setRemoving(false)}>
               Cancel
