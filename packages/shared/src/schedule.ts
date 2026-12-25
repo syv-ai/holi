@@ -86,6 +86,8 @@ export function scheduleSlug(path: string): string {
   return base.replace(/\.md$/, '').replace(/\.local$/, '')
 }
 
+const withoutByteOrderMark = (text: string): string => text.replace(/^\ufeff/, '')
+
 const MODEL_RE = /^[A-Za-z0-9][\w.:[\]-]*(?:\/[A-Za-z0-9][\w.:[\]-]*)?$/
 
 const HOLI_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
@@ -132,7 +134,7 @@ export function parseScheduleFile(text: string, path: string): ScheduleParse {
   let yaml: string | null
   let body: string
   try {
-    ;({ yaml, body } = splitFrontmatter(text))
+    ;({ yaml, body } = splitFrontmatter(withoutByteOrderMark(text)))
   } catch (err) {
     return { ok: false, error: (err as Error).message }
   }
@@ -140,7 +142,7 @@ export function parseScheduleFile(text: string, path: string): ScheduleParse {
     return { ok: false, error: 'no frontmatter: it needs a `cron`, an `at` or an `on`' }
   let fm: unknown
   try {
-    fm = parseYaml(yaml)
+    fm = parseYaml(`\n${yaml}`)
   } catch (err) {
     return { ok: false, error: `the frontmatter is not YAML: ${(err as Error).message}` }
   }
@@ -382,7 +384,7 @@ export function scheduleFileText(draft: ScheduleDraft, text?: string): string {
   let yaml = ''
   if (text !== undefined) {
     try {
-      yaml = splitFrontmatter(text).yaml ?? ''
+      yaml = splitFrontmatter(withoutByteOrderMark(text)).yaml ?? ''
     } catch {
       yaml = ''
     }

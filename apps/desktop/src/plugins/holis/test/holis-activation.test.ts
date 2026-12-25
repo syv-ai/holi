@@ -42,6 +42,7 @@ it('settles a run that ended while Holis was off, from the first session list al
     log: () => {},
     emit: () => settle(),
     hear: () => () => {},
+    onSnapshot: () => () => {},
     register: vi.fn(),
     call: async (name: string) => answers[name],
   }
