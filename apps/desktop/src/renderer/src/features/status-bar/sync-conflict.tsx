@@ -1,5 +1,5 @@
 import { useAtomValue, useStore } from 'jotai'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import type { SyncState } from '@holi/shared'
 
@@ -144,6 +144,7 @@ export function SyncConflict({
   const now = unsettled(state)
   const [shown, setShown] = useState<Unsettled | null>(now)
   const [open, setOpen] = useState(false)
+  const panel = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState<Act | null>(null)
   const [losing, setLosing] = useState<{ paths: readonly string[]; again: boolean } | null>(null)
 
@@ -198,7 +199,8 @@ export function SyncConflict({
   const retry = () =>
     run('retry', async () => {
       const after = await withSavedBuffers(() => trpc.sync.retry.mutate({ remote }))
-      if (after?.kind === 'conflict') toast.info('Tried again, and it still conflicts.')
+      if (after?.kind === 'conflict' && panel.current === null)
+        toast.info('Tried again, and it still conflicts.')
     })
 
   const askToAbandon = () =>
@@ -231,7 +233,7 @@ export function SyncConflict({
         }}
       >
         <PopoverTrigger asChild>{children}</PopoverTrigger>
-        <PopoverContent side="top" align="start" size="xl">
+        <PopoverContent ref={panel} side="top" align="start" size="xl">
           {shown === null ? null : (
             <ConflictPanel
               remote={remote}

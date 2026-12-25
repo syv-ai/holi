@@ -85,9 +85,10 @@ switching the displayed vault does not force a push. There is no publish step.
 
 ### Reconcile
 
-The conflict path. A pull that conflicts is aborted at once, leaving a clean tree, and a banner
-offers **Ask Claude to reconcile** (named for the running agent, and offered only while one runs),
-which pauses autosave, re-runs the merge and hands it to an agent session.
+Settling a conflict. A pull that conflicts changes no file. The sync item in the status bar then opens
+a panel that names the files, where you try again or ask the vault's default agent to reconcile. Asking
+opens the merge in the vault folder and hands it to an agent session, and nothing is committed or synced
+until the merge is finished or abandoned. See [vaults-sync](features/vaults-sync.md).
 
 ### 3-way reload
 

@@ -1,4 +1,4 @@
-import { chmod, cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { PullRefusedError, openRepo, tryGit } from '../src/main/git'
@@ -104,7 +104,37 @@ async function expectWholeOrGone(ours: string) {
 
 const COMMITS_MEANWHILE = `case " $* " in *" read-tree -m -u "*) git commit -q --allow-empty -m meanwhile;; esac`
 
+async function filterOnPlan(ours: string, smudge: 'cat' | 'false') {
+  await writeFile(join(ours, '.git', 'info', 'attributes'), 'plan.md filter=big\n')
+  for (const [key, value] of Object.entries({ required: 'true', clean: 'cat', smudge }))
+    await plainGit(ours, ['config', `filter.big.${key}`, value])
+}
+
+const STOPS_WHILE_WRITING = (leaves: string) =>
+  `case " $* " in *" read-tree -m -u "*) printf '${leaves}' > plan.md; exit 128;; esac`
+
+async function expectHalfwayOverPlan(ours: string) {
+  const repo = openRepo(ours)
+  expect((await repo.status()).ownMerge).toMatchObject({ inPlace: false })
+  expect(await repo.lostByAbort()).toEqual([])
+  await expect(repo.commitAll('autosave', ['plan.md'])).rejects.toThrow()
+}
+
 describe('opening a merge in the tree', () => {
+  it('stays halfway over a file git could not write, and is out once it can', async () => {
+    const ours = await conflicted()
+    const repo = openRepo(ours)
+    await filterOnPlan(ours, 'false')
+
+    await expect(repo.remerge()).rejects.toThrow('plan.md')
+    await expectHalfwayOverPlan(ours)
+    await expect(repo.abortMerge([])).rejects.toThrow('plan.md')
+
+    await filterOnPlan(ours, 'cat')
+    expect(await repo.abortMerge([])).toEqual({ kind: 'aborted' })
+    await expectAsBefore(ours)
+  })
+
   it.skipIf(process.platform === 'win32')(
     'is whole or can be taken out, whichever step it stops at',
     async () => {
@@ -211,6 +241,104 @@ describe('abandoning a merge', () => {
     },
     60_000,
   )
+
+  it('stays halfway over a file git could not put back, and is out once it can', async () => {
+    const { ours, repo } = await opened()
+    await write(ours, 'new.md', 'theirs and mine\n')
+    await filterOnPlan(ours, 'false')
+
+    await expect(repo.abortMerge([])).rejects.toThrow('plan.md')
+    await expectHalfwayOverPlan(ours)
+
+    await filterOnPlan(ours, 'cat')
+    expect(await repo.abortMerge([])).toEqual({ kind: 'aborted' })
+    expect(await read(ours, 'plan.md')).toBe('base\n')
+    expect(await read(ours, 'new.md')).toBe('theirs and mine\n')
+  })
+
+  it.skipIf(process.platform === 'win32').each(['', 'ba'])(
+    'puts back a file git left as %j, but keeps what somebody cut or wrote',
+    async (leaves) => {
+      const { ours, repo } = await opened()
+      await write(ours, 'shared/list.md', '')
+      const gitPath = await gitThat(STOPS_WHILE_WRITING(leaves))
+
+      await expect(openRepo(ours, { gitPath }).abortMerge([])).rejects.toThrow('plan.md')
+      expect(await read(ours, 'plan.md')).toBe(leaves)
+      await expectHalfwayOverPlan(ours)
+      await write(ours, 'new.md', 'written since\n')
+
+      expect(await repo.abortMerge([])).toEqual({ kind: 'aborted' })
+      expect(await read(ours, 'plan.md')).toBe('base\n')
+      expect(await read(ours, 'shared/list.md')).toBe('')
+      expect(await read(ours, 'new.md')).toBe('written since\n')
+    },
+  )
+
+  it('keeps a file somebody cut short after dropping the merge', async () => {
+    const { ours, repo } = await opened()
+    await plainGit(ours, ['reset', '-q'])
+    await write(ours, 'plan.md', 'the')
+
+    expect(await repo.abortMerge([])).toEqual({ kind: 'aborted' })
+    expect(await read(ours, 'plan.md')).toBe('the')
+  })
+
+  it('still holds a dropped merge while a file has its markers', async () => {
+    const { ours, repo } = await conflictOn('list.md', {
+      base: 'base\n',
+      ours: 'ours\n',
+      theirs: 'theirs\n',
+    })
+    const text = await read(ours, 'list.md')
+    await plainGit(ours, ['reset', '-q', '--hard'])
+    await write(ours, 'list.md', `${text}\nmine\n`)
+
+    await repo.forgetDroppedMerge()
+    expect((await repo.status()).ownMerge).toBeDefined()
+
+    await write(ours, 'list.md', 'both\n')
+    await repo.forgetDroppedMerge()
+    expect((await repo.status()).ownMerge).toBeUndefined()
+    expect(await read(ours, 'list.md')).toBe('both\n')
+  })
+
+  it('names what is in the way of a file that has to come back', async () => {
+    const remote = await makeRemote()
+    const theirs = await makeClone(remote, 'teammate')
+    await commitFile(theirs, 'box', 'base\n')
+    await plainGit(theirs, ['push', 'origin', 'main'])
+    const ours = await makeClone(remote)
+    await plainGit(theirs, ['rm', 'box'])
+    await mkdir(join(theirs, 'box'))
+    await commitFile(theirs, 'box/a.md', 'theirs\n')
+    await commitFile(theirs, 'README.md', '# Theirs\n')
+    await plainGit(theirs, ['push', 'origin', 'main'])
+    await commitFile(ours, 'README.md', '# Ours\n')
+    const repo = openRepo(ours)
+    expect(await repo.remerge()).toEqual(OPEN)
+    await write(ours, 'box/mine.md', 'mine\n')
+
+    await expect(repo.abortMerge([])).rejects.toThrow('box/')
+    expect(await read(ours, 'box/mine.md')).toBe('mine\n')
+
+    await rename(join(ours, 'box'), join(ours, 'moved'))
+    expect(await repo.abortMerge([])).toEqual({ kind: 'aborted' })
+    expect(await read(ours, 'box')).toBe('base\n')
+    expect(await read(ours, 'moved/mine.md')).toBe('mine\n')
+  })
+
+  it('names a lock that git left behind', async () => {
+    const { ours, repo } = await opened()
+    await write(ours, '.git/HEAD.lock', '')
+
+    const refused = await repo.abortMerge([])
+    expect(refused.kind === 'busy' && refused.locked).toContain('HEAD.lock')
+    expect((await repo.status()).merging).toBe(true)
+
+    await rm(join(ours, '.git', 'HEAD.lock'))
+    expect(await repo.abortMerge([])).toEqual({ kind: 'aborted' })
+  })
 
   it.skipIf(process.platform === 'win32')('lets nobody commit while files move', async () => {
     const { ours } = await opened()

@@ -110,7 +110,9 @@ export interface ActiveVault {
 }
 
 type ReconcileResult =
-  { kind: 'open'; paths: string[] } | { kind: 'settled' } | { kind: 'refused'; reason: string }
+  | { kind: 'open'; merge: string; paths: string[] }
+  | { kind: 'settled' }
+  | { kind: 'refused'; reason: string }
 
 type AbandonResult =
   | { kind: 'abandoned' }
@@ -435,7 +437,11 @@ export async function openActiveVault(args: {
 
   function computeState(status: RepoStatus | null): SyncState {
     if (status !== null) followMerge(status)
-    if (reconciling !== null) return { kind: 'reconciling', paths: reconciling.paths }
+    if (reconciling !== null) {
+      const { paths, inPlace } = reconciling
+      const moving = abandoning || reconcileRun !== null
+      return { kind: 'reconciling', paths, ...(inPlace || moving ? {} : { halfway: true }) }
+    }
     if (manualPause !== null) return { kind: 'paused', reason: manualPause, manual: true }
     const blocked = status === null ? null : blockedReason(status)
     if (blocked !== null) return { kind: 'paused', reason: blocked }
@@ -563,7 +569,7 @@ export async function openActiveVault(args: {
     try {
       const result = await args.repo.abortMerge(agreed)
       if (result.kind === 'loses') return result
-      if (result.kind === 'busy') return { kind: 'refused', reason: BUSY }
+      if (result.kind === 'busy') return { kind: 'refused', reason: result.locked ?? BUSY }
       if (result.kind === 'no-merge') return { kind: 'settled' }
       log('git', 'info', 'Merge abandoned: the conflict is waiting again')
       reconciling = null
@@ -579,9 +585,15 @@ export async function openActiveVault(args: {
     }
   }
 
-  async function takeOutUnfinished(): Promise<void> {
+  async function takeOutUnfinished(): Promise<AbandonResult | null> {
     await refreshState()
-    if (reconciling?.inPlace === false) await leaveMerge([])
+    return reconciling?.inPlace === false ? leaveMerge([]) : null
+  }
+
+  function openMerge(): Extract<ReconcileResult, { kind: 'open' }> | null {
+    return reconciling?.inPlace === true
+      ? { kind: 'open', merge: reconciling.id, paths: reconciling.paths }
+      : null
   }
 
   async function runReconcile(): Promise<ReconcileResult> {
@@ -589,11 +601,9 @@ export async function openActiveVault(args: {
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
     if (closed) return { kind: 'refused', reason: 'This vault is no longer open.' }
-    await takeOutUnfinished()
-    if (reconciling !== null)
-      return reconciling.inPlace
-        ? { kind: 'open', paths: reconciling.paths }
-        : { kind: 'refused', reason: UNFINISHED }
+    const left = await takeOutUnfinished()
+    if (left?.kind === 'refused') return left
+    if (reconciling !== null) return openMerge() ?? { kind: 'refused', reason: UNFINISHED }
     pullRefused = null
     let failure: string | null = null
     const result = await maybePull(() =>
@@ -606,7 +616,8 @@ export async function openActiveVault(args: {
       const paused = state.kind === 'paused' ? state.reason : BUSY
       return { kind: 'refused', reason: failure ?? pullRefused ?? paused }
     }
-    return result.kind === 'conflict' ? { kind: 'open', paths: result.paths } : { kind: 'settled' }
+    if (result.kind !== 'conflict') return { kind: 'settled' }
+    return openMerge() ?? { kind: 'refused', reason: BUSY }
   }
 
   async function maybePull(reconcile?: () => Promise<PullResult>): Promise<PullResult | null> {
@@ -1146,11 +1157,16 @@ export async function openActiveVault(args: {
       },
       async reconcile() {
         if (closed) return { kind: 'refused', reason: 'This vault is no longer open.' }
+        await refreshState()
+        const open = openMerge()
+        if (open !== null) return open
         if (manualPause !== null) return { kind: 'refused', reason: pausedReason(manualPause) }
         maintenanceInFlight++
         try {
           reconcileRun ??= runReconcile().finally(() => (reconcileRun = null))
-          return await reconcileRun
+          const result = await reconcileRun
+          if (reconciling?.inPlace === false) await refreshState()
+          return result
         } finally {
           maintenanceInFlight--
         }

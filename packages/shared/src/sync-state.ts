@@ -5,7 +5,7 @@ export type SyncState =
   | { kind: 'offline'; count: number }
   | { kind: 'no-access' }
   | { kind: 'conflict'; paths: string[] }
-  | { kind: 'reconciling'; paths: string[] }
+  | { kind: 'reconciling'; paths: string[]; halfway?: boolean }
   | {
       kind: 'paused'
       reason: string
@@ -60,7 +60,7 @@ export function syncLabel(state: SyncState): SyncLabel {
         tone: 'warn',
       }
     case 'reconciling':
-      return { text: 'reconciling', tone: 'warn' }
+      return { text: state.halfway ? 'merge stopped halfway' : 'reconciling', tone: 'warn' }
     case 'paused':
       if (state.manual) return { text: 'sync paused', tone: 'quiet' }
       return { text: state.reason, tone: 'warn' }

@@ -1511,7 +1511,7 @@ describe('ActiveVault — sync', () => {
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
     await waitFor('the conflict banner', () => active.syncState().kind === 'conflict')
 
-    expect(await active.reconcile()).toEqual({ kind: 'open', paths: ['README.md'] })
+    expect(await active.reconcile()).toMatchObject({ kind: 'open', paths: ['README.md'] })
     expect((await active.repo.status()).merging).toBe(true)
     expect(await readFile(join(dir, 'README.md'), 'utf8')).toContain('<<<<<<<')
   })
@@ -1592,7 +1592,9 @@ describe('ActiveVault — sync', () => {
     await writeFile(join(dir, 'other.md'), 'just written\n', 'utf8')
 
     const opened = { kind: 'open', paths: ['README.md'] }
-    expect(await Promise.all([active.reconcile(), active.reconcile()])).toEqual([opened, opened])
+    const both = await Promise.all([active.reconcile(), active.reconcile()])
+    expect(both).toMatchObject([opened, opened])
+    expect(both[0]).toEqual(both[1])
 
     expect(await plainGit(dir, ['show', 'HEAD:other.md'])).toContain('just written')
     expect(await active.abandon([])).toEqual({ kind: 'abandoned' })
@@ -1645,7 +1647,7 @@ describe('ActiveVault — sync', () => {
       expect(sha === null).toBe(how === 'reset')
       expect(active.syncState().kind === 'reconciling').toBe(how === 'reset')
       if (how !== 'reset') return
-      expect(await active.reconcile()).toEqual({ kind: 'open', paths: ['README.md'] })
+      expect(await active.reconcile()).toMatchObject({ kind: 'open', paths: ['README.md'] })
       expect((await active.repo.status()).ownMerge?.inPlace).toBe(true)
     },
     60_000,
@@ -1703,6 +1705,59 @@ describe('ActiveVault — sync', () => {
 
     expect(active.syncState()).toEqual({ kind: 'reconciling', paths: ['README.md'] })
   })
+
+  it('abandons nothing while an agent works, and still names the open merge', async () => {
+    const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 60_000 })
+    await theyPublish(teammate, 'README.md', '# Theirs\n')
+    await commitFile(dir, 'README.md', '# Ours\n')
+    const opened = await active.reconcile()
+
+    active.pause('the assistant is working')
+    expect(await active.abandon([])).toMatchObject({ kind: 'refused' })
+    expect((await active.repo.status()).merging).toBe(true)
+    expect(await active.reconcile()).toEqual(opened)
+
+    active.resume()
+    expect(await active.abandon([])).toEqual({ kind: 'abandoned' })
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'says when a merge is only halfway in the vault, and commits nothing until it is out',
+    async () => {
+      const { active, dir, teammate } = await withTeammate({
+        pullIntervalMs: 60_000,
+        commitQuietMs: 60_000,
+      })
+      await commitFile(teammate, '.gitattributes', 'plan.md filter=big\n')
+      await theyPublish(teammate, 'plan.md', 'base\n')
+      await active.syncNow()
+      await commitFile(teammate, 'plan.md', 'theirs\n')
+      await theyPublish(teammate, 'README.md', '# Theirs\n')
+      await commitFile(dir, 'README.md', '# Ours\n')
+      const filter = (key: string, value: string) =>
+        plainGit(dir, ['config', `filter.big.${key}`, value])
+      await filter('required', 'true')
+      await filter('clean', 'cat')
+      await filter('smudge', 'false')
+
+      const refused = await active.reconcile()
+      expect(refused).toMatchObject({ kind: 'refused' })
+      expect(JSON.stringify(refused)).toContain('plan.md')
+      const halfway = { kind: 'reconciling', paths: ['README.md'], halfway: true }
+      expect(active.syncState()).toEqual(halfway)
+      await writeFile(join(dir, 'other.md'), 'mine\n', 'utf8')
+      expect(await active.commitNow()).toBeNull()
+      expect(await active.abandon([])).toMatchObject({ kind: 'refused' })
+      expect(active.syncState()).toEqual(halfway)
+
+      await filter('smudge', 'cat')
+      expect(await active.abandon([])).toEqual({ kind: 'abandoned' })
+      expect(active.syncState()).toEqual({ kind: 'conflict', paths: ['README.md'] })
+      expect(await readFile(join(dir, 'plan.md'), 'utf8')).toBe('base\n')
+      expect(await readFile(join(dir, 'other.md'), 'utf8')).toBe('mine\n')
+    },
+    60_000,
+  )
 
   it('holds sync drain until an admitted reconcile settles and blocks new reconciliation', async () => {
     const { active, dir, teammate } = await withTeammate({

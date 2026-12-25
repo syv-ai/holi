@@ -50,7 +50,15 @@ For commits made meanwhile, by an agent or in a terminal:
 - Check `HEAD` before and after. A commit in between is noticed too late.
 - Hold git's index lock. Holi's own commands need it, and it is left behind when Holi is killed.
 - Hold the lock on `HEAD` with a prepared `git update-ref --stdin` transaction. Git lets go of it when
-  Holi ends, however it ends.
+  Holi ends, also when Holi is killed. When the git process itself is killed or the computer stops, the
+  lock stays behind.
+
+For a file git broke while it moved files, because the disk was full or a filter failed:
+
+- Take every file that differs from both sides for somebody's edit. A note git had just deleted then
+  counts as deleted by a person. Autosave commits that, and the text is gone for everyone.
+- Write down, before files move, whose files are left alone. A file that is not on that list, and is
+  now missing or cut short, was broken by git.
 
 ## Decision
 
@@ -59,9 +67,9 @@ with the same code. They differ only when it conflicts: a pull stops there, and 
 the tree. Autosave first commits what it can. Then Holi holds `HEAD` and does these steps in order:
 
 1. It keeps the computed merge as a commit under `refs/worktree/holi-reconcile`: the tree with its
-   markers, both parents, and the conflicting names in the message.
+   markers, both parents, and in the message the conflicting names and whether files are moving.
 2. It moves the files with `git read-tree -m -u`, and marks the conflicts in the index.
-3. It writes `MERGE_HEAD`.
+3. It writes `MERGE_HEAD`, and marks the kept merge as whole.
 
 An edit that is still in the way stops the merge before any file changes, and sync pauses and names the
 file. When a step fails, the merge is taken back in the way described next.
@@ -74,6 +82,12 @@ what it is:
 - Not in conflict: it stays as it is on disk, and autosave commits it.
 - In conflict: its text is what abandoning throws away. `abortMerge` takes the list of files the person
   agreed to lose. When there is one more, it does nothing and answers with the new list.
+
+Before the files move, the kept merge gets the names of the files that stay. When git then stops in the
+middle, a file that is not among them and is missing, empty or only the first part of either side's text
+is git's own leftover (`isUnwritten`). It is never counted as an edit. Such a merge stays halfway: Holi
+commits nothing, the message names the file or what is in its place, and the next try puts the file back
+once git can write it. The same goes for an opening that fails.
 
 Files the merge did not change are never touched, staged or not. Git compares again before it moves
 the files, so an edit written after the comparison stops it.
@@ -98,8 +112,12 @@ Autosave never moves files for it. It goes on by itself once nothing of the merg
 The question before abandoning names the conflicting files somebody wrote in, also a picture taken from the
 teammate and a file somebody deleted. Main holds to the answer.
 
-A finished merge is not checked before it is pushed. A merge commit that holds our old text over the
-teammate's can also be an honest answer, so a check would refuse some of those.
+A finished merge is not checked before it is pushed, so a merge that somebody commits with the conflict
+markers still in a file goes to everybody.
+[Issue 1638](https://github.com/syv-ai/holi/issues/1638) changes that.
+
+`git reset origin/main` during an open merge makes `HEAD` contain the teammate's commit. Holi then takes
+the merge for finished, and autosave commits what is on disk, markers included.
 
 While a merge is open, `git log --all` shows the kept merge. Git removes no object it needs.
 
@@ -125,8 +143,14 @@ autosave commits both under this person's name, and the later merge meets the sa
 
 An edit saved at the moment git writes that same file can still be overwritten, as in ADR 0082.
 
-A conflicting file git wrote only in part, on a full disk, cannot be told from one somebody edited. When
-the move fails there, that file stays as it is and may be committed. The history has the whole text.
+A file somebody deletes, empties or cuts short while a merge is halfway cannot be told from one git broke.
+It comes back whole. Text somebody added is never taken for git's.
+
+A `HEAD.lock` that git left behind stops opening and abandoning. The message names the file, and Holi does
+not delete it, since another git command may hold it.
+
+A clone that keeps its references as a reftable cannot open a merge, since git locks all references at
+once there. Holi refuses and says so.
 
 While `HEAD` is held, for well under a second, a commit in a terminal fails and says that `HEAD` is
 locked. It works when run again.
