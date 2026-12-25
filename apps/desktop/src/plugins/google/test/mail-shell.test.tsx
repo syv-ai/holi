@@ -2,12 +2,16 @@ import { vaultWorkflow } from '@/test/vault-workflow'
 import { emptyVaultSnapshot } from '@holi/shared'
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
-import { Toaster } from 'sonner'
+import { Toaster, toast } from 'sonner'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { atom, createStore, getDefaultStore, Provider } from 'jotai'
 import { activeRemoteAtom, saveBeforeClosing, sessionAtom } from '@/plugin-api'
 import { refreshGoogleAtom } from '../renderer/account'
-import { mailVisibleAtom, scheduledReviewAtom } from '../renderer/mail/use-scheduled-sends'
+import {
+  announceHeldScheduled,
+  mailVisibleAtom,
+  scheduledReviewAtom,
+} from '../renderer/mail/use-scheduled-sends'
 import { SCHEDULED_SEND_NOTICE_EVENT } from '../shared/scheduled-send'
 import { MailShell } from '../renderer/mail/mail-shell'
 import { CalendarView } from '../renderer/calendar/calendar-view'
@@ -75,10 +79,12 @@ vi.mock('@/plugin-api', async (importOriginal) => {
 const openVaultMock = vi.fn()
 const scheduledMock = vi.fn((_params: unknown) => [] as unknown[])
 const cancelScheduledMock = vi.fn(async (_params: unknown) => undefined)
+const sendScheduledMock = vi.fn(async (_params: unknown) => ({ outcome: 'stopped' as const }))
 const announceHeldMock = vi.fn(async () => null as { count: number; connectionId: string } | null)
 const google: Record<string, (params: unknown, remote: string) => unknown> = {
   scheduled: (p) => scheduledMock(p),
   'cancel-scheduled': (p) => cancelScheduledMock(p),
+  sendScheduledNow: (p) => sendScheduledMock(p),
   announceHeldScheduled: () => announceHeldMock(),
   status: async (p) => {
     const result = (await statusMock(p)) as Awaited<ReturnType<typeof googleCap.status>>
@@ -690,8 +696,9 @@ test('reviewing a held scheduled message opens Scheduled on the account it belon
   expect(within(scheduled).getByText('Held note for home')).toBeVisible()
 })
 
-test('a held schedule remains reviewable and removable after its Google account disconnects', async () => {
+test('a held schedule remains reviewable after disconnect and reports only a stopped attempt', async () => {
   const user = userEvent.setup()
+  const warning = vi.spyOn(toast, 'warning')
   statusMock.mockResolvedValue({
     account: null,
     currentSub: null,
@@ -737,11 +744,31 @@ test('a held schedule remains reviewable and removable after its Google account 
   const scheduled = await screen.findByRole('list', { name: 'Scheduled' })
   expect(within(scheduled).getByText('Offline held message')).toBeVisible()
   await user.click(within(scheduled).getByRole('button', { name: /Actions for the message/ }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Send now' }))
+  await waitFor(() => expect(warning).toHaveBeenCalled())
+  expect(warning.mock.calls.at(-1)?.[0]).toMatch(/this attempt stopped/i)
+  expect(warning.mock.calls.at(-1)?.[0]).not.toMatch(/the message did not leave/i)
+
+  await user.click(within(scheduled).getByRole('button', { name: /Actions for the message/ }))
   await user.click(await screen.findByRole('menuitem', { name: 'Cancel schedule' }))
   await waitFor(() => expect(cancelScheduledMock).toHaveBeenCalledWith({ id: 'held-offline' }))
   expect(sendMock).not.toHaveBeenCalled()
   expect(searchMock).not.toHaveBeenCalled()
   if (typeof stop === 'function') stop()
+})
+
+test('a restarted held-send notice asks for review without claiming it was not sent', async () => {
+  const warning = vi.spyOn(toast, 'warning')
+  announceHeldMock.mockResolvedValue({ count: 1, connectionId: 'old-account' })
+  const store = createStore()
+
+  await act(async () => announceHeldScheduled('syv-ai/vault', store))
+  await waitFor(() => expect(warning).toHaveBeenCalled())
+
+  const [message, options] = warning.mock.calls.at(-1)!
+  expect(message).toMatch(/needs review/i)
+  expect(message).toMatch(/check whether it was sent/i)
+  expect(options?.action).toMatchObject({ label: 'Review', onClick: expect.any(Function) })
 })
 
 test('a calendar notification preserves a retained Mail composer when its draft cannot save', async () => {

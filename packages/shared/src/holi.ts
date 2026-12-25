@@ -161,11 +161,16 @@ function pick<T>(list: readonly T[], seed: string): T {
   return list[hash % list.length]!
 }
 
+export function holiFileNameError(path: string): string | null {
+  return ID_RE.test(holiIdOf(path))
+    ? null
+    : 'the file name must be lowercase letters, digits and dashes'
+}
+
 export function parseHoliFile(text: string, path: string): HoliParse {
   const id = holiIdOf(path)
-  if (!ID_RE.test(id)) {
-    return { ok: false, error: 'the file name must be lowercase letters, digits and dashes' }
-  }
+  const nameError = holiFileNameError(path)
+  if (nameError !== null) return { ok: false, error: nameError }
   let raw: unknown
   try {
     raw = parseYaml(text)

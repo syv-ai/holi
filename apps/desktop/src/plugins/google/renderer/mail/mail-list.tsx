@@ -621,6 +621,10 @@ export function MailList({
         if (result?.outcome === 'held') toast.warning(holdCopy(result.hold))
         else if (result?.outcome === 'unchanged')
           toast('That message had already changed, so nothing was done.')
+        else if (result?.outcome === 'stopped')
+          toast.warning(
+            'This attempt stopped before leaving Google. Try sending again if you still want to.',
+          )
         else toast.success(done)
         return null
       },
