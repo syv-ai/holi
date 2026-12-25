@@ -1,6 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useRef } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { useAgentService } from '@/state/agent-service'
 import { activeRemoteAtom } from '@/state/vaults'
@@ -48,8 +48,7 @@ export function useSurvivingSessionToast(): void {
         }
       }
       toastId = toast.error(survivor.message, {
-        duration: Infinity,
-        closeButton: true,
+        id: `new-app:${survivor.id}`,
         action:
           agent === null || survivor.sessionId === undefined
             ? undefined

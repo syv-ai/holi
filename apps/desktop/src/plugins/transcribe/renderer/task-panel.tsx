@@ -2,8 +2,7 @@ import type { PickableHoli } from '@holi/shared'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { SquareArrowOutUpRight } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { toast } from 'sonner'
-import { activeRemoteAtom, cn, openPathAtom, showAgentSessionAtom } from '@/plugin-api'
+import { activeRemoteAtom, cn, openPathAtom, showAgentSessionAtom, toast } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,

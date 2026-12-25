@@ -1,7 +1,6 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ChevronRight, SendHorizontal, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { toast } from 'sonner'
 import {
   DndContext,
   DragOverlay,
@@ -17,6 +16,7 @@ import {
   openSettingsSectionAtom,
   prefersReducedMotion,
   showAgentSessionAtom,
+  toast,
 } from '@/plugin-api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -362,11 +362,11 @@ export function GroupSections({
           onClick: () =>
             void meetingCap['group.separate'](remote, { meetingId: meeting.id, groupId: head })
               .then((back) => putTopics(meeting.id, back))
-              .catch((e: unknown) => toast(`The topics didn’t separate: ${message(e)}`)),
+              .catch((e: unknown) => toast.error(`The topics didn’t separate: ${message(e)}`)),
         },
       })
     } catch (e) {
-      toast(`The topics didn’t join: ${message(e)}`)
+      toast.error(`The topics didn’t join: ${message(e)}`)
     }
   }
   const onDragEnd = ({ active, over }: DragEndEvent) => {

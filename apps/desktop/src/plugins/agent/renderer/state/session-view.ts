@@ -6,13 +6,13 @@ import {
   openNextBeside,
   type ConversationContext,
   type ConversationStart,
+  toast,
 } from '@/plugin-api'
 import { agentCap } from '../agent-cap'
 import { agentsViewAtom, viewTerminalsAtom } from './agents-view'
 import { pickedProviderAtom, providerLabel, providersAtom } from './providers'
 import { agentGeometryAtom, agentHistoryAtom } from './sessions'
 import { respawnSessionAtom, type AgentResult } from './send'
-import { toast } from 'sonner'
 
 /** @public */
 export function contextLine(item: ConversationContext): string {

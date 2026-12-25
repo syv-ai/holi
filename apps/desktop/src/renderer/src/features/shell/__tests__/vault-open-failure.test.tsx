@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { emptyVaultSnapshot, VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { act, cleanup, render, screen, waitFor } from '@/test/render'
 import { activeRemoteAtom, openedRemoteAtom, vaultsAtom } from '@/state/vaults'
+import { toast } from '@/lib/toast'
 import { switchVaultAtom } from '@/state/vault-switch'
 import { installFakeHoli, type FakeHoli } from '@/test/fake-holi'
 
@@ -108,4 +109,31 @@ test('a failed switch leaves no refused subscription request behind', async () =
   await waitFor(() =>
     expect(screen.queryByText('The vault changed; retry in the active vault.')).toBeNull(),
   )
+})
+
+test('an error raised in one vault is not shown in the next', async () => {
+  holi = installFakeHoli((op) => {
+    if (op.path === 'vaults.open') return emptyVaultSnapshot()
+    if (op.path === 'subscriptions.list') return []
+    return answer(op.path)
+  })
+  const store = createStore()
+  store.set(vaultsAtom, [
+    { remote: 'owner/repo', path: '/vault', name: 'repo', lastOpenedAt: '' },
+    { remote: 'owner/other', path: '/other', name: 'other', lastOpenedAt: '' },
+  ])
+  store.set(activeRemoteAtom, 'owner/repo')
+  render(
+    <Provider store={store}>
+      <VaultHost />
+    </Provider>,
+  )
+  await waitFor(() => expect(store.get(openedRemoteAtom)).toBe('owner/repo'))
+  toast.error('Couldn’t save the first vault’s note')
+  await screen.findByText('Couldn’t save the first vault’s note')
+
+  await act(() => store.set(switchVaultAtom, 'owner/other'))
+
+  await waitFor(() => expect(store.get(openedRemoteAtom)).toBe('owner/other'))
+  await waitFor(() => expect(screen.queryByText('Couldn’t save the first vault’s note')).toBeNull())
 })

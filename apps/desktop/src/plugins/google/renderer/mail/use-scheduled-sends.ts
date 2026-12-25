@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useStore } from 'jotai'
 import { atom } from 'jotai'
-import { toast } from 'sonner'
 import {
   activeRemoteAtom,
   openTabAtom,
   type PluginEventHandler,
   type PluginStore,
+  toast,
 } from '@/plugin-api'
 import type {
   ScheduledSend,

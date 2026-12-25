@@ -1025,6 +1025,59 @@ test.each(['folder', 'filter', 'hidden'] as const)(
   },
 )
 
+test('a refresh error closes when the list is read again', async () => {
+  render(<Toaster />)
+  const { result } = await mount()
+  search.mockRejectedValueOnce(new Error('Refused'))
+  await act(async () => result.current.refresh())
+  await advance(1)
+  expect(document.querySelector('[data-type=error]')).not.toBeNull()
+  await advance()
+  await advance(100)
+  await advance(1_000)
+  expect(document.querySelector('[data-type=error]')).toBeNull()
+})
+
+test('mail details that fail in two reads give one warning, whose Retry asks for both', async () => {
+  render(<Toaster />)
+  const waiting = (...ids: string[]) => ({
+    ...pageWithToken(ids[0] === 'first' ? 'next' : null, ...ids),
+    threads: ids.map((id) => ({ ...summary(id), detailsPending: true })),
+  })
+  search.mockResolvedValueOnce(waiting('first')).mockResolvedValue(waiting('second'))
+  details.mockRejectedValue(new Error('Refused'))
+  const { result } = await mount()
+  await act(async () => result.current.loadMore())
+  await advance(1)
+  expect(result.current.threads.map(({ id }) => id)).toEqual(['first', 'second'])
+  expect(document.querySelectorAll('[data-type=warning]')).toHaveLength(1)
+
+  details
+    .mockReset()
+    .mockImplementation(async (_remote, { ids }) =>
+      ids.map((id: string) => ({ ...summary(id), detailsPending: false })),
+    )
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry' })))
+  await advance(1_000)
+  expect(details.mock.calls.flatMap(([, { ids }]) => ids)).toEqual(['first', 'second'])
+  expect(document.querySelector('[data-type=warning]')).toBeNull()
+})
+
+test('mail details that fail again after Retry are told again', async () => {
+  render(<Toaster />)
+  search.mockResolvedValue({
+    ...page('first'),
+    threads: [{ ...summary('first'), detailsPending: true }],
+  })
+  details.mockRejectedValue(new Error('Refused'))
+  await mount()
+  await advance(1)
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry' })))
+  await advance(1_000)
+  expect(details).toHaveBeenCalledTimes(2)
+  expect(document.querySelectorAll('[data-type=warning]')).toHaveLength(1)
+})
+
 test('lookahead is bounded and Load more promotes the buffered page', async () => {
   search.mockImplementation(async (_remote, params) =>
     params.pageToken === 'next'

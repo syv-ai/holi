@@ -1,6 +1,6 @@
 import type { Editor } from '@tiptap/react'
 import { StrictMode } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { setRichTextBubble } from '@/features/documents/rich-text/rich-text-bubble-bar'
 import { closeHistory } from '@tiptap/pm/history'
 import userEvent from '@testing-library/user-event'

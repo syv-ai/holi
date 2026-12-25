@@ -1,6 +1,6 @@
 import { atom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useEffect, useEffectEvent, useRef } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { DAILY_FRONT_PAGE } from '@holi/shared'
 
 import type { MenuAction } from '@/composites/menu-actions'

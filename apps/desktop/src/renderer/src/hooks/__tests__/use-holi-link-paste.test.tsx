@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => {
   return { mutate, toast }
 })
 vi.mock('@/lib/trpc', () => ({ trpc: { holiLinks: { openPasted: { mutate: mocks.mutate } } } }))
-vi.mock('sonner', () => ({ toast: mocks.toast }))
+vi.mock('@/lib/toast', () => ({ toast: mocks.toast }))
 
 function Listener() {
   useHoliLinkPaste()

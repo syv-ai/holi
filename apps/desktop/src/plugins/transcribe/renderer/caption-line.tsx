@@ -1,8 +1,7 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Scissors } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { toast } from 'sonner'
-import { activeRemoteAtom, cn } from '@/plugin-api'
+import { activeRemoteAtom, cn, toast } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { IconButton } from '@/composites/icon-button'
@@ -56,7 +55,7 @@ export function CaptionLine({
     try {
       putTopics(meetingId, await meetingCap['group.split'](remote, { meetingId, i: s.i }))
     } catch (e) {
-      toast(`The topic didn’t split: ${message(e)}`)
+      toast.error(`The topic didn’t split: ${message(e)}`)
     }
   }
   const [draft, setDraft] = useState<string | null>(null)
@@ -71,7 +70,7 @@ export function CaptionLine({
       put(meetingId, await meetingCap['segment.edit'](remote, { meetingId, i: s.i, text: words }))
     } catch (e) {
       put(meetingId, s)
-      toast(`The correction didn’t save: ${message(e)}`)
+      toast.error(`The correction didn’t save: ${message(e)}`)
     }
   }
 
