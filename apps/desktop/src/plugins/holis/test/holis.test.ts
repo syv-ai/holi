@@ -232,6 +232,40 @@ describe('approval', () => {
     expect((await holis.list(vault()))[0]!.status).toBe('approved')
   })
 
+  it('removes a local Holi folder recursively and leaves unrelated shared files', async () => {
+    const dir = join(root, '.holi/holis/helper.local.copy')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'holi.yaml'), 'invalid: true\n')
+    await writeFile(join(dir, 'MEMORY.md'), 'machine memory\n')
+    await writeFile(join(root, '.holi/holis/shared.yaml'), PROPOSAL)
+    const entries = await holis.list(vault())
+    const local = entries.find((entry) => entry.id === 'helper.local.copy')!
+    expect(local).toMatchObject({ local: true, folder: true, status: 'invalid' })
+    await holis.remove(vault(), local.id, false)
+    expect(await holis.list(vault())).toHaveLength(1)
+    await expect(stat(join(dir, 'MEMORY.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(root, '.holi/holis/shared.yaml'), 'utf8')).toBe(PROPOSAL)
+  })
+
+  it('removes a shared single-file Holi without removing adjacent memory', async () => {
+    const dir = join(root, '.holi/holis/shared')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(root, '.holi/holis/shared.yaml'), PROPOSAL)
+    await writeFile(join(dir, 'MEMORY.md'), 'shared memory\n')
+    await holis.remove(vault(), 'shared', false)
+    await expect(stat(join(root, '.holi/holis/shared.yaml'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    expect(await readFile(join(dir, 'MEMORY.md'), 'utf8')).toBe('shared memory\n')
+  })
+
+  it('marks a secret-named Holi as machine-local', async () => {
+    await mkdir(join(root, '.holi/holis'), { recursive: true })
+    await writeFile(join(root, '.holi/holis/.secrets.yaml'), PROPOSAL)
+    const [entry] = await holis.list(vault())
+    expect(entry).toMatchObject({ path: '.holi/holis/.secrets.yaml', local: true, folder: false })
+  })
+
   it('makes no Holi with a rule that writes anywhere', async () => {
     const rule = 'Edit(/**)'
     await expect(holis.create(vault(), { name: 'Wide', allow: [rule] })).rejects.toThrow()
