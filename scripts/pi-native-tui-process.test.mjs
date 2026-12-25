@@ -57,6 +57,29 @@ function assertGone(receipt) {
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
 }
 
+test('resizes the owned PTY and notifies the same native process', posix, async (t) => {
+  const { handle } = await fixture(
+    t,
+    'python3',
+    [
+      '-c',
+      'import fcntl, os, signal, struct, termios; signal.signal(signal.SIGWINCH, lambda *_: os.write(1, ("SIZE:%s:%s\\n" % struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8)))[:2]) .encode())); os.write(1, ("PID:%s\\n" % os.getpid()).encode()); exec("while True: signal.pause()")',
+    ],
+    { terminalSize: { rows: 24, columns: 80 } },
+  )
+  const [, pid] = await waitForOutput(handle, /PID:(\d+)\n/)
+  assert.ok(Number(pid) > 1)
+  assert.deepEqual(await handle.resize(100, 40), { columns: 100, rows: 40 })
+  await waitForOutput(handle, /SIZE:40:100\n/)
+  assert.equal(/PID:(\d+)/.exec(handle.output.toString())?.[1], pid)
+  await assert.rejects(handle.resize(0, 40), /size|dimension/i)
+  assert.deepEqual(await handle.resize(120, 50), { columns: 120, rows: 50 })
+  await waitForOutput(handle, /SIZE:50:120\n/)
+  assert.equal(/PID:(\d+)/.exec(handle.output.toString())?.[1], pid)
+  assert.equal(handle.output.toString().includes('100;40'), false)
+  await handle.close()
+})
+
 test(
   'forwards real raw PTY input through a separate acknowledged control channel',
   posix,
