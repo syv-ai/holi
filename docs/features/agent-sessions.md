@@ -234,12 +234,17 @@ Pi has no `jobs`, so a job asked of Pi is refused. The document menu's and the f
 **Which agent a new session runs** is this machine's `agentProvider` (`app.local.yaml`, an
 agent's id; the **Agents** card in Settings → General, a row per agent with **Make default**): which
 agent is installed and signed in is the machine's, not the vault's. The menu on the Sessions + picks
-another for one session. `agent.start` with no agent named starts that default, which main reads
-from the vault's settings at the call; the agent's service (`AgentService.start`: New app, the
-skills update, Google's mail actions, Start another session) names none unless one was picked.
-New session, a document's session and an Ask sent to a new session still name the agent the
-renderer read. A Pi terminal or RPC run is given the vault's `.claude/skills/` with
-`--skill`, except a run with no tools and a fenced session ([agent config](agent-config.md)). Pi's runs use the person's
+another for one session. `agent.start`, `agent.job`, `agent.scoped` and an `agent.send` to a new
+session with no agent named run on that default, which main reads from the vault's settings at the
+call; a default changed after that reading is for the next start. The renderer names an agent only
+when a person picked one (the + menu): New session, a document's session, an Ask sent to a new
+session, New app, Create vault app, the skills update, Google's mail actions and Start another
+session name none. What the window last read is for what it shows beforehand, such as the order of
+the + menu; the session's own row says which agent it runs on, and `agent.scoped` answers it for
+the run's pill. A document's Ask AI is the exception: what it asks for differs by agent, so it
+reads the settings from main as it starts and names that agent.
+
+A Pi terminal or RPC run is given the vault's `.claude/skills/` with `--skill`, except a run with no tools and a fenced session ([agent config](agent-config.md)). Pi's runs use the person's
 normal filesystem permissions, without a sandbox or per-tool approval prompts; their configured
 `allow` rules are not enforced. A Pi terminal session asks the person before a
 `holi google` call that reaches someone, and before any `holi google api` write, each time, through an extension Holi passes at
@@ -253,7 +258,8 @@ between turns until it is stopped, and `agent.reply` reads its last turn's answe
 scribe is the one caller ([meetings](meetings.md)). A
 default that names an agent this machine no longer has (a harness removed) is said in Settings, and
 the Sessions + then opens its menu and asks which agent; nothing is started on another agent in its
-place, and `agent.start`, `agent.job` and a new session from `agent.send` refuse it in words.
+place, and `agent.start`, `agent.job`, `agent.scoped` and a new session from `agent.send` refuse it
+in words.
 
 ## Harnesses
 
@@ -551,7 +557,8 @@ app card's **Ask about this app** and a document's Ask AI **Start chat** start a
 way (the agent's slot `start`), the ask as its first turn and an app named ahead of it by its
 folder, or a selected passage quoted with its document's path; with only an app or a passage, its
 lines go in unsent for the person to finish. A document's header robot opens its contextual agent
-session beside the document; clicking it again closes only that pane, leaving the session running
+session beside the document; it is offered whichever agent is the default, and when that one is
+missing, not installed or takes no document, main refuses and the header says why. Clicking it again closes only that pane, leaving the session running
 and its conversation in History.
 
 **Start a session with files as context.** **Start session with this context** (**Start session

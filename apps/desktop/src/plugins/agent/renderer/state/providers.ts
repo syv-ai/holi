@@ -15,7 +15,6 @@ interface AgentProviderInfo {
   background: boolean
   jobs: boolean
   resumePicker: boolean
-  documentContext: boolean
 }
 
 export type ProvidersState =

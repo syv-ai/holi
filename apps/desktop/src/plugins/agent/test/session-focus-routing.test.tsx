@@ -15,8 +15,9 @@ import { AGENT_INFO } from '../info'
 import { NewSessionButton } from '../renderer/sessions/new-session-button'
 import { AGENT_SERVICE } from '../renderer/service'
 import { newSessionAtom } from '../renderer/state/session-list'
-import { loadProvidersAtom, pickedProviderAtom } from '../renderer/state/providers'
-import { agentEvents } from '../renderer/state/sessions'
+import { loadProvidersAtom, newSessionProviderAtom } from '../renderer/state/providers'
+import { agentEvents, agentSessionsAtom } from '../renderer/state/sessions'
+import { agentsViewAtom } from '../renderer/state/agents-view'
 
 const mutate = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/trpc', () => ({ trpc: { cap: { run: { mutate } } } }))
@@ -71,7 +72,6 @@ class FixturePty implements PtyProcess {
 async function setup() {
   const store = createStore()
   store.set(activeRemoteAtom, REMOTE)
-  store.set(pickedProviderAtom, 'codex')
   store.set(installedPluginsAtom, [
     {
       info: AGENT_INFO,
@@ -233,3 +233,21 @@ test.each([false, true])(
     expect(t.terminals.launchedFor(first.id)).toBe(t.own.terminalOf(first.id))
   },
 )
+
+test('a window that read another default follows the agent main starts', async () => {
+  const t = await setup()
+  expect(t.store.get(newSessionProviderAtom)).not.toBe('codex')
+
+  await act(async () => t.store.set(newSessionAtom))
+  await waitFor(() => expect(t.own.sessions()).toHaveLength(1))
+  const id = t.own.sessions()[0]!.id
+  expect(t.store.get(agentSessionsAtom)).toMatchObject([{ id, provider: 'codex' }])
+  expect(t.store.get(agentsViewAtom)).toEqual({ kind: 'session', id })
+
+  act(() => t.processes.forEach((process) => process.ready()))
+  const service = t.service.result.current!
+  await act(async () =>
+    expect(await service.ask({ text: 'Look at this', target: 'new' })).toEqual({ ok: true }),
+  )
+  expect(t.own.sessions().map((session) => session.provider)).toEqual(['codex', 'codex'])
+})
