@@ -686,6 +686,12 @@ describe('approval', () => {
     expect(caps['schedules.run'].doors).toContain('cli')
   })
 
+  it('marks a secret-named schedule as machine-local', async () => {
+    await writeSchedule('.env.md', 'name: Private\ncron: "*/30 * * * *"')
+    const [row] = await listed(scheduler.list(vault()))
+    expect(row).toMatchObject({ path: '.holi/schedules/.env.md', local: true })
+  })
+
   it('lists a committed schedule as one that cannot run, with its rename', async () => {
     await writeSchedule('inbox.md', 'cron: "*/30 * * * *"')
     const [row] = await listed(scheduler.list(vault()))
@@ -1542,6 +1548,27 @@ describe('final launch admission', () => {
     await scheduler.tick()
     expect(launched).toHaveLength(2)
     expect((await listed(scheduler.list(vault())))[0]!.runs[0]!.outcome).toBe('skipped')
+  })
+
+  it('gives a reason when its file changes while Run now is starting', async () => {
+    let edit = async (): Promise<void> => {}
+    await scheduler.dispose()
+    scheduler = make({
+      async watched() {
+        await edit()
+        return true
+      },
+    })
+    scheduler.attach(vault())
+    await writeSchedule('inbox.local.md', 'cron: "0 * * * *"')
+    await scheduler.enable(vault(), 'inbox')
+    await scheduler.run(vault(), 'inbox', 'ui')
+    idleAll()
+    edit = () => writeSchedule('inbox.local.md', 'cron: "0 * * * *"', 'Something else.')
+    const run = await scheduler.run(vault(), 'inbox', 'ui')
+    expect(launched).toHaveLength(1)
+    expect(run.outcome).toBe('skipped')
+    expect(run.message).toBeTruthy()
   })
 })
 

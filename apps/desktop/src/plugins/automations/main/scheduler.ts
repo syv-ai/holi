@@ -5,6 +5,7 @@ import type { AgentProviderId } from '@holi/shared'
 import {
   describeSchedule,
   dueRun,
+  isLocalOnlyPath,
   holiSlug,
   oneLine,
   interestOf,
@@ -711,7 +712,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const base = {
       path: entry.path,
       slug: scheduleSlug(entry.path),
-      local: entry.path.includes('.local.'),
+      local: isLocalOnlyPath(entry.path),
       status,
       runs,
       ...(state?.lastRun === undefined ? {} : { lastRun: state.lastRun }),
@@ -892,7 +893,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const requestedModel = def.model ?? holi?.model
     const model = provider === 'pi' && !requestedModel?.includes('/') ? undefined : requestedModel
     if (!(await stillApproved().catch(() => false)) || !admittedNow())
-      return { at: at.toISOString(), trigger, outcome: 'skipped' }
+      return {
+        at: at.toISOString(),
+        trigger,
+        outcome: 'skipped',
+        message: 'Schedule was cancelled.',
+      }
     at = now()
     const admissionLive = deps.sessions.sessions()
     if (scheduled !== undefined && missedWindow(def, due, at, awakeSince))

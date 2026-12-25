@@ -389,9 +389,11 @@ lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-ident
 to the exact slug, with every character of the categories that rule removes (control, format,
 surrogate, private-use, unassigned, and the line and paragraph separators) written as an
 escape (`quoteExactIdentifier`), `name` by the rule above, and the error or the time as a JSON string of one line
-(`oneLine`). An error that repeats a stored schedule's path or `name` writes it by the rule
-above, and the reason after `cannot run:` is on one line. An error that repeats the path the
-caller sent (`No schedule`, and `is gone` and `is not an automation's file` from
+(`oneLine`). An automation's page shows its file's path as it is, or by the slug's rule when
+the path holds a character that does not show. An error that repeats a stored schedule's
+path or `name` writes it by the rule for `name`, and the reason after `cannot run:` is on
+one line. An error that repeats the path the caller sent (`No schedule`, and `is gone` and
+`is not an automation's file` from
 `schedules.save`) repeats it as it came.
 
 The scheduler lists and saves in `.holi/schedules` only by that exact path (`schedulePath` in
