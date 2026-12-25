@@ -76,7 +76,7 @@ that says why. That history goes with the automation or the Holi once it is dele
 the activity log stays for as long as the app is open, and a Claude Code session stays in the
 agent's own history. When a Holi's removal stops a run an automation started, Holis calls
 `schedules.runsStopping` before and `schedules.runsStopped` after. In between the scheduler records no
-end for those runs, because a stopped Codex or Pi run is published as failed before its stop
+end for those runs, because a stopped Codex run is published as failed before its stop
 answers. The automation's history then says stopped, and a run that was not stopped keeps the end it
 comes to by itself.
 
