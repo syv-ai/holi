@@ -3,8 +3,13 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { pluginRunDeny, readAllowList, readPluginAllowList } from '@holi/shared'
-import type { PrivateRouteHandler } from '../../../main/plugin-api'
+import {
+  pluginRunDeny,
+  readAllowList,
+  readPluginAllowList,
+  SETTINGS_LOCAL_FILE,
+} from '@holi/shared'
+import { DefaultAgentUnknownError, type PrivateRouteHandler } from '../../../main/plugin-api'
 import { createCommunityAgentDelegation, type DelegatedRun } from '../main/agent-delegation'
 
 const directories: string[] = []
@@ -246,6 +251,42 @@ describe('community agent delegation', () => {
     const claude = setup(userData, { allow })
     expect((await claude.delegation.approval('plugin')).approved).toBe(true)
     await claude.delegation.close()
+  })
+
+  it('keeps a grant, and starts nothing on it, while the default agent is unknown', async () => {
+    const unknown = new DefaultAgentUnknownError({
+      file: SETTINGS_LOCAL_FILE,
+      reason: 'unreadable',
+    })
+    let known = true
+    const { delegation, launches, routeCall, routes } = setup(await directory(), {
+      provider: async () => {
+        if (!known) throw unknown
+        return 'codex'
+      },
+    })
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    await delegation.environment('plugin')
+    const running = [...routes.values()][0]!
+    known = false
+    await delegation.reconcile()
+    expect(await delegation.approval('plugin')).toMatchObject({
+      approved: false,
+      error: unknown.message,
+    })
+    expect((await delegation.environment('plugin')).env).toEqual({})
+    const reply = await running(
+      JSON.stringify({ method: 'start', prompt: 'do work' }),
+      new AbortController().signal,
+    )
+    expect(reply.status).toBe(403)
+    expect(launches).toHaveLength(0)
+    known = true
+    await delegation.reconcile()
+    expect((await delegation.approval('plugin')).approved).toBe(true)
+    expect((await routeCall('plugin', { method: 'start', prompt: 'do work' })).status).toBe(200)
+    expect(launches).toMatchObject([{ input: { provider: 'codex' } }])
+    await delegation.close()
   })
 
   it('honours a grant stored for rules that pass, as the manifest wrote them', async () => {

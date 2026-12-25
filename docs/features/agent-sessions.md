@@ -236,7 +236,16 @@ session, New app, Create vault app, the skills update, Google's mail actions and
 session name none. What the window last read is for what it shows beforehand, such as the order of
 the + menu; the session's own row says which agent it runs on, and `agent.scoped` answers it for
 the run's pill. A document's Ask AI is the exception: what it asks for differs by agent, so it
-reads the settings from main as it starts and names that agent.
+asks main for the default as it starts (`agent.default`) and names that agent.
+
+**A default Holi cannot read starts nothing**
+([ADR 0089](../adr/0089-an-unreadable-choice-of-agent-starts-none.md)). Every reader in main asks
+`readDefaultAgent` (`main/vault/default-agent.ts`), which refuses with one sentence naming the file
+when `app.local.yaml` cannot be read or its `agentProvider` is not an agent's id, and likewise for
+`app.yaml` when this machine names no agent. The Agents card shows the same sentence and marks no
+agent as the default. An agent picked in the + menu still starts. Meanwhile automations and Holis
+show the sentence and do not run, approvals are kept as they are, and a community plugin's agent
+access is off but not withdrawn. A file that is missing or names no agent is no fault.
 
 A Pi terminal or RPC run is given the vault's `.claude/skills/` with `--skill`, except a run with no tools and a fenced session ([agent config](agent-config.md)). Pi's runs use the person's
 normal filesystem permissions, without a sandbox or per-tool approval prompts; their configured

@@ -3,6 +3,7 @@ import { copyFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
   jsonFileStore,
+  readDefaultAgent,
   readVaultSettings,
   resolveBin,
   runGit,
@@ -358,7 +359,7 @@ export const agentMain: MainPlugin = {
           trackMutation,
           captureFinalization: () => ctx.captureFinalization(),
           pi,
-          defaultProvider: async () => (await readVaultSettings(ctx.root)).agentProvider,
+          defaultProvider: () => readDefaultAgent(ctx.root),
           agentHistoryEnabled: async () => (await readVaultSettings(ctx.root)).agentHistory,
           killAgentSessionWhenClosing: async () =>
             (await readVaultSettings(ctx.root)).killAgentSessionWhenClosing,

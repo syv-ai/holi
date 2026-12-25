@@ -33,7 +33,11 @@ import {
   type HoliMascot,
   type HoliParse,
 } from '@holi/shared'
-import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
+import {
+  CapabilityError,
+  DefaultAgentUnknownError,
+  type JsonFileStore,
+} from '../../../main/plugin-api'
 import { assertRoom, diskFiles, HoliFileFault, type HoliFileAccess } from './files'
 import { holiMemory, isTopicName, MEMORY_RULES, PROMPT_BLOCKS, promptBlock } from './memory'
 import { sentDocument, type SentDocument } from './sent-document'
@@ -75,7 +79,7 @@ export interface HoliSummary {
   folder: boolean
   name: string
   status: HoliStatus
-  provider: AgentProviderId
+  provider?: AgentProviderId
   reachesCommands?: boolean
   error?: string
   link?: true
@@ -548,7 +552,7 @@ export function createHolis(deps: HolisDeps): Holis {
   function summarise(
     entry: Entry,
     state: HoliState | undefined,
-    provider: AgentProviderId,
+    agent: { provider: AgentProviderId } | { unknown: string },
   ): HoliSummary {
     const id = holiIdOf(entry.path)
     const base = {
@@ -556,8 +560,9 @@ export function createHolis(deps: HolisDeps): Holis {
       dir: dirOf(entry.path),
       id,
       local: entry.path.includes('.local.'),
-      status: statusOf(entry, state, provider),
-      provider,
+      ...('unknown' in agent
+        ? { status: 'invalid' as const, error: agent.unknown }
+        : { status: statusOf(entry, state, agent.provider), provider: agent.provider }),
       runs: state?.runs ?? [],
     }
     if (!entry.parsed.ok) {
@@ -583,17 +588,23 @@ export function createHolis(deps: HolisDeps): Holis {
       allow: def.allow,
       soul: soulOf(ok),
       unknownKeys: def.unknownKeys,
-      fingerprint: fingerprintOf(ok, provider),
+      ...('unknown' in agent ? {} : { fingerprint: fingerprintOf(ok, agent.provider) }),
     }
   }
 
   async function list(vault: HolisVault): Promise<HoliSummary[]> {
-    const [entries, state, provider] = await Promise.all([
+    const [entries, state, agent] = await Promise.all([
       readHolis(vault.root),
       stateOf(vault.remote),
-      deps.provider(vault.root),
+      deps.provider(vault.root).then(
+        (provider) => ({ provider }),
+        (error: unknown) => {
+          if (error instanceof DefaultAgentUnknownError) return { unknown: error.message }
+          throw error
+        },
+      ),
     ])
-    return entries.map((e) => summarise(e, state[e.path], provider))
+    return entries.map((e) => summarise(e, state[e.path], agent))
   }
 
   async function one(vault: HolisVault, path: string): Promise<HoliSummary> {

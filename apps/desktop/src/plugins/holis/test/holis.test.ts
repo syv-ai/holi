@@ -23,9 +23,10 @@ import {
   memoryDayAfter,
   memoryEntry,
   type VaultRun,
+  SETTINGS_LOCAL_FILE,
 } from '@holi/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { jsonFileStore } from '../../../main/plugin-api'
+import { DefaultAgentUnknownError, jsonFileStore } from '../../../main/plugin-api'
 import { holiCapabilities } from '../main/capabilities'
 import {
   createHolis,
@@ -230,6 +231,27 @@ describe('sending a document', () => {
     selectedProvider = 'pi'
     expect((await holis.list(vault()))[0]!.status).toBe('changed')
     await expect(holis.send(vault(), 'proposal', 'kunder/a.md')).rejects.toThrow(/Approve it again/)
+  })
+
+  it('sends nothing and still lists, while the default agent is unknown', async () => {
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL })
+    const [before] = await holis.list(vault())
+    await holis.approve(vault(), 'proposal', before!.fingerprint!)
+    const unknown = new DefaultAgentUnknownError({
+      file: SETTINGS_LOCAL_FILE,
+      reason: 'unreadable',
+    })
+    onProviderRead = () => {
+      throw unknown
+    }
+    const [shown] = await holis.list(vault())
+    expect(shown).toMatchObject({ name: before!.name, status: 'invalid', error: unknown.message })
+    expect(shown!.fingerprint).toBeUndefined()
+    await expect(holis.send(vault(), 'proposal', 'kunder/a.md')).rejects.toBe(unknown)
+    await expect(holis.approve(vault(), 'proposal', before!.fingerprint!)).rejects.toBe(unknown)
+    expect(launched).toEqual([])
+    onProviderRead = undefined
+    expect((await holis.list(vault()))[0]!.status).toBe('approved')
   })
 
   it('starts a session with its rules, model, soul and memory, naming the document', async () => {

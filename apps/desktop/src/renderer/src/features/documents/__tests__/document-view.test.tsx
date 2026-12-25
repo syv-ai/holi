@@ -49,6 +49,7 @@ const readForDisplay = vi.fn()
 const acknowledgeDisplay = vi.fn()
 const cap = vi.fn()
 const providers = vi.fn()
+const defaultAgent = vi.fn()
 
 function renderedMermaid(source: string) {
   const analysis = analyseMermaidLabels(source)
@@ -139,7 +140,11 @@ vi.mock('@/lib/trpc', () => ({
     cap: {
       run: {
         mutate: (input: { name: string }) =>
-          input.name === 'agent.providers' ? providers(input) : cap(input),
+          input.name === 'agent.providers'
+            ? providers(input)
+            : input.name === 'agent.default'
+              ? defaultAgent(input)
+              : cap(input),
       },
     },
   },
@@ -205,6 +210,7 @@ beforeEach(() => {
   writeAttempt.mockReset()
   cap.mockReset()
   providers.mockReset().mockResolvedValue([])
+  defaultAgent.mockReset().mockResolvedValue({ provider: 'claude' })
   cap.mockImplementation(({ name }: { name: string }) =>
     Promise.resolve(name === 'agent.launch' ? { ok: true, sessionId: 'abc12345' } : { ok: true }),
   )
@@ -1408,18 +1414,13 @@ test('Space on an empty line asks Sonnet, locks the page, and unlocks when done'
   await waitFor(() => expect(box).toHaveAttribute('contenteditable', 'true'))
 })
 
-async function mainDefaultIs(agentProvider: string) {
-  const { trpc } = await import('@/lib/trpc')
-  vi.mocked(trpc.settings.read.query).mockResolvedValueOnce({
-    ...VAULT_SETTING_DEFAULTS,
-    agentProvider,
-    warnings: [],
-  })
+function mainDefaultIs(provider: string) {
+  defaultAgent.mockResolvedValueOnce({ provider })
 }
 
 test('Codex-default Ask AI runs on Codex as a job fenced to the document', async () => {
   const user = userEvent.setup()
-  await mainDefaultIs('codex')
+  mainDefaultIs('codex')
   open('')
   const box = await editorBox()
   box.focus()
@@ -1440,7 +1441,7 @@ test('Codex-default Ask AI runs on Codex as a job fenced to the document', async
 
 test('Pi uses the local default without an editor warning or Claude-only launch options', async () => {
   const user = userEvent.setup()
-  await mainDefaultIs('pi')
+  mainDefaultIs('pi')
   open('')
   const box = await editorBox()
   expect(screen.queryByText('Pi document runs are not sandboxed')).not.toBeInTheDocument()
@@ -1457,10 +1458,10 @@ test('Pi uses the local default without an editor warning or Claude-only launch 
   expect(launch).not.toHaveProperty('allow')
 })
 
-test('Pi waits for resolved vault settings before launching', async () => {
+test('Ask AI runs on the agent main names while this window has read no settings', async () => {
   const user = userEvent.setup()
   store.set(vaultSettingsAtom, null)
-  await mainDefaultIs('pi')
+  mainDefaultIs('pi')
   open('')
   const box = await editorBox()
   box.focus()
@@ -1475,7 +1476,7 @@ test('Pi waits for resolved vault settings before launching', async () => {
 
 test('Pi completes when its result arrives before the working snapshot', async () => {
   const user = userEvent.setup()
-  await mainDefaultIs('pi')
+  mainDefaultIs('pi')
   open('')
   const box = await editorBox()
   box.focus()
@@ -1493,7 +1494,7 @@ test('Pi completes when its result arrives before the working snapshot', async (
 
 test('a disappeared Pi session is a failure, not a completed run', async () => {
   const user = userEvent.setup()
-  await mainDefaultIs('pi')
+  mainDefaultIs('pi')
   open('')
   const box = await editorBox()
   box.focus()
@@ -1506,6 +1507,21 @@ test('a disappeared Pi session is a failure, not a completed run', async () => {
   act(() => store.set(sessions, [{ id: 'abc12345', name: '', state: 'working' }]))
   act(() => store.set(sessions, []))
   expect(await screen.findByText('The Pi session disappeared before it completed.')).toBeVisible()
+})
+
+test('Ask AI starts nothing when main does not know the default agent, and says why', async () => {
+  defaultAgent.mockRejectedValueOnce(new Error('Default unknown'))
+  const user = userEvent.setup()
+  open('')
+  const box = await editorBox()
+  box.focus()
+  fireEvent.keyDown(box, { key: ' ', code: 'Space' })
+  await user.type(
+    await screen.findByRole('textbox', { name: 'What should the agent do?' }),
+    'Write it{Enter}',
+  )
+  expect(await screen.findByText('Default unknown')).toBeVisible()
+  expect(cap).not.toHaveBeenCalled()
 })
 
 test('a failed document run keeps its failure status', async () => {

@@ -1,7 +1,11 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { pluginRunDeny, readPluginAllowList } from '@holi/shared'
-import { jsonFileStore, type PrivateRouteHandler } from '../../../main/plugin-api'
+import {
+  DefaultAgentUnknownError,
+  jsonFileStore,
+  type PrivateRouteHandler,
+} from '../../../main/plugin-api'
 import { createCommunityAgentRuns } from './agent-runs'
 
 export interface AgentDelegationGrant {
@@ -224,9 +228,14 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     const generation = generationFor(id)
     if (closed)
       return { provider: '', token: '', approved: false, error: 'Plugin is not authorized to run.' }
-    const inspected = await inspect(id)
+    const inspected = await inspect(id).catch((error: unknown) => {
+      if (error instanceof DefaultAgentUnknownError) return error
+      throw error
+    })
     if (closed || generation !== generationFor(id))
       return { provider: '', token: '', approved: false, error: 'Plugin is not authorized to run.' }
+    if (inspected instanceof DefaultAgentUnknownError)
+      return { provider: '', token: '', approved: false, error: inspected.message }
     if (inspected !== null && !inspected.ok)
       return {
         provider: inspected.provider,
@@ -345,7 +354,16 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     })
     if (state) await drainState(id, state)
   }
+  const agentKnown = () =>
+    deps.provider(deps.root).then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof DefaultAgentUnknownError) return false
+        throw error
+      },
+    )
   const reconcile = async () => {
+    if (!(await agentKnown())) return
     for (const [id, state] of states) {
       const current = await fingerprint(id)
       const persisted = (await file.read())[keyFor(id)]
@@ -375,6 +393,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     return persisted?.fingerprint === current.value && persisted.nonce ? current.value : ''
   }
   const environment = async (id: string) => {
+    if (!(await agentKnown())) return { env: {}, dispose() {} }
     await reconcile()
     const state = await active(id)
     if (!state || closed) return { env: {}, dispose() {} }

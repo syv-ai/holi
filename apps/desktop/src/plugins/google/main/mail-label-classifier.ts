@@ -1,5 +1,5 @@
 import type { AgentProviderId } from '@holi/shared'
-import { readVaultSettings, type PluginCtx } from '../../../main/plugin-api'
+import { readDefaultAgent, type PluginCtx } from '../../../main/plugin-api'
 import type { GoogleAccountsManager } from './accounts'
 import { accountApi } from './account-api'
 import { GoogleApiError } from './api'
@@ -445,7 +445,7 @@ export async function startMailLabelClassifier({
     },
     labels,
     state: createMailLabelClassifierState(ctx.userData),
-    provider: async () => (await readVaultSettings(ctx.root)).agentProvider,
+    provider: () => readDefaultAgent(ctx.root),
     run: (input) => runMailLabelAgent({ ctx, ...input }),
     signal: ctx.activationSignal,
     vault: ctx.remote,

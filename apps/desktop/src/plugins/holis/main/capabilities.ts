@@ -146,7 +146,10 @@ const memoryWriteLines = ({ said, redacted, more, rephrase, overBudget }: Memory
 
 export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
   const now = deps.now ?? (() => new Date())
-  const reach = async (provider: AgentProviderId): Promise<{ reachesCommands?: boolean }> => {
+  const reach = async (
+    provider: AgentProviderId | undefined,
+  ): Promise<{ reachesCommands?: boolean }> => {
+    if (provider === undefined) return {}
     const run = await deps.vaultRun(provider).catch(() => null)
     return run === null ? {} : { reachesCommands: run.holiCommands }
   }
