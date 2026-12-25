@@ -3,9 +3,22 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setInterval as every } from 'node:timers/promises'
 import { startOwnedPty } from './pi-native-tui-process.mjs'
 
 const posix = { skip: process.platform === 'win32' }
+const hangGuardMs = 60_000
+
+async function waitForOutput(handle, pattern) {
+  for await (const _ of every(10)) {
+    const match = pattern.exec(handle.output.toString())
+    if (match) return match
+    if (handle.failure) throw handle.failure
+    if (handle.nativeExit)
+      throw new Error(`Native exited before writing ${pattern}: ${handle.output.toString()}`)
+  }
+}
+
 async function fixture(context, command, args, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'holi-660-owned-pty-test-'))
   const handle = await startOwnedPty({
@@ -14,7 +27,7 @@ async function fixture(context, command, args, options = {}) {
     cwd: root,
     env: { PATH: process.env.PATH ?? '', HOME: root, TERM: 'xterm-256color', ...options.env },
     stateDirectory: root,
-    timeoutMs: options.timeoutMs ?? 5000,
+    timeoutMs: options.timeoutMs ?? hangGuardMs,
     terminalSize: options.terminalSize,
     maxOutputBytes: options.maxOutputBytes ?? 262144,
   })
@@ -43,6 +56,29 @@ function assertGone(receipt) {
   for (const pid of [receipt.supervisorPid, receipt.anchorPid, receipt.nativePid].filter(Boolean))
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
 }
+
+test('resizes the owned PTY and notifies the same native process', posix, async (t) => {
+  const { handle } = await fixture(
+    t,
+    'python3',
+    [
+      '-c',
+      'import fcntl, os, signal, struct, termios; signal.signal(signal.SIGWINCH, lambda *_: os.write(1, ("SIZE:%s:%s\\n" % struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8)))[:2]) .encode())); os.write(1, ("PID:%s\\n" % os.getpid()).encode()); exec("while True: signal.pause()")',
+    ],
+    { terminalSize: { rows: 24, columns: 80 } },
+  )
+  const [, pid] = await waitForOutput(handle, /PID:(\d+)\n/)
+  assert.ok(Number(pid) > 1)
+  assert.deepEqual(await handle.resize(100, 40), { columns: 100, rows: 40 })
+  await waitForOutput(handle, /SIZE:40:100\n/)
+  assert.equal(/PID:(\d+)/.exec(handle.output.toString())?.[1], pid)
+  await assert.rejects(handle.resize(0, 40), /size|dimension/i)
+  assert.deepEqual(await handle.resize(120, 50), { columns: 120, rows: 50 })
+  await waitForOutput(handle, /SIZE:50:120\n/)
+  assert.equal(/PID:(\d+)/.exec(handle.output.toString())?.[1], pid)
+  assert.equal(handle.output.toString().includes('100;40'), false)
+  await handle.close()
+})
 
 test(
   'forwards real raw PTY input through a separate acknowledged control channel',
@@ -95,7 +131,7 @@ test('persistent permission denial rejects unverified cleanup', posix, async (t)
     cwd: root,
     env,
     stateDirectory: root,
-    timeoutMs: 5000,
+    timeoutMs: hangGuardMs,
   })
   try {
     await handle.waitForExit()
@@ -114,8 +150,10 @@ test('persistent permission denial rejects unverified cleanup', posix, async (t)
 
 test(
   'deadline is sticky and TERM-resistant native child and descendant are drained',
-  posix,
+  { ...posix, timeout: hangGuardMs },
   async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    t.after(() => t.mock.timers.reset())
     const { handle } = await fixture(
       t,
       '/bin/sh',
@@ -125,8 +163,12 @@ test(
       ],
       { timeoutMs: 1000 },
     )
+    const descendant = Number((await waitForOutput(handle, /DESCENDANT:(\d+)\n/))[1])
+    t.mock.timers.tick(999)
+    assert.equal(handle.failure, undefined)
+    t.mock.timers.tick(1)
+    t.mock.timers.reset()
     await assert.rejects(handle.waitForExit(), /deadline/)
-    const descendant = Number(/DESCENDANT:(\d+)/.exec(handle.output.toString())?.[1])
     assert.ok(descendant > 1)
     const receipt = await handle.close()
     assertGone(receipt)
@@ -139,9 +181,9 @@ test('output overflow remains failure after verified cleanup', posix, async (t) 
   const { handle } = await fixture(t, '/bin/sh', ['-c', 'while :; do printf 1234567890; done'], {
     maxOutputBytes: 64,
   })
-  await assert.rejects(handle.waitForExit(), /exceeded/)
+  await assert.rejects(handle.waitForExit(), /output exceeded/)
   assertGone(await handle.close())
-  await assert.rejects(handle.waitForExit(), /exceeded/)
+  await assert.rejects(handle.waitForExit(), /output exceeded/)
 })
 
 test('native exec failure still reaps the producer and session anchor', posix, async (t) => {
@@ -172,11 +214,7 @@ test(
       '-c',
       'trap "exit 0" TERM; echo READY; while :; do sleep 1; done',
     ])
-    const until = Date.now() + 2000
-    while (!handle.output.toString().includes('READY')) {
-      assert.ok(Date.now() < until)
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
+    await waitForOutput(handle, /READY\n/)
     const { supervisorPid } = JSON.parse(
       await readFile(join(stateDirectory, 'owned-pty.json'), 'utf8'),
     )
