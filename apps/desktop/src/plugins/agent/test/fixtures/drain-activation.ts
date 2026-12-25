@@ -100,7 +100,7 @@ function activation(root: string, children: FixtureNative) {
     sessions: async () => [],
     store: jsonFileStore(join(root, 'approval-fixture.json'), parseHolisFile),
     provider: async (vault) => (await readVaultSettings(vault)).agentProvider,
-    vaultRun: async () => ({ holiCommands: true }),
+    vaultRun: async () => ({ holiCommands: true, beyondRules: 'asks', reports: 'command' }),
     launch: async () => {
       throw new Error('Approval inspection must not launch')
     },

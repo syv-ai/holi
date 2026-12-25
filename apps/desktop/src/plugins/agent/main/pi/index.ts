@@ -224,6 +224,10 @@ export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
         env: envFor(target.binDir),
       }
     },
-    capabilities: { fenced: 'folder', documentContext: true, vaultRun: { holiCommands: true } },
+    capabilities: {
+      fenced: 'folder',
+      documentContext: true,
+      vaultRun: { holiCommands: true, beyondRules: 'unchecked', reports: 'command' },
+    },
   }
 }

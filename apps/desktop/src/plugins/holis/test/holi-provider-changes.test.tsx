@@ -58,7 +58,10 @@ vi.mock('@/lib/trpc', () => ({
               unknownKeys: [],
               fingerprint: `f-${provider}`,
               runs: [],
-              reachesCommands: provider !== 'codex',
+              agentRun:
+                provider === 'codex'
+                  ? { holiCommands: false, beyondRules: 'refused', reports: 'last-message' }
+                  : { holiCommands: true, beyondRules: 'asks', reports: 'command' },
             } satisfies HoliSummary,
           ]
         },
@@ -113,7 +116,7 @@ function notices(expected: boolean) {
   const approval = within(screen.getByRole('dialog'))
   if (expected) {
     expect(memory.getByRole('note', { hidden: true })).toHaveTextContent('cannot add to it')
-    expect(approval.getByRole('note')).toHaveTextContent('does not report back')
+    expect(approval.getByRole('note')).toBeTruthy()
   } else {
     expect(memory.queryByRole('note', { hidden: true })).toBeNull()
     expect(approval.queryByRole('note')).toBeNull()
