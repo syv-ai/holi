@@ -682,10 +682,13 @@ without a window. See [ADR 0034](adr/0034-opt-in-agent-tab-lifetimes.md) and
 [ADR 0038](adr/0038-quit-on-last-window.md).
 
 A provider declares what the run a Holi or an automation is started as on it can do (`vaultRun`
-in `main/provider.ts`, asked through `agent.vaultRun`): whether it can run a `holi` command. The
-Codex job cannot, because its sandbox has no network. A Holi's run there is not told to report or
-to keep memory, it reads its notes only, and the approval dialog and the Holi's memory page say so.
-See [ADR 0061](adr/0061-a-run-is-told-only-the-commands-its-agent-reaches.md).
+in `main/provider.ts`, asked through `agent.vaultRun`): whether it can run a `holi` command, what
+happens to an action its rules do not allow (it asks, is refused, or nothing checks), and whether
+it reports by a command or by its last message. The Holis prompt and screens take their words from
+that. The Codex job reaches no command, because its sandbox has no network: a Holi's run there is
+not told to keep memory and reads its notes only. See
+[ADR 0061](adr/0061-a-run-is-told-only-the-commands-its-agent-reaches.md) and
+[ADR 0074](adr/0074-a-codex-jobs-last-message-is-the-holis-report.md).
 
 Only Claude Code receives a per-vault `CLAUDE_CONFIG_DIR`, so its process inherits the
 vault's committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's global
@@ -743,8 +746,17 @@ Codex run reaches no Holi command. See [agent memory](features/agent-memory.md),
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
-refused when the vault's agent is Claude Code or Pi and taken unbound elsewhere. See
+refused when the vault's agent is Claude Code or Pi, and elsewhere taken unbound unless the latest
+run reports by its last message. See
 [ADR 0059](adr/0059-a-holis-report-belongs-to-its-run.md).
+
+On Codex the last message of the job a document was sent to is the report. The run is recorded as
+awaiting it, and Holis settles it once, by its job id, when the agent's session list says the job
+ended: with the message, or with the reason it failed or was lost. Both ways to report share one
+text rule (2,000 characters, no invisible characters, credential shapes redacted), and a last message
+never asks for the person. A report that names no run, which other agents' runs may
+send, is refused when the latest run reports this way. See
+[ADR 0074](adr/0074-a-codex-jobs-last-message-is-the-holis-report.md).
 
 ## 6. The pillars
 

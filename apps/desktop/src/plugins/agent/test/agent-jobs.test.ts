@@ -1166,6 +1166,7 @@ describe('a job in the vault', () => {
   async function vaultRig(
     followUp = FOLLOW,
     bracket?: (id: string, edge: 'begin' | 'end' | 'forget') => unknown | Promise<unknown>,
+    platform?: NodeJS.Platform,
   ) {
     const root = await temp('holi-job-vault-')
     const userData = await temp('holi-job-data-')
@@ -1176,6 +1177,7 @@ describe('a job in the vault', () => {
     const edges: string[] = []
     const tracked = trackedJobProcesses(userData)
     const jobs = createJobs({
+      ...(platform === undefined ? {} : { platform }),
       vault: { remote: 'syv/vault', root },
       scratchRoot: join(userData, 'agent-jobs'),
       onChange: () => {},
@@ -1187,6 +1189,116 @@ describe('a job in the vault', () => {
     owned.push({ jobs, tracked })
     return { root, jobs, edges, ...turns(first, next) }
   }
+
+  const replyScript = (text: string, failed = false) =>
+    [
+      event({ type: 'thread.started', thread_id: '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a59' }),
+      event({ type: 'turn.started' }),
+      'setTimeout(() => {',
+      ...(text === ''
+        ? []
+        : [event({ type: 'item.completed', item: { type: 'agent_message', text } })]),
+      event(
+        failed
+          ? { type: 'turn.failed', error: { message: 'The turn failed.' } }
+          : { type: 'turn.completed', usage: {} },
+      ),
+      '}, 100)',
+    ].join('\n')
+
+  async function replyChainRig(first: string, next: string, platform: NodeJS.Platform = 'darwin') {
+    const userData = await temp('holi-job-reply-chain-')
+    const firstPath = join(userData, 'first.js')
+    const nextPath = join(userData, 'next.js')
+    await Promise.all([writeFile(firstPath, first), writeFile(nextPath, next)])
+    const tracked = trackedJobProcesses(userData)
+    const changes: SessionSummary[][] = []
+    const jobs = createJobs({
+      platform,
+      vault: { remote: 'syv/vault', root: userData },
+      scratchRoot: join(userData, 'agent-jobs'),
+      onChange: (rows) => changes.push(rows),
+      killGraceMs: 200,
+      spawn: tracked.spawn,
+      log: () => {},
+    })
+    owned.push({ jobs, tracked })
+    const { provider, runs } = turns(firstPath, nextPath)
+    const started = await jobs.start({ provider, name: 'reply', prompt: 'first', allow: [] })
+    if (!started.ok) throw new Error(started.message)
+    return { jobs, runs, id: started.sessionId, provider, changes }
+  }
+
+  it('uses the final reply of a queued chain', async () => {
+    const final = 'queued final reply'
+    const run = await replyChainRig(replyScript('initial reply'), replyScript(final))
+    run.jobs.message(run.id, 'queued follow-up')
+    await vi.waitFor(() => expect(run.runs).toHaveLength(2), { timeout: 5_000 })
+    await vi.waitFor(() => expect(run.jobs.reply(run.id, true)).toBe(final), { timeout: 5_000 })
+    expect(run.jobs.firstResult?.(run.id)).toEqual({ outcome: 'completed', reply: final })
+  })
+
+  it('uses a queued success after an initial failed turn', async () => {
+    const final = 'recovered queued reply'
+    const run = await replyChainRig(replyScript('partial reply', true), replyScript(final))
+    run.jobs.message(run.id, 'queued recovery')
+    await vi.waitFor(() => expect(run.runs).toHaveLength(2), { timeout: 5_000 })
+    expect(
+      run.changes.some((rows) =>
+        rows.some((row) => row.id === run.id && row.state === 'idle' && row.outcome === 'failed'),
+      ),
+    ).toBe(false)
+    await vi.waitFor(() => expect(run.jobs.reply(run.id, true)).toBe(final), { timeout: 5_000 })
+    expect(run.jobs.firstResult?.(run.id)).toEqual({ outcome: 'completed', reply: final })
+  })
+
+  it('publishes finalization failures and keeps them as the chain result', async () => {
+    const run = await replyChainRig(replyScript('a reply'), replyScript('unused'))
+    run.provider.release = async () => {
+      throw new Error('release failed')
+    }
+    await vi.waitFor(() => expect(run.jobs.sessions()[0]?.outcome).toBe('failed'), {
+      timeout: 5_000,
+    })
+    expect(run.jobs.firstResult?.(run.id)).toMatchObject({
+      outcome: 'failed',
+      message: 'release failed',
+      reply: null,
+    })
+    expect(run.changes.at(-1)?.[0]).toMatchObject({
+      state: 'idle',
+      outcome: 'failed',
+      error: 'release failed',
+    })
+  })
+
+  it('keeps the initial chain result after a later independent turn', async () => {
+    const original = 'initial chain reply'
+    const run = await replyChainRig(replyScript(original), replyScript('later reply', true))
+    await vi.waitFor(() => expect(run.jobs.reply(run.id, true)).toBe(original), {
+      timeout: 5_000,
+    })
+    run.jobs.message(run.id, 'independent later turn')
+    await vi.waitFor(() => expect(run.runs).toHaveLength(2), { timeout: 5_000 })
+    await vi.waitFor(() => expect(run.jobs.sessions()[0]?.state).toBe('idle'), { timeout: 5_000 })
+    expect(run.jobs.reply(run.id, true)).toBe(original)
+    expect(run.jobs.firstResult?.(run.id)).toEqual({ outcome: 'completed', reply: original })
+    const failed = await replyChainRig(
+      replyScript('partial reply', true),
+      replyScript('later success'),
+    )
+    await vi.waitFor(() => expect(failed.jobs.sessions()[0]).toMatchObject({ state: 'idle' }), {
+      timeout: 5_000,
+    })
+    expect(failed.jobs.reply(failed.id, true)).toBeNull()
+    failed.jobs.message(failed.id, 'independent later success')
+    await vi.waitFor(() => expect(failed.runs).toHaveLength(2), { timeout: 5_000 })
+    await vi.waitFor(() => expect(failed.jobs.sessions()[0]?.state).toBe('idle'), {
+      timeout: 5_000,
+    })
+    expect(failed.jobs.reply(failed.id, true)).toBeNull()
+    expect(failed.jobs.firstResult?.(failed.id)).toMatchObject({ outcome: 'failed' })
+  })
 
   it.each(['success', 'proof failure', 'missing close', 'provider hang'] as const)(
     'uses the job stop deadline only after leased proof: %s',

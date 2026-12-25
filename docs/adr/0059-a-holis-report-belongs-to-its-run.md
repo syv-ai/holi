@@ -124,8 +124,9 @@ Known limits, the first three shared with ADR 0049:
   [ADR 0069](0069-holi-names-the-job-of-a-run-it-starts-on-pi.md) gives a Pi run a job to name and
   refuses a report that names none in a Pi vault too.
 - On Codex a run cannot reach `holi` at all, because its sandbox has no network. This decision
-  changes nothing there. A Codex run that could reach it would name no job and report unbound,
-  as on Pi.
+  changes nothing there. [ADR 0074](0074-a-codex-jobs-last-message-is-the-holis-report.md) takes its
+  last message as the report instead, and refuses a report that names no run when the Holi's latest
+  run is such a one.
 
 Open point for the owner: whether an automation's run of a Holi should have a record a report can
 land on. Whether a Pi run should be given a job to name is settled in ADR 0069.
