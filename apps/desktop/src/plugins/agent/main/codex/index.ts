@@ -329,7 +329,7 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
       asksFirst: true,
       turns: { routes: registerCodexRoutes },
       fenced: 'sandbox',
-      vaultRun: { holiCommands: false },
+      vaultRun: { holiCommands: false, beyondRules: 'refused', reports: 'last-message' },
       jobs: {
         command(run) {
           const path = bin()
