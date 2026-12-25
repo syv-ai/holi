@@ -1,6 +1,6 @@
 # 0082: A pull computes its merge before any file changes
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 
 ## Context
