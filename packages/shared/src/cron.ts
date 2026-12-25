@@ -1,3 +1,5 @@
+import { DAY_MS, lastDayOfMonth } from './dates'
+
 export interface Cron {
   source: string
   minutes: ReadonlySet<number>
@@ -125,43 +127,123 @@ export function parseCron(expression: string): Cron {
   }
 }
 
-function dayMatches(cron: Cron, d: Date): boolean {
-  const byDate = cron.days.has(d.getDate())
-  const byWeekday = cron.weekdays.has(d.getDay())
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+const LONGEST_WAIT_MONTHS = 8 * 12 + 1
+
+function dayMatches(cron: Cron, day: number, weekday: number): boolean {
+  const byDate = cron.days.has(day)
+  const byWeekday = cron.weekdays.has(weekday)
   if (cron.anyDay && cron.anyWeekday) return true
   if (cron.anyDay) return byWeekday
   if (cron.anyWeekday) return byDate
   return byDate || byWeekday
 }
 
-const MAX_STEPS = 200_000
-
-export function nextCronTime(cron: Cron, after: Date): Date | null {
-  const t = new Date(after.getTime())
-  t.setSeconds(0, 0)
-  t.setMinutes(t.getMinutes() + 1)
-  for (let i = 0; i < MAX_STEPS; i++) {
-    if (!cron.months.has(t.getMonth() + 1)) {
-      t.setMonth(t.getMonth() + 1, 1)
-      t.setHours(0, 0, 0, 0)
-      continue
+function minuteOfDay(cron: Cron, from: number): number | null {
+  const firstHour = Math.floor(from / 60)
+  for (let hour = firstHour; hour < 24; hour++) {
+    if (!cron.hours.has(hour)) continue
+    for (let minute = hour === firstHour ? from % 60 : 0; minute < 60; minute++) {
+      if (cron.minutes.has(minute)) return hour * 60 + minute
     }
-    if (!dayMatches(cron, t)) {
-      t.setDate(t.getDate() + 1)
-      t.setHours(0, 0, 0, 0)
-      continue
-    }
-    if (!cron.hours.has(t.getHours())) {
-      t.setHours(t.getHours() + 1, 0, 0, 0)
-      continue
-    }
-    if (!cron.minutes.has(t.getMinutes())) {
-      t.setMinutes(t.getMinutes() + 1, 0, 0)
-      continue
-    }
-    return t
   }
   return null
+}
+
+function nextWallTime(cron: Cron, after: number): number | null {
+  const start = new Date((Math.floor(after / MINUTE_MS) + 1) * MINUTE_MS)
+  const year = start.getUTCFullYear()
+  const startMonth = start.getUTCMonth()
+  const startDay = start.getUTCDate()
+  const startMinute = start.getUTCHours() * 60 + start.getUTCMinutes()
+  for (let ahead = 0; ahead < LONGEST_WAIT_MONTHS; ahead++) {
+    const month = startMonth + ahead
+    if (!cron.months.has((month % 12) + 1)) continue
+    const firstWeekday = new Date(Date.UTC(year, month, 1)).getUTCDay()
+    const lastDay = lastDayOfMonth(year, month + 1)
+    for (let day = ahead === 0 ? startDay : 1; day <= lastDay; day++) {
+      if (!dayMatches(cron, day, (firstWeekday + day - 1) % 7)) continue
+      const minute = minuteOfDay(cron, ahead === 0 && day === startDay ? startMinute : 0)
+      if (minute !== null) return Date.UTC(year, month, day, 0, minute)
+    }
+  }
+  return null
+}
+
+const offsetAt = (instant: number): number => -new Date(instant).getTimezoneOffset() * MINUTE_MS
+
+function changeBetween(before: number, after: number): number {
+  const offset = offsetAt(before)
+  let lo = before
+  let hi = after
+  while (hi - lo > 1) {
+    const mid = lo + Math.floor((hi - lo) / 2)
+    if (offsetAt(mid) === offset) lo = mid
+    else hi = mid
+  }
+  return hi
+}
+
+const takesEveryHour = (cron: Cron): boolean => cron.hours.size === 24
+
+function evenAroundTheHour(minutes: ReadonlySet<number>): boolean {
+  const all = sorted(minutes)
+  if (all.length < 2) return false
+  const acrossTheHour = all[0]! + 60 - all[all.length - 1]!
+  return all.every((minute, i) => i === 0 || minute - all[i - 1]! === acrossTheHour)
+}
+
+const runsThroughTheHour = (cron: Cron): boolean =>
+  takesEveryHour(cron) || stepOf(cron.minutes, 0, 59) !== null || evenAroundTheHour(cron.minutes)
+
+function comesWithinTheHour(cron: Cron, instant: number): boolean {
+  const wall = instant + offsetAt(instant)
+  const next = nextWallTime(cron, wall - 1)
+  return next !== null && next - wall < HOUR_MS
+}
+
+function firstInstantOf(cron: Cron, wall: number): number | null {
+  const d = new Date(wall)
+  const instant = new Date(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate(),
+    d.getUTCHours(),
+    d.getUTCMinutes(),
+  ).getTime()
+  const skipped = instant + offsetAt(instant) - wall
+  if (skipped === 0) return instant
+  if (takesEveryHour(cron)) return null
+  const jump = changeBetween(instant - skipped, instant)
+  return runsThroughTheHour(cron) && comesWithinTheHour(cron, jump) ? null : jump
+}
+
+function nextInstant(cron: Cron, after: number, offset: number): number | null {
+  let wall = nextWallTime(cron, after + offset)
+  while (wall !== null) {
+    const first = firstInstantOf(cron, wall)
+    if (first !== null && first > after) return first
+    if (first !== null && runsThroughTheHour(cron)) return wall - offset
+    wall = nextWallTime(cron, wall)
+  }
+  return null
+}
+
+export function nextCronTime(cron: Cron, after: Date): Date | null {
+  const start = after.getTime()
+  const offset = offsetAt(start)
+  let next = nextInstant(cron, start, offset)
+  const dayLater = start + DAY_MS
+  if (runsThroughTheHour(cron) && offsetAt(dayLater) < offset) {
+    const setBack = changeBetween(start, dayLater)
+    if (next === null || next >= setBack) next = nextInstant(cron, setBack - 1, offsetAt(setBack))
+  }
+  return next === null ? null : new Date(next)
+}
+
+export function neverComes(cron: Cron): boolean {
+  return nextWallTime(cron, 0) === null
 }
 
 export function shortestGapMinutes(cron: Cron): number {

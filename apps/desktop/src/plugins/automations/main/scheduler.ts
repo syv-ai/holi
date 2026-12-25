@@ -5,6 +5,7 @@ import type { AgentProviderId } from '@holi/shared'
 import {
   describeSchedule,
   dueRun,
+  isLocalOnlyPath,
   holiSlug,
   oneLine,
   interestOf,
@@ -12,6 +13,8 @@ import {
   isScheduleFilePath,
   latestDueRun,
   MIN_SCHEDULE_GAP_MINUTES,
+  neverComesError,
+  neverStartsError,
   nextRun,
   onTimeMoment,
   parseScheduleFile,
@@ -342,6 +345,7 @@ const errorOf = (entry: FileEntry): string | null =>
   !entry.parsed.ok
     ? entry.parsed.error
     : (scheduleFileNameError(entry.path) ??
+      neverStartsError(entry.parsed.def) ??
       (entry.accountsUnavailable
         ? 'Google connections are temporarily unavailable'
         : entry.holi !== undefined && 'error' in entry.holi
@@ -714,7 +718,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const base = {
       path: entry.path,
       slug: scheduleSlug(entry.path),
-      local: entry.path.includes('.local.'),
+      local: isLocalOnlyPath(entry.path),
       status,
       runs,
       ...(state?.lastRun === undefined ? {} : { lastRun: state.lastRun }),
@@ -895,7 +899,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const requestedModel = def.model ?? holi?.model
     const model = provider === 'pi' && !requestedModel?.includes('/') ? undefined : requestedModel
     if (!(await stillApproved().catch(() => false)) || !admittedNow())
-      return { at: at.toISOString(), trigger, outcome: 'skipped' }
+      return {
+        at: at.toISOString(),
+        trigger,
+        outcome: 'skipped',
+        message: 'Schedule was cancelled.',
+      }
     at = now()
     const admissionLive = deps.sessions.sessions()
     if (scheduled !== undefined && missedWindow(def, due, at, awakeSince))
@@ -1559,6 +1568,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const text = Buffer.from(scheduleFileText(draft, before)).toString()
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
+      const never = neverComesError(parsed.def.when)
+      if (never !== null) throw new CapabilityError('BAD_REQUEST', never)
       assertActive(epoch)
       const previous = before === undefined ? undefined : parseScheduleFile(before, target)
       if (
@@ -1567,6 +1578,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       ) {
         generations.set(target, (generations.get(target) ?? 0) + 1)
         router.reset(target)
+      }
+      if (
+        previous?.ok &&
+        neverStartsError(previous.def) !== null &&
+        neverStartsError(parsed.def) === null
+      ) {
+        await changeState(vault.remote, target, ({ runs, lastRun }) => ({
+          runs,
+          ...(lastRun === undefined ? {} : { lastRun }),
+        }))
       }
       await mkdir(join(vault.root, SCHEDULES_DIR), { recursive: true })
       assertActive(epoch)
