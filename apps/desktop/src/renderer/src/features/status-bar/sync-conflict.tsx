@@ -169,7 +169,8 @@ export function SyncConflict({
       const alreadyOpen = now?.kind === 'reconciling'
       const result = await withSavedBuffers(() => trpc.sync.reconcile.mutate({ remote }))
       if (result === undefined) return
-      if (result.kind === 'refused') throw new Error(`The merge was not opened. ${result.reason}`)
+      if (result.kind === 'refused')
+        throw new Error(alreadyOpen ? result.reason : `The merge was not opened. ${result.reason}`)
       if (result.kind === 'settled') {
         setOpen(false)
         toast.success('The files no longer conflict, and the changes are merged.')
@@ -186,8 +187,12 @@ export function SyncConflict({
         return
       }
       const mayRun = 'cleanupUnconfirmed' in started && started.cleanupUnconfirmed === true
-      if (!alreadyOpen && !mayRun) await trpc.sync.abandon.mutate({ remote, agreed: [] })
-      throw new Error(`Couldn’t start the session. ${started.message}`)
+      const left =
+        alreadyOpen || mayRun ? null : await trpc.sync.abandon.mutate({ remote, agreed: [] })
+      const stays = left?.kind === 'refused' || left?.kind === 'loses'
+      throw new Error(
+        `Couldn’t start the session. ${started.message}${stays ? ' The merge is still open.' : ''}`,
+      )
     })
 
   const retry = () =>

@@ -151,6 +151,8 @@ function blockedReason(status: RepoStatus): string | null {
 }
 
 const BUSY = 'Something else is changing this vault. Try again in a moment.'
+const UNFINISHED =
+  'An earlier merge was left halfway, and a conflicting file was written in since. Abandon that merge first.'
 
 function pausedReason(reason: string): string {
   return `Sync is paused: ${reason}. Try again when that is over.`
@@ -277,7 +279,7 @@ export async function openActiveVault(args: {
   let permissionDenied = false
   let conflictPaths: string[] | null = null
   let pullRefused: string | null = null
-  let reconciling = false
+  let reconciling: NonNullable<RepoStatus['ownMerge']> | null = null
   let abandoning = false
   let reconcileRun: Promise<ReconcileResult> | null = null
   let maintenanceInFlight = 0
@@ -348,8 +350,6 @@ export async function openActiveVault(args: {
       resolve(ok)
     }
   })
-  let reconcileFrom: string | null = null
-
   function setState(next: SyncState): void {
     if (next.kind !== 'pulling' && next.kind !== 'unsynced') {
       const line = stateLine(next)
@@ -416,31 +416,27 @@ export async function openActiveVault(args: {
     }
   }
 
-  function settleReconcile(status: RepoStatus): void {
-    if (!reconciling || abandoning || status.merging) return
-    reconciling = false
+  function followMerge(status: RepoStatus): void {
+    if (abandoning) return
+    const before = reconciling
+    reconciling = status.ownMerge ?? null
+    if (reconciling !== null) conflictPaths = reconciling.paths
+    if (reconciling !== null || before === null) return
     conflictPaths = null
-    const from = reconcileFrom
-    reconcileFrom = null
-    if (from !== null) {
-      void args.repo
-        .head()
-        .then((to) => {
-          if (to !== null && to !== from && !closed) args.onPulled?.({ from, to })
-        })
-        .catch((err) => console.error('[vault] head after reconcile:', err))
-    }
+    const { from } = before
+    void args.repo
+      .head()
+      .then((to) => {
+        if (to !== null && to !== from && !closed) args.onPulled?.({ from, to })
+      })
+      .catch((err) => console.error('[vault] head after reconcile:', err))
     schedulePush()
   }
 
   function computeState(status: RepoStatus | null): SyncState {
-    if (status !== null) settleReconcile(status)
-    if (reconciling && conflictPaths !== null) {
-      return { kind: 'reconciling', paths: conflictPaths }
-    }
+    if (status !== null) followMerge(status)
+    if (reconciling !== null) return { kind: 'reconciling', paths: reconciling.paths }
     if (manualPause !== null) return { kind: 'paused', reason: manualPause, manual: true }
-    if (reconcileRun !== null && conflictPaths !== null)
-      return { kind: 'conflict', paths: conflictPaths }
     const blocked = status === null ? null : blockedReason(status)
     if (blocked !== null) return { kind: 'paused', reason: blocked }
     if (conflictPaths !== null) return { kind: 'conflict', paths: conflictPaths }
@@ -480,7 +476,11 @@ export async function openActiveVault(args: {
     commitRun = new Promise((resolve) => (landed = resolve))
     let sha: string | null = null
     try {
-      const status = await args.repo.status()
+      let status = await args.repo.status()
+      if (status.ownMerge?.inPlace === false) {
+        await args.repo.forgetDroppedMerge()
+        status = await args.repo.status()
+      }
       const sizes = new Map<string, number>()
       await Promise.all(
         status.dirtyPaths.map(async (p) => {
@@ -557,10 +557,31 @@ export async function openActiveVault(args: {
     return args.repo.status().catch(() => null)
   }
 
-  function adoptOpenMerge(paths: string[], from: string | null): void {
-    conflictPaths = paths
-    reconciling = true
-    reconcileFrom = from
+  async function leaveMerge(agreed: readonly string[]): Promise<AbandonResult> {
+    maintenanceInFlight++
+    abandoning = true
+    try {
+      const result = await args.repo.abortMerge(agreed)
+      if (result.kind === 'loses') return result
+      if (result.kind === 'busy') return { kind: 'refused', reason: BUSY }
+      if (result.kind === 'no-merge') return { kind: 'settled' }
+      log('git', 'info', 'Merge abandoned: the conflict is waiting again')
+      reconciling = null
+      return { kind: 'abandoned' }
+    } catch (error) {
+      console.error('[vault] abandon failed:', error)
+      log('git', 'error', 'The merge could not be abandoned', errorText(error))
+      return { kind: 'refused', reason: errorLine(error) }
+    } finally {
+      abandoning = false
+      await refreshState()
+      maintenanceInFlight--
+    }
+  }
+
+  async function takeOutUnfinished(): Promise<void> {
+    await refreshState()
+    if (reconciling?.inPlace === false) await leaveMerge([])
   }
 
   async function runReconcile(): Promise<ReconcileResult> {
@@ -568,30 +589,24 @@ export async function openActiveVault(args: {
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
     if (closed) return { kind: 'refused', reason: 'This vault is no longer open.' }
-    if (reconciling) return { kind: 'open', paths: conflictPaths ?? [] }
+    await takeOutUnfinished()
+    if (reconciling !== null)
+      return reconciling.inPlace
+        ? { kind: 'open', paths: reconciling.paths }
+        : { kind: 'refused', reason: UNFINISHED }
     pullRefused = null
     let failure: string | null = null
-    const headNow = () => args.repo.head().catch(() => null)
-    const result = await maybePull(async () => {
-      const from = await headNow()
-      const merged = await args.repo.remerge().catch((error: unknown) => {
+    const result = await maybePull(() =>
+      args.repo.remerge().catch((error: unknown) => {
         failure = errorLine(error)
         throw error
-      })
-      if (merged.kind === 'conflict' && merged.overwrites === undefined && merged.paths.length > 0)
-        adoptOpenMerge(merged.paths, from)
-      return merged
-    })
+      }),
+    )
     if (result === null) {
-      const open = reconciling ? null : await args.repo.openMerge().catch(() => null)
-      if (open !== null) {
-        adoptOpenMerge(open, await headNow())
-        await refreshState()
-      }
       const paused = state.kind === 'paused' ? state.reason : BUSY
       return { kind: 'refused', reason: failure ?? pullRefused ?? paused }
     }
-    return reconciling ? { kind: 'open', paths: conflictPaths ?? [] } : { kind: 'settled' }
+    return result.kind === 'conflict' ? { kind: 'open', paths: result.paths } : { kind: 'settled' }
   }
 
   async function maybePull(reconcile?: () => Promise<PullResult>): Promise<PullResult | null> {
@@ -671,7 +686,7 @@ export async function openActiveVault(args: {
       if (result.kind !== 'conflict' && !permissionDenied) noteGotThrough()
       if (result.kind === 'conflict') {
         if (result.paths.length === 0 || pullRefused !== null) return null
-        if (reconciling) {
+        if (reconcile !== undefined) {
           log(
             'git',
             'info',
@@ -916,8 +931,7 @@ export async function openActiveVault(args: {
 
     pullTimer = setInterval(() => void maybePull(), timings.pullIntervalMs)
 
-    const leftOpen = await args.repo.openMerge().catch(() => null)
-    if (leftOpen !== null) adoptOpenMerge(leftOpen, await args.repo.head().catch(() => null))
+    await takeOutUnfinished()
 
     await maybeCommit()
 
@@ -1104,7 +1118,7 @@ export async function openActiveVault(args: {
       },
       pause(reason) {
         manualPause = reason
-        if (!reconciling) setState({ kind: 'paused', reason, manual: true })
+        if (reconciling === null) setState({ kind: 'paused', reason, manual: true })
       },
       async drainSync() {
         while (
@@ -1124,7 +1138,7 @@ export async function openActiveVault(args: {
         void api.retry().catch((err) => console.error('[vault] retry failed:', err))
       },
       async retry() {
-        if (!reconciling) conflictPaths = null
+        if (reconciling === null) conflictPaths = null
         while (commitRun !== null) await commitRun
         await maybeCommit()
         while (commitRun !== null) await commitRun
@@ -1147,34 +1161,8 @@ export async function openActiveVault(args: {
         if (closed) return { kind: 'refused', reason: 'This vault is no longer open.' }
         if (abandoning) return { kind: 'refused', reason: BUSY }
         if (manualPause !== null) return { kind: 'refused', reason: pausedReason(manualPause) }
-        if (!reconciling) return { kind: 'settled' }
-        maintenanceInFlight++
-        abandoning = true
-        try {
-          const result = await args.repo.abortMerge(agreed)
-          if (result.kind === 'loses') return result
-          if (result.kind === 'busy') return { kind: 'refused', reason: BUSY }
-          if (result.kind === 'no-merge') {
-            if ((await args.repo.status()).merging) {
-              reconciling = false
-              conflictPaths = null
-              reconcileFrom = null
-            }
-            return { kind: 'settled' }
-          }
-          log('git', 'info', 'Merge abandoned: the conflict is waiting again')
-          reconciling = false
-          reconcileFrom = null
-          return { kind: 'abandoned' }
-        } catch (error) {
-          console.error('[vault] abandon failed:', error)
-          log('git', 'error', 'The merge could not be abandoned', errorText(error))
-          return { kind: 'refused', reason: errorLine(error) }
-        } finally {
-          abandoning = false
-          await refreshState()
-          maintenanceInFlight--
-        }
+        if (reconciling === null) return { kind: 'settled' }
+        return leaveMerge(agreed)
       },
 
       async close() {

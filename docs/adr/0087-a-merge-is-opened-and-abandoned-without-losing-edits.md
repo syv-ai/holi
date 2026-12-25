@@ -32,7 +32,18 @@ For opening the merge:
 For abandoning it:
 
 - Keep `git merge --abort`, and unstage first. It still refuses over an edited file.
-- Compute the same merge again and compare it with the disk. What differs was written since.
+- Compute the same merge again and compare it with the disk. Git can give another answer the second
+  time, because it reads `.gitattributes` from the disk and the merge may have changed that file. A file
+  with conflict markers then looks like somebody's edit.
+- Keep what was computed when the merge was opened, and compare the disk with that. What differs was
+  written since.
+
+For a merge that stops halfway:
+
+- Write `MERGE_HEAD` before the files move. A half-moved tree then looks like a finished merge. Whoever
+  commits it undoes the teammate's work for everybody, without a conflict.
+- Write `MERGE_HEAD` last when opening, and remove it first when abandoning. `MERGE_HEAD` then means that
+  the whole merge is in the folder.
 
 For commits made meanwhile, by an agent or in a terminal:
 
@@ -45,15 +56,20 @@ For commits made meanwhile, by an agent or in a terminal:
 
 **Opening** (`openInTree` in `apps/desktop/src/main/git.ts`). A pull and a reconcile compute the merge
 with the same code. They differ only when it conflicts: a pull stops there, and a reconcile puts it in
-the tree. It holds `HEAD`, writes `MERGE_HEAD` first, so nothing is committed from a half-moved tree,
-moves the files with `git read-tree -m -u`, and then marks the conflicts in the index. Autosave commits
-what it can before that. An edit that is still in the way stops the merge before any file changes, and
-sync pauses and names the file.
+the tree. Autosave first commits what it can. Then Holi holds `HEAD` and does these steps in order:
 
-When the move fails, the merge is taken back in the way described next.
+1. It keeps the computed merge as a commit under `refs/worktree/holi-reconcile`: the tree with its
+   markers, both parents, and the conflicting names in the message.
+2. It moves the files with `git read-tree -m -u`, and marks the conflicts in the index.
+3. It writes `MERGE_HEAD`.
 
-**Abandoning** (`abortMerge`). The merge is computed again from `HEAD` and `MERGE_HEAD`. A file whose
-text is the merge's own goes back to `HEAD`. A file somebody wrote since is treated by what it is:
+An edit that is still in the way stops the merge before any file changes, and sync pauses and names the
+file. When a step fails, the merge is taken back in the way described next.
+
+**Abandoning** (`abortMerge`). `MERGE_HEAD` goes first, then the files, then the index, and the kept merge
+last. The disk is compared with the kept merge, for every file the merge changed and every conflicting
+file. A file whose text is the merge's own goes back to `HEAD`. A file somebody wrote since is treated by
+what it is:
 
 - Not in conflict: it stays as it is on disk, and autosave commits it.
 - In conflict: its text is what abandoning throws away. `abortMerge` takes the list of files the person
@@ -62,13 +78,40 @@ text is the merge's own goes back to `HEAD`. A file somebody wrote since is trea
 Files the merge did not change are never touched, staged or not. Git compares again before it moves
 the files, so an edit written after the comparison stops it.
 
-**Whose merge it is.** Holi writes the commit it merges to `holi-reconcile` in the clone's git folder.
-Only a merge whose `MERGE_HEAD` is that commit is Holi's to abandon. The same file lets a restarted Holi
-show the merge as reconciling, where it used to read as paused with no way on.
+**Whose merge it is, and whether it is whole.** Nothing else is written down. The rest is read from git
+each time (`ownMerge`):
+
+- `MERGE_HEAD` is the commit in the kept merge: Holi's merge is open, and all of it is in the folder.
+- There is no `MERGE_HEAD`, and `HEAD` contains the teammate's commit: the merge is finished. The kept
+  merge is removed.
+- There is no `MERGE_HEAD`, and `HEAD` does not contain it: the merge stopped halfway, or somebody dropped
+  it with `git reset` or `git merge --abort`. Holi commits nothing, and asks no agent to finish it.
+- `MERGE_HEAD` is another commit: the merge is somebody else's.
+
+A merge that is not whole is taken back when the vault is opened and when somebody asks for a reconcile,
+unless that would throw away text in a conflicting file. Then only Abandon does it, after its question.
+Autosave never moves files for it. It goes on by itself once nothing of the merge is left on the disk
+(`forgetDroppedMerge`), as after `git merge --abort`.
 
 ## Consequences
 
-The question before abandoning can say exactly what is lost, and main holds to the answer.
+The question before abandoning names the conflicting files somebody wrote in, also a picture taken from the
+teammate and a file somebody deleted. Main holds to the answer.
+
+A finished merge is not checked before it is pushed. A merge commit that holds our old text over the
+teammate's can also be an honest answer, so a check would refuse some of those.
+
+While a merge is open, `git log --all` shows the kept merge. Git removes no object it needs.
+
+A merge that stopped halfway can still be committed in a terminal. That commit has one parent, so the
+teammate's change still counts as not merged, and the next pull meets it again. Conflict markers may be in it.
+
+A merge of the same commit that somebody starts by hand while Holi is closed, after dropping Holi's own,
+counts as Holi's.
+
+An ignored file in the merge's way is replaced, as in a pull
+([ADR 0078](0078-an-unreadable-gitignore-stops-managed-commits.md)). Abandoning then removes it, and its text
+is gone.
 
 A reconcile needs git 2.38, as a merging pull does. It is refused while `.gitignore` is unusable, since
 an agent's `git add` would then stage files that must stay out. The memory index is settled from the

@@ -1599,28 +1599,57 @@ describe('ActiveVault — sync', () => {
     expect(await readFile(join(dir, 'other.md'), 'utf8')).toBe('just written\n')
   })
 
-  it('still knows its open merge when the vault is opened again', async () => {
-    const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 60_000 })
-    await theyPublish(teammate, 'README.md', '# Theirs\n')
-    await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
-    await active.syncNow()
-    await active.reconcile()
-    await active.close()
+  it.each([false, true])(
+    'knows its merge when the vault is opened again, dropped: %s',
+    async (dropped) => {
+      const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 60_000 })
+      await theyPublish(teammate, 'README.md', '# Theirs\n')
+      await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
+      await active.syncNow()
+      await active.reconcile()
+      await active.close()
+      if (dropped) await plainGit(dir, ['reset', '-q'])
 
-    const again = await openActiveVault({
-      claims: CLAIMS,
-      remote: 'syv-ai/notes',
-      repo: openRepo(dir),
-      onSnapshot: () => {},
-      onSyncState: () => {},
-      timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
-    })
-    open.push(again)
+      const again = await openActiveVault({
+        claims: CLAIMS,
+        remote: 'syv-ai/notes',
+        repo: openRepo(dir),
+        onSnapshot: () => {},
+        onSyncState: () => {},
+        timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
+      })
+      open.push(again)
 
-    expect(again.syncState()).toEqual({ kind: 'reconciling', paths: ['README.md'] })
-    expect(await again.abandon([])).toEqual({ kind: 'abandoned' })
-    expect(again.syncState().kind).toBe('conflict')
-  })
+      if (!dropped) {
+        expect(again.syncState()).toEqual({ kind: 'reconciling', paths: ['README.md'] })
+        expect(await again.abandon([])).toEqual({ kind: 'abandoned' })
+      }
+      expect(again.syncState()).toEqual({ kind: 'conflict', paths: ['README.md'] })
+      expect(await readFile(join(dir, 'README.md'), 'utf8')).toBe('# Ours\n')
+    },
+  )
+
+  it.each(['reset', 'merge --abort'])(
+    'commits no half of a merge that git %s dropped',
+    async (how) => {
+      const { active, dir, teammate } = await withTeammate({ commitQuietMs: 60_000 })
+      await theyPublish(teammate, 'README.md', '# Theirs\n')
+      await commitFile(dir, 'README.md', '# Ours\n')
+      await active.reconcile()
+
+      await plainGit(dir, how.split(' '))
+      await writeFile(join(dir, 'other.md'), 'mine\n', 'utf8')
+      const sha = await active.commitNow()
+
+      expect(await plainGit(dir, ['show', 'HEAD:README.md'])).toBe('# Ours')
+      expect(sha === null).toBe(how === 'reset')
+      expect(active.syncState().kind === 'reconciling').toBe(how === 'reset')
+      if (how !== 'reset') return
+      expect(await active.reconcile()).toEqual({ kind: 'open', paths: ['README.md'] })
+      expect((await active.repo.status()).ownMerge?.inPlace).toBe(true)
+    },
+    60_000,
+  )
 
   it('drains admitted abandon work and refuses another abandon during a migration hold', async () => {
     const { active, dir, teammate } = await withTeammate({
@@ -1687,15 +1716,15 @@ describe('ActiveVault — sync', () => {
     await active.pushNow()
     expect(active.syncState().kind).toBe('conflict')
 
-    let finishHead: () => void = () => {}
-    let headEntered: () => void = () => {}
-    const headGate = new Promise<void>((resolve) => (finishHead = resolve))
-    const entered = new Promise<void>((resolve) => (headEntered = resolve))
-    const realHead = active.repo.head.bind(active.repo)
-    active.repo.head = async () => {
-      headEntered()
-      await headGate
-      return realHead()
+    let finishMerge: () => void = () => {}
+    let mergeEntered: () => void = () => {}
+    const mergeGate = new Promise<void>((resolve) => (finishMerge = resolve))
+    const entered = new Promise<void>((resolve) => (mergeEntered = resolve))
+    const realMerge = active.repo.remerge.bind(active.repo)
+    active.repo.remerge = async () => {
+      mergeEntered()
+      await mergeGate
+      return realMerge()
     }
     const reconciling = active.reconcile()
     await entered
@@ -1705,7 +1734,7 @@ describe('ActiveVault — sync', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(drained).toBe(false)
     expect(await active.reconcile()).toMatchObject({ kind: 'refused' })
-    finishHead()
+    finishMerge()
     await reconciling
     await drain
     expect(drained).toBe(true)

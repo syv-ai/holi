@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { PullRefusedError, openRepo, tryGit } from '../src/main/git'
@@ -23,12 +23,15 @@ async function conflicted() {
   await mkdir(join(theirs, 'shared'))
   for (const path of ['plan.md', 'shared/list.md']) await commitFile(theirs, path, 'base\n')
   await commitFile(theirs, 'mine.md', 'base\n')
+  await commitFile(theirs, 'Case.md', 'base\n')
   await plainGit(theirs, ['push', 'origin', 'main'])
   await openRepo(ours).pull()
   await commitFile(theirs, 'README.md', '# Theirs\n')
   await commitFile(theirs, 'plan.md', 'theirs\n')
   await commitFile(theirs, 'shared/list.md', 'theirs\n')
   await commitFile(theirs, 'new.md', 'theirs\n')
+  await plainGit(theirs, ['mv', 'Case.md', 'case.md'])
+  await plainGit(theirs, ['commit', '-m', 'only the case'])
   await plainGit(theirs, ['push', 'origin', 'main'])
   await commitFile(ours, 'README.md', '# Ours\n')
   return ours
@@ -42,7 +45,84 @@ async function gitThat(does: string) {
   return gitPath
 }
 
+const STEPS = 16
+
+async function stoppedAtEachStep(
+  from: string,
+  work: (repo: ReturnType<typeof openRepo>) => Promise<unknown>,
+) {
+  const stopped = await Promise.all(
+    Array.from({ length: STEPS }, async (_, step) => {
+      const base = await tmp('holi-stopped-')
+      const dir = join(base, 'clone')
+      const steps = join(base, 'steps')
+      await cp(from, dir, { recursive: true })
+      const gitPath = await gitThat(
+        [
+          `for word; do case "$word" in commit-tree|read-tree|update-index|update-ref|merge) echo >> '${steps}'; break;; esac; done`,
+          `[ ! -f '${steps}' ] || [ $(wc -l < '${steps}') -le ${step} ] || exit 128`,
+        ].join('\n'),
+      )
+      await work(openRepo(dir, { gitPath })).catch(() => {})
+      const taken = (await readFile(steps, 'utf8')).length
+      await expectWholeOrGone(dir)
+      return taken > step
+    }),
+  )
+  expect(stopped[0]).toBe(true)
+  expect(stopped[STEPS - 1]).toBe(false)
+}
+
+async function expectAsBefore(ours: string) {
+  expect(await read(ours, 'README.md')).toBe('# Ours\n')
+  expect(await read(ours, 'plan.md')).toBe('base\n')
+  const names = await readdir(ours)
+  expect(names).toContain('Case.md')
+  expect(names).not.toContain('new.md')
+  const status = await openRepo(ours).status()
+  expect(status).toMatchObject({ merging: false, dirtyPaths: [] })
+  expect(status.ownMerge).toBeUndefined()
+}
+
+async function expectWholeOrGone(ours: string) {
+  const repo = openRepo(ours)
+  const { merging, ownMerge } = await repo.status()
+  expect(ownMerge?.inPlace ?? false).toBe(merging)
+  if (merging) {
+    expect(await read(ours, 'README.md')).toContain('<<<<<<<')
+    expect(await read(ours, 'plan.md')).toBe('theirs\n')
+    expect(await read(ours, 'new.md')).toBe('theirs\n')
+    expect(await plainGit(ours, ['diff', '--name-only', '--diff-filter=U'])).toBe('README.md')
+  } else if (ownMerge !== undefined) {
+    await expect(repo.commitAll('autosave', ['README.md'])).rejects.toThrow()
+  }
+  expect(await repo.abortMerge([])).toEqual({
+    kind: ownMerge === undefined ? 'no-merge' : 'aborted',
+  })
+  await expectAsBefore(ours)
+}
+
+const COMMITS_MEANWHILE = `case " $* " in *" read-tree -m -u "*) git commit -q --allow-empty -m meanwhile;; esac`
+
 describe('opening a merge in the tree', () => {
+  it.skipIf(process.platform === 'win32')(
+    'is whole or can be taken out, whichever step it stops at',
+    async () => {
+      const ours = await conflicted()
+      await stoppedAtEachStep(ours, (repo) => repo.remerge())
+    },
+    60_000,
+  )
+
+  it.skipIf(process.platform === 'win32')('lets nobody commit while files move', async () => {
+    const ours = await conflicted()
+    const before = await plainGit(ours, ['rev-parse', 'HEAD'])
+
+    await openRepo(ours, { gitPath: await gitThat(COMMITS_MEANWHILE) }).remerge()
+
+    expect(await plainGit(ours, ['rev-parse', 'HEAD'])).toBe(before)
+  })
+
   it.skipIf(process.platform === 'win32')(
     'keeps every uncommitted edit when one of them is in its way',
     async () => {
@@ -102,7 +182,7 @@ describe('opening a merge in the tree', () => {
 
     expect(await repo.pull()).toEqual({ kind: 'up-to-date' })
     expect(await read(ours, 'new.md')).toBe('theirs\n')
-    expect(await repo.openMerge()).toBeNull()
+    expect((await repo.status()).ownMerge).toBeUndefined()
   })
 })
 
@@ -120,9 +200,79 @@ describe('abandoning a merge', () => {
     expect(await repo.lostByAbort()).toEqual([])
     expect(await repo.abortMerge([])).toEqual({ kind: 'aborted' })
 
-    expect(await repo.status()).toMatchObject({ merging: false, dirtyPaths: [] })
-    expect(await read(ours, 'README.md')).toBe('# Ours\n')
-    expect(await read(ours, 'plan.md')).toBe('base\n')
+    await expectAsBefore(ours)
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'is whole or can be taken out, whichever step it stops at',
+    async () => {
+      const { ours } = await opened()
+      await stoppedAtEachStep(ours, (repo) => repo.abortMerge([]))
+    },
+    60_000,
+  )
+
+  it.skipIf(process.platform === 'win32')('lets nobody commit while files move', async () => {
+    const { ours } = await opened()
+    const before = await plainGit(ours, ['rev-parse', 'HEAD'])
+
+    await openRepo(ours, { gitPath: await gitThat(COMMITS_MEANWHILE) }).abortMerge([])
+
+    expect(await plainGit(ours, ['rev-parse', 'HEAD'])).toBe(before)
+    await expectAsBefore(ours)
+  })
+
+  async function conflictOn(
+    path: string,
+    change: { base: string; ours: string; theirs: string | null },
+    also: Record<string, string> = {},
+  ) {
+    const remote = await makeRemote()
+    const theirs = await makeClone(remote, 'teammate')
+    await commitFile(theirs, path, change.base)
+    await plainGit(theirs, ['push', 'origin', 'main'])
+    const ours = await makeClone(remote)
+    if (change.theirs === null) await plainGit(theirs, ['rm', path])
+    else await write(theirs, path, change.theirs)
+    for (const [name, text] of Object.entries(also)) await write(theirs, name, text)
+    await plainGit(theirs, ['add', '-A'])
+    await plainGit(theirs, ['commit', '-m', 'theirs'])
+    await plainGit(theirs, ['push', 'origin', 'main'])
+    await commitFile(ours, path, change.ours)
+    const repo = openRepo(ours)
+    expect(await repo.remerge()).toEqual({ kind: 'conflict', paths: [path] })
+    return { ours, repo }
+  }
+
+  it('takes out the merge it opened, also when git would now merge otherwise', async () => {
+    const { ours, repo } = await conflictOn(
+      'l.csv',
+      { base: 'a\n', ours: 'ours\n', theirs: 'theirs\n' },
+      { '.gitattributes': '*.csv merge=union\n' },
+    )
+
+    expect((await repo.status()).ownMerge?.paths).toEqual(['l.csv'])
+    expect(await repo.abortMerge([])).toEqual({ kind: 'aborted' })
+    expect(await read(ours, 'l.csv')).toBe('ours\n')
+  })
+
+  it.each([
+    ['a picture', 'p.png', '\0theirs'],
+    ['a deleted app record', 'Board.app/data/cards/a.json', null],
+  ])('names %s settled for the teammate, and brings ours back', async (_, path, theirs) => {
+    const text = (who: string) => (theirs === null ? `{"t":"${who}"}\n` : `\0${who}`)
+    const { ours, repo } = await conflictOn(path, {
+      base: text('base'),
+      ours: text('ours'),
+      theirs,
+    })
+    if (theirs === null) await rm(join(ours, path))
+    else await write(ours, path, theirs)
+    await plainGit(ours, ['add', '-A'])
+
+    expect(await repo.abortMerge([])).toEqual({ kind: 'loses', paths: [path] })
+    expect(await repo.abortMerge([path])).toEqual({ kind: 'aborted' })
+    expect(await read(ours, path)).toBe(text('ours'))
   })
 
   it('keeps edits to other files, staged or not', async () => {
