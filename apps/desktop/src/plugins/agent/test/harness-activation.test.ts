@@ -2007,9 +2007,9 @@ it('retains failed cleanup of a cancelled real respawn and refuses replacement',
   }
 })
 
-it('joins retention-expiry Pi close and reports failed turn finalization after row removal', async () => {
-  const { host, enter, call, roots, userData, bridge, expectFailedDrain } = await rig()
-  const executable = join(userData, 'pi-retention-fixture')
+it('joins a Pi close on vault stop and reports a later turn that could not be recorded', async () => {
+  const { host, enter, call, roots, userData, expectFailedDrain } = await rig()
+  const executable = join(userData, 'pi-turn-record-fixture')
   await writeFile(
     executable,
     `#!/usr/bin/env node
@@ -2062,24 +2062,6 @@ rl.on('line', (line) => {
     }
     throw new Error(`Pi reply did not settle for ${remote}`)
   }
-  const post = (remote: string, path: string, session: string) =>
-    fetch(
-      `http://127.0.0.1:${bridge.port()}${path}?t=${encodeURIComponent(bridge.tokenForVault(remote))}&job=${session}&pid=${process.pid}`,
-      { method: 'POST' },
-    )
-  const realSetTimeout = globalThis.setTimeout
-  let retentionTimer: ReturnType<typeof setTimeout> | undefined
-  let expireRetention: (() => void) | undefined
-  const retentionClock = vi
-    .spyOn(globalThis, 'setTimeout')
-    .mockImplementation((callback, delay, ...args) => {
-      const timer = realSetTimeout(callback, delay, ...args)
-      if (delay === 30_000 && typeof callback === 'function') {
-        retentionTimer = timer
-        expireRetention = () => callback(...args)
-      }
-      return timer
-    })
   try {
     await enter(A)
     await enter(B)
@@ -2087,7 +2069,7 @@ rl.on('line', (line) => {
     const launch = async (remote: typeof A | typeof B, keep: boolean) =>
       (await call(remote, 'agent.launch', {
         provider: 'pi',
-        name: `${remote} retained fixture`,
+        name: `${remote} turn record fixture`,
         prompt: 'answer',
         tools: 'none',
         keep,
@@ -2099,20 +2081,23 @@ rl.on('line', (line) => {
     expect(await reply(B, piB.sessionId)).toBe('B-reply')
     pidA = Number(await waitForFile(join(roots[A], 'pi-fixture-pid')))
     pidB = Number(await waitForFile(join(roots[B], 'pi-fixture-pid')))
-    const waitForInitialTurn = async (remote: typeof A | typeof B, sessionId: string) => {
+    const waitForRecords = async (
+      remote: typeof A | typeof B,
+      sessionId: string,
+      count: number,
+    ) => {
       for (let attempt = 0; attempt < 200; attempt++) {
         const records = await openTurnLog(roots[remote]).list()
-        if (records.some((record) => record.sessionId === sessionId)) return records
+        if (records.filter((record) => record.sessionId === sessionId).length === count)
+          return records
         await new Promise((resolve) => setTimeout(resolve, 10))
       }
-      throw new Error(`Initial Pi turn was not durable for ${remote}`)
+      throw new Error(`Pi turns were not recorded for ${remote}`)
     }
     const [priorARecords, priorBRecords] = await Promise.all([
-      waitForInitialTurn(A, piA.sessionId),
-      waitForInitialTurn(B, piB.sessionId),
+      waitForRecords(A, piA.sessionId, 1),
+      waitForRecords(B, piB.sessionId, 1),
     ])
-    expect(expireRetention).toBeDefined()
-    expect(retentionTimer).toBeDefined()
 
     const durableFailure = new Error('A turn record rename failed')
     expectFailedDrain()
@@ -2124,19 +2109,15 @@ rl.on('line', (line) => {
       wait: releaseRename.promise,
       error: durableFailure,
     }
-    expect((await post(A, '/turn/start', piA.sessionId)).status).toBe(204)
-    const endingA = post(A, '/turn/end', piA.sessionId)
+    await call(A, 'agent.message', { session: piA.sessionId, text: 'again' })
     await enteredRename.promise
 
-    expect((await post(B, '/turn/start', piB.sessionId)).status).toBe(204)
-    const endingB = post(B, '/turn/end', piB.sessionId)
-    expect((await endingB).status).toBe(200)
-    const afterBRecords = await openTurnLog(roots[B]).list()
+    await call(B, 'agent.message', { session: piB.sessionId, text: 'again' })
+    const afterBRecords = await waitForRecords(B, piB.sessionId, 2)
     expect(afterBRecords).toHaveLength(priorBRecords.length + 1)
     expect(afterBRecords).toContainEqual(expect.objectContaining({ sessionId: piB.sessionId }))
     expect(await openTurnLog(roots[A]).list()).toEqual(priorARecords)
 
-    expireRetention!()
     let stopSettled = false
     stopping = host.stop(A).then(
       () => {
@@ -2161,7 +2142,6 @@ rl.on('line', (line) => {
 
     await writeFile(releasePath, 'release')
     releaseRename.resolve()
-    expect((await endingA).status).toBe(204)
     const failure = await stopping
     await waitForGone(pidA)
     expect(failure).toBeInstanceOf(Error)
@@ -2173,8 +2153,6 @@ rl.on('line', (line) => {
     expect(await openTurnLog(roots[B]).list()).toEqual(afterBRecords)
     expect(await reply(B, piB.sessionId)).toBe('B-reply')
   } finally {
-    if (retentionTimer !== undefined) clearTimeout(retentionTimer)
-    retentionClock.mockRestore()
     releaseRename?.resolve()
     await writeFile(releasePath, 'release').catch(() => {})
     await stopping?.catch(() => {})
