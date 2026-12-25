@@ -7,6 +7,7 @@ import {
   agentSessionRowsAtom,
   agentsSelectionAtom,
   appModeAtom,
+  openPathAtom,
   showAgentSessionAtom,
   type AgentSessionRow,
   type AgentsSessionItem,
@@ -154,6 +155,11 @@ export const selectedHoliAtom = atom((get) => {
 export const openHoliAtom = atom(null, (_get, set, id: string) => {
   set(appModeAtom, 'agents')
   set(agentsSelectionAtom, { owner: HOLIS_OWNER, id })
+})
+
+export const openHoliFileAtom = atom(null, (_get, set, path: string) => {
+  set(appModeAtom, 'documents')
+  set(openPathAtom, path)
 })
 
 export function sendableFor(
@@ -396,11 +402,9 @@ export const createHoliAtom = atom(
 
 export const updateHoliAtom = atom(
   null,
-  async (get, _set, args: { holi: string; edits: HoliEdits }): Promise<Result> => {
-    const remote = get(activeRemoteAtom)
-    if (remote === null) return noVault
+  async (_get, _set, args: { remote: string; holi: string; edits: HoliEdits }): Promise<Result> => {
     try {
-      await holiCap.update(remote, args)
+      await holiCap.update(args.remote, { holi: args.holi, edits: args.edits })
       return { ok: true }
     } catch (err) {
       return failed(err)
@@ -409,7 +413,11 @@ export const updateHoliAtom = atom(
 )
 
 export type SettingsSection = 'general' | 'soul' | 'memory'
-export const holiSettingsAtom = atom<{ id: string; section: SettingsSection } | null>(null)
+export const holiSettingsAtom = atom<{
+  remote: string
+  path: string
+  section: SettingsSection
+} | null>(null)
 
 const removalsAtom = atom<ReadonlySet<string>>(new Set<string>())
 
@@ -430,9 +438,9 @@ export const removeHoliAtom = atom(null, async (get, set, holi: HoliSummary): Pr
   if (get(removalsAtom).has(key)) return { ok: true }
   set(removalsAtom, (all) => new Set([...all, key]))
   try {
-    await holiCap.remove(remote, { holi: holi.id, link: holi.link === true })
-    if (get(activeRemoteAtom) === remote && get(holiSettingsAtom)?.id === holi.id)
-      set(holiSettingsAtom, null)
+    await holiCap.remove(remote, { holi: holi.path, link: holi.link === true })
+    const open = get(holiSettingsAtom)
+    if (open?.remote === remote && open.path === holi.path) set(holiSettingsAtom, null)
     return { ok: true }
   } catch (err) {
     return failed(err)

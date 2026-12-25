@@ -4,7 +4,8 @@
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Settings, Sparkles, StickyNote } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { activeRemoteAtom } from '@/plugin-api'
 import { holiSettingsAtom, holisAtom, type SettingsSection } from './state'
 import { Button } from '@/components/ui/button'
 import {
@@ -29,8 +30,15 @@ export function HoliSettingsDialog(): React.JSX.Element | null {
   const setOpen = useSetAtom(holiSettingsAtom)
   const holis = useAtomValue(holisAtom)
   const [error, setError] = useState<string | null>(null)
-  const holi = open === null ? undefined : holis.find((h) => h.id === open.id)
-  if (open === null || holi === undefined) return null
+  const activeRemote = useAtomValue(activeRemoteAtom)
+  const holi = open === null ? undefined : holis.find((h) => h.path === open.path)
+  useEffect(() => {
+    if (open !== null && (activeRemote !== open.remote || holi === undefined)) {
+      setError(null)
+      setOpen(null)
+    }
+  }, [activeRemote, holi, open, setOpen])
+  if (open === null || activeRemote !== open.remote || holi === undefined) return null
 
   return (
     <Dialog
@@ -54,7 +62,7 @@ export function HoliSettingsDialog(): React.JSX.Element | null {
                   variant="ghost"
                   className="justify-start text-nav font-medium text-muted-foreground hover:bg-foreground/5 hover:text-foreground aria-[current=page]:bg-foreground/10 aria-[current=page]:text-foreground"
                   aria-current={open.section === s.id ? 'page' : undefined}
-                  onClick={() => setOpen({ id: holi.id, section: s.id })}
+                  onClick={() => setOpen({ remote: open.remote, path: holi.path, section: s.id })}
                 >
                   <s.icon className="size-3.5" />
                   {s.label}
@@ -67,13 +75,15 @@ export function HoliSettingsDialog(): React.JSX.Element | null {
                   {error}
                 </p>
               )}
-              {open.section === 'general' ? (
-                <General key={holi.id} holi={holi} onError={setError} />
-              ) : open.section === 'soul' ? (
+              <div hidden={open.section !== 'general'}>
+                <General key={holi.path} holi={holi} />
+              </div>
+              <div hidden={open.section !== 'soul'} className="min-h-0 flex-1">
                 <Soul holi={holi} onError={setError} />
-              ) : (
+              </div>
+              <div hidden={open.section !== 'memory'} className="min-h-0 flex-1">
                 <Memory holi={holi} onError={setError} />
-              )}
+              </div>
             </div>
           </div>
         </DialogBody>

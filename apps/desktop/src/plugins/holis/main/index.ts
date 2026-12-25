@@ -1,4 +1,10 @@
-import type { AgentProviderId, VaultRun } from '@holi/shared'
+import {
+  filesDiffer,
+  HOLIS_DIR,
+  type AgentProviderId,
+  type VaultRun,
+  type VaultSnapshot,
+} from '@holi/shared'
 import { readVaultSettings, type EndedRuns, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
@@ -10,6 +16,13 @@ export const holisMain: MainPlugin = {
   info: HOLIS_INFO,
   seed: holisSeed,
   async activate(ctx) {
+    let lastScan: VaultSnapshot | null = null
+    ctx.onSnapshot((snapshot) => {
+      const before = lastScan
+      lastScan = snapshot
+      if (before !== null && filesDiffer(before, snapshot, HOLIS_DIR))
+        ctx.emit(ctx.remote, 'holis', null)
+    })
     let draining = false
     let beginDrain!: () => void
     const drainStarted = new Promise<void>((resolve) => {

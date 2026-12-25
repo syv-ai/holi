@@ -4,7 +4,12 @@ import { Provider, createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
 import { HoliSettingsDialog } from '../renderer/holi-settings-dialog'
-import { holisAtom, holiSettingsAtom, type HoliSummary } from '../renderer/state'
+import {
+  holisAtom,
+  holiSettingsAtom,
+  type HoliSummary,
+  type SettingsSection,
+} from '../renderer/state'
 
 const run = vi.hoisted(() => vi.fn())
 const toastError = vi.hoisted(() => vi.fn())
@@ -26,13 +31,20 @@ const holi = (id: string): HoliSummary => ({
   jobs: [],
 })
 
+const settingsOf = (id: string, section: SettingsSection = 'general') => ({
+  remote: 'syv/vault',
+  path: holi(id).path,
+  section,
+})
+
 let settle: { resolve: () => void; reject: (error: Error) => void }
 
 beforeEach(() => {
   toastError.mockReset()
   run.mockReset().mockImplementation(
-    () =>
+    ({ name }: { name: string }) =>
       new Promise((resolve, reject) => {
+        if (name !== 'holis.remove') return
         settle = { resolve: () => resolve({ ok: true }), reject }
       }),
   )
@@ -43,7 +55,7 @@ async function removing() {
   const store = createStore()
   store.set(activeRemoteAtom, 'syv/vault')
   store.set(holisAtom, [holi('scout'), holi('other')])
-  store.set(holiSettingsAtom, { id: 'scout', section: 'general' })
+  store.set(holiSettingsAtom, settingsOf('scout'))
   render(
     <Provider store={store}>
       <HoliSettingsDialog />
@@ -51,7 +63,7 @@ async function removing() {
   )
   await user.click(screen.getByRole('button', { name: /^Remov/ }))
   await user.click(screen.getByRole('button', { name: /^Remov/ }))
-  expect(run).toHaveBeenCalledTimes(1)
+  expect(run.mock.calls.filter(([call]) => call.name === 'holis.remove')).toHaveLength(1)
   return store
 }
 
@@ -65,7 +77,7 @@ test('a removal under way can be neither confirmed again nor cancelled, and clos
 
 test("a removal that ends leaves another Holi's settings open", async () => {
   const store = await removing()
-  const other = { id: 'other', section: 'general' as const }
+  const other = settingsOf('other')
   act(() => store.set(holiSettingsAtom, other))
   await act(async () => settle.resolve())
   expect(store.get(holiSettingsAtom)).toEqual(other)
@@ -78,9 +90,12 @@ test('a refused removal is told where the person is', async () => {
   expect(toastError).not.toHaveBeenCalled()
 })
 
-test('a refused removal reaches a person who closed the settings', async () => {
+test.each([
+  ['closed the settings', null],
+  ['went on to another page of them', settingsOf('scout', 'soul')],
+])('a refused removal reaches a person who %s', async (_, open) => {
   const store = await removing()
-  act(() => store.set(holiSettingsAtom, null))
+  act(() => store.set(holiSettingsAtom, open))
   await act(async () => settle.reject(new Error('It may still be going.')))
   expect(toastError).toHaveBeenCalledTimes(1)
 })

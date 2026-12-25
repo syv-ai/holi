@@ -58,6 +58,9 @@ export const automationSessionItemsAtom = atom((get): AgentsSessionItem[] =>
   ),
 )
 
+export const DELETING_STOPS_ITS_RUN =
+  'A run is in progress. Deleting this automation stops it. What the run already changed stays.'
+
 export const automationsRunningAtom = atom((get): ReadonlySet<string> => {
   const sessions = get(agentSessionRowsAtom)
   const inProgress = (run: ScheduleSummary['runs'][number]): boolean => {
