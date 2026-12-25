@@ -1,4 +1,9 @@
-import { AGENT_INSTRUCTION_NAMES } from './path-safety'
+import {
+  AGENT_INSTRUCTION_NAMES,
+  HOLIS_SURFACE_DIR,
+  MEMORY_DIR,
+  SCHEDULES_SURFACE_DIR,
+} from './path-safety'
 import { breaksOrReordersText } from './untrusted'
 
 export const RUN_WRITE_TOOLS: readonly string[] = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
@@ -8,6 +13,21 @@ const CHECKED_TOOLS = new Map(
 )
 
 const RUN_RULE_MAX_LENGTH = 1000
+
+export const RUN_ASK_RULES: readonly string[] = [
+  'AGENTS.md',
+  'AGENTS.override.md',
+  'CLAUDE.md',
+  'CLAUDE.local.md',
+  'MEMORY.md',
+  'USER.local.md',
+  '.mcp.json',
+  '.claude/**',
+  `${MEMORY_DIR}/**`,
+  `${HOLIS_SURFACE_DIR}/**`,
+  `${SCHEDULES_SURFACE_DIR}/**`,
+  '.holi/settings/**',
+].map((path) => `Edit(${path})`)
 
 const TOOL_NAME = /^[A-Za-z_][\w.-]*$/
 const MCP_TOOL_GLOB = /^mcp__[A-Za-z0-9.-]+(?:_[A-Za-z0-9.-]+)*__[\w.*-]+$/

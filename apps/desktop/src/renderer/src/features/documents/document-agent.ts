@@ -279,7 +279,9 @@ export function useDocumentAgent(path: string, focused = true) {
               name: `${name}: ${label}`,
               prompt,
               provider,
-              ...(provider === 'claude' ? { model: AGENT_MODEL, allow } : {}),
+              ...(provider === 'claude'
+                ? { model: AGENT_MODEL, allow, pinPermissions: false }
+                : {}),
               system: SYSTEM,
             },
           },

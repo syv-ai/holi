@@ -919,10 +919,10 @@ describe('Claude launch admission queue', () => {
       expect(firstLease.commit).toHaveBeenCalledTimes(retained ? 1 : 0)
       expect(firstSettled).not.toHaveBeenCalled()
       if (verb === 'launch') {
-        expect(t.cli.startBg).toHaveBeenLastCalledWith(
-          expect.objectContaining({ root: ROOT }),
-          scheduled,
-        )
+        expect(t.cli.startBg).toHaveBeenLastCalledWith(expect.objectContaining({ root: ROOT }), {
+          ...scheduled,
+          pinPermissions: true,
+        })
       } else if (verb === 'fork') {
         expect(t.cli.forkBg).toHaveBeenCalledWith(
           expect.objectContaining({ root: ROOT }),
@@ -1016,7 +1016,10 @@ describe('Claude launch admission queue', () => {
       expect(t.cli.stop).not.toHaveBeenCalled()
     } else {
       expect(await next).toEqual({ ok: true, sessionId: nextId })
-      expect(t.cli.startBg).toHaveBeenLastCalledWith(expect.anything(), scheduled)
+      expect(t.cli.startBg).toHaveBeenLastCalledWith(expect.anything(), {
+        ...scheduled,
+        pinPermissions: true,
+      })
       await t.sessions.leave()
     }
   })
@@ -1028,9 +1031,16 @@ describe('launched sessions', () => {
     await attach()
     const args = { name: 'Tidy', prompt: 'tidy the inbox', model: 'opus', deny: ['WebFetch'] }
     expect(await sessions.launch(args)).toEqual({ ok: true, sessionId: 'launch00' })
-    expect(cli.startBg).toHaveBeenCalledWith(expect.anything(), args)
+    expect(cli.startBg).toHaveBeenCalledWith(expect.anything(), { ...args, pinPermissions: true })
     expect(opened).toEqual([])
     expect(sessions.sessions()).toEqual([expect.objectContaining({ id: 'launch00' })])
+  })
+
+  it('leave the permission mode to Claude Code only for a caller that says so', async () => {
+    const { sessions, cli, attach } = setup()
+    await attach()
+    await sessions.launch({ name: 'Edit', prompt: 'edit it', pinPermissions: false })
+    expect(cli.startBg.mock.calls[0]![1]).toMatchObject({ pinPermissions: false })
   })
 
   it('latches an unidentifiable late creation receipt as a sticky drain failure', async () => {

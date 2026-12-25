@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { PLUGIN_COMMANDS_DIR } from '@holi/shared'
+import { PLUGIN_COMMANDS_DIR, RUN_ASK_RULES } from '@holi/shared'
 import {
   delimiterFor,
   execProgram,
@@ -162,6 +162,7 @@ interface StartBgOptions {
   deny?: readonly string[]
   appendSystemPrompt?: string
   mcpConfig?: string
+  pinPermissions?: boolean
 }
 
 const MAX_NAME = 60
@@ -190,6 +191,13 @@ export function parseBackgrounded(stdout: string, retained = false): string | nu
   }
   return id
 }
+
+const PINNED_PERMISSIONS: readonly string[] = [
+  '--permission-mode',
+  'default',
+  '--settings',
+  JSON.stringify({ permissions: { ask: RUN_ASK_RULES } }),
+]
 
 function promptArgs(prompt: string | undefined): string[] {
   return prompt ? ['--', prompt] : []
@@ -417,13 +425,26 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
     stop: (target, id) => action(target, ['stop', id]),
     respawn: (target, id) => action(target, ['respawn', id]),
     rm: (target, id) => action(target, ['rm', id]),
-    startBg(target, { name, prompt, model, allow = [], deny = [], appendSystemPrompt, mcpConfig }) {
+    startBg(
+      target,
+      {
+        name,
+        prompt,
+        model,
+        allow = [],
+        deny = [],
+        appendSystemPrompt,
+        mcpConfig,
+        pinPermissions = false,
+      },
+    ) {
       const label = sessionName(name)
       return start(target, [
         '--bg',
         ...(model === undefined ? [] : ['--model', model]),
         ...(appendSystemPrompt === undefined ? [] : ['--append-system-prompt', appendSystemPrompt]),
         ...(mcpConfig === undefined ? [] : [`--mcp-config=${mcpConfig}`]),
+        ...(pinPermissions ? PINNED_PERMISSIONS : []),
         ...allow.map((rule) => `--allowedTools=${rule}`),
         ...deny.map((rule) => `--disallowedTools=${rule}`),
         ...(label === null
