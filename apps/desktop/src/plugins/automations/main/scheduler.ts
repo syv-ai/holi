@@ -14,6 +14,8 @@ import {
   isScheduleFilePath,
   latestDueRun,
   MIN_SCHEDULE_GAP_MINUTES,
+  neverComesError,
+  neverStartsError,
   nextRun,
   onTimeMoment,
   parseScheduleFile,
@@ -344,6 +346,7 @@ const errorOf = (entry: FileEntry): string | null =>
   !entry.parsed.ok
     ? entry.parsed.error
     : (scheduleFileNameError(entry.path) ??
+      neverStartsError(entry.parsed.def) ??
       (entry.accountsUnavailable
         ? 'Google connections are temporarily unavailable'
         : entry.holi !== undefined && 'error' in entry.holi
@@ -1607,6 +1610,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const text = savedText(draft, held, target)
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
+      const never = neverComesError(parsed.def.when)
+      if (never !== null) throw new CapabilityError('BAD_REQUEST', never)
       assertActive(epoch)
       if (
         previous === undefined ||
@@ -1614,6 +1619,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       ) {
         generations.set(target, (generations.get(target) ?? 0) + 1)
         router.reset(target)
+      }
+      if (
+        previous?.ok &&
+        neverStartsError(previous.def) !== null &&
+        neverStartsError(parsed.def) === null
+      ) {
+        await changeState(vault.remote, target, ({ runs, lastRun }) => ({
+          runs,
+          ...(lastRun === undefined ? {} : { lastRun }),
+        }))
       }
       const assertCurrent = async () => {
         assertActive(epoch)
