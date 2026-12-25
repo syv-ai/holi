@@ -221,7 +221,13 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
           hint={
             holi.link
               ? 'It is a link. Only the link leaves the vault, and what it points to stays.'
-              : 'Its folder leaves the vault, soul and memory with it. Git keeps the history.'
+              : holi.local
+                ? holi.folder
+                  ? 'Its folder, soul and memory are only on this machine, so removing them is final.'
+                  : 'Its file is only on this machine, so removing it is final.'
+                : holi.folder
+                  ? 'Its folder leaves the vault, soul and memory with it. Git keeps the history.'
+                  : 'Only its file leaves the vault. Git keeps the history.'
           }
           control={
             removing ? (
