@@ -18,7 +18,6 @@ const LATE_MS = 24 * 60 * 60_000
 /** @public */
 export const STALE_MS = 12 * 60_000
 const NAMED = 5
-const ID_MAX = 100
 const LINE_MAX = 800
 const FIRED_MAX = 2_000
 const ADDRESS = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/
@@ -251,33 +250,24 @@ export function createTriggerRouter(): TriggerRouter {
   }
 }
 
-function cut(id: string): string {
-  if (id.length <= ID_MAX) return id
-  const last = id.charCodeAt(ID_MAX - 2)
-  const end = last >= 0xd800 && last <= 0xdbff ? ID_MAX - 2 : ID_MAX - 1
-  return `${id.slice(0, end)}…`
-}
-
-const quote = (id: string): string => quoteIdentifier(cut(id))
-
 const pad = (n: number): string => String(n).padStart(2, '0')
 
 function describeCause(c: Cause): string {
   switch (c.source) {
     case 'file':
-      return `file ${quote(c.id)} ${c.kind}`
+      return `file ${quoteIdentifier(c.id)} ${c.kind}`
     case 'mail':
       return c.from !== undefined && ADDRESS.test(c.from)
-        ? `mail thread ${quote(c.id)} on ${quote(c.account)} from ${quote(c.from)}`
-        : `mail thread ${quote(c.id)} on ${quote(c.account)}`
+        ? `mail thread ${quoteIdentifier(c.id)} on ${quoteIdentifier(c.account)} from ${quoteIdentifier(c.from)}`
+        : `mail thread ${quoteIdentifier(c.id)} on ${quoteIdentifier(c.account)}`
     case 'task':
-      return `task ${quote(c.id)} ${c.kind}`
+      return `task ${quoteIdentifier(c.id)} ${c.kind}`
     case 'calendar': {
       const at = new Date(c.at)
       const time = Number.isNaN(at.getTime())
         ? ''
         : ` at ${pad(at.getHours())}:${pad(at.getMinutes())}`
-      return `calendar event ${quote(c.id)} on ${quote(c.account)} starts${time}`
+      return `calendar event ${quoteIdentifier(c.id)} on ${quoteIdentifier(c.account)} starts${time}`
     }
   }
 }
@@ -285,13 +275,21 @@ function describeCause(c: Cause): string {
 export function describeBatch(batch: Batch): string {
   const parts: string[] = []
   let length = 0
-  for (const c of batch.causes.slice(0, NAMED)) {
+  for (const c of batch.causes) {
+    if (parts.length === NAMED) break
     const part = describeCause(c)
-    if (length + part.length + 2 > LINE_MAX - 20) break
+    const separator = parts.length === 0 ? 0 : 2
+    const omittedAfter = batch.causes.length - parts.length - 1
+    const suffixLength = omittedAfter > 0 ? `; and ${omittedAfter} more`.length : 0
+    if (length + separator + part.length + suffixLength > LINE_MAX) continue
     parts.push(part)
-    length += part.length + 2
+    length += separator + part.length
   }
   const more = batch.causes.length - parts.length
+  if (parts.length === 0 && more > 0)
+    return more === 1
+      ? '1 event whose name is too long to give here'
+      : `${more} events whose names are too long to give here`
   return more > 0 ? `${parts.join('; ')}; and ${more} more` : parts.join('; ')
 }
 
