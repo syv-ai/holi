@@ -1072,7 +1072,14 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function unstageLocalFiles(): Promise<void> {
-    const staged = await listPaths(['diff', '--cached', '--name-only', '--no-renames', '-z'])
+    const staged = await listPaths([
+      'diff',
+      '--cached',
+      '--name-only',
+      '--no-renames',
+      '--diff-filter=d',
+      '-z',
+    ])
     const local = staged.filter(isPrivateInAnyCase)
     if (local.length > 0 && !(await operationBlocked())) await unstage(local)
   }

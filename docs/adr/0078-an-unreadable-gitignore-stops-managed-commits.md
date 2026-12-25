@@ -99,8 +99,8 @@ secret path arrives, so that git moves no such file to a path that was not check
 **A local or secret file does not stay staged.** While one is, `commitAll` refuses every commit, so each
 pull starts by unstaging them, also offline, unless a merge is open. Holi stages one itself for the
 moment a pull moves past a file that already has the arriving content, and git or Holi can be killed in
-that moment. The file on disk stays as it is. An agent's own `git add -f x.local.md` or
-`git rm --cached x.local.md` is undone too when a pull runs before its commit.
+that moment. The file on disk stays as it is. An agent's own `git add -f x.local.md` is
+undone too when a pull runs before or during its commit. A staged `git rm --cached x.local.md` stays.
 
 A missing `.gitignore` is not a fault. Neither is one that is not UTF-8: git matches its bytes, so
 the person's Latin-1 lines work. Autosave goes on.

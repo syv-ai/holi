@@ -1045,6 +1045,16 @@ describe('pull', () => {
       expect(await readFile(join(ours, 'new.local.md'), 'utf8')).toBe('theirs\n')
     })
 
+    it('leaves it staged that one is no longer tracked', async () => {
+      const ours = await sameLocalFiles()
+      await plainGit(ours, ['rm', '-q', '--cached', 'x.local.md'])
+      await plainGit(ours, ['remote', 'set-url', 'origin', join(ours, 'nowhere')])
+
+      await expect(openRepo(ours).pull()).rejects.toThrow()
+
+      expect(await plainGit(ours, ['ls-files', 'x.local.md'])).toBe('')
+    })
+
     it('leaves what an open merge staged', async () => {
       const ours = await sameLocalFiles()
       for (const file of ['x.local.md', 'new.local.md']) await rm(join(ours, file))
