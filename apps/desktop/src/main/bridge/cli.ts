@@ -387,6 +387,9 @@ for a in "\$@"; do
 done
 set -- "\$@" --data-urlencode "cwd=\$cwd"
 ${jobField}
+if [ -n "\${HOLI_ANSWER:-}" ]; then
+  set -- "\$@" --data-urlencode "answer=\$HOLI_ANSWER"
+fi
 
 send() {
   curl -q --noproxy '*' -sS --config "\$config" -X POST -o "\$out" -w '%{http_code}' \\

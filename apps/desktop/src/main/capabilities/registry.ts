@@ -4,10 +4,9 @@ import type { CoreServices } from './services'
 
 export type Door = 'app' | 'cli' | 'ui'
 
-export type SendConsent = 'hook' | 'answered' | 'none'
-
 export interface CommandCaller {
-  consent: SendConsent
+  asks: boolean
+  answered?: boolean
   inHoliSession: boolean
   cwd: string | null
 }

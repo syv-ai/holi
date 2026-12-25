@@ -75,11 +75,11 @@ const isAnswer = (value: unknown): value is Record<string, unknown> =>
 
 export function sendQuestion(call: PluginCtx['call']): SendQuestion {
   return async ({ caller }, outgoing) => {
-    if (caller?.consent === 'answered') return
-    if (caller?.consent !== 'hook')
+    if (caller?.answered === true) return
+    if (caller?.asks !== true)
       throw new CapabilityError(
         'FORBIDDEN',
-        'The person was not asked before this command, so Holi does not send from it',
+        'The person did not say yes to exactly this command, or that yes is used or too old',
         "do not retry; tell the person, who can do this in Holi's Mail or Calendar. `holi google draft` leaves a mail ready for them",
       )
     const { inHoliSession, cwd } = caller

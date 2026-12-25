@@ -50,7 +50,7 @@ let configDirs: { holi: string; person: string }
 let server: BridgeServer
 let machine: CliEndpoint
 let host: CapabilityHost
-let agent: { asks: string; unasked: string; answered: string }
+let agent: { asks: string; unasked: string }
 let sent: string[]
 let accepts: ReturnType<typeof vi.fn<AcceptsSettings>>
 
@@ -140,13 +140,8 @@ beforeEach(async () => {
     JSON.parse(await readFile(join(binDir, '../cli-endpoint.json'), 'utf8')).token as string
   const clis = createVaultCliInstallations(dir, server, process.execPath)
   const asks = await clis.forRemote(REMOTE)
-  const unasked = await clis.forRemote(REMOTE, 'none')
-  const answered = await clis.forRemote(REMOTE, 'answered')
-  agent = {
-    asks: await tokenOf(asks),
-    unasked: await tokenOf(unasked),
-    answered: await tokenOf(answered),
-  }
+  const unasked = await clis.forRemote(REMOTE, false)
+  agent = { asks: await tokenOf(asks), unasked: await tokenOf(unasked) }
 })
 
 afterEach(async () => {
@@ -169,12 +164,13 @@ const git = (...args: string[]) =>
 async function holi(
   argv: string[],
   token = agent.asks,
-  { cwd = root, inQuery = false } = {},
+  { cwd = root, inQuery = false, answer = '' } = {},
 ): Promise<{ status: number; body: string }> {
   const form = new URLSearchParams([
     ...argv.map((word) => ['argv', word]),
     ['cwd', cwd],
     ['stdin', 'Hello'],
+    ['answer', answer],
   ])
   const { request } = await import('node:http')
   return new Promise((resolve, reject) => {
@@ -241,10 +237,16 @@ describe('in a vault where the question is in place', () => {
     for (const argv of [read, draft]) expect((await holi(argv, agent.unasked)).status).toBe(200)
   })
 
-  it('a command the person answered for passes, whatever the vault files say', async () => {
+  it('a command the person said yes to passes once, whatever the vault files say', async () => {
     await settings(unwire)
-    await refused(SEND, agent.asks)
-    expect((await holi(SEND, agent.answered)).status).toBe(200)
+    const yes = (argv: string[]) => server.acceptOnce(REMOTE, { argv, stdin: 'Hello' })
+    for (const token of [agent.asks, machine.token])
+      await refused(SEND, token, { answer: yes(SEND) })
+    await refused(SEND, agent.unasked, { answer: yes(REPLY) })
+    const answer = yes(SEND)
+    expect((await holi(SEND, agent.unasked, { answer })).status).toBe(200)
+    sent = []
+    await refused(SEND, agent.unasked, { answer })
   })
 
   it('settings the agent accepts count, also ones Holi does not know', async () => {
@@ -653,7 +655,7 @@ it('a check that cannot answer refuses', async () => {
   const ask = sendQuestion(async () => {
     throw new Error('stopped')
   })
-  const caller = { consent: 'hook' as const, inHoliSession: true, cwd: root }
+  const caller = { asks: true, inHoliSession: true, cwd: root }
   await expect(ask({ caller }, 'send')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   await expect(ask({}, 'send')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 })

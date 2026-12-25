@@ -59,7 +59,7 @@ it('runs whatever a stale plugins.yaml pins for it', async () => {
     },
     route: () => () => {},
     binDir: () => '/holi/bin',
-    consentBinDir: async () => '/holi/bin',
+    unaskedBinDir: async () => '/holi/bin',
     githubToken: () => null,
     frameOrigin: () => () => {},
     notify: () => false,

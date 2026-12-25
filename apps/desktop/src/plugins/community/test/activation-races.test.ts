@@ -214,7 +214,7 @@ async function hostedRaceHarness() {
     },
     route: idle,
     binDir: () => '',
-    consentBinDir: async () => '',
+    unaskedBinDir: async () => '',
     githubToken: () => null,
     frameOrigin: frameOrigins.acquire,
     notify: () => false,

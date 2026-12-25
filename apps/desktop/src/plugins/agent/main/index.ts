@@ -20,7 +20,7 @@ import { resolveClaudeBin } from './claude/cli'
 import { claudeSeed } from './claude/seed'
 import { codexProvider, resolveCodexBin } from './codex'
 import { piCommand, piProvider } from './pi'
-import { writeAskFirst } from './pi/ask-first'
+import { askFirstFor, type AskFirst } from './pi/ask-first'
 import { createPiBackground } from './pi/background'
 import { harnessCapabilities } from './harness/capabilities'
 import { isIntegration, parseHarnessFile } from './harness/record'
@@ -99,13 +99,13 @@ export const agentMain: MainPlugin = {
             piProvider({
               resolveBin: bin,
               env: () => current().env ?? {},
-              askFirst: () => askFirst(),
+              askFirst: (session) => askFirst(session),
             }),
             current,
           ),
       },
     })
-    let askFirst = (): string | undefined => undefined
+    let askFirst: (session: string) => AskFirst | undefined = () => undefined
     let started: ReturnType<typeof createAgentSessions> | undefined
     const ownedWork = new Set<Promise<unknown>>()
     const ownedFailures: unknown[] = []
@@ -173,8 +173,7 @@ export const agentMain: MainPlugin = {
       activationOwners.push(unmemory, () => memorySync)
       const providers = (): ReturnType<typeof harnesses.providers> => harnesses.providers()
       const claude = providers().find(hasBackground)!
-      const unaskedBinDir = await ctx.consentBinDir('none')
-      const answeredBinDir = await ctx.consentBinDir('answered')
+      const unaskedBinDir = await ctx.unaskedBinDir()
       assertActive()
       for (const dir of [ctx.binDir(), unaskedBinDir]) {
         await installSignalCommand(dir).catch((err: unknown) =>
@@ -182,13 +181,10 @@ export const agentMain: MainPlugin = {
         )
       }
       assertActive()
-      askFirst = () => {
+      askFirst = (session) => {
         try {
-          return writeAskFirst(
-            ctx.root,
-            join(answeredBinDir, '..', 'pi'),
-            answeredBinDir,
-            ctx.toolGates(),
+          return askFirstFor(ctx, unaskedBinDir, () =>
+            own.some(({ id, closed }) => id === session && closed !== true),
           )
         } catch (error) {
           console.error('[agent] pi question:', error)

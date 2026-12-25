@@ -135,7 +135,7 @@ describe('app frame activation lifetime', () => {
         ),
       route: () => () => {},
       binDir: () => '/bin',
-      consentBinDir: async () => '/bin',
+      unaskedBinDir: async () => '/bin',
       githubToken: () => null,
       frameOrigin: () => () => {},
       notify: () => false,

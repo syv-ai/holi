@@ -8,8 +8,9 @@ import type {
   VaultSnapshot,
 } from '@holi/shared'
 import type { AppDoor, AppDoorOpener } from './capabilities/dispatch'
-import type { CapabilityTable, SendConsent } from './capabilities/registry'
+import type { CapabilityTable } from './capabilities/registry'
 import type { SeedContribution } from './vault/seed/types'
+import type { AnsweredCommand } from './bridge/answers'
 import type { PrivateRouteHandler, PrivateRouteLease, Route } from './bridge/server'
 import type { UiReport } from './capabilities/services'
 import type { Transform } from './vault/hooks/runner'
@@ -118,7 +119,8 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   route(path: string, route: BridgeRoute): () => void
   privateRoute(path: string, handler: PrivateRouteHandler): PrivateRouteLease
   binDir(): string
-  consentBinDir(consent: SendConsent): Promise<string>
+  unaskedBinDir(): Promise<string>
+  acceptOnce(command: AnsweredCommand): string
   toolGates(): readonly ToolGate[]
   githubToken(): string | null
   frameOrigin(origin: string): () => void

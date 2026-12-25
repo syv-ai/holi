@@ -1369,7 +1369,7 @@ async function coreHostedCommunity(userData: string) {
     },
     route: idle,
     binDir: () => '',
-    consentBinDir: async () => '',
+    unaskedBinDir: async () => '',
     githubToken: () => null,
     frameOrigin: idle,
     notify: () => false,

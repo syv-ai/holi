@@ -9,7 +9,8 @@ import {
 } from '@holi/shared'
 import type { BrowserWindow } from 'electron'
 import type { AppDoor, AppDoorOpener } from '../capabilities/dispatch'
-import type { CapabilityRegistry, SendConsent } from '../capabilities/registry'
+import type { AnsweredCommand } from '../bridge/answers'
+import type { CapabilityRegistry } from '../capabilities/registry'
 import type {
   AppCtx,
   AppFrameLeases,
@@ -58,7 +59,8 @@ export interface PluginHostDeps {
   route(path: string, route: BridgeRoute, remote: string): () => void
   privateRoute?(path: string, handler: PrivateRouteHandler, signal: AbortSignal): PrivateRouteLease
   binDir(remote: string): string | Promise<string>
-  consentBinDir(remote: string, consent: SendConsent): Promise<string>
+  unaskedBinDir(remote: string): Promise<string>
+  acceptOnce?(remote: string, command: AnsweredCommand): string
   githubToken(): string | null
   issueSubscriptionDisplayOwner?(input: {
     remote: string
@@ -587,7 +589,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         return lease
       },
       binDir: () => resolvedBinDir,
-      consentBinDir: (consent) => deps.consentBinDir(remote, consent),
+      unaskedBinDir: () => deps.unaskedBinDir(remote),
+      acceptOnce: (command) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        if (deps.acceptOnce === undefined) throw new Error('answers cannot be recorded')
+        return deps.acceptOnce(remote, command)
+      },
       toolGates: () =>
         deps.plugins.flatMap((p) =>
           state.started.some((s) => s.id === p.info.id) ? (p.toolGates ?? []) : [],

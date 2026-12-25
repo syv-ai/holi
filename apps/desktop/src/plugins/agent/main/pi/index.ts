@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { resolveBin } from '../../../../main/plugin-api'
 import { buildPiEnv } from './env'
 import { vaultSkills } from './skills'
+import type { AskFirst } from './ask-first'
 import { hasPiHistory } from '../native-history'
 import { SCRATCHPAD_GUIDANCE } from '../../shared/scratchpad-guidance'
 import type { AgentProvider } from '../provider'
@@ -163,7 +164,7 @@ function hasEffectiveSessionSelector(args: readonly string[], id: string) {
 export interface PiProviderDeps {
   resolveBin?: () => string | null
   env?: () => Readonly<Record<string, string>>
-  askFirst?: () => string | undefined
+  askFirst?: (session: string) => AskFirst | undefined
 }
 
 export function piCommand(deps: PiProviderDeps = {}) {
@@ -217,14 +218,17 @@ export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
         .join('\n\n')
       const skills = opts.fence === undefined ? vaultSkills(target.root) : undefined
       if (skills !== undefined) args.push('--skill', skills)
-      const askFirst = opts.fence === undefined ? deps.askFirst?.() : undefined
-      if (askFirst !== undefined) args.push('--extension', askFirst)
+      const askFirst =
+        opts.fence === undefined && opts.session !== undefined
+          ? deps.askFirst?.(opts.session)
+          : undefined
+      if (askFirst !== undefined) args.push('--extension', askFirst.extension)
       args.push('--append-system-prompt', supplements)
       if (opts.prompt !== undefined && opts.prompt.trim() !== '') args.push('--', opts.prompt)
       return {
         bin: path,
         args,
-        env: envFor(target.binDir),
+        env: { ...envFor(target.binDir), ...askFirst?.env },
       }
     },
     capabilities: { fenced: 'folder', documentContext: true, vaultRun: { holiCommands: true } },

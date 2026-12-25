@@ -195,6 +195,18 @@ describe('the Pi provider', () => {
     ])
   })
 
+  it('gives the question to a session outside a fence only', () => {
+    const askFirst = { extension: '/holi/ask.mjs', env: { HOLI_ASK_URL: 'http://127.0.0.1/' } }
+    const pi = piProvider({ resolveBin: () => '/bin/pi', askFirst: () => askFirst })
+    const open = pi.terminal(TARGET, { session: 'p0123456789ab' })!
+    expect(open.args.join(' ')).toContain(`--extension ${askFirst.extension}`)
+    expect(open.env).toMatchObject(askFirst.env)
+    const fence = { dir: '/s', state: '/state' }
+    const fenced = pi.terminal(TARGET, { session: 'p0123456789ab', fence })!
+    expect(fenced.args).not.toContain('--extension')
+    expect(fenced.env).not.toHaveProperty('HOLI_ASK_URL')
+  })
+
   it("points Pi at the vault's own skills directory when it has one", async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-pi-skills-'))
     try {

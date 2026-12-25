@@ -167,7 +167,7 @@ async function rig(activation?: AbortSignal) {
     },
     route: () => () => {},
     binDir: () => '/unused',
-    consentBinDir: async () => '/unused',
+    unaskedBinDir: async () => '/unused',
     githubToken: () => null,
     frameOrigin: () => () => {},
     notify: () => false,
