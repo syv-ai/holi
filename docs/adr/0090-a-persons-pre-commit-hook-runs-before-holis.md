@@ -72,7 +72,10 @@ A person's hook that fails now stops autosave until it passes. Before, Holi remo
 open. **Commit anyway** and `git commit --no-verify` skip both hooks.
 
 Where a hook is left alone, terminal commits have no size check and no commit runs Holi's
-transforms, so links are not rewritten and the memory index is not refreshed at a commit. Autosave still holds large files back by itself. Only the console says so. The pre-commit framework installed after Holi is the exception: it goes on calling Holi's hook, which goes on calling the kept one, so all three run.
+transforms, so links are not rewritten and the memory index is not refreshed at a commit. Autosave
+still holds large files back by itself. Only the console says so. The pre-commit framework
+installed after Holi is the exception: it goes on calling Holi's hook, which goes on calling the
+kept one, so all three run.
 
 When a person puts a new pre-commit hook in place of Holi's, the new one is kept and run, and the
 earlier one stays on disk and no longer runs. When a person deletes Holi's hook, the next open
