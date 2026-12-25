@@ -994,7 +994,9 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     await putBackTaken()
     if (moved.code === GIT_USAGE_ERROR) throw commandFailed('merge', moved)
     if (isIndexLockFailure(moved)) return { kind: 'conflict', paths: [] }
-    return { kind: 'conflict', paths: [], overwrites: await dirtyIncoming(range) }
+    const sameNow = await localFilesAlreadyHere(next, arriving)
+    const overwrites = (await dirtyIncoming(range)).filter((path) => !sameNow.has(path))
+    return { kind: 'conflict', paths: [], overwrites }
   }
 
   async function localFilesAlreadyHere(

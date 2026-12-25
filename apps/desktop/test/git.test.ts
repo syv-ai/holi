@@ -843,10 +843,11 @@ describe('pull', () => {
       for (const file of ['x.local.md', 'new.local.md']) {
         await writeFile(join(theirs, file), 'theirs\n')
         await plainGit(theirs, ['add', '-f', file])
-        await writeFile(join(ours, file), 'theirs\n')
       }
       await publish(theirs, 'theirs.md', 'theirs\n')
       await commitFile(ours, 'ours.md', 'ours\n')
+      await writeFile(join(ours, 'x.local.md'), 'theirs\n')
+      await writeFile(join(ours, 'new.local.md'), 'theirs\n')
       return ours
     }
 
@@ -861,7 +862,11 @@ describe('pull', () => {
       async () => {
         const ours = await sameLocalFiles()
         const gitPath = await gitThat('case " $* " in *" merge --ff-only "*) exit 1;; esac')
-        expect((await openRepo(ours, { gitPath }).pull()).kind).toBe('conflict')
+        expect(await openRepo(ours, { gitPath }).pull()).toEqual({
+          kind: 'conflict',
+          paths: [],
+          overwrites: [],
+        })
         expect(await plainGit(ours, ['diff', '--cached', '--name-only'])).toBe('')
         expect(await readFile(join(ours, 'new.local.md'), 'utf8')).toBe('theirs\n')
       },
