@@ -178,9 +178,11 @@ groups, the person's tasks and the transcript's last line). So it has no `Read`,
 `Monitor`, and `Read(//**)` and `Edit(//**)` deny every path, which Claude Code also applies to the
 file commands it recognises in Bash and to redirections: `cat .env.local`, `grep -r` and `< file`
 are refused. A deny cannot say "all of Bash but `holi meeting`", since an allow never carves an
-exception out of a deny; any other command asks the person in the session as usual, unless the
-vault's own rules allow it (`holi agent notify`, say), and a script that opens files itself is past
-what rules see. The profile's MCP servers stay available.
+exception out of a deny. Any other command is up to the permission mode the session starts in,
+Claude Code's own default, unless the vault's rules allow it (`holi agent notify`, say), and a
+script that opens files itself is past what rules see. The profile's MCP servers stay available. The
+scribe and build runs are not pinned to the mode that asks
+([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)).
 
 **It is fed per group, not per minute.** Main sends the new transcript lines as one batch when the
 scribe is idle and either at least 180 s of new transcript waits (`BATCH_TRANSCRIPT_S` in

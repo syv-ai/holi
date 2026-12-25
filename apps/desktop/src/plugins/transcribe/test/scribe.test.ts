@@ -48,6 +48,7 @@ describe('the scribe', () => {
       system: expect.stringContaining('Exports'),
       prompt: firstMessage(),
       allow: ['Bash(holi meeting:*)'],
+      pinPermissions: false,
       deny: [
         'Read',
         'Edit',

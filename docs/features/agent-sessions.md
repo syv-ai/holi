@@ -419,7 +419,9 @@ plugin that requires it ([architecture](../architecture.md), Plugins); it offers
 capabilities any such plugin calls, from its renderer or, through `ctx.call`, from its main side:
 `agent.launch` (a background session whose first turn is a prompt, with no terminal, and
 optionally its model, `allow` rules as `--allowedTools`, `deny` rules as `--disallowedTools`, an
-appended system prompt and an MCP config; the UI door alone),
+appended system prompt and an MCP config; the UI door alone; on Claude Code it asks for what
+`allow` does not cover, and always before writing what steers agents, unless the caller passes
+`pinPermissions: false`, [ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)),
 `agent.job` (a prompt run unwatched on any provider that can, within a scope or under `allow`;
 Jobs above),
 `agent.scoped` (the same, as a session the person can watch; Fenced sessions above),

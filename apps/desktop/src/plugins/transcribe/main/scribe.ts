@@ -54,6 +54,7 @@ export interface LaunchArgs {
   keep?: boolean
   system?: string
   allow?: string[]
+  pinPermissions?: boolean
   deny?: string[]
   model?: string
   mcpConfig?: string
@@ -419,6 +420,7 @@ export function createScribe(deps: {
         prompt: firstMessage(),
         allow: ['Bash(holi meeting:*)'],
         deny: [...SCRIBE_DENY],
+        pinPermissions: false,
         ...(profile.scribeModel === undefined ? {} : { model: profile.scribeModel }),
         ...(profile.mcpConfig === undefined ? {} : { mcpConfig: profile.mcpConfig }),
       }

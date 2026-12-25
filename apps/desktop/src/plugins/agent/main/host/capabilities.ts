@@ -461,6 +461,10 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (mcpConfig !== undefined && !mcpConfig.endsWith('.json')) {
           throw new CapabilityError('BAD_REQUEST', 'mcpConfig must be a .json file')
         }
+        const pinPermissions = p['pinPermissions']
+        if (pinPermissions !== undefined && typeof pinPermissions !== 'boolean') {
+          throw new CapabilityError('BAD_REQUEST', 'pinPermissions is true, false or absent')
+        }
         return {
           name: stringParam(p, 'name'),
           prompt: stringParam(p, 'prompt'),
@@ -470,6 +474,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(deny === undefined ? {} : { deny }),
           ...(system === undefined ? {} : { appendSystemPrompt: system }),
           ...(mcpConfig === undefined ? {} : { mcpConfig }),
+          ...(pinPermissions === undefined ? {} : { pinPermissions }),
           ...(tools === undefined ? {} : { noTools: true }),
           ...(keep ? { keep } : {}),
         }
@@ -612,6 +617,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             name: args.name,
             prompt: args.prompt,
             allow: scopeRules(scope),
+            pinPermissions: false,
             ...(model === undefined ? {} : { model }),
             ...(system === undefined ? {} : { appendSystemPrompt: system }),
           })
