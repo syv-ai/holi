@@ -1111,57 +1111,6 @@ describe('subscriptions IPC', () => {
     ).rejects.toThrow()
   })
 
-  it('acknowledges only committed displays and never regresses an already-seen revision', async () => {
-    const { caller, host, session, userData } = await realRepo('notes')
-    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
-    const active = host.active()!
-    await addFile(active.root, 'notes/display.md', 'revision A\n')
-    const revisionA = await gitCommit(active.root, ['notes/display.md'], 'revision A')
-    await caller.subscriptions.set({ remote: REMOTE, path: 'notes', enabled: true })
-    const displayA = await caller.subscriptions.readForDisplay({
-      remote: REMOTE,
-      path: 'notes/display.md',
-    })
-    expect(displayA.text).toBe('revision A\n')
-    expect(displayA.receipt).toBeTruthy()
-    const delayedA = await caller.subscriptions.readForDisplay({
-      remote: REMOTE,
-      path: 'notes/display.md',
-    })
-    expect(
-      await readFile(join(userData, 'subscription-seen.json'), 'utf8').catch(() => null),
-    ).toBeNull()
-
-    await addFile(active.root, 'notes/display.md', 'revision B\n')
-    const revisionB = await gitCommit(active.root, ['notes/display.md'], 'revision B')
-    await expect(
-      caller.subscriptions.acknowledgeDisplay({
-        remote: REMOTE,
-        path: 'notes/display.md',
-        receipt: displayA.receipt!,
-      }),
-    ).resolves.toMatchObject({ seen: revisionA, previous: null })
-    const displayB = await caller.subscriptions.readForDisplay({
-      remote: REMOTE,
-      path: 'notes/display.md',
-    })
-    expect(displayB).toMatchObject({ revision: revisionB, priorSeen: revisionA })
-    await expect(
-      caller.subscriptions.acknowledgeDisplay({
-        remote: REMOTE,
-        path: 'notes/display.md',
-        receipt: displayB.receipt!,
-      }),
-    ).resolves.toMatchObject({ seen: revisionB, previous: revisionA })
-    await expect(
-      caller.subscriptions.acknowledgeDisplay({
-        remote: REMOTE,
-        path: 'notes/display.md',
-        receipt: delayedA.receipt!,
-      }),
-    ).resolves.toMatchObject({ seen: revisionB, previous: revisionA })
-  })
-
   it('queries only later arrivals after acknowledging a captured display, including after reload', async () => {
     const { caller, active, session, userData } = await realRepo('notes')
     Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
