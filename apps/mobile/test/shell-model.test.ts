@@ -1482,6 +1482,52 @@ describe('mobile shell model', () => {
     shell.dispose()
   })
 
+  it.each(['cancelled', 'dismissed'] as const)(
+    'returns null for a rejected resolution open after it is %s',
+    async (interruption) => {
+      const { shell, open, openResolution, inspection } = await resolutionShell()
+      const gate = deferred<Awaited<ReturnType<typeof openResolution>>>()
+      const failure = new Error('native resolution failure')
+      openResolution.mockReturnValueOnce(gate.promise)
+      const view = new AbortController()
+      const opening = open(view.signal)
+      if (interruption === 'cancelled') view.abort()
+      if (interruption === 'dismissed') shell.dismissRetainedMerge(inspection)
+      expect(shell.getState().recoveryRunning).toBe(true)
+      gate.reject(failure)
+      expect(await opening).toBeNull()
+      expect(shell.getState().recoveryRunning).toBe(false)
+      if (interruption === 'cancelled') expect(await open()).not.toBeNull()
+      shell.dispose()
+    },
+  )
+
+  it('preserves the exact live resolution-open failure', async () => {
+    const { shell, open, openResolution } = await resolutionShell()
+    const failure = new Error('native resolution failure')
+    openResolution.mockRejectedValueOnce(failure)
+    await expect(open()).rejects.toBe(failure)
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
+  it('discards an open failure when the idle notification opens a replacement editor', async () => {
+    const { shell, open, openResolution, publish } = await resolutionShell()
+    const failure = new Error('native resolution failure')
+    openResolution.mockRejectedValueOnce(failure)
+    let replacement: ReturnType<typeof open> | undefined
+    const original = publish.getMockImplementation()
+    publish.mockImplementation((state) => {
+      original?.(state)
+      if (!state.recoveryRunning && !replacement) replacement = open()
+    })
+    expect(await open()).toBeNull()
+    const editor = await replacement
+    editor!.change('replacement draft')
+    expect(editor!.getState().currentLFBody).toBe('replacement draft')
+    shell.dispose()
+  })
+
   it('does not hand out an editor detached during the idle notification', async () => {
     const { shell, open, publish } = await resolutionShell()
     const view = new AbortController()

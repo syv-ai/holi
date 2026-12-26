@@ -478,6 +478,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       if (!attached()) throw new Error('Resolution editor is detached')
     }
     let editor: RetainedResolutionEditor | null = null
+    let failure: { error: unknown } | undefined
     try {
       setRecoveryRunning(true)
       if (!attached() || mergeId !== currentInspection?.id) return null
@@ -509,10 +510,14 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
           if (attached()) revokeResolutionEditor()
         },
       }
+    } catch (error) {
+      failure = { error }
     } finally {
       setRecoveryRunning(false)
     }
-    return attached() && mergeId === currentInspection?.id ? editor : null
+    if (!attached() || mergeId !== currentInspection?.id) return null
+    if (failure) throw failure.error
+    return editor
   }
   const dismissRetainedMerge = (inspection: RetainedMergeInspection) => {
     if (!inspection || inspection !== currentInspection) return false

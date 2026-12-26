@@ -258,8 +258,9 @@ settlement attempt retires it. Recovery operations block each other, sync and va
 switches until the coordinator settles. Dismissing an inspection during the busy
 notification prevents abort and completion. Detaching the editor at that point
 prevents opening or saving it. The shell checks attachment again after the idle
-notification before returning an editor. Detachment does not cancel work already
-sent to the coordinator. Refused completion or abort preserves the
+notification before returning an editor or reporting an open failure. A detached or
+replaced request returns null even if opening failed. Detachment does not cancel work
+already sent to the coordinator. Refused completion or abort preserves the
 inspection but requires fresh review before completion. Success clears the conflict
 locally without pushing or claiming synchronization. The coordinator's
 `openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
