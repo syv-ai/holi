@@ -204,7 +204,16 @@ The production shell exposes read-only retained conflict inspection and base, ou
 incoming side reads through the app-owned draft coordinator. Results are scoped to the
 active remote, branch and retained merge identity; selection changes and sync invalidate
 in-flight evidence. These reads do not flush drafts or commit changes. The shell model
-requires the current inspection object for review or explicit abort. Review returns the
+requires an exact current inspection object for review, explicit abort, and opening a
+resolution editor. Returned inspection data is copied; mutated and stale values cannot
+re-authorize an operation, including after switching away and back. The shell opens an
+editor only for a conflict path whose base, ours and theirs stages all name that path.
+It wraps the coordinator's full-source draft handle in a revocable editor exposing draft
+state, source changes and explicit save, never the coordinator handle itself. Detachment,
+editor replacement, inspection refresh, sync, vault switching, settlement and disposal
+revoke the editor. Opening and saving hold shell operation ownership through coordinator
+queue drainage; a late open cannot attach after revocation. Editing invalidates prior
+review and acknowledgment, but does not infer consent or publish. Review returns the
 coordinator's exact inventory and omissions. A separate acknowledgment consumes that
 review once, even on refusal. Only explicit completion with the same review object can
 use the resulting receipt. The shell never restores this authority from an inspection

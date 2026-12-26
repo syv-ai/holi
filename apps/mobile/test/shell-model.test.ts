@@ -920,6 +920,52 @@ describe('mobile shell model', () => {
     expect(acknowledgeReviewedMerge).not.toHaveBeenCalled()
   })
 
+  it('opens a revocable full-source resolution editor only for the current conflict inspection', async () => {
+    const { shell, coordinator } = conflictShell()
+    const state = {
+      currentLFBody: 'ours',
+      savedSource: 'ours',
+      dirty: false,
+      saving: false,
+      durability: 'saved-file' as const,
+      editable: true,
+    }
+    const change = vi.fn((source: string) => {
+      state.currentLFBody = source
+      state.dirty = true
+    })
+    const flush = vi.fn(async () => {
+      state.dirty = false
+    })
+    const resolution = { getState: () => ({ ...state }), change, flush }
+    const openResolution = vi.fn(async () => resolution)
+    Object.assign(coordinator, { openResolution })
+    const originalInspection = await coordinator.inspectMerge()
+    coordinator.inspectMerge.mockImplementation(async () => ({
+      ...originalInspection!,
+      conflicts: [
+        {
+          base: { path: 'note.md', oid: 'd'.repeat(40), mode: 0o100644 },
+          ours: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 },
+          theirs: { path: 'note.md', oid: 'f'.repeat(40), mode: 0o100644 },
+        },
+      ],
+    }))
+    await shell.restore()
+    const inspection = await shell.inspectRetainedMerge()
+    const editor = await shell.openRetainedMergeResolution(inspection!, 'note.md')
+    expect(editor?.getState().currentLFBody).toBe('ours')
+    editor?.change('resolved')
+    expect(editor?.getState().dirty).toBe(true)
+    await editor?.save()
+    expect(flush).toHaveBeenCalledOnce()
+    expect(openResolution).toHaveBeenCalledWith('merge-1', 'note.md')
+    editor?.detach()
+    expect(() => editor?.change('detached')).toThrow()
+    expect(await shell.openRetainedMergeResolution(inspection!, 'elsewhere.md')).toBeNull()
+    shell.dispose()
+  })
+
   it('clears the conflict locally and ignores late side reads after abort', async () => {
     const { shell, coordinator, readMergeSide } = conflictShell()
     coordinator.workingCopyStatus = async () => ({ changes: [], merge: { id: 'merge-1' } })
