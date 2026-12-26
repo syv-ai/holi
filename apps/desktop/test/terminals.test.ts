@@ -6,6 +6,7 @@ import {
   type TerminalEvent,
   type TerminalsDeps,
 } from '../src/main/terminal/terminals'
+import { JOB_ENV } from '../src/main/bridge/env-file'
 
 class FakePty implements PtyProcess {
   static nextPid = 1000
@@ -330,5 +331,12 @@ describe('shellEnv', () => {
       TERM_PROGRAM: 'Holi',
     })
     expect(shellEnv({}, '/b').PATH).toBe('/b')
+  })
+
+  it('drops the job Holi was started in without changing POSIX case sensitivity', () => {
+    expect(shellEnv({ [JOB_ENV]: 'ffff0000' }, '/b')[JOB_ENV]).toBeUndefined()
+    expect(shellEnv({ holi_job: 'ffff0000' }, '/b', 'win32')).not.toHaveProperty('holi_job')
+    expect(shellEnv({ HoLi_JoB: 'ffff0000' }, '/b', 'win32')).not.toHaveProperty('HoLi_JoB')
+    expect(shellEnv({ holi_job: 'ffff0000' }, '/b', 'linux')).toHaveProperty('holi_job', 'ffff0000')
   })
 })

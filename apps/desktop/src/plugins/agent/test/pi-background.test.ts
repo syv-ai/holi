@@ -21,7 +21,7 @@ import { admitAgentSessions, createOwnedOperationTracker } from '../main/host/se
 import { createCommunityAgentDelegation } from '../../community/main/agent-delegation'
 import type { PrivateRouteHandler } from '../../../main/plugin-api'
 import type { CapabilityContext } from '../../../main/capabilities/registry'
-import { inspectPosixOwnership, ownedProcessDrain } from '../../../main/plugin-api'
+import { inspectPosixOwnership, JOB_ENV, ownedProcessDrain } from '../../../main/plugin-api'
 import { posixFixtureLedger } from '../../../../test/fixtures/posix-fixture-ledger'
 import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
@@ -672,6 +672,7 @@ describe('Pi background runs', () => {
       pi: {
         stopOwned: async (id) => (id === 'pi' ? { ok: true } : null),
         sessions: () => [],
+        ran: () => false,
         launch: async () => {
           calls.push('pi')
           return { ok: true, sessionId: 'pi' }
@@ -695,12 +696,75 @@ describe('Pi background runs', () => {
     })
     expect(calls).toEqual(['claude', 'pi'])
   })
+  it('hands no Pi run to another agent, also once it has left the list', async () => {
+    const opened: unknown[] = []
+    const handed: string[] = []
+    const table = agentCapabilities({
+      presentationLease: () => () => true,
+      sessions: {
+        open: async (args: unknown) => (opened.push(args), { ok: true, terminalId: 't1' }),
+        respawn: async (id: string) => (handed.push(`respawn ${id}`), { ok: true }),
+        duplicate: async (id: string) => (handed.push(`duplicate ${id}`), { ok: true }),
+        message: async (id: string) => void handed.push(`message ${id}`),
+      } as never,
+      own: { has: () => false, hasPast: async () => false } as never,
+      jobs: { has: () => false, sessions: () => [] } as never,
+      fenced: {} as never,
+      defaultProvider: async () => 'pi',
+      providers: [] as never,
+      terminals: {} as never,
+      liveRemote: () => 'owner/vault',
+      commitNow: async () => {},
+      pi: {
+        stopOwned: async () => null,
+        sessions: () => [],
+        ran: (id: string) => id === 'aaaa1111',
+        launch: async () => ({ ok: false as const, message: '' }),
+        message: async () => {
+          throw new Error('no running Pi session')
+        },
+        reply: () => null,
+      },
+    })
+    const open = table['agent.open'] as {
+      params(raw: unknown): unknown
+      run(ctx: CapabilityContext, args: never): Promise<unknown>
+    }
+    const respawn = table['agent.respawn'] as typeof open
+    const duplicate = table['agent.duplicate'] as typeof open
+    const message = table['agent.message'] as typeof open
+    const ctx = { remote: 'owner/vault' } as CapabilityContext
+    expect(await open.run(ctx, open.params({ attach: 'aaaa1111' }) as never)).toMatchObject({
+      ok: false,
+    })
+    expect(opened).toEqual([])
+    expect(await open.run(ctx, open.params({ attach: 'bbbb2222' }) as never)).toMatchObject({
+      ok: true,
+    })
+    expect(opened).toEqual([{ attach: 'bbbb2222' }])
+
+    const hand = (id: string) => [
+      respawn.run(ctx, respawn.params({ id }) as never),
+      duplicate.run(ctx, duplicate.params({ id }) as never),
+      message.run(ctx, message.params({ session: id, text: 'go on' }) as never),
+    ]
+    expect(await Promise.allSettled(hand('aaaa1111'))).toMatchObject([
+      { value: { ok: false } },
+      { value: { ok: false } },
+      { status: 'rejected' },
+    ])
+    expect(handed).toEqual([])
+    await Promise.all(hand('bbbb2222'))
+    expect(handed.sort()).toEqual(['duplicate bbbb2222', 'message bbbb2222', 'respawn bbbb2222'])
+  })
+
   it('refuses TUI attach, restart, and duplicate for managed Pi sessions', async () => {
     const pi = {
       stopOwned: async (id: string) => (id === 'pi123456' ? { ok: true as const } : null),
       sessions: () => [
         { id: 'pi123456', provider: 'pi' as const, name: 'run', state: 'working' as const },
       ],
+      ran: (id: string) => id === 'pi123456',
       launch: async () => ({ ok: true as const, sessionId: 'pi123456' }),
       message: async () => {},
       reply: () => null,
@@ -1120,6 +1184,7 @@ describe('Pi background runs', () => {
         sessions: () => [
           { id: 'pi123456', provider: 'pi' as const, name: 'run', state: 'idle' as const },
         ],
+        ran: () => false,
         launch: async (args) => {
           launches.push(args)
           return { ok: true, sessionId: 'pi123456' }
@@ -1182,6 +1247,32 @@ describe('Pi background runs', () => {
       if (previousModel === undefined) delete process.env.PI_MODEL
       else process.env.PI_MODEL = previousModel
     }
+  })
+
+  it('names each run its own job, whatever job Holi itself was started in', async () => {
+    const rpc = fake()
+    let childEnv: NodeJS.ProcessEnv | undefined
+    const manager = createPiBackground({
+      bin: () => '/usr/bin/pi',
+      env: () => ({ PATH: '/usr/bin', [JOB_ENV]: 'ffff0000' }),
+      spawn: (_bin, _args, options) => {
+        childEnv = options.env
+        return rpc.child
+      },
+      bracket: () => {},
+      changed: () => {},
+    })
+    manager.setVault('owner/vault', '/vault')
+    const started = await manager.launch({ name: 'x', prompt: 'x' })
+    expect(started).toMatchObject({ ok: true })
+    const id = started.ok ? started.sessionId : ''
+    expect(childEnv?.[JOB_ENV]).toBe(id)
+    expect(manager.ran(id)).toBe(true)
+    expect(manager.ran('ffff0000')).toBe(false)
+    await manager.stopOwned(id)
+    expect(manager.sessions()).toEqual([])
+    expect(manager.ran(id)).toBe(true)
+    await manager.leave()
   })
 
   it('reports process startup failures and aborts live jobs when the vault leaves', async () => {
