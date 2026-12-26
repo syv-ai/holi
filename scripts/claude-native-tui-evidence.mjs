@@ -95,9 +95,11 @@ function validFixture(fixture) {
     fixture.workspaceConsent?.progressedBeyondApiKeyConsent !== true ||
     fixture.postConsent?.outcome !== 'verified' ||
     fixture.postConsent.stage !== 'complete' ||
-    firstPrompt?.unfinished !== true ||
+    firstPrompt?.text !== 'f held-open cancellation' ||
+    firstPrompt.unfinished !== true ||
     cancellation?.closed !== true ||
-    recovery?.completed !== true ||
+    recovery?.text !== 'f native recovery' ||
+    recovery.completed !== true ||
     !positive(firstPrompt.outputOffset) ||
     !positive(cancellation.outputOffset) ||
     !positive(recovery.outputOffset) ||
