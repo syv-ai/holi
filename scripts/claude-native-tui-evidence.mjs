@@ -40,7 +40,7 @@ function validNativeExit(exit) {
   if (!exit) return false
   const { code, signal } = exit
   return code === null
-    ? positive(signal)
+    ? positive(signal) && signal <= 31
     : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
 }
 
@@ -98,16 +98,17 @@ function validFixture(fixture) {
     Object.hasOwn(cleanup, 'error') ||
     !Array.isArray(cleanup.processes) ||
     !completeProcessCoverage(cleanup.processes) ||
-    cleanup.processes.some(
-      (process) =>
-        !process ||
-        process.drained !== true ||
-        process.failure ||
-        !positive(process.supervisorPid) ||
-        !positive(process.anchorPid) ||
-        !positive(process.nativePid) ||
-        !validNativeExit(process.nativeExit),
-    ) ||
+    !cleanup.processes.every((process) => {
+      const pids = [process.supervisorPid, process.anchorPid, process.nativePid]
+      return (
+        process.started !== false &&
+        process.drained === true &&
+        !process.failure &&
+        pids.every((pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff) &&
+        new Set(pids).size === 3 &&
+        validNativeExit(process.nativeExit)
+      )
+    }) ||
     !Array.isArray(cleanup.hooks) ||
     cleanup.hooks.length === 0 ||
     cleanup.hooks.some(

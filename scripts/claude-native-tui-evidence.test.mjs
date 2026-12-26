@@ -46,6 +46,18 @@ test('admits a nonzero byte exit and a closed listener at the upper port limit',
   assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
 })
 
+test('admits sequential listings that reuse PIDs and exit by Darwin signal', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  for (const process of fixture.cleanup.processes.filter((p) => /^listing-[12]$/.test(p.label))) {
+    process.supervisorPid = 2
+    process.anchorPid = 3
+    process.nativePid = 0x7fffffff
+    process.nativeExit = { code: null, signal: 31 }
+  }
+  assert.equal(admit(captures[0], fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+})
+
 function withListings(count) {
   const fixture = structuredClone(fixtureReceipt)
   const processes = fixture.cleanup.processes
@@ -102,6 +114,22 @@ const invalidFixtures = {
   },
   'a fractional listener port': (f) => {
     f.cleanup.listener.port = 1.5
+  },
+  'a never-started process': (f) => {
+    f.cleanup.processes[0].started = false
+  },
+  'a supervisor using the init PID': (f) => {
+    f.cleanup.processes[0].supervisorPid = 1
+  },
+  'a native PID beyond signed pid_t': (f) => {
+    f.cleanup.processes[0].nativePid = 0x80000000
+  },
+  'a native process acting as its own anchor': (f) => {
+    const tui = f.cleanup.processes.find((p) => p.label === 'tui')
+    tui.anchorPid = tui.nativePid
+  },
+  'a signal outside the Darwin range': (f) => {
+    f.cleanup.processes[0].nativeExit = { code: null, signal: 32 }
   },
   'simultaneous exit code and signal': (f) => {
     f.cleanup.processes[0].nativeExit = { code: 0, signal: 9 }
