@@ -240,10 +240,11 @@ function streamingResponse(response, fixture, responseId) {
 
 export async function prepareProductionModelTransport({
   port,
-  completion,
+  completion: requestedCompletion,
   completionFixture,
   signal,
 }) {
+  const completion = structuredClone(requestedCompletion)
   if (completion !== undefined && completionFixture !== undefined)
     throw new TypeError('completion and completionFixture are mutually exclusive')
   if (
