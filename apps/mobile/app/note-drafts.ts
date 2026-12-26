@@ -382,8 +382,39 @@ export function createNoteDrafts(options: {
             resolutionMergeId,
           }
           options.settings.set(key, JSON.stringify(record))
-        } else if (record.body === record.savedBody && !record.candidate) record = undefined
-        else {
+        } else if (record.body === record.savedBody && !record.candidate) {
+          if (fullSource) {
+            let projection: ReturnType<typeof markdownBody>
+            try {
+              projection = markdownBody(record.basis)
+            } catch {
+              return blockedHandle(
+                record.body,
+                source,
+                'Draft recovery unavailable',
+                'durable-draft',
+              )
+            }
+            if (
+              record.source !== source ||
+              record.revision !== saved.revision ||
+              projection.replace(record.savedBody) !== source
+            )
+              throw new Error('Draft recovery is unresolved')
+            const priorBody = { basis: record.basis, body: record.body }
+            record = {
+              ...record,
+              basis: source,
+              source,
+              revision: saved.revision,
+              savedBody: resolutionBody(source),
+              body: resolutionBody(source),
+              priorBody,
+              resolutionMergeId,
+            }
+            options.settings.set(key, JSON.stringify(record))
+          } else record = undefined
+        } else {
           if (
             record.candidate ||
             record.source !== source ||
@@ -1007,14 +1038,21 @@ export function createNoteDrafts(options: {
       if (entry.kind !== 'file' || !publicMarkdown(entry.path) || entry.path === from) continue
       const raw = options.settings.get(keyFor(remote, options.branch, entry.path))
       let handle = retained(entry.path)
-      const record = handle
+      let record = handle
         ? controls.get(handle)?.snapshot()
         : raw === undefined
           ? undefined
           : parseRecord(raw, remote, options.branch, entry.path)
       if (!record) continue
-      if (record.resolutionMergeId)
-        throw new Error('Resolve the retained merge before moving notes')
+      if (record.resolutionMergeId) {
+        if (!options.inspectMerge) throw new Error('Merge inspection unavailable')
+        const active = await options.inspectMerge()
+        if (active) throw new Error('Resolve the retained merge before moving notes')
+        handle = await open(entry.path)
+        record = controls.get(handle)?.snapshot()
+        if (!record || record.resolutionMergeId)
+          throw new Error('Required draft recovery is blocked')
+      }
       const current = markdownBody(record.basis).replace(record.body)
       if (
         rewrite(record.source, entry.path, from, to) !== record.source ||
@@ -1455,10 +1493,19 @@ export function createNoteDrafts(options: {
     const key = keyFor(remote, options.branch, path)
     const raw = options.settings.get(key)
     const record = raw === undefined ? undefined : parseRecord(raw, remote, options.branch, path)
+    const verifiedBodyPublication =
+      record !== undefined &&
+      !record.resolutionMergeId &&
+      !record.candidate &&
+      record.body === record.savedBody &&
+      record.source === source &&
+      record.revision === saved.revision &&
+      record.basis === ours &&
+      markdownBody(record.basis).replace(record.savedBody) === source
     if (
       record?.resolutionMergeId === mergeId
         ? source !== record.source && source !== record.candidate?.source
-        : source !== ours
+        : source !== ours && !verifiedBodyPublication
     )
       throw new Error('Working source no longer matches ours')
     const latest = await options.inspectMerge()
