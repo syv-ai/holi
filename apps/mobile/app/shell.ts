@@ -480,7 +480,41 @@ export function createShellView(
           return secondaryPage(
             'Settings',
             () => closeSecondary('settings'),
-            [...authControls(snapshot), vaultIdentity(snapshot), navigationRecovery()],
+            [
+              ...authControls(snapshot),
+              vaultIdentity(snapshot),
+              navigationRecovery(),
+              ...(snapshot.vault
+                ? [
+                    label(
+                      snapshot.syncStatus === 'complete'
+                        ? 'Sync complete'
+                        : snapshot.syncStatus === 'offline'
+                          ? 'Offline'
+                          : snapshot.syncStatus === 'cancelled'
+                            ? 'Cancelled'
+                            : snapshot.syncStatus === 'syncing'
+                              ? 'Syncing…'
+                              : snapshot.syncStatus === 'conflict'
+                                ? 'Pending — resolve the retained conflict in Git'
+                                : 'Pending',
+                      'vault-sync-status',
+                    ),
+                    snapshot.syncRunning
+                      ? button('Cancel sync', 'vault-sync-cancel', model.cancelSync)
+                      : button(
+                          snapshot.syncStatus === 'offline' || snapshot.syncStatus === 'cancelled'
+                            ? 'Retry sync'
+                            : 'Sync now',
+                          snapshot.syncStatus === 'offline' || snapshot.syncStatus === 'cancelled'
+                            ? 'vault-sync-retry'
+                            : 'vault-sync-start',
+                          () => void model.syncVault(),
+                          true,
+                        ),
+                  ]
+                : []),
+            ],
             'mobile-settings',
           )
         },
