@@ -129,8 +129,10 @@ on `provider` or else this machine's `agentProvider`, and one of two bounds.
   where the vault is, since every path in it is the vault's. Nothing is copied: in the vault the writable
   folders are its bound. Codex also lets a run that may write anything write in the computer's
   temporary folders ([ADR 0074](../adr/0074-a-codex-jobs-last-message-is-the-holis-report.md)). Its turns go through the vault's turn bracket, so sync pauses and each
-  turn is recorded under the job's id. A Claude-specific `model` is not passed to
-  another agent.
+  turn is recorded under the job's id. On macOS and Linux the job waits for that record at most
+  five seconds from the end of its program, and finishes the same way when it is late or fails. On
+  Windows it finishes the same way when the record fails, but waits for it without a limit. A
+  Claude-specific `model` is not passed to another agent.
 
 **Bounded replies for plugin callers.** `agent.job` also accepts Claude Code with
 `tools: 'none'` and an empty read/write scope. This is a separate `claude --print`
@@ -170,7 +172,7 @@ process exits, what it left running in its process group is killed, before anyth
 back or the next turn starts. A failure says why: the turn's own reason, else the last line Codex
 printed. A job is a session in the one list, named `j` and twelve hex digits, working while a turn
 runs or its writes are copied back, then idle for ten minutes with its `outcome` (`completed` or
-`failed`, as a Pi run's), why it failed as its `error` and what a completed one left out as its
+`failed`, as a Pi run's), why it failed as its `error`, what a completed one left out as its
 `message`, and its `usage.total` (input and output tokens, summed over its turns, the field a Pi
 run reports too) when Codex reported them: a count,
 never a share of a context window, shown beside the model on its row. It has no terminal, so
@@ -667,7 +669,14 @@ counts "changed since your last turn" from it when its `Stop` hook has saved no 
 conversation yet ([agent-config.md](agent-config.md)), but only the
 session's latest such one is kept, and the chip skips it. A chip under a session's window says
 `Claude changed N files` and opens a review with per-hunk accept and reject, saved as one new
-commit per file. An overlapped turn says so; an unreachable range says its history is gone.
+commit per file. An overlapped turn says so; an unreachable range says its history is gone. When
+a job's record is late, the job's next turn takes over its start and its overlapped mark, unless
+the record is already being written; if that next turn is dropped, for example because its
+program never started, the range is still recorded from the earlier start. After a record that failed, the next turn starts from `HEAD`,
+so what autosave has committed by then belongs to no turn. A turn in another session that starts
+before a job's turn is recorded, on unsaved changes, is marked overlapped; after a record that
+failed, only the first turn to start is
+([ADR 0076](../adr/0076-how-its-program-ended-decides-a-jobs-outcome.md)).
 
 **Merge resolver.** "Ask Claude to reconcile" re-runs the merge without aborting and starts a
 session whose first turn names the conflicted paths. The agent resolves and commits the merge in

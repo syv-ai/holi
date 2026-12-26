@@ -6,8 +6,11 @@ export type TurnVault = Pick<PluginCtx, 'root' | 'pauseSync' | 'commitNow' | 'he
     claimManagedTurn?(id: string, turn: ManagedTurn): boolean
   }
 
+type TurnSettlement = 'recorded' | 'late' | 'failed'
+
 export interface ManagedTurn {
   end(signal?: AbortSignal): Promise<TurnRecord>
+  settle(until: Promise<unknown>): Promise<TurnSettlement>
   forget(): void
 }
 
@@ -40,6 +43,10 @@ export function createManagedTurnBrackets() {
         end: (signal) => {
           unregister()
           return turn.end(signal)
+        },
+        settle: (until) => {
+          unregister()
+          return turn.settle(until)
         },
         forget: () => {
           unregister()
@@ -83,6 +90,13 @@ interface Turn {
   basePending: Promise<void>
   managed: boolean
   ptyDraining?: true
+  teardownIgnores?: true
+  told?: true
+  recording?: AbortController
+  writing?: true
+  tookOver?: true
+  continued?: true
+  peer?: Turn
   history?: {
     signal?: AbortSignal
     resolve(record: TurnRecord): void
@@ -104,19 +118,69 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
   let settling: Turn[] = []
   let release: (() => void) | null = null
   let writing: Promise<void> = Promise.resolve()
-  const pending = new Set<Promise<unknown>>()
-  const finalizationFailures = new Set<unknown>()
+  const pending = new Map<Promise<unknown>, readonly Turn[]>()
+  const finalizationFailures: { error: unknown; owners: readonly Turn[] }[] = []
+  const unrecorded = new Set<Turn>()
+  const snapshots = new Set<Promise<string | null | undefined>>()
   let closed = false
-  function track<T>(promise: Promise<T>): Promise<T> {
-    pending.add(promise)
+  function track<T>(promise: Promise<T>, owners: readonly Turn[]): Promise<T> {
+    pending.set(promise, owners)
     void promise.then(
       () => pending.delete(promise),
-      (err: unknown) => {
-        finalizationFailures.add(err)
+      (error: unknown) => {
+        finalizationFailures.push({ error, owners })
         pending.delete(promise)
       },
     )
     return promise
+  }
+  const holdsTeardown = (owners: readonly Turn[]): boolean =>
+    owners.some((turn) => !turn.teardownIgnores)
+  const teardownWaitsFor = (): Promise<unknown>[] =>
+    [...pending].flatMap(([promise, owners]) => (holdsTeardown(owners) ? [promise] : []))
+
+  function takeSnapshot(root: string): Promise<string | null | undefined> {
+    if (closed || deps.snapshot === undefined) return Promise.resolve(undefined)
+    let operation: Promise<string | null>
+    try {
+      operation = deps.snapshot(root)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+    let tracked: Promise<string | null | undefined>
+    tracked = Promise.resolve(operation).finally(() => snapshots.delete(tracked))
+    snapshots.add(tracked)
+    return tracked
+  }
+
+  function tellEnded(turn: Turn): void {
+    if (turn.told) return
+    turn.told = true
+    try {
+      deps.onTurnEnd?.(turn.sessionId)
+    } catch (error) {
+      log(`turn end listener failed for ${turn.sessionId}: ${String(error)}`)
+    }
+  }
+
+  async function readBase(
+    vault: TurnVault,
+    turn: Turn,
+    continues: Turn | undefined,
+    besideUnrecorded: boolean,
+  ): Promise<void> {
+    if (continues !== undefined) await continues.basePending
+    const head = continues !== undefined && !besideUnrecorded ? continues.base : await vault.head()
+    turn.base = continues === undefined ? head : continues.base
+    turn.overlapped ||= continues?.overlapped ?? false
+    if (
+      !besideUnrecorded ||
+      closed ||
+      (!turn.continued && (turn.recording?.signal.aborted || turn.history?.signal?.aborted))
+    )
+      return
+    const tree = await takeSnapshot(vault.root).catch(() => null)
+    if (head === null || tree !== head) turn.overlapped = true
   }
 
   async function writeRecord(
@@ -126,6 +190,11 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     at: string,
   ): Promise<TurnRecord | null> {
     if (turn.base === null || end === null || deps.turnLogFor === undefined) return null
+    const { peer } = turn
+    if (peer !== undefined) {
+      await Promise.allSettled([peer.basePending])
+      if (peer.overlapped || peer.base !== end) turn.overlapped = true
+    }
     const record: TurnRecord = {
       base: turn.base,
       end,
@@ -136,6 +205,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     const turnLog = deps.turnLogFor(vault.root)
     const next = writing.then(() => {
       turn.history?.signal?.throwIfAborted()
+      turn.writing = true
       return turnLog.append(record)
     })
     writing = next.catch(() => {})
@@ -162,7 +232,8 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     await turn.basePending
     if (deps.turnLogFor === undefined || turn.base === null) return null
     turn.history?.signal?.throwIfAborted()
-    const snapshot = await deps.snapshot?.(vault.root)
+    const snapshot = await takeSnapshot(vault.root)
+    if (closed) return null
     if (snapshot == null && turn.managed)
       throw new Error(`Could not snapshot the working tree for ${turn.sessionId}.`)
     const end = snapshot ?? (await turn.finalize(() => vault.head()))
@@ -180,6 +251,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
             const { end, at } = await range
             return writeRecord(vault, turn, end, at)
           }),
+          [turn],
         ),
       ),
     )
@@ -221,7 +293,10 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     const vault = turn.vault
     if (record && turns.size > 0 && deps.snapshot !== undefined) {
       if (vault !== null) {
-        void track(persist(turn, () => recordNow(vault, turn))).catch(() => {})
+        void track(
+          persist(turn, () => recordNow(vault, turn)),
+          [turn],
+        ).catch(() => {})
       }
     } else if (record) {
       settling.push(turn)
@@ -233,7 +308,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       const batch = settling
       settling = []
       if (batch.length > 0 && vault !== null) {
-        settled = track(settleBatch(vault, batch)).catch(() => null)
+        settled = track(settleBatch(vault, batch), batch).catch(() => null)
       }
     }
     deps.onChange?.()
@@ -244,7 +319,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
   function managedTurn(turn: Turn): ManagedTurn {
     const { sessionId } = turn
     let ending: Promise<TurnRecord> | undefined
-    return {
+    const handle: ManagedTurn = {
       end(signal) {
         if (ending !== undefined) return ending
         if (turns.get(sessionId) !== turn)
@@ -255,9 +330,10 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         ending = track(
           persisted.then((record) => {
             signal?.throwIfAborted()
-            deps.onTurnEnd?.(sessionId)
+            tellEnded(turn)
             return record
           }),
+          [turn],
         )
         try {
           void leave(sessionId, true)
@@ -266,10 +342,35 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         }
         return ending
       },
+      async settle(until) {
+        turn.teardownIgnores = true
+        const abandon = new AbortController()
+        turn.recording = abandon
+        unrecorded.add(turn)
+        const recording = handle.end(abandon.signal).then(
+          (): TurnSettlement => {
+            delete turn.recording
+            unrecorded.delete(turn)
+            return 'recorded'
+          },
+          (): TurnSettlement => {
+            delete turn.recording
+            return 'failed'
+          },
+        )
+        const settlement = await Promise.race([recording, until.then((): TurnSettlement => 'late')])
+        tellEnded(turn)
+        return settlement
+      },
       forget() {
-        if (turns.get(sessionId) === turn) void leave(sessionId, false)
+        if (turns.get(sessionId) !== turn) return
+        if (turn.tookOver) {
+          turn.told = true
+          void handle.settle(new Promise(() => {}))
+        } else void leave(sessionId, false)
       },
     }
+    return handle
   }
 
   return {
@@ -295,12 +396,23 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         idleSince: null,
       }
       if (vault !== null && deps.turnLogFor !== undefined) {
+        const continues = [...unrecorded].find(
+          (t) => t.sessionId === sessionId && t.recording && !t.writing,
+        )
+        if (continues !== undefined) {
+          unrecorded.delete(continues)
+          continues.continued = true
+          continues.recording?.abort()
+          turn.tookOver = true
+          turn.overlapped ||= continues.overlapped
+          turn.peer = continues.peer
+        }
+        const others = [...unrecorded].filter((t) => t.sessionId !== sessionId)
+        for (const other of others) other.peer ??= turn
+        for (const earlier of unrecorded) if (!earlier.recording) unrecorded.delete(earlier)
         turn.basePending = track(
-          turn
-            .finalize(() => vault.head())
-            .then((sha) => {
-              turn.base = sha
-            }),
+          turn.finalize(() => readBase(vault, turn, continues, others.length > 0)),
+          [turn],
         )
       }
       if (wasEmpty && vault !== null)
@@ -359,8 +471,9 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
     async drain() {
       closed = true
+      for (const turn of unrecorded) turn.recording?.abort()
       let timer: ReturnType<typeof setTimeout> | undefined
-      const bounded = new Promise<never>((_, reject) => {
+      const capped = new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error('Agent turn history did not drain before teardown timed out.')),
           drainCapMs,
@@ -369,19 +482,21 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       try {
         await Promise.race([
           (async () => {
-            while (pending.size > 0) await Promise.allSettled([...pending])
-            await writing
+            for (let waits = teardownWaitsFor(); waits.length > 0; waits = teardownWaitsFor())
+              await Promise.allSettled(waits)
           })(),
-          bounded,
+          capped,
         ])
       } finally {
         if (timer !== undefined) clearTimeout(timer)
       }
-      if (finalizationFailures.size > 0)
-        throw new AggregateError(
-          [...finalizationFailures],
-          'Could not finalize agent turn history.',
-        )
+      while (snapshots.size > 0) await Promise.allSettled([...snapshots])
+      const failures = new Set(
+        finalizationFailures.flatMap(({ error, owners }) => (holdsTeardown(owners) ? [error] : [])),
+      )
+      if (failures.size > 0)
+        throw new AggregateError([...failures], 'Could not finalize agent turn history.')
+      await writing
     },
 
     get working() {

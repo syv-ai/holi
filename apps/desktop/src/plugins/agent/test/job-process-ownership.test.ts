@@ -463,7 +463,7 @@ function managedHistory(t: Awaited<ReturnType<typeof fixture>>, append: TurnLog[
   }
 }
 
-it.each(['success', 'failure'] as const)(
+posix.each(['success', 'failure'] as const)(
   'joins the managed bracket history write under an overlapping turn: %s',
   async (mode) => {
     const t = await fixture()
@@ -505,30 +505,14 @@ it.each(['success', 'failure'] as const)(
       other.forget()
     }
     await vi.waitFor(() =>
-      expect(jobs.sessions()[0]).toMatchObject({
-        state: 'idle',
-        outcome: mode === 'success' ? 'completed' : 'failed',
-      }),
+      expect(jobs.sessions()[0]).toMatchObject({ state: 'idle', outcome: 'completed' }),
     )
-    if (mode === 'success') {
-      expect(await history.list()).toMatchObject([{ sessionId: id, end: 'snapshot' }])
-      await jobs.leave()
-      await coordinator.drain()
-    } else {
-      await expect(jobs.stop(id)).rejects.toBe(original)
-      await expect(jobs.leave()).rejects.toMatchObject({ errors: [original] })
-      await expect(coordinator.drain()).rejects.toMatchObject({ errors: [original] })
-      expect(await history.list()).toEqual([])
-      expect(jobs.has(id)).toBe(true)
-      await expect(access(join(t.scratchRoot, `${id}.agent`))).resolves.toBeUndefined()
-      if (process.platform !== 'win32') {
-        const owners = join(t.dir, 'agent-ownership')
-        const [vault] = await readdir(owners)
-        const scope = join(owners, vault!, 'jobs')
-        const [owner] = await readdir(scope)
-        expect(await readFile(join(scope, owner!, 'failed'), 'utf8')).toContain(original.message)
-      }
-    }
+    expect(await history.list()).toMatchObject(
+      mode === 'success' ? [{ sessionId: id, end: 'snapshot' }] : [],
+    )
+    await jobs.leave()
+    await coordinator.drain()
+    expect(jobs.has(id)).toBe(false)
   },
 )
 
@@ -538,7 +522,7 @@ posix.each([
   'busy retry delay',
   'busy commit with a live peer',
 ] as const)(
-  'does not start a settle commit solely for a job after its deadline: %s',
+  'does not hold leaving for a late settle, and starts no commit for it: %s',
   async (mode) => {
     const t = await fixture()
     const hold = gate()
@@ -591,15 +575,17 @@ posix.each([
         await vi.advanceTimersByTimeAsync(0)
       }
       await vi.advanceTimersByTimeAsync(1)
-      expect(jobs.sessions()[0]).toMatchObject({ state: 'idle', outcome: 'failed' })
-      const failure = await jobs.stop(id).catch((error: unknown) => error)
-      expect(failure).toMatchObject({
-        message: expect.stringMatching(/Finalization of job.*timed out/),
-      })
+      expect(jobs.sessions()[0]).toMatchObject({ id, state: 'idle', outcome: 'completed' })
+      await jobs.leave()
+      expect(jobs.has(id)).toBe(false)
+      const drained = vi.fn()
+      const draining = coordinator.drain().then(drained)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(drained).toHaveBeenCalledTimes(peer ? 0 : 1)
 
       hold.resolve()
       await vi.advanceTimersByTimeAsync(2)
-      await expect(coordinator.drain()).rejects.toMatchObject({ errors: [failure] })
+      await draining
       expect(commitNow).toHaveBeenCalledTimes(mode === 'base read' ? 0 : peer ? 2 : 1)
       if (receipt !== undefined) {
         await expect(receipt).resolves.toMatchObject({
@@ -610,18 +596,11 @@ posix.each([
         expect(append.mock.calls).toEqual([
           [expect.objectContaining({ sessionId: 'peer', end: 'settled' })],
         ])
-        expect(onTurnEnd.mock.calls).toEqual([['peer']])
+        expect(onTurnEnd.mock.calls).toEqual([[id], ['peer']])
       } else {
         expect(append).not.toHaveBeenCalled()
-        expect(onTurnEnd).not.toHaveBeenCalled()
+        expect(onTurnEnd.mock.calls).toEqual([[id]])
       }
-      expect(jobs.sessions()[0]).toMatchObject({ id, outcome: 'failed' })
-      expect(jobs.has(id)).toBe(true)
-      await expect(readFile(join(t.scratchRoot, `${id}.turn`), 'utf8')).resolves.toContain(
-        'FINALIZING',
-      )
-      await expect(jobs.stop(id)).rejects.toBe(failure)
-      await expect(jobs.leave()).rejects.toMatchObject({ errors: [failure] })
       expect(t.kill).not.toHaveBeenCalled()
     } finally {
       hold.resolve()

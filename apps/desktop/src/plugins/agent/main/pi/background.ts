@@ -61,9 +61,11 @@ interface PiFollowUp {
   reject(error: unknown): void
 }
 
+type PiManagedTurn = Pick<ManagedTurn, 'end' | 'forget'>
+
 interface PiTurn {
   acceptingFollowUps: boolean
-  managed?: { handle: ManagedTurn; deadline: AbortController }
+  managed?: { handle: PiManagedTurn; deadline: AbortController }
   begin: Promise<void>
   finalized?: Promise<void>
   promise: Promise<void>
@@ -88,7 +90,7 @@ export interface PiBackgroundDeps {
   platform?: NodeJS.Platform
   bin(): string | null
   bracket(id: string, edge: 'begin' | 'end' | 'forget'): Promise<unknown> | unknown
-  beginManagedTurn?: (id: string) => ManagedTurn
+  beginManagedTurn?: (id: string) => PiManagedTurn
   changed(): void
   activationSignal?: AbortSignal
   binDir?: () => string

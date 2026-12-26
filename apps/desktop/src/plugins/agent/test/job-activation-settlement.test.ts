@@ -222,26 +222,16 @@ it.each([
     })
     expect(append).toHaveBeenCalledTimes(history === 'missing' ? 0 : 1)
     const follow = () => h.call(A, 'agent.message', { session: id, text: 'follow up' })
-    if (platform === 'win32') {
+    expect(await h.rows(A)).toEqual([expect.objectContaining({ outcome: 'completed' })])
+    expect(await follow()).toEqual({ ok: true })
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2))
+    expect(spawn.mock.calls[1]?.[1]).toContain(thread)
+    complete(children[1]!)
+    await vi.waitFor(async () => {
       expect(await h.rows(A)).toEqual([expect.objectContaining({ outcome: 'completed' })])
-      expect(await follow()).toEqual({ ok: true })
-      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2))
-      expect(spawn.mock.calls[1]?.[1]).toContain(thread)
-      complete(children[1]!)
-      await vi.waitFor(async () => {
-        expect(await h.rows(A)).toEqual([expect.objectContaining({ outcome: 'completed' })])
-      })
-      expect(h.publications.filter(({ name }) => name === 'turn-end')).toHaveLength(2)
-    } else {
-      const error = history === 'missing' ? /No turn history was written/ : appendError.message
-      expect(await h.rows(A)).toEqual([
-        expect.objectContaining({ outcome: 'failed', error: expect.stringMatching(error) }),
-      ])
-      await expect(follow()).rejects.toThrow('That job has ended.')
-      await expect(h.call(A, 'agent.stop', { id })).rejects.toThrow(error)
-      expect(h.publications.filter(({ name }) => name === 'turn-end')).toHaveLength(0)
-      expect(spawn).toHaveBeenCalledOnce()
-    }
+    })
+    expect(h.publications.filter(({ name }) => name === 'turn-end')).toHaveLength(2)
+    if (platform === 'posix') await h.stop(A)
   } finally {
     for (const child of children) complete(child)
     await h.host.stopAll().catch(() => {})
@@ -253,16 +243,15 @@ it.each([
 })
 
 it.skipIf(process.platform === 'win32').each(['rejected', 'unavailable'] as const)(
-  'actual agent wiring: fails only the overlapping job whose snapshot is %s',
+  'actual agent wiring: leaves only the overlapping job whose snapshot is %s unrecorded',
   async (mode) => {
     const data = await mkdtemp(join(tmpdir(), 'holi-overlapping-job-history-'))
     const h = activationHosts(data)
     const { A } = h
     const root = h.roots[A]
     const history = turnLog.openTurnLog(root)
-    const original = new Error('fixture worktree snapshot rejected')
     const snapshot = vi.spyOn(worktree, 'worktreeEnd').mockResolvedValue('snapshot')
-    if (mode === 'rejected') snapshot.mockRejectedValueOnce(original)
+    if (mode === 'rejected') snapshot.mockRejectedValueOnce(new Error('fixture failure'))
     else snapshot.mockResolvedValueOnce(null)
     const children: ChildProcess[] = []
     const spawn = vi.spyOn(processApi, 'spawnOwnedProgram').mockImplementation(() => {
@@ -286,29 +275,24 @@ it.skipIf(process.platform === 'win32').each(['rejected', 'unavailable'] as cons
         expect(job).toMatchObject({ ok: true })
         return job.sessionId
       }
-      const failed = await start()
+      const unrecorded = await start()
       const next = await start()
       const last = await start()
-      const outcome = (id: string, expected: 'failed' | 'completed') =>
+      const finished = (id: string) =>
         vi.waitFor(async () => {
           expect((await h.rows(A)).find((row) => row.id === id)).toMatchObject({
-            outcome: expected,
+            outcome: 'completed',
           })
         })
 
       complete(children[0]!)
-      await outcome(failed, 'failed')
+      await finished(unrecorded)
       expect(await history.list()).toEqual([])
-      const stop = () => h.call(A, 'agent.stop', { id: failed })
-      const cause = await stop().catch((error: unknown) => error)
-      if (mode === 'rejected') expect(cause).toBe(original)
-      else
-        expect(cause).toMatchObject({ message: expect.stringMatching(/snapshot the working tree/) })
 
       complete(children[1]!)
-      await outcome(next, 'completed')
+      await finished(next)
       complete(children[2]!)
-      await outcome(last, 'completed')
+      await finished(last)
       expect(
         (await history.list()).map(({ sessionId, base, end, overlapped }) => [
           sessionId,
@@ -322,8 +306,8 @@ it.skipIf(process.platform === 'win32').each(['rejected', 'unavailable'] as cons
       ])
       expect(
         h.publications.filter(({ name }) => name === 'turn-end').map(({ payload }) => payload),
-      ).toEqual([expect.objectContaining({ id: next }), expect.objectContaining({ id: last })])
-      await expect(stop()).rejects.toBe(cause)
+      ).toEqual([unrecorded, next, last].map((id) => expect.objectContaining({ id })))
+      await h.stop(A)
     } finally {
       for (const child of children) complete(child)
       await h.host.stopAll().catch(() => {})
