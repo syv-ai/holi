@@ -684,6 +684,25 @@ describe('a meeting folder changed in the vault', () => {
     })
   })
 
+  it('has no assistant while the default agent is unknown, until one is started', async () => {
+    let known = false
+    const rig = await engineRig({
+      provider: async () => {
+        if (!known) throw new Error('Default unknown')
+        return 'pi'
+      },
+      launch: async () => ({ ok: true, sessionId: SCRIBE }),
+    })
+    const { meetingId, meeting } = await started(rig)
+    await until(() => meeting.scribeState === 'off')
+    expect(meeting.scribeRefused).toBe('Default unknown')
+    expect(meeting.scribeSessionId).toBeUndefined()
+    known = true
+    await rig.meetings.restartScribe(meetingId)
+    expect(meeting.scribeRefused).toBeUndefined()
+    expect(meeting.scribeSessionId).toBe(SCRIBE)
+  })
+
   it('deleted while a Pi assistant writes its topics stops that run too', async () => {
     const rig = await engineRig({
       provider: async () => 'pi',

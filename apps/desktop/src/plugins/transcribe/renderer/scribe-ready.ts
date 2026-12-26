@@ -28,6 +28,13 @@ export function useScribeReadiness(meeting: MeetingState): ScribeReadiness {
   )
   const withSession = (fixes: ScribeFix[]): ScribeFix[] =>
     session === undefined ? fixes : [...fixes, 'open-session']
+  if (meeting.scribeRefused !== undefined) {
+    return {
+      ready: false,
+      reason: `${meeting.scribeRefused} Then start the assistant.`,
+      fixes: ['settings', 'restart'],
+    }
+  }
   if (meeting.scribeUnsupported !== undefined) {
     return {
       ready: false,
