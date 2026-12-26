@@ -147,6 +147,7 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
     pausedPid > 0x7fffffff ||
     setup.policy !== pausedPid ||
     consent?.endpoint !== `http://127.0.0.1:${request.port}` ||
+    Object.hasOwn(consent, 'error') ||
     consent.outcome !== 'complete' ||
     consent.consentTraffic !== 'none' ||
     consent.consentRequestCount !== 0 ||

@@ -717,6 +717,16 @@ test('rejects malformed UTF-8 from the paused Claude setup child and preserves v
   }
 })
 
+test('rejects Claude setup completion records carrying an error field', () => {
+  for (const error of ['Consent refused', null, false, 0, '']) {
+    assert.throws(
+      () =>
+        validateProductionClaudeSetupReceipt(setupReceipt({ error }), consentRequest, pausedPid),
+      /setup receipt was not valid/,
+    )
+  }
+})
+
 test('rejects Claude setup process errors even with successful consent output', () => {
   const setup = setupReceipt()
   const validate = (result) =>
