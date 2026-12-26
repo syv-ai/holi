@@ -126,9 +126,10 @@ const interruptionReceipt = (path, theme, contextIndex) => {
     sessionId: 'session',
     terminalId: 'terminal',
   }
-  const native = { pid: 123, ppid: 1, pgid: 123, start: 'start-123', command: 'pi', alive: true }
+  const pid = 123 + contextIndex
+  const native = { pid, ppid: 1, pgid: pid, start: 'same-second', command: 'pi', alive: true }
   const launch = {
-    pid: 123,
+    pid,
     contextIndex,
     argv: [
       '-f',
@@ -216,6 +217,19 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
 
+test('allows Pi PID reuse across cases only with a different process start', () => {
+  const receipts = interruptionMatrix()
+  const { held, interrupted, recovery } = receipts[0]
+  const stages = [held, interrupted, recovery]
+  for (const stage of stages) {
+    stage.native = structuredClone(receipts[3].held.native)
+    stage.launch.pid = stage.native.pid
+  }
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  for (const stage of stages) stage.native.start = 'later'
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
 for (const increment of [-1, 0, 1, 2, 3, 4]) {
   test(`checks a Pi launch count change of ${increment} between interruption cases`, () => {
     const receipts = interruptionMatrix()
@@ -256,7 +270,7 @@ for (const [field, value] of [
 ]) {
   test(`rejects stable native Pi ${field} ${value} during interruption`, () => {
     const receipts = interruptionMatrix()
-    const { held, interrupted, recovery } = receipts[0]
+    const { held, interrupted, recovery } = receipts[1]
     for (const stage of [held, interrupted, recovery]) {
       stage.native[field] = value
       stage.launch.pid = stage.native.pid
