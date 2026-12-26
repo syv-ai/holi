@@ -88,8 +88,6 @@ const VERB_NAME = /^[a-z][a-z0-9-]*$/
 const isOneLine = (text: unknown, max: number): text is string =>
   typeof text === 'string' && text.trim() !== '' && !/\p{Cc}/u.test(text) && text.length <= max
 
-export const PLUGIN_COMMANDS_DIR = '.holi/state/commands.local.d'
-
 const RESERVED_COMMANDS = ['holi']
 
 const COMMAND_NAME = /^[a-z0-9][a-z0-9._-]*$/

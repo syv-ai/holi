@@ -124,7 +124,6 @@ export interface AgentProvider {
   notInstalled: string
   installed(): boolean
   configure(vault: VaultRef): Promise<{ dir: string } | null>
-  refresh?(vault: VaultRef): Promise<void>
   namesConversation?: boolean
   terminal(target: VaultCliTarget, opts?: TerminalOpts): TerminalCommand | null
   canResume?(command: TerminalCommand, cwd: string, conversationId: string): Promise<boolean>

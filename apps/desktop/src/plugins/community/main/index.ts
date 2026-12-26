@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { communityPluginsSignature } from '@holi/shared'
 import {
   installedInfos,
+  pluginCommandsDir,
   readVaultSettings,
   remoteUrl,
   type MainPlugin,
@@ -12,6 +13,7 @@ import hintBridge from '../shared/hint-bridge.js?asset&asarUnpack'
 import renderBridge from '../shared/render-source.js?asset&asarUnpack'
 import { createRenderDisplays } from './render-displays'
 import {
+  clearVaultCommands,
   COMMUNITY_NAMESPACES,
   communityCapabilities,
   createCommunityServers,
@@ -44,6 +46,7 @@ export const communityMain: MainPlugin = {
   activate(ctx) {
     const owner = communityOwner({ userData: ctx.userData })
     const { store, consent } = owner
+    const commandsDir = pluginCommandsDir(ctx.binDir())
     const checks = createChecks()
     let draining = false
     let beginDrain!: () => void
@@ -125,6 +128,7 @@ export const communityMain: MainPlugin = {
       firstPartyIds: () => installedInfos().map((p) => p.id),
       bridgeScript: () => hintBridge,
       renderBridgeScript: () => renderBridge,
+      commandsDir,
       scratch: join(pluginsDir(ctx.userData), '.staging'),
       checks,
       signal: attachment.signal,
@@ -172,7 +176,8 @@ export const communityMain: MainPlugin = {
         if (signal.aborted) return
         await seedRunningApps(ctx.root, { store, consent, signal, live: attachment.isLive })
         if (signal.aborted) return
-        await linkRunningCommands(ctx.root, { store, consent })
+        await clearVaultCommands(ctx.root, store, pluginsDir(ctx.userData))
+        await linkRunningCommands(ctx.root, { store, consent, commandsDir })
         if (!signal.aborted) ctx.emit(ctx.remote, 'commands', null)
       })
       if (signal.aborted) return
@@ -223,7 +228,9 @@ export const communityMain: MainPlugin = {
           agentDrain ?? delegation.close(),
           backgroundDrain ?? background!.dispose(),
         ])
-        const [unlinked] = await Promise.allSettled([unlinkWhenOff(ctx.root, installedInfos())])
+        const [unlinked] = await Promise.allSettled([
+          unlinkWhenOff(ctx.root, commandsDir, installedInfos()),
+        ])
         for (const proof of proofs) {
           if (proof.status !== 'rejected') continue
           if (unlinked?.status === 'rejected')

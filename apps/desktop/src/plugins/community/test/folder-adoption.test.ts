@@ -62,6 +62,7 @@ async function fixture() {
     emit() {},
     bridgeScript: () => null,
     scratch: join(root, 'scratch'),
+    commandsDir: join(root, 'plugin-commands'),
     checks: createChecks(),
     mutate: async (work) => work(),
     admit: (work) => {

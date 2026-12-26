@@ -57,6 +57,34 @@ describe('toolPath', () => {
   })
 })
 
+describe('plugin command folders on an inherited PATH', () => {
+  it.each([
+    [
+      'linux',
+      [
+        '/v/my vault/.holi/state/commands.local.d',
+        '/v/.holi/state/commands.local.d/',
+        '/data/vault-cli/61/62/plugin-commands',
+      ],
+      ['/usr/bin', '/work/plugin-commands', '/work/commands.local.d'],
+    ],
+    [
+      'win32',
+      [
+        'C:\\Users\\Ada Holm\\v\\.holi\\state\\commands.local.d',
+        'C:\\data\\vault-cli\\61\\62\\plugin-commands\\',
+      ],
+      ['C:\\Tools', 'C:\\work\\plugin-commands'],
+    ],
+  ] as const)('are left out on %s, and nothing else is', (platform, folders, others) => {
+    const env = { PATH: [...folders, ...others].join(delimiterFor(platform)), HOME: '/h' }
+    expect(readPath(env, platform).split(delimiterFor(platform))).toEqual([...others])
+    const tools = toolPath(env, platform).split(delimiterFor(platform))
+    expect(tools).toEqual(expect.arrayContaining([...others]))
+    for (const folder of folders) expect(tools).not.toContain(folder)
+  })
+})
+
 describe('PATH keys', () => {
   it('names the key an Explorer launch has, and PATH when there is none', () => {
     expect(pathKey({ Path: 'x' }, 'win32')).toBe('Path')

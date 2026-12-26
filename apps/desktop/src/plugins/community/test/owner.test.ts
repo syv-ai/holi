@@ -138,6 +138,7 @@ describe('community installation owner', () => {
           userData,
           root: vault,
           remote: `owner/production-test-${index}`,
+          binDir: () => join(userData, `production-test-${index}`, 'bin'),
           githubToken: null,
           register: () => () => {},
           hear: () => () => {},

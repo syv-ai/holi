@@ -86,10 +86,22 @@ run the plugin's own tools; it only reads, so it is allowed without asking.
 
 **Commands for the vault's agent.** A manifest's `bin` maps command names to executable files in
 the plugin (`{"dashctl": "bin/dashctl"}`), so a skill can say "run `dashctl`" rather than spell out
-where the plugin lives. While the plugin runs in a vault, each is linked into
-`.holi/state/commands.local.d/`, and the agent's `PATH` ends with that folder: last, after the
+where the plugin lives. While the plugin runs in a vault, each is linked into that vault's
+`plugin-commands` folder in Holi's own data folder on this machine, beside the vault's `holi`
+command (`pluginCommandsDir`). A plugin's commands are this machine's, not the vault's
+([ADR 0091](../adr/0091-plugin-commands-live-in-holis-data-folder.md)). Two vaults never share the
+folder, so a plugin that runs in one adds nothing to the other.
+
+The `PATH` of the vault's Claude Code sessions, in a terminal and in the background, ends with that
+folder: last, after the
 machine's own, so a plugin adds a command but never stands in for one the machine has, and never
-for `holi`, which no plugin may name. A name already on the agent's `PATH`, or already taken by
+for `holi`, which no plugin may name. Codex, Pi, other agents, Claude's jobs without tools and the
+terminal panel do not get it, and neither does an agent started outside Holi; there
+`holi community path <id>` still says where a running plugin is while Holi runs. A plugin commands
+folder that Holi itself inherited on its `PATH`, of any vault, is left out of every environment it
+builds (`readPath`).
+
+A name already on the agent's `PATH`, or already taken by
 another running plugin (the first by id keeps it), is refused rather than linked unreached; the
 plugin's row in the settings tab says so, as the last rebuild left it, and so does the consent
 dialog when its setup finishes.
@@ -101,17 +113,20 @@ vault opens, when setup finishes, on install, pin, unpin and remove, and wheneve
 plugins settings change on disk (the settings tab's own write, a pull, a hand edit), which main
 hears through the vault's snapshots (`onSnapshot` on a plugin's context), window or not; turning the
 community plugin itself off empties it. A rebuild that fails is logged and never fails the step that
-asked for it, and the row says so. When `.holi/state` or `.holi` is a link, the folder is not
-rebuilt or emptied, the row says why, and the folder leaves the agent's `PATH`, both in the
-environment Holi starts a session with and in the vault's Claude Code settings, which the next vault
-snapshot brings up to date. New sessions start without it. A
-link at the folder's own path stays off the `PATH` too, until the next rebuild puts a real folder
-in its place. So nothing stale stays callable while the vault is open; while it
+asked for it, and the row says so. So nothing stale stays callable while the vault is open; while it
 is closed, the folder stays as Holi left it. Its path never changes, so a running session sees the
-change at once. It reaches a
-session through its supervisor's environment, as `holi` does, so a supervisor started before this
-Holi learns it at its next start. The consent dialog lists the commands; a call to one still asks
+change at once. A session gets the folder from the environment Holi starts it with and from the
+`PATH` in the vault's Claude Code settings (`userData/agent-config`), which every opening of the
+vault writes again. The consent dialog lists the commands; a call to one still asks
 for permission like any other command, until the person allows it.
+
+Earlier versions kept the links in the vault, in `.holi/state/commands.local.d/`. Holi no longer
+uses that folder. When the vault opens with community plugins on, and at each later refresh, it
+removes the links there that it made itself (into its own plugin store, or to exactly the command
+file of a plugin installed from a folder) and then the folder if it is empty
+(`removeVaultCommands`). Anything else stays, and a linked folder is not entered. A session that was
+already running when Holi was updated can therefore lose the plugin commands until it is started
+again.
 
 **Verbs through `holi plugin`.** A manifest's `cli` gives Holi's own command a plugin's verbs, so a
 person types what the agent does, with named flags in any order:
@@ -452,7 +467,7 @@ See [ADR 0008](../adr/0008-community-plugin-agent-delegation.md) for the trust a
 ## Code
 
 - `packages/shared/src/community-plugin.ts`: the manifest and pin grammar, `opensPath`,
-  `pluginServerOrigin`, `PLUGIN_COMMANDS_DIR`.
+  `pluginServerOrigin`.
 - `apps/desktop/src/plugins/community/main/`: the install store, fetch, the topic search, setup,
   consent, the readiness checks (`checks.ts`), the supervisor, the agent's commands (`commands.ts`),
   the verbs of `holi plugin` (`verbs.ts`) and the `community.*` and `plugin.run` capabilities.

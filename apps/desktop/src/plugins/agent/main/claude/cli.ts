@@ -1,11 +1,10 @@
 import { join } from 'node:path'
-import { PLUGIN_COMMANDS_DIR, vaultRelPath } from '@holi/shared'
 import {
   delimiterFor,
   execProgram,
-  isLinkedSync,
   isRunnable,
   nodeFallbackDir,
+  pluginCommandsDir,
   resolveBin,
   toolPath,
   UnconfirmedOwnedProgramError,
@@ -196,17 +195,11 @@ function promptArgs(prompt: string | undefined): string[] {
   return prompt ? ['--', prompt] : []
 }
 
-export function pluginCommandsDir(root: string): string | null {
-  return isLinkedSync(root, vaultRelPath(PLUGIN_COMMANDS_DIR))
-    ? null
-    : join(root, PLUGIN_COMMANDS_DIR)
-}
-
 function cliEnv(base: NodeJS.ProcessEnv, target: VaultCliTarget): Record<string, string> {
   return buildAgentEnv(base, {
     configDir: target.configDir,
     binDir: target.binDir,
-    commandsDir: pluginCommandsDir(target.root),
+    commandsDir: target.binDir === null ? null : pluginCommandsDir(target.binDir),
   })
 }
 

@@ -1,10 +1,10 @@
 import { dirname } from 'node:path'
+import { pluginCommandsDir } from '../../../../main/plugin-api'
 import type { BackgroundProvider } from '../provider'
 import {
   buildAgentEnv,
   createClaudeCli,
   NOT_INSTALLED,
-  pluginCommandsDir,
   resolveClaudeBin,
   terminalCommand,
 } from './cli'
@@ -31,14 +31,14 @@ export interface ClaudeProviderDeps {
 
 export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
   const resolveBin = deps.resolveBin ?? (() => resolveClaudeBin())
-  const configs = new Map<string, { dir: string; commandsDir: string | null }>()
-  const provider: BackgroundProvider = {
+  const configs = new Map<string, string>()
+  return {
     id: 'claude',
     label: 'Claude Code',
     notInstalled: NOT_INSTALLED,
     installed: () => resolveBin() !== null,
     configure: async ({ remote, root }) => {
-      const commandsDir = pluginCommandsDir(root)
+      const binDir = dirname(deps.holiBin())
       const config = await resolveVaultAgentConfig({
         trustWorkspace: resolveBin() !== null,
         userDataDir: deps.userData,
@@ -49,19 +49,14 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
           HOLI_BIN: deps.holiBin(),
           PATH: Object.entries(
             buildAgentEnv(process.env, {
-              binDir: dirname(deps.holiBin()),
-              commandsDir,
+              binDir,
+              commandsDir: pluginCommandsDir(binDir),
             }),
           ).find(([key]) => key.toUpperCase() === 'PATH')![1],
         },
       })
-      configs.set(root, { dir: config.dir, commandsDir })
+      configs.set(root, config.dir)
       return config
-    },
-    refresh: async (vault) => {
-      const config = configs.get(vault.root)
-      if (config === undefined || config.commandsDir === pluginCommandsDir(vault.root)) return
-      await provider.configure(vault)
     },
     terminal: (target, opts = {}) =>
       terminalCommand(target, opts.attach, resolveBin, opts.fork, opts.login),
@@ -71,7 +66,7 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
       documentContext: true,
       jobs: {
         command(run) {
-          const configDir = configs.get(run.root)?.dir
+          const configDir = configs.get(run.root)
           if (configDir === undefined) throw new Error('The Claude vault is not configured.')
           return claudeJobCommand(resolveBin(), run, configDir)
         },
@@ -90,5 +85,4 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
       status: { contextPercent: readContextPercent, model: readModelName },
     },
   }
-  return provider
 }

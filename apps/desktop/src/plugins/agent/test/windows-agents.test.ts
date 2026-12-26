@@ -27,7 +27,7 @@ describe('the agent environment on Windows', () => {
   const env = buildAgentEnv(EXPLORER, {
     platform: 'win32',
     binDir: 'C:\\holi\\bin',
-    commandsDir: 'C:\\vault\\.holi\\commands',
+    commandsDir: 'C:\\holi\\plugin-commands',
   })
 
   it('has one PATH key, the one the launch had', () => {
@@ -39,7 +39,7 @@ describe('the agent environment on Windows', () => {
     expect(dirs[0]).toBe('C:\\holi\\bin')
     expect(dirs).toContain('C:\\Users\\ada\\AppData\\Roaming\\npm')
     expect(dirs.indexOf('C:\\Windows\\system32')).toBe(1)
-    expect(dirs.slice(-2)).toEqual(['C:\\holi\\bin\\fallback', 'C:\\vault\\.holi\\commands'])
+    expect(dirs.slice(-2)).toEqual(['C:\\holi\\bin\\fallback', 'C:\\holi\\plugin-commands'])
     expect(dirs.filter((dir) => dir === 'C:\\Users\\ada\\AppData\\Roaming\\npm')).toHaveLength(1)
   })
 

@@ -236,7 +236,16 @@ export {
   type JsonFileStore,
 } from './json-file-store'
 export { startMachineClock, type MachineClock } from './machine-clock'
-export { delimiterFor, isRunnable, nodeFallbackDir, resolveBin, toolPath, withPath } from './bin'
+export {
+  delimiterFor,
+  isRunnable,
+  nodeFallbackDir,
+  pluginCommandsDir,
+  resolveBin,
+  toolPath,
+  VAULT_PLUGIN_COMMANDS_DIR,
+  withPath,
+} from './bin'
 export { execProgram, spawnProgram } from './launch'
 export { spawnOwnedProgram, ownedProcessDrain } from './owned-process'
 export { preparePosixLaunch, type PosixLaunch } from './posix-launch-lease'
@@ -272,7 +281,6 @@ export { gitignoreWith } from './vault/seed/core'
 export {
   absPathFor,
   isLinked,
-  isLinkedSync,
   listFiles,
   lockPath,
   pruneEmptiedFolder,
@@ -285,7 +293,6 @@ export {
 } from './vault/vault-files'
 export {
   appendStateFile,
-  changeStateFolder,
   stateFileStore,
   writeStateFile,
   type StateFileStore,

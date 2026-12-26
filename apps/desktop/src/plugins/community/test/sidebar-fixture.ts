@@ -71,6 +71,7 @@ export async function sidebarFixture(
       userData,
       root,
       remote,
+      binDir: () => join(userData, remote, 'bin'),
       githubToken: null,
       activationSignal: controller.signal,
       register: (_names: unknown, value: CapabilityTable) => {

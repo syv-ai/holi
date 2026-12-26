@@ -31,6 +31,7 @@ type InstallDeps = Pick<
   | 'firstPartyIds'
   | 'emit'
   | 'scratch'
+  | 'commandsDir'
   | 'checks'
   | 'mutate'
   | 'admit'

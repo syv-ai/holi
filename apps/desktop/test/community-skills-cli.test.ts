@@ -152,6 +152,7 @@ async function setup() {
     emit() {},
     bridgeScript: () => null,
     scratch: join(root, 'scratch'),
+    commandsDir: join(root, 'plugin-commands'),
     checks: createChecks(),
     mutate: async (work) => work(),
   }) as Record<string, AnyCapability>

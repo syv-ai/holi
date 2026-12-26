@@ -15,7 +15,7 @@ import {
 } from 'node:fs/promises'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import type { CapabilityContext } from '../../../main/plugin-api'
 import { createCapabilityRegistry } from '../../../main/capabilities/registry'
@@ -24,7 +24,6 @@ import { noCoreServices } from '../../../main/capabilities/services'
 import { installHoliCli } from '../../../main/bridge/cli'
 import { publishCliEndpoint } from '../../../main/bridge/cli-endpoint'
 import { createBridgeServer } from '../../../main/bridge/server'
-import { PLUGIN_COMMANDS_DIR } from '@holi/shared'
 import {
   COMMUNITY_NAMESPACES,
   communityCapabilities,
@@ -66,6 +65,7 @@ let dir: string
 let repoDir: string
 let vault: string
 let userData: string
+let commandsDir: string
 
 async function makeRepo(serveArgs: string[] = []) {
   repoDir = join(dir, 'prezzi')
@@ -120,6 +120,7 @@ function setup(firstPort = 3940) {
     emit: (_remote: string, name: string, payload: unknown) => events.push({ name, payload }),
     bridgeScript: () => null,
     scratch: join(userData, 'plugins', '.staging'),
+    commandsDir,
     checks: createChecks(),
     mutate: async <T>(work: () => Promise<T>) => work(),
     searchPath: () => '',
@@ -155,6 +156,7 @@ beforeEach(async () => {
   dir = await realpath(await mkdtemp(join(tmpdir(), 'holi-community-')))
   vault = join(dir, 'vault')
   userData = join(dir, 'userData')
+  commandsDir = join(userData, 'vault', 'plugin-commands')
   await mkdir(join(vault, 'decks/q4'), { recursive: true })
   await writeFile(join(vault, 'decks/q4/slides.md'), '# Q4\n')
 })
@@ -747,7 +749,7 @@ describe('commands', () => {
     await plugins(true)
     const row = await call('community.install', { repo: 'syv-ai/dash', path: '', version: '0.1.0' })
     expect(row).toMatchObject({ bin: ['dashctl'], serve: null })
-    const link = join(vault, PLUGIN_COMMANDS_DIR, 'dashctl')
+    const link = join(commandsDir, 'dashctl')
 
     expect(await linkRunningCommands(vault, deps)).toEqual({ linked: [], refused: [] })
     expect(existsSync(link)).toBe(false)
@@ -766,17 +768,17 @@ describe('commands', () => {
   })
 
   test('the community plugin stopping takes the commands away only when it is off', async () => {
-    const folder = join(vault, PLUGIN_COMMANDS_DIR)
+    const folder = commandsDir
     await mkdir(folder, { recursive: true })
     await writeFile(join(folder, 'dashctl'), '')
     await mkdir(join(vault, '.holi/settings'), { recursive: true })
     const settings = (on: boolean) =>
       writeFile(join(vault, '.holi/settings/plugins.yaml'), `plugins:\n  community: ${on}\n`)
     await settings(true)
-    await unlinkWhenOff(vault, [AGENT_INFO, COMMUNITY_INFO])
+    await unlinkWhenOff(vault, commandsDir, [AGENT_INFO, COMMUNITY_INFO])
     expect(existsSync(join(folder, 'dashctl'))).toBe(true)
     await settings(false)
-    await unlinkWhenOff(vault, [AGENT_INFO, COMMUNITY_INFO])
+    await unlinkWhenOff(vault, commandsDir, [AGENT_INFO, COMMUNITY_INFO])
     expect(existsSync(join(folder, 'dashctl'))).toBe(false)
   })
 
@@ -809,8 +811,8 @@ describe('commands', () => {
       commit: (row.install as { commit: string }).commit,
     })
     expect(await call('community.setup', { id: 'dash' })).toBe(true)
-    await rm(join(vault, '.holi/state'), { recursive: true, force: true })
-    await writeFile(join(vault, '.holi/state'), '')
+    await rm(dirname(commandsDir), { recursive: true, force: true })
+    await writeFile(dirname(commandsDir), '')
     await expect(call('community.pin', { id: 'dash' })).resolves.toBeUndefined()
     expect((await linkRunningCommands(vault, deps)).error).toBeTruthy()
     const [listed] = await call('community.list')

@@ -125,6 +125,7 @@ async function fixture() {
     bridgeScript: () => null,
     renderBridgeScript: () => fileURLToPath(new URL('../shared/render-source.js', import.meta.url)),
     scratch: folder,
+    commandsDir: join(folder, 'plugin-commands'),
     git: { url: () => '', token: () => null },
     token: () => null,
     firstPartyIds: () => [],

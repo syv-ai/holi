@@ -13,15 +13,10 @@ import { createServer, Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import {
-  emptyVaultSnapshot,
-  pluginPinPath,
-  PLUGIN_COMMANDS_DIR,
-  PLUGINS_FILE,
-  PLUGINS_LOCAL_FILE,
-} from '@holi/shared'
+import { emptyVaultSnapshot, pluginPinPath, PLUGINS_FILE, PLUGINS_LOCAL_FILE } from '@holi/shared'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
+  pluginCommandsDir,
   readVaultSettings,
   spawnOwnedProgram,
   UnconfirmedOwnedProgramError,
@@ -422,6 +417,7 @@ async function installation(command: 'setup' | 'check') {
       ...owner,
       checks,
       scratch: dir,
+      commandsDir: join(dir, 'plugin-commands'),
       context: { root, remote: 'owner/vault' },
       signal: attachment.signal,
       live: attachment.isLive,
@@ -596,6 +592,7 @@ async function ownedVault(userData: string, name: string, ids: string[]) {
     userData,
     root,
     remote,
+    binDir: () => join(userData, remote, 'bin'),
     githubToken: () => null,
     register: (namespaces: readonly string[], caps: CapabilityTable) => {
       unregister = registry.register(namespaces, caps, 'community', remote)
@@ -1368,7 +1365,7 @@ async function coreHostedCommunity(userData: string) {
       throw new Error('unexpected app door')
     },
     route: idle,
-    binDir: () => '',
+    binDir: (remote) => join(userData, remote, 'bin'),
     githubToken: () => null,
     frameOrigin: idle,
     notify: () => false,
@@ -1851,7 +1848,8 @@ test.each(['unlink succeeds', 'unlink rejects'] as const)(
     const original = childFor({ pipes: false })
     const a = await ownedVault(userData, 'a', ['broken'])
     await original.spawned
-    const link = join(a.root, PLUGIN_COMMANDS_DIR, command)
+    const commandsDir = pluginCommandsDir(join(userData, 'owner/a', 'bin'))
+    const link = join(commandsDir, command)
     expect(await readlink(link)).toBe(await realpath(executable))
     await writeFile(join(a.root, PLUGINS_FILE), 'plugins:\n  community: false\n  broken: true\n')
     const unlinking = vi.spyOn(community, 'unlinkWhenOff')
@@ -1877,7 +1875,7 @@ test.each(['unlink succeeds', 'unlink rejects'] as const)(
     const failure = proofFailure()
     original.proof.reject(failure)
     await expect(closing).rejects.toBe(failure)
-    expect(unlinking).toHaveBeenCalledExactlyOnceWith(a.root, expect.any(Array))
+    expect(unlinking).toHaveBeenCalledExactlyOnceWith(a.root, commandsDir, expect.any(Array))
     if (unlink === 'unlink succeeds') {
       await expect(readlink(link)).rejects.toMatchObject({ code: 'ENOENT' })
     } else {

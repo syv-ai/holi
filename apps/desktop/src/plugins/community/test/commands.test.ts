@@ -1,13 +1,29 @@
 import { existsSync } from 'node:fs'
-import { chmod, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { PLUGIN_COMMANDS_DIR } from '@holi/shared'
-import { linkCommands, unlinkCommands, type PluginCommands } from '../main/commands'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { VAULT_PLUGIN_COMMANDS_DIR } from '../../../main/plugin-api'
+import {
+  linkCommands,
+  removeVaultCommands,
+  unlinkCommands,
+  type PluginCommands,
+} from '../main/commands'
 
 let dir: string
 let vault: string
+let commands: string
 
 async function plugin(id: string, files: Record<string, number>): Promise<string> {
   const codeDir = join(dir, 'plugins', id)
@@ -19,11 +35,12 @@ async function plugin(id: string, files: Record<string, number>): Promise<string
   return codeDir
 }
 
-const linked = () => readdir(join(vault, PLUGIN_COMMANDS_DIR)).then((names) => names.sort())
+const linked = () => readdir(commands).then((names) => names.sort())
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'holi-commands-'))
   vault = join(dir, 'vault')
+  commands = join(dir, 'data of ada', 'plugin-commands')
   await mkdir(vault)
 })
 
@@ -38,6 +55,7 @@ describe('linkCommands', () => {
     expect(
       await linkCommands(
         vault,
+        commands,
         [
           { id: 'dash', bin: { dashctl: 'bin/dashctl' }, codeDir: dash },
           { id: 'gh', bin: { ghx: 'tool.sh' }, codeDir: gh },
@@ -47,11 +65,11 @@ describe('linkCommands', () => {
     ).toEqual({ linked: ['dashctl', 'ghx'], refused: [] })
     expect(await linked()).toEqual(['dashctl', 'ghx'])
 
-    await linkCommands(vault, [{ id: 'gh', bin: { ghx: 'tool.sh' }, codeDir: gh }], '')
+    await linkCommands(vault, commands, [{ id: 'gh', bin: { ghx: 'tool.sh' }, codeDir: gh }], '')
     expect(await linked()).toEqual(['ghx'])
-    await linkCommands(vault, [], '')
+    await linkCommands(vault, commands, [], '')
     expect(await linked()).toEqual([])
-    expect(existsSync(join(vault, `${PLUGIN_COMMANDS_DIR}.next`))).toBe(false)
+    expect(existsSync(`${commands}.next`)).toBe(false)
   })
 
   test('refuses a name the machine already has on PATH, not shadowing it', async () => {
@@ -62,6 +80,7 @@ describe('linkCommands', () => {
     const dash = await plugin('dash', { 'bin/dashctl': 0o755 })
     const result = await linkCommands(
       vault,
+      commands,
       [{ id: 'dash', bin: { dashctl: 'bin/dashctl' }, codeDir: dash }],
       `/nowhere:${machineBin}`,
     )
@@ -80,6 +99,7 @@ describe('linkCommands', () => {
     const b = await plugin('beta', { x: 0o755 })
     const result = await linkCommands(
       vault,
+      commands,
       [
         { id: 'beta', bin: { tool: 'x' }, codeDir: b },
         { id: 'alpha', bin: { tool: 'x' }, codeDir: a },
@@ -99,6 +119,7 @@ describe('linkCommands', () => {
     await symlink(join(dir, 'outside'), join(codeDir, 'bin/escape'))
     const result = await linkCommands(
       vault,
+      commands,
       [
         {
           id: 'dash',
@@ -121,6 +142,7 @@ describe('linkCommands', () => {
     const gone = join(dir, 'plugins', 'gone')
     const result = await linkCommands(
       vault,
+      commands,
       [
         { id: 'gone', bin: { dashctl: 'bin/dashctl' }, codeDir: gone },
         { id: 'gh', bin: { ghx: 'tool.sh' }, codeDir: gh },
@@ -148,64 +170,87 @@ describe('linkCommands', () => {
       ],
     ]
     const results = await Promise.all(
-      [...sets, ...sets].map((plugins) => linkCommands(vault, plugins, '')),
+      [...sets, ...sets].map((plugins) => linkCommands(vault, commands, plugins, '')),
     )
     expect(results.at(-1)).toEqual({ linked: ['one', 'two'], refused: [] })
     expect(await linked()).toEqual(['one', 'two'])
-    expect(existsSync(join(vault, `${PLUGIN_COMMANDS_DIR}.next`))).toBe(false)
+    expect(existsSync(`${commands}.next`)).toBe(false)
   })
 
   test('reads what runs when its turn comes', async () => {
     const a = await plugin('alpha', { x: 0o755 })
     let running = [{ id: 'alpha', bin: { one: 'x' }, codeDir: a }]
-    const first = linkCommands(vault, running, '')
-    const second = linkCommands(vault, async () => running, '')
+    const first = linkCommands(vault, commands, running, '')
+    const second = linkCommands(vault, commands, async () => running, '')
     running = []
     await first
     expect(await second).toEqual({ linked: [], refused: [] })
   })
 
-  test
-    .skipIf(process.platform === 'win32')
-    .each([dirname(PLUGIN_COMMANDS_DIR), dirname(dirname(PLUGIN_COMMANDS_DIR))])(
-    'leaves a linked %s as it is, and says so',
-    async (folder) => {
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-      const a = await plugin('alpha', { x: 0o755 })
-      const elsewhere = join(dir, 'elsewhere')
-      const target = join(elsewhere, PLUGIN_COMMANDS_DIR.slice(folder.length + 1))
-      await mkdir(target, { recursive: true })
-      await writeFile(join(target, 'kept'), '')
-      await mkdir(dirname(join(vault, folder)), { recursive: true })
-      await symlink(elsewhere, join(vault, folder))
-      const link = () => linkCommands(vault, [{ id: 'alpha', bin: { one: 'x' }, codeDir: a }], '')
-      expect(await link()).toMatchObject({ linked: [], error: expect.any(String) })
-      await link()
-      await unlinkCommands(vault)
-      expect(await readdir(target)).toEqual(['kept'])
-      expect(await readdir(dirname(target))).toHaveLength(1)
-      expect(errors).toHaveBeenCalledTimes(1)
-      errors.mockRestore()
-    },
-  )
-
-  test.skipIf(process.platform === 'win32')('puts its own folder in place of a link', async () => {
-    const a = await plugin('alpha', { x: 0o755 })
-    const elsewhere = join(dir, 'elsewhere')
-    await mkdir(elsewhere)
-    await writeFile(join(elsewhere, 'kept'), '')
-    await mkdir(join(vault, dirname(PLUGIN_COMMANDS_DIR)), { recursive: true })
-    await symlink(elsewhere, join(vault, PLUGIN_COMMANDS_DIR))
-    await linkCommands(vault, [{ id: 'alpha', bin: { one: 'x' }, codeDir: a }], '')
-    expect((await lstat(join(vault, PLUGIN_COMMANDS_DIR))).isDirectory()).toBe(true)
-    expect(await linked()).toEqual(['one'])
-    expect(await readdir(elsewhere)).toEqual(['kept'])
-  })
-
   test('takes every command away when the community plugin is off', async () => {
     const a = await plugin('alpha', { x: 0o755 })
-    await linkCommands(vault, [{ id: 'alpha', bin: { one: 'x' }, codeDir: a }], '')
-    await unlinkCommands(vault)
+    await linkCommands(vault, commands, [{ id: 'alpha', bin: { one: 'x' }, codeDir: a }], '')
+    await unlinkCommands(vault, commands)
     expect(await linked()).toEqual([])
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('removeVaultCommands', () => {
+  const old = (name = '') => join(vault, VAULT_PLUGIN_COMMANDS_DIR, name)
+  const store = () => join(dir, 'plugins')
+
+  test('removes the links Holi made, and the folder once it is empty', async () => {
+    const release = await plugin('dash/abc', { 'bin/dashctl': 0o755 })
+    const folder = join(dir, 'my checkout')
+    await mkdir(folder)
+    await writeFile(join(folder, 'tool.sh'), '#!/bin/sh\n', { mode: 0o755 })
+    await mkdir(old(), { recursive: true })
+    await symlink(join(release, 'bin/dashctl'), old('dashctl'))
+    await symlink(join(store(), 'gone/abc/x'), old('gone'))
+    await symlink(await realpath(join(folder, 'tool.sh')), old('ghx'))
+    await removeVaultCommands(vault, store(), async () => [
+      { id: 'gh', bin: { ghx: 'tool.sh' }, codeDir: folder },
+    ])
+    expect(existsSync(old())).toBe(false)
+    expect(existsSync(join(release, 'bin/dashctl'))).toBe(true)
+    expect(existsSync(join(folder, 'tool.sh'))).toBe(true)
+  })
+
+  test('leaves everything it does not recognise', async () => {
+    const release = await plugin('dash/abc', { 'bin/dashctl': 0o755 })
+    const folder = await plugin('../checkout', { 'tool.sh': 0o755 })
+    await mkdir(old('folder'), { recursive: true })
+    await writeFile(old('script'), 'mine')
+    await symlink(join(folder, 'tool.sh'), old('renamed'))
+    await symlink(join(store(), '../checkout/tool.sh'), old('elsewhere'))
+    await symlink(`${store()}/../checkout/tool.sh`, old('dotted'))
+    await symlink(join(release, 'bin/dashctl'), old('dashctl'))
+    await removeVaultCommands(vault, store(), async () => [
+      { id: 'gh', bin: { ghx: 'tool.sh' }, codeDir: folder },
+    ])
+    expect((await readdir(old())).sort()).toEqual([
+      'dotted',
+      'elsewhere',
+      'folder',
+      'renamed',
+      'script',
+    ])
+  })
+
+  test.each([
+    VAULT_PLUGIN_COMMANDS_DIR,
+    dirname(VAULT_PLUGIN_COMMANDS_DIR),
+    dirname(dirname(VAULT_PLUGIN_COMMANDS_DIR)),
+  ])('leaves a linked %s and what it leads to', async (linkedFolder) => {
+    const release = await plugin('dash/abc', { 'bin/dashctl': 0o755 })
+    const elsewhere = join(dir, 'elsewhere')
+    const target = join(elsewhere, VAULT_PLUGIN_COMMANDS_DIR.slice(linkedFolder.length))
+    await mkdir(target, { recursive: true })
+    await symlink(join(release, 'bin/dashctl'), join(target, 'dashctl'))
+    await mkdir(dirname(join(vault, linkedFolder)), { recursive: true })
+    await symlink(elsewhere, join(vault, linkedFolder))
+    await removeVaultCommands(vault, store(), async () => [])
+    expect(await readdir(target)).toEqual(['dashctl'])
+    expect((await lstat(join(vault, linkedFolder))).isSymbolicLink()).toBe(true)
   })
 })

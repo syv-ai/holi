@@ -70,6 +70,7 @@ async function main() {
     emit: () => undefined,
     bridgeScript: () => bridgeAsset,
     scratch: join(userData, 'plugins/.staging'),
+    commandsDir: join(userData, 'plugin-commands'),
     checks,
     mutate: async <T>(work: () => Promise<T>) => work(),
     searchPath: () => '',

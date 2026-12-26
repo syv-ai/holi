@@ -1,10 +1,10 @@
 import { A, B, adapters, harness, rig, tempDirectory, waitForFile } from './activation-fixture'
-import { chmod, mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
-import { basename, delimiter, dirname, join } from 'node:path'
+import { chmod, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { basename, delimiter, join } from 'node:path'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { emptyVaultSnapshot, PLUGIN_COMMANDS_DIR } from '@holi/shared'
+import { pluginCommandsDir, VAULT_PLUGIN_COMMANDS_DIR } from '../../../main/plugin-api'
 import { claudeProvider } from '../main/claude/index'
 import { PRESETS } from '../main/harness/record'
 
@@ -25,15 +25,22 @@ async function ownedDirectory(prefix: string) {
 function hostileInheritedEnv(userData: string) {
   vi.stubEnv(
     'PATH',
-    [join(userData, 'wrong-bin'), process.env.PATH].filter(Boolean).join(delimiter),
+    [
+      join(userData, 'wrong-bin'),
+      join(userData, 'other vault', VAULT_PLUGIN_COMMANDS_DIR),
+      join(userData, 'vault-cli', '61', '62', 'plugin-commands'),
+      process.env.PATH,
+    ]
+      .filter(Boolean)
+      .join(delimiter),
   )
   vi.stubEnv('HOLI_BIN', join(userData, 'wrong-bin', 'holi'))
 }
 
 async function fixture() {
   const userData = await ownedDirectory('holi-launch-binding-')
-  const bins = { [A]: join(userData, 'commands-a'), [B]: join(userData, 'commands-b') }
-  for (const bin of Object.values(bins)) await mkdir(bin)
+  const bins = { [A]: join(userData, 'vault a', 'bin-a'), [B]: join(userData, 'vault b', 'bin-b') }
+  for (const bin of Object.values(bins)) await mkdir(bin, { recursive: true })
   const result = await rig(userData, undefined, true, {
     retainedContexts: true,
     context: (ctx) => {
@@ -47,7 +54,16 @@ async function fixture() {
 function binding(env: Record<string, string>, bin: string) {
   expect(env.HOLI_BIN).toBe(join(bin, 'holi'))
   const path = Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1]
-  expect(path?.split(delimiter)[0]).toBe(bin)
+  const dirs = path!.split(delimiter)
+  expect(dirs[0]).toBe(bin)
+  expect(dirs.filter((dir) => dir.endsWith(VAULT_PLUGIN_COMMANDS_DIR))).toEqual([])
+  const commands = dirs.filter((dir) => dir.endsWith('plugin-commands'))
+  expect(commands.every((dir) => dir === pluginCommandsDir(bin) && dir === dirs.at(-1))).toBe(true)
+}
+
+function noPluginCommands(env: Record<string, string>) {
+  const dirs = env.PATH!.split(delimiter)
+  expect(dirs.filter((dir) => /(commands\.local\.d|plugin-commands)$/.test(dir))).toEqual([])
 }
 
 it('binds retained activation terminals and regenerated background settings after presets', async () => {
@@ -129,6 +145,7 @@ it('binds retained activation terminals and regenerated background settings afte
       ).toMatchObject({ ok: true })
       const fencedEnv = adapters.pty.at(-1)!.env
       expect(fencedEnv.HOLI_BIN).toBeUndefined()
+      noPluginCommands(fencedEnv)
       for (const bin of Object.values(bins)) {
         expect(fencedEnv.PATH?.split(delimiter)).not.toContain(bin)
       }
@@ -262,6 +279,7 @@ if (!rpc) {
         )
         if (kind === 'job') {
           expect(captured.env.HOLI_BIN).toBeUndefined()
+          noPluginCommands(captured.env)
           expect(captured.env.HOLI_AGENT_SESSION).toBeUndefined()
           for (const bin of Object.values(bins)) {
             expect(captured.env.PATH?.split(delimiter)).not.toContain(bin)
@@ -292,10 +310,11 @@ it.skipIf(process.platform === 'win32')(
   async () => {
     const userData = await ownedDirectory('holi-claude-settings-path-')
     const root = join(userData, 'vault')
-    const bin = join(userData, 'own-bin')
-    const commands = join(root, PLUGIN_COMMANDS_DIR)
-    await mkdir(bin)
+    const bin = join(userData, 'own vault', 'bin')
+    const commands = pluginCommandsDir(bin)
+    await mkdir(bin, { recursive: true })
     await mkdir(commands, { recursive: true })
+    await mkdir(root)
     await writeFile(join(bin, 'holi'), '#!/bin/sh\nprintf "own-vault"\n', { mode: 0o755 })
     await writeFile(join(commands, 'community-probe'), '#!/bin/sh\nprintf "community"\n', {
       mode: 0o755,
@@ -324,7 +343,9 @@ it.skipIf(process.platform === 'win32')(
       if (attempt === 0) {
         await writeFile(
           settingsPath,
-          JSON.stringify({ env: { PATH: '/stale', HOLI_BIN: '/wrong' } }),
+          JSON.stringify({
+            env: { PATH: join(root, VAULT_PLUGIN_COMMANDS_DIR), HOLI_BIN: '/wrong' },
+          }),
         )
         await provider.configure(target)
       }
@@ -332,37 +353,19 @@ it.skipIf(process.platform === 'win32')(
   },
 )
 
-it
-  .skipIf(process.platform === 'win32')
-  .each([PLUGIN_COMMANDS_DIR, dirname(PLUGIN_COMMANDS_DIR), dirname(dirname(PLUGIN_COMMANDS_DIR))])(
-  'keeps the plugin commands off every PATH while %s is a link',
-  async (linked) => {
-    const { host, enter, call, roots, userData } = await fixture()
-    await enter(A)
-    const commands = join(roots[A], PLUGIN_COMMANDS_DIR)
-    const pathOf = (env: Record<string, string>) => env.PATH!.split(delimiter)
-    const open = async () => {
-      const before = adapters.pty.length
-      expect(await call(A, 'agent.open')).toMatchObject({ ok: true })
-      expect(adapters.pty).toHaveLength(before + 1)
-      return adapters.pty.at(-1)!.env
+it("gives each vault's Claude sessions that vault's plugin commands, last", async () => {
+  const { enter, call, bins, userData } = await fixture()
+  hostileInheritedEnv(userData)
+  for (const remote of [A, B] as const) {
+    await enter(remote)
+    const before = adapters.pty.length
+    expect(await call(remote, 'agent.open')).toMatchObject({ ok: true })
+    expect(adapters.pty).toHaveLength(before + 1)
+    const { env } = adapters.pty.at(-1)!
+    const stored = JSON.parse(await readFile(join(env.CLAUDE_CONFIG_DIR!, 'settings.json'), 'utf8'))
+    for (const each of [env, stored.env]) {
+      binding(each, bins[remote])
+      expect(each.PATH.split(delimiter).at(-1)).toBe(pluginCommandsDir(bins[remote]))
     }
-    const settingsPath = join((await open()).CLAUDE_CONFIG_DIR!, 'settings.json')
-    const stored = async () => pathOf(JSON.parse(await readFile(settingsPath, 'utf8')).env)
-    expect(await stored()).toContain(commands)
-
-    const elsewhere = join(userData, 'elsewhere')
-    await mkdir(elsewhere)
-    await rm(join(roots[A], linked), { recursive: true, force: true })
-    await mkdir(dirname(join(roots[A], linked)), { recursive: true })
-    await symlink(elsewhere, join(roots[A], linked))
-    host.snapshot(A, emptyVaultSnapshot())
-    await vi.waitFor(async () => expect(await stored()).not.toContain(commands))
-    expect(pathOf(await open())).not.toContain(commands)
-
-    await unlink(join(roots[A], linked))
-    host.snapshot(A, emptyVaultSnapshot())
-    await vi.waitFor(async () => expect(await stored()).toContain(commands))
-    expect(pathOf(await open())).toContain(commands)
-  },
-)
+  }
+})

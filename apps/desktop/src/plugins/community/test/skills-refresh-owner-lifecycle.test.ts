@@ -128,6 +128,7 @@ async function fixture() {
       userData,
       root: vault.root,
       remote: vault.remote,
+      binDir: () => join(userData, vault.remote, 'bin'),
       githubToken: null,
       register: (_namespaces: readonly string[], registered: CapabilityTable) => {
         table = registered

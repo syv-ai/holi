@@ -178,10 +178,10 @@ describe('buildAgentEnv', () => {
   it("appends the vault's plugin commands after Holi's node, so they never stand in for the machine's", () => {
     const path = buildPosixEnv(
       { PATH: '/usr/bin:/bin', HOME: '/h' },
-      { binDir: '/data/bin', commandsDir: '/vault/.holi/state/commands.local.d' },
+      { binDir: '/data/bin', commandsDir: '/data/plugin-commands' },
     ).PATH!.split(':')
     expect(path[0]).toBe('/data/bin')
-    expect(path.slice(-2)).toEqual(['/data/bin/fallback', '/vault/.holi/state/commands.local.d'])
+    expect(path.slice(-2)).toEqual(['/data/bin/fallback', '/data/plugin-commands'])
   })
 
   it('still sets a usable PATH when the parent had none', () => {

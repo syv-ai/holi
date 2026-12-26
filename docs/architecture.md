@@ -768,7 +768,7 @@ refused when the vault's agent is Claude Code and taken unbound elsewhere. See
   the vault registry (which repos are added and where), each vault's agent config
   directory, the Google cache, the mail scheduled to send from this machine, which schedules
   this machine runs (and their run log), the
-  browser's page zoom and the `holi` CLIs. It is a machine fact: a second laptop starts empty.
+  browser's page zoom, the `holi` CLIs and each vault's links to its plugins' commands. It is a machine fact: a second laptop starts empty.
 - Demo mode (`main/demo-mode.ts`, for `pnpm demo`'s recordings) is the one other
   profile: an unpackaged Holi started with `HOLI_DEMO_PROFILE=<dir>` uses `<dir>` as
   `userData`, signs in from a plaintext session file there and answers every GitHub call

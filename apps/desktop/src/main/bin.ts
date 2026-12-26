@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { posix, win32 } from 'node:path'
+import { dirname, join, posix, win32 } from 'node:path'
 
 export type Platform = NodeJS.Platform
 
@@ -42,12 +42,31 @@ export function pathKey(env: NodeJS.ProcessEnv, platform: Platform = process.pla
   return Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
 }
 
-export function readPath(env: NodeJS.ProcessEnv, platform: Platform = process.platform): string {
+export const VAULT_PLUGIN_COMMANDS_DIR = '.holi/state/commands.local.d'
+
+export const pluginCommandsDir = (binDir: string): string =>
+  join(dirname(binDir), 'plugin-commands')
+
+const PLUGIN_COMMANDS_FOLDER =
+  /(^|\/)(\.holi\/state\/commands\.local\.d|vault-cli\/[^/]+\/[^/]+\/plugin-commands)\/?$/i
+
+const isPluginCommandsFolder = (dir: string, platform: Platform): boolean =>
+  PLUGIN_COMMANDS_FOLDER.test(pathFor(platform).normalize(dir).replaceAll('\\', '/'))
+
+function rawPath(env: NodeJS.ProcessEnv, platform: Platform): string {
   if (platform !== 'win32') return env.PATH ?? ''
   for (const key of Object.keys(env)) {
     if (key.toUpperCase() === 'PATH' && env[key] !== undefined) return env[key]!
   }
   return ''
+}
+
+export function readPath(env: NodeJS.ProcessEnv, platform: Platform = process.platform): string {
+  const { delimiter } = pathFor(platform)
+  return rawPath(env, platform)
+    .split(delimiter)
+    .filter((dir) => !isPluginCommandsFolder(dir, platform))
+    .join(delimiter)
 }
 
 export function withPath<T extends NodeJS.ProcessEnv>(
@@ -144,7 +163,10 @@ export async function loadLoginPath(
     const out = await run(shell, ['-ilc', `printf '${MARK}%s${MARK}' "$PATH"`])
     const parts = out.split(MARK)
     const path = parts.length >= 3 ? parts[1] : undefined
-    if (path !== undefined) loginPath = path.split(':').filter((dir) => dir.startsWith('/'))
+    if (path !== undefined)
+      loginPath = readPath({ PATH: path }, platform)
+        .split(':')
+        .filter((dir) => dir.startsWith('/'))
   } catch {}
 }
 

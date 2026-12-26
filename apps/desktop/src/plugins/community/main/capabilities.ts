@@ -58,7 +58,13 @@ import {
   validateSkillSnapshot,
 } from './skill-release'
 import { COMMUNITY_INFO } from '../info'
-import { linkCommands, linkedIn, unlinkCommands, type LinkedCommands } from './commands'
+import {
+  linkCommands,
+  linkedIn,
+  removeVaultCommands,
+  unlinkCommands,
+  type LinkedCommands,
+} from './commands'
 import { installCommit, installOf, installTransactions } from './install-transactions'
 import type { createBackgroundServers } from './background-servers'
 import { serverAuthorization } from './server-authorization'
@@ -122,6 +128,7 @@ export interface CommunityDeps {
   renderBridgeScript?(): string | null
   renderDisplays?: ReturnType<typeof createRenderDisplays>
   scratch: string
+  commandsDir: string
   checks: Checks
   mutate<T>(work: () => Promise<T>): Promise<T>
   admit?<T>(work: () => Promise<T>): Promise<T>
@@ -1331,7 +1338,7 @@ export async function runChecks(
 
 export async function linkRunningCommands(
   root: string,
-  deps: Pick<CommunityDeps, 'store' | 'consent' | 'searchPath'>,
+  deps: Pick<CommunityDeps, 'store' | 'consent' | 'searchPath' | 'commandsDir'>,
 ): Promise<LinkedCommands> {
   const running = async () => {
     const plugins = []
@@ -1344,16 +1351,40 @@ export async function linkRunningCommands(
     return plugins
   }
   try {
-    return await linkCommands(root, running, deps.searchPath?.() ?? toolPath())
+    return await linkCommands(root, deps.commandsDir, running, deps.searchPath?.() ?? toolPath())
   } catch (err) {
     console.error('[community] commands:', err)
     return { linked: [], refused: [], error: err instanceof Error ? err.message : String(err) }
   }
 }
 
-export async function unlinkWhenOff(root: string, infos: readonly PluginInfo[]): Promise<void> {
+export async function clearVaultCommands(
+  root: string,
+  store: InstallStore,
+  storeDir: string,
+): Promise<void> {
+  try {
+    await removeVaultCommands(root, storeDir, async () =>
+      (await store.list()).map((install) => ({
+        id: install.id,
+        bin: install.manifest.bin ?? {},
+        codeDir: store.codeDir(install),
+      })),
+    )
+  } catch (err) {
+    console.error('[community] old commands folder:', err)
+  }
+}
+
+export async function unlinkWhenOff(
+  root: string,
+  commandsDir: string,
+  infos: readonly PluginInfo[],
+): Promise<void> {
   const settings = await readVaultSettings(root).catch(() => null)
   if (settings === null) return
   if (resolvePlugins(settings.plugins, infos).running.has(COMMUNITY_INFO.id)) return
-  await unlinkCommands(root).catch((err) => console.error('[community] commands:', err))
+  await unlinkCommands(root, commandsDir).catch((err) =>
+    console.error('[community] commands:', err),
+  )
 }

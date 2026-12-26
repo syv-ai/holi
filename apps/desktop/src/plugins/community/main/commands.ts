@@ -1,8 +1,20 @@
 import { constants } from 'node:fs'
-import { access, mkdir, realpath, rename, rm, stat, symlink } from 'node:fs/promises'
-import { delimiter, dirname, join, relative, sep } from 'node:path'
-import { PLUGIN_COMMANDS_DIR } from '@holi/shared'
-import { changeStateFolder } from '../../../main/plugin-api'
+import {
+  access,
+  mkdir,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  symlink,
+  unlink,
+} from 'node:fs/promises'
+import { delimiter, join, normalize, relative, sep } from 'node:path'
+import { vaultRelPath } from '@holi/shared'
+import { isLinked, VAULT_PLUGIN_COMMANDS_DIR } from '../../../main/plugin-api'
 
 export interface PluginCommands {
   id: string
@@ -65,6 +77,7 @@ export function linkedIn(root: string): LinkedCommands | null {
 
 export function linkCommands(
   root: string,
+  dir: string,
   plugins: readonly PluginCommands[] | (() => Promise<readonly PluginCommands[]>),
   searchPath: string,
 ): Promise<LinkedCommands> {
@@ -73,7 +86,7 @@ export function linkCommands(
     .then(async () => {
       try {
         const result = await rebuild(
-          root,
+          dir,
           typeof plugins === 'function' ? await plugins() : plugins,
           searchPath,
         )
@@ -98,29 +111,10 @@ export function linkCommands(
 }
 
 async function rebuild(
-  root: string,
+  dir: string,
   plugins: readonly PluginCommands[],
   searchPath: string,
 ): Promise<LinkedCommands> {
-  const folder = dirname(PLUGIN_COMMANDS_DIR)
-  let result: LinkedCommands = {
-    linked: [],
-    refused: [],
-    error: `${folder} is a link, or is in a linked folder`,
-  }
-  await changeStateFolder(root, folder, async (refuseLinks) => {
-    result = await fill(root, plugins, searchPath, refuseLinks)
-  })
-  return result
-}
-
-async function fill(
-  root: string,
-  plugins: readonly PluginCommands[],
-  searchPath: string,
-  refuseLinks: () => Promise<void>,
-): Promise<LinkedCommands> {
-  const dir = join(root, PLUGIN_COMMANDS_DIR)
   const staging = `${dir}.next`
   await rm(staging, { recursive: true, force: true })
   await mkdir(staging, { recursive: true })
@@ -148,12 +142,42 @@ async function fill(
       owner.set(name, plugin.id)
     }
   }
-  await refuseLinks()
   await rm(dir, { recursive: true, force: true })
   await rename(staging, dir)
   return { linked: [...owner.keys()].sort(), refused }
 }
 
-export function unlinkCommands(root: string): Promise<LinkedCommands> {
-  return linkCommands(root, [], '')
+export function unlinkCommands(root: string, dir: string): Promise<LinkedCommands> {
+  return linkCommands(root, dir, [], '')
+}
+
+export async function removeVaultCommands(
+  root: string,
+  storeDir: string,
+  installed: () => Promise<readonly PluginCommands[]>,
+): Promise<void> {
+  const stores = [storeDir, await realpath(storeDir).catch(() => storeDir)]
+  const linkedByHoli = async (name: string, target: string) => {
+    if (normalize(target) !== target) return false
+    if (stores.some((store) => inside(store, target))) return true
+    for (const { bin, codeDir } of await installed()) {
+      if (!Object.hasOwn(bin, name)) continue
+      const own = await targetOf(codeDir, bin[name]!)
+      if (own.ok && own.path === target) return true
+    }
+    return false
+  }
+  for (const folder of [VAULT_PLUGIN_COMMANDS_DIR, `${VAULT_PLUGIN_COMMANDS_DIR}.next`]) {
+    if (await isLinked(root, vaultRelPath(folder))) continue
+    const dir = join(root, folder)
+    const names = await readdir(dir).catch(() => null)
+    if (names === null) continue
+    for (const name of names) {
+      const target = await readlink(join(dir, name)).catch(() => null)
+      if (target !== null && (await linkedByHoli(name, target))) await unlink(join(dir, name))
+    }
+    await rmdir(dir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error
+    })
+  }
 }

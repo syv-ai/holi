@@ -98,14 +98,6 @@ export function removeStateFile(root: string, file: string): Promise<boolean> {
   return unlessLinked(root, file, (rel) => removeDocFile(root, rel))
 }
 
-export function changeStateFolder(
-  root: string,
-  folder: string,
-  work: (refuseLinks: () => Promise<void>) => Promise<void>,
-): Promise<boolean> {
-  return unlessLinked(root, folder, (rel) => work(() => refuseLink(root, rel)))
-}
-
 export interface StateFileStore<T> {
   read(): Promise<T>
   update(

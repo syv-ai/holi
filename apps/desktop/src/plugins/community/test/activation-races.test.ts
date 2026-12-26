@@ -4,10 +4,12 @@ import {
   cp,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   readlink,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -42,7 +44,7 @@ import { createPluginHost, type OpenVault } from '../../../main/plugin-host/host
 import { communityMain } from '../main'
 import { communityOwner } from '../main/owner'
 import type { Install } from '../main/store'
-import { PLUGIN_COMMANDS_DIR, pluginServerOrigin } from '@holi/shared'
+import { pluginServerOrigin } from '@holi/shared'
 import { createFrameOrigins } from '../../../main/frame-origins'
 import { AGENT_INFO } from '../../agent/info'
 import { installCommunityCatalogue } from './catalogue'
@@ -73,7 +75,11 @@ type Activation = {
   origins: Set<string>
   dispose: () => Promise<void>
 }
-async function harness() {
+const binOf = (userData: string, remote: string) => join(userData, remote, 'bin')
+const commandsOf = (h: { userData: string }, { remote }: Activation) =>
+  pluginApi.pluginCommandsDir(binOf(h.userData, remote))
+
+async function harness(prepare?: (root: string, userData: string) => Promise<void>) {
   installCommunityCatalogue()
   const base = await mkdtemp(join(tmpdir(), 'holi-community-activation-'))
   roots.push(base)
@@ -93,6 +99,7 @@ async function harness() {
       'plugins:\n  community: true\n  sample: true\n',
     )
     await writeFile(join(root, 'page.md'), '# Page\n')
+    await prepare?.(root, userData)
     const events: unknown[] = []
     const origins = new Set<string>()
     let table!: CapabilityTable
@@ -100,6 +107,7 @@ async function harness() {
       userData,
       root,
       remote,
+      binDir: () => binOf(userData, remote),
       githubToken: null,
       register: (_namespaces: readonly string[], registered: CapabilityTable) => {
         table = registered
@@ -213,7 +221,7 @@ async function hostedRaceHarness() {
       throw new Error('unexpected app door')
     },
     route: idle,
-    binDir: () => '',
+    binDir: (remote) => binOf(userData, remote),
     githubToken: () => null,
     frameOrigin: frameOrigins.acquire,
     notify: () => false,
@@ -338,10 +346,22 @@ describe('production community activation races', () => {
     await h.activations[0]!.dispose()
     expect(await fetchOrigin(b.port)).toBe('ok')
     expect(h.activations[1]!.origins.has(originB!)).toBe(true)
-    expect(await readlink(join(h.activations[1]!.root, PLUGIN_COMMANDS_DIR, commandName))).toBe(
+    expect(await readlink(join(commandsOf(h, h.activations[1]!), commandName))).toBe(
       await realpath(join(h.pluginDir, 'bin/sample')),
     )
     await h.call(h.activations[1]!, 'community.release', { lease: b.lease })
+  })
+
+  test('opening a vault takes away the command links an earlier Holi put in it', async () => {
+    const old = (root: string) => join(root, pluginApi.VAULT_PLUGIN_COMMANDS_DIR)
+    const h = await harness(async (root, userData) => {
+      await mkdir(old(root), { recursive: true })
+      await symlink(join(userData, 'plugins/sample/abc/bin/sample'), join(old(root), commandName))
+      if (root.endsWith('vault-b')) await writeFile(join(old(root), 'mine'), '')
+    })
+    const [a, b] = h.activations
+    await waitFor(() => !existsSync(old(a!.root)), 'the old folder is still there')
+    await vi.waitFor(async () => expect(await readdir(old(b!.root))).toEqual(['mine']))
   })
 
   test('waits for resistant child exit before removing its install and command links', async () => {
@@ -367,7 +387,7 @@ describe('production community activation races', () => {
       expect(await h.call(activation, 'community.list')).toMatchObject([
         { id: 'sample', status: 'ready', on: true, running: true },
       ])
-      expect(await readlink(join(activation.root, PLUGIN_COMMANDS_DIR, commandName))).toBe(
+      expect(await readlink(join(commandsOf(h, activation), commandName))).toBe(
         await realpath(join(releaseDir, 'bin/sample')),
       )
     }
@@ -398,9 +418,7 @@ describe('production community activation races', () => {
     expect(existsSync(join(h.userData, 'plugins', 'sample'))).toBe(false)
     expect(h.activations.every((activation) => activation.origins.size === 0)).toBe(true)
     for (const activation of h.activations) {
-      await expect(
-        readlink(join(activation.root, PLUGIN_COMMANDS_DIR, commandName)),
-      ).rejects.toThrow()
+      await expect(readlink(join(commandsOf(h, activation), commandName))).rejects.toThrow()
       expect(await h.call(activation, 'community.list')).toEqual([])
     }
     await h.call(h.activations[0]!, 'community.release', { lease: lease.lease })
