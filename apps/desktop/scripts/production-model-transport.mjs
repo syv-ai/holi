@@ -690,6 +690,10 @@ export async function prepareProductionModelTransport({
       }
     })
   })
+  server.on('connect', (request, socket) => {
+    recordRequest(request)
+    socket.destroy()
+  })
   server.on('checkExpectation', (request, response) => {
     recordRequest(request)
     response.writeHead(417, { connection: 'close' })

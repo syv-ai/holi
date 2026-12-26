@@ -1114,6 +1114,27 @@ test('Claude refuses invalid and oversized traffic without consuming the turn or
     messages: [{ role: 'user', content: 'allowed' }],
   }
   try {
+    await assert.rejects(
+      new Promise((resolve, reject) => {
+        request(transport.endpoint, {
+          method: 'CONNECT',
+          path: 'private-marker.invalid:443',
+          headers: { 'Proxy-Authorization': 'private-marker' },
+          signal: AbortSignal.timeout(3000),
+        })
+          .on('connect', (_, socket) => {
+            socket.destroy()
+            resolve()
+          })
+          .on('error', reject)
+          .end('private-marker')
+      }),
+      { code: 'ECONNRESET' },
+    )
+    assert.equal(transport.requests.length, 1)
+    assert.equal(transport.requests[0].method, 'CONNECT')
+    assert.equal(transport.requests[0].admitted, false)
+    assert(!JSON.stringify(transport.requests).includes('private-marker'))
     const rejected = await sendResume(transport.port, {
       path: '/v1/messages',
       headers: { Expect: 'unsupported' },
