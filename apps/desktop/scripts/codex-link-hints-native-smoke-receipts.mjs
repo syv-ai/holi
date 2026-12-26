@@ -164,6 +164,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       receipt.recovery.prompt !== prompt ||
       receipt.recovery.receivedPrompt !== prompt ||
       !recognizedText(stagesForReceipt[0].recognized, 'Held-open synthetic response.') ||
+      !recognizedText(stagesForReceipt[1].recognized, 'Conversation interrupted') ||
       !recognizedText(stagesForReceipt[2].recognized, 'Allow this tool? Yes No. command example')
     )
       throw new Error(`Incomplete active-response interruption evidence for ${key}`)
