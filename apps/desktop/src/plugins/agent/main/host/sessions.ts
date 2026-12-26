@@ -226,7 +226,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     ...(deps.turnSafetyMs === undefined ? {} : { turnSafetyMs: deps.turnSafetyMs }),
     ...(deps.waitGraceMs === undefined ? {} : { waitGraceMs: deps.waitGraceMs }),
     ...(deps.syncEveryMs === undefined ? {} : { syncEveryMs: deps.syncEveryMs }),
-    readSessions: () => refresh(),
+    readSessions: async () => {
+      await refresh()
+    },
     ...(deps.idleConfirmMs === undefined ? {} : { idleConfirmMs: deps.idleConfirmMs }),
     onChange: () => push(),
     onTurnEnd: (id) => {
