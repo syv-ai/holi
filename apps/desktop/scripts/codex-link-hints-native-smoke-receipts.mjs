@@ -330,16 +330,8 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       physical.terminalId === owner.terminalId &&
       (adapter ? adapter.validPhysical(owner) : isNonemptyString(physical.generation)) &&
       physical.receipt === null &&
-      Number.isSafeInteger(native?.pid) &&
-      native.pid > 1 &&
+      validNative(native) &&
       native.pid === physical.nativePid &&
-      Number.isSafeInteger(native.ppid) &&
-      native.ppid > 0 &&
-      Number.isSafeInteger(native.pgid) &&
-      native.pgid > 0 &&
-      isNonemptyString(native.start) &&
-      isNonemptyString(native.command) &&
-      native.alive === true &&
       Array.isArray(owner.writes)
     )
   }
