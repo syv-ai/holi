@@ -1600,16 +1600,16 @@ export function createNoteDrafts(options: {
     for (const [key, handle] of handles) {
       const control = controls.get(handle)
       const record = control?.snapshot()
-      if (record?.resolutionMergeId !== mergeId) continue
+      if (!control || record?.resolutionMergeId !== mergeId) continue
       control.retire()
-      handles.delete(key)
-      const retainedBody = record.body
       try {
         const source = record.source
-        const body = markdownBody(source).text
+        const prior = record.priorBody
+        const reuse = prior && markdownBody(prior.basis).replace(prior.body) === source
+        const body = reuse ? prior.body : markdownBody(source).text
         const recovered = [
           ...(record.recovered ?? []),
-          ...(record.body !== record.savedBody || record.candidate ? [retainedBody] : []),
+          ...(record.body !== record.savedBody || record.candidate ? [record.body] : []),
         ]
         options.settings.set(
           key,
@@ -1618,7 +1618,7 @@ export function createNoteDrafts(options: {
             remote,
             branch: options.branch,
             path: record.path,
-            basis: source,
+            basis: reuse ? prior.basis : source,
             source,
             revision: record.revision,
             savedBody: body,
@@ -1626,6 +1626,7 @@ export function createNoteDrafts(options: {
             ...(recovered.length ? { recovered } : {}),
           } satisfies DraftRecord),
         )
+        handles.delete(key)
       } catch {
         control.memoryOnly()
       }

@@ -1967,7 +1967,13 @@ it('keeps queue ownership through a deferred native acknowledgment failure', asy
   const review = await drafts.reviewMerge(mergeId)
   const acknowledgment = drafts.acknowledgeReviewedMerge(review)
   await started
-  const queuedInspection = drafts.inspectMerge()
+  let inspected = false
+  const queuedInspection = drafts.inspectMerge().then((result) => {
+    inspected = true
+    return result
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  expect(inspected).toBe(false)
   release()
   await expect(acknowledgment).rejects.toThrow('native refusal')
   await expect(queuedInspection).resolves.toBe(inspection)
