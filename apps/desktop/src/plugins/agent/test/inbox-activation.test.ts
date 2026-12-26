@@ -31,7 +31,7 @@ describe('activation-owned inbox writes', () => {
         fragment:
           operation === 'log'
             ? `${roots[A]}/.holi/state/log/`
-            : `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+            : `${roots[A]}/.holi/state/.holi-tmp-`,
         entered: first.resolve,
         wait: releaseFirst.promise,
       })
@@ -175,9 +175,7 @@ describe('activation-owned inbox writes', () => {
       const nativeFailure = new Error(`delayed ${operation} write failed`)
       const isLog = operation === 'log'
       adapters.writeGates.push({
-        fragment: isLog
-          ? `${roots[A]}/.holi/state/log/`
-          : `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+        fragment: isLog ? `${roots[A]}/.holi/state/log/` : `${roots[A]}/.holi/state/.holi-tmp-`,
         entered: entered.resolve,
         wait: release.promise,
         error: nativeFailure,
@@ -264,7 +262,7 @@ describe('activation-owned inbox writes', () => {
     const entered = deferred()
     const release = deferred()
     adapters.writeGates.push({
-      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      fragment: `${roots[A]}/.holi/state/.holi-tmp-`,
       entered: entered.resolve,
       wait: release.promise,
     })
@@ -372,7 +370,7 @@ describe('activation-owned inbox writes', () => {
     const release = deferred()
     const failure = new CapabilityError('FORBIDDEN', 'publication failed')
     adapters.writeGates.push({
-      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      fragment: `${roots[A]}/.holi/state/.holi-tmp-`,
       entered: entered.resolve,
       wait: release.promise,
       error: failure,
@@ -411,7 +409,7 @@ describe('activation-owned inbox writes', () => {
     const entered = deferred()
     const release = deferred()
     adapters.writeGates.push({
-      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      fragment: `${roots[A]}/.holi/state/.holi-tmp-`,
       entered: entered.resolve,
       wait: release.promise,
     })
@@ -419,7 +417,7 @@ describe('activation-owned inbox writes', () => {
     const cleanupEntered = deferred()
     const releaseCleanup = deferred()
     adapters.removeGates.push({
-      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      fragment: `${roots[A]}/.holi/state/.holi-tmp-`,
       entered: cleanupEntered.resolve,
       wait: releaseCleanup.promise,
     })
@@ -487,7 +485,7 @@ describe('activation-owned inbox writes', () => {
       const entered = deferred()
       const release = deferred()
       adapters.writeGates.push({
-        fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+        fragment: `${roots[A]}/.holi/state/.holi-tmp-`,
         entered: entered.resolve,
         wait: release.promise,
       })
@@ -532,7 +530,7 @@ describe('activation-owned inbox writes', () => {
     const entered = deferred()
     const release = deferred()
     adapters.writeGates.push({
-      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      fragment: `${roots[A]}/.holi/state/.holi-tmp-`,
       entered: entered.resolve,
       wait: release.promise,
     })

@@ -2,7 +2,15 @@ import { constants } from 'node:fs'
 import { appendFile, mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { vaultRelPath, type VaultRelPath } from '@holi/shared'
-import { absPathFor, linkOnTheWay, readForChange, removeDocFile, writeAtomic } from './vault-files'
+import { JsonFileUpdateCancelledError } from '../json-file-store'
+import {
+  absPathFor,
+  linkOnTheWay,
+  readForChange,
+  removeDocFile,
+  withFileLock,
+  writeAtomic,
+} from './vault-files'
 
 class StateLinkError extends Error {
   constructor(readonly link: string) {
@@ -57,7 +65,7 @@ export function writeStateFile(
   root: string,
   file: string,
   data: string,
-  options: { mode?: number; assertCurrent?: () => void } = {},
+  options: { mode?: number; assertCurrent?: () => void | Promise<void> } = {},
 ): Promise<boolean> {
   return unlessLinked(root, file, (rel) =>
     writeAtomic(
@@ -66,7 +74,7 @@ export function writeStateFile(
       data,
       async () => {
         await refuseLink(root, rel)
-        options.assertCurrent?.()
+        await options.assertCurrent?.()
       },
       undefined,
       options.mode,
@@ -88,4 +96,51 @@ export function appendStateFile(root: string, file: string, text: string): Promi
 
 export function removeStateFile(root: string, file: string): Promise<boolean> {
   return unlessLinked(root, file, (rel) => removeDocFile(root, rel))
+}
+
+export function changeStateFolder(
+  root: string,
+  folder: string,
+  work: (refuseLinks: () => Promise<void>) => Promise<void>,
+): Promise<boolean> {
+  return unlessLinked(root, folder, (rel) => work(() => refuseLink(root, rel)))
+}
+
+export interface StateFileStore<T> {
+  read(): Promise<T>
+  update(
+    change: (current: T) => T | Promise<T>,
+    stillOwned?: () => boolean | Promise<boolean>,
+  ): Promise<T>
+}
+
+export function stateFileStore<T>(
+  root: string,
+  file: string,
+  parse: (raw: unknown) => T,
+): StateFileStore<T> {
+  const read = async (): Promise<T> => {
+    const text = await readStateFile(root, file)
+    let raw: unknown = null
+    try {
+      if (text !== null) raw = JSON.parse(text)
+    } catch {
+      raw = null
+    }
+    return parse(raw)
+  }
+  return {
+    read,
+    update: (change, stillOwned) =>
+      withFileLock(absPathFor(root, vaultRelPath(file)), async () => {
+        const next = await change(await read())
+        await writeStateFile(root, file, `${JSON.stringify(next, null, 2)}\n`, {
+          assertCurrent: async () => {
+            if (stillOwned !== undefined && !(await stillOwned()))
+              throw new JsonFileUpdateCancelledError()
+          },
+        })
+        return next
+      }),
+  }
 }

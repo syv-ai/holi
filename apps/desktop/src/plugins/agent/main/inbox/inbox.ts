@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import {
   JsonFileUpdateCancelledError,
-  type JsonFileStore,
   type Notice,
+  type StateFileStore,
 } from '../../../../main/plugin-api'
 import {
   admit,
@@ -16,7 +16,7 @@ import {
 } from './rules'
 
 export interface InboxDeps {
-  store: JsonFileStore<InboxFile>
+  store: StateFileStore<InboxFile>
   notify(notice: Notice): boolean
   changed(view: InboxView): void
   now?: () => Date

@@ -1,8 +1,9 @@
 import { join } from 'node:path'
-import { PLUGIN_COMMANDS_DIR, RUN_ASK_RULES, type RunPermissions } from '@holi/shared'
+import { PLUGIN_COMMANDS_DIR, RUN_ASK_RULES, vaultRelPath, type RunPermissions } from '@holi/shared'
 import {
   delimiterFor,
   execProgram,
+  isLinkedSync,
   isRunnable,
   JOB_ENV,
   nodeFallbackDir,
@@ -208,11 +209,17 @@ function promptArgs(prompt: string | undefined): string[] {
   return prompt ? ['--', prompt] : []
 }
 
+export function pluginCommandsDir(root: string): string | null {
+  return isLinkedSync(root, vaultRelPath(PLUGIN_COMMANDS_DIR))
+    ? null
+    : join(root, PLUGIN_COMMANDS_DIR)
+}
+
 function cliEnv(base: NodeJS.ProcessEnv, target: VaultCliTarget): Record<string, string> {
   return buildAgentEnv(base, {
     configDir: target.configDir,
     binDir: target.binDir,
-    commandsDir: join(target.root, PLUGIN_COMMANDS_DIR),
+    commandsDir: pluginCommandsDir(target.root),
   })
 }
 

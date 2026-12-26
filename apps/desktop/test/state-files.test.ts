@@ -18,7 +18,10 @@ import { BRIDGE_ENV_FILE, createBridgeEnv, shellReadBridgeEnv } from '../src/mai
 import { appendHookLog, HOOKS_LOG_FILE, readHookLog } from '../src/main/vault/hooks/log'
 import { HELD_BACK_FILE, writeHeldBackFile } from '../src/main/vault/large-files'
 import { OUT_DIR, writeOut } from '../src/main/vault/out-files'
+import { stateFileStore } from '../src/main/vault/state-files'
 import { CONTEXT_FILE, ContextSnapshot } from '../src/plugins/agent/main/host/context-snapshot'
+import { openTurnLog, TURNS_FILE } from '../src/plugins/agent/main/host/turn-log'
+import { INBOX_FILE, parseInbox } from '../src/plugins/agent/main/inbox/rules'
 import { appendWorkLog, WORK_LOG_DIR, workLogPath } from '../src/plugins/agent/main/inbox/work-log'
 import { sweepAgentMemory } from '../src/plugins/agent/main/memory/sweep'
 
@@ -74,6 +77,16 @@ const writers: Array<[string, string, () => Promise<unknown>]> = [
       await snapshot.stop()
     },
   ],
+  [
+    'the turn log',
+    TURNS_FILE,
+    () => openTurnLog(root).append({ base: 'a', end: 'b', at: AT.toISOString() }),
+  ],
+  [
+    'the inbox',
+    INBOX_FILE,
+    () => stateFileStore(root, INBOX_FILE, parseInbox).update((file) => file),
+  ],
   ['the work log', workLogPath(AT), () => appendWorkLog(root, AT, 'a line')],
 ]
 
@@ -113,9 +126,18 @@ describe.skipIf(process.platform === 'win32')('a link among the machine files', 
 
   it('reads a linked file as absent', async () => {
     await mkdir(join(root, '.holi/state'), { recursive: true })
-    await writeFile(join(elsewhere, 'target'), 'kept')
+    const turns = [{ base: 'a', end: 'b', at: AT.toISOString() }]
+    await writeFile(join(elsewhere, 'target'), JSON.stringify(turns))
     await symlink(join(elsewhere, 'target'), join(root, HOOKS_LOG_FILE))
+    await symlink(join(elsewhere, 'target'), join(root, TURNS_FILE))
     expect(await readHookLog(root)).toBe('')
+    expect(await openTurnLog(root).list()).toEqual([])
+  })
+
+  it.each([TURNS_FILE, INBOX_FILE])('%s that is damaged reads as empty', async (file) => {
+    await mkdir(dirname(join(root, file)), { recursive: true })
+    await writeFile(join(root, file), '{ damaged')
+    await expect(stateFileStore(root, file, (raw) => raw).read()).resolves.toBeNull()
   })
 
   it.each([undefined, BRIDGE_ENV_FILE, dirname(BRIDGE_ENV_FILE), '.holi'])(
@@ -139,6 +161,15 @@ describe.skipIf(process.platform === 'win32')('a link among the machine files', 
       expect(stdout).toBe(linked === undefined ? '1234' : '')
     },
   )
+
+  it('sweeps no memory in a linked folder', async () => {
+    await mkdir(join(elsewhere, 'memory'))
+    const old = join(elsewhere, 'memory', 'old.local.md')
+    await writeFile(old, '---\ntype: project\nexpires: 2020-01-01\n---\n')
+    await symlink(elsewhere, join(root, '.holi'))
+    expect(await sweepAgentMemory(root, AT)).toEqual([])
+    expect((await lstat(old)).isFile()).toBe(true)
+  })
 
   it('sweeps no work log in a linked folder', async () => {
     await mkdir(join(elsewhere, 'log'))

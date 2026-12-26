@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { PLUGIN_COMMANDS_DIR } from '@holi/shared'
 import { linkCommands, unlinkCommands, type PluginCommands } from '../main/commands'
 
@@ -163,6 +163,43 @@ describe('linkCommands', () => {
     running = []
     await first
     expect(await second).toEqual({ linked: [], refused: [] })
+  })
+
+  test
+    .skipIf(process.platform === 'win32')
+    .each([dirname(PLUGIN_COMMANDS_DIR), dirname(dirname(PLUGIN_COMMANDS_DIR))])(
+    'leaves a linked %s as it is, and says so',
+    async (folder) => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const a = await plugin('alpha', { x: 0o755 })
+      const elsewhere = join(dir, 'elsewhere')
+      const target = join(elsewhere, PLUGIN_COMMANDS_DIR.slice(folder.length + 1))
+      await mkdir(target, { recursive: true })
+      await writeFile(join(target, 'kept'), '')
+      await mkdir(dirname(join(vault, folder)), { recursive: true })
+      await symlink(elsewhere, join(vault, folder))
+      const link = () => linkCommands(vault, [{ id: 'alpha', bin: { one: 'x' }, codeDir: a }], '')
+      expect(await link()).toMatchObject({ linked: [], error: expect.any(String) })
+      await link()
+      await unlinkCommands(vault)
+      expect(await readdir(target)).toEqual(['kept'])
+      expect(await readdir(dirname(target))).toHaveLength(1)
+      expect(errors).toHaveBeenCalledTimes(1)
+      errors.mockRestore()
+    },
+  )
+
+  test.skipIf(process.platform === 'win32')('puts its own folder in place of a link', async () => {
+    const a = await plugin('alpha', { x: 0o755 })
+    const elsewhere = join(dir, 'elsewhere')
+    await mkdir(elsewhere)
+    await writeFile(join(elsewhere, 'kept'), '')
+    await mkdir(join(vault, dirname(PLUGIN_COMMANDS_DIR)), { recursive: true })
+    await symlink(elsewhere, join(vault, PLUGIN_COMMANDS_DIR))
+    await linkCommands(vault, [{ id: 'alpha', bin: { one: 'x' }, codeDir: a }], '')
+    expect((await lstat(join(vault, PLUGIN_COMMANDS_DIR))).isDirectory()).toBe(true)
+    expect(await linked()).toEqual(['one'])
+    expect(await readdir(elsewhere)).toEqual(['kept'])
   })
 
   test('takes every command away when the community plugin is off', async () => {
