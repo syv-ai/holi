@@ -242,14 +242,31 @@ async function loadClaudeSetup(t) {
 }
 
 test('stops setup after a drained PTY failure without writing consent evidence', async (t) => {
+  const failed = await checkConsentFailure(t, 'failure', /Claude setup PTY failed/)
+  assert.equal(failed.ownership.failure, '')
+})
+
+test('stops setup when model traffic occurs during PTY drainage', async (t) => {
+  await checkConsentFailure(t, 'traffic', /Model traffic occurred during consent/)
+})
+
+async function checkConsentFailure(t, scenario, expectedError) {
   const parent = await temporaryRoot()
   for (const [file, code] of Object.entries({
     'apps/desktop/scripts/production-model-transport.mjs':
-      'export const prepareProductionModelTransport=async()=>({requests:[],endpoint:"http://127.0.0.1:42143",close:async()=>{}})',
+      'export const requests=[];export const prepareProductionModelTransport=async()=>({requests,endpoint:"http://127.0.0.1:42143",close:async()=>{}})',
     'apps/desktop/src/plugins/agent/main/claude/config-dir.ts':
       'import {mkdir} from "node:fs/promises";export async function ensureAgentConfigDir(base,remote){const dir=base+"/"+remote;await mkdir(dir,{recursive:true});return dir}',
-    'scripts/pi-native-tui-process.mjs':
-      'export async function startOwnedPty(){const close=Promise.resolve({drained:true,supervisorPid:11,anchorPid:12,nativePid:13,nativeExit:{code:0,signal:null},failure:""});return {output:Buffer.alloc(10),close:()=>close,write:async()=>{}}}',
+    'scripts/pi-native-tui-process.mjs': `import { requests } from '../apps/desktop/scripts/production-model-transport.mjs'
+      export async function startOwnedPty() {
+        let closing
+        async function drain() {
+          ${scenario === 'traffic' ? 'requests.push({ admitted: false })' : ''}
+          return { drained: true, supervisorPid: 11, anchorPid: 12, nativePid: 13,
+            nativeExit: { code: 0, signal: null }, ${scenario === 'traffic' ? '' : 'failure: ""'} }
+        }
+        return { output: Buffer.alloc(10), close: () => closing ??= drain(), write: async () => {} }
+      }`,
     'scripts/claude-native-tui-fixture.mjs':
       'export const consentToSyntheticWorkspace=async()=>({confirmed:true,apiKeyApproved:true})',
   })) {
@@ -265,20 +282,20 @@ test('stops setup after a drained PTY failure without writing consent evidence',
   const runSetup = await loadClaudeSetup(t)
   await assert.rejects(
     runSetup({ ...request, repository: parent, executable: join(parent, 'unused'), evidence }),
-    /Claude setup PTY failed/,
+    expectedError,
   )
   assert.deepEqual((await readdir(evidence)).sort(), [
     'alpha-failed.json',
     'alpha-transcript.base64',
   ])
   const failed = JSON.parse(await readFile(join(evidence, 'alpha-failed.json'), 'utf8'))
-  assert.equal(failed.ownership.failure, '')
   assert.equal(
     await readFile(join(evidence, 'alpha-transcript.base64'), 'utf8'),
     Buffer.alloc(10).toString('base64'),
   )
   await assert.rejects(access(request.beta.clone), { code: 'ENOENT' })
-})
+  return failed
+}
 
 test('validates Claude consent paths and port before setup creates directories', async (t) => {
   const parent = await temporaryRoot()
