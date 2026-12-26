@@ -1,6 +1,6 @@
 import { atom, useAtomValue, useSetAtom } from 'jotai'
 import { useMemo } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import type { SidebarApp } from '@/plugin-api'
 import { newAgentSessionAtom, showAgentsOverviewAtom } from '@/state/agents-slots'

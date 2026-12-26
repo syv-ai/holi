@@ -151,9 +151,10 @@ test.each([{ ok: false, message: 'That Codex job has expired.' }, new Error('IPC
       session: 'j0123456789ab',
     })
     await vi.waitFor(() =>
-      expect(error).toHaveBeenCalledWith('Could not open agent session', {
-        description: failure.message,
-      }),
+      expect(error).toHaveBeenCalledWith(
+        'Could not open agent session',
+        expect.objectContaining({ description: failure.message }),
+      ),
     )
   },
 )

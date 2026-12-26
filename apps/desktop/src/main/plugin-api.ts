@@ -242,7 +242,15 @@ export {
 } from './json-file-store'
 export { startMachineClock, type MachineClock } from './machine-clock'
 export { stopRunsOfRemoved, within, type EndedRuns } from './stop-runs'
-export { delimiterFor, isRunnable, nodeFallbackDir, resolveBin, toolPath, withPath } from './bin'
+export {
+  delimiterFor,
+  isRunnable,
+  nodeFallbackDir,
+  readPath,
+  resolveBin,
+  toolPath,
+  withPath,
+} from './bin'
 export { execProgram, spawnProgram } from './launch'
 export { spawnOwnedProgram, ownedProcessDrain } from './owned-process'
 export { preparePosixLaunch, type PosixLaunch } from './posix-launch-lease'
@@ -298,7 +306,7 @@ export { readVaultEnv } from './vault/dotenv'
 import type { SafeStorageLike } from './github/token-store'
 export type { SafeStorageLike } from './github/token-store'
 export { installedInfos } from './plugin-host/installed'
-export { shellJobId, shellReadBridgeEnv } from './bridge/env-file'
+export { JOB_ENV, shellJobId, shellReadBridgeEnv } from './bridge/env-file'
 export { mimeFor, webMimeFor } from './vault/asset-protocol'
 
 export { createSplitFocusInput } from './split-focus-input'

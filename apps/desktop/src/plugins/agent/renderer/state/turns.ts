@@ -1,7 +1,6 @@
 import { atom } from 'jotai'
-import { toast } from 'sonner'
 import { agentCap } from '../agent-cap'
-import { activeRemoteAtom } from '@/plugin-api'
+import { activeRemoteAtom, toast } from '@/plugin-api'
 
 export interface Turn {
   base: string

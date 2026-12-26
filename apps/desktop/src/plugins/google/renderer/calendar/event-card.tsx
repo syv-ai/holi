@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
-import { cn } from '@/plugin-api'
+import { cn, toast } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldLabel, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -37,7 +37,6 @@ import {
   XIcon,
 } from 'lucide-react'
 import { InputGroup } from '@/components/ui/input-group'
-import { toast } from 'sonner'
 import type { GoogleEventData } from '../calendar-data'
 import { ChipInput } from '../chip-input'
 import { recipientSuggestions } from '../recipient-suggestions'
@@ -112,6 +111,8 @@ interface EventCardProps {
 }
 
 const toDate = (day: string, time: string) => new Date(`${day}T${time}:00`)
+
+export const EVENT_CHECK_TOAST = 'calendar-event-check'
 
 const NO_PLACES: readonly string[] = []
 
@@ -632,10 +633,11 @@ function EventForm({
     mode === 'create',
   )
   useEffect(() => {
-    if (guestSuggestions.failed) {
-      toast.error('Guest suggestions are unavailable. You can enter an email address.')
-    }
+    if (!guestSuggestions.failed) return
+    const id = toast.error('Guest suggestions are unavailable. You can enter an email address.')
+    return () => toast.dismiss(id)
   }, [guestSuggestions.failed])
+  useEffect(() => () => toast.dismiss(EVENT_CHECK_TOAST), [])
   const locations = useRememberedLocations(identity?.sub ?? null, seenLocations)
   const rememberLocation = locations.remember
   const meeting = useMeetingCreation(identity, onCreated)
@@ -705,16 +707,18 @@ function EventForm({
   const setEnd = useCallback((end: string) => patch({ end }), [patch])
   const onSave = () => {
     if (mode === 'edit') return save(draft)
-    if (!identity) return toast.error('Wait for the Google account to finish loading.')
+    toast.dismiss(EVENT_CHECK_TOAST)
+    const refuse = (message: string) => toast.error(message, { id: EVENT_CHECK_TOAST })
+    if (!identity) return refuse('Wait for the Google account to finish loading.')
     if (disabled) return
     const title = draft.title.trim()
-    if (!title) return toast.error('Give it a title.')
+    if (!title) return refuse('Give it a title.')
     const start = draft.allDay ? draft.date : toDate(draft.date, draft.start).toISOString()
     const end = draft.allDay
       ? dayAfter(draft.dateEnd)
       : toDate(draft.dateEnd, draft.end).toISOString()
-    if (Date.parse(end) <= Date.parse(start)) return toast.error('It has to end after it starts.')
-    if (guestText.trim() !== '') return toast.error('Enter a valid email address for each guest.')
+    if (Date.parse(end) <= Date.parse(start)) return refuse('It has to end after it starts.')
+    if (guestText.trim() !== '') return refuse('Enter a valid email address for each guest.')
     void meeting.submit({
       title,
       start,

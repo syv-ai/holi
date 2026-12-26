@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, type Stats } from 'node:fs'
 import {
   chmod,
   lstat,
@@ -12,7 +12,7 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises'
-import { basename, dirname, join, relative, sep } from 'node:path'
+import { basename, dirname, join, posix, relative, sep, win32 } from 'node:path'
 
 /** @public */
 export const skillTransactionFs = { rename }
@@ -20,7 +20,12 @@ import { exactPath } from '@holi/shared/path-safety-node'
 import { CapabilityError } from '../../../main/plugin-api'
 
 type FileSnapshot = { path: string; bytes: Buffer; mode: number }
-export type SkillSnapshot = { name: string; files: FileSnapshot[]; directories: string[] }
+export type SkillSnapshot = {
+  name: string
+  files: FileSnapshot[]
+  directories: string[]
+  links?: { path: string; target: Buffer }[]
+}
 type Plan = {
   name: string
   files: FileSnapshot[]
@@ -159,8 +164,29 @@ const validateExpectedSnapshot = (snapshot: SkillSnapshot) => {
     )
   )
     fail('invalid authenticated skill metadata shape')
+  const links = snapshot.links ?? []
+  if (
+    new Set(links.map(({ path }) => path)).size !== links.length ||
+    links.some(
+      ({ path, target }) =>
+        !path ||
+        path.startsWith('/') ||
+        path.includes('\\') ||
+        path.split('/').some((part) => !part || part === '.' || part === '..') ||
+        target.length > MAX_BYTES,
+    )
+  )
+    fail('invalid authenticated skill metadata shape')
   if (snapshot.files.reduce((total, file) => total + file.bytes.length, 0) > MAX_BYTES)
     fail('authenticated skill metadata exceeds filesystem limits')
+}
+export const slashRelative = (
+  root: string,
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+): string => {
+  const paths = platform === 'win32' ? win32 : posix
+  return paths.relative(root, path).split(paths.sep).join('/')
 }
 const inside = (root: string, path: string) => {
   const rel = relative(root, path)
@@ -219,6 +245,47 @@ async function snapshotSource(
   const entries: string[] = []
   const expectedFiles = new Map(expected?.files.map((file) => [file.path, file]))
   const expectedDirs = new Set(expected?.directories ?? [])
+  const linkTexts = new Map(expected?.links?.map(({ path, target }) => [path, target]))
+  const placeholderTarget = async (
+    path: string,
+    info: Stats,
+    seen: Set<string>,
+  ): Promise<string | null> => {
+    if (!info.isFile()) return null
+    const at = slashRelative(rootReal, path)
+    const text = linkTexts.get(at)
+    if (!text) return null
+    if (info.size !== text.length || !(await readBounded(path, text.length)).equals(text))
+      fail(`skill source differs from authenticated metadata: ${at}`)
+    if (seen.has(at)) fail(`skill source symlink cycle: ${at}`)
+    seen.add(at)
+    return posix.normalize(posix.join(posix.dirname(at), text.toString('utf8')))
+  }
+  const resolvePlaceholders = async (target: string, seen: Set<string>): Promise<string> => {
+    const parts = target.split('/')
+    if (parts[0] === '..' || posix.isAbsolute(target)) return join(rootReal, target)
+    for (let index = 1; index <= parts.length; index++) {
+      const component = join(rootReal, ...parts.slice(0, index))
+      const info = await lstat(component).catch(() => null)
+      if (!info) break
+      if (index < parts.length && !inside(rootReal, await realpath(component)))
+        fail(`skill source escapes plugin: ${target}`)
+      const linked = await placeholderTarget(component, info, seen)
+      if (linked !== null)
+        return resolvePlaceholders([linked, ...parts.slice(index)].join('/'), seen)
+    }
+    return join(rootReal, target)
+  }
+  const followPlaceholder = async (path: string, info: Stats): Promise<string | null> => {
+    const seen = new Set<string>()
+    const target = await placeholderTarget(path, info, seen)
+    return target === null ? null : resolvePlaceholders(target, seen)
+  }
+  const follow = async (path: string, info: Stats) => {
+    const followed = await followPlaceholder(path, info)
+    if (followed) return realpath(followed)
+    return info.isSymbolicLink() ? realpath(path) : path
+  }
   if (expected) {
     const seenFiles = new Set<string>()
     const seenDirs = new Set<string>()
@@ -231,8 +298,7 @@ async function snapshotSource(
     ): Promise<void> => {
       if (depth > MAX_DEPTH || ++inspected > MAX_ENTRIES) fail('skill exceeds filesystem limits')
       if (inspected % 16 === 0) await guard()
-      const info = await lstat(path)
-      const actual = info.isSymbolicLink() ? await realpath(path) : path
+      const actual = await follow(path, await lstat(path))
       if (!inside(rootReal, actual)) fail(`skill source escapes plugin: ${source}/${rel}`)
       const actualStat = await stat(actual)
       if (actualStat.isDirectory()) {
@@ -263,8 +329,7 @@ async function snapshotSource(
     if (budget.entries % 16 === 0) await guard()
     if (expected && rel && !expectedFiles.has(rel) && !expectedDirs.has(rel))
       fail(`undeclared file in skill source: ${source}/${rel}`)
-    const info = await lstat(path)
-    const actual = info.isSymbolicLink() ? await realpath(path) : path
+    const actual = await follow(path, await lstat(path))
     if (!inside(rootReal, actual)) fail(`skill source escapes plugin: ${source}/${rel}`)
     const actualStat = await stat(actual)
     if (actualStat.isDirectory()) {

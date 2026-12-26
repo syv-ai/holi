@@ -1,8 +1,9 @@
 import { A, B, adapters, deferred, nestedErrors, rig } from './activation-fixture'
 
-import { readFile, writeFile } from 'node:fs/promises'
+import { chmod, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { PRESETS } from '../main/harness/record'
 import { workLogPath } from '../main/inbox/work-log'
 import { CapabilityError } from '../../../main/plugin-api'
 
@@ -604,5 +605,43 @@ describe('activation-owned inbox writes', () => {
     expect(await call(A, 'agent.inbox')).toMatchObject({
       entries: [expect.objectContaining({ title: 'Valid', line: 'Open now' })],
     })
+  })
+})
+
+it('keeps the Pi job as the notice target even though it has no terminal', async () => {
+  const { enter, call, runCall, userData } = await rig(undefined, undefined, true)
+  const bin = join(userData, 'pi-notice-fixture')
+  await writeFile(
+    bin,
+    `#!/usr/bin/env node
+process.on('SIGTERM', () => process.exit(0))
+process.stdin.resume()
+`,
+  )
+  await chmod(bin, 0o755)
+  await enter(A)
+  const preset = PRESETS.find((item) => item.id === 'pi')!
+  await call(A, 'agent.harnessSave', { harness: { ...preset, command: { bin, args: [] } } })
+  const run = (await call(A, 'agent.launch', {
+    provider: 'pi',
+    name: 'Notice run',
+    prompt: 'answer',
+    tools: 'none',
+    keep: true,
+  })) as { ok: boolean; sessionId: string }
+  expect(run.ok).toBe(true)
+
+  for (const [job, title] of [
+    [run.sessionId, 'From Pi'],
+    ['abc12345', 'From Claude Code'],
+  ] as const)
+    expect((await runCall(A, job, 'agent', 'notify', title, 'Ready')).status).toBe(200)
+
+  const { entries } = (await call(A, 'agent.inbox')) as {
+    entries: { title: string; session?: string }[]
+  }
+  expect(Object.fromEntries(entries.map(({ title, session }) => [title, session]))).toEqual({
+    'From Pi': run.sessionId,
+    'From Claude Code': 'abc12345',
   })
 })

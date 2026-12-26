@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { AstroidIcon, CalendarDaysIcon, FilePlusIcon } from 'lucide-react'
 
 import { ArcadeTakeControl, HoliArcade } from '@/composites/arcade/holi-arcade'
