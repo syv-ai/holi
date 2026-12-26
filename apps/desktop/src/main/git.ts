@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFile, lstat, mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import { appendFile, lstat, mkdir, mkdtemp, open, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -35,6 +35,8 @@ export class GitMissingError extends Error {
     this.name = 'GitMissingError'
   }
 }
+
+const GIT_USAGE_ERROR = 129
 
 class GitEvidenceCommandError extends Error {
   constructor(readonly code: number) {
@@ -116,6 +118,7 @@ export interface RepoStatus {
   detached: boolean
   unborn: boolean
   syncBlockedReason?: string
+  commitBlockedReason?: string
 }
 
 export type DefaultBranchPreparation =
@@ -128,6 +131,8 @@ export type PullResult =
       kind: 'conflict'
       paths: string[]
       overwrites?: string[]
+      localOnly?: string[]
+      deletedHere?: string[]
     }
 
 type PushResult =
@@ -193,7 +198,7 @@ export interface GitRepo {
   commit(sha: string): Promise<Commit | null>
   changedFiles(sha: string): Promise<string[]>
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
-  pull(): Promise<PullResult>
+  pull(options?: { fastForwardOnly: boolean }): Promise<PullResult>
   remerge(): Promise<PullResult>
   push(): Promise<PushResult>
   abortMerge(): Promise<void>
@@ -539,6 +544,8 @@ function isPrivateCommitPath(path: string): boolean {
   return isLocalOnlyPath(path) || isSecretPath(path)
 }
 
+const isPrivateInAnyCase = (path: string): boolean => isPrivateCommitPath(path.toLowerCase())
+
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   const opts: RunOpts = { token: deps.token, gitPath: deps.gitPath, env: deps.env }
 
@@ -549,12 +556,12 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`]
   }
 
-  async function pull(): Promise<PullResult> {
-    return mergeRemote({ abortOnConflict: true })
+  async function pull({ fastForwardOnly } = { fastForwardOnly: false }): Promise<PullResult> {
+    return mergeRemote({ abortOnConflict: true, fastForwardOnly })
   }
 
   async function remerge(): Promise<PullResult> {
-    return mergeRemote({ abortOnConflict: false })
+    return mergeRemote({ abortOnConflict: false, fastForwardOnly: false })
   }
 
   async function operationBlocked(): Promise<boolean> {
@@ -589,6 +596,31 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       (await operationBlocked())
     )
       throw new BranchRefusedError('Local saves require the cached verified default branch.')
+  }
+
+  async function ignoreFileProblem(): Promise<string | null> {
+    const file = join(root, '.gitignore')
+    try {
+      const entry = await lstat(file)
+      if (entry.isSymbolicLink()) return '.gitignore is a link, which git does not follow'
+      if (!entry.isFile()) return '.gitignore is not a file'
+      await (await open(file)).close()
+      return null
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      return '.gitignore cannot be opened'
+    }
+  }
+
+  function uncommittedReason(problem: string, diverged: boolean): string {
+    return diverged
+      ? `${problem}, so changes stay uncommitted and nothing is pulled until .gitignore on this computer is a readable file with your ignore rules`
+      : `${problem}, so changes stay uncommitted until .gitignore is a readable file with your ignore rules`
+  }
+
+  async function requireUsableIgnoreFile(): Promise<void> {
+    const problem = await ignoreFileProblem()
+    if (problem !== null) throw new BranchRefusedError(uncommittedReason(problem, false))
   }
 
   const bootstrapConfig = 'holi.emptyRemoteBootstrap'
@@ -731,8 +763,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function mergeRemote({
     abortOnConflict,
+    fastForwardOnly,
   }: {
     abortOnConflict: boolean
+    fastForwardOnly: boolean
   }): Promise<PullResult> {
     const recorder = deps.commitProvenance
     let ticket: unknown = null
@@ -782,19 +816,45 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const incoming = await runGit(root, ['rev-list', '--count', `HEAD..${target}`], opts)
       if (incoming === '0') return { kind: 'up-to-date' }
 
+      const arriving = await listPaths([
+        'diff',
+        '--name-only',
+        '--no-renames',
+        '--diff-filter=d',
+        '-z',
+        `HEAD...${target}`,
+      ]).catch(() => null)
+      if (arriving === null) return { kind: 'conflict', paths: [] }
+      const wouldLose = await lostToMerge(arriving)
+      if (wouldLose !== null) return { kind: 'conflict', paths: [], ...wouldLose }
+
+      const keepsUncommitted = fastForwardOnly || (await ignoreFileProblem()) !== null
+      const mergeArgs = [
+        '-c',
+        'merge.autoStash=false',
+        ...(arriving.some(isPrivateInAnyCase) ? ['-c', 'merge.directoryRenames=false'] : []),
+        'merge',
+        '--no-edit',
+        ...(keepsUncommitted ? ['--ff-only', '--no-overwrite-ignore'] : []),
+        target,
+      ]
       const mergeOpts: RunOpts =
         marker === null ? opts : { ...opts, env: { ...opts.env, GIT_REFLOG_ACTION: marker } }
       const mergeObservation =
-        marker === null
-          ? null
-          : await tryGitObserved(root, ['merge', '--no-edit', target], mergeOpts)
-      const merge =
-        mergeObservation?.outcome ?? (await tryGit(root, ['merge', '--no-edit', target], mergeOpts))
+        marker === null ? null : await tryGitObserved(root, mergeArgs, mergeOpts)
+      const merge = mergeObservation?.outcome ?? (await tryGit(root, mergeArgs, mergeOpts))
       const mergeTraceComplete =
         mergeObservation !== null &&
         mergeObservation.complete &&
         traceHasOnlyManagedBuiltins(mergeObservation.trace, 'merge', merge.code)
       let settlementTraceComplete = true
+      if (merge.code === GIT_USAGE_ERROR) {
+        throw new GitError(
+          `git merge failed (${merge.code}): ${merge.stderr.split('\n')[0] ?? ''}`,
+          merge.code,
+          merge.stderr,
+        )
+      }
       if (!merge.ok) {
         if (!(await isMerging())) {
           return { kind: 'conflict', paths: [], overwrites: await dirtyIncoming(target) }
@@ -818,7 +878,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
           traceHasOnlyManagedBuiltins(settlementObservation.trace, 'commit', settleCommit.code)
         if (!settleCommit.ok) {
           throw new GitError(
-            `git ${settleArgs[0]} failed (${settleCommit.code}): ${settleCommit.stderr.split('\n')[0] ?? ''}`,
+            `git commit failed (${settleCommit.code}): ${settleCommit.stderr.split('\n')[0] ?? ''}`,
             settleCommit.code,
             settleCommit.stderr,
           )
@@ -932,6 +992,67 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   async function isFileInTree(path: string): Promise<boolean> {
     const s = await lstat(join(root, path)).catch(() => null)
     return s !== null && (s.isFile() || s.isSymbolicLink())
+  }
+
+  async function listPaths(args: string[]): Promise<string[]> {
+    const result = await tryGit(root, args, opts)
+    if (!result.ok) throw new GitError('Cannot list merge paths', result.code, result.stderr)
+    return result.stdout.split('\0').filter((path) => path !== '')
+  }
+
+  async function lostToMerge(
+    arriving: string[],
+  ): Promise<{ localOnly: string[]; deletedHere: string[] } | null> {
+    const deleted = new Set(
+      await listPaths(['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', 'HEAD']),
+    )
+    const deletedHere = arriving.filter((path) => deleted.has(path))
+    const localOnly = await localFilesInTheWay(arriving)
+    return deletedHere.length + localOnly.length === 0 ? null : { localOnly, deletedHere }
+  }
+
+  async function localFilesInTheWay(arriving: string[]): Promise<string[]> {
+    const found = new Set<string>()
+    const kinds = new Map<string, 'folder' | 'file' | 'nothing'>()
+    const kindOf = async (path: string) => {
+      const kind =
+        kinds.get(path) ??
+        (await lstat(join(root, path)).then(
+          (entry) => (entry.isDirectory() ? 'folder' : 'file'),
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return 'nothing'
+            throw error
+          },
+        ))
+      kinds.set(path, kind)
+      return kind
+    }
+    for (const path of arriving) {
+      const parts = path.split('/')
+      for (let depth = 1; depth <= parts.length; depth++) {
+        const place = parts.slice(0, depth).join('/')
+        const kind = await kindOf(place)
+        if (kind === 'nothing') break
+        if (kind === 'file') {
+          if (isPrivateInAnyCase(place)) found.add(place)
+          break
+        }
+        if (depth < parts.length) continue
+        for (const file of await filesUnder(place)) if (isPrivateInAnyCase(file)) found.add(file)
+      }
+    }
+    if (found.size === 0) return []
+    const tracked = new Set(await listPaths(['ls-files', '-z']))
+    return [...found].filter((path) => !tracked.has(path))
+  }
+
+  async function filesUnder(folder: string): Promise<string[]> {
+    const entries = await readdir(join(root, folder), { withFileTypes: true })
+    const nested = entries.map((entry) => {
+      const path = `${folder}/${entry.name}`
+      return entry.isDirectory() ? filesUnder(path) : [path]
+    })
+    return (await Promise.all(nested)).flat()
   }
 
   async function dirtyIncoming(target: string): Promise<string[]> {
@@ -1647,6 +1768,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   async function commitAll(message: string, paths: string[]): Promise<string | null> {
     if (paths.length === 0) return null
     await requireLocalDefaultBranch()
+    await requireUsableIgnoreFile()
     const staged = (await runGit(root, ['diff', '--cached', '--name-only', '-z'], opts))
       .split('\0')
       .filter(Boolean)
@@ -1783,6 +1905,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
     const cachedDefault = await cachedDefaultBranch()
     const operationBlockedNow = await operationBlocked()
+    const ignoreProblem = await ignoreFileProblem()
     return {
       branch,
       defaultBranch: cachedDefault,
@@ -1800,6 +1923,9 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
           : operationBlockedNow
             ? { syncBlockedReason: 'Finish or abort the in-progress Git operation before syncing.' }
             : {}),
+      ...(ignoreProblem === null
+        ? {}
+        : { commitBlockedReason: uncommittedReason(ignoreProblem, ahead > 0 && behind > 0) }),
     }
   }
 
