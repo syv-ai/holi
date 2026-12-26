@@ -234,7 +234,10 @@ replacement, inspection refresh, sync, vault restore or switch, settlement and d
 revoke the editor. Opening and saving hold shell operation ownership through coordinator
 queue drainage; a late open cannot attach after revocation. Editing invalidates prior
 review and acknowledgment, but does not infer consent or publish. Review returns the
-coordinator's exact inventory and omissions. A separate acknowledgment consumes that
+coordinator's exact inventory and omissions. Dismissing the inspection during the busy
+notification prevents the coordinator call. If the idle notification dismisses the
+inspection or starts another review, the original caller receives null instead of a
+stale inventory. A separate acknowledgment consumes that
 review once, even on refusal. Only explicit completion with the same review object can
 use the resulting receipt. The shell never restores this authority from an inspection
 or after restart. A new review, inspection refresh, sync, vault switch, disposal or

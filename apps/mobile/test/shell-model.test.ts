@@ -939,6 +939,51 @@ describe('mobile shell model', () => {
     shell.dispose()
   })
 
+  it.each([true, false])(
+    'withholds review when dismissed on recoveryRunning=%s',
+    async (running) => {
+      const { shell, coordinator, publish } = conflictShell()
+      const reviewMerge = vi.fn(async () => ({ mergeId: 'merge-1', entries: {}, omissions: [] }))
+      Object.assign(coordinator, { reviewMerge })
+      await shell.restore()
+      const inspection = (await shell.inspectRetainedMerge())!
+      publish.mockImplementation((state) => {
+        if (state.retainedMerge && state.recoveryRunning === running)
+          shell.dismissRetainedMerge(inspection)
+      })
+      expect(await shell.reviewRetainedMerge(inspection)).toBeNull()
+      expect(reviewMerge).toHaveBeenCalledTimes(running ? 0 : 1)
+      expect(shell.getState().recoveryRunning).toBe(false)
+      shell.dispose()
+    },
+  )
+
+  it('only hands out the replacement review started by the idle notification', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    const fresh = { mergeId: 'merge-1', entries: {}, omissions: ['note.md'] }
+    const reviewMerge = vi
+      .fn()
+      .mockResolvedValueOnce({ ...fresh, omissions: [] })
+      .mockResolvedValueOnce(fresh)
+    const acknowledgeReviewedMerge = async () => ({
+      mergeId: 'merge-1',
+      acknowledgmentId: 'ack-1',
+      resultTreeOID: 'f'.repeat(40),
+    })
+    Object.assign(coordinator, { reviewMerge, acknowledgeReviewedMerge })
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    let replacement: ReturnType<typeof shell.reviewRetainedMerge> | undefined
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning && !replacement)
+        replacement = shell.reviewRetainedMerge(inspection)
+    })
+    expect(await shell.reviewRetainedMerge(inspection)).toBeNull()
+    expect(await replacement).toBe(fresh)
+    expect(await shell.acknowledgeRetainedMerge(fresh)).toBe(true)
+    shell.dispose()
+  })
+
   it('keeps admitted review owned while dismissal blocks its late result', async () => {
     const { shell, coordinator, publish } = conflictShell()
     const review = deferred<{
