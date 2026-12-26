@@ -236,6 +236,22 @@ const invalidFixtures = {
   'failed post-consent': (f) => {
     f.postConsent.outcome = 'unverified'
   },
+  'missing first prompt text': (f) => {
+    delete f.postConsent.firstPrompt.text
+  },
+  'missing recovery prompt text': (f) => {
+    delete f.postConsent.recovery.text
+  },
+  'swapped prompt texts': (f) => {
+    const { firstPrompt, recovery } = f.postConsent
+    ;[firstPrompt.text, recovery.text] = [recovery.text, firstPrompt.text]
+  },
+  'altered first prompt text': (f) => {
+    f.postConsent.firstPrompt.text += ' '
+  },
+  'unedited recovery prompt text': (f) => {
+    f.postConsent.recovery.text = 'native recovery'
+  },
   'a finished first response': (f) => {
     f.postConsent.firstPrompt.unfinished = false
   },
