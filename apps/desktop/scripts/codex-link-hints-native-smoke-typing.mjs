@@ -32,7 +32,10 @@ export async function runNativeTyping({
             ),
           'native reply',
         )
-        const initial = await proof()
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        )
         const beforeKeys = await page.evaluate(
           () => window.codexHintFixtureState().keyEvents.length,
         )
@@ -83,6 +86,8 @@ export async function runNativeTyping({
           stages.push(record)
         }
         await capture('initial')
+        const initial = await proof()
+        stages[0].writes = initial.writes
         await page.keyboard.type(text)
         await until(
           async (current) =>
@@ -109,8 +114,10 @@ export async function runNativeTyping({
         validateNativeTyping(receipt)
         cases.push(receipt)
       }
-      const baseline = await proof()
-      const hintKey = await hints()
+      let baseline
+      const hintKey = await hints(undefined, (current) => {
+        baseline = current
+      })
       assert(hintKey)
       await snapshot('typing-' + path + '-' + theme + '-hints')
       assert(
