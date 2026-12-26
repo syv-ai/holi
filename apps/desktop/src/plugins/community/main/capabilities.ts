@@ -514,7 +514,7 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
         ensureContext(ctx)
         if (!deps.delegation)
           throw new CapabilityError('UNAVAILABLE', 'Agent delegation is unavailable')
-        await deps.delegation.revoke(id)
+        await deps.delegation.revoke(id, true)
         ensureContext(ctx)
         deps.emit(ctx.remote, 'commands', null)
       },

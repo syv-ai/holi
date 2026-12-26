@@ -1,7 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { chmod, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CapabilityError } from '../../../main/capabilities/error'
 import { checkService, transcribe, type Fetch } from '../main/asr'
-import { endpointOf, parseServiceFile, serviceParam, SYV_SERVICE } from '../main/speech-service'
+import { createSpeechServices, endpointOf, serviceParam, SYV_SERVICE } from '../main/speech-service'
 
 const LOCAL = { url: 'http://localhost:8000/v1', model: 'whisper-large-v3' }
 
@@ -38,10 +41,51 @@ describe('a speech service', () => {
     )
   })
 
-  it('on disk that does not check out is syv.ai’s', () => {
-    expect(parseServiceFile(null)).toEqual(SYV_SERVICE)
-    expect(parseServiceFile({ url: 'ftp://x', model: 'm' })).toEqual(SYV_SERVICE)
-    expect(parseServiceFile(LOCAL)).toEqual(LOCAL)
+  it('refuses an address that could not be read back once it is written out', () => {
+    const url = `https://example.com/${'ø'.repeat(200)}`
+    expect(refused({ url, model: 'm' })).toContain('too long')
+  })
+})
+
+describe('the chosen service on disk', () => {
+  let dir: string
+  let path: string
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'holi-speech-service-'))
+    path = join(dir, 'speech-service.json')
+  })
+  afterEach(() => rm(dir, { recursive: true, force: true }))
+
+  it('is the default only when no file was ever written', async () => {
+    const services = createSpeechServices(path)
+    expect(await services.read()).toEqual(SYV_SERVICE)
+    for (const service of [LOCAL, SYV_SERVICE]) {
+      await services.choose(service)
+      expect(await createSpeechServices(path).read()).toEqual(service)
+    }
+  })
+
+  it.each([
+    ['cut short', '{"url":"https://speech.example.com/v1"'],
+    ['empty', ''],
+    ['no choice', '{}'],
+    ['a list', '[]'],
+    ['an empty address', '{"url":"","model":null}'],
+    ['syv.ai with another service’s model', '{"url":null,"model":"whisper-1"}'],
+    ['no model', '{"url":"https://speech.example.com/v1"}'],
+    ['http to another machine', '{"url":"http://192.168.1.5/v1","model":"m"}'],
+    ['a newer Holi’s', '{"version":2,"url":"https://speech.example.com/v1","model":"m"}'],
+    ['not readable', null],
+  ])('is unknown when the file is %s, until a service is chosen', async (_name, text) => {
+    await writeFile(path, text ?? JSON.stringify(LOCAL))
+    if (text === null) await chmod(path, 0o000)
+    const services = createSpeechServices(path)
+    expect(await services.read()).toBeNull()
+    expect(await createSpeechServices(path).read()).toBeNull()
+    expect(await readdir(dir)).toEqual(['speech-service.json'])
+
+    await services.choose(LOCAL)
+    expect(await createSpeechServices(path).read()).toEqual(LOCAL)
   })
 })
 

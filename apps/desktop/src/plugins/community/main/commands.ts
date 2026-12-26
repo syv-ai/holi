@@ -79,6 +79,7 @@ export function linkCommands(
         lastLinked.set(root, result)
         return result
       } catch (err) {
+        await rm(join(root, PLUGIN_COMMANDS_DIR), { recursive: true, force: true }).catch(() => {})
         lastLinked.set(root, {
           linked: [],
           refused: [],

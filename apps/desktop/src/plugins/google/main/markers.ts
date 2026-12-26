@@ -101,32 +101,36 @@ function isValidPreferences(value: unknown): boolean {
 export function createMailMarkerStore(userData: string, accountSub: string): MailMarkerStore {
   if (!ACCOUNT_SUB.test(accountSub)) throw new Error('invalid Google account id')
   const path = join(userData, `google-mail-markers-${accountSub}.json`)
-  const store: JsonFileStore<MarkerFile> = jsonFileStore(path, (raw, text) => {
-    if (text === null) return { version: 1, accountSub, threads: {} }
-    if (
-      !isRecord(raw) ||
-      raw.version !== 1 ||
-      raw.accountSub !== accountSub ||
-      !isRecord(raw.threads)
-    )
-      throw new Error('Google mail marker data is invalid; it was not changed')
-    const threads: Record<string, MailMarker> = Object.create(null)
-    for (const [id, marker] of Object.entries(raw.threads)) {
-      if (!THREAD_ID.test(id) || !isMailMarker(marker))
+  const store: JsonFileStore<MarkerFile> = jsonFileStore(
+    path,
+    (raw, text) => {
+      if (text === null) return { version: 1, accountSub, threads: {} }
+      if (
+        !isRecord(raw) ||
+        raw.version !== 1 ||
+        raw.accountSub !== accountSub ||
+        !isRecord(raw.threads)
+      )
         throw new Error('Google mail marker data is invalid; it was not changed')
-      Object.defineProperty(threads, id, {
-        value: marker,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      })
-    }
-    const preferences =
-      raw.preferences === undefined
-        ? { enabledOrder: [...DEFAULT_MAIL_MARKER_PREFERENCES.enabledOrder] }
-        : normalizeMailMarkerPreferences(raw.preferences)
-    return { version: 1, accountSub, threads, preferences }
-  })
+      const threads: Record<string, MailMarker> = Object.create(null)
+      for (const [id, marker] of Object.entries(raw.threads)) {
+        if (!THREAD_ID.test(id) || !isMailMarker(marker))
+          throw new Error('Google mail marker data is invalid; it was not changed')
+        Object.defineProperty(threads, id, {
+          value: marker,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      }
+      const preferences =
+        raw.preferences === undefined
+          ? { enabledOrder: [...DEFAULT_MAIL_MARKER_PREFERENCES.enabledOrder] }
+          : normalizeMailMarkerPreferences(raw.preferences)
+      return { version: 1, accountSub, threads, preferences }
+    },
+    { guard: false },
+  )
 
   let retired = false
   const serialize = <T>(key: string, work: () => Promise<T>): Promise<T> => {

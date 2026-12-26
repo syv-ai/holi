@@ -97,7 +97,7 @@ import { createSubscriptions } from './vault/subscriptions'
 import { createManagedCommitProvenance } from './managed-commit-provenance'
 import { prepareManagedClone } from './vault/prepare-clone'
 import { createRuntimeGate } from './vault/runtime-gate'
-import { drainShutdown, settleVaultForQuit } from './shutdown'
+import { drainShutdown, settleVaultsForQuit } from './shutdown'
 import { createQuitCoordinator } from './quit-coordination'
 import { createMdxAdmission } from './mdx-admission'
 import { createMdxExecutionHost } from './mdx-execution'
@@ -1362,11 +1362,11 @@ async function main(): Promise<void> {
             stopPlugins: () => plugins.stopAll(),
             closeTerminals: () => terminals.closeAll(),
             disposeUpdater: () => updater.dispose(),
-            settleVault: async () => {
-              for (const { remote } of await registry.list()) {
-                await settleVaultForQuit(host.get(remote))
-              }
-            },
+            settleVault: () =>
+              settleVaultsForQuit({
+                list: () => registry.list(),
+                get: (remote) => host.get(remote),
+              }),
             closeVaults: () => host.closeAll(),
             closeBridge: async () => {
               await vaultCli.dispose()

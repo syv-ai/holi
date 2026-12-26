@@ -30,6 +30,7 @@ import { createCommunityAgentDelegation, type AgentDelegationDeps } from './agen
 import { readManifest } from './fetch'
 import { canonicalJson } from './skill-release'
 import { createBackgroundServers } from './background-servers'
+import { unlinkCommands } from './commands'
 
 export const communityMain: MainPlugin = {
   info: COMMUNITY_INFO,
@@ -69,6 +70,7 @@ export const communityMain: MainPlugin = {
         if (ctx.activationSignal.aborted) return null
         return { source: install.source, manifest, pin: row.pin, allow: row.agent.allow }
       },
+      consentReadable: () => consent.readable(),
       provider: readDefaultAgent,
       launch: async (_owner, run) =>
         (await ctx.call(run.provider === 'codex' ? 'agent.job' : 'agent.launch', {
@@ -163,17 +165,30 @@ export const communityMain: MainPlugin = {
       renderDisplays.retireAll()
       await owner.admit(async () => {
         if (signal.aborted) return
-        await refreshInstalledPins(ctx.root, {
-          store,
-          consent,
-          git: { url: remoteUrl, token: ctx.githubToken },
-          signal,
-        })
-        if (signal.aborted) return
-        await seedRunningApps(ctx.root, { store, consent, signal, live: attachment.isLive })
-        if (signal.aborted) return
-        await linkRunningCommands(ctx.root, { store, consent })
-        if (!signal.aborted) ctx.emit(ctx.remote, 'commands', null)
+        try {
+          await refreshInstalledPins(ctx.root, {
+            store,
+            consent,
+            git: { url: remoteUrl, token: ctx.githubToken },
+            signal,
+          })
+          if (signal.aborted) return
+          await seedRunningApps(ctx.root, { store, consent, signal, live: attachment.isLive })
+          if (signal.aborted) return
+          await linkRunningCommands(ctx.root, { store, consent })
+          if (!signal.aborted) ctx.emit(ctx.remote, 'commands', null)
+        } catch (error) {
+          if (signal.aborted || !attachment.isLive()) throw error
+          const cleanup = await Promise.allSettled([
+            unlinkCommands(ctx.root),
+            delegation.reconcile(),
+          ])
+          const failures = cleanup
+            .filter((result) => result.status === 'rejected')
+            .map((result) => result.reason)
+          if (failures.length) throw new AggregateError([error, ...failures])
+          throw error
+        }
       })
       if (signal.aborted) return
       const cleanup = await Promise.allSettled([

@@ -1,7 +1,7 @@
 import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MeetingState } from '../shared/meeting'
+import type { MeetingState, SpeechService } from '../shared/meeting'
 import type { Fetch } from '../main/asr'
 import { endpointOf, SYV_SERVICE } from '../main/speech-service'
 import { parseWav } from '../main/wav'
@@ -177,6 +177,91 @@ describe('a chunk', () => {
       [0, 0],
       [1, 2],
     ])
+  })
+})
+
+describe('service changes during a queued upload', () => {
+  it('discards a delayed service choice before looking up its key', async () => {
+    let releaseOld!: (value: SpeechService | null) => void
+    let choices = 0
+    const old = { url: 'https://old.example/v1', model: 'old' }
+    const current = { url: 'https://new.example/v1', model: 'new' }
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect((init?.headers as Record<string, string>)['Authorization']).toBe('Bearer new-key')
+      return Response.json({ segments: [{ start: 0, end: 2, text: 'Hej' }] })
+    })
+    const rig = await engineRig({
+      fetch,
+      service: async () => {
+        if (choices++ === 0) return new Promise((resolve) => (releaseOld = resolve))
+        return current
+      },
+      apiKey: async () => 'new-key',
+    })
+    const { send, meeting } = await started(rig)
+    await send(0)
+    await until(() => releaseOld !== undefined)
+    rig.meetings.wake()
+    releaseOld(old)
+    await until(() => meeting.chunks[0]?.state === 'done')
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([endpointOf(current)])
+    expect(meeting.chunks[0]?.tries).toBe(1)
+  })
+
+  it('discards a delayed key lookup before dispatch', async () => {
+    let releaseOld!: (value: string | null) => void
+    let keys = 0
+    const old = { url: 'https://old.example/v1', model: 'old' }
+    const current = { url: 'https://new.example/v1', model: 'new' }
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect((init?.headers as Record<string, string>)['Authorization']).toBe('Bearer new-key')
+      return Response.json({ segments: [{ start: 0, end: 2, text: 'Hej' }] })
+    })
+    let choices = 0
+    const rig = await engineRig({
+      fetch,
+      service: async () => (choices++ === 0 ? old : current),
+      apiKey: async () =>
+        keys++ === 0 ? new Promise((resolve) => (releaseOld = resolve)) : 'new-key',
+    })
+    const { send, meeting } = await started(rig)
+    await send(0)
+    await until(() => releaseOld !== undefined)
+    rig.meetings.wake()
+    releaseOld('old-key')
+    await until(() => meeting.chunks[0]?.state === 'done')
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([endpointOf(current)])
+    expect(meeting.chunks[0]?.tries).toBe(1)
+  })
+
+  it('rechecks currency after speech detection and preserves the audio for one retry', async () => {
+    let releaseSpeech!: (value: Float32Array | null) => void
+    let speechCalls = 0
+    let choices = 0
+    const old = { url: 'https://old.example/v1', model: 'old' }
+    const current = { url: 'https://new.example/v1', model: 'new' }
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect((init?.headers as Record<string, string>)['Authorization']).toBe('Bearer new-key')
+      return Response.json({ segments: [{ start: 0, end: 2, text: 'Hej' }] })
+    })
+    const rig = await engineRig({
+      fetch,
+      service: async () => (choices++ === 0 ? old : current),
+      apiKey: async () => 'new-key',
+      vad: {
+        speech: async () =>
+          speechCalls++ === 0 ? new Promise((resolve) => (releaseSpeech = resolve)) : null,
+      },
+    })
+    const { send, meeting, dir } = await started(rig)
+    await send(0)
+    await until(() => releaseSpeech !== undefined)
+    rig.meetings.wake()
+    releaseSpeech(null)
+    await until(() => meeting.chunks[0]?.state === 'done')
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([endpointOf(current)])
+    expect(meeting.chunks[0]?.tries).toBe(1)
+    await until(async () => !(await present(join(dir, 'chunk-0.wav'))))
   })
 })
 
@@ -825,6 +910,46 @@ describe('another speech service', () => {
     const [url, init] = rig.service.fetch.mock.calls[0]!
     expect(url).toBe('http://localhost:8000/v1/audio/transcriptions')
     expect((init.body as FormData).get('model')).toBe('whisper-large-v3')
+  })
+})
+
+describe('a choice of speech service that cannot be read', () => {
+  const chosen = { url: 'https://speech.example.com/v1', model: 'whisper-1' }
+  const sentTo = (rig: Awaited<ReturnType<typeof engineRig>>) =>
+    rig.service.fetch.mock.calls.map(([url]) => url)
+
+  it('holds a stopped meeting’s last chunk and sends it once the choice can be read', async () => {
+    let service: SpeechService | null = null
+    const rig = await engineRig({ service: async () => service })
+    const { meeting, meetingId, send } = await started(rig)
+    await send(0)
+    await rig.meetings.stop(meetingId)
+    await until(() => meeting.blocked === 'no-service')
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    await settle()
+    expect(sentTo(rig)).toEqual([])
+    expect(meeting.phase).toBe('finishing')
+    expect(meeting.chunks[0]).toMatchObject({ state: 'queued', tries: 0, reason: 'no-service' })
+
+    service = chosen
+    await until(() => meeting.phase === 'done')
+    expect(meeting.blocked).toBeUndefined()
+    expect(sentTo(rig)).toEqual([endpointOf(chosen)])
+  })
+
+  it('does not hold a chunk when a service is chosen while the old choice is being read', async () => {
+    const asked: ((service: SpeechService | null) => void)[] = []
+    const rig = await engineRig({ service: () => new Promise((resolve) => asked.push(resolve)) })
+    const { meeting, send } = await started(rig)
+    await send(0)
+    await settleUntil(() => asked.length === 1)
+    rig.meetings.wake()
+    asked[0]!(null)
+    await settleUntil(() => asked.length === 2)
+    expect(meeting.blocked).toBeUndefined()
+    asked[1]!(chosen)
+    await until(() => meeting.chunks[0]?.state === 'done')
+    expect(sentTo(rig)).toEqual([endpointOf(chosen)])
   })
 })
 

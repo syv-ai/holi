@@ -153,9 +153,13 @@ describe('needs-you', () => {
     expect(step.entered.map((s) => s.id)).toEqual(['b'])
   })
 
-  function watcher(told: string[] = [], raise: (id: string) => Promise<void> = async () => {}) {
+  function watcher(
+    told: string[] | Promise<string[]> = [],
+    raise: (id: string) => Promise<void> = async () => {},
+  ) {
     let listener: (s: SessionSummary[]) => void = () => {}
     const raised: string[] = []
+    const logged: string[] = []
     const state = { focused: true }
     const stop = watchNeedsYou({
       sessions: {
@@ -171,8 +175,9 @@ describe('needs-you', () => {
         raised.push(n.session!)
         await raise(n.session!)
       },
+      log: (line) => logged.push(line),
     })
-    return { list: (s: SessionSummary[]) => listener(s), raised, state, stop }
+    return { list: (s: SessionSummary[]) => listener(s), raised, logged, state, stop }
   }
 
   it('stays quiet about a session Holi shows while its window has focus', async () => {
@@ -203,19 +208,18 @@ describe('needs-you', () => {
     expect(w.raised).toEqual(['admitted'])
   })
 
-  it('reports an admitted notification write failure from stop', async () => {
-    const failure = new Error('inbox write failed')
-    const w = watcher([], async () => {
-      throw failure
+  it('logs that the inbox could not be read or written, and stops', async () => {
+    const w = watcher(Promise.reject(new Error('inbox read failed')), async () => {
+      throw new Error('inbox write failed')
     })
     w.state.focused = false
     w.list([session('failed', 'needs-you')])
     await vi.waitFor(() => expect(w.raised).toEqual(['failed']))
-    await expect(w.stop()).rejects.toMatchObject({
-      message: 'Could not finish needs-you notifications.',
-      errors: [failure],
-    })
-    await expect(w.stop()).rejects.toMatchObject({ errors: [failure] })
+    await expect(w.stop()).resolves.toBeUndefined()
+    expect(w.logged).toEqual([
+      expect.stringContaining('inbox read failed'),
+      expect.stringContaining('inbox write failed'),
+    ])
   })
 
   it('does not tell again, after a restart, about a session the inbox already holds', async () => {

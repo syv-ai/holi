@@ -938,6 +938,7 @@ describe('Pi background runs', () => {
       root: '/vault',
       remote: 'owner/vault',
       snapshot: async () => ({ source: {}, manifest: {}, pin: null, allow: [] }),
+      consentReadable: async () => true,
       provider: async () => 'pi',
       launch: (_owner, args) => manager.launch(args),
       stop: async (_owner, id) => stop.run({ remote: 'owner/vault' } as CapabilityContext, { id }),

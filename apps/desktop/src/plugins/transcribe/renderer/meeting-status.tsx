@@ -78,7 +78,7 @@ export function MeetingStatus({ meeting }: { meeting: MeetingState }): React.JSX
     waiting.length === 0
       ? 'All transcribed'
       : meeting.blocked !== undefined
-        ? `${waiting.length} waiting for a key`
+        ? `${waiting.length} waiting for ${meeting.blocked === 'no-service' ? 'a speech service' : 'a key'}`
         : `${waiting.length} transcribing`
   const sources =
     rec.meetingId === meeting.id && rec.sources !== null
@@ -149,6 +149,9 @@ export function MeetingStatus({ meeting }: { meeting: MeetingState }): React.JSX
         </PopoverContent>
       </Popover>
       {meeting.blocked === 'no-key' && <Badge variant="warning">Transcription needs a key</Badge>}
+      {meeting.blocked === 'no-service' && (
+        <Badge variant="warning">Speech service cannot be read</Badge>
+      )}
       {meeting.blocked === 'bad-key' && (
         <Badge variant="destructive">Transcription key refused</Badge>
       )}

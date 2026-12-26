@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -113,6 +113,26 @@ describe('app grants', () => {
     const g = grants()
     await approve(g, 'Mail.app', ['mail'])
     await put('Mail.app/index.html', '<script>fetch("x")</script>')
+    expect(await granted(g, 'Mail.app')).toEqual([{ affordance: 'mail', granted: false }])
+  })
+
+  it('approves nothing from approvals it cannot read', async () => {
+    const g = grants()
+    await approve(g, 'Mail.app', ['mail'])
+    const approvals = await readFile(store, 'utf8')
+
+    await chmod(store, 0o000)
+    await expect(granted(g, 'Mail.app')).rejects.toMatchObject({ code: 'EACCES' })
+    await chmod(store, 0o600)
+    expect(await granted(g, 'Mail.app')).toEqual([{ affordance: 'mail', granted: true }])
+
+    const newer = JSON.stringify({ ...JSON.parse(approvals), version: 2 })
+    await writeFile(store, newer)
+    await expect(granted(g, 'Mail.app')).rejects.toMatchObject({ reason: 'newer' })
+    await expect(approve(g, 'Mail.app', ['mail'])).rejects.toMatchObject({ reason: 'newer' })
+    expect(await readFile(store, 'utf8')).toBe(newer)
+
+    await writeFile(store, approvals.trimEnd().slice(0, -1))
     expect(await granted(g, 'Mail.app')).toEqual([{ affordance: 'mail', granted: false }])
   })
 

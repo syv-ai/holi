@@ -26,7 +26,7 @@ export function previewCache(
     join(userData, 'links', 'previews.json'),
     (raw) =>
       raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Entries) : {},
-    { cache: true },
+    { cache: true, guard: false },
   )
   const inFlight = new Map<string, Promise<LinkPreview>>()
 
