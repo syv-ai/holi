@@ -158,6 +158,19 @@ function diskChanged(store: ReturnType<typeof createStore>, path: string, update
   )
 }
 
+test('a schedule path missing from the snapshot opens as retained Markdown text', async () => {
+  const path = '.holi/schedules/broken.local.md'
+  fixture([tabKey({ kind: 'doc', path })])
+  const cm = await cmFor(path)
+  expect(cm.state.doc.toString()).toBe('# Note\n\nText line\n')
+  replace(cm, '# Note\n\nFixed frontmatter and kept body\n')
+  await waitFor(() => expect(write).toHaveBeenCalled())
+  expect(write.mock.calls.at(-1)?.[0]).toMatchObject({
+    path,
+    text: '# Note\n\nFixed frontmatter and kept body\n',
+  })
+})
+
 test('mobile split launchers are parked unless their member is focused', async () => {
   window.innerWidth = 390
   const launcher = 'holi:new:1'
