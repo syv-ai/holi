@@ -76,7 +76,9 @@ function hasNativeConsentEvidence(item) {
       input.outputOffset < queryBytes ||
       input.outputOffset >= item.consentOutputBytes ||
       input.outputOffset < previousOffset ||
-      (index === 3 && input.outputOffset - item.inputs[0].outputOffset < readinessAckBytes) ||
+      (index === 3 &&
+        input.outputOffset <
+          Math.max(queryBytes, item.inputs[0].outputOffset) + readinessAckBytes) ||
       (index > 3 && input.outputOffset === previousOffset)
     )
       return false
