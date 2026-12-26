@@ -149,6 +149,24 @@ jobs:
             --scenario codex-banner \
             --evidence "$RUNNER_TEMP/holi-ended-codex-acceptance/live"
 
+      - name: Resume a completed Codex conversation from its banner
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.ordinary.outcome != 'skipped' }}
+        env:
+          HOLI_XRES_HELPER: ${{ runner.temp }}/holi-ended-codex-acceptance/xres-client-pid
+        run: |
+          pnpm --filter @holi/desktop smoke:production-app \
+            --scenario codex-banner --banner-target resume-codex \
+            --evidence "$RUNNER_TEMP/holi-ended-codex-acceptance/resume-codex"
+
+      - name: Refuse a banner for unavailable Codex history
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.ordinary.outcome != 'skipped' }}
+        env:
+          HOLI_XRES_HELPER: ${{ runner.temp }}/holi-ended-codex-acceptance/xres-client-pid
+        run: |
+          pnpm --filter @holi/desktop smoke:production-app \
+            --scenario codex-banner --banner-target unavailable-codex \
+            --evidence "$RUNNER_TEMP/holi-ended-codex-acceptance/unavailable-codex"
+
       - name: Upload acceptance evidence
         if: always()
         uses: actions/upload-artifact@v6

@@ -30,8 +30,6 @@ import { agentCap } from '../../../../../plugins/agent/renderer/agent-cap'
 import { agentRenderer } from '../../../../../plugins/agent/renderer/index'
 // eslint-disable-next-line no-restricted-imports -- Exercise the real plugin view at the shell seam.
 import { AgentsView } from '../../../../../plugins/agent/renderer/agents/agents-view'
-// eslint-disable-next-line no-restricted-imports -- Supply the plugin's actual provider snapshot.
-import { providersAtom } from '../../../../../plugins/agent/renderer/state/providers'
 // eslint-disable-next-line no-restricted-imports -- Start through the real contributed slot.
 import { startDocumentSessionAtom } from '../../../../../plugins/agent/renderer/state/document-session'
 
@@ -96,9 +94,6 @@ beforeEach(() => {
     {
       info: { id: 'document-agent', label: 'Agent', default: true },
       documentSession: {
-        available: atom((get) =>
-          ['claude', 'codex', 'pi'].includes(get(vaultSettingsAtom)?.settings.agentProvider ?? ''),
-        ),
         start: atom(null, (_get, _set, args: { path: string }) => start(args)),
         cleanup: atom(null, (_get, _set, args: { remote: string; id: string }) => cleanup(args)),
       },
@@ -154,29 +149,10 @@ function WorkspaceAgents() {
 test.each(['claude', 'codex', 'pi'])(
   'starting a %s document session selects its canonical session terminal in the workspace',
   async (provider) => {
-    store.set(vaultSettingsAtom, {
-      remote: 'syv/vault',
-      settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: provider, warnings: [] },
-    })
-    store.set(providersAtom, {
-      kind: 'ready',
-      providers: [
-        {
-          id: provider,
-          label: provider,
-          installed: true,
-          documentContext: true,
-          background: true,
-          jobs: true,
-          resumePicker: true,
-        },
-      ],
-    })
     store.set(installedPluginsAtom, [
       {
         info: { id: 'agent', label: 'Agent', builtIn: true, default: true },
         documentSession: {
-          available: agentRenderer.documentSession!.available,
           start: startDocumentSessionAtom,
           cleanup: agentRenderer.documentSession!.cleanup,
         },
@@ -355,21 +331,16 @@ test('cleanup retry keeps its origin vault when the active vault changes', async
   expect(start).toHaveBeenCalledOnce()
 })
 
-test('an unsupported custom default explains availability on keyboard focus and never switches providers', async () => {
+test('a default agent this window thinks cannot start is still asked of main, which says why', async () => {
   store.set(vaultSettingsAtom, {
     remote: 'syv/vault',
     settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: 'custom', warnings: [] },
   })
+  start.mockResolvedValue({ ok: false, message: 'The reason main gave' })
   render(header())
-  const action = screen.getByRole('button', { name: 'Start document session' })
-  expect(action).toHaveAttribute('aria-disabled', 'true')
-  act(() => action.focus())
-  expect(action).toHaveFocus()
-  expect(await screen.findByRole('tooltip')).toHaveTextContent(/default agent.*not support/i)
-  await userEvent.keyboard('{Enter}')
-  fireEvent.click(action)
-  expect(start).not.toHaveBeenCalled()
-  expect(store.get(vaultSettingsAtom)?.settings.agentProvider).toBe('custom')
+  await userEvent.click(screen.getByRole('button', { name: 'Start document session' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('The reason main gave')
+  expect(start).toHaveBeenCalledOnce()
 })
 
 test('locked and hidden documents cannot start a session', () => {

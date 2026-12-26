@@ -74,6 +74,13 @@ export function createProductionMobileShell() {
         publishWorkingCopy: (metadata, options) => workingCopy.publish(metadata, options),
         integrateFetched: (metadata) => workingCopy.integrateFetched(metadata),
         workingCopyStatus: () => workingCopy.status(),
+        inspectMerge: () => workingCopy.inspectMerge(),
+        readMergeSide: (mergeId, path, side) => workingCopy.readMergeSide(mergeId, path, side),
+        captureMergeResult: (mergeId) => workingCopy.captureMergeResult(mergeId),
+        acknowledgeMerge: (mergeId, entries) => workingCopy.acknowledgeMerge(mergeId, entries),
+        completeMerge: (mergeId, acknowledgmentId, metadata) =>
+          workingCopy.completeMerge(mergeId, acknowledgmentId, metadata),
+        abortMerge: (mergeId) => workingCopy.abortMerge(mergeId),
       })
       drafts.set(key, draftsForSelection)
     }
@@ -98,6 +105,7 @@ export function createProductionMobileShell() {
     },
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
     notesFor: (selection) => createNotesBrowser(storageFor(selection.remote)),
+    syncFor: draftsFor,
   }
   const summary = createNoteAssistance({
     availability: foundationModelsAvailability,

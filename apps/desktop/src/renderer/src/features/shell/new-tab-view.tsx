@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { AstroidIcon, CalendarDaysIcon, FilePlusIcon } from 'lucide-react'
 
 import { ArcadeTakeControl, HoliArcade } from '@/composites/arcade/holi-arcade'
@@ -90,7 +90,6 @@ export function NewTabView({
       data-slot="empty-view"
       className="@container relative isolate flex min-h-0 flex-1 flex-col"
     >
-      {}
       {arcadeOn ? (
         <HoliArcade
           cast={cast}
@@ -100,7 +99,6 @@ export function NewTabView({
           className="hidden @3xl:block"
         />
       ) : null}
-      {}
       <div
         data-slot="empty-view-content"
         inert={playing}
@@ -112,7 +110,6 @@ export function NewTabView({
           playing && 'opacity-0',
         )}
       >
-        {}
         <div
           ref={columnRef}
           className="mx-auto my-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-8"
@@ -122,7 +119,6 @@ export function NewTabView({
             <h1 className="text-2xl leading-tight font-semibold tracking-tight">
               {dayLabel(today)}
             </h1>
-            {}
             <p className="type-label">
               <span className="text-foreground font-medium tabular-nums">
                 {openTasks === 0 ? 'No' : openTasks}
@@ -140,7 +136,6 @@ export function NewTabView({
             </p>
           </header>
 
-          {}
           <div data-arcade-keepout="" className="w-fit">
             <BrandMark size="xl" className="text-brand" />
           </div>
@@ -166,7 +161,6 @@ export function NewTabView({
             </div>
           </section>
 
-          {}
           {arcadeOn ? (
             <div data-arcade-free="" className="hidden justify-center py-2 @3xl:flex">
               <ArcadeTakeControl

@@ -9,7 +9,6 @@ function AgentTurnChip({ terminalId }: { terminalId: string }): React.JSX.Elemen
   if (sessionId === null) return null
   return (
     <div className="shrink-0 border-t border-divider px-4 py-1">
-      {}
       <TurnChip key={sessionId} sessionId={sessionId} />
     </div>
   )

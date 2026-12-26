@@ -1,8 +1,7 @@
 import type { PickableHoli } from '@holi/shared'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useId, useRef, useState } from 'react'
-import { toast } from 'sonner'
-import { activeRemoteAtom, cn } from '@/plugin-api'
+import { activeRemoteAtom, cn, toast } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldLabel, FieldTitle } from '@/components/ui/field'
@@ -347,7 +346,6 @@ export function SendPanel({
         >
           <SheetHeader>
             <SheetTitle>
-              {}
               <span className="block truncate pe-8">Send: {title}</span>
             </SheetTitle>
             <SheetDescription>

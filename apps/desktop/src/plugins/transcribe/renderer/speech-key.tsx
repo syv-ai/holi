@@ -119,7 +119,6 @@ export function SpeechKeyNotice({
   return (
     <Alert variant="warning" aria-label="Speech service">
       <KeyRound aria-hidden />
-      {}
       <AlertTitle>
         {narrow ? 'Set up transcription' : 'Set up transcription before you record'}
       </AlertTitle>

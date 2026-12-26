@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
-import { VAULT_SETTING_DEFAULTS } from '@holi/shared'
+import { defaultAgentFaultMessage, SETTINGS_LOCAL_FILE, VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { EllipsisIcon, PlusIcon } from 'lucide-react'
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -106,7 +106,9 @@ function AgentActionsMenu({
 export function AgentsCard() {
   const visible = useSettingsVisible()
   const { resolved, write } = useVaultSettings()
-  const current = resolved?.agentProvider ?? VAULT_SETTING_DEFAULTS.agentProvider
+  const fault = resolved?.defaultAgentFault
+  const current =
+    fault === undefined ? (resolved?.agentProvider ?? VAULT_SETTING_DEFAULTS.agentProvider) : null
   const remote = useAtomValue(activeRemoteAtom)
   const [asking, setAsking] = useState<DefaultAsk | null>(null)
   const [resetting, setResetting] = useState(false)
@@ -218,7 +220,10 @@ export function AgentsCard() {
   const listing = state.kind === 'ready' ? state.listing : null
   const list = listing?.agents ?? []
   const missing =
-    state.kind === 'ready' && resolved !== null && !list.some((v) => v.harness.id === current)
+    state.kind === 'ready' &&
+    resolved !== null &&
+    current !== null &&
+    !list.some((v) => v.harness.id === current)
 
   const actionsOf = (v: HarnessSummary): MenuAction[] => [
     { kind: 'item', label: 'Edit', run: () => edit(v.harness) },
@@ -251,8 +256,20 @@ export function AgentsCard() {
         settingKey="agentProvider"
         description="New sessions use your override, then the vault default. Agent commands and sign-in stay on this machine."
       >
-        <span className="type-label">{current}</span>
+        <span className="type-label">{current ?? 'Unknown'}</span>
       </SettingsFieldRow>
+      {fault !== undefined ? (
+        <Alert variant="destructive" className="my-3">
+          <AlertTitle>
+            {fault.file === SETTINGS_LOCAL_FILE
+              ? 'This machine’s settings file is broken'
+              : 'The vault’s settings file is broken'}
+          </AlertTitle>
+          <AlertDescription>
+            {defaultAgentFaultMessage(fault)} Until then Holi starts only an agent you pick.
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {missing ? (
         <Alert variant="warning" className="my-3">
           <AlertTitle>The default agent is gone</AlertTitle>

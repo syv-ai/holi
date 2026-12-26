@@ -4,6 +4,7 @@ import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'n
 import { join } from 'node:path'
 import { resolveColorMode } from '@holi/shared'
 import { readVaultSettings } from '../../../../main/plugin-api'
+import { withAskHook } from './ask-hook'
 
 /** @public */
 export const AGENT_CONFIG_DIR_NAME = 'agent-config'
@@ -32,7 +33,10 @@ interface ConfigDirStamp {
 function settingsWithRequired(existing: string | null, stamp: ConfigDirStamp = {}): string | null {
   const { theme, env } = stamp
   if (existing === null || existing.trim() === '') {
-    const seed: Record<string, unknown> = { disableClaudeAiConnectors: true }
+    const seed: Record<string, unknown> = {
+      disableClaudeAiConnectors: true,
+      hooks: withAskHook(undefined),
+    }
     if (theme) seed.theme = theme
     if (env && Object.keys(env).length > 0) seed.env = { ...env }
     return JSON.stringify(seed, null, 2) + '\n'
@@ -50,6 +54,11 @@ function settingsWithRequired(existing: string | null, stamp: ConfigDirStamp = {
   let changed = false
   if (settings.disableClaudeAiConnectors === undefined) {
     settings.disableClaudeAiConnectors = true
+    changed = true
+  }
+  const hooks = withAskHook(settings.hooks)
+  if (JSON.stringify(hooks) !== JSON.stringify(settings.hooks)) {
+    settings.hooks = hooks
     changed = true
   }
   if (theme && settings.theme !== theme) {
@@ -77,13 +86,16 @@ function settingsWithRequired(existing: string | null, stamp: ConfigDirStamp = {
   return changed ? JSON.stringify(settings, null, 2) + '\n' : null
 }
 
+export const agentConfigDir = (userDataDir: string, remote: string): string =>
+  join(userDataDir, AGENT_CONFIG_DIR_NAME, agentConfigSlug(remote))
+
 /** @public */
 export async function ensureAgentConfigDir(
   userDataDir: string,
   remote: string,
   stamp: ConfigDirStamp = {},
 ): Promise<string> {
-  const configDir = join(userDataDir, AGENT_CONFIG_DIR_NAME, agentConfigSlug(remote))
+  const configDir = agentConfigDir(userDataDir, remote)
   await mkdir(configDir, { recursive: true })
 
   const path = join(configDir, SETTINGS)

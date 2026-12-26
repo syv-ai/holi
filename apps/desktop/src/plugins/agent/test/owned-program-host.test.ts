@@ -318,6 +318,7 @@ async function gitVault(parent: string, remote: Remote): Promise<OpenVault> {
     repo,
     pause: () => {},
     resume: () => {},
+    syncUnderHold: async () => null,
     drainSync: async () => {},
     commitNow: async () => repo.commitAll('fixture turn', (await repo.status()).dirtyPaths),
   }
@@ -397,6 +398,7 @@ async function rig() {
     openAppDoor: capabilities.openAppDoor,
     route: (path, route, remote) => bridge.route(path, route, remote),
     binDir: () => userData,
+    unaskedBinDir: async () => userData,
     githubToken: () => null,
     frameOrigin: () => () => {},
     notify: () => false,

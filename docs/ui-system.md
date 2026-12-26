@@ -254,12 +254,26 @@ ritual's shape (`features/onboarding/`, `features/auth/sign-in.tsx`).
   kept ([onboarding](features/onboarding.md)).
 - **Copy** is short, plain and specific: a button is a verb and its object; a lede says why, not
   what; reassurance appears once per screen; British spelling in the interface, as in the docs.
-- **A toast** is `toast()` from `sonner`, shown by the one `<Toaster />`
+- **A toast** is `toast` from `lib/toast` (sonner underneath), shown by the one `<Toaster />`
   (`components/ui/sonner`) the vault host mounts; never a hand-rolled status box. Its status is
   the icon alone (`text-success`, `-info`, `-warning`, `destructive`) on the neutral popover
   surface with foreground text: no tinted toast, no `richColors`. Leaving a toast puts focus back
   where it was only when focus was lost with it, never once the person moved it elsewhere
   (`patches/sonner@2.0.7.patch`; stock sonner took it back from whatever they had clicked into).
+  **An error stays until the person closes it**, and so does a warning, which also says that
+  something was not done. Both carry the close button, and `lib/toast` gives a call site no way to
+  set another duration. A success, an info and a plain toast close by themselves, unless one
+  offers an Undo that has to stay. An error with the same words as one that is shown is that one
+  again: it comes to the front, and in front it stays as it is, so a loop cannot stack it. An error
+  with an action always gets a toast of its own, because its action belongs to what failed; code that
+  can raise the same one again, in a loop or because the person tries again, gives it an `id`,
+  which makes it one toast. Three toasts show at a time and the older ones come back as those in
+  front are closed. A long text scrolls inside its toast. Where the code that raised an error sees
+  its cause end (a save that then landed, the activity read or the mail list refreshed again, an
+  event card checked again or closed), it closes the error by its `id`; any other error stays,
+  also after its cause has passed. Changing vault closes every toast. Alt+T (Option+T) moves the
+  keyboard to the toasts. Closing a toast never closes the dialog or popover it lies over; while a
+  modal dialog holds the keyboard, a toast is closed with the pointer.
   A dialog is
   `Dialog` or `AlertDialog`; a confirmation is `composites/confirm-dialog`.
 

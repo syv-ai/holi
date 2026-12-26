@@ -153,6 +153,7 @@ function rig(scheduledSends?: ScheduledSends) {
   registry.register(
     GOOGLE_NAMESPACES,
     googleCapabilities({
+      sendQuestion: async () => {},
       accounts,
       dataFor: async () => null,
       ...(scheduledSends === undefined ? {} : { scheduledSends }),

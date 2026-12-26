@@ -233,7 +233,6 @@ export function RichTextTableBubble({ editor, onDeleteTable }: RichTextTableBubb
         <RichTextToolbarSeparator />
         <DropdownMenu>
           <Tooltip>
-            {}
             <TooltipTrigger asChild>
               <span className="flex shrink-0">
                 <DropdownMenuTrigger asChild>

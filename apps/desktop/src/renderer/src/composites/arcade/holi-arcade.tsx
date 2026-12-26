@@ -5,7 +5,7 @@
  */
 import { forwardRef, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
@@ -629,13 +629,11 @@ export function HoliArcade({
         className,
       )}
     >
-      {}
       <span
         ref={probeRef}
         aria-hidden="true"
         className="text-foreground bg-popover border-destructive hidden"
       />
-      {}
       <div
         aria-hidden="true"
         className={cn(

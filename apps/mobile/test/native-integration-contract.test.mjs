@@ -1487,6 +1487,14 @@ test.skipIf(!enabled)(
     assert.equal(before.branch, 'main')
     assert.equal(Boolean(before.acknowledged), false)
     assert.ok(before.conflicts.some((conflict) => conflict.ours?.path === 'note.md'))
+    assert.deepEqual(before.oursEntries['note.md'], {
+      mode: 0o100755,
+      oid: git(root, 'rev-parse', before.headOID + ':note.md'),
+    })
+    assert.deepEqual(before.theirsEntries['clean.md'], {
+      mode: 0o100644,
+      oid: git(root, 'rev-parse', before.incomingOID + ':clean.md'),
+    })
     assert.equal(before.cleanEntries['clean.md'].mode, 33188)
     git(root, 'add', 'note.md')
     assert.equal(git(root, 'ls-files', '--unmerged'), '')

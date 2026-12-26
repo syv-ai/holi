@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
-import { cn } from '@/plugin-api'
+import { cn, toast } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldLabel, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -37,7 +37,6 @@ import {
   XIcon,
 } from 'lucide-react'
 import { InputGroup } from '@/components/ui/input-group'
-import { toast } from 'sonner'
 import type { GoogleEventData } from '../calendar-data'
 import { ChipInput } from '../chip-input'
 import { recipientSuggestions } from '../recipient-suggestions'
@@ -112,6 +111,8 @@ interface EventCardProps {
 }
 
 const toDate = (day: string, time: string) => new Date(`${day}T${time}:00`)
+
+export const EVENT_CHECK_TOAST = 'calendar-event-check'
 
 const NO_PLACES: readonly string[] = []
 
@@ -406,7 +407,6 @@ function EventView({
   const editable = data?.editable === true
   return (
     <>
-      {}
       <div className="flex shrink-0 items-center gap-2.5 border-b px-5 py-3">
         <PopoverTitle
           data-event-card-focus
@@ -431,12 +431,10 @@ function EventView({
             Maybe
           </Badge>
         )}
-        {}
         <div aria-hidden="true" className="flex-1" />
         <CloseButton onClose={onClose} disabled={saving} />
       </div>
 
-      {}
       <div className="flex min-h-0 flex-1">
         <ScrollArea className="flex-1">
           <div className="flex flex-col gap-4 px-5 py-5">
@@ -517,7 +515,6 @@ function EventView({
                 >
                   <FileTextIcon />
                 </span>
-                {}
                 <div className="min-w-0 flex-1">
                   <SandboxedHtml
                     html={descriptionHtml(data.description)}
@@ -552,7 +549,6 @@ function EventView({
         </ScrollArea>
       </div>
 
-      {}
       <div className="bg-muted flex shrink-0 items-center gap-2 border-t px-5 py-3">
         {editable && <DeleteEventButton onDelete={onDelete} disabled={saving} />}
         {!editable && data !== undefined && (
@@ -632,10 +628,11 @@ function EventForm({
     mode === 'create',
   )
   useEffect(() => {
-    if (guestSuggestions.failed) {
-      toast.error('Guest suggestions are unavailable. You can enter an email address.')
-    }
+    if (!guestSuggestions.failed) return
+    const id = toast.error('Guest suggestions are unavailable. You can enter an email address.')
+    return () => toast.dismiss(id)
   }, [guestSuggestions.failed])
+  useEffect(() => () => toast.dismiss(EVENT_CHECK_TOAST), [])
   const locations = useRememberedLocations(identity?.sub ?? null, seenLocations)
   const rememberLocation = locations.remember
   const meeting = useMeetingCreation(identity, onCreated)
@@ -705,16 +702,18 @@ function EventForm({
   const setEnd = useCallback((end: string) => patch({ end }), [patch])
   const onSave = () => {
     if (mode === 'edit') return save(draft)
-    if (!identity) return toast.error('Wait for the Google account to finish loading.')
+    toast.dismiss(EVENT_CHECK_TOAST)
+    const refuse = (message: string) => toast.error(message, { id: EVENT_CHECK_TOAST })
+    if (!identity) return refuse('Wait for the Google account to finish loading.')
     if (disabled) return
     const title = draft.title.trim()
-    if (!title) return toast.error('Give it a title.')
+    if (!title) return refuse('Give it a title.')
     const start = draft.allDay ? draft.date : toDate(draft.date, draft.start).toISOString()
     const end = draft.allDay
       ? dayAfter(draft.dateEnd)
       : toDate(draft.dateEnd, draft.end).toISOString()
-    if (Date.parse(end) <= Date.parse(start)) return toast.error('It has to end after it starts.')
-    if (guestText.trim() !== '') return toast.error('Enter a valid email address for each guest.')
+    if (Date.parse(end) <= Date.parse(start)) return refuse('It has to end after it starts.')
+    if (guestText.trim() !== '') return refuse('Enter a valid email address for each guest.')
     void meeting.submit({
       title,
       start,
@@ -728,7 +727,6 @@ function EventForm({
   }
   return (
     <>
-      {}
       <div className="flex shrink-0 items-start gap-3 border-b px-5 py-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <PopoverTitle>
@@ -744,10 +742,8 @@ function EventForm({
         <CloseButton onClose={onClose} disabled={saving} />
       </div>
 
-      {}
       <div className="flex min-h-0 flex-1">
         <ScrollArea className="flex-1">
-          {}
           <div
             className="flex flex-col gap-5 px-5 py-5"
             onKeyDown={(event) => {
@@ -861,7 +857,6 @@ function EventForm({
 
               {mode === 'create' && identity && (
                 <>
-                  {}
                   <Field>
                     <FieldLabel htmlFor="event-guests">Guests</FieldLabel>
                     <InputGroup size="wrap">
@@ -1027,7 +1022,6 @@ function EventForm({
         </ScrollArea>
       </div>
 
-      {}
       <div className="bg-muted flex shrink-0 items-center gap-2 border-t px-5 py-3">
         {mode === 'edit' && (
           <DeleteEventButton onDelete={onDelete} disabled={saving} className="me-auto" />

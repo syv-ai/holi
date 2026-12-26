@@ -23,6 +23,7 @@ async function rig() {
   const lookups: [string, string | undefined][] = []
   const session = { accountSub: 'connection-1', getAccessToken: async () => 'token' }
   const capabilities = googleCapabilities({
+    sendQuestion: async () => {},
     accounts: {
       bindingFor: async (remote: string, expected?: string) => {
         lookups.push([remote, expected])

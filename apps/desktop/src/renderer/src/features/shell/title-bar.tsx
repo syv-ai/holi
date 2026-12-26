@@ -46,11 +46,8 @@ export function TitleBar({
         }
         className="group/lead data-open:border-e data-open:w-(--lead-width) flex h-full shrink-0 items-center gap-1 overflow-hidden px-2"
       >
-        {}
         {TitleBarItem ? <TitleBarItem /> : null}
-        {}
         <div className="hidden flex-1 group-data-open/lead:block" />
-        {}
         <div className="hidden group-data-open/lead:flex">
           <ActivityButton />
         </div>

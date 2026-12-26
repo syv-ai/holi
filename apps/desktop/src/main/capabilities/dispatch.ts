@@ -1,7 +1,7 @@
 import type { VaultSnapshot } from '@holi/shared'
 import { scanVault, type ScanClaim } from '../vault/vault-store'
 import { CapabilityError } from './error'
-import type { Admit, CapabilityRegistry, CapabilityResult, Door } from './registry'
+import type { Admit, CapabilityRegistry, CapabilityResult, CommandCaller, Door } from './registry'
 import type { CoreServices } from './services'
 
 export interface CapabilityHostDeps {
@@ -21,6 +21,7 @@ export interface CapabilityHostDeps {
 
 interface CapabilityCall {
   door: Exclude<Door, 'app'>
+  caller?: CommandCaller
   remote: string
   name: string
   params: unknown
@@ -80,6 +81,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
     isCurrent?: () => boolean,
     beforeInvoke?: CapabilityCall['beforeInvoke'],
     finalization?: CapabilityCall['beforeInvoke'],
+    caller?: CommandCaller,
   ): Promise<CapabilityResult> {
     const root = await rootOf(remote)
     if (isCurrent && !isCurrent()) throw new Error('the app door is closed')
@@ -99,6 +101,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
       name,
       door,
       {
+        ...(caller === undefined ? {} : { caller }),
         remote,
         root,
         bundle,
@@ -149,7 +152,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
 
   const openedDoors = new Map<string, object>()
   return {
-    dispatch: async ({ door, remote, name, params, beforeInvoke }, finalization) => {
+    dispatch: async ({ door, caller, remote, name, params, beforeInvoke }, finalization) => {
       if (door !== 'cli' || !docCommands.has(name)) {
         return run(
           door,
@@ -161,6 +164,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
           undefined,
           beforeInvoke,
           finalization,
+          caller,
         )
       }
       const previous = docQueues.get(remote) ?? Promise.resolve()
@@ -181,6 +185,7 @@ export function createCapabilityHost(deps: CapabilityHostDeps): CapabilityHost {
           undefined,
           beforeInvoke,
           finalization,
+          caller,
         )
       } finally {
         release()

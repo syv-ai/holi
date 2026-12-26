@@ -44,7 +44,6 @@ export function MailMarkerStatus({
             aria-label="Starred"
           />
         )}
-        {}
         <span className="sr-only">Marker unavailable</span>
         {onRetry !== undefined && <MailMarkerRetry onRetry={onRetry} />}
       </span>

@@ -21,6 +21,8 @@ import {
 } from './codex-link-hints-native-smoke-receipts.mjs'
 import { runVaultNavigation } from './codex-link-hints-native-smoke-navigation.mjs'
 
+import { runTranscriptScroll } from './codex-link-hints-native-smoke-scroll.mjs'
+import { runNativeTyping } from './codex-link-hints-native-smoke-typing.mjs'
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
 const [installation, expectedVersion, destination, ...modes] = process.argv.slice(2)
@@ -29,11 +31,17 @@ assert(
     [
       '--active-response-interruption',
       '--vault-navigation-only',
+      '--transcript-scroll',
+      '--native-typing',
       '--cancel-when-native-ready',
     ].includes(mode),
   ),
   'Unsupported native acceptance mode',
 )
+const scrollOnly = modes.includes('--transcript-scroll')
+const typingOnly = modes.includes('--native-typing')
+const transcriptOnly = scrollOnly || typingOnly
+assert(!transcriptOnly || modes.length === 1)
 const interruptionOnly = modes.includes('--active-response-interruption')
 const vaultNavigationOnly = modes.includes('--vault-navigation-only')
 assert(!interruptionOnly || !vaultNavigationOnly, 'Select one localized native acceptance mode')
@@ -316,8 +324,8 @@ try {
   const geometry = (await until((proof) => proof.geometry?.cols > 0, 'measured xterm geometry'))
     .geometry
   let activeSessionId
-  const start = async (mode) => {
-    const native = await request('fixture.start', { ...geometry, mode })
+  const start = async (mode, transcript = false) => {
+    const native = await request('fixture.start', { ...geometry, mode, transcript })
     activeSessionId = native.sessionId
     await controls({ restart: true, path: 'surface', visible: true, native })
     await until(
@@ -331,7 +339,7 @@ try {
     await page.keyboard.press('Escape')
     await page.locator('[data-host-hints]').waitFor({ state: 'detached' })
   }
-  const hints = async (deadline = Date.now() + 10000) => {
+  const hints = async (deadline = Date.now() + 10000, beforeDiscovery) => {
     await pause(550)
     assert(Date.now() < deadline, 'Native hint discovery did not settle')
     let last = -1
@@ -344,6 +352,7 @@ try {
       () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     )
     await page.locator('#host-focus').focus()
+    if (beforeDiscovery) beforeDiscovery(await proof())
     await page.keyboard.press('f')
     await link.waitFor({ state: 'visible', timeout: Math.max(1, deadline - Date.now()) })
     const key = await link.getAttribute('data-hint-key')
@@ -373,7 +382,7 @@ try {
     )
     return key
   }
-  if (!interruptionOnly && !vaultNavigationOnly) {
+  if (!transcriptOnly && !interruptionOnly && !vaultNavigationOnly) {
     await start('success')
     await until(
       (proof) => proof.snapshot.consumed.some((event) => event.admitted),
@@ -1169,7 +1178,7 @@ try {
       (response) => requests[response.requestIndex - 1].source === 'user',
     )
   }
-  const observeInterruption = async (current, streamIndex, image, caller, theme) => {
+  const observeStage = async (current, streamIndex, image, caller, theme) => {
     const renderer = await page.evaluate(() => window.codexHintFixtureState())
     assert.equal(renderer.path, caller)
     assert.equal(renderer.theme, theme)
@@ -1235,8 +1244,35 @@ try {
       recognized: recognize(image),
     }
   }
+  if (!interruptionOnly && !vaultNavigationOnly) {
+    await start('success', true)
+    await until(
+      (current) => current.snapshot.consumed.some((event) => event.admitted),
+      'completed native transcript',
+    )
+    const scenarios = typingOnly
+      ? [runNativeTyping]
+      : scrollOnly
+        ? [runTranscriptScroll]
+        : [runTranscriptScroll, runNativeTyping]
+    for (const run of scenarios)
+      cases.push(
+        ...(await run({
+          page,
+          controls,
+          proof,
+          until,
+          hints,
+          cancel,
+          snapshot,
+          observeStage,
+        })),
+      )
+  }
   const interruptionReceipts = []
-  interruptionScenarios: for (const path of vaultNavigationOnly ? [] : ['surface', 'agents']) {
+  interruptionScenarios: for (const path of transcriptOnly || vaultNavigationOnly
+    ? []
+    : ['surface', 'agents']) {
     for (const theme of ['light', 'dark']) {
       await start('held')
       await controls({ path, theme, account: 'isolated-native-fixture' })
@@ -1263,19 +1299,19 @@ try {
       )
       const held = await proof()
       assert.equal(turnResponses(held)[0].state, 'held')
-      const heldStage = await observeInterruption(held, 0, name + '-held', path, theme)
+      const heldStage = await observeStage(held, 0, name + '-held', path, theme)
       const eventCount = await page.evaluate(() => window.codexHintFixtureState().keyEvents.length)
       await page.keyboard.press('Escape')
       const events = await page.evaluate(
         (count) => window.codexHintFixtureState().keyEvents.slice(count),
         eventCount,
       )
-      const interrupted = await until(
+      await until(
         (current) => turnResponses(current)[0]?.state === 'cancelled',
         'native in-flight cancellation',
       )
-      await snapshot(name + '-interrupted')
-      const interruptedStage = await observeInterruption(
+      const interrupted = await painted(name + '-interrupted', 'Conversation interrupted')
+      const interruptedStage = await observeStage(
         interrupted,
         0,
         name + '-interrupted',
@@ -1307,13 +1343,7 @@ try {
                 .join('')
             : ''
       assert.equal(receivedPrompt, prompt)
-      const recoveryStage = await observeInterruption(
-        recovered,
-        1,
-        name + '-recovered',
-        path,
-        theme,
-      )
+      const recoveryStage = await observeStage(recovered, 1, name + '-recovered', path, theme)
       interruptionReceipts.push({
         path,
         theme,
@@ -1325,7 +1355,7 @@ try {
       console.log('PI_PROGRESS: native Codex interruption recovered ' + name)
     }
   }
-  if (!cancelWhenNativeReady && !vaultNavigationOnly) {
+  if (!transcriptOnly && !cancelWhenNativeReady && !vaultNavigationOnly) {
     validateActiveResponseInterruptionReceipts(interruptionReceipts)
     await writeFile(
       join(evidence, 'active-response-interruption-receipts.json'),
@@ -1340,7 +1370,7 @@ try {
       })),
     )
   }
-  if (!interruptionOnly) {
+  if (!transcriptOnly && !interruptionOnly) {
     navigation = await runVaultNavigation({
       page,
       request,
@@ -1598,11 +1628,15 @@ try {
         failure,
         provenance,
         source,
-        suite: vaultNavigationOnly
-          ? 'vault-navigation'
-          : interruptionOnly
-            ? 'active-response-interruption'
-            : 'complete-native-hints',
+        suite: typingOnly
+          ? 'native-typing'
+          : scrollOnly
+            ? 'transcript-scroll'
+            : vaultNavigationOnly
+              ? 'vault-navigation'
+              : interruptionOnly
+                ? 'active-response-interruption'
+                : 'complete-native-hints',
         cases,
         evidence:
           'Focused Electron fixture using real Codex plus production AgentSurface, AgentsView, SessionTerminal, preload and agentEvents; not full production application',

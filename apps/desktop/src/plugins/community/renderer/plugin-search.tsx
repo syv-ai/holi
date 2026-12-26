@@ -111,7 +111,6 @@ export function PluginSearch({
                     className="flex-col items-start text-xs"
                   >
                     <span className="flex w-full items-baseline justify-between gap-2">
-                      {}
                       <span
                         className={cn(
                           'min-w-0 break-words',
@@ -129,7 +128,6 @@ export function PluginSearch({
                         <span className="shrink-0 type-caption tabular-nums">{c.latest}</span>
                       )}
                     </span>
-                    {}
                     <span className="w-full type-caption text-pretty break-words">
                       {c.problem ?? (c.plugin?.description || c.description)}
                     </span>

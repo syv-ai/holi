@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { BufferWriteError } from '@/lib/buffer-registry'
 
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -308,6 +308,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
             description: `${current.message} Resolve the save issue in the editor before closing.`,
             ...(available && destination !== null
               ? {
+                  id: `close:${destination}`,
                   action: {
                     label: owner.tab === undefined ? 'Open file' : 'Open Mail',
                     onClick: () => {
@@ -631,12 +632,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
 
   const main = (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      {}
       {isMobile ? <div className="bg-background flex h-12 shrink-0 border-b">{header}</div> : null}
-      {}
-      {}
       <div className="flex min-h-0 flex-1">
-        {}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <main className="flex min-h-0 min-w-0 flex-1 flex-col">
             {isMobile ? (
@@ -656,7 +653,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
           drawers.map((Drawer, i) => <Drawer key={`${info.id}:${i}`} />),
         )}
       </div>
-      {}
       {isMobile ? null : <StatusBar />}
     </div>
   )
@@ -671,12 +667,10 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
         {retained.content}
         {isMobile ? (
           <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-            {}
             <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
               <MobileHeader onOpenSearch={() => setSearchOpen(true)} onNewDocument={newDocument} />
               {main}
             </div>
-            {}
             <SheetContent side="left" showCloseButton={false} className="w-72">
               <SheetHeader className="sr-only">
                 <SheetTitle>Chats</SheetTitle>
@@ -696,7 +690,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
               {header}
             </TitleBar>
             <div className="flex min-h-0 flex-1">
-              {}
               {navigationRail ? (
                 <div
                   data-state={sidebarOpen ? 'open' : 'collapsed'}
@@ -718,7 +711,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                 onLayoutChanged={onLayoutChanged}
                 className="group/panels min-h-0 min-w-0 flex-1"
               >
-                {}
                 <ResizablePanel
                   panelRef={sidebarPanel}
                   defaultSize={defaultWidth}
@@ -754,7 +746,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                   </div>
                 </ResizablePanel>
 
-                {}
                 <ResizableHandle
                   withHandle
                   data-shell-divider=""

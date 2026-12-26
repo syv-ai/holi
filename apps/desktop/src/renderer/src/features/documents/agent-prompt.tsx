@@ -154,7 +154,6 @@ export function AgentStatus({
           <span className="text-muted-foreground"> · {run.label}</span>
         ) : null}
       </span>
-      {}
       {live &&
       run.sessionId !== null &&
       (run.status === 'needs-you' || run.kind === 'vault-app') ? (

@@ -110,7 +110,6 @@ function LinkForm({ editor, href, inputRef, onDone, draft, setDraft }: LinkFormP
             }}
           />
           <InputGroupAddon align="inline-end">
-            {}
             <InputGroupButton
               size="icon-xs"
               aria-label="Apply link"
@@ -170,7 +169,6 @@ export function RichTextLinkPopover({
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <Tooltip>
-        {}
         <TooltipTrigger asChild>
           <span className="flex">
             <PopoverTrigger asChild>
@@ -205,7 +203,6 @@ export function RichTextLinkPopover({
           if (activity.focused) editor?.view.focus()
         }}
       >
-        {}
         <LinkForm
           editor={editor}
           href={state.link}
@@ -258,7 +255,6 @@ export function RichTextLinkBubble({ editor, onEdit }: RichTextLinkBubbleProps) 
       options={BUBBLE_OPTIONS}
       className="z-50"
     >
-      {}
       <ButtonGroup aria-label="Link">
         {safeHref ? (
           <Button

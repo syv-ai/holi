@@ -67,6 +67,7 @@ export function activationHosts(
     },
     route,
     binDir: () => userData,
+    unaskedBinDir: async () => join(userData, 'unasked'),
     githubToken: () => null,
     frameOrigin: () => () => {},
     notify: () => false,
@@ -115,6 +116,7 @@ export function activationHosts(
         root: roots[remote],
         pause: () => void syncHolds.add(remote),
         resume: () => void syncHolds.delete(remote),
+        syncUnderHold: async () => null,
         drainSync: async () => {},
         commitNow: async () => {
           commit?.(roots[remote])

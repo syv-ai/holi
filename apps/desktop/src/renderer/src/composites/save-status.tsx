@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { CloudAlertIcon, CloudCheckIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -17,11 +17,14 @@ export function SaveStatus({
   label: string
   name: string
 }) {
+  const id = `save-status${useId()}`
   const previous = useRef(kind)
   useEffect(() => {
-    if (kind === 'error' && previous.current !== 'error') toast.error(`Couldn’t save ${name}.`)
+    if (kind === 'error' && previous.current !== 'error')
+      toast.error(`Couldn’t save ${name}.`, { id })
+    if (kind === 'saved' && previous.current !== 'saved') toast.dismiss(id)
     previous.current = kind
-  }, [kind, name])
+  }, [id, kind, name])
 
   return (
     <Tooltip>

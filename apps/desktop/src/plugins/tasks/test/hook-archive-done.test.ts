@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import {
@@ -75,6 +75,17 @@ describe('archive-done', () => {
     expect(await read('archive/projects/task.fix-login.md')).toContain('title: First')
     expect(await read('archive/projects/task.fix-login-2.md')).toContain('title: Second')
     expect(result.changed).toContain('archive/projects/task.fix-login-2.md')
+  })
+
+  it('leaves a done task where it is while the archive folder is a link', async () => {
+    await commitFile('projects/task.fix-login.md', task('done'))
+    await mkdir(join(repo, 'elsewhere'))
+    await symlink('elsewhere', join(repo, 'archive'))
+
+    const result = await archiveDone(repo, NOTHING, { now: daysFromNow(30) })
+    expect(result.changed).toEqual([])
+    expect(await exists('projects/task.fix-login.md')).toBe(true)
+    expect(await readdir(join(repo, 'elsewhere'))).toEqual([])
   })
 
   it('rewrites inbound links to a task it moved', async () => {

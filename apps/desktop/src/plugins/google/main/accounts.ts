@@ -431,6 +431,9 @@ export async function createGoogleAccounts(
     },
 
     async connect(remote) {
+      if (!deps.store.isEncryptionAvailable())
+        throw new Error('Connecting to Google requires secure storage on this machine.')
+
       const request = ++connectRequest
       requestingRemote = remote
       const epoch = clientEpochs.get(remote) ?? 0

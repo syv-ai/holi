@@ -6,17 +6,22 @@ const INVISIBLE =
 const QUOTE_START =
   /^\s*(?:On .{1,240} (?:wrote|schrieb|a écrit|escribió|ha scritto)\s*:|(?:Le|Am|El) .{1,240} (?:wrote|schrieb|a écrit|escribió)\s*:|Den .{1,240} skrev .{1,120}:|Am .{1,240} schrieb .{1,120}:)\s*$/i
 const FORWARD_START =
-  /^\s*(?:-{2,}\s*(?:Forwarded message|Original Message)\s*-*|Begin forwarded message:|転送メッセージ)\s*$/i
+  /^\s*(?:-{2,}\s*(?:Forwarded message|Original Message)(?:\s*-+)?|Begin forwarded message:|転送メッセージ)\s*$/i
 const FORWARD_HEADER = /^\s*(from|sent|date|to|subject)\s*:\s*\S/i
 const MOBILE_SIGNATURE =
   /^\s*(?:Sent from my (?:iPhone|iPad|Android|mobile device)\.?|Get Outlook for (?:iOS|Android))\s*$/i
 const SIGNATURE_DELIMITER = /^-- [ \t]*$/
 const POSTSCRIPT = /^\s*(?:P\.?S\.?|P\.?P\.?S\.?|NB)\s*[:.! -]/i
 const CALENDAR_LABEL =
-  /^\s*(?:Join with Google Meet|Join Google Meet|Join Zoom Meeting|Join Microsoft Teams Meeting|Join meeting|Meeting link|Video call link|Google Meet joining info)\s*:?\s*$/i
+  /^\s*(?:Join with Google Meet|Join Google Meet|Join Zoom Meeting|Join Microsoft Teams Meeting|Join meeting|Meeting link|Video call link|Google Meet joining info)(?:\s*:)?\s*$/i
 const PROVIDER_LINK =
   /^\s*https?:\/\/(?:meet\.google\.com|zoom\.us|[\w.-]+\.zoom\.us|teams\.microsoft\.com)\/[^\s<>]+\s*$/i
-const CALENDAR_DETAIL = /^\s*(?:Dial in:\s*\+?[\d ()-]+(?:\s+PIN:\s*[\d #]+)?|PIN:\s*[\d #]+)\s*$/i
+const PIN = String.raw`PIN:(?:[^\S ]* |\s*[\d#](?:[\d #]*[\d#])?)`
+const PHONE = String.raw`(?:\+ *)?[\d()-](?:[\d ()-]*[\d()-])?`
+const CALENDAR_DETAIL = new RegExp(
+  String.raw`^\s*(?:Dial in:(?:[^\S ]* |\s*${PHONE}(?:\s+${PIN})?)|${PIN})\s*$`,
+  'i',
+)
 
 function forwardHistoryEnd(lines: string[], marker: number): number | null {
   const headerEnd = Math.min(marker + 8, lines.length)
@@ -44,6 +49,12 @@ function forwardHistoryEnd(lines: string[], marker: number): number | null {
   return lastQuote
 }
 
+function quoteFollows(lines: string[], start: number): boolean {
+  let next = start + 1
+  while (next < lines.length && lines[next]!.trim() === '') next++
+  return next < lines.length && /^\s*>/.test(lines[next]!)
+}
+
 function isCalendarHeader(lines: string[], index: number): boolean {
   if (!CALENDAR_LABEL.test(lines[index]!)) return false
   const next = lines.slice(index + 1, index + 4).find((line) => line.trim() !== '')
@@ -56,10 +67,7 @@ export function cleanMailText(text: string): string {
   let quotedBlock = false
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!
-    if (
-      QUOTE_START.test(line) &&
-      /^\s*>/.test(lines.slice(index + 1).find((next) => next.trim() !== '') ?? '')
-    ) {
+    if (QUOTE_START.test(line) && quoteFollows(lines, index)) {
       quotedBlock = true
       continue
     }
@@ -106,13 +114,13 @@ export function cleanMailText(text: string): string {
   }
   return kept
     .join('\n')
-    .replace(/[ \t]+\n/g, '\n')
+    .replace(/(?<![ \t])[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
 
 export function cleanSearchSnippet(text: string): string {
-  const protectedText = text.replace(/&(?=[a-z][\w-]*-[\w-]*;)/gi, '&amp;')
+  const protectedText = text.replace(/&(?=[a-z]\w*-[\w-]*;)/gi, '&amp;')
   return decodeHTML(protectedText)
     .replace(INVISIBLE, '')
     .replace(/\u00a0/g, ' ')

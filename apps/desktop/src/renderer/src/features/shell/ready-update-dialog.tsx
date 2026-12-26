@@ -1,6 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useState } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -146,7 +146,6 @@ function ReadyUpdateContent({
         if (!next && !pending) onClose()
       }}
     >
-      {}
       <DialogContent size="md" onOpenAutoFocus={(event) => event.preventDefault()}>
         <DialogHeader>
           <DialogTitle data-ready-update-dialog>{`Holi ${version} is ready`}</DialogTitle>

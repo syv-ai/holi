@@ -74,7 +74,6 @@ export function NamingAct({ name, owner, slug, error, active, onName, onOwner, o
         />
         <VimFieldMode mode={vim.vimFieldMode} />
         <div className="obrit-input-underline" />
-        {}
         <div className="obrit-path" dir="ltr">
           <span>github.com</span>
           <span className="obrit-path-sep" aria-hidden>

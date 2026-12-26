@@ -1,7 +1,6 @@
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { Circle } from 'lucide-react'
-import { toast } from 'sonner'
-import { activeRemoteAtom, StatusBarItem, openVaultAtom, useNow } from '@/plugin-api'
+import { activeRemoteAtom, StatusBarItem, openVaultAtom, useNow, toast } from '@/plugin-api'
 import { clock } from '../shared/scribe-prompt'
 import { recorderAtom } from './recorder'
 import { openMeetingsAtom, shownMeetingIdAtom } from './state'

@@ -37,7 +37,6 @@ export function ProgressStats({
 }: StatsProps) {
   return (
     <Frame variant="ghost" className="w-full">
-      {}
       <FramePanel>
         <div className="flex flex-col gap-5">
           <div className="flex items-center justify-between gap-2">
@@ -55,7 +54,6 @@ export function ProgressStats({
               {meta}
             </div>
 
-            {}
             <div
               role="img"
               aria-label={`${percent}% done. ${buckets.map((bucket) => `${bucket.label}: ${bucket.value}`).join(', ')}`}

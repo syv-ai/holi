@@ -241,6 +241,7 @@ test.each(['leave', 'reconcile', 'shutdown'] as const)(
       root: '/vault',
       pause() {},
       resume() {},
+      syncUnderHold: async () => null,
       drainSync: async () => {},
       commitNow: async () => '',
       repo: { head: async () => '' },
@@ -271,6 +272,7 @@ test.each(['leave', 'reconcile', 'shutdown'] as const)(
         throw new Error('unused')
       },
       binDir: () => '/bin',
+      unaskedBinDir: async () => '/bin',
       githubToken: () => null,
       notify: () => false,
       focused: () => false,

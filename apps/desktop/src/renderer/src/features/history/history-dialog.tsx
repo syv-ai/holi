@@ -10,7 +10,7 @@ import {
   HistoryIcon,
   UsersIcon,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -396,7 +396,6 @@ function CommitList({
                   <GitCommitHorizontalIcon aria-hidden="true" className="size-4" />
                   Commits on {day.label}
                 </h3>
-                {}
                 <div className="border-border ms-2 border-s ps-4">
                   <ul className="divide-border border-border divide-y rounded-lg border">
                     {day.commits.map((commit) => (

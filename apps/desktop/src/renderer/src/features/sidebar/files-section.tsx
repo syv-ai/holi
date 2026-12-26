@@ -19,7 +19,7 @@ import {
   type ItemInstance,
 } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import {
   appParentRefusal,
   holiWebLink,
@@ -407,7 +407,10 @@ export function FilesSection({
         ? await importFiles(outside, dest)
         : { imported: [], skipped: [], refused: undefined }
     if (refused !== undefined) toast.error('Couldn’t add the files.', { description: refused })
-    for (const { name, reason } of skipped) toast.error(`${name}: ${reason}`)
+    const notAdded = skipped.map(({ name, reason }) => `${name}: ${reason}`)
+    if (notAdded.length === 1) toast.error(notAdded[0]!)
+    else if (notAdded.length > 1)
+      toast.error(`Couldn’t add ${notAdded.length} files.`, { description: notAdded.join('\n') })
     land([...moved, ...imported])
   }
 
@@ -992,7 +995,6 @@ export function FilesSection({
               />
             </Tooltip>
           ) : null}
-          {}
           <DropdownMenu>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1189,7 +1191,6 @@ export function FilesSection({
                         )}
                       >
                         <RowHover card={hoverOf(item.getId())} path={item.getId()}>
-                          {}
                           <span
                             className={cn(
                               'flex min-w-0 flex-1 items-center gap-2',
@@ -1248,7 +1249,6 @@ export function FilesSection({
                                 {displayName(item)}
                               </span>
                             )}
-                            {}
                             <HeldBackMark
                               held={item.isExpanded() ? undefined : heldUnder.get(item.getId())}
                             />

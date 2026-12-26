@@ -81,7 +81,11 @@ opens files or folders.
 Code skill (`SKILL.md` and what it references). Turning the plugin on in a vault copies each to
 `.claude/skills/<folder name>/` (with the pin for a release, as it is for a folder install), and a
 newer pin writes them again. Links inside a skill folder are followed when they stay inside the
-plugin's folder, so it can share references with its own skills, and refused when they leave it. `holi community path <id>` prints a running plugin's folder on this machine, so a skill can
+plugin's folder, so it can share references with its own skills, and refused when they leave it.
+Where git checks a link out as a small file holding its path (Windows by default, or
+`core.symlinks=false`), a release's links are still followed, read against the release's own git
+objects ([ADR 0039](../adr/0039-release-link-placeholders.md)); a folder install's are not
+yet, and reach the vault as those small files. `holi community path <id>` prints a running plugin's folder on this machine, so a skill can
 run the plugin's own tools; it only reads, so it is allowed without asking.
 
 **Commands for the vault's agent.** A manifest's `bin` maps command names to executable files in
@@ -101,7 +105,12 @@ vault opens, when setup finishes, on install, pin, unpin and remove, and wheneve
 plugins settings change on disk (the settings tab's own write, a pull, a hand edit), which main
 hears through the vault's snapshots (`onSnapshot` on a plugin's context), window or not; turning the
 community plugin itself off empties it. A rebuild that fails is logged and never fails the step that
-asked for it, and the row says so. So nothing stale stays callable while the vault is open; while it
+asked for it, and the row says so. When `.holi/state` or `.holi` is a link, the folder is not
+rebuilt or emptied, the row says why, and the folder leaves the agent's `PATH`, both in the
+environment Holi starts a session with and in the vault's Claude Code settings, which the next vault
+snapshot brings up to date. New sessions start without it. A
+link at the folder's own path stays off the `PATH` too, until the next rebuild puts a real folder
+in its place. So nothing stale stays callable while the vault is open; while it
 is closed, the folder stays as Holi left it. Its path never changes, so a running session sees the
 change at once. It reaches a
 session through its supervisor's environment, as `holi` does, so a supervisor started before this
@@ -321,7 +330,10 @@ and `chart-no-axes-combined`. The label is one non-empty line, at most 80 charac
 `agent.allow` declares the static rules a plugin requests for its background runs. It grants
 nothing by itself. Settings asks separately to let the plugin choose prompts, spend agent usage
 and send vault data to the configured provider. This approval is required for development folders
-too; installation consent never implies delegation consent. Native permission prompts remain.
+too; installation consent never implies delegation consent. Native permission prompts remain: on
+Claude Code these rules add to existing permissions. File tools ask before writing what steers
+agents even when an allow rule covers it, unless a stronger rule denies the write
+([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)).
 Claude Code receives these allow rules, Codex receives its existing job permission rules, and Pi
 does not enforce these declarations as tool restrictions; its approval dialog says so.
 
@@ -360,7 +372,10 @@ Explicit revocation reports a newer or stuck grant file after draining runs; bes
 cleanup can leave that file in place. While the file of plugin consents cannot be read, a plugin from
 a release does not run, so its sessions are told to stop too, but the grant is kept and applies again
 once the file can be read.
-Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
+While Holi cannot read which agent is the default
+([agent sessions](agent-sessions.md)), the grant is kept and gives no access: no route, no new run.
+A plugin that is turned off, removed or changed meanwhile still loses its grant, and its runs stop.
+**Revoke agent access** stays in Settings. Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
 run-launch member in preload, the iframe or its hint bridge. This is a trusted-code approval, not an operating-system
 sandbox: community processes already run with the person's machine permissions.
 
@@ -381,7 +396,8 @@ select a vault, another plugin, provider or additional permissions. Prompts are 
 most 100,000 characters; names are one line of at most 100. Results belong in vault files; this
 API does not promise a provider-independent transcript. Runs appear in Holi's ordinary agent
 sessions with a `[community:<id>]` name prefix. Explicit agent completion outcomes update their
-records; an absent session is not treated as proof of physical teardown.
+records; an absent session is not treated as proof of physical teardown. A run that waits for the
+person's answer at Needs you still has the state `running`, so declare every rule the prompt needs.
 
 The private credential is bound to that exact serve generation. It cannot authenticate the CLI or
 another plugin's route. Browser Origin requests and preflights are refused. Credentials are not

@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { keyTargetOf } from '@/lib/shortcuts'
 import { dialogOpen } from '@/lib/dialog-open'
 import { trpc } from '@/lib/trpc'

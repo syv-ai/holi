@@ -36,7 +36,34 @@ function validCheckpoint(checkpoint) {
   )
 }
 
+function validNativeExit(exit) {
+  if (!exit) return false
+  const { code, signal } = exit
+  return code === null
+    ? positive(signal)
+    : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
+}
+
+function completeProcessCoverage(processes) {
+  const required = new Set([
+    'containment',
+    'version',
+    'help',
+    'tui',
+    'agents-help',
+    'listing-initial',
+  ])
+  const listings = processes.length - required.size
+  if (listings < checkpointStages.length || listings > 12) return false
+  for (let i = 1; i <= listings; i++) required.add('listing-' + i)
+  for (const process of processes) {
+    if (!required.delete(process?.label)) return false
+  }
+  return required.size === 0
+}
+
 function validFixture(fixture) {
+  const { firstPrompt, cancellation, recovery } = fixture?.postConsent ?? {}
   const cleanup = fixture?.cleanup
   const checkpoints = fixture?.ownership?.checkpoints
   if (
@@ -45,13 +72,19 @@ function validFixture(fixture) {
     typeof fixture.source?.commit !== 'string' ||
     !/^[a-f0-9]{40}$/.test(fixture.source.commit) ||
     fixture.nativeLaunched !== true ||
+    fixture.workspaceConsent?.selected !== 'Yes, I trust this folder' ||
     fixture.workspaceConsent?.confirmed !== true ||
+    fixture.workspaceConsent?.apiKeyPromptObserved !== true ||
     fixture.workspaceConsent?.apiKeyApproved !== true ||
     fixture.workspaceConsent?.progressedBeyondApiKeyConsent !== true ||
     fixture.postConsent?.outcome !== 'verified' ||
     fixture.postConsent.stage !== 'complete' ||
-    fixture.postConsent.cancellation?.closed !== true ||
-    fixture.postConsent.recovery?.completed !== true ||
+    firstPrompt?.unfinished !== true ||
+    cancellation?.closed !== true ||
+    recovery?.completed !== true ||
+    !positive(firstPrompt.outputOffset) ||
+    !positive(cancellation.outputOffset) ||
+    !positive(recovery.outputOffset) ||
     fixture.navigation?.outcome !== 'verified' ||
     fixture.navigation.stage !== 'complete' ||
     fixture.containment?.local !== true ||
@@ -59,9 +92,12 @@ function validFixture(fixture) {
     cleanup?.runtimeRemoved !== true ||
     cleanup.serverClosed !== true ||
     cleanup.listener?.closed !== true ||
+    cleanup.listener.host !== '127.0.0.1' ||
+    !positive(cleanup.listener.port) ||
+    cleanup.listener.port > 65535 ||
     Object.hasOwn(cleanup, 'error') ||
     !Array.isArray(cleanup.processes) ||
-    cleanup.processes.length === 0 ||
+    !completeProcessCoverage(cleanup.processes) ||
     cleanup.processes.some(
       (process) =>
         !process ||
@@ -70,8 +106,7 @@ function validFixture(fixture) {
         !positive(process.supervisorPid) ||
         !positive(process.anchorPid) ||
         !positive(process.nativePid) ||
-        !process.nativeExit ||
-        !(Number.isInteger(process.nativeExit.code) || positive(process.nativeExit.signal)),
+        !validNativeExit(process.nativeExit),
     ) ||
     !Array.isArray(cleanup.hooks) ||
     cleanup.hooks.length === 0 ||
@@ -98,12 +133,14 @@ function validFixture(fixture) {
   )
     return false
   const [a, b, resumed] = checkpoints
-  const tui = cleanup.processes.filter((process) => process.label === 'tui')
+  const tui = cleanup.processes.find((process) => process.label === 'tui')
   return (
-    tui.length === 1 &&
+    firstPrompt.outputOffset <= cancellation.outputOffset &&
+    cancellation.outputOffset < recovery.outputOffset &&
+    recovery.outputOffset <= a.outputEpoch &&
     checkpoints.every(
       (checkpoint, index) =>
-        checkpoint.processId === tui[0].nativePid &&
+        checkpoint.processId === tui.nativePid &&
         checkpoint.terminal === a.terminal &&
         checkpoint.outputEpoch <= fixture.output.bytes &&
         isDeepStrictEqual(checkpoint, fixture.navigation[['first', 'second', 'resumed'][index]]),

@@ -26,7 +26,6 @@ import {
   XIcon,
 } from 'lucide-react'
 import { useAtomValue } from 'jotai'
-import { toast } from 'sonner'
 import { selectedGoogleAccountIdAtom } from '../account'
 import { useMailLabels } from '../use-mail-labels'
 import { MAIL_LABEL_NAMES, type MailLabelState } from '../../shared/mail-labels'
@@ -62,7 +61,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn } from '@/plugin-api'
+import { cn, toast } from '@/plugin-api'
 import { ThreadMenu, type ThreadActions } from '../thread-menu'
 import { useErrorToast } from '../use-error-toast'
 import { CatchUpButton, type CatchUpControl } from './catch-up-button'
@@ -190,7 +189,6 @@ function MailItem({
 }) {
   return (
     <MailRow id={thread.id} isSelected={isSelected} onClick={onClick} measureRef={measureRef}>
-      {}
       <div className="flex w-2 shrink-0 justify-center pt-3 md:pt-3.5">
         {thread.unread && (
           <span
@@ -201,12 +199,9 @@ function MailItem({
         )}
       </div>
 
-      {}
       <SenderAvatar name={thread.from.name} email={thread.from.email} />
 
-      {}
       <div className="flex min-w-0 flex-1 flex-col">
-        {}
         <div className="mb-1 flex items-center justify-between gap-1">
           <div className="flex min-w-0 items-center gap-1">
             <span
@@ -222,7 +217,6 @@ function MailItem({
             )}
           </div>
 
-          {}
           <div className="flex shrink-0 items-center gap-1">
             <Button
               type="button"
@@ -279,7 +273,6 @@ function MailItem({
           </div>
         </div>
 
-        {}
         <div className="mb-1 grid">
           <p
             className={cn(
@@ -291,7 +284,6 @@ function MailItem({
           </p>
         </div>
 
-        {}
         <div className="flex min-h-5 min-w-0 items-center gap-2">
           <p className="type-caption min-w-0 flex-1 truncate leading-snug">{thread.snippet}</p>
           <MailLabelIndicators labels={labels?.labels ?? []} visible={visible} />
@@ -851,7 +843,6 @@ export function MailList({
         </div>
         {list.nextPageToken !== null && (
           <div className="flex justify-center px-3 py-3">
-            {}
             <Button
               variant="outline"
               size="xs"
@@ -905,14 +896,12 @@ export function MailList({
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
       <div className="flex flex-1 flex-col overflow-hidden">
-        {}
         {account === undefined ? null : (
           <div className="border-border flex h-(--header-height) shrink-0 items-center border-b px-2">
             <div className="min-w-0 flex-1">{account}</div>
           </div>
         )}
 
-        {}
         <div className="border-border flex min-h-(--header-height) shrink-0 flex-col gap-2 border-b px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">
             <div ref={navigationRef} className="relative min-w-0 flex-1">
@@ -961,10 +950,8 @@ export function MailList({
             )}
           </div>
 
-          {}
           <div className="ms-auto flex shrink-0 items-center gap-0.5">
             {inbox && <CatchUpButton control={catchUp} visible={visible} />}
-            {}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -980,7 +967,6 @@ export function MailList({
               </TooltipTrigger>
               {visible && <TooltipContent>Search</TooltipContent>}
             </Tooltip>
-            {}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -1000,7 +986,6 @@ export function MailList({
               {visible && <TooltipContent>Refresh</TooltipContent>}
             </Tooltip>
 
-            {}
             {!ownList && <MailLabelFilter mail={mail} visible={visible} />}
 
             {onToggleLayout !== undefined && (
@@ -1030,7 +1015,6 @@ export function MailList({
                 )}
               </Tooltip>
             )}
-            {}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -1062,7 +1046,6 @@ export function MailList({
           />
         )}
 
-        {}
         <TabsContent value={selectedView} className="max-h-full min-h-0 grow">
           <div ref={viewport.viewportRef} className="h-full min-h-0 grow">
             <ScrollArea className="h-full grow [&>[data-slot=scroll-area-viewport]>div]:block! [&>[data-slot=scroll-area-viewport]>div]:h-full">
