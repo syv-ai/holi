@@ -37,6 +37,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
   const policies = new Set()
   const generations = new Set()
   const userThreads = new Set()
+  const sessions = new Set()
   const terminals = new Set()
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
@@ -196,6 +197,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const generation = `${native.pid}:${native.start.trim()}`
     if (generations.has(generation)) throw new Error(`Reused Codex process generation for ${key}`)
     generations.add(generation)
+    const session = owner.sessionId.trim()
+    if (sessions.has(session)) throw new Error(`Reused Codex interruption session for ${key}`)
+    sessions.add(session)
     const terminal = owner.terminalId.trim()
     if (terminals.has(terminal)) throw new Error(`Reused Codex interruption terminal for ${key}`)
     terminals.add(terminal)
