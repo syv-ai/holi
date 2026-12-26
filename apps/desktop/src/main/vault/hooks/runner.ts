@@ -43,6 +43,7 @@ export async function runPreCommit(
   const run: HookRun = { changed: [], failed: [], disabled: [] }
   const notes: string[] = []
 
+  const content = { ...staged, renamed: staged.renamed.filter((r) => !r.linked) }
   for (const transform of opts.transforms) {
     if (opts.settings[transform.name] !== true) continue
 
@@ -56,7 +57,7 @@ export async function runPreCommit(
     }
 
     try {
-      const result = await transform.run(root, staged)
+      const result = await transform.run(root, transform.name === 'relink' ? staged : content)
       failures.set(transform.name, 0)
       run.changed.push(...result.changed)
       notes.push(...result.notes)

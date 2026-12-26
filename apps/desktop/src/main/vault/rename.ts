@@ -4,7 +4,7 @@ import { isScratchpadPath } from './scratchpad'
 import { refuseUnconfirmedShare } from './share-guard'
 import { oneMoveAtATime, relinkNote } from './move'
 import { moveNoteComments } from './note-comments'
-import { moveDocFile, withFileLocks } from './vault-files'
+import { moveDocFile, refuseLinked, withFileLocks } from './vault-files'
 
 export async function renameNote(
   root: string,
@@ -14,6 +14,8 @@ export async function renameNote(
 ): Promise<{ rewritten: { path: string; count: number }[] }> {
   return oneMoveAtATime(async () => {
     await refuseUnconfirmedShare(root, share, [{ from, to }])
+    await refuseLinked(root, vaultRelPath(from))
+    await refuseLinked(root, vaultRelPath(to))
     return renameNow(root, from, to, localLinksOnly)
   })
 }
