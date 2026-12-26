@@ -825,7 +825,7 @@ it.each(['success', 'failure'] as const)(
           }),
         },
       )
-    const aInboxPath = join(roots[A], '.holi/state/inbox.local.json')
+    const aInboxTemporary = join(roots[A], '.holi/state/.holi-tmp-')
     const inboxFile = async (remote: typeof A | typeof B) =>
       readFile(join(roots[remote], '.holi/state/inbox.local.json'), 'utf8').then(
         (contents) => JSON.parse(contents) as { entries: { session?: string }[] },
@@ -856,7 +856,7 @@ it.each(['success', 'failure'] as const)(
         }),
       ) as Record<typeof A | typeof B, string>
       adapters.writeGates.push({
-        fragment: aInboxPath,
+        fragment: aInboxTemporary,
         entered: () => {
           writeAdmitted = true
           writeEntered.resolve()
@@ -960,7 +960,7 @@ it.each(['success', 'failure'] as const)(
       await host.stop(B)
     } finally {
       releaseWrite.resolve()
-      const pending = adapters.writeGates.findIndex((gate) => gate.fragment === aInboxPath)
+      const pending = adapters.writeGates.findIndex((gate) => gate.fragment === aInboxTemporary)
       if (pending >= 0) adapters.writeGates.splice(pending, 1)
     }
   },

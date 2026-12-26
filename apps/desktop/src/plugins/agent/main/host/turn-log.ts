@@ -1,5 +1,4 @@
-import { join } from 'node:path'
-import { jsonFileStore } from '../../../../main/plugin-api'
+import { stateFileStore } from '../../../../main/plugin-api'
 
 /** @public */
 export const TURNS_FILE = '.holi/state/turns.local.json'
@@ -28,7 +27,7 @@ function isRecord(value: unknown): value is TurnRecord {
 }
 
 export function openTurnLog(vaultRoot: string): TurnLog {
-  const store = jsonFileStore<TurnRecord[]>(join(vaultRoot, TURNS_FILE), (raw) => {
+  const store = stateFileStore<TurnRecord[]>(vaultRoot, TURNS_FILE, (raw) => {
     return Array.isArray(raw) ? raw.filter(isRecord).slice(0, CAP) : []
   })
 

@@ -1,10 +1,10 @@
 import { A, B, adapters, harness, rig, tempDirectory, waitForFile } from './activation-fixture'
-import { chmod, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
-import { basename, delimiter, join } from 'node:path'
+import { chmod, mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { basename, delimiter, dirname, join } from 'node:path'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { PLUGIN_COMMANDS_DIR } from '@holi/shared'
+import { emptyVaultSnapshot, PLUGIN_COMMANDS_DIR } from '@holi/shared'
 import { claudeProvider } from '../main/claude/index'
 import { PRESETS } from '../main/harness/record'
 
@@ -329,5 +329,40 @@ it.skipIf(process.platform === 'win32')(
         await provider.configure(target)
       }
     }
+  },
+)
+
+it
+  .skipIf(process.platform === 'win32')
+  .each([PLUGIN_COMMANDS_DIR, dirname(PLUGIN_COMMANDS_DIR), dirname(dirname(PLUGIN_COMMANDS_DIR))])(
+  'keeps the plugin commands off every PATH while %s is a link',
+  async (linked) => {
+    const { host, enter, call, roots, userData } = await fixture()
+    await enter(A)
+    const commands = join(roots[A], PLUGIN_COMMANDS_DIR)
+    const pathOf = (env: Record<string, string>) => env.PATH!.split(delimiter)
+    const open = async () => {
+      const before = adapters.pty.length
+      expect(await call(A, 'agent.open')).toMatchObject({ ok: true })
+      expect(adapters.pty).toHaveLength(before + 1)
+      return adapters.pty.at(-1)!.env
+    }
+    const settingsPath = join((await open()).CLAUDE_CONFIG_DIR!, 'settings.json')
+    const stored = async () => pathOf(JSON.parse(await readFile(settingsPath, 'utf8')).env)
+    expect(await stored()).toContain(commands)
+
+    const elsewhere = join(userData, 'elsewhere')
+    await mkdir(elsewhere)
+    await rm(join(roots[A], linked), { recursive: true, force: true })
+    await mkdir(dirname(join(roots[A], linked)), { recursive: true })
+    await symlink(elsewhere, join(roots[A], linked))
+    host.snapshot(A, emptyVaultSnapshot())
+    await vi.waitFor(async () => expect(await stored()).not.toContain(commands))
+    expect(pathOf(await open())).not.toContain(commands)
+
+    await unlink(join(roots[A], linked))
+    host.snapshot(A, emptyVaultSnapshot())
+    await vi.waitFor(async () => expect(await stored()).toContain(commands))
+    expect(pathOf(await open())).toContain(commands)
   },
 )

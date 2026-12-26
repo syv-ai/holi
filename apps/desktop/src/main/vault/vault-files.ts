@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { constants, renameSync } from 'node:fs'
+import { constants, lstatSync, renameSync } from 'node:fs'
 import {
   lstat,
   mkdir,
@@ -71,6 +71,19 @@ export async function linkOnTheWay(root: string, rel: VaultRelPath): Promise<str
 
 export async function isLinked(root: string, rel: VaultRelPath): Promise<boolean> {
   return (await linkOnTheWay(root, rel)) !== null
+}
+
+export function isLinkedSync(root: string, rel: VaultRelPath): boolean {
+  let path = root
+  for (const segment of rel.split('/')) {
+    path = join(path, segment)
+    try {
+      if (lstatSync(path).isSymbolicLink()) return true
+    } catch {
+      return false
+    }
+  }
+  return false
 }
 
 export async function refuseLinked(root: string, rel: VaultRelPath): Promise<void> {

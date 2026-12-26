@@ -101,7 +101,12 @@ vault opens, when setup finishes, on install, pin, unpin and remove, and wheneve
 plugins settings change on disk (the settings tab's own write, a pull, a hand edit), which main
 hears through the vault's snapshots (`onSnapshot` on a plugin's context), window or not; turning the
 community plugin itself off empties it. A rebuild that fails is logged and never fails the step that
-asked for it, and the row says so. So nothing stale stays callable while the vault is open; while it
+asked for it, and the row says so. When `.holi/state` or `.holi` is a link, the folder is not
+rebuilt or emptied, the row says why, and the folder leaves the agent's `PATH`, both in the
+environment Holi starts a session with and in the vault's Claude Code settings, which the next vault
+snapshot brings up to date. New sessions start without it. A
+link at the folder's own path stays off the `PATH` too, until the next rebuild puts a real folder
+in its place. So nothing stale stays callable while the vault is open; while it
 is closed, the folder stays as Holi left it. Its path never changes, so a running session sees the
 change at once. It reaches a
 session through its supervisor's environment, as `holi` does, so a supervisor started before this
