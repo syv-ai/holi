@@ -25,7 +25,13 @@ function setupReceipt(overrides = {}) {
       'agent-config',
       label === 'alpha' ? 'holi-production-alpha-1741b2e0' : 'holi-production-beta-169a8e9c',
     ),
-    ownership: { drained: true },
+    ownership: {
+      supervisorPid: label === 'alpha' ? 5101 : 5201,
+      anchorPid: label === 'alpha' ? 5102 : 5202,
+      nativePid: label === 'alpha' ? 5103 : 5203,
+      nativeExit: { code: 0, signal: null },
+      drained: true,
+    },
     consent: {
       selected: 'Yes, I trust this folder',
       confirmed: true,
@@ -153,6 +159,48 @@ test('rejects missing, contradictory, replayed and reordered Claude consent evid
       /receipt was not valid/,
     )
   }
+})
+
+test('rejects Claude consent without complete owned-PTY drainage evidence', () => {
+  const malformed = [
+    (ownership) => (ownership.started = false),
+    (ownership) => (ownership.failure = 'not launched'),
+    (ownership) => delete ownership.supervisorPid,
+    (ownership) => (ownership.supervisorPid = pausedPid),
+    (ownership) => (ownership.anchorPid = ownership.supervisorPid),
+    (ownership) => (ownership.nativePid = ownership.anchorPid),
+    (ownership) => (ownership.nativePid = pausedPid),
+    (ownership) => (ownership.supervisorPid = 1),
+    (ownership) => (ownership.anchorPid = 0x80000000),
+    (ownership) => (ownership.nativeExit = { code: null, signal: null }),
+    (ownership) => (ownership.nativeExit = { code: 0, signal: 9 }),
+    (ownership) => (ownership.nativeExit = { code: null, signal: 65 }),
+    (ownership) => (ownership.nativeExit = { code: -1, signal: null }),
+    (ownership) => (ownership.nativeExit = { code: 256, signal: null }),
+    (ownership) => (ownership.drained = false),
+  ]
+  for (const mutate of malformed) {
+    const setup = setupReceipt()
+    const parsed = JSON.parse(setup.stdout)
+    mutate(parsed.receipts[0].ownership)
+    setup.stdout = JSON.stringify(parsed)
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
+      /receipt was not valid/,
+    )
+  }
+})
+
+test('accepts coherent exit-code and signal owned-PTY consent exits', () => {
+  const setup = setupReceipt()
+  const receipt = JSON.parse(setup.stdout)
+  receipt.receipts[0].ownership.nativeExit = { code: 7, signal: null }
+  receipt.receipts[1].ownership.nativeExit = { code: null, signal: 15 }
+  setup.stdout = JSON.stringify(receipt)
+  assert.equal(
+    validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid).outcome,
+    'complete',
+  )
 })
 
 test('rejects stale, mislabelled and non-boolean Claude consent evidence', () => {

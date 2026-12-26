@@ -21,6 +21,20 @@ const nativeInputs = [
   { action: 'confirm-native-api-key-consent', bytes: [13] },
 ]
 
+function validOwnedPtyReceipt(ownership, pausedPid) {
+  if (ownership?.drained !== true || ownership.started === false || ownership.failure) return false
+  const pids = [ownership.supervisorPid, ownership.anchorPid, ownership.nativePid]
+  if (
+    !pids.every((pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff) ||
+    new Set([...pids, pausedPid]).size !== 4
+  )
+    return false
+  const { code, signal } = ownership.nativeExit ?? {}
+  return code === null
+    ? Number.isInteger(signal) && signal > 0 && signal <= 64
+    : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
+}
+
 function hasNativeConsentEvidence(item) {
   if (
     item.consent?.selected !== 'Yes, I trust this folder' ||
@@ -103,7 +117,7 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
         item.remote !== vault.remote ||
         item.configDir !== resolve(request.userData, 'agent-config', configSlugs[label]) ||
         item.clone !== resolve(vault.clone) ||
-        item.ownership?.drained !== true ||
+        !validOwnedPtyReceipt(item.ownership, pausedPid) ||
         !hasNativeConsentEvidence(item)
       )
     })
