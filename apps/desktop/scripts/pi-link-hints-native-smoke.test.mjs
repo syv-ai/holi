@@ -559,8 +559,28 @@ test('accepts one complete live ownership receipt for each caller and theme', ()
   const receipts = ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => receipt(path, theme)),
   )
+  receipts.reverse()
   assert.equal(validateAccountTransitionReceipts(receipts), receipts)
 })
+
+for (const [field, replacement] of [
+  ['pid', 124],
+  ['ppid', 2],
+  ['pgid', 125],
+  ['start', '2'],
+  ['command', 'other-pi'],
+]) {
+  test(`rejects a different Pi ${field} throughout one account presentation`, () => {
+    const receipts = ['surface', 'agents'].flatMap((path) =>
+      ['light', 'dark'].map((theme) => receipt(path, theme)),
+    )
+    for (const stage of receipts[2].stages) stage.native[field] = replacement
+    assert.throws(
+      () => validateAccountTransitionReceipts(receipts),
+      /Incomplete account transition/,
+    )
+  })
+}
 
 test('rejects missing, duplicate, or false-pass transition evidence', () => {
   const complete = ['surface', 'agents'].flatMap((path) =>
