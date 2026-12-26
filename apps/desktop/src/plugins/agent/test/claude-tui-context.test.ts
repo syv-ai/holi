@@ -182,10 +182,24 @@ describe('Claude context admission and cleanup', () => {
     'unexpected-request': 'Unexpected request before native trust selection',
     containment: 'Loopback-only containment was not physically established',
     version: 'Native Claude version observation failed',
+    'version-conflict': 'Native Claude version observation failed',
+    'consent-not-started': 'Native setup consent PTY failed',
     'setup-consent': 'Native setup consent PTY failed',
   }
   for (const [scenario, outcome] of Object.entries(outcomes)) {
     nativeOnly(`owns setup consent and cleans up after ${scenario}`, async () => {
+      const stage =
+        scenario === 'version-conflict'
+          ? 'version'
+          : scenario === 'consent-not-started'
+            ? 'setup-consent'
+            : scenario
+      const fault =
+        scenario === 'version-conflict'
+          ? { nativeExit: { code: 0, signal: 'SIGTERM' } }
+          : scenario === 'consent-not-started'
+            ? { started: false }
+            : { failure: '' }
       const root = await mkdtemp(join(tmpdir(), 'claude-context-consent-'))
       const bridge = createBridgeServer()
       await bridge.start()
@@ -297,7 +311,7 @@ describe('Claude context admission and cleanup', () => {
                   async close() {
                     await access(owner!.directory!)
                     this.closed = true
-                    return { drained: true, ...(scenario === kind && { failure: '' }) }
+                    return { drained: true, ...(kind === stage && fault) }
                   },
                 }
                 handles.push(handle)
@@ -307,11 +321,11 @@ describe('Claude context admission and cleanup', () => {
           }),
         ).rejects.toThrow(outcome)
         const stages = ['containment', 'version', 'setup-consent']
-        if (stages.includes(scenario)) {
+        if (stages.includes(stage)) {
           expect(owner!.diagnostics).toMatchObject({
-            native: stages.slice(0, stages.indexOf(scenario) + 1).map((kind) => ({
+            native: stages.slice(0, stages.indexOf(stage) + 1).map((kind) => ({
               kind,
-              receipt: { drained: true, ...(kind === scenario && { failure: '' }) },
+              receipt: { drained: true, ...(kind === stage && fault) },
             })),
           })
         }
@@ -321,7 +335,7 @@ describe('Claude context admission and cleanup', () => {
         expect(owner!.nativeDrained).toBe(true)
         expect(owner!.removed).toBe(!retain)
         expect(deliveries.filter((text) => text === '\r')).toHaveLength(
-          scenario === 'consented' || scenario === 'setup-consent'
+          scenario === 'consented' || stage === 'setup-consent'
             ? 2
             : scenario === 'wrong-key'
               ? 1
@@ -362,6 +376,10 @@ describe('Claude context admission and cleanup', () => {
     'bad-descendant-denial',
     'child-exit-failure',
     'probe-exit-failure',
+    'probe-signalled',
+    'probe-close-conflict',
+    'probe-not-started',
+    'malformed-drainage',
     'missing-model-observations',
     'one-model-observation',
     'undrained-probe',
@@ -432,17 +450,29 @@ describe('Claude context admission and cleanup', () => {
                     throw new Error('Containment probe accepts no input')
                   },
                   async waitForExit() {
-                    return { code: fault === 'probe-exit-failure' ? 2 : 0, signal: null }
+                    return {
+                      code: fault === 'probe-exit-failure' ? 2 : 0,
+                      signal: fault === 'probe-signalled' ? 'SIGTERM' : null,
+                    }
                   },
                   async close() {
                     closed = true
-                    return { drained: fault !== 'undrained-probe' }
+                    return {
+                      drained:
+                        fault === 'malformed-drainage'
+                          ? ('yes' as unknown as boolean)
+                          : fault !== 'undrained-probe',
+                      ...(fault === 'probe-close-conflict' && {
+                        nativeExit: { code: 2, signal: null },
+                      }),
+                      ...(fault === 'probe-not-started' && { started: false }),
+                    }
                   },
                 }
               },
             },
           })
-          if (fault === 'undrained-probe') {
+          if (fault === 'undrained-probe' || fault === 'malformed-drainage') {
             const error = await admission.catch((error: unknown) => error)
             expect(error).toBeInstanceOf(AggregateError)
             expect((error as AggregateError).errors[0]).toMatchObject({
