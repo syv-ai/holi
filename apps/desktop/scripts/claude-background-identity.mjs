@@ -100,6 +100,14 @@ export function assertClaudeBackgroundIdentity(report) {
   )
     throw new Error('Incomplete Claude worker cleanup diagnostics')
   const observed = workerGenerations(workers, true)
+  const workerPids = new Set(workers.map((worker) => worker.pid))
+  for (const entry of observations) {
+    if (
+      (entry?.event === 'SessionStart' || entry?.event === 'UserPromptSubmit') &&
+      !workerPids.has(entry.pid)
+    )
+      throw new Error('Missing Claude hook worker in context snapshot')
+  }
   for (const generation of workerGenerations(owners, true)) {
     if (!observed.has(generation)) throw new Error('Missing Claude worker generation')
   }

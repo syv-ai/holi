@@ -99,6 +99,27 @@ test('keeps exited spare generations when a PID is recycled and new workers appe
   assert.throws(() => assertClaudeBackgroundIdentity(evidence))
 })
 
+for (const event of ['SessionStart', 'UserPromptSubmit']) {
+  test(`requires a context worker for each Claude ${event} hook`, () => {
+    const evidence = report()
+    const hook = {
+      event,
+      job: 'ffffffff',
+      sessionId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      pid: 4323,
+      ...(event === 'UserPromptSubmit' && { prompt: 'control' }),
+    }
+    evidence.context.identities.push(hook)
+    const worker = { pid: hook.pid, started: 'Sun Dec  1 11:10:36 2024' }
+    evidence.owners[0].diagnostics.workers.push(worker)
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+
+    evidence.context.workers.push({ ...worker, present: false })
+    evidence.context.identities.push({ ...hook })
+    assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+  })
+}
+
 test('requires complete Claude cleanup diagnostics from one drained context', () => {
   for (const corrupt of [
     (value) => delete value.owners,
