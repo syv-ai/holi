@@ -84,6 +84,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
         ? interruptedWrites.slice(prefix.length)
         : null
     const prompt = `Recovery ${receipt?.path}-${receipt?.theme}`
+    const recoveryDelta = Array.isArray(recoveryWrites)
+      ? recoveryWrites.slice(interruptedWrites?.length)
+      : []
     const escape = receipt?.escape
     const modifiers = escape?.modifiers
     const recognizedText = (strings, expectedText) => {
@@ -116,9 +119,8 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !validWrites(recoveryWrites) ||
       recoveryWrites.length < interruptedWrites.length ||
       !interruptedWrites.every((write, index) => sameJson(write, recoveryWrites[index])) ||
-      recoveryWrites
-        .slice(interruptedWrites.length)
-        .some((write) => write.id !== owner.terminalId) ||
+      recoveryDelta.some((write) => write.id !== owner.terminalId) ||
+      recoveryDelta.map((write) => write.data).join('') !== prompt + '\r' ||
       escape?.key !== 'Escape' ||
       escape.code !== 'Escape' ||
       escape.trusted !== true ||

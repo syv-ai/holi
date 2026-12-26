@@ -153,9 +153,16 @@ const interruptionReceipt = (path, theme) => {
       ['interrupted'],
     ),
     recovery: {
-      ...stage({ ordinal: 2, started: true, closed: true, completed: true }, 2, interruptedWrites, [
-        'Native fixture says hello.',
-      ]),
+      ...stage(
+        { ordinal: 2, started: true, closed: true, completed: true },
+        2,
+        [
+          ...structuredClone(interruptedWrites),
+          { id: 'terminal', data: 'Recovery ' },
+          { id: 'terminal', data: `${path}-${theme}\r` },
+        ],
+        ['Native fixture says hello.'],
+      ),
       prompt: `Recovery ${path}-${theme}`,
       receivedPrompt: `Recovery ${path}-${theme}`,
     },
@@ -248,7 +255,19 @@ test('rejects interruption evidence that could mistake completion or stale recov
       r.interrupted.opened = ['https://example.invalid']
     },
     (r) => {
-      r.recovery.writes.push({ id: 'other', data: '\u001b' })
+      r.recovery.writes = r.interrupted.writes
+    },
+    (r) => {
+      r.recovery.writes.at(-1).data = 'wrong\r'
+    },
+    (r) => {
+      r.recovery.writes.at(-1).data = r.recovery.writes.at(-1).data.trimEnd()
+    },
+    (r) => {
+      r.recovery.writes.push({ id: 'terminal', data: 'f' })
+    },
+    (r) => {
+      r.recovery.writes.at(-1).id = 'other'
     },
   ]
   for (const change of cases) {
