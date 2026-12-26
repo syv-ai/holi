@@ -68,6 +68,19 @@ test('requires a fixture ending at the resumed checkpoint to agree on the output
   assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
 })
 
+test('distinguishes a removed runtime directory from a retained runtime marker', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  fixture.cleanup.runtimeDirectory = '/tmp/claude-runtime'
+  assert.equal(admit(captures[0], fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+
+  for (const marker of [fixture.cleanup.runtimeDirectory, '', false, null]) {
+    fixture.cleanup.retainedRuntime = marker
+    assert.equal(admit(captures[0], fixture).admitted, false)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
+  }
+})
+
 test('admits explicitly started processes', () => {
   const fixture = structuredClone(fixtureReceipt)
   for (const process of fixture.cleanup.processes) process.started = true
