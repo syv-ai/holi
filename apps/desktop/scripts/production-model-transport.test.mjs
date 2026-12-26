@@ -724,10 +724,9 @@ test('Claude receipts preserve split text and the capped text-block sample', asy
             role: 'user',
             content: [
               { type: 'text', text: '' },
-              ...Array.from({ length: 65 }, (_, index) => ({
-                type: 'text',
-                text: index === 64 ? 'p' : index === 0 ? 'p'.repeat(64) : '',
-              })),
+              { type: 'text', text: 'p'.repeat(64) },
+              ...Array.from({ length: 63 }, () => ({ type: 'text', text: '' })),
+              { type: 'text', text: 'p' },
             ],
           },
         ],
@@ -748,16 +747,18 @@ test('Claude receipts preserve split text and the capped text-block sample', asy
     assert.equal(user.blocks.length, 64)
     assert.equal(user.blocks[0].textLength, 0)
     assert.equal(hasProductionClaudeTurnReceipt(receipt), true)
-    const malformed = {
-      ...transport.requests[0],
-      claudeRequestShape: {
-        ...transport.requests[0].claudeRequestShape,
-        userContent: [
-          { ...user, blocks: [{ ...user.blocks[0], textLength: -1 }, ...user.blocks.slice(1)] },
-        ],
-      },
+    for (const change of [
+      { blockCount: 64 },
+      { blockCount: 8192 },
+      { textLength: 63 },
+      { blocks: user.blocks.slice(1) },
+      { blocks: [{ type: 'other', textLength: 0 }, ...user.blocks.slice(1)] },
+      { blocks: [{ type: 'text', textLength: -1 }, ...user.blocks.slice(1)] },
+    ]) {
+      const requests = structuredClone(receipt.requests)
+      Object.assign(requests[0].claudeRequestShape.userContent[0], change)
+      assert.equal(hasProductionClaudeTurnReceipt({ ...receipt, requests }), false)
     }
-    assert.equal(hasProductionClaudeTurnReceipt({ ...receipt, requests: [malformed] }), false)
     assert.doesNotMatch(JSON.stringify(transport.requests), /p{20}/)
   } finally {
     await transport.close()

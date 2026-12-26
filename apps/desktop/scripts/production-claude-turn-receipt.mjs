@@ -1,16 +1,17 @@
 import {
-  MAX_CLAUDE_CONTENT_BLOCKS,
   MAX_CLAUDE_CONTENT_BLOCK_SAMPLE,
-  MAX_CLAUDE_PROMPT_LENGTH,
+  MAX_COMPLETION_PROMPT_LENGTH,
   RESUME_BODY_BYTES,
 } from './production-model-transport.mjs'
 
-function validUserContent(content) {
+const EMPTY_TEXT_BLOCK_BYTES = Buffer.byteLength('{"type":"text","text":""},')
+
+function validUserContent(content, bytes) {
   if (!content || typeof content !== 'object') return false
   if (
     !Number.isSafeInteger(content.textLength) ||
     content.textLength < 1 ||
-    content.textLength > MAX_CLAUDE_PROMPT_LENGTH
+    content.textLength > Math.min(bytes, MAX_COMPLETION_PROMPT_LENGTH)
   )
     return false
   if (content.contentType === 'string')
@@ -19,7 +20,7 @@ function validUserContent(content) {
     content.contentType !== 'array' ||
     !Number.isSafeInteger(content.blockCount) ||
     content.blockCount < 1 ||
-    content.blockCount > MAX_CLAUDE_CONTENT_BLOCKS ||
+    content.blockCount * EMPTY_TEXT_BLOCK_BYTES + content.textLength > bytes ||
     !Array.isArray(content.blocks)
   )
     return false
@@ -83,7 +84,7 @@ export function hasProductionClaudeTurnReceipt({
     userContent.length === 1 &&
     userContent[0]?.exactExpectedPrompt === true &&
     userContent[0].containsExpectedPrompt === true &&
-    validUserContent(userContent[0]) &&
+    validUserContent(userContent[0], request.bytes) &&
     predicates?.method === true &&
     predicates.path === true &&
     typeof predicates.betaRouteAlias === 'boolean' &&
