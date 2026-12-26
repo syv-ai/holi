@@ -652,7 +652,7 @@ describe('mobile shell model', () => {
         coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
     })
     await shell.restore()
-    await vi.waitFor(() => expect(shell.getState().syncStatus).toBe('complete'))
+    expect(shell.getState().syncStatus).toBe('unknown')
     const syncing = shell.syncVault()
     expect(shell.getState().syncRunning).toBe(true)
     shell.cancelSync()

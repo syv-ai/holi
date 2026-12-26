@@ -109,17 +109,14 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   const observeSync = async (selection: VaultSelection) => {
     const request = ++syncGeneration
     const key = selectionKey(selection)
-    state = { ...state, syncStatus: 'unknown', syncRunning: false }
+    const previous = state.syncStatus
+    state = { ...state, syncStatus: 'unknown' }
     emit()
     try {
       const coordinator = deps.syncFor?.(selection)
       if (!coordinator) return
       const status = await coordinator.workingCopyStatus?.()
-      const pending =
-        coordinator.hasPendingDrafts() ||
-        !!status?.merge ||
-        !!status?.changes.length ||
-        ('ahead' in (status ?? {}) && Number((status as { ahead?: unknown }).ahead) > 0)
+      const pending = coordinator.hasPendingDrafts() || !!status?.changes.length
       if (
         request !== syncGeneration ||
         disposed ||
@@ -127,7 +124,16 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         selectionKey(state.vault) !== key
       )
         return
-      state = { ...state, syncStatus: pending ? 'pending' : 'complete' }
+      state = {
+        ...state,
+        syncStatus: status?.merge
+          ? 'conflict'
+          : pending
+            ? 'pending'
+            : previous === 'complete'
+              ? 'complete'
+              : 'unknown',
+      }
     } catch {
       if (
         request === syncGeneration &&
@@ -143,13 +149,20 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     const sameVault = state.vault?.remote === vault.remote && state.vault.branch === vault.branch
     const browser = sameVault && state.browser ? state.browser : deps.notesFor(vault)
     const previous = state.browser
-    state = { ...state, vault, browser, screen: 'notes', vaultLoading: false }
+    state = {
+      ...state,
+      syncStatus: sameVault ? state.syncStatus : 'unknown',
+      vault,
+      browser,
+      screen: 'notes',
+      vaultLoading: false,
+    }
     if (previous !== browser) previous?.dispose()
     void observeSync(vault)
   }
   const syncVault = async () => {
     const selection = state.vault
-    if (!selection || state.syncRunning || !deps.syncFor) return
+    if (!selection || disposed || switchBusy() || !deps.syncFor) return
     const key = selectionKey(selection)
     const coordinator = deps.syncFor(selection)
     const controller = (syncController = createCancellation())
@@ -164,7 +177,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         },
         { signal: controller.signal },
       )
-      .then(async (result) => {
+      .then((result) => {
         if (
           request !== syncGeneration ||
           disposed ||
@@ -172,14 +185,11 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
           selectionKey(state.vault) !== key
         )
           return
-        const status = await coordinator.workingCopyStatus?.()
-        const pending =
-          result.pending ||
-          coordinator.hasPendingDrafts() ||
-          !!status?.merge ||
-          !!status?.changes.length ||
-          ('ahead' in (status ?? {}) && Number((status as { ahead?: unknown }).ahead) > 0)
-        state = { ...state, syncStatus: pending ? 'pending' : 'complete' }
+        const pending = result.pending || coordinator.hasPendingDrafts()
+        state = {
+          ...state,
+          syncStatus: controller.signal.aborted ? 'cancelled' : pending ? 'pending' : 'complete',
+        }
       })
       .catch((error: unknown) => {
         if (

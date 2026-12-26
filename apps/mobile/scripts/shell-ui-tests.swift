@@ -151,13 +151,12 @@ final class HoliShellAcceptance: XCTestCase {
 
     func testOfflineEditSurvivesRestartAsPendingSync() throws {
         app.launch()
-        signIn()
-        openShellBrowser()
+        notesHome("fixture/vault")
         try notesRow("note-selected.md").tap()
-        let source = expectSource("selected.md", "Shell copy of the selected note.\n")
+        let source = expectSource("selected.md", "selected branch bytes\n")
         source.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.96)).tap()
-        typeNativeKeyboardText(" Offline sync draft")
-        let edited = "Shell copy of the selected note.\n Offline sync draft"
+        typeNativeKeyboardText("123")
+        let edited = "selected branch bytes\n123"
         XCTAssertEqual(source.value as? String, edited)
         app.buttons["BackButton"].tap()
         showSettings()
@@ -170,9 +169,9 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [offline], timeout: 30), .completed)
         app.terminate()
         app.launch()
-        openShellBrowser()
+        notesHome("fixture/vault")
         try notesRow("note-selected.md").tap()
-        XCTAssertEqual(app.textViews["note-source"].value as? String, edited)
+        expectSource("selected.md", edited)
         app.buttons["BackButton"].tap()
         showSettings()
         let pending = XCTNSPredicateExpectation(
@@ -185,11 +184,11 @@ final class HoliShellAcceptance: XCTestCase {
 
     func testReconnectRequiresExplicitSyncAndPublishesSelectedNote() throws {
         app.launch()
-        openShellBrowser()
+        notesHome("fixture/vault")
         showSettings()
         let pending = app.staticTexts["vault-sync-status"]
         XCTAssertTrue(pending.waitForExistence(timeout: 30))
-        XCTAssertTrue(pending.label.contains("Pending"))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Pending"), object: pending)], timeout: 30), .completed)
         XCTAssertTrue(app.buttons["vault-sync-start"].exists)
         capture("mobile-sync-reconnect-pending")
         app.buttons["vault-sync-start"].tap()

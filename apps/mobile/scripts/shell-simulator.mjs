@@ -449,17 +449,7 @@ async function runShellSimulator() {
           env: gitEnv,
           drainProcessGroup: true,
         })
-        await command('git', ['fetch', 'origin', 'main'], {
-          cwd: shellFixture,
-          env: gitEnv,
-          drainProcessGroup: true,
-        })
-        await command(
-          'git',
-          ['merge', '--allow-unrelated-histories', '-s', 'ours', '--no-edit', 'FETCH_HEAD'],
-          { cwd: shellFixture, env: gitEnv, drainProcessGroup: true },
-        )
-        await command('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD^2'], {
+        await command('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], {
           cwd: shellFixture,
           env: gitEnv,
           drainProcessGroup: true,
@@ -570,46 +560,6 @@ async function runShellSimulator() {
         let offlineSnapshot
         let offlineRequestCount
         const phases = [
-          {
-            name: 'phase-17a-mobile-sync-offline-restart',
-            tests: ['testOfflineEditSurvivesRestartAsPendingSync'],
-            before: async () => fixture.setTransport('fixture/shell', 'drop'),
-            after: async () => {
-              assert.equal(
-                await readFile(join(shellFixture, 'selected.md'), 'utf8'),
-                'Shell copy of the selected note.\n Offline sync draft',
-              )
-              assert.equal(
-                await fixture.git(fixture.bare, 'show', 'refs/heads/main:main.md'),
-                'main branch bytes',
-              )
-              await receipt('mobile-sync-offline-restart.json', {
-                localEditRetained: true,
-                remoteUnchanged: true,
-                sourceHead: provenance.sourceHead,
-              })
-            },
-          },
-          {
-            name: 'phase-17b-mobile-sync-reconnect-explicit',
-            tests: ['testReconnectRequiresExplicitSyncAndPublishesSelectedNote'],
-            before: async () => fixture.setTransport('fixture/shell', 'normal'),
-            after: async () => {
-              assert.equal(
-                await fixture.git(fixture.bare, 'show', 'refs/heads/main:selected.md'),
-                'Shell copy of the selected note.\n Offline sync draft',
-              )
-              assert.equal(
-                await fixture.git(fixture.bare, 'show', 'refs/heads/main:main.md'),
-                'main branch bytes',
-              )
-              await receipt('mobile-sync-explicit-publication.json', {
-                selectedNote: 'selected.md',
-                exactBytesPublished: true,
-                mainBranchNoteUnchanged: true,
-              })
-            },
-          },
           {
             name: 'phase-0-default-launch',
             tests: ['testDefaultLaunchIsShell'],
@@ -1316,6 +1266,56 @@ async function runShellSimulator() {
               })
             },
           },
+          {
+            name: 'phase-17a-mobile-sync-offline-restart',
+            tests: ['testOfflineEditSurvivesRestartAsPendingSync'],
+            before: async () => fixture.offline(),
+            after: async () => {
+              assert.equal(
+                await readFile(join(appData, 'vaults', 'fixture', 'vault', 'selected.md'), 'utf8'),
+                'selected branch bytes\n123',
+              )
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/main:main.md'),
+                'main branch bytes',
+              )
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'),
+                'selected branch bytes',
+              )
+              await receipt('mobile-sync-offline-restart.json', {
+                localEditRetained: true,
+                remoteUnchanged: true,
+                sourceHead: provenance.sourceHead,
+              })
+            },
+          },
+          {
+            name: 'phase-17b-mobile-sync-reconnect-explicit',
+            tests: ['testReconnectRequiresExplicitSyncAndPublishesSelectedNote'],
+            before: async () => fixture.online(),
+            after: async () => {
+              assert.equal(
+                (
+                  await fixture.gitBytes(
+                    fixture.bare,
+                    'show',
+                    'refs/heads/review/mobile:selected.md',
+                  )
+                ).toString(),
+                'selected branch bytes\n123',
+              )
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/main:main.md'),
+                'main branch bytes',
+              )
+              await receipt('mobile-sync-explicit-publication.json', {
+                selectedNote: 'selected.md',
+                exactBytesPublished: true,
+                mainBranchNoteUnchanged: true,
+              })
+            },
+          },
         ]
         const selectedPhases = selectedPhaseNames.length
           ? phases.filter(({ name }) => selectedPhaseNames.includes(name))
@@ -1357,7 +1357,8 @@ async function runShellSimulator() {
               name.startsWith('phase-13') ||
               name.startsWith('phase-14') ||
               name.startsWith('phase-15') ||
-              name.startsWith('phase-16'),
+              name.startsWith('phase-16') ||
+              name.startsWith('phase-17'),
           )
         )
           assert.ok(

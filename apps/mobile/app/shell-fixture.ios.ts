@@ -515,7 +515,7 @@ export function createFixtureMobileShell() {
     },
   })
   const workingCopyFor = (selection: { remote: string; branch: string }) => {
-    const token = credentials().readToken() ?? undefined
+    const token = () => credentials().readToken() ?? undefined
     const endpoint = config?.endpoints[selection.remote]
     if (!config || !endpoint) throw new Error('Fixture working-copy endpoint is unavailable')
     return createManagedWorkingCopyIOS(

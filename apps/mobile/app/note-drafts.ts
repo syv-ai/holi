@@ -952,6 +952,7 @@ export function createNoteDrafts(options: {
       if (options.settings.get(moveKey) !== undefined) throw cause
     }
   }
+  const syncKey = 'holi.mobile.pending-sync.v1:' + JSON.stringify([remote, options.branch])
   const hasPendingDrafts = () => {
     let pending = [...handles.values()].some((handle) => {
       const state = handle.getState()
@@ -1115,6 +1116,7 @@ export function createNoteDrafts(options: {
     }
     return enqueue(async () => {
       throwIfAcquisitionCancelled(signal)
+      options.settings.set(syncKey, 'pending')
       let checkpoint: Awaited<ReturnType<typeof checkpointQueued>>
       try {
         checkpoint = await checkpointQueued(captured)
@@ -1165,6 +1167,7 @@ export function createNoteDrafts(options: {
           syncFailure: 'local',
         })
       }
+      options.settings.remove(syncKey)
       const pending = hasPendingDrafts() || status.changes.length > 0 || status.merge !== null
       return { checkpoint, pending }
     })
@@ -1230,7 +1233,7 @@ export function createNoteDrafts(options: {
     })
 
   return {
-    hasPendingDrafts,
+    hasPendingDrafts: () => hasPendingDrafts() || options.settings.get(syncKey) !== undefined,
     workingCopyStatus,
     checkpoint,
     publish,
