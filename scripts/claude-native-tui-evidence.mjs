@@ -114,6 +114,7 @@ function validFixture(fixture) {
     !positive(cleanup.listener.port) ||
     cleanup.listener.port > 65535 ||
     Object.hasOwn(cleanup, 'error') ||
+    Object.hasOwn(cleanup, 'retainedRuntime') ||
     !Array.isArray(cleanup.processes) ||
     !completeProcessCoverage(cleanup.processes) ||
     !cleanup.processes.every((process) => {
