@@ -155,6 +155,7 @@ function validFixture(fixture) {
   const [a, b, resumed] = checkpoints
   const tui = cleanup.processes.find((process) => process.label === 'tui')
   const tuiPids = new Set(processPids(tui))
+  if (cleanup.hooks.some((hook) => tuiPids.has(hook.pid))) return false
   for (const process of cleanup.processes) {
     if (process.label !== 'agents-help' && !process.label.startsWith('listing-')) continue
     if (processPids(process).some((pid) => tuiPids.has(pid))) return false
