@@ -103,7 +103,7 @@ async function launchFixture(
                 role: 'grandchild',
                 pid: child.pid + 2,
                 ppid: child.pid + 1,
-                denials,
+                denials: structuredClone(denials),
               }
               const result = {
                 role: 'child',
@@ -112,9 +112,9 @@ async function launchFixture(
                 denials,
                 grandchild,
               }
-              request = { nonce, port: Number(port), excludedPort, result }
+              request = { nonce, port: Number(port), result }
               const probeResult = structuredClone(result)
-              corruptProbe?.(probeResult, excludedPort)
+              corruptProbe?.(probeResult)
               return { status: 0, stdout: JSON.stringify(probeResult) }
             },
           }
@@ -143,7 +143,7 @@ async function launchFixture(
       }
       for (const receipt of [request.result, request.result.grandchild]) {
         const reportedReceipt = structuredClone(receipt)
-        corruptReceipt?.(reportedReceipt, receipt.role, request.excludedPort)
+        corruptReceipt?.(reportedReceipt, receipt.role)
         await new Promise((resolve, reject) => {
           const socket = connect(request.port, '127.0.0.1', () => {
             socket.end(JSON.stringify({ ...reportedReceipt, nonce: request.nonce }))
@@ -289,7 +289,7 @@ for (const source of ['probe', 'receipt']) {
                 ? { ...denial }
                 : corruption === 'wrong host'
                   ? { ...denial, host: '198.51.100.1' }
-                  : { ...denial, port: 80 }
+                  : { ...item.denials[1], port: 81 }
           }
           const fixture = await launchFixture(t, {
             ...(source === 'probe'
