@@ -622,6 +622,10 @@ for (const cancelled of [false, true]) {
       { validationOutcome: undefined },
       { validationOutcome: 'pending' },
       { cancelled: !cancelled },
+      { cancelled: undefined },
+      { cancelled: null },
+      { cancelled: Number(cancelled) },
+      { cancelled: 'false' },
     ])
       assert(!hasProductionClaudeTurnReceipt({ ...receipt, ...change }))
     for (const change of [
