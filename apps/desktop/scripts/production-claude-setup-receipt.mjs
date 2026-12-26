@@ -77,6 +77,22 @@ function hasNativeConsentEvidence(item) {
   return true
 }
 
+export function assertProductionClaudeWorkspaces(request) {
+  const profile = request?.userData
+  if (
+    typeof profile !== 'string' ||
+    !isAbsolute(profile) ||
+    profile !== resolve(profile, '..', 'profile')
+  )
+    throw new Error('Invalid Claude consent workspace profile')
+  for (const label of ['alpha', 'beta']) {
+    const vault = request[label]
+    const remote = 'holi-production/' + label
+    if (vault?.remote !== remote || vault.clone !== resolve(profile, '..', 'vaults', remote))
+      throw new Error('Invalid Claude consent workspace for ' + label)
+  }
+}
+
 export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) {
   if (
     setup?.error ||
@@ -95,13 +111,12 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
   } catch {
     throw new Error('Claude native consent setup returned an invalid receipt')
   }
+  assertProductionClaudeWorkspaces(request)
   if (
     !Number.isInteger(pausedPid) ||
     pausedPid <= 1 ||
     pausedPid > 0x7fffffff ||
     setup.policy !== pausedPid ||
-    typeof request.userData !== 'string' ||
-    !isAbsolute(request.userData) ||
     !Number.isInteger(request.port) ||
     request.port < 1 ||
     request.port > 65535 ||
@@ -117,10 +132,9 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
       if (matches.length !== 1) return true
       const [item] = matches
       return (
-        vault.remote !== `holi-production/${label}` ||
         item.remote !== vault.remote ||
         item.configDir !== resolve(request.userData, 'agent-config', configSlugs[label]) ||
-        item.clone !== resolve(vault.clone) ||
+        item.clone !== vault.clone ||
         !validOwnedPtyReceipt(item.ownership, pausedPid) ||
         !hasNativeConsentEvidence(item)
       )

@@ -4,13 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { runProductionAppAcceptance } from './run-production-app-acceptance.mjs'
-import { validateProductionClaudeSetupReceipt } from './production-claude-setup-receipt.mjs'
+import {
+  assertProductionClaudeWorkspaces,
+  validateProductionClaudeSetupReceipt,
+} from './production-claude-setup-receipt.mjs'
 
 const roots = []
 
 const requestedConsentVaults = {
-  alpha: { remote: 'holi-production/alpha', clone: '/owned/alpha' },
-  beta: { remote: 'holi-production/beta', clone: '/owned/beta' },
+  alpha: { remote: 'holi-production/alpha', clone: '/owned/vaults/holi-production/alpha' },
+  beta: { remote: 'holi-production/beta', clone: '/owned/vaults/holi-production/beta' },
 }
 
 const consentRequest = { ...requestedConsentVaults, userData: '/owned/profile', port: 42143 }
@@ -117,6 +120,30 @@ test('validates exactly the requested Claude consent receipts', () => {
   setup.stdout = JSON.stringify(receipt)
   const { endpoint, ...expected } = JSON.parse(setup.stdout)
   assert.deepEqual(validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid), expected)
+})
+
+test('rejects matching consent evidence for misdirected Claude workspaces', () => {
+  for (const label of ['alpha', 'beta']) {
+    const other = label === 'alpha' ? 'beta' : 'alpha'
+    for (const clone of [
+      consentRequest[other].clone,
+      '/foreign/vaults/holi-production/' + label,
+      'vaults/holi-production/' + label,
+      undefined,
+    ]) {
+      const request = structuredClone(consentRequest)
+      request[label].clone = clone
+      assert.throws(() => assertProductionClaudeWorkspaces(request), /workspace/)
+      const setup = setupReceipt()
+      const parsed = JSON.parse(setup.stdout)
+      parsed.receipts.find((item) => item.label === label).clone = clone
+      setup.stdout = JSON.stringify(parsed)
+      assert.throws(
+        () => validateProductionClaudeSetupReceipt(setup, request, pausedPid),
+        /workspace/,
+      )
+    }
+  }
 })
 
 test('rejects Claude consent outside the paused production process', () => {
