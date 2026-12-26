@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { gzipSync } from 'node:zlib'
 import { request } from 'node:http'
 import test from 'node:test'
+import { hasProductionClaudeTurnReceipt } from './production-claude-turn-receipt.mjs'
 import { prepareProductionModelTransport } from './production-model-transport.mjs'
 
 const fixture = () => ({
@@ -572,6 +573,69 @@ test('deny remains default and completion is scoped to two validated Codex turns
     await transport.close()
   }
 })
+
+for (const cancelled of [false, true]) {
+  test(`Claude turn receipt requires one fully received ${cancelled ? 'cancelled' : 'completed'} generation`, async () => {
+    const transport = await prepareProductionModelTransport({
+      port: 0,
+      completion: {
+        provider: 'claude',
+        hold: cancelled,
+        turns: [{ prompt: 'prompt', reply: 'answer' }],
+      },
+    })
+    try {
+      const response = sendResume(transport.port, {
+        path: '/v1/messages',
+        body: {
+          model: 'fixture',
+          max_tokens: 32,
+          stream: true,
+          messages: [{ role: 'user', content: 'prompt' }],
+        },
+      })
+      if (cancelled) {
+        const rejected = assert.rejects(response)
+        const deadline = Date.now() + 5000
+        while (!transport.pendingCompletionCount && Date.now() < deadline)
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        await transport.close()
+        await rejected
+      } else assert.equal((await response).status, 200)
+    } finally {
+      await transport.close()
+    }
+    const { requests, completedCount, pendingCompletionCount, validationOutcome } = transport
+    const receipt = {
+      requests,
+      completedCount,
+      pendingCompletionCount,
+      validationOutcome,
+      cancelled,
+    }
+    assert(hasProductionClaudeTurnReceipt(receipt))
+    for (const change of [
+      { requests: [] },
+      { requests: [...requests, ...requests] },
+      { pendingCompletionCount: 1 },
+      { completedCount: 1 - completedCount },
+      { validationOutcome: undefined },
+      { validationOutcome: 'pending' },
+      { cancelled: !cancelled },
+    ])
+      assert(!hasProductionClaudeTurnReceipt({ ...receipt, ...change }))
+    for (const change of [
+      { method: 'GET' },
+      { path: '/v1/responses' },
+      { admitted: 1 },
+      { completion: 'incomplete' },
+      { generation: 'pending' },
+    ])
+      assert(
+        !hasProductionClaudeTurnReceipt({ ...receipt, requests: [{ ...requests[0], ...change }] }),
+      )
+  })
+}
 
 test('held Claude duplicate and disconnected clients cannot complete or retain a turn', async () => {
   const transport = await prepareProductionModelTransport({

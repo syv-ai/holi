@@ -25,6 +25,7 @@ import { prepareProductionAppProfile } from './production-app-profile.mjs'
 import { runProductionAppScenario } from './production-app-scenario.mjs'
 import { runLinuxProductionWorker } from './production-app-linux.mjs'
 import { prepareProductionClaude } from './production-app-claude.mjs'
+import { hasProductionClaudeTurnReceipt } from './production-claude-turn-receipt.mjs'
 import {
   assertProductionClaudeWorkspaces,
   validateProductionClaudeSetupReceipt,
@@ -939,24 +940,25 @@ export async function runProductionAppAcceptance({
         .map((request) => ({ ...request }))
       if (native.requestLogOverflow)
         cleanupError ??= new Error('Synthetic Codex request log overflowed')
-      if (scenario === 'claude-print-job' && !cancelWhenNativeReady) {
-        const allowed = observation.generationRequests
+      if (scenario === 'claude-print-job') {
         observation.generationReceipt = {
           completedCount: native.completedCount,
           validationOutcome: native.validationOutcome,
         }
         if (
-          !primaryError &&
-          (allowed.length !== 1 ||
-            native.pendingCompletionCount !== 0 ||
-            native.completedCount !== 1 ||
-            native.validationOutcome !== 'complete' ||
-            allowed[0]?.method !== 'POST' ||
-            allowed[0]?.path !== '/v1/messages' ||
-            allowed[0]?.generation !== 'completed' ||
-            !allowed[0]?.admitted)
+          (cancelWhenNativeReady || !primaryError) &&
+          !hasProductionClaudeTurnReceipt({
+            ...observation.generationReceipt,
+            requests: observation.generationRequests,
+            pendingCompletionCount: native.pendingCompletionCount,
+            cancelled: cancelWhenNativeReady,
+          })
         )
-          cleanupError ??= new Error('Claude job did not consume exactly one authorized completion')
+          cleanupError ??= new Error(
+            cancelWhenNativeReady
+              ? 'Claude held generation was not cancelled before completion'
+              : 'Claude job did not consume exactly one authorized completion',
+          )
       } else if (scenario === 'pi-rpc-job') {
         const allowed = observation.generationRequests
         observation.generationReceipt = {
@@ -1015,22 +1017,6 @@ export async function runProductionAppAcceptance({
           cleanupError ??= new Error(
             'Native resume fixture did not validate two completed local generations',
           )
-      } else if (cancelWhenNativeReady && scenario === 'claude-print-job') {
-        observation.generationReceipt = {
-          completedCount: native.completedCount,
-          validationOutcome: native.validationOutcome,
-        }
-        const allowed = observation.generationRequests
-        if (
-          allowed.length !== 1 ||
-          native.completedCount !== 0 ||
-          native.validationOutcome === 'complete' ||
-          native.pendingCompletionCount !== 0 ||
-          allowed[0]?.path !== '/v1/messages' ||
-          allowed[0]?.generation !== 'cancelled' ||
-          !allowed[0]?.admitted
-        )
-          cleanupError ??= new Error('Claude held generation was not cancelled before completion')
       } else if (cancelWhenNativeReady) {
         const generationPhase = [
           'claude-inbox',
