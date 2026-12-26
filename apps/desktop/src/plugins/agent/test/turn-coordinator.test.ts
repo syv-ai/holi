@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createManagedTurnBrackets,
   createTurnCoordinator,
@@ -55,6 +55,7 @@ function rig(
   let activeRemote: string | null = VAULT
   let head: string | null = 'base-sha'
   let clock = 0
+  const startedAt = Date.now()
   const pauses: string[] = []
   let resumes = 0
   const appended: TurnRecord[] = []
@@ -78,7 +79,7 @@ function rig(
   const coordinator = createTurnCoordinator({
     vault,
     log: () => {},
-    now: () => clock,
+    now: () => clock + (vi.isFakeTimers() ? Date.now() - startedAt : 0),
     settleRetryMs: 0,
     ...(opts.drainCapMs === undefined ? {} : { drainCapMs: opts.drainCapMs }),
     ...(opts.snapshot === undefined ? {} : { snapshot: opts.snapshot }),
@@ -421,7 +422,7 @@ describe('a confirmed idle', () => {
     r.coordinator.begin('a')
     r.coordinator.noteIdle('a')
     r.tick(5000)
-    r.coordinator.noteBusy('a')
+    r.coordinator.noteBusy('a', true)
     r.coordinator.noteIdle('a')
     expect([...r.coordinator.working]).toEqual(['a'])
 
@@ -432,7 +433,7 @@ describe('a confirmed idle', () => {
 
   it('is a no-op to note a session that is not mid-turn busy', () => {
     const r = rig()
-    expect(() => r.coordinator.noteBusy('ghost')).not.toThrow()
+    expect(() => r.coordinator.noteBusy('ghost', true)).not.toThrow()
   })
 
   it('starts a new turn with no idle candidacy carried over', () => {
@@ -542,5 +543,358 @@ describe('what is not recorded', () => {
     r.coordinator.end('a')
     await settle()
     expect(r.appended).toEqual([])
+  })
+})
+
+describe('sync while a session waits or runs long', () => {
+  const GRACE = 30_000
+  const EVERY = 60_000
+  const CAP = 600_000
+
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  type Status = 'busy' | 'waiting' | 'shell'
+
+  function waitRig(syncUnderHold?: TurnVault['syncUnderHold'], snapshots = false) {
+    const listing = new Map<string, Status>()
+    const records: TurnRecord[] = []
+    const ended: string[] = []
+    let readable = true
+    let resumes = 0
+    let head = 'base'
+    const sync = vi.fn(syncUnderHold ?? (async () => null))
+    const read = (): void => {
+      if (!readable) return
+      for (const [id, status] of listing) {
+        if (status === 'waiting') coordinator.noteWaiting(id)
+        else coordinator.noteBusy(id, status === 'busy')
+      }
+    }
+    const coordinator = createTurnCoordinator({
+      vault: () => ({
+        root: '/work',
+        head: async () => head,
+        commitNow: async () => null,
+        pauseSync: () => () => void resumes++,
+        syncUnderHold: sync,
+      }),
+      turnLogFor: () => ({
+        list: async () => records,
+        append: async (record) => void records.unshift(record),
+      }),
+      readSessions: async () => read(),
+      ...(snapshots ? { snapshot: async () => head } : {}),
+      waitGraceMs: GRACE,
+      syncEveryMs: EVERY,
+      turnSafetyMs: CAP,
+      onTurnEnd: (id) => ended.push(id),
+      log: () => {},
+    })
+    return {
+      coordinator,
+      records,
+      ended,
+      sync,
+      resumes: () => resumes,
+      setHead: (sha: string) => (head = sha),
+      setReadable: (value: boolean) => (readable = value),
+      see: (id: string, status: Status) => {
+        listing.set(id, status)
+        read()
+      },
+      pass: (ms: number) => vi.advanceTimersByTimeAsync(ms),
+    }
+  }
+
+  it('syncs in rounds and keeps the turn open', async () => {
+    const t = waitRig()
+    t.coordinator.begin('a')
+    t.see('a', 'waiting')
+    await t.pass(GRACE - 1)
+    expect(t.sync).not.toHaveBeenCalled()
+    await t.pass(1)
+    expect(t.sync).toHaveBeenCalledTimes(1)
+    await t.pass(EVERY)
+    expect(t.sync).toHaveBeenCalledTimes(2)
+    await t.pass(CAP * 2)
+    expect(t.coordinator.working).toEqual(new Set(['a']))
+    expect(t.resumes()).toBe(0)
+  })
+
+  it('counts from the newest prompt', async () => {
+    const t = waitRig()
+    t.see('a', 'waiting')
+    await t.pass(GRACE - 1)
+    t.coordinator.noteAsked('a')
+    t.see('a', 'waiting')
+    await t.pass(GRACE - 1)
+    expect(t.sync).not.toHaveBeenCalled()
+    await t.pass(1)
+    expect(t.sync).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let repeated readings of one prompt start the wait again', async () => {
+    const t = waitRig()
+    t.see('a', 'waiting')
+    await t.pass(GRACE - 1)
+    t.see('a', 'waiting')
+    await t.pass(1)
+    expect(t.sync).toHaveBeenCalledTimes(1)
+  })
+
+  it('syncs nothing until a fresh listing says the session still waits', async () => {
+    const t = waitRig()
+    t.see('a', 'waiting')
+    t.setReadable(false)
+    await t.pass(GRACE)
+    expect(t.sync).not.toHaveBeenCalled()
+    t.setReadable(true)
+    await t.pass(EVERY)
+    expect(t.sync).toHaveBeenCalledTimes(1)
+  })
+
+  it('syncs nothing while another session is at work', async () => {
+    const t = waitRig()
+    t.coordinator.begin('b')
+    t.see('b', 'busy')
+    t.see('a', 'waiting')
+    await t.pass(GRACE + EVERY)
+    expect(t.sync).not.toHaveBeenCalled()
+    void t.coordinator.end('b')
+    await t.pass(EVERY)
+    expect(t.sync).toHaveBeenCalled()
+  })
+
+  it('stops the rounds once the session goes on', async () => {
+    const t = waitRig()
+    t.see('a', 'waiting')
+    await t.pass(GRACE)
+    t.see('a', 'busy')
+    await t.pass(EVERY * 3)
+    expect(t.sync).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps what a pull brought out of the records around it', async () => {
+    const t = waitRig(async () => ({ from: 'mine', to: 'theirs' }))
+    t.coordinator.begin('a')
+    t.see('a', 'waiting')
+    await t.pass(GRACE)
+    t.see('a', 'busy')
+    t.setHead('end')
+    await t.coordinator.end('a')
+    expect(t.records).toMatchObject([
+      { base: 'theirs', end: 'end', incoming: { base: 'mine', end: 'theirs' } },
+      { base: 'base', end: 'mine' },
+    ])
+    expect(t.records[1]).not.toHaveProperty('incoming')
+    expect(t.ended).toEqual(['a'])
+  })
+
+  it('writes no record for a wait in which only others changed something', async () => {
+    let at = 0
+    const t = waitRig(async () => ({ from: at === 0 ? 'base' : `pull${at}`, to: `pull${++at}` }))
+    t.see('a', 'waiting')
+    await t.pass(GRACE + EVERY * 2)
+    expect(t.sync).toHaveBeenCalledTimes(3)
+    expect(t.records).toEqual([])
+    t.setHead('end')
+    await t.coordinator.end('a')
+    expect(t.records).toMatchObject([
+      { base: 'pull3', end: 'end', incoming: { base: 'base', end: 'pull3' } },
+    ])
+  })
+
+  it('settles a turn that ends during a round after the round', async () => {
+    let finish!: (came: { from: string; to: string }) => void
+    const t = waitRig(() => new Promise((resolve) => (finish = resolve)))
+    t.see('a', 'waiting')
+    await t.pass(GRACE)
+    t.setHead('end')
+    const settled = t.coordinator.end('a')
+    await t.pass(0)
+    expect(t.resumes()).toBe(0)
+    finish({ from: 'mine', to: 'theirs' })
+    await settled
+    expect(t.resumes()).toBe(1)
+    expect(t.records.map(({ base, end }) => [base, end])).toEqual([
+      ['theirs', 'end'],
+      ['base', 'mine'],
+    ])
+  })
+
+  const untilAborted: TurnVault['syncUnderHold'] = (_hold, signal) =>
+    new Promise((resolve) => signal.addEventListener('abort', () => resolve(null)))
+
+  it('gives sync back when a turn ends while a round hangs', async () => {
+    const t = waitRig(untilAborted)
+    t.see('a', 'waiting')
+    await t.pass(GRACE)
+    t.setHead('end')
+    await t.coordinator.end('a')
+    expect(t.resumes()).toBe(1)
+    expect(t.records).toMatchObject([{ base: 'base', end: 'end' }])
+    await expect(t.coordinator.drain()).resolves.toBeUndefined()
+  })
+
+  it('calls a round off when the answer comes, and ends one that hangs', async () => {
+    const t = waitRig(untilAborted)
+    t.see('a', 'waiting')
+    await t.pass(GRACE)
+    const signal = () => t.sync.mock.calls.at(-1)![1]
+    expect(signal().aborted).toBe(false)
+    t.see('a', 'busy')
+    expect(signal().aborted).toBe(true)
+    t.see('a', 'waiting')
+    await t.pass(EVERY)
+    expect(t.sync).toHaveBeenCalledTimes(2)
+    await t.pass(CAP + EVERY)
+    expect(t.sync).toHaveBeenCalledTimes(3)
+  })
+
+  it('splits the record of every open turn, and starts a new one after the round', async () => {
+    let finish!: (came: { from: string; to: string }) => void
+    const t = waitRig(() => new Promise((resolve) => (finish = resolve)))
+    t.see('a', 'waiting')
+    t.see('b', 'waiting')
+    await t.pass(GRACE)
+    t.setHead('mine')
+    t.coordinator.begin('c')
+    await t.pass(0)
+    t.setHead('theirs')
+    finish({ from: 'mine', to: 'theirs' })
+    await t.pass(0)
+    t.setHead('end')
+    for (const id of ['a', 'b', 'c']) await t.coordinator.end(id)
+    const of = (id: string) =>
+      t.records.filter((record) => record.sessionId === id).map(({ base, end }) => [base, end])
+    for (const id of ['a', 'b'])
+      expect(of(id)).toEqual([
+        ['theirs', 'end'],
+        ['base', 'mine'],
+      ])
+    expect(of('c')).toEqual([['theirs', 'end']])
+  })
+
+  it.each([
+    [
+      'merges',
+      { from: 'own', to: 'theirs' },
+      [
+        ['theirs', 'end'],
+        ['base', 'own'],
+      ],
+    ],
+    ['brings nothing', null, [['base', 'end']]],
+  ])(
+    'records what a session committed itself during a round that %s',
+    async (_name, came, expected) => {
+      let finish!: (came: { from: string; to: string } | null) => void
+      const t = waitRig(() => new Promise((resolve) => (finish = resolve)), true)
+      t.see('a', 'waiting')
+      await t.pass(GRACE)
+      t.coordinator.begin('b')
+      await t.pass(0)
+      t.setHead('own')
+      const ended = t.coordinator.end('b')
+      finish(came)
+      t.setHead('end')
+      await t.pass(0)
+      await t.coordinator.end('a')
+      await ended
+      const of = t.records.filter((record) => record.sessionId === 'b')
+      expect(of.map(({ base, end }) => [base, end])).toEqual(expected)
+    },
+  )
+
+  it('does not split a turn that began after the merge of a round', async () => {
+    let finish!: (came: { from: string; to: string }) => void
+    const t = waitRig(() => new Promise((resolve) => (finish = resolve)))
+    t.see('a', 'waiting')
+    await t.pass(GRACE)
+    t.setHead('theirs')
+    t.coordinator.begin('b')
+    finish({ from: 'mine', to: 'theirs' })
+    await t.pass(0)
+    t.setHead('end')
+    for (const id of ['a', 'b']) await t.coordinator.end(id)
+    const of = t.records.filter((record) => record.sessionId === 'b')
+    expect(of).toMatchObject([{ base: 'theirs', end: 'end' }])
+    expect(of[0]).not.toHaveProperty('incoming')
+  })
+
+  it.each(['forget', 'end'] as const)(
+    'drains when a vault is left with a turn (%s) during a round that is still finishing',
+    async (how) => {
+      let finish!: (came: { from: string; to: string }) => void
+      const t = waitRig(() => new Promise((resolve) => (finish = resolve)))
+      t.see('a', 'waiting')
+      await t.pass(GRACE)
+      t.coordinator.begin('b')
+      const ended = [t.coordinator[how]('a'), t.coordinator[how]('b')]
+      const drained = expect(t.coordinator.drain()).resolves.toBeUndefined()
+      await t.pass(EVERY)
+      await drained
+      await Promise.all(ended)
+      finish({ from: 'mine', to: 'theirs' })
+      await t.pass(0)
+      expect(t.records).toEqual([])
+    },
+  )
+
+  it('keeps a session the listing shows at work in its turn past the cap', async () => {
+    const t = waitRig()
+    t.coordinator.begin('a')
+    t.see('a', 'busy')
+    await t.pass(CAP - 1)
+    expect(t.sync).not.toHaveBeenCalled()
+    await t.pass(1 + EVERY)
+    expect(t.sync).toHaveBeenCalledTimes(2)
+    expect(t.coordinator.working).toEqual(new Set(['a']))
+    expect(t.ended).toEqual([])
+  })
+
+  it('releases a session at the cap when nothing confirms it is at work', async () => {
+    const t = waitRig()
+    t.coordinator.begin('a')
+    t.see('a', 'shell')
+    await t.pass(CAP)
+    expect(t.coordinator.working).toEqual(new Set())
+    expect(t.resumes()).toBe(1)
+    expect(t.ended).toEqual(['a'])
+  })
+
+  it('does not release a session it saw at work over one failed reading', async () => {
+    const t = waitRig()
+    t.coordinator.begin('a')
+    await t.pass(EVERY)
+    t.see('a', 'busy')
+    t.setReadable(false)
+    await t.pass(CAP - EVERY)
+    expect(t.coordinator.working).toEqual(new Set(['a']))
+    expect(t.sync).not.toHaveBeenCalled()
+    await t.pass(EVERY * 2)
+    expect(t.coordinator.working).toEqual(new Set())
+  })
+
+  it('gives a run that goes on after a long wait a full pause again', async () => {
+    const t = waitRig()
+    t.see('a', 'waiting')
+    await t.pass(CAP * 2)
+    t.see('a', 'busy')
+    t.sync.mockClear()
+    await t.pass(CAP - EVERY * 2)
+    expect(t.sync).not.toHaveBeenCalled()
+  })
+
+  it('records a waiting session that went away after a pull, without telling its end', async () => {
+    const t = waitRig(async () => ({ from: 'base', to: 'theirs' }))
+    t.see('a', 'waiting')
+    await t.pass(GRACE)
+    t.setHead('theirs')
+    t.coordinator.forget('a')
+    await t.pass(0)
+    expect(t.records).toMatchObject([{ incoming: { base: 'base', end: 'theirs' } }])
+    expect(t.ended).toEqual([])
   })
 })
