@@ -287,7 +287,7 @@ describe('a release checkout without symlinks (Windows by default, or core.symli
     const f = await symlinkRelease(false)
     await writeFile(join(f.releaseDir, 'skills/demo/references'), '../../shared/elsewhere')
     await expect(f.pinPublication()).rejects.toThrow(
-      'undeclared file in skill source: skills/demo/references',
+      'skill source differs from authenticated metadata: skills/demo/references',
     )
     await expect(lstat(join(f.vault, pluginPinPath('demo')))).rejects.toThrow()
     await expect(lstat(join(f.vault, '.claude/skills/demo'))).rejects.toThrow()
@@ -370,6 +370,19 @@ describe('a release checkout without symlinks (Windows by default, or core.symli
     await expect(lstat(join(f.vault, pluginPinPath('demo')))).rejects.toThrow()
     await expect(f.refresh()).rejects.toThrow(/cyclic skill symlink/)
     await expect(lstat(join(f.vault, '.claude/skills/demo'))).rejects.toThrow()
+  })
+
+  it('refuses an intermediate junction even when the next link leads back inside', async () => {
+    const f = await symlinkRelease(false, '', {
+      links: { 'skills/demo/references': '../../links/refs', 'links/refs': '../shared/refs' },
+    })
+    const outside = join(f.root, 'outside')
+    await mkdir(outside)
+    await writeFile(join(outside, 'refs'), '../shared/refs')
+    await rm(join(f.pluginDir, 'links'), { recursive: true })
+    await symlink(outside, join(f.pluginDir, 'links'), 'junction')
+    await expect(f.pinPublication()).rejects.toThrow(/escapes plugin/)
+    await expect(lstat(join(f.vault, pluginPinPath('demo')))).rejects.toThrow()
   })
 
   it('refuses a link target that a junction in the checkout carries out of the plugin', async () => {
