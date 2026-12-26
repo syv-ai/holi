@@ -38,6 +38,19 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
+test('requires a fixture ending at the resumed checkpoint to agree on the output digest', () => {
+  const resumed = captures[2]
+  const fixture = structuredClone(fixtureReceipt)
+  fixture.output.bytes = resumed.bytes
+  fixture.output.sha256 = resumed.outputSha256
+  assert.equal(admit(resumed, fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+
+  fixture.output.sha256 = fixtureReceipt.output.sha256
+  assert.equal(admit(resumed, fixture).admitted, false)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
+})
+
 test('admits a nonzero byte exit and a closed listener at the upper port limit', () => {
   const fixture = structuredClone(fixtureReceipt)
   fixture.cleanup.processes[0].nativeExit = { code: 255, signal: null }
@@ -416,7 +429,7 @@ test('accepts growing short prefixes only with exact lengths, encoding and diges
   fixture.postConsent.cancellation.outputOffset = 20
   fixture.postConsent.recovery.outputOffset = 30
   const snapshots = captures.map((capture, index) => {
-    const outputEpoch = [64, 128, 256][index]
+    const outputEpoch = [64, 4096, 4097][index]
     const checkpoint = { ...capture.checkpoint, outputEpoch }
     fixture.ownership.checkpoints[index] = checkpoint
     fixture.navigation[['first', 'second', 'resumed'][index]] = checkpoint
@@ -429,8 +442,14 @@ test('accepts growing short prefixes only with exact lengths, encoding and diges
   })
   assert.equal(validateNativeTuiEvidenceSequence(snapshots, fixture).valid, true)
 
+  for (const index of [0, 1]) {
+    const receipts = snapshots.slice()
+    receipts[index] = { ...snapshots[index], outputSha256: snapshots[2].outputSha256 }
+    assert.equal(validateNativeTuiEvidenceSequence(receipts, fixture).valid, false)
+  }
+
   for (const prefix of [
-    { prefixBase64: snapshots[1].prefixBase64 + '\n' },
+    { prefixBase64: snapshots[1].prefixBase64.slice(0, -1) },
     { prefixBase64: snapshots[0].prefixBase64, prefixSha256: snapshots[0].prefixSha256 },
     { prefixSha256: '0'.repeat(64) },
   ]) {

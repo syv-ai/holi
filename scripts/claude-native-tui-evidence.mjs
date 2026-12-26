@@ -227,7 +227,8 @@ function matchesPrefix(receipt, bytes) {
   return (
     prefix.length === length &&
     prefix.toString('base64') === receipt.prefixBase64 &&
-    digest(prefix) === receipt.prefixSha256
+    digest(prefix) === receipt.prefixSha256 &&
+    (length !== receipt.bytes || receipt.prefixSha256 === receipt.outputSha256)
   )
 }
 
@@ -247,6 +248,8 @@ export function admitNativeTuiEvidence({ receipt, bytes, fixtureReceipt }) {
     return refuse('fixture-receipt-invalid')
   const owner = checkpoints.find((checkpoint) => isDeepStrictEqual(checkpoint, receipt.checkpoint))
   if (!owner) return refuse('ownership-receipt-mismatch')
+  if (receipt.bytes === fixture.output.bytes && receipt.outputSha256 !== fixture.output.sha256)
+    return refuse('bytes-mismatch')
   return { admitted: true, historical: true, owner: { ...owner } }
 }
 
@@ -285,6 +288,9 @@ export function validateNativeTuiEvidenceSequence(receipts, ownershipReceipt) {
     return { valid: false, reason: 'non-monotonic-checkpoint' }
   if (a.sessionId !== resumed.sessionId || a.sessionId === b.sessionId)
     return { valid: false, reason: 'session-transition-mismatch' }
+  const { output } = ownershipReceipt
+  if (resumed.bytes === output.bytes && resumed.outputSha256 !== output.sha256)
+    return { valid: false, reason: 'bytes-mismatch' }
   const prefix = Buffer.from(resumed.prefixBase64, 'base64')
   if (!receipts.every((receipt) => matchesPrefix(receipt, prefix)))
     return { valid: false, reason: 'prefix-mismatch' }
