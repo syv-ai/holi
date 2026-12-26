@@ -505,10 +505,11 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     inspection: RetainedMergeInspection,
     path: string,
     side: RetainedMergeSide,
+    signal?: ShellSignal,
   ) => {
     const coordinator = recoveryFor(inspection)
     const merge = state.retainedMerge
-    if (!coordinator || !merge) return null
+    if (!coordinator || !merge || signal?.aborted) return null
     if (
       !merge.conflicts.some(
         (item) =>
@@ -517,14 +518,26 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     )
       return null
     const request = ++mergeGeneration
+    const detach = () => {
+      if (request !== mergeGeneration) return
+      ++mergeGeneration
+      state = {
+        ...state,
+        pendingMergeSide: undefined,
+        retainedMergeSide: undefined,
+        retainedMergeError: undefined,
+      }
+      emit()
+    }
+    signal?.addEventListener('abort', detach)
     state = {
       ...state,
       pendingMergeSide: { path, side },
       retainedMergeSide: undefined,
       retainedMergeError: undefined,
     }
-    emit()
     try {
+      emit()
       if (disposed || request !== mergeGeneration) return null
       const value = await coordinator.readMergeSide(merge.id, path, side)
       if (disposed || request !== mergeGeneration) return null
@@ -545,6 +558,8 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         emit()
       }
       return null
+    } finally {
+      signal?.removeEventListener('abort', detach)
     }
   }
   const restore = async () => {

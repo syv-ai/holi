@@ -1598,6 +1598,92 @@ describe('mobile shell model', () => {
     expect(shell.getState().retainedMergeSide).toMatchObject({ side: 'theirs', value: absent })
   })
 
+  it('cancels a side read without clearing its inspection or a replacement read', async () => {
+    const { shell, coordinator, inspection, readMergeSide } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    const pending = deferred<typeof absent>()
+    readMergeSide.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(absent)
+    const view = new AbortController()
+    const first = shell.readRetainedMergeSide(inspected, 'note.md', 'ours', view.signal)
+    expect(shell.getState().pendingMergeSide).toEqual({ path: 'note.md', side: 'ours' })
+    view.abort()
+    expect(shell.getState()).toMatchObject({
+      pendingMergeSide: undefined,
+      retainedMerge: { id: inspection.id },
+    })
+    const replacement = shell.readRetainedMergeSide(inspected, 'note.md', 'theirs')
+    expect(await replacement).toEqual(absent)
+    pending.resolve(content())
+    expect(await first).toBeNull()
+    expect(shell.getState().retainedMergeSide).toMatchObject({ side: 'theirs', value: absent })
+    expect(coordinator.readMergeSide).toHaveBeenCalledTimes(2)
+
+    const failed = deferred<typeof absent>()
+    readMergeSide.mockReturnValueOnce(failed.promise)
+    const failingView = new AbortController()
+    const failure = shell.readRetainedMergeSide(inspected, 'note.md', 'ours', failingView.signal)
+    failingView.abort()
+    failed.reject(new Error('detached read failed'))
+    expect(await failure).toBeNull()
+    expect(shell.getState()).toMatchObject({
+      retainedMerge: { id: inspection.id },
+      retainedMergeError: undefined,
+      pendingMergeSide: undefined,
+    })
+    shell.dispose()
+  })
+
+  it('refuses pre-aborted side reads without superseding active work and skips dispatch on detach', async () => {
+    const { shell, readMergeSide, publish } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    const gate = deferred<typeof absent>()
+    readMergeSide.mockReturnValueOnce(gate.promise)
+    const active = shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    const stopped = new AbortController()
+    stopped.abort()
+    expect(
+      await shell.readRetainedMergeSide(inspected, 'note.md', 'theirs', stopped.signal),
+    ).toBeNull()
+    expect(shell.getState().pendingMergeSide).toEqual({ path: 'note.md', side: 'ours' })
+    expect(readMergeSide).toHaveBeenCalledOnce()
+    gate.resolve(absent)
+    expect(await active).toEqual(absent)
+
+    const detached = new AbortController()
+    publish.mockImplementation((state) => {
+      if (state.pendingMergeSide) detached.abort()
+    })
+    expect(
+      await shell.readRetainedMergeSide(inspected, 'note.md', 'ours', detached.signal),
+    ).toBeNull()
+    expect(readMergeSide).toHaveBeenCalledOnce()
+    shell.dispose()
+  })
+
+  it('ignores detachment of a superseded side but retires a result detached during publication', async () => {
+    const { shell, readMergeSide, publish } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    const old = new AbortController()
+    const current = new AbortController()
+    const gate = deferred<typeof absent>()
+    readMergeSide.mockReturnValueOnce(gate.promise).mockResolvedValueOnce(content())
+    const first = shell.readRetainedMergeSide(inspected, 'note.md', 'ours', old.signal)
+    publish.mockImplementation((state) => {
+      if (state.retainedMergeSide) current.abort()
+    })
+    const latest = shell.readRetainedMergeSide(inspected, 'note.md', 'theirs', current.signal)
+    old.abort()
+    expect(shell.getState().pendingMergeSide?.side).toBe('theirs')
+    expect(await latest).toBeNull()
+    expect(shell.getState().retainedMergeSide).toBeUndefined()
+    gate.resolve(absent)
+    expect(await first).toBeNull()
+    shell.dispose()
+  })
+
   it('shows only the latest side, clearing bytes on failure and errors on retry', async () => {
     const { shell, readMergeSide, publish } = conflictShell()
     await shell.restore()

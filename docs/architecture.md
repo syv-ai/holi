@@ -215,7 +215,11 @@ evidence. Starting a saved vault restore also clears inspections, pending
 reads and review consent, even if restore fails or finds no vault. A new inspection
 must wait until restore finishes. The shell publishes the requested path and side in
 `pendingMergeSide` until the latest read settles, the inspection is invalidated or an
-abort or completion attempt starts. If a subscriber dismisses the inspection or starts
+abort or completion attempt starts. A side detail can pass a cancellation signal to
+retire its pending read, bytes and error without dismissing the inspection. A cancelled
+request or a superseded detail cannot disturb another read. Cancellation fences
+results without interrupting coordinator work. The listener is removed when the read
+settles. If a subscriber dismisses the inspection or starts
 another side read during notification, the shell skips dispatch of the superseded read
 or returns null instead of handing its bytes to the caller. Reads do not flush drafts
 or commit changes. The model
