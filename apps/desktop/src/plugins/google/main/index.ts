@@ -10,7 +10,7 @@ import {
 } from '../../../main/plugin-api'
 import { GOOGLE_INFO } from '../info'
 import { disposeGoogleCapabilities, GOOGLE_NAMESPACES, googleCapabilities } from './capabilities'
-import { googleSeed } from './seed'
+import { googleSeed, googleToolGates } from './seed'
 import { sendQuestion } from './send-question'
 import { createMeetingCreation } from './meeting-creation'
 import { createPermissionReceipts } from './permission-receipts'
@@ -36,6 +36,7 @@ export const SCHEDULED_SEND_TICK_MS = 20_000
 export const googleMain: MainPlugin = {
   info: GOOGLE_INFO,
   seed: googleSeed,
+  toolGates: googleToolGates,
   background: {
     async start(ctx) {
       const owner = await getGoogleOwner(ctx.userData, ctx.credentials)

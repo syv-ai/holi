@@ -241,8 +241,12 @@ New session, a document's session and an Ask sent to a new session still name th
 renderer read. A Pi terminal or RPC run is given the vault's `.claude/skills/` with
 `--skill`, except a run with no tools and a fenced session ([agent config](agent-config.md)). Pi's runs use the person's
 normal filesystem permissions, without a sandbox or per-tool approval prompts; their configured
-`allow` rules are not enforced. Main refuses a Pi run what reaches someone through Google, so mail stays a
-draft for the person ([ADR 0083](../adr/0083-an-agents-send-waits-for-the-question.md)). A caller that needs a Pi run held to less starts it with `tools: 'none'`
+`allow` rules are not enforced. A Pi terminal session asks the person before a
+`holi google` call that reaches someone, and before any `holi google api` write, each time, through an extension Holi passes at
+launch. A yes is a number the question shows, so text typed as it opens is a no
+([ADR 0084](../adr/0084-pi-asks-through-holis-extension.md)). A run has nobody to ask: main refuses
+it there, so mail stays a draft for the person
+([ADR 0083](../adr/0083-an-agents-send-waits-for-the-question.md)). A caller that needs a Pi run held to less starts it with `tools: 'none'`
 (`agent.launch`): Pi's `--no-tools`, with no extensions, skills, prompt templates, context files, MCP
 servers or project settings (`NO_TOOLS` in `pi/rpc.ts`), so it can only answer; `keep` keeps it
 between turns until it is stopped, and `agent.reply` reads its last turn's answer. A meeting's
