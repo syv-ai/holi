@@ -13,13 +13,18 @@ const requestedConsentVaults = {
   beta: { remote: 'holi-production/beta', clone: '/owned/beta' },
 }
 
-const consentRequest = { ...requestedConsentVaults, port: 42143 }
+const consentRequest = { ...requestedConsentVaults, userData: '/owned/profile', port: 42143 }
 const pausedPid = 4201
 
 function setupReceipt(overrides = {}) {
   const receipts = Object.entries(requestedConsentVaults).map(([label, vault]) => ({
     label,
     ...vault,
+    configDir: join(
+      consentRequest.userData,
+      'agent-config',
+      label === 'alpha' ? 'holi-production-alpha-1741b2e0' : 'holi-production-beta-169a8e9c',
+    ),
     ownership: { drained: true },
     consent: {
       selected: 'Yes, I trust this folder',
@@ -161,6 +166,14 @@ test('rejects stale, mislabelled and non-boolean Claude consent evidence', () =>
     (receipt) => (receipt.receipts[0].remote = 'holi-production/other'),
     (receipt) => (receipt.receipts[1].clone = '/owned/other'),
     (receipt) => (receipt.receipts[0].label = 'beta'),
+    (receipt) => delete receipt.receipts[1].configDir,
+    (receipt) => (receipt.receipts[0].configDir = receipt.receipts[1].configDir),
+    (receipt) => {
+      const [alpha, beta] = receipt.receipts
+      ;[alpha.configDir, beta.configDir] = [beta.configDir, alpha.configDir]
+    },
+    (receipt) =>
+      (receipt.receipts[1].configDir = receipt.receipts[1].configDir.replace('/owned', '/foreign')),
     (receipt) => (receipt.receipts[0].ownership.drained = 1),
     (receipt) => (receipt.receipts[0].consent.confirmed = 'yes'),
     (receipt) => (receipt.receipts[0].consent.apiKeyApproved = 1),
