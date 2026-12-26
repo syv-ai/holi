@@ -1487,6 +1487,8 @@ test.skipIf(!enabled)(
     assert.equal(before.branch, 'main')
     assert.equal(Boolean(before.acknowledged), false)
     assert.ok(before.conflicts.some((conflict) => conflict.ours?.path === 'note.md'))
+    assert.equal(before.oursEntries['note.md'].mode, 33188)
+    assert.equal(before.theirsEntries['incoming.md'].mode, 33188)
     assert.equal(before.cleanEntries['clean.md'].mode, 33188)
     git(root, 'add', 'note.md')
     assert.equal(git(root, 'ls-files', '--unmerged'), '')
