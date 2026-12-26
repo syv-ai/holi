@@ -246,6 +246,13 @@ test('validates Claude consent paths and port before setup creates directories',
       await assert.rejects(runProductionClaudePrintSetup({ ...request, ...paths }), {
         code: 'ENOENT',
       })
+      for (const executable of ['claude', './bin/claude', '../claude']) {
+        await assert.rejects(
+          runProductionClaudePrintSetup({ ...request, ...paths, executable }),
+          /Executable path must be absolute/,
+        )
+        assert.deepEqual(await readdir(parent), [])
+      }
       for (const key of Object.keys(paths)) {
         for (const invalid of ['\0', '\ud800', '\udc00']) {
           await assert.rejects(
