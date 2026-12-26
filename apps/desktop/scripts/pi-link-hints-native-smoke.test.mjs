@@ -326,6 +326,25 @@ test('allows Pi PID reuse across cases only with a different process start', () 
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
+test('distinguishes the largest Pi context index from the largest launch count', () => {
+  const receipts = interruptionMatrix()
+  const { held, interrupted, recovery } = receipts[0]
+  const stages = [held, interrupted, recovery]
+  for (const stage of stages) {
+    stage.launch.contextIndex = 2 ** 32 - 2
+    stage.launchCount = 2 ** 32 - 1
+  }
+  const validate = () => validateActiveResponseInterruptionReceipts(receipts)
+  assert.doesNotThrow(validate)
+  for (const stage of stages) stage.launch.contextIndex = 2 ** 32 - 1
+  assert.throws(validate)
+  for (const stage of stages) {
+    stage.launch.contextIndex = 2 ** 32 - 2
+    stage.launchCount = 2 ** 32
+  }
+  assert.throws(validate)
+})
+
 for (const increment of [-1, 0, 1, 2, 3, 4]) {
   test(`checks a Pi launch count change of ${increment} between interruption cases`, () => {
     const receipts = interruptionMatrix()

@@ -34,6 +34,7 @@ const validNative = (identity) =>
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
   const recoveryReply = 'Native fixture says hello.'
+  const maxArrayLength = 2 ** 32 - 1
   const probeAndPi = 2
   const contexts = new Map()
   const policies = new Set()
@@ -80,6 +81,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       stage.native.pid === stage.launch?.pid &&
       Number.isSafeInteger(stage.launch?.contextIndex) &&
       stage.launch.contextIndex >= 0 &&
+      stage.launch.contextIndex < maxArrayLength &&
       Array.isArray(stage.launch?.argv) &&
       stage.launch.argv.every(
         (arg) =>
@@ -162,6 +164,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !Number.isSafeInteger(launch?.contextIndex) ||
       !Number.isSafeInteger(stagesForReceipt[0]?.launchCount) ||
       stagesForReceipt[0].launchCount < probeAndPi ||
+      stagesForReceipt[0].launchCount > maxArrayLength ||
       !validStage(stagesForReceipt[0], 1, 1, false, false) ||
       !validStage(stagesForReceipt[1], 1, 1, true, false) ||
       !validStage(stagesForReceipt[2], 2, 2, true, true) ||
