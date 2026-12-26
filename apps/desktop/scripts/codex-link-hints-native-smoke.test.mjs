@@ -225,7 +225,7 @@ const interruptionReceipt = (path, theme) => {
       { ordinal: 1, started: true, closed: true, completed: false },
       1,
       interruptedWrites,
-      ['interrupted'],
+      ['Conversation interrupted — use /feedback if something went wrong.'],
     ),
     recovery: {
       ...stage(
@@ -256,6 +256,18 @@ const interruptionMatrix = () =>
 test('accepts complete active-response interruption and recovery matrix', () => {
   const receipts = interruptionMatrix()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+})
+
+test('rejects a stale held screen after transport cancellation', () => {
+  const receipts = interruptionMatrix()
+  receipts[0].interrupted.recognized = receipts[0].held.recognized
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+})
+
+test('rejects an unrelated interruption message', () => {
+  const receipts = interruptionMatrix()
+  receipts[0].interrupted.recognized = ['Connection interrupted']
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
 })
 
 for (const launchCount of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {

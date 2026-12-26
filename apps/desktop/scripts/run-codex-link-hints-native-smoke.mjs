@@ -1296,11 +1296,11 @@ try {
         (count) => window.codexHintFixtureState().keyEvents.slice(count),
         eventCount,
       )
-      const interrupted = await until(
+      await until(
         (current) => turnResponses(current)[0]?.state === 'cancelled',
         'native in-flight cancellation',
       )
-      await snapshot(name + '-interrupted')
+      const interrupted = await painted(name + '-interrupted', 'Conversation interrupted')
       const interruptedStage = await observeStage(
         interrupted,
         0,
