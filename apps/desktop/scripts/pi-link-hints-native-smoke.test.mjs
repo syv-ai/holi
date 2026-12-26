@@ -35,7 +35,7 @@ const receipt = (path, theme) => ({
   ),
 })
 
-const pointerMatrix = (identity = {}) =>
+const pointerMatrix = (identity = {}, terminalId = 'native-pi-hint-terminal') =>
   ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => {
       const native = {
@@ -50,7 +50,7 @@ const pointerMatrix = (identity = {}) =>
       const displayed = {
         path,
         theme,
-        terminalId: 'native-pi-hint-terminal',
+        terminalId,
         account: 'isolated-native-fixture',
         remote: 'native-fixture/pi-links',
         provider: 'pi',
@@ -93,6 +93,24 @@ const pointerMatrix = (identity = {}) =>
       }
     }),
   )
+
+test('rejects a terminal switch between pointer cases', () => {
+  const receipts = pointerMatrix()
+  receipts[2] = pointerMatrix({}, 'another-terminal')[2]
+  assert.throws(() => validatePointerActivationReceipts(receipts))
+})
+
+for (const terminalId of ['  ', 42]) {
+  test(`rejects pointer terminal ${JSON.stringify(terminalId)} even without prior input`, () => {
+    const receipts = pointerMatrix({}, terminalId)
+    for (const receipt of receipts)
+      for (const activation of receipt.activations) {
+        activation.writesBefore = []
+        activation.writes = []
+      }
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
 
 for (const [name, identity] of [
   ['self-parenting process', { ppid: 123 }],

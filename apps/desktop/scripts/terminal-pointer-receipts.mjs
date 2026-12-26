@@ -14,7 +14,8 @@ export function validatePointerActivationReceipts(
   if (!Array.isArray(receipts)) throw new TypeError('Pointer receipts must be an array')
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
-  let firstNative
+  const first = receipts[0]
+  const firstNative = first?.native
   for (const receipt of receipts) {
     const key = `${receipt?.path}:${receipt?.theme}`
     const native = receipt?.native
@@ -45,7 +46,10 @@ export function validatePointerActivationReceipts(
       receipt.action !== 'terminal-pointer-activation' ||
       receipt.status !== 'pass' ||
       !sameProcess ||
-      !receipt.terminalId ||
+      typeof receipt.terminalId !== 'string' ||
+      !receipt.terminalId.trim() ||
+      receipt.terminalId !== first.terminalId ||
+      receipt.sessionId !== first.sessionId ||
       receipt.account !== account ||
       receipt.remote !== remote ||
       receipt.provider !== provider ||
@@ -128,7 +132,6 @@ export function validatePointerActivationReceipts(
       })
     )
       throw new Error(`Incomplete pointer activation evidence for ${key}`)
-    firstNative ??= native
     seen.add(key)
   }
   if (seen.size !== expected.size) throw new Error('Missing pointer receipt')
