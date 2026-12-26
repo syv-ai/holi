@@ -1,7 +1,7 @@
 import { isUtf8 } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import { createServer } from 'node:http'
+import { createServer, ServerResponse } from 'node:http'
 
 const MAX_REQUEST_BYTES = 1024 * 1024
 const MAX_WIRE_BYTES = 1024 * 1024
@@ -298,8 +298,14 @@ export async function prepareProductionModelTransport({
     else requestLogOverflow = true
     return entry
   }
-  const server = createServer((request, response) => {
-    const entry = recordRequest(request)
+  class FixtureResponse extends ServerResponse {
+    constructor(request, options) {
+      super(request, options)
+      this.entry = recordRequest(request)
+    }
+  }
+  const server = createServer({ ServerResponse: FixtureResponse }, (request, response) => {
+    const { entry } = response
     const chunks = []
     let receivedBytes = 0
     let oversized = false
@@ -694,8 +700,7 @@ export async function prepareProductionModelTransport({
     recordRequest(request)
     socket.destroy()
   })
-  server.on('checkExpectation', (request, response) => {
-    recordRequest(request)
+  server.on('checkExpectation', (_, response) => {
     response.writeHead(417, { connection: 'close' })
     response.end()
   })

@@ -1135,6 +1135,32 @@ test('Claude refuses invalid and oversized traffic without consuming the turn or
     assert.equal(transport.requests[0].method, 'CONNECT')
     assert.equal(transport.requests[0].admitted, false)
     assert(!JSON.stringify(transport.requests).includes('private-marker'))
+    for (const expect of [undefined, '100-continue', 'unsupported']) {
+      const before = transport.requests.length
+      const statuses = []
+      const connection = await new Promise((resolve, reject) => {
+        request(transport.endpoint, {
+          method: 'POST',
+          path: '/v1/messages?token=private-marker',
+          setHost: false,
+          headers: { 'X-Private': 'private-marker', ...(expect && { Expect: expect }) },
+          signal: AbortSignal.timeout(3000),
+        })
+          .on('information', (info) => statuses.push(info.statusCode))
+          .on('response', (response) => {
+            statuses.push(response.statusCode)
+            response.resume()
+            resolve(response.headers.connection)
+          })
+          .on('error', reject)
+          .end(JSON.stringify({ ...body, system: 'private-marker' }))
+      })
+      assert.equal(connection, 'close')
+      assert.deepEqual(statuses, [400])
+      assert.equal(transport.requests.length, before + 1)
+      assert.equal(transport.requests.at(-1).admitted, false)
+      assert(!JSON.stringify(transport.requests).includes('private-marker'))
+    }
     const rejected = await sendResume(transport.port, {
       path: '/v1/messages',
       headers: { Expect: 'unsupported' },
