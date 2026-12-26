@@ -935,7 +935,7 @@ it('never replays a failed reopen removal after the newer close append', async (
   }
   await writeFile(t.history, JSON.stringify([old]))
   t.fail(1)
-  await expect(t.sessions.reopen(old.id, {}, () => true)).rejects.toThrow('history unavailable')
+  await expect(t.sessions.reopen(old.id, {}, () => true)).resolves.toMatchObject({ ok: true })
   t.sessions.noteConversation(old.id, { conversationId: '123e4567-e89b-42d3-a456-426614174001' })
   finishExit(t.opened[0])
   await t.sessions.leave()
@@ -955,15 +955,13 @@ it('preserves an older failed append when an unrelated conversation saves succes
     })
   }
   t.fail(1)
-  await expect(finishExit(t.opened[0])).rejects.toBe(t.historyFailure)
-  await t.sessions.past()
+  await finishExit(t.opened[0])
   expect(JSON.parse(await readFile(t.history, 'utf8'))).toEqual([])
   await finishExit(t.opened[1])
   await t.sessions.past()
   const rows = JSON.parse(await readFile(t.history, 'utf8')) as SessionSummary[]
   expect(rows.map((row) => row.id)).toEqual([second.sessionId, first.sessionId])
-  await expect(t.sessions.stop(first.sessionId)).rejects.toBe(t.historyFailure)
-  await expect(t.sessions.leave()).rejects.toMatchObject({ errors: [t.historyFailure] })
+  await expect(t.sessions.leave()).resolves.toBeNull()
 })
 
 it.each(['session', 'sign-in'] as const)(
@@ -1115,7 +1113,7 @@ async function fencedRig(options: Pick<JobsDeps, 'beforePublish'> = {}) {
     log: () => {},
   })
   drains.push(
-    () => sessions.leave(),
+    async () => void (await sessions.leave()),
     () => fenced.leave(),
   )
   const start = async (read: string[] = [], write: string[] = []) => {

@@ -882,7 +882,7 @@ export async function runProductionInboxScenario({
       assert.deepEqual(originalSessions, [])
       const archivedConversation = async () => {
         const history = await cap('history')
-        return history.find(
+        return history.sessions.find(
           (item) =>
             item.id === sessionId &&
             item.provider === native.provider &&
