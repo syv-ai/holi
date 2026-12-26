@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
 import { PullRefusedError, isIndexLockError, isPrivateCommitPath, openRepo } from '../git'
-import { errorText, type ActivityWrite } from '../activity/log'
+import { errorLine, errorText, type ActivityWrite } from '../activity/log'
 import {
   installGitHook,
   partitionBySize,
@@ -65,6 +65,7 @@ export interface SyncTimings {
   pushQuietMs: number
   pushBudgetMs: number
   failingAlertMs: number
+  commitFailingMs: number
 }
 
 const DEFAULT_TIMINGS: SyncTimings = {
@@ -76,6 +77,7 @@ const DEFAULT_TIMINGS: SyncTimings = {
   pushQuietMs: 15_000,
   pushBudgetMs: 1_000,
   failingAlertMs: 15 * 60_000,
+  commitFailingMs: 30_000,
 }
 
 /** @public */
@@ -273,7 +275,7 @@ export async function openActiveVault(args: {
   let maintenanceInFlight = 0
   let lastSyncAt: string | null = null
   let lastError: string | null = null
-  let commitError: string | null = null
+  let commitFailure: { text: string; since: number; reason: string | null } | null = null
   let loggedState: string | null = null
 
   function noteSynced(): void {
@@ -423,17 +425,20 @@ export async function openActiveVault(args: {
     schedulePush()
   }
 
-  function computeState(status: RepoStatus): SyncState {
-    settleReconcile(status)
+  function computeState(status: RepoStatus | null): SyncState {
+    if (status !== null) settleReconcile(status)
     if (reconciling && conflictPaths !== null) {
       return { kind: 'reconciling', paths: conflictPaths }
     }
     if (manualPause !== null) return { kind: 'paused', reason: manualPause, manual: true }
-    const blocked = blockedReason(status)
+    const blocked = status === null ? null : blockedReason(status)
     if (blocked !== null) return { kind: 'paused', reason: blocked }
     if (conflictPaths !== null) return { kind: 'conflict', paths: conflictPaths }
-    if (status.commitBlockedReason !== undefined)
+    if (status?.commitBlockedReason !== undefined)
       return { kind: 'paused', reason: status.commitBlockedReason }
+    if (commitFailure !== null && commitFailure.reason !== null)
+      return { kind: 'paused', reason: commitFailure.reason, commitFailing: true }
+    if (status === null) return state
     if (pullRefused !== null) return { kind: 'paused', reason: pullRefused }
     if (syncing !== null) return { kind: 'pulling' }
     if (permissionDenied) return { kind: 'no-access' }
@@ -447,9 +452,8 @@ export async function openActiveVault(args: {
   async function refreshState(): Promise<void> {
     if (closed) return
     const status = await args.repo.status().catch(() => null)
-    if (status === null) return
     const next = computeState(status)
-    if (next.kind === 'up-to-date') noteGotThrough()
+    if (status !== null && next.kind === 'up-to-date') noteGotThrough()
     setState(next)
   }
 
@@ -490,7 +494,7 @@ export async function openActiveVault(args: {
       await persistHeldBack()
 
       if (commitBlocked(status) || partitioned.commit.length === 0) {
-        commitError = null
+        commitFailure = null
         setState(computeState(status))
         return null
       }
@@ -501,7 +505,7 @@ export async function openActiveVault(args: {
       }
       const message = commitMessage(partitioned.commit)
       sha = await args.repo.commitAll(message, partitioned.commit)
-      commitError = null
+      commitFailure = null
       if (sha !== null) {
         log(
           'git',
@@ -517,8 +521,11 @@ export async function openActiveVault(args: {
     } catch (err) {
       console.error('[vault] commit failed:', err)
       const text = errorText(err)
-      if (text !== commitError) log('git', 'error', 'Commit failed', text)
-      commitError = text
+      if (text !== commitFailure?.text) log('git', 'error', 'Commit failed', text)
+      const since = commitFailure?.since ?? performance.now()
+      const lasting = performance.now() - since >= timings.commitFailingMs
+      commitFailure = { text, since, reason: lasting ? `cannot commit: ${errorLine(err)}` : null }
+      await refreshState()
       sha = null
       return null
     } finally {
