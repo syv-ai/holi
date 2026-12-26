@@ -23,9 +23,12 @@ export async function runNativeTyping({
         if (path === 'agents')
           await page.locator('[data-agents-main="session"] [data-session-terminal]').waitFor()
         const stages = []
+        if (!vim) await page.locator('#host-focus').focus()
         await page.locator('.xterm-helper-textarea').focus()
+        await page.keyboard.press('Shift')
         await until(
           async (current) =>
+            (vim || current.writes.at(-1)?.data === '\x1b[I') &&
             current.geometry &&
             (await replay(current)).some((line) =>
               line.includes('https://example.invalid/fixture'),
@@ -86,8 +89,7 @@ export async function runNativeTyping({
           stages.push(record)
         }
         await capture('initial')
-        const initial = await proof()
-        stages[0].writes = initial.writes
+        const initial = stages[0]
         await page.keyboard.type(text)
         await until(
           async (current) =>
@@ -102,7 +104,9 @@ export async function runNativeTyping({
           async (current) =>
             current.writes.length >= initial.writes.length + text.length * 2 &&
             current.writes.at(-1).applied &&
-            !(await replay(current)).some((line) => line.includes(text)),
+            (await replay(current)).every(
+              (line, i) => !initial.screen[i].includes('›') || line === initial.screen[i],
+            ),
           'trusted native erase writes',
         )
         await capture('erased')
