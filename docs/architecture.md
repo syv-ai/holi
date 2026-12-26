@@ -203,7 +203,11 @@ Edits during an admitted native action remain separate from the approved work.
 The production shell exposes read-only retained conflict inspection and base, ours and
 incoming side reads through the app-owned draft coordinator. Results are scoped to the
 active remote, branch and retained merge identity; selection changes and sync invalidate
-in-flight evidence. These reads do not flush drafts or commit changes. Its
+in-flight evidence. These reads do not flush drafts or commit changes. The shell model
+accepts an explicit abort only with the current inspection object, not a copied snapshot.
+It blocks sync and vault switches until the coordinator settles. Refusal preserves the
+inspection; success clears the conflict without claiming synchronization. The
+coordinator's
 `openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
 base, ours and theirs stages are present and same-path regular text, and working bytes
 match ours or an exactly verified body publication. It checks each immutable stage and
