@@ -1,6 +1,6 @@
-import { SETTINGS_FILE, syncLabel, type VaultSnapshot } from '@holi/shared'
+import { LOCAL_ONLY_IGNORE_LINES, SETTINGS_FILE, syncLabel, type VaultSnapshot } from '@holi/shared'
 import { taskClaim } from '@holi/shared'
-import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GitError, openRepo } from '../src/main/git'
@@ -17,6 +17,8 @@ import {
 } from '../src/main/vault/active-vault'
 import { installLocalExcludes } from '../src/main/vault/ignore-rules'
 import { VaultRegistry } from '../src/main/vault/registry'
+import { prepareManagedClone } from '../src/main/vault/prepare-clone'
+import { seedVault } from './helpers/seed'
 import {
   cleanupFixtures,
   commitFile,
@@ -1979,13 +1981,6 @@ describe('ActiveVault — sync', () => {
           await mkdir(file)
         },
       ],
-      [
-        'a link',
-        async (file) => {
-          await rm(file)
-          await symlink('README.md', file)
-        },
-      ],
     ]
 
     it.each(FAULTS)('%s: pauses, still pulls, and resumes by itself', async (_, make) => {
@@ -2716,6 +2711,44 @@ describe('VaultHost', () => {
 
     expect(attempts).toBe(2)
   })
+
+  it.skipIf(process.platform === 'win32').each(['in the vault', 'outside it'])(
+    'opens with a .gitignore that links to a file %s still a link, and autosave paused',
+    async (where) => {
+      const { registry, a } = await twoVaults()
+      const target =
+        where === 'in the vault' ? join(a, 'rules.txt') : join(await tmp('outside-'), 'rules.txt')
+      await writeFile(target, 'mine/\n')
+      await rm(join(a, '.gitignore'), { force: true })
+      await symlink(where === 'in the vault' ? 'rules.txt' : target, join(a, '.gitignore'))
+      await plainGit(a, ['add', '-A'])
+      await plainGit(a, ['commit', '-m', 'linked'])
+      const h = createVaultHost({
+        registry,
+        claims: CLAIMS,
+        onSnapshot: () => {},
+        onSyncState: () => {},
+        prepareClone: async () => {
+          await prepareManagedClone(a)
+          await seedVault(a)
+        },
+        timings: { commitQuietMs: 20, healIntervalMs: 200 },
+      })
+      hosts.push(h)
+
+      const active = await h.open('syv-ai/a')
+      const head = await active.repo.head()
+      await writeFile(join(a, 'note.md'), 'note\n')
+      await sleep(SETTLE * 2)
+
+      expect((await lstat(join(a, '.gitignore'))).isSymbolicLink()).toBe(true)
+      expect(await readFile(target, 'utf8')).toBe('mine/\n')
+      expect(active.syncState().kind).toBe('paused')
+      expect(await active.repo.head()).toBe(head)
+      const exclude = await readFile(join(a, '.git', 'info', 'exclude'), 'utf8')
+      expect(exclude.split('\n')).toEqual(expect.arrayContaining([...LOCAL_ONLY_IGNORE_LINES]))
+    },
+  )
 
   it('invalidates prepared cold work when closing before startup', async () => {
     const { registry } = await twoVaults()
