@@ -1972,7 +1972,7 @@ describe('agent.scoped', () => {
     capabilities: { jobs: {} },
   } as unknown as AgentProvider
 
-  function table(providers: AgentProvider[]) {
+  function table(providers: AgentProvider[], fallback: 'claude' | 'codex' = 'claude') {
     const launch = vi.fn(async () => ({ ok: true as const, sessionId: 'abcd1234' }))
     const fence = vi.fn(async () => ({
       ok: true as const,
@@ -1989,7 +1989,7 @@ describe('agent.scoped', () => {
       terminals: {} as never,
       liveRemote: () => 'syv/vault',
       commitNow: async () => null,
-      defaultProvider: async () => 'claude',
+      defaultProvider: async () => fallback,
     })
     const ctx = { remote: 'syv/vault', root: '/v' } as unknown as CapabilityContext
     const entry = caps['agent.scoped']
@@ -2008,6 +2008,7 @@ describe('agent.scoped', () => {
     expect(await run({ ...ASK, model: 'claude-sonnet-5-5', provider: 'claude' })).toEqual({
       ok: true,
       sessionId: 'abcd1234',
+      provider: 'claude',
     })
     expect(fence).not.toHaveBeenCalled()
     expect(launch).toHaveBeenCalledWith({
@@ -2016,6 +2017,7 @@ describe('agent.scoped', () => {
       model: 'claude-sonnet-5-5',
       appendSystemPrompt: 'Make the app.',
       allow: scopeRules(ASK.scope),
+      permissions: 'guarded',
     })
   })
 
@@ -2035,6 +2037,13 @@ describe('agent.scoped', () => {
       }),
       expect.any(Function),
     )
+  })
+
+  it('runs on the default agent main reads when none is named, and answers which', async () => {
+    const { run, launch, fence } = table([claude, codex], 'codex')
+    expect(await run(ASK)).toMatchObject({ ok: true, provider: 'codex' })
+    expect(fence).toHaveBeenCalledOnce()
+    expect(launch).not.toHaveBeenCalled()
   })
 
   it('refuses an agent that cannot be fenced, never running another', async () => {

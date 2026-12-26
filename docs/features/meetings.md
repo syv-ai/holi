@@ -162,7 +162,8 @@ its answer, and goes next; one that nothing will take (the run ended, the meetin
 never left pending. It has nothing to read a file or reach the web with, and the
 profile's model and MCP servers, which are Claude Code's, are not used. Codex has neither, so a
 meeting on it records and captions without topics (`scribeUnsupported`), and the header says so with
-the fix, never running another agent behind the person's choice. A Stop while the scribe is still
+the fix, never running another agent behind the person's choice. When the default agent cannot be
+read, the meeting has no assistant either, and says why (`scribeRefused`). A Stop while the scribe is still
 starting waits for it, up to a minute, before deciding the meeting has none, so a short meeting
 still gets its final pass; a scribe that starts after that, after the meeting was deleted or after
 the plugin stopped is stopped at once, never left running. **Start the assistant** under Now (`meeting.scribe.restart`) starts a new
@@ -178,9 +179,11 @@ groups, the person's tasks and the transcript's last line). So it has no `Read`,
 `Monitor`, and `Read(//**)` and `Edit(//**)` deny every path, which Claude Code also applies to the
 file commands it recognises in Bash and to redirections: `cat .env.local`, `grep -r` and `< file`
 are refused. A deny cannot say "all of Bash but `holi meeting`", since an allow never carves an
-exception out of a deny; any other command asks the person in the session as usual, unless the
-vault's own rules allow it (`holi agent notify`, say), and a script that opens files itself is past
-what rules see. The profile's MCP servers stay available.
+exception out of a deny. Any other command is up to the permission mode the session starts in,
+Claude Code's own default, unless the vault's rules allow it (`holi agent notify`, say), and a
+script that opens files itself is past what rules see. The profile's MCP servers stay available. The
+scribe starts with neither the mode that asks nor the ask rules
+([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)).
 
 **It is fed per group, not per minute.** Main sends the new transcript lines as one batch when the
 scribe is idle and either at least 180 s of new transcript waits (`BATCH_TRANSCRIPT_S` in
@@ -285,7 +288,8 @@ was made but sending it failed, a retry makes it again in place from the form as
 again from the task as it now reads (when that write fails nothing is sent: the agent reads the file
 as its instructions, and would carry out what it said before), and starts a session named
 `Build · <title>` (`Action ·` for a to-do) on the vault's chosen agent: Claude Code as a background
-session with the profile's model and MCP config, Pi as its background run, any other in a session
+session with the profile's model and MCP config, which asks before a file tool writes what steers
+agents ([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)), Pi as its background run, any other in a session
 of its own the person watches (`agent.start`); what that agent cannot do is the error, never a run
 on another. One send runs at a time per task, whichever panel or caller asks. The brief: what the person asks, the group it came from (title, time, bullets), how they
 want it done if said, and what was said, every line of the task up to 100,000 characters, under its

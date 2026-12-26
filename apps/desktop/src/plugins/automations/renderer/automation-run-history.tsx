@@ -21,6 +21,7 @@ function duration(from: string, to: string | undefined): string {
 function RunOutcome({ run }: { run: RunRecord }): React.JSX.Element {
   if (run.outcome === 'failed') return <Badge variant="destructive">Failed</Badge>
   if (run.outcome !== 'started') return <Badge variant="secondary">Skipped</Badge>
+  if (run.stopped === true) return <Badge variant="secondary">Stopped</Badge>
   return run.finishedAt === undefined ? (
     <Badge variant="info">Running</Badge>
   ) : (

@@ -163,6 +163,21 @@ describe('future-only personal mail classification', () => {
     await classifier.stop()
   })
 
+  it('does not ask for the agent while automatic labels are off', async () => {
+    const f = await fixture()
+    await f.labels.setPreferences(
+      'connection',
+      { automatic: false, boardSync: true, enabled: ['reply-needed'] },
+      1,
+    )
+    f.deps.provider = async () => {
+      throw new Error('no default agent')
+    }
+    const classifier = f.classifier()
+    await expect(classifier.poll()).resolves.toBeUndefined()
+    await classifier.stop()
+  })
+
   it('accepts empty labels and does not retry the message', async () => {
     const f = await fixture()
     f.answer(() => JSON.stringify({ results: [{ threadId: 'a', labels: [] }] }))

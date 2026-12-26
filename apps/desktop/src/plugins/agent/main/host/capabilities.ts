@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import {
+  RUN_PERMISSIONS,
   shownPathOrNull,
   merge3,
   vaultRelPath,
@@ -10,6 +11,7 @@ import {
 import {
   cap,
   CapabilityError,
+  DefaultAgentUnknownError,
   GitHistoricalPathMissingError,
   noParams,
   optionalStringParam,
@@ -18,11 +20,13 @@ import {
   removeDocFile,
   stringParam,
   VAULT_NOT_OPEN,
+  within,
   withFileLock,
   withFileLocks,
   writableFile,
   writeAtomic,
   type CapabilityContext,
+  type EndedRuns,
   type RangeFile,
 } from '../../../../main/plugin-api'
 import type { ActionResult, AgentSessions, Geometry, OpenResult, StartResult } from './sessions'
@@ -42,13 +46,15 @@ import { openTurnLog, type TurnRecord } from './turn-log'
 import type { PtySessions } from './pty-sessions'
 import { createAgentTabClose, type AgentTabCloseTarget } from './tab-close'
 
+type ScopedResult =
+  (Extract<JobResult, { ok: true }> & { provider: ProviderId }) | Extract<JobResult, { ok: false }>
+
 export interface ProviderSummary {
   id: ProviderId
   label: string
   installed: boolean
   background: boolean
   jobs: boolean
-  documentContext: boolean
   resumePicker: boolean
 }
 
@@ -67,6 +73,8 @@ export interface AgentCapabilitiesDeps {
     | 'send'
     | 'message'
     | 'stop'
+    | 'goneRuns'
+    | 'stopRuns'
     | 'respawn'
     | 'duplicate'
   >
@@ -116,7 +124,13 @@ export interface AgentCapabilitiesDeps {
 
 const notOpen = { ok: false as const, message: VAULT_NOT_OPEN }
 
+const unknownAgent = (id: ProviderId) => ({
+  ok: false as const,
+  message: `${id} is not an agent on this machine. Choose the default in Settings, General, Agents.`,
+})
+
 const MAX_MESSAGE = 100_000
+const STOP_WAIT_MS = 20_000
 const TURN_READ_BUDGET = { maxBuffer: 4 * 1024 * 1024, timeout: 10_000 }
 
 function turnPathAllowed(path: string): boolean {
@@ -150,6 +164,13 @@ function providerParam(raw: Record<string, unknown>): ProviderId | undefined {
 }
 
 const idParams = (raw: unknown): { id: string } => ({ id: stringParam(paramsObject(raw), 'id') })
+
+const runParams = (raw: unknown): { ids: string[] } => {
+  const { ids } = paramsObject(raw)
+  if (!Array.isArray(ids) || ids.length > 1000 || ids.some((id) => typeof id !== 'string'))
+    throw new CapabilityError('BAD_REQUEST', 'Expected session ids.')
+  return { ids: ids as string[] }
+}
 
 const rangeParams = (raw: unknown): { base: string; end: string } => {
   const p = paramsObject(raw)
@@ -216,8 +237,7 @@ function relPath(path: string): VaultRelPath {
 
 export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
   const live = (ctx: CapabilityContext): boolean => deps.liveRemote() === ctx.remote
-  const isBackground = (id: ProviderId | undefined): boolean => {
-    if (id === undefined) return true
+  const isBackground = (id: ProviderId): boolean => {
     const p = deps.providers().find((x) => x.id === id)
     return p !== undefined && hasBackground(p)
   }
@@ -241,6 +261,23 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       return { ok: true }
     return deps.sessions.stop(id)
   }
+  const held = (id: string): boolean =>
+    [...deps.jobs.sessions(), ...deps.own.sessions(), ...(deps.pi?.sessions() ?? [])].some(
+      (session) => session.id === id,
+    )
+  const claudeRuns = (ids: readonly string[]): string[] =>
+    ids.filter((id) => !held(id) && JOB_ID.test(id))
+  const endedRuns = (ids: readonly string[]): string[] =>
+    ids.filter((id) => !held(id) && !JOB_ID.test(id))
+  const stopHeld = async (id: string): Promise<ActionResult> => {
+    const result = await within(stop(id), STOP_WAIT_MS).catch((error: unknown) => ({
+      ok: false as const,
+      message: error instanceof Error ? error.message : String(error),
+    }))
+    return result === 'late'
+      ? { ok: false, message: 'The agent did not stop the run in time.' }
+      : result
+  }
   const closeTabs = createAgentTabClose({
     enabled: () => deps.killAgentSessionWhenClosing?.() ?? false,
     terminals: () =>
@@ -259,6 +296,17 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       if (!deps.own.ownsTerminal(id)) await deps.terminals.close(id)
     },
   })
+
+  const agentFor = async (
+    named: ProviderId | undefined,
+  ): Promise<{ ok: true; id: ProviderId } | { ok: false; message: string }> => {
+    try {
+      return { ok: true, id: named ?? (await deps.defaultProvider()) }
+    } catch (error) {
+      if (error instanceof DefaultAgentUnknownError) return { ok: false, message: error.message }
+      throw error
+    }
+  }
 
   return {
     'agent.sessions': cap({
@@ -301,13 +349,16 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           installed: p.installed(),
           background: p.id === 'pi' || hasBackground(p),
           jobs: hasJobs(p),
-          documentContext:
-            (p.id === 'codex' || p.id === 'claude' || p.id === 'pi') &&
-            p.installed() &&
-            p.capabilities.documentContext === true &&
-            p.custom !== true,
           resumePicker: !hasBackground(p) && (p.refuses?.({ resume: 'pick' }) ?? null) === null,
         })),
+    }),
+
+    'agent.default': cap({
+      doors: ['ui'],
+      params: noParams,
+      run: async (): Promise<{ provider: ProviderId }> => ({
+        provider: await deps.defaultProvider(),
+      }),
     }),
 
     'agent.vaultRun': cap({
@@ -397,17 +448,22 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (!live(ctx)) return notOpen
         const lease = deps.presentationLease()
         if (!lease()) return notOpen
-        const provider = named ?? (await deps.defaultProvider())
+        const chosen = await agentFor(named)
+        if (!chosen.ok) return chosen
+        const provider = chosen.id
         if (documentPath !== undefined) {
           const selected = deps.providers().find((item) => item.id === provider)
+          if (selected === undefined) return unknownAgent(provider)
           if (
-            !selected ||
             !['codex', 'claude', 'pi'].includes(selected.id) ||
             selected.custom === true ||
-            selected.capabilities.documentContext !== true ||
-            !selected.installed()
+            selected.capabilities.documentContext !== true
           )
-            return { ok: false, message: 'Document context is unavailable for this provider.' }
+            return {
+              ok: false,
+              message: `${selected.label} cannot start a session about a document.`,
+            }
+          if (!selected.installed()) return { ok: false, message: selected.notInstalled }
           if (hasBackground(selected)) {
             const startArgs = { ...args, ...(resume === undefined ? {} : { resume }), documentPath }
             return deps.sessions.start(startArgs, lease)
@@ -461,6 +517,14 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (mcpConfig !== undefined && !mcpConfig.endsWith('.json')) {
           throw new CapabilityError('BAD_REQUEST', 'mcpConfig must be a .json file')
         }
+        const asked = p['permissions']
+        const permissions = RUN_PERMISSIONS.find((word) => word === asked)
+        if (asked !== undefined && permissions === undefined) {
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            `permissions is ${RUN_PERMISSIONS.join(', ')} or absent`,
+          )
+        }
         return {
           name: stringParam(p, 'name'),
           prompt: stringParam(p, 'prompt'),
@@ -470,6 +534,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(deny === undefined ? {} : { deny }),
           ...(system === undefined ? {} : { appendSystemPrompt: system }),
           ...(mcpConfig === undefined ? {} : { mcpConfig }),
+          ...(permissions === undefined ? {} : { permissions }),
           ...(tools === undefined ? {} : { noTools: true }),
           ...(keep ? { keep } : {}),
         }
@@ -493,12 +558,10 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         }
         if (provider !== 'claude') {
           const selected = deps.providers().find((p) => p.id === provider)
+          if (selected === undefined) return unknownAgent(provider)
           return {
             ok: false as const,
-            message:
-              selected === undefined
-                ? `${provider} is not an agent on this machine. Choose the default in Settings, General, Agents.`
-                : (selected.unattended ?? `${selected.label} cannot run with nobody watching.`),
+            message: selected.unattended ?? `${selected.label} cannot run with nobody watching.`,
           }
         }
         return deps.sessions.launch(args)
@@ -551,14 +614,11 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         { provider: id, where, system, model, noTools, ...args },
       ): Promise<JobResult> => {
         if (!live(ctx)) return notOpen
-        const wanted = id ?? (await deps.defaultProvider())
+        const chosen = await agentFor(id)
+        if (!chosen.ok) return chosen
+        const wanted = chosen.id
         const provider = deps.providers().find((p) => p.id === wanted)
-        if (provider === undefined) {
-          return {
-            ok: false,
-            message: `${wanted} is not an agent on this machine. Choose the default in Settings, General, Agents.`,
-          }
-        }
+        if (provider === undefined) return unknownAgent(wanted)
         if (hasBackground(provider) && !noTools) {
           return deps.sessions.launch({
             ...args,
@@ -602,24 +662,30 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(provider === undefined ? {} : { provider }),
         }
       },
-      run: async (ctx, { provider: id, scope, system, model, ...args }): Promise<JobResult> => {
+      run: async (ctx, { provider: id, scope, system, model, ...args }): Promise<ScopedResult> => {
         if (!live(ctx)) return notOpen
-        const provider =
-          id === undefined ? deps.providers()[0] : deps.providers().find((p) => p.id === id)
-        if (provider === undefined) return { ok: false, message: 'No agent can run this.' }
+        const lease = deps.presentationLease()
+        const chosen = await agentFor(id)
+        if (!chosen.ok) return chosen
+        const wanted = chosen.id
+        const provider = deps.providers().find((p) => p.id === wanted)
+        if (provider === undefined) return unknownAgent(wanted)
+        const ranOn = (result: JobResult): ScopedResult =>
+          result.ok ? { ...result, provider: provider.id } : result
         if (hasBackground(provider)) {
-          return deps.sessions.launch({
+          const launched = await deps.sessions.launch({
             name: args.name,
             prompt: args.prompt,
             allow: scopeRules(scope),
+            permissions: 'guarded',
             ...(model === undefined ? {} : { model }),
             ...(system === undefined ? {} : { appendSystemPrompt: system }),
           })
+          return ranOn(launched)
         }
         if (provider.capabilities.fenced !== undefined) {
-          const lease = deps.presentationLease()
           if (!lease()) return notOpen
-          return deps.fenced.start(
+          const started = await deps.fenced.start(
             {
               provider,
               ...args,
@@ -628,6 +694,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             },
             lease,
           )
+          return ranOn(started)
         }
         return {
           ok: false,
@@ -655,13 +722,17 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(provider === undefined ? {} : { provider }),
         }
       },
-      run: async (ctx, { provider, ...args }): Promise<OpenResult> => {
+      run: async (ctx, { provider: named, ...args }): Promise<OpenResult> => {
         if (!live(ctx)) return notOpen
         const lease = deps.presentationLease()
         if (!lease()) return notOpen
         if (deps.jobs.has(args.target)) return jobOnly
         if (deps.own.has(args.target)) return deps.own.send(args.target, args.text, lease)
-        if (args.target === 'new' && provider !== undefined && !isBackground(provider)) {
+        if (args.target !== 'new') return deps.sessions.send(args, lease)
+        const chosen = await agentFor(named)
+        if (!chosen.ok) return chosen
+        const provider = chosen.id
+        if (!isBackground(provider)) {
           const started = await deps.own.start(
             provider,
             {
@@ -731,7 +802,12 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       params: (raw) => {
         const p = paramsObject(raw)
         const session = stringParam(p, 'session')
-        if (!JOB_ID.test(session) && !deps.own.has(session) && !deps.jobs.has(session)) {
+        if (
+          !JOB_ID.test(session) &&
+          !deps.own.has(session) &&
+          !deps.jobs.has(session) &&
+          !deps.pi?.sessions().some((item) => item.id === session)
+        ) {
           throw new CapabilityError('BAD_REQUEST', `not a session id: ${session}`)
         }
         const text = stringParam(p, 'text')
@@ -765,6 +841,44 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       run: async (ctx, { id }): Promise<ActionResult> => {
         if (!live(ctx)) return notOpen
         return stop(id)
+      },
+    }),
+
+    'agent.goneRuns': cap({
+      doors: ['ui'],
+      params: runParams,
+      run: async (ctx, { ids }): Promise<string[]> => {
+        if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
+        const claude = claudeRuns(ids)
+        return [
+          ...endedRuns(ids),
+          ...(claude.length === 0 ? [] : await deps.sessions.goneRuns(claude)),
+        ]
+      },
+    }),
+
+    'agent.stopRuns': cap({
+      doors: ['ui'],
+      params: runParams,
+      run: async (ctx, { ids }): Promise<EndedRuns> => {
+        if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
+        const none = (): EndedRuns => ({ stopped: [], gone: [], failed: [] })
+        const ended = { ...none(), gone: endedRuns(ids) }
+        const claude = claudeRuns(ids)
+        const [rest] = await Promise.all([
+          claude.length === 0 ? none() : deps.sessions.stopRuns(claude),
+          ...ids.filter(held).map(async (id) => {
+            const result = await stopHeld(id)
+            if (result.ok) ended.stopped.push(id)
+            else if (held(id)) ended.failed.push({ id, message: result.message })
+            else ended.gone.push(id)
+          }),
+        ])
+        return {
+          stopped: [...ended.stopped, ...rest.stopped],
+          gone: [...ended.gone, ...rest.gone],
+          failed: [...ended.failed, ...rest.failed],
+        }
       },
     }),
 
@@ -901,34 +1015,47 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       writes: true,
       params: (
         raw,
-      ): { path: string; text: string; base?: string } | { path: string; delete: true } => {
+      ):
+        | { path: string; text: string; base?: string }
+        | { path: string; delete: true; base?: string } => {
         const p = paramsObject(raw)
         const path: string = relPath(stringParam(p, 'path'))
-        if (p['delete'] === true) return { path, delete: true }
         const { text, base } = p
-        if (typeof text !== 'string') throw new CapabilityError('BAD_REQUEST', 'text is required')
         if (base !== undefined && typeof base !== 'string') {
           throw new CapabilityError('BAD_REQUEST', 'base must be the text the review showed')
         }
-        return { path, text, ...(base === undefined ? {} : { base }) }
+        const shown = base === undefined ? {} : { base }
+        if (p['delete'] === true) return { path, delete: true, ...shown }
+        if (typeof text !== 'string') throw new CapabilityError('BAD_REQUEST', 'text is required')
+        return { path, text, ...shown }
       },
       run: async (ctx, args): Promise<{ ok: true }> => {
         if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
         const rel = relPath(args.path)
         const finalize = deps.captureFinalization?.() ?? (<T>(work: () => Promise<T>) => work())
-        const mutation = async (): Promise<{ ok: true } | { refusal: CapabilityError }> => {
+        const mutation = async (): Promise<{ ok: true } | { refusal: unknown }> => {
           let mutationStarted = false
+          let conflict = false
           try {
+            const { base } = args
+            const abs = await writableFile(ctx, rel)
             if ('delete' in args) {
-              await writableFile(ctx, rel)
-              await withFileLocks(ctx.root, [rel], () => {
+              await withFileLocks(ctx.root, [rel], async () => {
+                const current = await readFile(abs, 'utf8').catch(
+                  (error: NodeJS.ErrnoException) => {
+                    if (error.code === 'ENOENT') return null
+                    throw error
+                  },
+                )
+                if (base !== undefined && current !== null && current !== base) {
+                  conflict = true
+                  return
+                }
                 mutationStarted = true
-                return removeDocFile(ctx.root, rel)
+                await removeDocFile(ctx.root, rel)
               })
             } else {
-              const { text, base } = args
-              const abs = await writableFile(ctx, rel)
-              let conflict = false
+              const { text } = args
               await withFileLock(abs, async () => {
                 const current = await readFile(abs, 'utf8').catch(
                   (error: NodeJS.ErrnoException) => {
@@ -948,19 +1075,19 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
                 mutationStarted = true
                 await writeAtomic(ctx.root, rel, next)
               })
-              if (conflict) {
-                return {
-                  refusal: new CapabilityError(
-                    'CONFLICT',
-                    `${rel} has changed since this turn, where you are changing it. Nothing was written: open the file to see what changed.`,
-                  ),
-                }
+            }
+            if (conflict) {
+              return {
+                refusal: new CapabilityError(
+                  'CONFLICT',
+                  `${rel} has changed since this turn, where you are changing it. Nothing was written: open the file to see what changed.`,
+                ),
               }
             }
             await finalize(() => deps.commitNow().then(() => undefined))
             return { ok: true }
           } catch (error) {
-            if (!mutationStarted && error instanceof CapabilityError) return { refusal: error }
+            if (!mutationStarted) return { refusal: error }
             throw error
           }
         }

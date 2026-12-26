@@ -23,10 +23,16 @@ import {
   memoryDayAfter,
   memoryEntry,
   type VaultRun,
+  SETTINGS_LOCAL_FILE,
   type VaultSnapshot,
 } from '@holi/shared'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { jsonFileStore, type PluginCtx } from '../../../main/plugin-api'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  DefaultAgentUnknownError,
+  jsonFileStore,
+  type EndedRuns,
+  type PluginCtx,
+} from '../../../main/plugin-api'
 import { holisMain } from '../main'
 import { holiCapabilities } from '../main/capabilities'
 import {
@@ -117,6 +123,7 @@ beforeEach(async () => {
   emitted = []
   asked = []
   holis = createHolis({
+    stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
     store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
     provider: async () => {
       const provider = selectedProvider
@@ -146,6 +153,13 @@ const habit = async (ref = 'proposal') => {
   const { approval, provider } = await holis.context(vault(), ref)
   return holis.run(vault(), ref, { ...HABIT, approval, provider })
 }
+
+const removalBegun = () =>
+  vi.waitFor(() =>
+    expect(
+      holis.run(vault(), 'proposal', { ...HABIT, approval: 'none', provider: 'claude' }),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' }),
+  )
 
 const approved = async (): Promise<void> => {
   await writeHoli({ yaml: PROPOSAL, soul: SOUL })
@@ -335,6 +349,27 @@ describe('sending a document', () => {
     selectedProvider = 'pi'
     expect((await holis.list(vault()))[0]!.status).toBe('changed')
     await expect(holis.send(vault(), 'proposal', 'kunder/a.md')).rejects.toThrow(/Approve it again/)
+  })
+
+  it('sends nothing and still lists, while the default agent is unknown', async () => {
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL })
+    const [before] = await holis.list(vault())
+    await holis.approve(vault(), 'proposal', before!.fingerprint!)
+    const unknown = new DefaultAgentUnknownError({
+      file: SETTINGS_LOCAL_FILE,
+      reason: 'unreadable',
+    })
+    onProviderRead = () => {
+      throw unknown
+    }
+    const [shown] = await holis.list(vault())
+    expect(shown).toMatchObject({ name: before!.name, status: 'invalid', error: unknown.message })
+    expect(shown!.fingerprint).toBeUndefined()
+    await expect(holis.send(vault(), 'proposal', 'kunder/a.md')).rejects.toBe(unknown)
+    await expect(holis.approve(vault(), 'proposal', before!.fingerprint!)).rejects.toBe(unknown)
+    expect(launched).toEqual([])
+    onProviderRead = undefined
+    expect((await holis.list(vault()))[0]!.status).toBe('approved')
   })
 
   it('starts a session with its rules, model, soul and memory, naming the document', async () => {
@@ -555,6 +590,7 @@ describe('sending a document', () => {
     const cleaned: string[] = []
     let stopOnLaunch = false
     holis = createHolis({
+      stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       store: { ...real, update: () => Promise.reject(new Error('disk full')) },
       provider: async () => 'claude',
       vaultRun: async () => REACHING,
@@ -605,6 +641,7 @@ describe('launches across Holi replacement', () => {
     const realStore = jsonFileStore(join(data, 'holis.json'), parseHolisFile)
     const cleaned: string[] = []
     holis = createHolis({
+      stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       store: realStore,
       provider: async () => 'claude',
       vaultRun: async () => REACHING,
@@ -637,6 +674,7 @@ describe('launches across Holi replacement', () => {
       const cleanup: string[] = []
       const realStore = jsonFileStore(join(data, 'holis.json'), parseHolisFile)
       holis = createHolis({
+        stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
         store: realStore,
         provider: async () => 'claude',
         vaultRun: async () => REACHING,
@@ -652,14 +690,214 @@ describe('launches across Holi replacement', () => {
           ? holis.send(vault(), 'proposal', 'kunder/a.md')
           : holis.run(vault(), 'proposal', { ...HABIT, approval, provider })
       await starting
-      await holis.remove(vault(), 'proposal', false)
-      await holis.create(vault(), { name: 'Proposal' })
+      const removal = holis.remove(vault(), 'proposal', false)
+      await removalBegun()
       release({ ok: true, sessionId: 'stale-job' })
-      await expect(launchedPromise).rejects.toThrow(/removed/)
+      await expect(launchedPromise).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      await removal
+      await holis.create(vault(), { name: 'Proposal' })
       expect(cleanup).toEqual(['stale-job'])
       expect((await holis.list(vault()))[0]!.runs).toEqual([])
     },
   )
+})
+
+describe('removing a Holi that has runs', () => {
+  const file = () => join(root, '.holi/holis/proposal/holi.yaml')
+  const there = () => existsSync(file())
+  let stopped: string[]
+  let stopping: (id: string) => Promise<void>
+  let live: { id: string; state: 'needs-you' | 'working' | 'idle' }[]
+
+  let count: number
+  const launch: HolisDeps['launch'] = async () => {
+    const id = `job${++count}`
+    work(id)
+    return { ok: true, sessionId: id }
+  }
+
+  const work = (id: string, state: 'needs-you' | 'working' | 'idle' = 'working') => {
+    live = [...live.filter((s) => s.id !== id), { id, state }]
+  }
+
+  const end = async (id: string): Promise<void> => {
+    stopped.push(id)
+    await stopping(id)
+    live = live.filter((s) => s.id !== id)
+  }
+
+  const make = (launch: HolisDeps['launch'], stopWaitMs?: number) => {
+    holis = createHolis({
+      store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
+      provider: async () => 'claude',
+      vaultRun,
+      stopRuns: async (ids) => {
+        const ended: EndedRuns = { stopped: [], gone: [], failed: [] }
+        for (const id of ids) {
+          if (!live.some((s) => s.id === id)) ended.gone.push(id)
+          else
+            await end(id).then(
+              () => ended.stopped.push(id),
+              (error: Error) => ended.failed.push({ id, message: error.message }),
+            )
+        }
+        return ended
+      },
+      launch,
+      cleanupLaunch: (_vault, id) => end(id),
+      ...(stopWaitMs === undefined ? {} : { stopWaitMs }),
+      emit: () => {},
+    })
+  }
+
+  beforeEach(async () => {
+    stopped = []
+    live = []
+    stopping = async () => {}
+    count = 0
+    make(launch)
+    await approved()
+  })
+
+  it('stops every run that is still open, an idle one too, and no other session', async () => {
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await holis.send(vault(), 'proposal', 'kunder/b.md')
+    await habit()
+    await holis.send(vault(), 'proposal', 'kunder/nordlys.md')
+    work('job2', 'needs-you')
+    work('job4', 'idle')
+    work('someone-else')
+    await holis.remove(vault(), 'proposal', false)
+    expect([...stopped].sort()).toEqual(['job1', 'job2', 'job3', 'job4'])
+    expect(live.map((s) => s.id)).toEqual(['someone-else'])
+    expect(there()).toBe(false)
+  })
+
+  it.each([
+    ['is refused', undefined, () => Promise.reject(new Error('busy'))],
+    ['never answers', 50, () => new Promise<void>(() => {})],
+  ])('keeps the Holi when a stop %s', async (_, stopWaitMs, answer) => {
+    make(launch, stopWaitMs)
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    stopping = answer
+    await expect(holis.remove(vault(), 'proposal', false)).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+    })
+    expect(there()).toBe(true)
+    const [kept] = await holis.list(vault())
+    expect(kept).toMatchObject({ status: 'approved', jobs: ['job1'] })
+    expect(kept!.runs[0]!.stopped).toBeUndefined()
+    stopping = async () => {}
+    await holis.remove(vault(), 'proposal', false)
+    expect(there()).toBe(false)
+  })
+
+  it('removes the Holi of a run that has ended', async () => {
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    live = []
+    await holis.remove(vault(), 'proposal', false)
+    expect(stopped).toEqual([])
+    expect(there()).toBe(false)
+  })
+
+  it('answers a second removal with the first one', async () => {
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    let release!: () => void
+    stopping = () => new Promise((resolve) => (release = resolve))
+    const removals = [
+      holis.remove(vault(), 'proposal', false),
+      holis.remove(vault(), 'proposal', false),
+    ]
+    await vi.waitFor(() => expect(stopped).toEqual(['job1']))
+    release()
+    await Promise.all(removals)
+    expect(stopped).toEqual(['job1'])
+    expect(there()).toBe(false)
+  })
+
+  it('keeps the Holi when a launch does not settle', async () => {
+    let release!: (result: { ok: false; message: string }) => void
+    let entered!: () => void
+    const launching = new Promise<void>((resolve) => (entered = resolve))
+    make(() => {
+      entered()
+      return new Promise((resolve) => (release = resolve))
+    }, 50)
+    const start = holis.send(vault(), 'proposal', 'kunder/a.md').catch(() => {})
+    await launching
+    await expect(holis.remove(vault(), 'proposal', false)).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+    })
+    expect(there()).toBe(true)
+    release({ ok: false, message: 'unused' })
+    await start
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'keeps the stopped run in its history when its folder cannot be deleted',
+    async () => {
+      await holis.send(vault(), 'proposal', 'kunder/a.md')
+      await chmod(join(root, '.holi/holis/proposal'), 0o555)
+      try {
+        await expect(holis.remove(vault(), 'proposal', false)).rejects.toThrow()
+      } finally {
+        await chmod(join(root, '.holi/holis/proposal'), 0o755)
+      }
+      expect(stopped).toEqual(['job1'])
+      expect((await holis.list(vault()))[0]!.runs).toMatchObject([{ jobId: 'job1', stopped: true }])
+    },
+  )
+
+  it.each(['send', 'run'] as const)(
+    'keeps the Holi when a %s still launching cannot be stopped, and knows that run',
+    async (kind) => {
+      let release!: () => void
+      let entered!: () => void
+      const launching = new Promise<void>((resolve) => (entered = resolve))
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      make(async () => {
+        entered()
+        await gate
+        work('late')
+        return { ok: true, sessionId: 'late' }
+      })
+      stopping = () => Promise.reject(new Error('busy'))
+      const start = kind === 'send' ? holis.send(vault(), 'proposal', 'kunder/a.md') : habit()
+      const settled = start.catch(() => {})
+      await launching
+      const removal = holis.remove(vault(), 'proposal', false)
+      const refused = expect(removal).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      await removalBegun()
+      release()
+      await Promise.all([settled, refused])
+      expect(there()).toBe(true)
+      expect((await holis.list(vault()))[0]!.jobs).toEqual(['late'])
+      stopping = async () => {}
+      await holis.remove(vault(), 'proposal', false)
+      expect(live).toEqual([])
+      await holis.stop()
+    },
+  )
+
+  it('starts nothing while it is being removed', async () => {
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    let release!: () => void
+    let entered!: () => void
+    const asked = new Promise<void>((resolve) => (entered = resolve))
+    stopping = () => {
+      entered()
+      return new Promise((resolve) => (release = resolve))
+    }
+    const removal = holis.remove(vault(), 'proposal', false)
+    await asked
+    await expect(holis.send(vault(), 'proposal', 'kunder/b.md')).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+    })
+    release()
+    await removal
+    expect(stopped).toEqual(['job1'])
+    expect(live).toEqual([])
+  })
 })
 
 describe('reports', () => {
@@ -819,6 +1057,7 @@ describe('reports', () => {
         return { arrived: reached, release }
       }
       holis = createHolis({
+        stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
         store: {
           read: store.read,
           update: async (...args) => {
@@ -1779,6 +2018,7 @@ describe('the last message of a run as its report', () => {
 
   const open = () =>
     createHolis({
+      stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
       provider: async () => 'codex',
       vaultRun: async () => ON_CODEX,
@@ -2012,6 +2252,7 @@ describe('the last message of a run as its report', () => {
       vaultRuns.set('codex', run)
       await holis.stop()
       holis = createHolis({
+        stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
         store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
         provider: async () => 'codex',
         vaultRun,
@@ -3001,6 +3242,7 @@ describe('activation work', () => {
     await holis.stop()
     let displayEpoch = 0
     holis = createHolis({
+      stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
       provider: async () => 'claude',
       vaultRun: async () => REACHING,

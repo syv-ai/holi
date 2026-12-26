@@ -20,6 +20,9 @@ const STATUS: Record<PluginRow['status'], string> = {
   ready: 'Ready',
 }
 
+const holdsAgentAccess = ({ agentApproval }: PluginRow) =>
+  agentApproval?.approved === true || agentApproval?.kept === true
+
 const versionOf = (row: PluginRow) => row.install?.version ?? row.pin?.version ?? ''
 
 function BusyLabel({ busy, children }: { busy: boolean; children: React.ReactNode }) {
@@ -308,10 +311,10 @@ export function PluginsSettings({
                   {row.running && row.agent !== undefined && (
                     <Button
                       size="xs"
-                      variant={row.agentApproval?.approved ? 'ghost' : 'default'}
+                      variant={holdsAgentAccess(row) ? 'ghost' : 'default'}
                       disabled={busy}
                       onClick={() => {
-                        if (row.agentApproval?.approved) {
+                        if (holdsAgentAccess(row)) {
                           void act(`${row.id}:agent-revoke`, async () => {
                             try {
                               await communityCap.agentRevoke(remote, { id: row.id })
@@ -355,7 +358,7 @@ export function PluginsSettings({
                         ))
                       }}
                     >
-                      {row.agentApproval?.approved ? 'Revoke agent access' : 'Allow agent…'}
+                      {holdsAgentAccess(row) ? 'Revoke agent access' : 'Allow agent…'}
                     </Button>
                   )}
                   <Switch
