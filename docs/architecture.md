@@ -221,9 +221,11 @@ or returns null instead of handing its bytes to the caller. Reads do not flush d
 or commit changes. The model
 requires the exact current inspection for side reads, review, explicit abort and opening
 a resolution editor. Paths are checked against the shell’s own snapshot, not the copy
-returned to the caller. Switching away and back requires a fresh inspection. Back from
-Settings clears conflict evidence, revokes the editor and drops review consent without
-releasing a running recovery operation before it drains. The shell publishes
+returned to the caller. Opening the vault list, browsing repositories or reopening
+any vault clears conflict evidence, revokes the editor and drops review consent before
+publishing the new screen. Even reopening the same vault with its existing browser
+requires a fresh inspection. Back from Settings does the same without releasing a
+running recovery operation before it drains. The shell publishes
 `recoveryRunning` from the start of review, acknowledgment, completion, abort or editor
 open or save until the operation succeeds or fails. Inspection and side reads do not
 hold this lock. The shell opens an
