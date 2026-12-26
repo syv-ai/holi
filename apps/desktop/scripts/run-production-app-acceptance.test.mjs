@@ -4,11 +4,97 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { runProductionAppAcceptance } from './run-production-app-acceptance.mjs'
+import { validateProductionClaudeSetupReceipt } from './production-claude-setup-receipt.mjs'
 
 const roots = []
+
+const requestedConsentVaults = {
+  alpha: { remote: 'holi-production/alpha', clone: '/owned/alpha' },
+  beta: { remote: 'holi-production/beta', clone: '/owned/beta' },
+}
+
+function setupReceipt(overrides = {}) {
+  const receipts = Object.entries(requestedConsentVaults).map(([label, vault]) => ({
+    label,
+    ...vault,
+    ownership: { drained: true },
+    consent: { confirmed: true, apiKeyApproved: true },
+    decisions: [{ kind: 'native-api-key-consent', approved: true }],
+  }))
+  return {
+    status: 0,
+    stdout: JSON.stringify({
+      outcome: 'complete',
+      consentTraffic: 'none',
+      consentRequestCount: 0,
+      receipts,
+      ...overrides,
+    }),
+  }
+}
 afterEach(async () =>
   Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))),
 )
+
+test('validates exactly the requested Claude consent receipts', () => {
+  const setup = setupReceipt()
+  assert.deepEqual(
+    validateProductionClaudeSetupReceipt(setup, requestedConsentVaults),
+    JSON.parse(setup.stdout),
+  )
+})
+
+test('rejects stale, mislabelled and non-boolean Claude consent evidence', () => {
+  const malformed = [
+    (receipt) => (receipt.consentTraffic = 'observed'),
+    (receipt) => (receipt.consentRequestCount = 1),
+    (receipt) => receipt.receipts.pop(),
+    (receipt) => (receipt.receipts[0].remote = 'holi-production/other'),
+    (receipt) => (receipt.receipts[1].clone = '/owned/other'),
+    (receipt) => (receipt.receipts[0].label = 'beta'),
+    (receipt) => (receipt.receipts[0].ownership.drained = 1),
+    (receipt) => (receipt.receipts[0].consent.confirmed = 'yes'),
+    (receipt) => (receipt.receipts[0].consent.apiKeyApproved = 1),
+    (receipt) => (receipt.receipts[0].decisions[0].approved = 'true'),
+  ]
+  for (const mutate of malformed) {
+    const setup = setupReceipt()
+    const parsed = JSON.parse(setup.stdout)
+    mutate(parsed)
+    setup.stdout = JSON.stringify(parsed)
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setup, requestedConsentVaults),
+      /receipt was not valid/,
+    )
+  }
+})
+
+test('preserves Claude setup process, size and single-line checks', () => {
+  assert.throws(
+    () =>
+      validateProductionClaudeSetupReceipt(
+        { ...setupReceipt(), status: 1 },
+        requestedConsentVaults,
+      ),
+    /setup failed/,
+  )
+  assert.throws(
+    () =>
+      validateProductionClaudeSetupReceipt(
+        { ...setupReceipt(), stdout: 'x'.repeat(32769) },
+        requestedConsentVaults,
+      ),
+    /setup failed/,
+  )
+  assert.throws(
+    () =>
+      validateProductionClaudeSetupReceipt(
+        { ...setupReceipt(), stdout: `${setupReceipt().stdout}\n${setupReceipt().stdout}` },
+        requestedConsentVaults,
+      ),
+    /invalid receipt/,
+  )
+})
 
 async function temporaryRoot() {
   const root = await mkdtemp(join(tmpdir(), 'holi-production-acceptance-test-'))
