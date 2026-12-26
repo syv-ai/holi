@@ -571,6 +571,18 @@ test('rejects malformed UTF-8 from the paused Claude setup child and preserves v
   }
 })
 
+test('rejects Claude setup process errors even with successful consent output', () => {
+  const setup = setupReceipt()
+  const validate = (result) =>
+    validateProductionClaudeSetupReceipt(result, consentRequest, pausedPid)
+  assert.equal(validate(setup).outcome, 'complete')
+  assert.equal(validate({ ...setup, error: null }).outcome, 'complete')
+  for (const error of [false, 0, '']) {
+    assert.throws(() => validate({ ...setup, error }), /setup failed/)
+  }
+  assert.throws(() => validate({ ...setup, error: 'ENOBUFS' }), /ENOBUFS/)
+})
+
 test('preserves Claude setup process, size and single-line checks', () => {
   assert.throws(
     () =>

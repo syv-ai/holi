@@ -119,7 +119,7 @@ export function assertProductionClaudeSetupRequest(request) {
 
 export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) {
   if (
-    setup?.error ||
+    setup?.error != null ||
     setup?.status !== 0 ||
     typeof setup.stdout !== 'string' ||
     Buffer.byteLength(setup.stdout) > 32768
