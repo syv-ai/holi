@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { gzipSync } from 'node:zlib'
-import { request } from 'node:http'
+import { createServer, request } from 'node:http'
 import test from 'node:test'
 import { prepareProductionModelTransport } from './production-model-transport.mjs'
 
@@ -35,6 +35,32 @@ function send(port, { path = '/v1/responses', value = body(), encoded = false } 
     body: payload,
   }).then(async (response) => ({ status: response.status, text: await response.text() }))
 }
+
+test('cancellation during listen closes the acquired loopback transport before rejecting', async () => {
+  const controller = new AbortController()
+  const pending = prepareProductionModelTransport({ port: 0, signal: controller.signal })
+  queueMicrotask(() => controller.abort())
+  await assert.rejects(pending, { name: 'AbortError' })
+})
+
+test('failed listener acquisition leaves the requested loopback port available', async () => {
+  const occupied = createServer()
+  await new Promise((resolve) => occupied.listen(0, '127.0.0.1', resolve))
+  const port = occupied.address().port
+  try {
+    await assert.rejects(prepareProductionModelTransport({ port }))
+  } finally {
+    await new Promise((resolve) => occupied.close(resolve))
+  }
+  const replacement = createServer()
+  try {
+    await new Promise((resolve, reject) =>
+      replacement.listen(port, '127.0.0.1', resolve).once('error', reject),
+    )
+  } finally {
+    await new Promise((resolve) => replacement.close(resolve))
+  }
+})
 
 test('default mode refuses generations and logs only bounded sanitized metadata', async () => {
   const transport = await prepareProductionModelTransport({ port: 0 })
