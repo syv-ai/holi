@@ -112,27 +112,29 @@ test(
   },
 )
 
-test('live Pi banners cannot stand in for archived history checks', async () => {
+test('Inbox checks cannot stand in for physical Pi banners', async () => {
   const evidence = join(await temporaryRoot(), 'evidence')
-  for (const bannerTarget of ['ended-pi', 'unavailable-pi']) {
+  for (const bannerTarget of ['resume-pi', 'unavailable-pi']) {
     await assert.rejects(
-      runProductionAppAcceptance({ evidence, scenario: 'pi-banner', bannerTarget }),
-      /require pi-inbox-resume scenario/,
+      runProductionAppAcceptance({ evidence, scenario: 'pi-inbox-resume', bannerTarget }),
+      /requires pi-banner scenario/,
     )
   }
   await assert.rejects(access(evidence), { code: 'ENOENT' })
 })
 
-test('rejects ended Codex banners for job notifications before filesystem changes', async () => {
-  await assert.rejects(
-    runProductionAppAcceptance({
-      evidence: '/tmp/not-created',
-      scenario: 'codex-job-banner',
-      bannerTarget: 'ended-codex',
-    }),
-    /requires codex-banner scenario/,
-  )
-})
+for (const bannerTarget of ['ended-codex', 'resume-codex', 'unavailable-codex']) {
+  test(`rejects ${bannerTarget} for job notifications before filesystem changes`, async () => {
+    await assert.rejects(
+      runProductionAppAcceptance({
+        evidence: '/tmp/not-created',
+        scenario: 'codex-job-banner',
+        bannerTarget,
+      }),
+      /requires codex-banner scenario/,
+    )
+  })
+}
 
 test(
   'recognizes Codex banner cancellation as a Linux-contained native scenario',

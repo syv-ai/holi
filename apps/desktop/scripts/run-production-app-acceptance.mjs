@@ -253,12 +253,17 @@ export async function runProductionAppAcceptance({
   cancelWhenNativeReady = false,
   bannerTarget = 'live',
 } = {}) {
-  if (!['live', 'ended-codex', 'ended-pi', 'unavailable-pi'].includes(bannerTarget))
+  const piHistoryBanner = ['resume-pi', 'unavailable-pi'].includes(bannerTarget)
+  const historyBanner =
+    piHistoryBanner || ['resume-codex', 'unavailable-codex'].includes(bannerTarget)
+  if (!historyBanner && !['live', 'ended-codex'].includes(bannerTarget))
     throw new TypeError('unknown banner target')
-  if (bannerTarget === 'ended-codex' && scenario !== 'codex-banner')
-    throw new TypeError('ended Codex banner target requires codex-banner scenario')
-  if (['ended-pi', 'unavailable-pi'].includes(bannerTarget) && scenario !== 'pi-inbox-resume')
-    throw new TypeError('Pi resume banner targets require pi-inbox-resume scenario')
+  if (piHistoryBanner && scenario !== 'pi-banner')
+    throw new TypeError('Pi banner target requires pi-banner scenario')
+  if (!piHistoryBanner && bannerTarget !== 'live' && scenario !== 'codex-banner')
+    throw new TypeError('Codex banner target requires codex-banner scenario')
+  const resumeScenario =
+    historyBanner || ['codex-inbox-resume', 'pi-inbox-resume'].includes(scenario)
   if (
     ![
       'notes',
@@ -377,7 +382,7 @@ export async function runProductionAppAcceptance({
             },
           ],
         }
-      : ['codex-inbox-resume', 'pi-inbox-resume'].includes(scenario)
+      : resumeScenario
         ? {
             provider: scenario.startsWith('pi-') ? 'pi' : 'codex',
             turns: [
@@ -962,7 +967,6 @@ export async function runProductionAppAcceptance({
         .map((request) => ({ ...request }))
       if (native.requestLogOverflow)
         cleanupError ??= new Error('Synthetic Codex request log overflowed')
-      const resumeScenario = ['codex-inbox-resume', 'pi-inbox-resume'].includes(scenario)
       if (scenario === 'claude-print-job' && !cancelWhenNativeReady) {
         const allowed = observation.generationRequests
         observation.generationReceipt = {
@@ -1020,16 +1024,16 @@ export async function runProductionAppAcceptance({
             'Native jobs did not consume exactly the two authorized completions',
           )
       } else if (resumeScenario && !cancelWhenNativeReady) {
-        if (bannerTarget !== 'live') {
-          const banner = receipt.interaction.banner
+        if (historyBanner && !primaryError) {
+          const banner = observation.historyBanner?.interaction
           if (
-            banner?.target !== bannerTarget ||
-            !banner.clicked ||
+            observation.historyBanner?.bannerTarget !== bannerTarget ||
+            !banner?.clicked ||
             !banner.nativeForeground ||
             banner.windowOwner?.method !== 'XRes 1.2 kernel client PID' ||
             banner.windowOwner.pid !== banner.daemonPid
           )
-            cleanupError ??= new Error('Missing physical Pi banner evidence')
+            cleanupError ??= new Error('Missing physical history banner evidence')
         }
         observation.generationReceipt = {
           completedCount: native.completedCount,
@@ -1187,7 +1191,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
     ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|claude-print-job|codex-inbox|codex-inbox-competing|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner|pi-rpc-job [--cancel-when-native-ready] [--banner-target live|ended-codex|ended-pi|unavailable-pi]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|claude-print-job|codex-inbox|codex-inbox-competing|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner|pi-rpc-job] [--banner-target live|ended-codex|resume-codex|unavailable-codex|resume-pi|unavailable-pi] [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {

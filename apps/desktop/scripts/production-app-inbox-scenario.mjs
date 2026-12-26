@@ -205,7 +205,7 @@ export async function runProductionInboxScenario({
       evaluate(`!!document.querySelector('[data-agents-main="inbox"]')?.checkVisibility()`),
     )
   }
-  const selectVault = async (from, to) => {
+  const switchVault = async (from, to) => {
     await click(`${from} vault switcher`, {
       selector: 'button[aria-label="Switch vault"]',
       text: from,
@@ -220,7 +220,10 @@ export async function runProductionInboxScenario({
       ),
     )
   }
-
+  const selectedVault = () =>
+    evaluate(
+      `[...document.querySelectorAll('button[aria-label="Switch vault"]')].find(e=>e.checkVisibility())?.innerText.trim()`,
+    )
   const observed = () => evaluate('window.__productionInboxObservation.seen')
   const processes = (binding = true) =>
     native.processBinding
@@ -854,11 +857,15 @@ export async function runProductionInboxScenario({
         'Native completed history was not persisted',
       )
       const completionTitle = `Completed ${randomUUID()}`
-      const noticeStatus = await notify(
-        completionTitle,
-        'Synthetic completed conversation',
-        sessionId,
-      )
+      const publishCompletionNotice = () =>
+        notify(completionTitle, 'Synthetic completed conversation', sessionId)
+      const resumeBanner = bannerTarget === `resume-${native.provider}`
+      const unavailableBanner = bannerTarget === `unavailable-${native.provider}`
+      const historyBanner = resumeBanner || unavailableBanner
+      if (historyBanner) assert.equal(await evaluate('document.hasFocus()'), true)
+      const noticeStatus = historyBanner
+        ? await desktop.verifyNoNotification(publishCompletionNotice, signal)
+        : await publishCompletionNotice()
       assert.match(noticeStatus, /^(notified|added to the inbox)$/)
       const savedNotice = (await cap('inbox')).entries.find(
         (entry) => entry.title === completionTitle && entry.session === sessionId,
@@ -880,65 +887,81 @@ export async function runProductionInboxScenario({
       const originalDrainage = await stop()
       const originalSessions = await cap('sessions')
       assert.deepEqual(originalSessions, [])
+      const archivedConversation = async () => {
+        const history = await cap('history')
+        return history.find(
+          (item) =>
+            item.id === sessionId &&
+            item.provider === native.provider &&
+            item.conversationId === conversationId,
+        )
+      }
       const historyAfterStop = await wait(
         'archived native session history after stop',
-        async () => {
-          const history = await cap('history')
-          return history.find(
-            (item) =>
-              item.id === sessionId &&
-              item.provider === native.provider &&
-              item.conversationId === conversationId,
-          )
-        },
+        archivedConversation,
       )
       assert(
         historyAfterStop,
         'Stopped native history did not retain the original session identity',
       )
       await openInbox()
-      const physicalPiNotice = async () => {
-        const title = `Banner ${randomUUID()}`
-        const body = 'Synthetic owned native notification'
-        const selected = (vault) =>
-          evaluate(
-            `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === ${JSON.stringify(vault)})`,
-          )
-        await selectVault('alpha', 'beta')
-        let published
-        const banner = await desktop.interaction({
-          title,
-          body,
+      const clickHistoryBanner = async () => {
+        await switchVault('alpha', 'beta')
+        const bannerTitle = `Banner ${randomUUID()}`
+        let bannerNotice
+        const physical = await desktop.interaction({
+          title: bannerTitle,
+          body: 'Synthetic owned native notification',
           appPid: inspect.pid,
-          signal,
           publish: async () => {
             assert.equal(await evaluate('document.hasFocus()'), false)
-            assert(await selected('beta'))
+            assert.equal(await selectedVault(), 'beta')
             assert.deepEqual(await allSessions(), [])
             assert.deepEqual(await allTerminals(), [])
             assert.deepEqual(await processes(false), [])
-            const status = await notify(title, body, sessionId)
+            const status = await notify(
+              bannerTitle,
+              'Synthetic owned native notification',
+              sessionId,
+            )
             assert.equal(status, 'notified')
-            const matches = (await cap('inbox')).entries.filter((entry) => entry.title === title)
-            assert.equal(matches.length, 1)
-            published = matches[0]
-            assert.equal(published.session, sessionId)
+            const entries = (await cap('inbox')).entries.filter(
+              (entry) => entry.title === bannerTitle && entry.session === sessionId,
+            )
+            assert.equal(entries.length, 1)
+            bannerNotice = entries[0]
             return status
           },
-          onVisible: async () => {
-            assert(await selected('beta'))
+          onVisible: async (visible) => {
+            assert.equal(await selectedVault(), 'beta')
             assert.equal(await evaluate('document.hasFocus()'), false)
+            await capture(`${native.provider}-history-banner-visible-beta`)
+            result.historyBanner = {
+              bannerTarget,
+              sessionId,
+              conversationId,
+              title: bannerTitle,
+              notice: bannerNotice,
+              visible,
+            }
+            await onBannerVisible?.(result.historyBanner)
+            signal.throwIfAborted()
           },
-          verifyOpened: () =>
-            wait('physical Pi banner click selects alpha', () => selected('alpha')),
+          verifyOpened: async () => {
+            await wait(
+              'physical history banner click selects alpha',
+              async () => (await selectedVault()) === 'alpha',
+            )
+            assert.deepEqual(
+              (await cap('inbox')).entries.filter((entry) => entry.id === bannerNotice.id),
+              [bannerNotice],
+            )
+          },
+          signal,
         })
-        assert.deepEqual(
-          (await cap('inbox')).entries.filter((entry) => entry.title === title),
-          [published],
-        )
-        result.banner = { ...banner, notice: published, target: bannerTarget }
+        result.historyBanner = { ...result.historyBanner, interaction: physical }
       }
-      if (bannerTarget === 'ended-pi') await physicalPiNotice()
+      if (resumeBanner) await clickHistoryBanner()
       else await click('saved completed conversation notice', savedRow)
       const resumed = await wait('resumed native session', async () => {
         const sessions = await allSessions()
@@ -981,6 +1004,7 @@ export async function runProductionInboxScenario({
       result.nativeIdentity = nativeIdentity
       assert.notEqual(nativeIdentity.pid, originalIdentity.pid)
       await wait('resumed native editor focus', async () => focused())
+      assert.equal(await countTabs(), 1)
       if (native.provider === 'pi') {
         await wait('resumed Pi folder-trust selector', async () =>
           normalize(await rows()).includes('Trust project folder?'),
@@ -1064,15 +1088,18 @@ export async function runProductionInboxScenario({
       assert.equal(native.requests.filter((entry) => entry.generation === 'completed').length, 2)
       assert(native.requests.every((entry) => ['completed', 'refused'].includes(entry.generation)))
       await capture('completed-reopened')
-      if (bannerTarget === 'unavailable-pi') {
-        await click('close reopened tab before removing history', {
-          selector: `${tab} button[aria-label^="Close "]`,
+      if (unavailableBanner) {
+        await click('close tab before testing unavailable banner', {
+          selector: tab + ' button[aria-label^="Close "]',
         })
-        await wait('reopened tab closed', () =>
-          evaluate(`document.querySelectorAll(${JSON.stringify(tab)}).length===0`),
+        await wait(
+          'no canonical tab before unavailable banner',
+          async () => (await countTabs()) === 0,
         )
       }
       await stop()
+      if (unavailableBanner)
+        await wait('original conversation archived after second stop', archivedConversation)
       const renamed = `${completeHistory.path}.acceptance-${randomUUID()}`
       let moved = false
       let unusedDefaultHistory
@@ -1096,7 +1123,7 @@ export async function runProductionInboxScenario({
           `window.__productionPriorRefusals = new WeakSet(document.querySelectorAll('[data-sonner-toast]'))`,
         )
         await openInbox()
-        if (bannerTarget === 'unavailable-pi') await physicalPiNotice()
+        if (unavailableBanner) await clickHistoryBanner()
         else await click('unavailable archived completion notice', savedRow)
         const refusal = await wait('visible unavailable completion refusal', async () => {
           const visible = await evaluate(
@@ -1104,18 +1131,6 @@ export async function runProductionInboxScenario({
           )
           return visible.at(-1) ?? null
         })
-        if (bannerTarget === 'unavailable-pi') {
-          assert.match(refusal, /native conversation is no longer available/)
-          assert.equal(
-            await evaluate(`document.querySelectorAll(${JSON.stringify(tab)}).length`),
-            0,
-          )
-          assert(
-            (await cap('history')).some(
-              (item) => item.id === sessionId && item.conversationId === conversationId,
-            ),
-          )
-        }
         unavailable = {
           refusal,
           unusedDefaultHistory,
@@ -1126,6 +1141,17 @@ export async function runProductionInboxScenario({
         assert.equal(unavailable.sessions.length, 0)
         assert.equal(unavailable.terminals.length, 0)
         assert.equal(unavailable.processes.length, 0)
+        if (unavailableBanner) {
+          assert.match(refusal, /That native conversation is no longer available./u)
+          unavailable.archive = await archivedConversation()
+          assert(unavailable.archive, 'Refusal lost the archived native conversation')
+          assert.equal(
+            await evaluate(
+              `document.querySelectorAll('[data-tab-key^="holi:session:agent:session:"]').length`,
+            ),
+            0,
+          )
+        }
         assert.deepEqual(await observed(), refusalEvents)
         assert.equal(native.completedCount, 2)
         await capture('completed-unavailable-refused')
@@ -1137,6 +1163,13 @@ export async function runProductionInboxScenario({
         (entry) => entry.id === savedNotice.id,
       )
       assert(retainedNotice, 'Unavailable completion notice was removed')
+      if (historyBanner) {
+        const { notice } = result.historyBanner
+        assert.deepEqual(
+          (await cap('inbox')).entries.filter((entry) => entry.id === notice.id),
+          [notice],
+        )
+      }
       const unknownSessionId = sessionId === 'pffffffffffff' ? 'p000000000000' : 'pffffffffffff'
       const unknownTitle = `Unknown ${randomUUID()}`
       const unknownStatus = await notify(unknownTitle, 'Synthetic unknown target', unknownSessionId)
@@ -1339,7 +1372,7 @@ export async function runProductionInboxScenario({
       )
       const bannerTitle = `Banner ${randomUUID()}`
       const bannerBody = 'Synthetic owned native notification'
-      await selectVault('alpha', 'beta')
+      await switchVault('alpha', 'beta')
       const bannerStages = [{ stage: 'beta-selected-before-publication', vault: beta.remote }]
       await capture('banner-beta-selected')
       const burstTitles = [1, 2, 3].map(() => `Burst ${randomUUID()}`)
