@@ -36,6 +36,45 @@ test('accepts a distinct canonical Claude background conversation with matching 
   assert.doesNotThrow(() => assertClaudeBackgroundIdentity(report()))
 })
 
+test('keeps exited spare generations when a PID is recycled and new workers appear', () => {
+  const evidence = report()
+  const spare = { ...evidence.identity.processOwners[0], pid: 4323 }
+  evidence.identity.processOwners.unshift(spare)
+  evidence.context.workers.push(
+    { ...spare, present: false },
+    { ...spare, started: 'Sun Dec  1 11:10:36 2024' },
+  )
+  assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+  evidence.context.workers.splice(2, 1)
+  assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+})
+
+for (const snapshot of ['owners', 'workers']) {
+  test(`rejects repeated worker generations in Claude ${snapshot}`, () => {
+    const { identity, context } = report()
+    const entries = snapshot === 'owners' ? identity.processOwners : context.workers
+    entries.push({ ...entries[0], present: !entries[0].present })
+    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context }))
+  })
+}
+
+test('rejects malformed spares even if repeated or newly discovered', () => {
+  for (const invalid of [
+    { pid: 1 },
+    { pid: 1.5 },
+    { pid: 0x80000000 },
+    { started: ' ' },
+    { started: 42 },
+  ]) {
+    const { identity, context } = report()
+    const spare = { ...identity.processOwners[0], pid: 4323, ...invalid }
+    context.workers.push(spare)
+    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context }))
+    identity.processOwners.push(spare)
+    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context }))
+  }
+})
+
 test('requires a new worker for the same Claude job and conversation after respawn', () => {
   for (const mismatch of [
     { id: 'ffffffff' },
