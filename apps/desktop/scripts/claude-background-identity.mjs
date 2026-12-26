@@ -99,6 +99,29 @@ export function assertClaudeBackgroundIdentity(report) {
     !Array.isArray(diagnostics.workers)
   )
     throw new Error('Incomplete Claude worker cleanup diagnostics')
+  const launches = diagnostics.native
+  if (!Array.isArray(launches)) throw new Error('Missing native Claude launches')
+  for (const launch of launches) {
+    if (
+      typeof launch?.kind !== 'string' ||
+      !launch.kind.trim() ||
+      launch.failure !== undefined ||
+      launch.receipt?.drained !== true ||
+      launch.receipt.failure !== undefined ||
+      (launch.receipt.started !== undefined && launch.receipt.started !== true)
+    )
+      throw new Error('Incomplete native Claude launch cleanup')
+    if (launch.kind === 'containment' || launch.kind === 'version') {
+      for (const exit of [launch.exit, launch.receipt.nativeExit]) {
+        if (exit !== undefined && (exit?.code !== 0 || exit.signal != null))
+          throw new Error('Unsuccessful native Claude probe')
+      }
+    }
+  }
+  for (const kind of ['containment', 'foreground-supervisor']) {
+    if (launches.filter((launch) => launch.kind === kind).length !== 1)
+      throw new Error('Missing or duplicate native Claude launch')
+  }
   const observed = workerGenerations(workers, true)
   const workerPids = new Set(workers.map((worker) => worker.pid))
   for (const entry of observations) {
