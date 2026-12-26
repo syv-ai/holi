@@ -1,15 +1,45 @@
 import assert from 'node:assert/strict'
+import { Readable } from 'node:stream'
 import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { constants, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { runProductionAppAcceptance } from './run-production-app-acceptance.mjs'
+import { readBoundedJson } from './read-bounded-json.mjs'
 import {
   assertProductionClaudeWorkspaces,
   validateProductionClaudeSetupReceipt,
 } from './production-claude-setup-receipt.mjs'
 
 const roots = []
+
+test('reads bounded JSON without replacing invalid UTF-8 or valid U+FFFD', async () => {
+  const literalReplacement = JSON.stringify({ value: '\uFFFD' })
+  assert.deepEqual(await readBoundedJson(Readable.from([Buffer.from(literalReplacement)])), {
+    value: '\uFFFD',
+  })
+  await assert.rejects(
+    readBoundedJson(
+      Readable.from([Buffer.from([0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d])]),
+    ),
+  )
+})
+
+test('reads split UTF-8 and accepts exactly the byte limit', async () => {
+  const prefix = '{"value":"'
+  const suffix = '"}'
+  const content = '😀'
+  const padding = ' '.repeat(32768 - Buffer.byteLength(prefix + content + suffix))
+  const bytes = Buffer.from(prefix + content + suffix + padding)
+  const split = bytes.indexOf(Buffer.from(content)) + 2
+  assert.deepEqual(
+    await readBoundedJson(Readable.from([bytes.subarray(0, split), bytes.subarray(split)])),
+    {
+      value: content,
+    },
+  )
+  await assert.rejects(readBoundedJson(Readable.from([Buffer.concat([bytes, Buffer.from(' ')])])))
+})
 
 const runtime = resolve('/owned')
 const fixture = join(runtime, process.platform === 'linux' ? 'f' : 'fixture')
