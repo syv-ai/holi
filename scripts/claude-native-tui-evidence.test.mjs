@@ -108,6 +108,23 @@ test('admits sequential listings that reuse PIDs and exit by Darwin signal', () 
   assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
 })
 
+for (const [name, signal] of Object.entries({
+  SIGSTOP: 17,
+  SIGTSTP: 18,
+  SIGCONT: 19,
+  SIGTTIN: 21,
+  SIGTTOU: 22,
+})) {
+  test(`rejects Darwin ${name} as a terminal status for archived processes`, () => {
+    for (const label of ['tui', 'listing-1']) {
+      const fixture = structuredClone(fixtureReceipt)
+      fixture.cleanup.processes.find((p) => p.label === label).nativeExit = { code: null, signal }
+      for (const capture of captures) assert.equal(admit(capture, fixture).admitted, false)
+      assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
+    }
+  })
+}
+
 for (const label of ['containment', 'version']) {
   for (const nativeExit of [
     { code: 1, signal: null },
