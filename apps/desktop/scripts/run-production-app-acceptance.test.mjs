@@ -112,16 +112,18 @@ test(
   },
 )
 
-test('rejects ended Codex banners for job notifications before filesystem changes', async () => {
-  await assert.rejects(
-    runProductionAppAcceptance({
-      evidence: '/tmp/not-created',
-      scenario: 'codex-job-banner',
-      bannerTarget: 'ended-codex',
-    }),
-    /requires codex-banner scenario/,
-  )
-})
+for (const bannerTarget of ['ended-codex', 'resume-codex', 'unavailable-codex']) {
+  test(`rejects ${bannerTarget} for job notifications before filesystem changes`, async () => {
+    await assert.rejects(
+      runProductionAppAcceptance({
+        evidence: '/tmp/not-created',
+        scenario: 'codex-job-banner',
+        bannerTarget,
+      }),
+      /requires codex-banner scenario/,
+    )
+  })
+}
 
 test(
   'recognizes Codex banner cancellation as a Linux-contained native scenario',
