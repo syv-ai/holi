@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 const JOB_ID = /^[0-9a-f]{8}$/
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const STARTED =
@@ -38,6 +40,17 @@ function workerGenerations(entries, snapshot = false) {
     generations.add(key)
   }
   return generations
+}
+
+function assertHookWorkers(observations, workers) {
+  const pids = new Set(workers.map((worker) => worker.pid))
+  for (const entry of observations) {
+    if (
+      (entry?.event !== 'SessionStart' && entry?.event !== 'UserPromptSubmit') ||
+      !pids.has(entry.pid)
+    )
+      throw new Error('Invalid Claude hook or missing worker')
+  }
 }
 
 export function assertClaudeBackgroundIdentity(report) {
@@ -123,18 +136,17 @@ export function assertClaudeBackgroundIdentity(report) {
       throw new Error('Missing or duplicate native Claude launch')
   }
   const observed = workerGenerations(workers, true)
-  const workerPids = new Set(workers.map((worker) => worker.pid))
-  for (const entry of observations) {
-    if (
-      (entry?.event === 'SessionStart' || entry?.event === 'UserPromptSubmit') &&
-      !workerPids.has(entry.pid)
-    )
-      throw new Error('Missing Claude hook worker in context snapshot')
-  }
+  assertHookWorkers(observations, workers)
   for (const generation of workerGenerations(owners, true)) {
     if (!observed.has(generation)) throw new Error('Missing Claude worker generation')
   }
   const final = workerGenerations(diagnostics.workers)
+  if (
+    !Array.isArray(diagnostics.identities) ||
+    !isDeepStrictEqual(diagnostics.identities.slice(0, observations.length), observations)
+  )
+    throw new Error('Claude hook history changed at cleanup')
+  assertHookWorkers(diagnostics.identities, diagnostics.workers)
   for (const generation of observed) {
     if (!final.has(generation)) throw new Error('Missing Claude worker generation at cleanup')
   }
