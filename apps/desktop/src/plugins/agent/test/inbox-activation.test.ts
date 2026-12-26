@@ -375,7 +375,7 @@ describe('activation-owned inbox writes', () => {
     const entered = deferred()
     const failure = new Error('mention write failed')
     adapters.writeGates.push({
-      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      fragment: `${roots[A]}/.holi/state/.holi-tmp-`,
       entered: entered.resolve,
       wait: Promise.resolve(),
       error: failure,
