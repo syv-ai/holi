@@ -91,7 +91,7 @@ function hasNativeConsentEvidence(item) {
   return true
 }
 
-export function assertProductionClaudeWorkspaces(request) {
+export function assertProductionClaudeSetupRequest(request) {
   const runtime = request?.runtime
   if (
     typeof runtime !== 'string' ||
@@ -112,6 +112,8 @@ export function assertProductionClaudeWorkspaces(request) {
     )
       throw new Error('Invalid Claude consent workspace for ' + label)
   }
+  if (!Number.isInteger(request.port) || request.port < 1 || request.port > 65535)
+    throw new Error('Invalid Claude consent port')
 }
 
 export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) {
@@ -133,15 +135,12 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
   } catch {
     throw new Error('Claude native consent setup returned an invalid receipt')
   }
-  assertProductionClaudeWorkspaces(request)
+  assertProductionClaudeSetupRequest(request)
   if (
     !Number.isInteger(pausedPid) ||
     pausedPid <= 1 ||
     pausedPid > 0x7fffffff ||
     setup.policy !== pausedPid ||
-    !Number.isInteger(request.port) ||
-    request.port < 1 ||
-    request.port > 65535 ||
     consent?.endpoint !== `http://127.0.0.1:${request.port}` ||
     consent.outcome !== 'complete' ||
     consent.consentTraffic !== 'none' ||

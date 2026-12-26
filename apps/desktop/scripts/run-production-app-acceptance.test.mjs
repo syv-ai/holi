@@ -9,7 +9,7 @@ import { runProductionAppAcceptance } from './run-production-app-acceptance.mjs'
 import { pausedClaudeSetupExpression } from './production-claude-setup-expression.mjs'
 import { readBoundedJson } from './read-bounded-json.mjs'
 import {
-  assertProductionClaudeWorkspaces,
+  assertProductionClaudeSetupRequest,
   validateProductionClaudeSetupReceipt,
 } from './production-claude-setup-receipt.mjs'
 
@@ -191,7 +191,27 @@ for (const vault of ['alpha', 'beta']) {
   })
 }
 
-test('binds Claude consent home before the setup process creates directories', async (t) => {
+test('requires a reserved Claude consent port matching the receipt endpoint', () => {
+  for (const port of [undefined, null, '42143', -1, 0, 1.5, 65536]) {
+    const request = { ...consentRequest, port }
+    assert.throws(() => assertProductionClaudeSetupRequest(request), /port/)
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setupReceipt(), request, pausedPid),
+      /port/,
+    )
+  }
+  for (const port of [1, 65535]) {
+    const request = { ...consentRequest, port }
+    const setup = setupReceipt({ endpoint: 'http://127.0.0.1:' + port })
+    assert.doesNotThrow(() => validateProductionClaudeSetupReceipt(setup, request, pausedPid))
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setupReceipt(), request, pausedPid),
+      /not valid/,
+    )
+  }
+})
+
+test('binds Claude consent home and port before the setup process creates directories', async (t) => {
   const parent = await temporaryRoot()
   const { createServer } = await import('vite')
   const loader = await createServer({
@@ -215,22 +235,24 @@ test('binds Claude consent home before the setup process creates directories', a
     const setup = setupReceipt()
     setup.stdout = JSON.stringify(relocate(JSON.parse(setup.stdout)))
     const validate = () => validateProductionClaudeSetupReceipt(setup, request, pausedPid)
-    if (suffix === '�' || suffix === '🌍') {
+    const validRoot = suffix === '�' || suffix === '🌍'
+    if (validRoot) {
       assert.doesNotThrow(validate)
     } else {
-      assert.throws(() => assertProductionClaudeWorkspaces(request), /workspace/)
+      assert.throws(() => assertProductionClaudeSetupRequest(request), /workspace/)
       assert.throws(validate, /workspace/)
-      await assert.rejects(
-        runProductionClaudePrintSetup({
-          ...request,
-          repository: parent,
-          executable: join(parent, 'unused'),
-          evidence: join(parent, 'evidence'),
-        }),
-        /workspace/,
-      )
-      assert.deepEqual(await readdir(parent), [])
     }
+    await assert.rejects(
+      runProductionClaudePrintSetup({
+        ...request,
+        port: validRoot ? 0 : request.port,
+        repository: parent,
+        executable: join(parent, 'unused'),
+        evidence: join(parent, 'evidence'),
+      }),
+      validRoot ? /port/ : /workspace/,
+    )
+    assert.deepEqual(await readdir(parent), [])
   }
 })
 
@@ -246,7 +268,7 @@ test('binds Claude consent home and production profile to one synthetic runtime'
     { runtime: resolve('/foreign'), profile: resolve('/foreign/claude-consent-home') },
   ]) {
     const request = { ...consentRequest, ...change }
-    assert.throws(() => assertProductionClaudeWorkspaces(request), /workspace/)
+    assert.throws(() => assertProductionClaudeSetupRequest(request), /workspace/)
     assert.throws(
       () => validateProductionClaudeSetupReceipt(setupReceipt(), request, pausedPid),
       /workspace/,
@@ -265,7 +287,7 @@ test('rejects matching consent evidence for misdirected Claude workspaces', () =
     ]) {
       const request = structuredClone(consentRequest)
       request[label].clone = clone
-      assert.throws(() => assertProductionClaudeWorkspaces(request), /workspace/)
+      assert.throws(() => assertProductionClaudeSetupRequest(request), /workspace/)
       const setup = setupReceipt()
       const parsed = JSON.parse(setup.stdout)
       parsed.receipts.find((item) => item.label === label).clone = clone

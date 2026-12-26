@@ -28,7 +28,7 @@ import { prepareProductionClaude } from './production-app-claude.mjs'
 import { pausedClaudeSetupExpression } from './production-claude-setup-expression.mjs'
 import { hasProductionClaudeTurnReceipt } from './production-claude-turn-receipt.mjs'
 import {
-  assertProductionClaudeWorkspaces,
+  assertProductionClaudeSetupRequest,
   validateProductionClaudeSetupReceipt,
 } from './production-claude-setup-receipt.mjs'
 import { prepareProductionCodex } from './production-app-codex.mjs'
@@ -706,7 +706,7 @@ export async function runProductionAppAcceptance({
             alpha: profile.vaults.find(({ remote }) => remote.endsWith('/alpha')),
             beta: profile.vaults.find(({ remote }) => remote.endsWith('/beta')),
           }
-          assertProductionClaudeWorkspaces(request)
+          assertProductionClaudeSetupRequest(request)
           const setupScript = `(async()=>{const {createRequire}=require('node:module');const requireFrom=createRequire(${JSON.stringify(join(appDir, 'package.json'))});const {createServer}=requireFrom('vite');const loader=await createServer({configFile:false,root:${JSON.stringify(appDir)},server:{middlewareMode:true,watch:null,ws:false},appType:'custom',optimizeDeps:{noDiscovery:true}});try{const module=await loader.ssrLoadModule(${JSON.stringify(join(appDir, 'scripts/production-claude-print-setup.ts'))});const {readBoundedJson}=await import(${JSON.stringify(new URL('./read-bounded-json.mjs', import.meta.url).href)});await module.runProductionClaudePrintSetup(await readBoundedJson(process.stdin))}finally{await loader.close()}})().catch(error=>{console.error(error);process.exitCode=1})`
           const setup = await pausedInspector.evaluate(
             pausedClaudeSetupExpression({ script: setupScript, input: JSON.stringify(request) }),
