@@ -222,7 +222,10 @@ results without interrupting coordinator work. The listener is removed when the 
 settles. If a subscriber dismisses the inspection or starts
 another side read during notification, the shell skips dispatch of the superseded read
 or returns null instead of handing its bytes to the caller. Reads do not flush drafts
-or commit changes. The model
+or commit changes. Each accepted read pairs the original evidence with
+`retainedMergeSide.content`: missing, binary (NUL or invalid UTF-8), or exact text.
+An empty file is text with an empty string. Decoding preserves the BOM and line
+endings. Snapshots copy the classification and bytes without decoding again. The model
 requires the exact current inspection for side reads, review, explicit abort and opening
 a resolution editor. Paths are checked against the shell’s own snapshot, not the copy
 returned to the caller. Opening the vault list, browsing repositories or reopening
