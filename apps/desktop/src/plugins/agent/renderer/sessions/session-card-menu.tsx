@@ -320,7 +320,6 @@ export function CardWithMenu({
           <ContextMenuActions actions={actions} />
         </ContextMenuContent>
       </ContextMenu>
-      {}
       <div className="absolute end-1.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5 opacity-0 motion-respond focus-within:opacity-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100 has-data-[state=open]:opacity-100">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

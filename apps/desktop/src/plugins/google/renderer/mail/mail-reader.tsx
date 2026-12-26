@@ -254,7 +254,6 @@ function MessageBlock({
           </Button>
         </CollapsibleTrigger>
 
-        {}
         <CollapsibleContent>
           <div className="flex flex-col gap-3 md:pl-10.5">
             <MessageAddresses

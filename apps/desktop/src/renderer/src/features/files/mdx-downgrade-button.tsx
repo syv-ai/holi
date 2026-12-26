@@ -66,7 +66,6 @@ export function MdxDowngradeButton({
 
   return (
     <Tooltip>
-      {}
       <TooltipTrigger asChild>
         <span className="ms-auto flex shrink-0">
           <Button

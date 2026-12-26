@@ -150,7 +150,6 @@ export function TabSwitcher({
           }
         }}
       >
-        {}
         <Command
           shouldFilter={false}
           disablePointerSelection
@@ -176,7 +175,6 @@ export function TabSwitcher({
           </CommandList>
         </Command>
       </PopoverContent>
-      {}
       <span aria-live="polite" className="sr-only">
         {selected?.name ?? ''}
       </span>

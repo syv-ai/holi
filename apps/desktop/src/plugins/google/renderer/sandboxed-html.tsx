@@ -111,7 +111,6 @@ export function SandboxedHtml({
           >
             Always from all senders
           </Button>
-          {}
           {imageError !== null && (
             <span role="status" className="flex items-center gap-1">
               {imageError}

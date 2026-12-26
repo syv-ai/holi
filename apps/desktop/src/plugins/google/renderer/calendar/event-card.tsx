@@ -407,7 +407,6 @@ function EventView({
   const editable = data?.editable === true
   return (
     <>
-      {}
       <div className="flex shrink-0 items-center gap-2.5 border-b px-5 py-3">
         <PopoverTitle
           data-event-card-focus
@@ -432,12 +431,10 @@ function EventView({
             Maybe
           </Badge>
         )}
-        {}
         <div aria-hidden="true" className="flex-1" />
         <CloseButton onClose={onClose} disabled={saving} />
       </div>
 
-      {}
       <div className="flex min-h-0 flex-1">
         <ScrollArea className="flex-1">
           <div className="flex flex-col gap-4 px-5 py-5">
@@ -518,7 +515,6 @@ function EventView({
                 >
                   <FileTextIcon />
                 </span>
-                {}
                 <div className="min-w-0 flex-1">
                   <SandboxedHtml
                     html={descriptionHtml(data.description)}
@@ -553,7 +549,6 @@ function EventView({
         </ScrollArea>
       </div>
 
-      {}
       <div className="bg-muted flex shrink-0 items-center gap-2 border-t px-5 py-3">
         {editable && <DeleteEventButton onDelete={onDelete} disabled={saving} />}
         {!editable && data !== undefined && (
@@ -732,7 +727,6 @@ function EventForm({
   }
   return (
     <>
-      {}
       <div className="flex shrink-0 items-start gap-3 border-b px-5 py-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <PopoverTitle>
@@ -748,10 +742,8 @@ function EventForm({
         <CloseButton onClose={onClose} disabled={saving} />
       </div>
 
-      {}
       <div className="flex min-h-0 flex-1">
         <ScrollArea className="flex-1">
-          {}
           <div
             className="flex flex-col gap-5 px-5 py-5"
             onKeyDown={(event) => {
@@ -865,7 +857,6 @@ function EventForm({
 
               {mode === 'create' && identity && (
                 <>
-                  {}
                   <Field>
                     <FieldLabel htmlFor="event-guests">Guests</FieldLabel>
                     <InputGroup size="wrap">
@@ -1031,7 +1022,6 @@ function EventForm({
         </ScrollArea>
       </div>
 
-      {}
       <div className="bg-muted flex shrink-0 items-center gap-2 border-t px-5 py-3">
         {mode === 'edit' && (
           <DeleteEventButton onDelete={onDelete} disabled={saving} className="me-auto" />

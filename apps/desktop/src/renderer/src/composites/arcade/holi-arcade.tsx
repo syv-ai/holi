@@ -629,13 +629,11 @@ export function HoliArcade({
         className,
       )}
     >
-      {}
       <span
         ref={probeRef}
         aria-hidden="true"
         className="text-foreground bg-popover border-destructive hidden"
       />
-      {}
       <div
         aria-hidden="true"
         className={cn(

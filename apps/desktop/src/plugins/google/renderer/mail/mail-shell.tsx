@@ -741,7 +741,6 @@ function MailAccountShell({
     >
       {hosted ? (
         <>
-          {}
           <SidebarPortal
             app="mail"
             header={

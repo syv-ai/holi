@@ -346,7 +346,6 @@ export function SendPanel({
         >
           <SheetHeader>
             <SheetTitle>
-              {}
               <span className="block truncate pe-8">Send: {title}</span>
             </SheetTitle>
             <SheetDescription>

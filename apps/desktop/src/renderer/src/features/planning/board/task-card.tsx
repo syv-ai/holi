@@ -127,7 +127,6 @@ function TaskItem({
     >
       <ItemHeader className="min-w-0 flex-col items-stretch">
         <ItemContent className="min-w-0">
-          {}
           <div data-slot="item-title" className="flex min-w-0 items-start gap-2">
             {isDone ? (
               <CircleCheckIcon
@@ -136,7 +135,6 @@ function TaskItem({
                 role="img"
               />
             ) : null}
-            {}
             <Button
               type="button"
               variant="text"

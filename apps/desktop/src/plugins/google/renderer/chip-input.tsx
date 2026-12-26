@@ -137,11 +137,9 @@ export function ChipInput({
           className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
         >
           <span data-testid="chip-name">{address.name || address.email}</span>
-          {}
           {address.name && address.name !== address.email && (
             <span className="sr-only">{address.email}</span>
           )}
-          {}
           <Button
             variant="ghost"
             size="icon-xs"

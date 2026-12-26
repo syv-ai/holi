@@ -995,7 +995,6 @@ export function FilesSection({
               />
             </Tooltip>
           ) : null}
-          {}
           <DropdownMenu>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1192,7 +1191,6 @@ export function FilesSection({
                         )}
                       >
                         <RowHover card={hoverOf(item.getId())} path={item.getId()}>
-                          {}
                           <span
                             className={cn(
                               'flex min-w-0 flex-1 items-center gap-2',
@@ -1251,7 +1249,6 @@ export function FilesSection({
                                 {displayName(item)}
                               </span>
                             )}
-                            {}
                             <HeldBackMark
                               held={item.isExpanded() ? undefined : heldUnder.get(item.getId())}
                             />

@@ -62,7 +62,6 @@ function StatusColumn({
             <FrameTitle className="min-w-0 flex-1">
               <span className="block truncate">{status.name}</span>
             </FrameTitle>
-            {}
             <span
               className={cn('type-caption tabular-nums', overdue > 0 && 'text-destructive')}
               aria-label={`${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'}${overdue > 0 ? `, ${overdue} overdue` : ''}`}

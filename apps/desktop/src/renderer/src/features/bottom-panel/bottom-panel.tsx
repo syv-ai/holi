@@ -168,7 +168,6 @@ export function BottomPanel({ onRetryOutput }: { onRetryOutput: () => void }) {
         panel.maximized ? 'flex-1' : 'h-(--panel-height)',
       )}
     >
-      {}
       {panel.maximized ? (
         <div className="bg-border h-px shrink-0" />
       ) : (

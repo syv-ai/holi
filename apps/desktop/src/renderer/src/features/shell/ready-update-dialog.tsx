@@ -146,7 +146,6 @@ function ReadyUpdateContent({
         if (!next && !pending) onClose()
       }}
     >
-      {}
       <DialogContent size="md" onOpenAutoFocus={(event) => event.preventDefault()}>
         <DialogHeader>
           <DialogTitle data-ready-update-dialog>{`Holi ${version} is ready`}</DialogTitle>
