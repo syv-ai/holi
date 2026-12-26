@@ -1,3 +1,5 @@
+import { RESUME_BODY_BYTES } from './production-model-transport.mjs'
+
 export function hasProductionClaudeTurnReceipt({
   requests,
   completedCount,
@@ -11,6 +13,9 @@ export function hasProductionClaudeTurnReceipt({
   return (
     request?.method === 'POST' &&
     request.path === '/v1/messages' &&
+    Number.isInteger(request.bytes) &&
+    request.bytes > 0 &&
+    request.bytes <= RESUME_BODY_BYTES &&
     request.completion === 'complete' &&
     request.admitted === true &&
     pendingCompletionCount === 0 &&

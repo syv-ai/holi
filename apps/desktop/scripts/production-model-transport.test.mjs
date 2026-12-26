@@ -588,15 +588,15 @@ for (const cancelled of [false, true]) {
       },
     })
     try {
-      const response = sendResume(transport.port, {
-        path: '/v1/messages',
-        body: {
-          model: 'fixture',
-          max_tokens: 32,
-          stream: true,
-          messages: [{ role: 'user', content: 'prompt' }],
-        },
-      })
+      const body = {
+        model: 'fixture',
+        max_tokens: 32,
+        stream: true,
+        messages: [{ role: 'user', content: 'prompt' }],
+        system: '',
+      }
+      body.system = 'x'.repeat(65536 - Buffer.byteLength(JSON.stringify(body)))
+      const response = sendResume(transport.port, { path: '/v1/messages', body })
       if (cancelled) {
         const rejected = assert.rejects(response)
         const deadline = Date.now() + 5000
@@ -616,6 +616,7 @@ for (const cancelled of [false, true]) {
       validationOutcome,
       cancelled,
     }
+    assert.equal(requests[0].bytes, 65536)
     assert(hasProductionClaudeTurnReceipt(receipt))
     for (const change of [
       { requests: [] },
@@ -635,6 +636,12 @@ for (const cancelled of [false, true]) {
       { method: 'GET' },
       { path: '/v1/responses' },
       { admitted: 1 },
+      { bytes: undefined },
+      { bytes: 0 },
+      { bytes: -1 },
+      { bytes: 1.5 },
+      { bytes: '97' },
+      { bytes: 65537 },
       { completion: 'incomplete' },
       { generation: 'pending' },
     ])

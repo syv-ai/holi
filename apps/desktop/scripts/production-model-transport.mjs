@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 
 const MAX_REQUEST_BYTES = 1024 * 1024
 const MAX_WIRE_BYTES = 1024 * 1024
-const RESUME_BODY_BYTES = 65536
+export const RESUME_BODY_BYTES = 65536
 const textOf = (content) =>
   typeof content === 'string'
     ? content
