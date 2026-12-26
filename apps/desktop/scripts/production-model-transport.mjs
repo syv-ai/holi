@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 import { createServer } from 'node:http'
@@ -320,6 +321,7 @@ export async function prepareProductionModelTransport({
         else if (encoding && encoding !== 'identity') throw new Error('unsupported encoding')
         if (bytes.length > (fixture ? MAX_REQUEST_BYTES : RESUME_BODY_BYTES))
           throw new Error('oversized')
+        if (!isUtf8(bytes)) throw new Error('invalid UTF-8')
         body = JSON.parse(bytes.toString('utf8'))
       } catch {
         if (completion !== undefined) {
