@@ -1,3 +1,5 @@
+import { posix } from 'node:path'
+
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
 const stages = ['initial-a', 'rejected-b', 'rejected-restored-a', 'fresh-activation']
@@ -16,6 +18,8 @@ const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
+  const contexts = new Set()
+  const policies = new Set()
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
   for (const receipt of receipts) {
@@ -172,6 +176,11 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !recognizedText(stagesForReceipt[2].recognized, 'Native fixture says hello.')
     )
       throw new Error(`Incomplete active-response interruption evidence for ${key}`)
+    const policy = posix.normalize(argv[1])
+    if (contexts.has(launch.contextIndex) || policies.has(policy))
+      throw new Error('Reused Pi interruption context')
+    contexts.add(launch.contextIndex)
+    policies.add(policy)
     seen.add(key)
   }
   if (seen.size !== expected.size) throw new Error('Missing active-response interruption receipt')

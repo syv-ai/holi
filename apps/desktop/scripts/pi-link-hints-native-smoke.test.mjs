@@ -117,7 +117,8 @@ test('rejects Pi pointer receipts that lose trust, routing, or ownership evidenc
   }
 })
 
-const interruptionReceipt = (path, theme) => {
+const interruptionReceipt = (path, theme, contextIndex) => {
+  const sandbox = `/fixture/${path}-${theme}`
   const owner = {
     account: 'isolated-native-fixture',
     remote: 'native-fixture/pi-links',
@@ -128,10 +129,10 @@ const interruptionReceipt = (path, theme) => {
   const native = { pid: 123, ppid: 1, pgid: 123, start: 'start-123', command: 'pi', alive: true }
   const launch = {
     pid: 123,
-    contextIndex: 0,
+    contextIndex,
     argv: [
       '-f',
-      '/fixture/policy.sb',
+      `${sandbox}/policy.sb`,
       '/fixture/unpacked/dist/bundle/cli.js',
       '--model',
       'openai/fixture-model',
@@ -144,7 +145,7 @@ const interruptionReceipt = (path, theme) => {
       '--no-context-files',
       '--no-mcp',
       '--session-dir',
-      '/fixture/sessions',
+      `${sandbox}/sessions`,
       '--session-id',
       '2271fa01-b29a-4d9e-a412-be4ec1ff7504',
       '--append-system-prompt',
@@ -159,7 +160,7 @@ const interruptionReceipt = (path, theme) => {
     owner: structuredClone(owner),
     native: structuredClone(native),
     launch: structuredClone(launch),
-    launchCount: 3,
+    launchCount: contextIndex * 2 + 2,
     stream,
     requestCount,
     opened: [],
@@ -203,15 +204,37 @@ const interruptionReceipt = (path, theme) => {
   }
 }
 
-const interruptionMatrix = () =>
-  ['surface', 'agents'].flatMap((path) =>
-    ['light', 'dark'].map((theme) => interruptionReceipt(path, theme)),
-  )
+const interruptionMatrix = () => [
+  interruptionReceipt('agents', 'dark', 6),
+  interruptionReceipt('surface', 'light', 0),
+  interruptionReceipt('agents', 'light', 4),
+  interruptionReceipt('surface', 'dark', 2),
+]
 
 test('accepts complete active-response interruption and recovery matrix', () => {
   const receipts = interruptionMatrix()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
+
+test('rejects a Pi context slot reused across interruption cases', () => {
+  const receipts = interruptionMatrix()
+  const { held, interrupted, recovery } = receipts[3]
+  for (const stage of [held, interrupted, recovery])
+    stage.launch.contextIndex = receipts[1].held.launch.contextIndex
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+for (const prefix of ['', 'other/../']) {
+  test(`rejects a Pi sandbox reused across interruption cases via ${prefix}policy.sb`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[3]
+    for (const stage of [held, interrupted, recovery]) {
+      stage.launch.argv[1] = `/fixture/agents-dark/${prefix}policy.sb`
+      stage.launch.argv[14] = `/fixture/agents-dark/${prefix}sessions`
+    }
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  })
+}
 
 for (const [field, value] of [
   ['ppid', 123],
