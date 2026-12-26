@@ -44,7 +44,9 @@ const matrix = () =>
 test('requires a possible native process even when every account stage agrees', () => {
   const check = (identity) => {
     const receipts = matrix()
-    for (const stage of receipts[0].stages) Object.assign(stage.native, identity)
+    for (const receipt of receipts) {
+      for (const stage of receipt.stages) Object.assign(stage.native, identity)
+    }
     return validateAccountTransitionReceipts(receipts)
   }
   assert.doesNotThrow(() => check({ pid: 0x7fffffff, pgid: 0x7fffffff, ppid: 1 }))
@@ -56,8 +58,43 @@ test('requires a possible native process even when every account stage agrees', 
 })
 
 test('accepts complete account transition evidence for the surface and theme matrix', () => {
-  const receipts = matrix()
+  const receipts = matrix().reverse()
   assert.equal(validateAccountTransitionReceipts(receipts), receipts)
+})
+
+for (const [field, replacement] of Object.entries({
+  sessionId: 'pabcdef012345',
+  terminalId: 'terminal-2',
+  pid: 124,
+  ppid: 2,
+  pgid: 124,
+  start: 'later',
+  command: 'different command',
+})) {
+  test('rejects a different account-transition ' + field + ' across presentations', () => {
+    const receipts = matrix()
+    for (const stage of receipts[2].stages) {
+      if (field in stage) stage[field] = replacement
+      else stage.native[field] = replacement
+    }
+    assert.throws(
+      () => validateAccountTransitionReceipts(receipts),
+      /Incomplete account transition/,
+    )
+  })
+}
+
+test('requires a nonblank string terminal ID even when all account stages agree', () => {
+  for (const terminalId of [true, 42, '  ']) {
+    const receipts = matrix()
+    for (const receipt of receipts) {
+      for (const stage of receipt.stages) stage.terminalId = terminalId
+    }
+    assert.throws(
+      () => validateAccountTransitionReceipts(receipts),
+      /Incomplete account transition/,
+    )
+  }
 })
 
 const pointerMatrix = () =>
