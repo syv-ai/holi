@@ -674,6 +674,7 @@ for (const cancelled of [false, true]) {
       { systemType: undefined },
       { systemLength: -1 },
       { systemLength: 65537 },
+      { systemLength: 65535 },
       { systemBlockCount: 0 },
       { systemBlocks: [] },
       { stream: false },

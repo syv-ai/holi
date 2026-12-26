@@ -105,7 +105,12 @@ export function hasProductionClaudeTurnReceipt({
     userContent[0]?.exactExpectedPrompt === true &&
     userContent[0].containsExpectedPrompt === true &&
     validUserContent(userContent[0], request.bytes) &&
-    validSystemContent(request.claudeRequestShape, request.bytes) &&
+    validSystemContent(
+      request.claudeRequestShape,
+      request.bytes -
+        userContent[0].textLength -
+        (userContent[0].blockCount ?? 0) * EMPTY_TEXT_BLOCK_BYTES,
+    ) &&
     predicates?.method === true &&
     predicates.path === true &&
     typeof predicates.betaRouteAlias === 'boolean' &&
