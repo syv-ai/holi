@@ -57,6 +57,14 @@ test('requires a possible native process even when every account stage agrees', 
   }
 })
 
+for (const field of ['path', 'theme']) {
+  test(`rejects an array in the account transition ${field}`, () => {
+    const receipts = matrix()
+    receipts[0][field] = [receipts[0][field]]
+    assert.throws(() => validateAccountTransitionReceipts(receipts))
+  })
+}
+
 test('accepts complete account transition evidence for the surface and theme matrix', () => {
   const receipts = matrix().reverse()
   assert.equal(validateAccountTransitionReceipts(receipts), receipts)
