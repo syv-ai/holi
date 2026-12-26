@@ -63,12 +63,33 @@ type NativeHandle = {
   waitForExit(): Promise<{ code: number; signal: string | null }>
   close(): Promise<{
     drained: boolean
+    started?: boolean
+    nativeExit?: { code: number; signal: string | null }
     failure?: string
     nativePid?: number
     anchorPid?: number
     supervisorPid?: number
   }>
 }
+type NativeReceipt = Awaited<ReturnType<NativeHandle['close']>>
+
+function launchFailed(receipt: NativeReceipt) {
+  return (
+    receipt.failure !== undefined || (receipt.started !== undefined && receipt.started !== true)
+  )
+}
+
+function probeSucceeded(exit: NonNullable<NativeHandle['nativeExit']>, receipt: NativeReceipt) {
+  return (
+    receipt.drained === true &&
+    !launchFailed(receipt) &&
+    exit?.code === 0 &&
+    exit.signal == null &&
+    (receipt.nativeExit === undefined ||
+      (receipt.nativeExit?.code === 0 && receipt.nativeExit.signal == null))
+  )
+}
+
 type SetupConsentReceipt = {
   selected: string
   confirmed: boolean
@@ -238,7 +259,7 @@ export async function createClaudeTuiContext({
   const native: Array<{
     kind: string
     handle: NativeHandle
-    receipt?: Awaited<ReturnType<NativeHandle['close']>>
+    receipt?: NativeReceipt
   }> = []
   const setupInputs: Array<{
     action: string
@@ -398,7 +419,7 @@ export async function createClaudeTuiContext({
       }
       owner.nativeDrained =
         failures.length === 0 &&
-        native.every((entry) => entry.receipt?.drained) &&
+        native.every((entry) => entry.receipt?.drained === true) &&
         !remainingWorkers().length
       if (!owner.nativeDrained)
         throw new AggregateError(failures, 'Native Claude cleanup is incomplete')
@@ -532,9 +553,7 @@ export async function createClaudeTuiContext({
     const validObservation = (value: { loopback?: number; denied?: string } | undefined) =>
       value?.loopback === 404 && allowedErrors.includes(value.denied ?? '')
     if (
-      probeExit.code !== 0 ||
-      !probe.receipt.drained ||
-      probe.receipt.failure !== undefined ||
+      !probeSucceeded(probeExit, probe.receipt) ||
       !validObservation(containment.direct) ||
       !validObservation(containment.descendant) ||
       containment.childExit !== 0 ||
@@ -596,12 +615,7 @@ export async function createClaudeTuiContext({
       const exit = await version.handle.waitForExit()
       version.receipt = await version.handle.close()
       executableVersion = stripVTControlCharacters(version.handle.output.toString()).trim()
-      if (
-        exit.code !== 0 ||
-        !version.receipt.drained ||
-        version.receipt.failure !== undefined ||
-        !executableVersion
-      )
+      if (!probeSucceeded(exit, version.receipt) || !executableVersion)
         throw new Error('Native Claude version observation failed')
       const setup = await launch('setup-consent', [])
       const controllerUrl = pathToFileURL(
@@ -658,8 +672,8 @@ export async function createClaudeTuiContext({
       })
       throwIfAborted()
       setup.receipt = await setup.handle.close()
-      if (!setup.receipt.drained) throw new Error('Native setup consent PTY did not drain')
-      if (setup.receipt.failure !== undefined) throw new Error('Native setup consent PTY failed')
+      if (setup.receipt.drained !== true) throw new Error('Native setup consent PTY did not drain')
+      if (launchFailed(setup.receipt)) throw new Error('Native setup consent PTY failed')
     }
     const provider = claudeProvider({
       userData,
