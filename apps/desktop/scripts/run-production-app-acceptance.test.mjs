@@ -250,11 +250,21 @@ test('stops setup when model traffic occurs during PTY drainage', async (t) => {
   await checkConsentFailure(t, 'traffic', /Model traffic occurred during consent/)
 })
 
+test('preserves an undefined consent rejection even when transport cleanup fails', async (t) => {
+  const failed = await checkConsentFailure(t, 'consent', (reason) => reason === undefined)
+  assert.equal(failed.error, 'undefined')
+})
+
+test('rejects setup when transport cleanup rejects with false after both vaults', async (t) => {
+  await checkConsentFailure(t, 'cleanup', (reason) => reason === false)
+})
+
 async function checkConsentFailure(t, scenario, expectedError) {
   const parent = await temporaryRoot()
   for (const [file, code] of Object.entries({
-    'apps/desktop/scripts/production-model-transport.mjs':
-      'export const requests=[];export const prepareProductionModelTransport=async()=>({requests,endpoint:"http://127.0.0.1:42143",close:async()=>{}})',
+    'apps/desktop/scripts/production-model-transport.mjs': `export const requests=[];export const prepareProductionModelTransport=async()=>({requests,endpoint:"http://127.0.0.1:42143",close:async()=>{
+        ${scenario === 'cleanup' || scenario === 'consent' ? 'throw false' : ''}
+      }})`,
     'apps/desktop/src/plugins/agent/main/claude/config-dir.ts':
       'import {mkdir} from "node:fs/promises";export async function ensureAgentConfigDir(base,remote){const dir=base+"/"+remote;await mkdir(dir,{recursive:true});return dir}',
     'scripts/pi-native-tui-process.mjs': `import { requests } from '../apps/desktop/scripts/production-model-transport.mjs'
@@ -263,12 +273,14 @@ async function checkConsentFailure(t, scenario, expectedError) {
         async function drain() {
           ${scenario === 'traffic' ? 'requests.push({ admitted: false })' : ''}
           return { drained: true, supervisorPid: 11, anchorPid: 12, nativePid: 13,
-            nativeExit: { code: 0, signal: null }, ${scenario === 'traffic' ? '' : 'failure: ""'} }
+            nativeExit: { code: 0, signal: null }, ${scenario === 'failure' ? 'failure: ""' : ''} }
         }
         return { output: Buffer.alloc(10), close: () => closing ??= drain(), write: async () => {} }
       }`,
     'scripts/claude-native-tui-fixture.mjs':
-      'export const consentToSyntheticWorkspace=async()=>({confirmed:true,apiKeyApproved:true})',
+      scenario === 'consent'
+        ? 'export const consentToSyntheticWorkspace=async()=>{throw undefined}'
+        : 'export const consentToSyntheticWorkspace=async()=>({confirmed:true,apiKeyApproved:true})',
   })) {
     const path = join(parent, file)
     await mkdir(resolve(path, '..'), { recursive: true })
@@ -284,6 +296,10 @@ async function checkConsentFailure(t, scenario, expectedError) {
     runSetup({ ...request, repository: parent, executable: join(parent, 'unused'), evidence }),
     expectedError,
   )
+  if (scenario === 'cleanup') {
+    await access(join(evidence, 'beta-consent.json'))
+    return
+  }
   assert.deepEqual((await readdir(evidence)).sort(), [
     'alpha-failed.json',
     'alpha-transcript.base64',
