@@ -158,7 +158,7 @@ async function launchFixture(
               assert.deepEqual(JSON.parse(response), {
                 nonce: request.nonce,
                 role: receipt.role,
-                pid: receipt.pid,
+                pid: reportedReceipt.pid,
               })
               resolve()
             } catch (error) {
@@ -312,6 +312,41 @@ for (const source of ['probe', 'receipt']) {
     }
   }
 }
+
+test(
+  'refuses reused or unsafe descendant identities even when both reports agree',
+  nativeGate,
+  async (t) => {
+    for (const invalidPid of [0, Number.MAX_SAFE_INTEGER + 1, null]) {
+      const fixture = await launchFixture(t, {
+        corruptProbe(result) {
+          result.grandchild.pid = invalidPid ?? result.pid
+        },
+        corruptReceipt(receipt, role) {
+          if (role === 'grandchild') receipt.pid = invalidPid ?? receipt.ppid
+        },
+      })
+      await assert.rejects(fixture.launch(), /containment proof invalid/)
+      assert.equal(fixture.effects.includes('persist'), false)
+      assertStoppedBeforeDetach(fixture.effects)
+    }
+  },
+)
+
+test(
+  'refuses conflicting policy codes for the same descendant and destination',
+  nativeGate,
+  async (t) => {
+    const fixture = await launchFixture(t, {
+      corruptProbe(result) {
+        result.grandchild.denials[0].code = 'EACCES'
+      },
+    })
+    await assert.rejects(fixture.launch(), /containment proof invalid/)
+    assert.equal(fixture.effects.includes('persist'), false)
+    assertStoppedBeforeDetach(fixture.effects)
+  },
+)
 
 test('resumes the entry only after a correlated proof is persisted', nativeGate, async (t) => {
   let saved
