@@ -1131,6 +1131,7 @@ describe('mobile shell model', () => {
     expect(shell.getState()).toMatchObject({
       retainedMerge: undefined,
       retainedMergeSide: undefined,
+      pendingMergeSide: undefined,
     })
     expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
     shell.showSettings()
@@ -1157,10 +1158,14 @@ describe('mobile shell model', () => {
     const { shell, coordinator } = conflictShell()
     await shell.restore()
     const inspected = await shell.inspectRetainedMerge()
+    const side = shell.readRetainedMergeSide(inspected!, 'note.md', 'ours')
+    expect(shell.getState().pendingMergeSide).toEqual({ path: 'note.md', side: 'ours' })
     vi.mocked(coordinator.abortMerge).mockRejectedValueOnce(new Error('safe refusal'))
     const aborting = shell.abortRetainedMerge(inspected!)
     const running = shell.getState().recoveryRunning
     await expect(aborting).rejects.toThrow()
+    expect(await side).toBeNull()
+    expect(shell.getState().pendingMergeSide).toBeUndefined()
     expect(running).toBe(true)
     expect(shell.getState().recoveryRunning).toBe(false)
     expect(shell.getState().retainedMerge?.id).toBe('merge-1')
@@ -1250,21 +1255,32 @@ describe('mobile shell model', () => {
   })
 
   it('shows only the latest side, clearing bytes on failure and errors on retry', async () => {
-    const { shell, readMergeSide } = conflictShell()
+    const { shell, readMergeSide, publish } = conflictShell()
     await shell.restore()
     const inspected = (await shell.inspectRetainedMerge())!
+    const incoming = deferred<typeof absent>()
     readMergeSide
       .mockResolvedValueOnce(content())
-      .mockResolvedValueOnce(absent)
+      .mockReturnValueOnce(incoming.promise)
       .mockRejectedValueOnce(new Error())
       .mockResolvedValueOnce(content())
     const pending = shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
     const latest = shell.readRetainedMergeSide(inspected, 'note.md', 'theirs')
+    const target = { path: 'note.md', side: 'theirs' }
+    expect(publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pendingMergeSide: target, recoveryRunning: false }),
+    )
+    shell.getState().pendingMergeSide!.path = 'changed'
     expect(await pending).toBeNull()
+    expect(await shell.readRetainedMergeSide({ ...inspected }, 'note.md', 'ours')).toBeNull()
+    expect(shell.getState().pendingMergeSide).toEqual(target)
+    incoming.resolve(absent)
     expect(await latest).toEqual(absent)
+    expect(shell.getState().pendingMergeSide).toBeUndefined()
     await shell.readRetainedMergeSide(inspected, 'prior/note.md', 'base')
     expect(shell.getState()).toMatchObject({
       retainedMergeSide: undefined,
+      pendingMergeSide: undefined,
       retainedMergeError: expect.any(String),
     })
     await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
