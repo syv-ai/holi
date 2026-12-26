@@ -301,7 +301,6 @@ export function TaskPanel({
         >
           <SheetHeader>
             <SheetTitle>
-              {}
               <span className="block truncate pe-8">{card.title}</span>
             </SheetTitle>
             <SheetDescription>{about(card)}</SheetDescription>

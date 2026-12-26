@@ -1345,12 +1345,10 @@ function DocumentEditor({
         inert={!visible}
         onKeyDown={handleViewKeyDown}
       >
-        {}
         <div
           inert={locked || batchSubmitting || upgradePending}
           className="flex min-h-0 flex-1 flex-col"
         >
-          {}
           <DocumentHeader
             editor={editor}
             visible={visible}
@@ -1442,7 +1440,6 @@ function DocumentEditor({
                 className="relative min-h-0 min-w-0 flex-1 overflow-y-auto"
                 onMouseDown={pressPage}
               >
-                {}
                 {editor && find ? (
                   <div
                     hidden={!focused}
@@ -1460,7 +1457,6 @@ function DocumentEditor({
                     />
                   </div>
                 ) : null}
-                {}
                 {Banner !== undefined ? (
                   <div
                     className={cn(
@@ -1471,7 +1467,6 @@ function DocumentEditor({
                     <Banner path={path} />
                   </div>
                 ) : null}
-                {}
                 <TaskProperties
                   path={path}
                   layout="inline"
@@ -1483,7 +1478,6 @@ function DocumentEditor({
                     propertiesLayout === 'sidebar' && sidebarFits.inline,
                   )}
                 />
-                {}
                 {!hasProperties && Banner === undefined ? (
                   <DocumentFrontmatter
                     path={path}

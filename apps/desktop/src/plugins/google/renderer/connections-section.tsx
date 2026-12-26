@@ -366,7 +366,6 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
             />
           )}
 
-          {}
           <OAuthClient
             key={remote}
             {...oauthClient}

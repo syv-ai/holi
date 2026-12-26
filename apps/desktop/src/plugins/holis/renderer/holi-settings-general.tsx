@@ -154,7 +154,6 @@ function Definition({
             >
               {HOLI_COLOURS.map((c) => (
                 <ToggleGroupItem key={c} value={c} aria-label={`Colour ${c}`}>
-                  {}
                   <span
                     className="size-4 rounded-full bg-(--swatch)"
                     style={{ '--swatch': c } as React.CSSProperties}

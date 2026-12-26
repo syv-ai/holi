@@ -118,7 +118,6 @@ function FieldTrigger({
         className={cn(!set && 'text-muted-foreground')}
         {...props}
       >
-        {}
         {chipIcon !== undefined ? chipIcon : <Icon data-icon="inline-start" aria-hidden="true" />}
         {set ? children : label}
       </Button>
@@ -143,7 +142,6 @@ function FieldTrigger({
   return (
     <div className="flex flex-col gap-0.5">
       <span className="type-caption">{label}</span>
-      {}
       <div className="-mx-2 flex min-w-0">
         <Button type="button" variant="ghost" size="field" {...props}>
           <PropertyValue set={set} icon={valueIcon}>

@@ -158,7 +158,6 @@ export function VaultSettingsAct({ settings, onChange }: Props) {
           />
         ))}
       </Frame>
-      {}
       <p className="type-caption">
         Change any of these later in Settings, or in{' '}
         <code className="font-mono">{SETTINGS_FILE}</code>.

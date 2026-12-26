@@ -328,7 +328,6 @@ export function DocumentFormatBubble({
                   }
                 }}
               >
-                {}
                 {batchTargetError ? (
                   <p role="alert">
                     The passage changed. Reselect it and add it to the batch again.

@@ -92,7 +92,11 @@ Completion progress belongs to the same retained journal, not a competing commit
 transaction. Before-ref recovery abandons only completion preparation, retaining the
 resolution for retry or abort. After-ref recovery finishes the recorded commit, index
 and reflogs without recapturing working content. Owned evidence is retired only after
-durable publication and cleanup. See the
+durable publication and cleanup. The app-owned note-draft coordinator retires its
+resolution writers after successful native abort or completion. It preserves newer text as
+recovered content while fencing queued saves; cold open uses the same native lifecycle
+evidence and never replays that text over restored or completed files. A native refusal
+leaves the retained resolution handle and its text intact. See the
 [retained lifecycle](adr/0002-retained-mobile-merge-lifecycle.md) and
 [acknowledged completion](adr/0004-acknowledged-mobile-merge-completion.md) decisions.
 
@@ -185,7 +189,15 @@ and it does not claim permanent remote freshness. Nothing runs automatically. Se
 [ADR 0037](adr/0037-mobile-note-draft-publication.md).
 
 The coordinator queues read-only `inspectMerge()` and `readMergeSide(id, path, side)`
-with opens, publication and relocation. The checked managed working copy supplies
+with opens, publication and relocation. `reviewMerge(id)` strictly prepares resolution
+drafts before capturing the complete result inventory. It reports omissions relative to
+both retained parents and the clean entries. Acknowledgment accepts only the immutable
+review issued by that coordinator, with no intervening edits. Native acknowledgment
+revalidates the inventory; its current receipt and exact acknowledged entries must match
+before the coordinator returns consent. Completion snapshots metadata at invocation and
+requires the current native receipt and no pending drafts, including after restart.
+Edits during an admitted native action remain separate from the approved work.
+The production shell delegates to the checked managed working copy, which supplies
 retained conflict evidence without flushing drafts or committing changes. Its
 `openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
 base, ours and theirs stages are present, same-path regular text and the working bytes

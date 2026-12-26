@@ -124,7 +124,6 @@ function FrontmatterRows({
   const keys = Object.keys(values)
   return (
     <div className="flex flex-col gap-1">
-      {}
       <div role="group" aria-label="Properties" className="-mx-2 flex flex-col">
         {frontmatterRows(schema, keys).map((field) => {
           const value = values[field.key]

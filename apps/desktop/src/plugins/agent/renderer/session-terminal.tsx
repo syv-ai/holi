@@ -489,7 +489,6 @@ export function SessionTerminal({
       data-session-terminal={terminalId}
       className={cn('relative min-h-0 flex-1', !visible && 'hidden')}
     >
-      {}
       <div ref={mountRef} className="text-foreground absolute inset-x-4 inset-y-3" />
     </div>
   )

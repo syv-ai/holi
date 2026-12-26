@@ -136,7 +136,6 @@ export function ShortcutsDialog() {
           </DialogDescription>
         </DialogHeader>
 
-        {}
         <Command shouldFilter={false} label="Search keyboard shortcuts">
           <CommandInput
             ref={searchRef}

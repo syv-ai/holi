@@ -129,10 +129,7 @@ export function MemoryList(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       {types.map((type) => (
         <section key={type} aria-label={type} className="flex flex-col gap-2">
-          <h2 className="type-eyebrow">
-            {}
-            {type.charAt(0).toUpperCase() + type.slice(1)}
-          </h2>
+          <h2 className="type-eyebrow">{type.charAt(0).toUpperCase() + type.slice(1)}</h2>
           <ul className="flex flex-col gap-1">
             {(byType.get(type) ?? [])
               .sort((a, b) => a.title.localeCompare(b.title))

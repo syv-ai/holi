@@ -21,7 +21,6 @@ export function MobileHeader({
   const TitleBarItem = itemVisible ? titleBarItem?.Component : undefined
   return (
     <div className="bg-background sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b px-3 sm:px-4">
-      {}
       <SheetTrigger asChild>
         <Button variant="ghost" size="icon-sm" aria-label="Open sidebar">
           <MenuIcon aria-hidden="true" />

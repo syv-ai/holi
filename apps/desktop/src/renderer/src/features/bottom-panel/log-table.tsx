@@ -223,7 +223,6 @@ export function LogTable<T extends LogLine>({
         bodyRow: '[&:has([aria-expanded=true])]:bg-muted/30',
       }}
     >
-      {}
       <div className="min-h-0 flex-1">
         <DataGridTableVirtual
           height="100%"

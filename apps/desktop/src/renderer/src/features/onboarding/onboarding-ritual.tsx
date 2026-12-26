@@ -196,7 +196,6 @@ export function OnboardingRitual({ mode, onDismiss, dryRun = false }: Props) {
           </div>
         </header>
 
-        {}
         <RitualSteps acts={acts} current={s.act} hidden={s.view === 'join'} />
 
         <div className="obrit-stage">
