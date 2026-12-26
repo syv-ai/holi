@@ -194,7 +194,18 @@ const interruptionReceipt = (path, theme) => {
   const launch = {
     pid: 123,
     contextIndex: 0,
-    argv: ['-f', '/owned/policy.sb', '/bin/codex', '--no-daemon', '--model', 'fixture'],
+    argv: [
+      '-f',
+      '/owned/policy.sb',
+      '/bin/codex',
+      '--no-daemon',
+      '-c',
+      'notify=["sh","-c","case \\"${HOLI_AGENT_SESSION:-}\\" in p*) ;; *) exit 0 ;; esac; case \\"$HOLI_AGENT_SESSION\\" in *[!0-9a-fp]*) exit 0 ;; esac; holi_dir=\\"${HOLI_AGENT_VAULT_ROOT:-}\\"; [ -n \\"$holi_dir\\" ] && [ -f \\"$holi_dir/.holi/vault\\" ] || exit 0; holi_env=\\"$holi_dir/.holi/state/bridge.local.env\\"; HOLI_BRIDGE_PORT=$(grep \'^HOLI_BRIDGE_PORT=\' \\"$holi_env\\" 2>/dev/null | head -n 1 | cut -d= -f2-); HOLI_BRIDGE_TOKEN=$(grep \'^HOLI_BRIDGE_TOKEN=\' \\"$holi_env\\" 2>/dev/null | head -n 1 | cut -d= -f2-); case \\"$HOLI_BRIDGE_PORT$HOLI_BRIDGE_TOKEN\\" in *[!0-9a-f]*) exit 0 ;; esac; if [ -n \\"$HOLI_BRIDGE_PORT\\" ] && [ -n \\"$HOLI_BRIDGE_TOKEN\\" ]; then printf \'%s\' \\"$1\\" | curl -s -m 2 -o /dev/null -H \'content-type: application/json\' --data-binary @- \\"http://127.0.0.1:$HOLI_BRIDGE_PORT/codex/turn-end?t=$HOLI_BRIDGE_TOKEN&session=$HOLI_AGENT_SESSION&generation=$HOLI_AGENT_GENERATION\\" >/dev/null 2>&1; fi; true","holi-notify"]',
+      '-c',
+      'tui.notifications=["approval-requested"]',
+      '--',
+      'Reply with a short fixture acknowledgement.',
+    ],
   }
   const baseline = [{ id: 'terminal', data: 'prompt' }]
   const interruptedWrites = [...baseline, { id: 'terminal', data: '\u001b' }]
@@ -296,6 +307,24 @@ for (const launchCount of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
   })
 }
 
+for (const [name, index, removed, ...options] of [
+  ['approval bypass', 8, 0, '--yolo'],
+  ['sandbox override', 8, 0, '--sandbox', 'danger-full-access'],
+  ['replaced notification command', 5, 1, 'notify=["sh","-c","true","holi-notify"]'],
+  ['replaced notification policy', 7, 1, 'approval_policy="never"'],
+  ['missing prompt separator', 8, 1],
+  ['replaced prompt', 9, 1, 'another task'],
+  ['extra argument after prompt', 10, 0, 'extra'],
+]) {
+  test(`rejects a stable Codex launch with ${name}`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery])
+      stage.launch.argv.splice(index, removed, ...options)
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
 for (const argv of [
   ['codex', '--version'],
   ['-f', '/owned/other.sb', '/bin/codex', '--no-daemon'],
@@ -308,7 +337,7 @@ for (const argv of [
   test(`rejects a stable invalid sandbox launch: ${argv.join(' ')}`, () => {
     const receipts = interruptionMatrix()
     const { held, interrupted, recovery } = receipts[0]
-    for (const stage of [held, interrupted, recovery]) stage.launch.argv = argv
+    for (const stage of [held, interrupted, recovery]) stage.launch.argv.splice(0, 4, ...argv)
     assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
   })
 }

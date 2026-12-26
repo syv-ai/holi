@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+
+const codexNotifyOverrideSha256 = '1bac04b3485b1ea6fd7ab207b12dae6f684aab4fe2c7c0e3289efea63e35720c'
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
 const stages = ['initial-a', 'rejected-b', 'rejected-restored-a', 'fresh-activation']
@@ -91,6 +94,15 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       stage.launch.argv[2]?.startsWith('/') &&
       stage.launch.argv[2].endsWith('/codex') &&
       stage.launch.argv[3] === '--no-daemon' &&
+      stage.launch.argv.length === 10 &&
+      stage.launch.argv[4] === '-c' &&
+      typeof stage.launch.argv[5] === 'string' &&
+      createHash('sha256').update(stage.launch.argv[5]).digest('hex') ===
+        codexNotifyOverrideSha256 &&
+      stage.launch.argv[6] === '-c' &&
+      stage.launch.argv[7] === 'tui.notifications=["approval-requested"]' &&
+      stage.launch.argv[8] === '--' &&
+      stage.launch.argv[9] === 'Reply with a short fixture acknowledgement.' &&
       stage.launchCount === stagesForReceipt[0]?.launchCount
     const sameIdentity = (stage) =>
       sameJson(stage.owner, owner) &&
