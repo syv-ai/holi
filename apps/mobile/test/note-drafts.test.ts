@@ -1244,6 +1244,8 @@ it('serializes read-only retained merge inspection with note draft publication',
     branch: 'main',
     nativeId: 'native',
     ...merge,
+    oursEntries: {},
+    theirsEntries: {},
     conflicts: [],
     cleanEntries: {},
     acknowledged: false,
@@ -1314,6 +1316,8 @@ async function resolutionFixture(source = '# Note\noriginal\n', incoming = utf8E
     branch: 'main',
     nativeId: 'native',
     conflicts: [conflict],
+    oursEntries: { 'note.md': conflict.ours },
+    theirsEntries: { 'note.md': conflict.theirs },
     cleanEntries: {},
     acknowledged: false,
     acknowledgmentId: null,
@@ -1494,9 +1498,10 @@ it.each(['abort', 'complete'])(
       },
     })
     const handle = await drafts.openResolution(mergeId, 'note.md')
-    handle.change('before native settlement')
-    if (action === 'abort') await drafts.abortMerge(mergeId)
-    else {
+    if (action === 'abort') {
+      handle.change('before native settlement')
+      await drafts.abortMerge(mergeId)
+    } else {
       f.inspection.acknowledged = true
       f.inspection.acknowledgmentId = 'ack'
       f.inspection.acknowledgedEntries = {}
@@ -1507,7 +1512,13 @@ it.each(['abort', 'complete'])(
     }
     expect(handle.getState().currentLFBody).toBe('typed during native settlement')
     expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\noriginal\n')
-    const reopened = await f.create().open('note.md')
+    const reopened = await createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      inspectMerge: async () => null,
+    }).open('note.md')
     expect(reopened.getState()).toMatchObject({
       currentLFBody: '# Note\noriginal\n',
       recoveredLFBodies: ['typed during native settlement'],
@@ -1518,6 +1529,58 @@ it.each(['abort', 'complete'])(
     expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('safe new edit')
   },
 )
+
+it('recovers unsaved full source over frontmatter after a cold native abort', async () => {
+  const f = await resolutionFixture('---\ntitle: original\n---\nbody')
+  const drafts = f.create()
+  const handle = await drafts.openResolution(mergeId, 'note.md')
+  handle.change('full source edit')
+  const cold = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => null,
+  })
+  const reopened = await cold.open('note.md')
+  expect(reopened.getState()).toMatchObject({
+    currentLFBody: 'body',
+    recoveredLFBodies: ['full source edit'],
+    dirty: false,
+  })
+  expect((await cold.open('note.md')).getState().editable).toBe(true)
+  f.inspection.id = 'settled'
+})
+
+it('prepares review and rejects edits made before acknowledgment even after autosave', async () => {
+  const f = await resolutionFixture()
+  const acknowledgeMerge = vi.fn(async () => {
+    throw new Error('unexpected acknowledgment')
+  })
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => f.inspection,
+    readMergeSide: async (_id, _path, side) => ({
+      present: true,
+      ...f.inspection.conflicts[0]![side],
+      bytes: utf8Encode(side === 'ours' ? '# Note\noriginal\n' : 'side'),
+    }),
+    captureMergeResult: async () => f.inspection.oursEntries,
+    acknowledgeMerge,
+  })
+  coordinators.push(drafts)
+  const handle = await drafts.openResolution(mergeId, 'note.md')
+  handle.change('review this')
+  const review = await drafts.reviewMerge(mergeId)
+  expect(await f.read()).toBe('review this')
+  handle.change('later')
+  await handle.flush()
+  await expect(drafts.acknowledgeReviewedMerge(review)).rejects.toThrow('review again')
+  expect(acknowledgeMerge).not.toHaveBeenCalled()
+})
 
 it('keeps resolution text and the retained merge after native abort refusal', async () => {
   const f = await resolutionFixture()
