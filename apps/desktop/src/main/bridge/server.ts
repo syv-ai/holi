@@ -54,7 +54,7 @@ export interface BridgeServer {
   start(port?: number): Promise<void>
   stop(): Promise<void>
   port(): number | null
-  tokenForVault(remote: string): string
+  tokenForVault(remote: string, asks?: boolean): string
   route(path: string, route: Route, remote?: string): () => void
   privateRoute(path: string, handler: PrivateRouteHandler, signal?: AbortSignal): PrivateRouteLease
 }
@@ -85,7 +85,7 @@ function commandSucceeded(commands: readonly CliCommand[], name: string, value: 
 
 export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
   const log = deps.log ?? ((msg: string) => console.log(`[bridge] ${msg}`))
-  const tokens = new Map<string, string>()
+  const tokens = new Map<string, { remote: string; asks: boolean }>()
   const vaultTokens = new Map<string, string>()
   type RouteLease = { route: Route }
   const routes = new Map<string, RouteLease>()
@@ -105,7 +105,12 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     cli: { args: [], summary: 'managed vaults' },
   }
 
-  async function runCli(remote: string, body: string, machine = false): Promise<Reply> {
+  async function runCli(
+    remote: string,
+    body: string,
+    machine: boolean,
+    asks: boolean,
+  ): Promise<Reply> {
     const cli = deps.cli!
     const form = new URLSearchParams(body)
     const argv = form.getAll('argv')
@@ -284,6 +289,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     try {
       const result = await cli.dispatch({
         door: 'cli',
+        caller: { asks, inHoliSession: !machine, cwd: form.get('cwd') },
         remote: targetRemote,
         name: request.name,
         params: request.params,
@@ -395,12 +401,20 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
       ? deps.cli !== undefined
       : scopedRoutes.get(remote)?.get(path) === lease || routes.get(path) === lease
 
-  const routeFor = (pathname: string, remote: string, machine = false): RouteLease | undefined => {
+  const routeFor = (
+    pathname: string,
+    remote: string,
+    machine: boolean,
+    asks: boolean,
+  ): RouteLease | undefined => {
     const exact = scopedRoutes.get(remote)?.get(pathname) ?? routes.get(pathname)
     if (exact !== undefined) return exact
     if (deps.cli === undefined || pathname !== CLI_PATH) return undefined
     return {
-      route: { body: 'text', handle: (remote, _query, body) => runCli(remote, body, machine) },
+      route: {
+        body: 'text',
+        handle: (remote, _query, body) => runCli(remote, body, machine, asks),
+      },
     }
   }
 
@@ -474,7 +488,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     }
 
     const queryToken = url.searchParams.get('t')
-    const vaultRemote = tokens.get(queryToken ?? '')
+    const queryVault = tokens.get(queryToken ?? '')
     const headerToken = req.headers['x-holi-cli-token']
     const machineToken = deps.cli?.machine?.token()
     const hasHeader = Object.hasOwn(req.headers, 'x-holi-cli-token')
@@ -485,20 +499,21 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
       typeof headerToken === 'string'
     const machineAuth =
       headerAllowed && /^[0-9a-f]{64}$/.test(headerToken) && headerToken === machineToken
-    const headerRemote =
+    const headerVault =
       headerAllowed && /^[0-9a-f]{32}$/.test(headerToken) ? tokens.get(headerToken) : undefined
-    if (hasHeader && !machineAuth && headerRemote === undefined) {
+    if (hasHeader && !machineAuth && headerVault === undefined) {
       req.resume()
       res.writeHead(403).end()
       return
     }
-    const remote = machineAuth ? null : hasHeader ? headerRemote : vaultRemote
-    if (remote === undefined) {
+    const vault = hasHeader ? headerVault : queryVault
+    if (!machineAuth && vault === undefined) {
       req.resume()
       res.writeHead(403).end()
       return
     }
-    const route = routeFor(url.pathname, remote ?? '', machineAuth)
+    const remote = vault?.remote ?? ''
+    const route = routeFor(url.pathname, remote, machineAuth, vault?.asks ?? machineAuth)
     if (route === undefined) {
       req.resume()
       res.writeHead(404).end()
@@ -524,13 +539,8 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     req.on('end', () => {
       void Promise.resolve()
         .then(() => {
-          if (!routeIsCurrent(url.pathname, remote ?? '', route)) return { status: 404 }
-          return route.route.handle(
-            remote ?? '',
-            new URLSearchParams(url.search),
-            body,
-            hungUp.signal,
-          )
+          if (!routeIsCurrent(url.pathname, remote, route)) return { status: 404 }
+          return route.route.handle(remote, new URLSearchParams(url.search), body, hungUp.signal)
         })
         .then((reply) => {
           if (hungUp.signal.aborted) return
@@ -548,12 +558,13 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
   }
 
   return {
-    tokenForVault(remote) {
-      let token = vaultTokens.get(remote)
+    tokenForVault(remote, asks = true) {
+      const key = `${asks}\0${remote}`
+      let token = vaultTokens.get(key)
       if (token === undefined) {
         token = randomBytes(16).toString('hex')
-        vaultTokens.set(remote, token)
-        tokens.set(token, remote)
+        vaultTokens.set(key, token)
+        tokens.set(token, { remote, asks })
       }
       return token
     },

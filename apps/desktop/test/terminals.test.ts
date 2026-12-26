@@ -104,7 +104,7 @@ describe('terminals', () => {
     expect(pty.opts.env).toMatchObject({
       TERM: 'xterm-256color',
       HOME: '/home/me',
-      PATH: '/app/bin:/usr/bin',
+      PATH: '/app/bin:/usr/bin:/app/bin/fallback',
     })
     expect(pty.opts.env.ELECTRON_RUN_AS_NODE).toBeUndefined()
   })
@@ -330,7 +330,7 @@ describe('shellEnv', () => {
       COLORTERM: 'truecolor',
       TERM_PROGRAM: 'Holi',
     })
-    expect(shellEnv({}, '/b').PATH).toBe('/b')
+    expect(shellEnv({}, '/b', 'linux').PATH).toBe('/b:/b/fallback')
   })
 
   it('drops the job Holi was started in without changing POSIX case sensitivity', () => {

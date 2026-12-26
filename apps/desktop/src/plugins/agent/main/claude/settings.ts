@@ -14,7 +14,7 @@ export type Json = Record<string, unknown>
 export const isObject = (value: unknown): value is Json =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-function settingsIn(text: string | null): Json | null {
+export function settingsIn(text: string | null): Json | null {
   if (text === null || text.trim() === '') return {}
   try {
     const parsed: unknown = JSON.parse(text)

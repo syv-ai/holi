@@ -122,12 +122,14 @@ until a person removes it, apart from the memory hook when memory is off. A rule
 retires is not removed from the local file, linked or not.
 
 With `.claude` a link out of the vault, Holi wires neither the send hook nor its `ask` rules. What
-that folder's own settings say applies. The same holds when `.claude/settings.json` and
-`.claude/settings.local.json` are both such links, also when the local one leads to another local
-file. It holds too when `settings.json` is such a link and the local file cannot be read or is not a
-JSON object, and when a real `settings.json` is damaged like that. If only the hooks folder is such a
-link, the `ask` rules are in place and the hook runs when that folder has the script. Once a real
-folder is there, the next open merges the settings and **Update skills** brings the shipped files.
+that folder's own settings say applies, and main refuses an agent's send unless they have the hook
+([ADR 0083](0083-an-agents-send-waits-for-the-question.md)). The same holds when
+`.claude/settings.json` and `.claude/settings.local.json` are both such links, also when the local
+one leads to another local file. It holds too when `settings.json` is such a link and the local file
+cannot be read or is not a JSON object, and when a real `settings.json` is damaged like that. If
+only the hooks folder is such a link, the `ask` rules are in place, and the hook runs, and an agent
+can send, when that folder has the script. Once a real folder is there, the next open merges the
+settings and **Update skills** brings the shipped files.
 
 With `.holi/state` such a link there is no seed state. A plugin turned on later does not get its
 scripts until **Update skills** runs, and an update brings back shipped files the vault deleted.

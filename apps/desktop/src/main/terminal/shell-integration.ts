@@ -10,6 +10,8 @@ export interface ShellLaunch {
 
 const USER_ZDOTDIR = 'HOLI_USER_ZDOTDIR'
 
+export const LAST_ON_PATH = 'HOLI_LAST_ON_PATH'
+
 function zshSource(file: string): string {
   return [
     `__holi_zdotdir="$ZDOTDIR"`,
@@ -21,9 +23,10 @@ function zshSource(file: string): string {
 }
 
 const ZSH_FINISH = [
+  `if [[ -n "$${LAST_ON_PATH}" ]]; then path=("\${(@)path:#$${LAST_ON_PATH}}" "$${LAST_ON_PATH}"); fi`,
   `ZDOTDIR="$${USER_ZDOTDIR}"`,
   `[[ "$ZDOTDIR" == "$HOME" ]] && unset ZDOTDIR`,
-  `unset ${USER_ZDOTDIR} __holi_zdotdir`,
+  `unset ${USER_ZDOTDIR} ${LAST_ON_PATH} __holi_zdotdir`,
 ].join('\n')
 
 const ZSH_HOOK = `
@@ -84,6 +87,13 @@ for __holi_f in ~/.bash_profile ~/.bash_login ~/.profile; do
   if [ -r "$__holi_f" ]; then . "$__holi_f"; break; fi
 done
 unset __holi_f
+if [ -n "$${LAST_ON_PATH}" ]; then
+  PATH=":$PATH:"
+  PATH=\${PATH//":$${LAST_ON_PATH}:"/:}
+  PATH="\${PATH#:}"
+  PATH="\${PATH%:}:$${LAST_ON_PATH}"
+  unset ${LAST_ON_PATH}
+fi
 __holi_osc7() {
   local s=$? LC_ALL=C p="$PWD" out="" c i n
 ${pathSetup}  for ((i = 0; i < \${#p}; i++)); do
