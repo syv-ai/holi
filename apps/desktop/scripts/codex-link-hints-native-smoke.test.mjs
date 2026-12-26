@@ -190,9 +190,10 @@ const interruptionReceipt = (path, theme, contextIndex) => {
     sessionId: 'session',
     terminalId: 'terminal',
   }
-  const native = { pid: 123, ppid: 1, pgid: 123, start: 'start-123', command: 'codex', alive: true }
+  const pid = 123 + contextIndex
+  const native = { pid, ppid: 1, pgid: pid, start: 'same-time', command: 'codex', alive: true }
   const launch = {
-    pid: 123,
+    pid,
     contextIndex,
     argv: [
       '-f',
@@ -268,6 +269,29 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   const receipts = interruptionMatrix().reverse()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
+
+test('accepts a recycled Codex PID with a later start across interruption cases', () => {
+  const receipts = interruptionMatrix()
+  const { held, interrupted, recovery } = receipts[3]
+  for (const stage of [held, interrupted, recovery]) {
+    stage.native = { ...receipts[0].held.native, start: 'later' }
+    stage.launch.pid = stage.native.pid
+  }
+  assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+})
+
+for (const padding of ['', ' ']) {
+  test(`rejects a reused Codex process generation ${padding ? 'with' : 'without'} start padding`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[3]
+    for (const stage of [held, interrupted, recovery]) {
+      stage.native = { ...receipts[0].held.native }
+      stage.native.start += padding
+      stage.launch.pid = stage.native.pid
+    }
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  })
+}
 
 for (const collision of ['context index', 'sandbox policy', 'aliased sandbox policy']) {
   test(`rejects a reused Codex ${collision} across interruption cases`, () => {
