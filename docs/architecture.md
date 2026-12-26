@@ -189,19 +189,19 @@ with opens, publication and relocation. The checked managed working copy supplie
 retained conflict evidence without flushing drafts or committing changes. Its
 `openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
 base, ours and theirs stages are present, same-path regular text and the working bytes
-match ours. It validates each immutable stage and the exact working bytes it opens before
+match ours. It checks each immutable stage and the exact working bytes before
 creating a handle. These records use the existing version-3 settings key and candidate
 publication protocol while leaving body-projection records unchanged. Resolution saves
 retain BOM and newline projection evidence, reject NUL or invalid UTF-8, and recheck the
-retained merge identity before publishing. Ordinary and resolution handles cannot replace
-or forward to one another. `prepareResolution(mergeId)` converts retained body drafts on
+merge identity before publishing. Changing draft modes retires the previous editor
+instead of forwarding edits. `prepareResolution(mergeId)` converts body drafts on
 conflict paths into complete-source records without losing their frontmatter, then
 strictly publishes live and cold drafts through the same checkpoint preparation queue.
 It verifies every conflict and rechecks merge identity and outstanding edits before
 returning, without an ordinary commit. A converted draft keeps its prior body projection
 when that projection still reproduces the saved result after the merge. Binary or
 structural conflicts, changed sources, stale merge identities, and unresolved settings
-or publication state refuse preparation; native operations remain owned until they drain.
+or publication state prevent preparation. Native operations drain before release.
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether
