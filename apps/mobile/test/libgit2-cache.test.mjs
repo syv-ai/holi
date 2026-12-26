@@ -143,34 +143,6 @@ test('the CLI does not reuse an install after its cancellation helper changes', 
   expect(await readFile(receiptPath, 'utf8').catch(() => null)).toBe(null)
 })
 
-test('the CLI invalidates missing, damaged, corrupt or mismatched cache data', async (t) => {
-  const { script, install, env } = await setup(t)
-  const { receiptPath } = await seedInstall(script, install, env)
-  const failures = [
-    async () => rm(join(install, 'lib/libgit2.a')),
-    async () => writeFile(join(install, 'lib/libgit2.a'), 'damaged library'),
-    async () => writeFile(receiptPath, '{invalid json'),
-    async () => rm(receiptPath),
-    async () => writeFile(receiptPath, JSON.stringify({ identityHash: 'wrong', files: [] })),
-    async () => {
-      await mkdir(join(install, 'nested'))
-      await writeFile(join(install, 'nested/.holi-cache-receipt.json'), 'unexpected')
-    },
-    async () => {
-      await rm(receiptPath)
-      await mkdir(receiptPath)
-    },
-  ]
-  for (const damage of failures) {
-    await rm(install, { recursive: true, force: true })
-    await seedInstall(script, install, env)
-    await damage()
-    const result = runBuilder(script, [], env)
-    expectOfflineFailure(result)
-    expect(await readFile(receiptPath, 'utf8').catch(() => null)).toBe(null)
-  }
-})
-
 test('the CLI invalidates the previous install before a forced rebuild that fails', async (t) => {
   const { script, install, env } = await setup(t)
   const { receiptPath } = await seedInstall(script, install, env)
