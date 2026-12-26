@@ -197,9 +197,11 @@ retained merge identity before publishing. Ordinary and resolution handles canno
 or forward to one another. `prepareResolution(mergeId)` converts retained body drafts on
 conflict paths into complete-source records without losing their frontmatter, then
 strictly publishes live and cold drafts through the same checkpoint preparation queue.
-It rechecks merge identity and never creates an ordinary commit. Binary or structural conflicts, changed sources, stale merge
-identities, and unresolved settings or publication state refuse preparation; native
-operations remain owned until they drain.
+It verifies every conflict and rechecks merge identity and outstanding edits before
+returning, without an ordinary commit. A converted draft keeps its prior body projection
+when that projection still reproduces the saved result after the merge. Binary or
+structural conflicts, changed sources, stale merge identities, and unresolved settings
+or publication state refuse preparation; native operations remain owned until they drain.
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether

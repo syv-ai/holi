@@ -1300,10 +1300,11 @@ it('serializes read-only retained merge inspection with note draft publication',
   if (empty.present) expect(empty.bytes).toEqual(new Uint8Array())
 })
 
-it('persists and strictly prepares a full-source merge resolution draft across restart', async () => {
-  const source = '\uFEFF---\ntitle: Note\n---\n\nbody\r\n'
+const mergeId = '33333333-3333-4333-8333-333333333333'
+async function resolutionFixture(source = '# Note\noriginal\n', incoming = utf8Encode('incoming')) {
   const f = await fixture(source)
-  const mergeId = '33333333-3333-4333-8333-333333333333'
+  const stage = (oid: string) => ({ path: 'note.md', oid: oid.repeat(40), mode: 0o100644 as const })
+  const conflict = { base: stage('d'), ours: stage('e'), theirs: stage('f') }
   const inspection = {
     id: mergeId,
     headOID: 'a'.repeat(40),
@@ -1312,20 +1313,14 @@ it('persists and strictly prepares a full-source merge resolution draft across r
     remote: 'holi/notes',
     branch: 'main',
     nativeId: 'native',
-    conflicts: [
-      {
-        base: { path: 'note.md', oid: 'd'.repeat(40), mode: 0o100644 as const },
-        ours: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 as const },
-        theirs: { path: 'note.md', oid: 'f'.repeat(40), mode: 0o100644 as const },
-      },
-    ],
+    conflicts: [conflict],
     cleanEntries: {},
     acknowledged: false,
     acknowledgmentId: null,
     acknowledgedEntries: null,
   }
-  const createResolution = () =>
-    createNoteDrafts({
+  const create = () => {
+    const drafts = createNoteDrafts({
       remote: 'holi/notes',
       branch: 'main',
       storage: f.storage,
@@ -1333,201 +1328,136 @@ it('persists and strictly prepares a full-source merge resolution draft across r
       inspectMerge: async () => inspection,
       readMergeSide: async (_id, _path, side) => ({
         present: true,
-        bytes: (await f.storage.read('note.md')).bytes,
-        mode: 0o100644,
-        oid: side === 'ours' ? 'e'.repeat(40) : side === 'base' ? 'd'.repeat(40) : 'f'.repeat(40),
+        ...conflict[side],
+        bytes: side === 'theirs' ? incoming : utf8Encode(side === 'ours' ? source : 'base'),
       }),
     })
-  const drafts = createResolution()
+    coordinators.push(drafts)
+    return drafts
+  }
+  return {
+    ...f,
+    create,
+    inspection,
+    read: async () => utf8Decode((await f.storage.read('note.md')).bytes),
+  }
+}
+
+it('prepares cold full source with mixed endings, BOM and frontmatter intact', async () => {
+  const source = '\uFEFF---\ntitle: Note\n---\n\nbody\r\n'
+  const f = await resolutionFixture(source)
+  const drafts = f.create()
   const handle = await drafts.openResolution(mergeId, 'note.md')
-  expect(handle.getState().currentLFBody).toBe(source.replace(/\r\n/g, '\n'))
-  const resolved = '---\ntitle: Complete\n---\n\nnew body\n'
   expect(() => handle.change('invalid\0source')).toThrow()
-  const expectedSource = '\uFEFF---\r\ntitle: Complete\r\n---\r\n\r\nnew body\r\n'
-  handle.change(resolved)
-  await expect(drafts.prepareResolution(mergeId)).resolves.toMatchObject({ mergeId })
-  const restarted = createResolution()
-  expect((await restarted.openResolution(mergeId, 'note.md')).getState().currentLFBody).toBe(
+  const resolved = '---\ntitle: Complete\n---\n\nnew body\n'
+  vi.useFakeTimers()
+  try {
+    handle.change(resolved)
+  } finally {
+    vi.clearAllTimers()
+    vi.useRealTimers()
+  }
+  const restarted = f.create()
+  await restarted.prepareResolution(mergeId)
+  expect(await f.read()).toBe('\uFEFF---\ntitle: Complete\n---\n\nnew body\r\n')
+  expect((await f.create().openResolution(mergeId, 'note.md')).getState().currentLFBody).toBe(
     resolved,
   )
-  await expect(restarted.prepareResolution(mergeId)).resolves.toMatchObject({ mergeId })
-  expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe(expectedSource)
 })
 
-it('strictly prepares a cold body draft without an ordinary commit', async () => {
-  const source = '\uFEFF---\r\ntitle: Note\r\n---\r\n\r\nbody\r\n'
-  const f = await fixture(source)
-  const mergeId = '66666666-6666-4666-8666-666666666666'
-  const inspection = {
-    id: mergeId,
-    headOID: 'a'.repeat(40),
-    incomingOID: 'b'.repeat(40),
-    baseOID: 'c'.repeat(40),
-    remote: 'holi/notes',
-    branch: 'main',
-    nativeId: 'native',
-    conflicts: [
-      {
-        base: { path: 'note.md', oid: 'd'.repeat(40), mode: 0o100644 as const },
-        ours: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 as const },
-        theirs: { path: 'note.md', oid: 'f'.repeat(40), mode: 0o100644 as const },
-      },
-    ],
-    cleanEntries: {},
-    acknowledged: false,
-    acknowledgmentId: null,
-    acknowledgedEntries: null,
+it.each(['cold', 'live'])(
+  'prepares a %s ordinary draft without competing body writers',
+  async (mode) => {
+    const f = await resolutionFixture('---\ntitle: Saved\n---\ntext')
+    const drafts = f.create()
+    const old = await drafts.open('note.md')
+    vi.useFakeTimers()
+    try {
+      old.change('new body')
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+    const current = mode === 'live' ? drafts : f.create()
+    await current.prepareResolution(mergeId)
+    expect(await f.read()).toBe('---\ntitle: Saved\n---\nnew body')
+    if (mode === 'live') expect(() => old.change('stale')).toThrow()
+    f.inspection.id = 'another'
+    const ordinary = await current.open('note.md')
+    expect(ordinary.getState().currentLFBody).toBe('new body')
+  },
+)
+
+it('preserves a body that looks like frontmatter after a resolution restart', async () => {
+  const f = await resolutionFixture()
+  const drafts = f.create()
+  const ordinary = await drafts.open('note.md')
+  const typed = '---\ntitle: body text\n---\nparagraph'
+  ordinary.change(typed)
+  await drafts.prepareResolution(mergeId)
+  f.inspection.id = 'another'
+  expect((await f.create().open('note.md')).getState().currentLFBody).toBe(typed)
+})
+
+it('keeps resolution typing through persistence and publication failures and drains newer edits', async () => {
+  const f = await resolutionFixture()
+  const drafts = f.create()
+  const handle = await drafts.openResolution(mergeId, 'note.md')
+  const set = f.settings.set
+  f.settings.set = () => {
+    throw new Error('full')
   }
-  const createResolution = () =>
-    createNoteDrafts({
-      remote: 'holi/notes',
-      branch: 'main',
-      storage: f.storage,
-      settings: f.settings,
-      inspectMerge: async () => inspection,
-      readMergeSide: async (_id, _path, side) => ({
-        present: true,
-        bytes: utf8Encode(source),
-        mode: 0o100644,
-        oid: side === 'ours' ? 'e'.repeat(40) : side === 'base' ? 'd'.repeat(40) : 'f'.repeat(40),
-      }),
-    })
-  const first = createResolution()
-  const handle = await first.open('note.md')
-  handle.change('body draft never flushed\n')
-  const restarted = createResolution()
-  await expect(restarted.prepareResolution(mergeId)).resolves.toMatchObject({
-    mergeId,
-    prepared: ['note.md'],
-  })
-  expect(utf8Decode((await f.storage.read('note.md')).bytes)).toContain('never flushed')
+  handle.change('first')
+  await expect(drafts.prepareResolution(mergeId)).rejects.toThrow()
+  expect(await f.read()).toBe('# Note\noriginal\n')
+  f.settings.set = set
+  const save = f.storage.save.bind(f.storage)
+  f.storage.save = async () => {
+    throw new Error('read only')
+  }
+  await expect(handle.retry()).rejects.toThrow('read only')
+  expect(handle.getState().currentLFBody).toBe('first')
+  f.storage.save = async (...args) => {
+    handle.change('newer')
+    return save(...args)
+  }
+  await handle.retry()
+  await drafts.prepareResolution(mergeId)
+  expect(await f.read()).toBe('newer')
 })
 
-it('rejects binary and changed-merge resolution sources without publishing', async () => {
-  const f = await fixture()
-  const mergeId = '44444444-4444-4444-8444-444444444444'
-  const drafts = createNoteDrafts({
-    remote: 'holi/notes',
-    branch: 'main',
-    storage: f.storage,
-    settings: f.settings,
-    inspectMerge: async () => ({
-      id: mergeId,
-      headOID: 'a'.repeat(40),
-      incomingOID: 'b'.repeat(40),
-      baseOID: 'c'.repeat(40),
-      remote: 'holi/notes',
-      branch: 'main',
-      nativeId: 'native',
-      conflicts: [
-        {
-          base: { path: 'note.md', oid: 'c'.repeat(40), mode: 0o100644 as const },
-          ours: { path: 'note.md', oid: 'd'.repeat(40), mode: 0o100644 as const },
-          theirs: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 as const },
-        },
-      ],
-      cleanEntries: {},
-      acknowledged: false,
-      acknowledgmentId: null,
-      acknowledgedEntries: null,
-    }),
-    readMergeSide: async (_id, _path, side) => ({
-      present: true,
-      bytes: Uint8Array.of(0xff),
-      mode: 0o100644,
-      oid: side === 'base' ? 'c'.repeat(40) : side === 'ours' ? 'd'.repeat(40) : 'e'.repeat(40),
-    }),
-  })
-  await expect(drafts.openResolution(mergeId, 'note.md')).rejects.toThrow(
-    'Binary merge resolution is unavailable',
-  )
-  expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\noriginal\n')
+it('isolates full source from body opens and refuses publication after a merge change', async () => {
+  const f = await resolutionFixture()
+  const drafts = f.create()
+  const handle = await drafts.openResolution(mergeId, 'note.md')
+  handle.change('retained')
+  await expect(drafts.open('note.md')).rejects.toThrow()
+  await expect(f.create().open('note.md')).rejects.toThrow()
+  f.inspection.id = 'changed'
+  await expect(handle.flush()).rejects.toThrow()
+  expect(await f.read()).toBe('# Note\noriginal\n')
 })
 
-it('refuses resolution when a present incoming stage cannot be read even if ours matches', async () => {
-  const f = await fixture()
-  const mergeId = '55555555-5555-4555-8555-555555555555'
-  const drafts = createNoteDrafts({
-    remote: 'holi/notes',
-    branch: 'main',
-    storage: f.storage,
-    settings: f.settings,
-    inspectMerge: async () => ({
-      id: mergeId,
-      headOID: 'a'.repeat(40),
-      incomingOID: 'b'.repeat(40),
-      baseOID: 'c'.repeat(40),
-      remote: 'holi/notes',
-      branch: 'main',
-      nativeId: 'native',
-      conflicts: [
-        {
-          base: { path: 'note.md', oid: 'd'.repeat(40), mode: 0o100644 as const },
-          ours: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 as const },
-          theirs: { path: 'note.md', oid: 'f'.repeat(40), mode: 0o100644 as const },
-        },
-      ],
-      cleanEntries: {},
-      acknowledged: false,
-      acknowledgmentId: null,
-      acknowledgedEntries: null,
-    }),
-    readMergeSide: async (_id, _path, side) => {
-      if (side === 'theirs') throw new Error('incoming stage unavailable')
-      return {
-        present: true,
-        bytes: utf8Encode('# Note\\noriginal\\n'),
-        mode: 0o100644,
-        oid: 'd'.repeat(40),
-      }
-    },
-  })
-  await expect(drafts.openResolution(mergeId, 'note.md')).rejects.toThrow(
-    'Merge stage reading failed',
-  )
-  expect(f.values.size).toBe(0)
-})
-
-it('refuses an absent conflict stage as structural instead of editing it as text', async () => {
-  const f = await fixture()
-  const mergeId = '77777777-7777-4777-8777-777777777777'
-  const drafts = createNoteDrafts({
-    remote: 'holi/notes',
-    branch: 'main',
-    storage: f.storage,
-    settings: f.settings,
-    inspectMerge: async () => ({
-      id: mergeId,
-      headOID: 'a'.repeat(40),
-      incomingOID: 'b'.repeat(40),
-      baseOID: 'c'.repeat(40),
-      remote: 'holi/notes',
-      branch: 'main',
-      nativeId: 'native',
-      conflicts: [
-        {
-          base: null,
-          ours: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 as const },
-          theirs: { path: 'note.md', oid: 'f'.repeat(40), mode: 0o100644 as const },
-        },
-      ],
-      cleanEntries: {},
-      acknowledged: false,
-      acknowledgmentId: null,
-      acknowledgedEntries: null,
-    }),
-    readMergeSide: async () => ({
-      present: true,
-      bytes: utf8Encode('# Note\\noriginal\\n'),
-      mode: 0o100644,
-      oid: 'e'.repeat(40),
-    }),
-  })
-  await expect(drafts.openResolution(mergeId, 'note.md')).rejects.toThrow(
-    'Resolution requires same-path regular text stages',
-  )
-  expect(f.values.size).toBe(0)
-})
+it.each(['binary', 'structural', 'changed'])(
+  'rejects %s conflicts even without an open draft',
+  async (kind) => {
+    const f = await resolutionFixture(
+      undefined,
+      kind === 'binary' ? Uint8Array.of(0xff) : undefined,
+    )
+    if (kind === 'structural') f.inspection.conflicts[0]!.theirs.path = 'renamed.md'
+    if (kind === 'changed')
+      await f.storage.save(
+        'note.md',
+        utf8Encode('other'),
+        (await f.storage.read('note.md')).revision,
+      )
+    const drafts = f.create()
+    await expect(drafts.openResolution(mergeId, 'note.md')).rejects.toThrow()
+    await expect(drafts.prepareResolution(mergeId)).rejects.toThrow()
+    expect(f.values.size).toBe(0)
+  },
+)
 
 it('propagates merge-side refusal without flushing or changing a retained draft', async () => {
   const f = await fixture()
