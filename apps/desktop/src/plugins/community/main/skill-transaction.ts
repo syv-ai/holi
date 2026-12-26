@@ -254,8 +254,9 @@ async function snapshotSource(
     if (!info.isFile()) return null
     const at = slashRelative(rootReal, path)
     const text = linkTexts.get(at)
-    if (!text || info.size !== text.length) return null
-    if (!(await readBounded(path, text.length)).equals(text)) return null
+    if (!text) return null
+    if (info.size !== text.length || !(await readBounded(path, text.length)).equals(text))
+      fail(`skill source differs from authenticated metadata: ${source}/${at}`)
     if (seen.has(at)) fail(`skill source symlink cycle: ${at}`)
     seen.add(at)
     return posix.normalize(posix.join(posix.dirname(at), text.toString('utf8')))
@@ -267,6 +268,8 @@ async function snapshotSource(
       const component = join(rootReal, ...parts.slice(0, index))
       const info = await lstat(component).catch(() => null)
       if (!info) break
+      const canonical = await realpath(component)
+      if (!inside(rootReal, canonical)) fail(`skill source escapes plugin: ${source}/${target}`)
       const linked = await placeholderTarget(component, info, seen)
       if (linked !== null)
         return resolvePlaceholders([linked, ...parts.slice(index)].join('/'), seen)

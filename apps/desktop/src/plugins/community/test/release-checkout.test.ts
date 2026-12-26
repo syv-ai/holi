@@ -302,6 +302,16 @@ describe('a release checkout without symlinks (Windows by default, or core.symli
     await expect(lstat(join(f.vault, pluginPinPath('demo')))).rejects.toThrow()
   })
 
+  it('refuses a link placeholder replaced by its target file contents', async () => {
+    const f = await symlinkRelease(false)
+    await writeFile(
+      join(f.releaseDir, 'skills/demo/template.md'),
+      await readFile(join(f.releaseDir, 'shared/template.md')),
+    )
+    await expect(f.pinPublication()).rejects.toThrow(/differs from authenticated metadata/)
+    await expect(lstat(join(f.vault, pluginPinPath('demo')))).rejects.toThrow()
+  })
+
   it.each([
     {
       change: 'a file under a linked directory edited',
