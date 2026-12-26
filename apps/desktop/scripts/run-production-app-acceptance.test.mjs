@@ -13,6 +13,9 @@ const requestedConsentVaults = {
   beta: { remote: 'holi-production/beta', clone: '/owned/beta' },
 }
 
+const consentRequest = { ...requestedConsentVaults, port: 42143 }
+const pausedPid = 4201
+
 function setupReceipt(overrides = {}) {
   const receipts = Object.entries(requestedConsentVaults).map(([label, vault]) => ({
     label,
@@ -22,8 +25,10 @@ function setupReceipt(overrides = {}) {
     decisions: [{ kind: 'native-api-key-consent', approved: true }],
   }))
   return {
+    policy: pausedPid,
     status: 0,
     stdout: JSON.stringify({
+      endpoint: 'http://127.0.0.1:42143',
       outcome: 'complete',
       consentTraffic: 'none',
       consentRequestCount: 0,
@@ -38,14 +43,28 @@ afterEach(async () =>
 
 test('validates exactly the requested Claude consent receipts', () => {
   const setup = setupReceipt()
-  assert.deepEqual(
-    validateProductionClaudeSetupReceipt(setup, requestedConsentVaults),
-    JSON.parse(setup.stdout),
-  )
+  const { endpoint, ...expected } = JSON.parse(setup.stdout)
+  assert.deepEqual(validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid), expected)
+})
+
+test('rejects Claude consent outside the paused production process', () => {
+  for (const policy of [undefined, 4202, '4201'])
+    assert.throws(
+      () =>
+        validateProductionClaudeSetupReceipt(
+          { ...setupReceipt(), policy },
+          consentRequest,
+          pausedPid,
+        ),
+      /receipt was not valid/,
+    )
 })
 
 test('rejects stale, mislabelled and non-boolean Claude consent evidence', () => {
   const malformed = [
+    (receipt) => delete receipt.endpoint,
+    (receipt) => (receipt.endpoint = 'http://127.0.0.1:42144'),
+    (receipt) => (receipt.endpoint = 'http://localhost:42143'),
     (receipt) => (receipt.consentTraffic = 'observed'),
     (receipt) => (receipt.consentRequestCount = 1),
     (receipt) => receipt.receipts.pop(),
@@ -63,7 +82,7 @@ test('rejects stale, mislabelled and non-boolean Claude consent evidence', () =>
     mutate(parsed)
     setup.stdout = JSON.stringify(parsed)
     assert.throws(
-      () => validateProductionClaudeSetupReceipt(setup, requestedConsentVaults),
+      () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
       /receipt was not valid/,
     )
   }
@@ -74,7 +93,8 @@ test('preserves Claude setup process, size and single-line checks', () => {
     () =>
       validateProductionClaudeSetupReceipt(
         { ...setupReceipt(), status: 1 },
-        requestedConsentVaults,
+        consentRequest,
+        pausedPid,
       ),
     /setup failed/,
   )
@@ -82,7 +102,8 @@ test('preserves Claude setup process, size and single-line checks', () => {
     () =>
       validateProductionClaudeSetupReceipt(
         { ...setupReceipt(), stdout: 'x'.repeat(32769) },
-        requestedConsentVaults,
+        consentRequest,
+        pausedPid,
       ),
     /setup failed/,
   )
@@ -90,7 +111,8 @@ test('preserves Claude setup process, size and single-line checks', () => {
     () =>
       validateProductionClaudeSetupReceipt(
         { ...setupReceipt(), stdout: `${setupReceipt().stdout}\n${setupReceipt().stdout}` },
-        requestedConsentVaults,
+        consentRequest,
+        pausedPid,
       ),
     /invalid receipt/,
   )
