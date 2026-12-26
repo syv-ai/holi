@@ -166,6 +166,16 @@ test('requires one native launch receipt each for containment and the supervisor
   }
 })
 
+for (const kind of ['foreground-supervisor', 'version', 'setup-consent']) {
+  test(`rejects a native launch of ${kind} before containment`, () => {
+    const evidence = report()
+    const { native } = evidence.owners[0].diagnostics
+    if (kind === 'foreground-supervisor') native.reverse()
+    else native.unshift({ kind, receipt: { drained: true } })
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  })
+}
+
 test('requires explicit drainage without failure for every native launch including optional setup', () => {
   const evidence = report()
   const { native } = evidence.owners[0].diagnostics

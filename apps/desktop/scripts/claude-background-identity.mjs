@@ -103,6 +103,8 @@ export function assertClaudeBackgroundIdentity(report) {
     throw new Error('Incomplete Claude worker cleanup diagnostics')
   const launches = diagnostics.native
   if (!Array.isArray(launches)) throw new Error('Missing native Claude launches')
+  if (launches[0]?.kind !== 'containment')
+    throw new Error('Claude containment must precede all other native launches')
   for (const launch of launches) {
     if (
       typeof launch?.kind !== 'string' ||
