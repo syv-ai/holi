@@ -24,6 +24,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const owner = stagesForReceipt[0]?.owner
     const native = stagesForReceipt[0]?.native
     const launch = stagesForReceipt[0]?.launch
+    const modelIndex = Array.isArray(launch?.argv) ? launch.argv.indexOf('--model') : -1
     const validNative = (identity) =>
       Number.isSafeInteger(identity?.pid) &&
       identity.pid > 1 &&
@@ -65,8 +66,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       Number.isSafeInteger(stage.launch?.contextIndex) &&
       stage.launch.contextIndex >= 0 &&
       Array.isArray(stage.launch?.argv) &&
-      stage.launch.argv.includes('--model') &&
-      stage.launch.argv.every((arg) => typeof arg === 'string') &&
+      stage.launch.argv.every((arg) => typeof arg === 'string' && !arg.startsWith('--model=')) &&
       stage.launchCount === stagesForReceipt[0]?.launchCount
     const sameIdentity = (stage) =>
       sameJson(stage.owner, owner) &&
@@ -105,7 +105,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !validNative(native) ||
       !Number.isSafeInteger(launch?.pid) ||
       launch.pid !== native.pid ||
-      !Array.isArray(launch?.argv) ||
+      modelIndex < 0 ||
+      launch.argv[modelIndex + 1] !== 'openai/fixture-model' ||
+      launch.argv.lastIndexOf('--model') !== modelIndex ||
       !Number.isSafeInteger(launch?.contextIndex) ||
       !Number.isSafeInteger(stagesForReceipt[0]?.launchCount) ||
       stagesForReceipt[0].launchCount < 1 ||

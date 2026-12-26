@@ -126,7 +126,19 @@ const interruptionReceipt = (path, theme) => {
     terminalId: 'terminal',
   }
   const native = { pid: 123, ppid: 1, pgid: 123, start: 'start-123', command: 'pi', alive: true }
-  const launch = { pid: 123, contextIndex: 0, argv: ['pi', '--model', 'fixture'] }
+  const launch = {
+    pid: 123,
+    contextIndex: 0,
+    argv: [
+      '-f',
+      '/fixture/policy.sb',
+      'pi',
+      '--model',
+      'openai/fixture-model',
+      '--models',
+      'openai/fixture-model,openai/fixture-model-two',
+    ],
+  }
   const baseline = [{ id: 'terminal', data: 'prompt' }]
   const interruptedWrites = [...baseline, { id: 'terminal', data: '\u001b' }]
   const stage = (stream, requestCount, writes, recognized) => ({
@@ -196,12 +208,21 @@ for (const count of [0, -1]) {
   })
 }
 
-test('rejects a non-model launch retained throughout interruption', () => {
-  const receipts = interruptionMatrix()
-  const { held, interrupted, recovery } = receipts[0]
-  for (const stage of [held, interrupted, recovery]) stage.launch.argv = ['pi', '--version']
-  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
-})
+for (const args of [
+  ['--version'],
+  ['--model'],
+  ['--model', 'openai/fixture-model-two'],
+  ['--model', 'openai/fixture-model', '--model', 'other'],
+  ['--model', 'other', '--model', 'openai/fixture-model'],
+  ['--model', 'openai/fixture-model', '--model=other'],
+]) {
+  test(`rejects interruption with invalid Pi model selection: ${args.join(' ')}`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery]) stage.launch.argv = ['pi', ...args]
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
 
 test('rejects interruption evidence that could mistake completion or stale recovery for success', () => {
   const cases = [
