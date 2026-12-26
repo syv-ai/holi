@@ -76,6 +76,17 @@ export function assertClaudeBackgroundIdentity(report) {
     !owners.some((owner) => owner?.pid === resumed.pid)
   )
     throw new Error('Native Claude conversation or job/worker ownership proof is incomplete')
+  const submissions = observations.filter(
+    (entry) => entry?.event === 'UserPromptSubmit' && entry.prompt === 'HOLI_942_OWNED_INPUT',
+  )
+  if (
+    submissions.length === 0 ||
+    submissions.some(
+      (entry) =>
+        entry.pid !== worker.pid || entry.job !== job || entry.sessionId !== conversationId,
+    )
+  )
+    throw new Error('Native Claude input ownership proof is missing or contradictory')
   const owner = report.owners?.[0]
   const diagnostics = owner?.diagnostics
   if (

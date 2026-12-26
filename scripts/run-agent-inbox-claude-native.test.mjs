@@ -41,6 +41,13 @@ const report = () => ({
     identities: [
       { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4322 },
       { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4321 },
+      {
+        event: 'UserPromptSubmit',
+        prompt: 'HOLI_942_OWNED_INPUT',
+        job: 'a1b2c3d4',
+        sessionId: conversationId,
+        pid: 4321,
+      },
     ],
   },
 })
@@ -231,6 +238,34 @@ test('requires a single SessionStart matching the initial worker, job and conver
   ]) {
     const evidence = report()
     Object.assign(evidence.context.identities[1], mismatch)
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
+})
+
+test('requires the exact Claude input marker in a prompt submission', () => {
+  const evidence = report()
+  const observations = evidence.context.identities
+  const submission = observations.pop()
+  assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  observations.push(
+    { ...submission, event: 'SessionStart' },
+    { ...submission, prompt: submission.prompt + ' extra' },
+  )
+  assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+})
+
+test('only the original Claude worker, job and conversation may receive the marker', () => {
+  for (const mismatch of [
+    { pid: 4322 },
+    { job: 'ffffffff' },
+    { sessionId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' },
+  ]) {
+    const evidence = report()
+    const observations = evidence.context.identities
+    const other = { ...observations.at(-1), ...mismatch }
+    observations.push({ ...other, prompt: 'control' })
+    assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+    observations.push(other)
     assert.throws(() => assertClaudeBackgroundIdentity(evidence))
   }
 })
