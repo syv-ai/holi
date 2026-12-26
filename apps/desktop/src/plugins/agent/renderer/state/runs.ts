@@ -1,7 +1,6 @@
 import { atom } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
-import { toast } from 'sonner'
-import { activeRemoteAtom } from '@/plugin-api'
+import { activeRemoteAtom, toast } from '@/plugin-api'
 import { agentCap } from '../agent-cap'
 import { reviewTurnAtom, turnReviewOpenAtom, type Turn, type TurnFile } from './turns'
 

@@ -238,7 +238,7 @@ const raised = (text: RegExp) =>
   waitFor(() => {
     const call = toastError.mock.calls.find(([message]) => text.test(String(message)))
     expect(call).toBeDefined()
-    return call![1] as { action?: { onClick: () => void } } | undefined
+    return call![1] as { action?: { onClick: (event: object) => void } } | undefined
   })
 
 let store: ReturnType<typeof createStore>
@@ -1471,7 +1471,7 @@ describe('the calendar view', () => {
     expect(screen.queryByText('Wrong live workshop')).not.toBeInTheDocument()
 
     agendaMock.mockResolvedValue(sharedFrom('Current workshop'))
-    act(() => failure?.action?.onClick())
+    act(() => failure?.action?.onClick({}))
     await waitFor(() => expect(agendaMock).toHaveBeenCalled())
     expect(screen.queryByText('Current workshop')).not.toBeInTheDocument()
 
@@ -3040,6 +3040,26 @@ describe('the calendar view', () => {
     await user.click(screen.getByRole('button', { name: 'Add event' }))
     await raised(/Google said no/)
     expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Standup')
+  })
+
+  test('closing the event card closes the error about its fields', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <Toaster />
+        <CalendarView />
+      </>,
+    )
+    await screen.findAllByText('Focus block')
+    await user.click(screen.getByRole('button', { name: 'New event' }))
+    await user.click(await screen.findByRole('button', { name: 'Add event' }))
+    await waitFor(() =>
+      expect(document.querySelector('[data-sonner-toast][data-type=error]')).not.toBeNull(),
+    )
+    await user.click(screen.getByRole('textbox', { name: 'Title' }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New event' })).toBeNull())
+    await waitFor(() => expect(document.querySelector('[data-sonner-toast]')).toBeNull())
   })
 
   test('a failed load keeps its Retry toast available after another failed attempt', async () => {

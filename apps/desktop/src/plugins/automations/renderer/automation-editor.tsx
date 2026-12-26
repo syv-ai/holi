@@ -5,8 +5,7 @@
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { ChevronDown, Ellipsis, Play, Plus, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
-import { activeRemoteAtom, cn } from '@/plugin-api'
+import { activeRemoteAtom, cn, toast } from '@/plugin-api'
 import {
   cronOfTrigger,
   isWholeIdentifier,

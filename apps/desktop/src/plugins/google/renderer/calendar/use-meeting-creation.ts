@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { googleCap } from '../google-cap'
-import { toast } from 'sonner'
+import { toast } from '@/plugin-api'
 import { messageOf } from '../google-errors'
 
 type MeetingInput = Parameters<typeof googleCap.createMeeting>[1]

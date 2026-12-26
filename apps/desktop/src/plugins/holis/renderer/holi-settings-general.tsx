@@ -1,7 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
-import { activeRemoteAtom, useKeptEdit, type KeptEdit } from '@/plugin-api'
+import { activeRemoteAtom, toast, useKeptEdit, type KeptEdit } from '@/plugin-api'
 import {
   DEFAULT_HOLI_COLOUR,
   HOLI_COLOURS,
