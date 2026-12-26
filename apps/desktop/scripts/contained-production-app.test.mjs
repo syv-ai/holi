@@ -27,6 +27,8 @@ async function launchFixture(
     probeFailure,
     receiptResetError,
     applicationOutput,
+    corruptProbe,
+    corruptReceipt,
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'holi-contained-launch-'))
@@ -101,7 +103,7 @@ async function launchFixture(
                 role: 'grandchild',
                 pid: child.pid + 2,
                 ppid: child.pid + 1,
-                denials,
+                denials: structuredClone(denials),
               }
               const result = {
                 role: 'child',
@@ -111,7 +113,9 @@ async function launchFixture(
                 grandchild,
               }
               request = { nonce, port: Number(port), result }
-              return { status: 0, stdout: JSON.stringify(result) }
+              const probeResult = structuredClone(result)
+              corruptProbe?.(probeResult)
+              return { status: 0, stdout: JSON.stringify(probeResult) }
             },
           }
         },
@@ -138,9 +142,11 @@ async function launchFixture(
         })
       }
       for (const receipt of [request.result, request.result.grandchild]) {
+        const reportedReceipt = structuredClone(receipt)
+        corruptReceipt?.(reportedReceipt, receipt.role)
         await new Promise((resolve, reject) => {
           const socket = connect(request.port, '127.0.0.1', () => {
-            socket.end(JSON.stringify({ ...receipt, nonce: request.nonce }))
+            socket.end(JSON.stringify({ ...reportedReceipt, nonce: request.nonce }))
           })
           t.after(() => socket.destroy())
           socket.setTimeout(1000, () => socket.destroy(new Error('receipt exchange timed out')))
@@ -268,6 +274,44 @@ test(
     assertStoppedBeforeDetach(fixture.effects)
   },
 )
+
+for (const source of ['probe', 'receipt']) {
+  for (const role of ['child', 'grandchild']) {
+    for (const corruption of ['duplicate', 'wrong host', 'wrong port']) {
+      test(
+        `refuses ${source} ${role} ${corruption} denials before resume and drains`,
+        nativeGate,
+        async (t) => {
+          const corrupt = (item) => {
+            const denial = item.denials[0]
+            item.denials[1] =
+              corruption === 'duplicate'
+                ? { ...denial }
+                : corruption === 'wrong host'
+                  ? { ...denial, host: '198.51.100.1' }
+                  : { ...item.denials[1], port: 81 }
+          }
+          const fixture = await launchFixture(t, {
+            ...(source === 'probe'
+              ? {
+                  corruptProbe(result) {
+                    corrupt(role === 'child' ? result : result.grandchild)
+                  },
+                }
+              : {
+                  corruptReceipt(receipt, receiptRole) {
+                    if (receiptRole === role) corrupt(receipt)
+                  },
+                }),
+          })
+          await assert.rejects(fixture.launch(), /containment proof invalid/)
+          assert.equal(fixture.effects.includes('persist'), false)
+          assertStoppedBeforeDetach(fixture.effects)
+        },
+      )
+    }
+  }
+}
 
 test('resumes the entry only after a correlated proof is persisted', nativeGate, async (t) => {
   let saved
