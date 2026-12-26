@@ -21,6 +21,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
   const policies = new Set()
   const generations = new Set()
+  const userThreads = new Set()
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
   for (const receipt of receipts) {
@@ -191,6 +192,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const generation = `${native.pid}:${native.start.trim()}`
     if (generations.has(generation)) throw new Error(`Reused Codex process generation for ${key}`)
     generations.add(generation)
+    const thread = receipt.held.stream.threadId.trim().toLowerCase()
+    if (userThreads.has(thread)) throw new Error(`Reused Codex user thread for ${key}`)
+    userThreads.add(thread)
     const policy = posix.normalize(launch.argv[1])
     if (policies.has(policy)) throw new Error(`Reused Codex interruption policy for ${key}`)
     policies.add(policy)
