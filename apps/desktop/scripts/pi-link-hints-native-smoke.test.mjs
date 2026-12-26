@@ -132,11 +132,25 @@ const interruptionReceipt = (path, theme) => {
     argv: [
       '-f',
       '/fixture/policy.sb',
-      'pi',
+      '/fixture/unpacked/dist/bundle/cli.js',
       '--model',
       'openai/fixture-model',
       '--models',
       'openai/fixture-model,openai/fixture-model-two',
+      '--no-tools',
+      '--no-extensions',
+      '--no-skills',
+      '--no-prompt-templates',
+      '--no-context-files',
+      '--no-mcp',
+      '--session-dir',
+      '/fixture/sessions',
+      '--session-id',
+      '2271fa01-b29a-4d9e-a412-be4ec1ff7504',
+      '--append-system-prompt',
+      'scratchpad guidance',
+      '--',
+      `Held initial ${path}-${theme}`,
     ],
   }
   const baseline = [{ id: 'terminal', data: 'prompt' }]
@@ -236,7 +250,28 @@ for (const args of [
   test(`rejects interruption with invalid Pi model selection: ${args.join(' ')}`, () => {
     const receipts = interruptionMatrix()
     const { held, interrupted, recovery } = receipts[0]
-    for (const stage of [held, interrupted, recovery]) stage.launch.argv = ['pi', ...args]
+    for (const stage of [held, interrupted, recovery]) stage.launch.argv.splice(3, 2, ...args)
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
+for (const [name, index, removed, ...options] of [
+  ['missing sandbox', 0, 3],
+  ['foreign model list', 6, 1, 'other'],
+  ['enabled tools', 7, 1, '--tools', 'bash'],
+  ['external extension', 8, 1, '--extension', 'foreign'],
+  ['missing skills guard', 9, 1],
+  ['missing template guard', 10, 1],
+  ['missing context guard', 11, 1],
+  ['duplicate guard instead of MCP guard', 12, 1, '--no-tools'],
+  ['extra extension', 19, 0, '--extension', 'foreign'],
+  ['option replacing prompt separator', 19, 1, '--tools'],
+]) {
+  test(`rejects stable Pi interruption evidence with ${name}`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery])
+      stage.launch.argv.splice(index, removed, ...options)
     assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
   })
 }

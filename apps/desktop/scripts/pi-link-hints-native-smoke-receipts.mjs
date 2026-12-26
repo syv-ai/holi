@@ -24,7 +24,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const owner = stagesForReceipt[0]?.owner
     const native = stagesForReceipt[0]?.native
     const launch = stagesForReceipt[0]?.launch
-    const modelIndex = Array.isArray(launch?.argv) ? launch.argv.indexOf('--model') : -1
+    const argv = launch?.argv
     const validNative = (identity) =>
       Number.isSafeInteger(identity?.pid) &&
       identity.pid > 1 &&
@@ -109,9 +109,39 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !validNative(native) ||
       !Number.isSafeInteger(launch?.pid) ||
       launch.pid !== native.pid ||
-      modelIndex < 0 ||
-      launch.argv[modelIndex + 1] !== 'openai/fixture-model' ||
-      launch.argv.lastIndexOf('--model') !== modelIndex ||
+      !Array.isArray(argv) ||
+      typeof argv[1] !== 'string' ||
+      !argv[1].startsWith('/') ||
+      !argv[1].endsWith('/policy.sb') ||
+      typeof argv[2] !== 'string' ||
+      !argv[2].startsWith('/') ||
+      !argv[2].endsWith('/dist/bundle/cli.js') ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(argv[16]) ||
+      !isNonemptyString(argv[18]) ||
+      argv[18].startsWith('-') ||
+      !sameJson(argv, [
+        '-f',
+        argv[1],
+        argv[2],
+        '--model',
+        'openai/fixture-model',
+        '--models',
+        'openai/fixture-model,openai/fixture-model-two',
+        '--no-tools',
+        '--no-extensions',
+        '--no-skills',
+        '--no-prompt-templates',
+        '--no-context-files',
+        '--no-mcp',
+        '--session-dir',
+        argv[1].slice(0, -'policy.sb'.length) + 'sessions',
+        '--session-id',
+        argv[16],
+        '--append-system-prompt',
+        argv[18],
+        '--',
+        `Held initial ${receipt.path}-${receipt.theme}`,
+      ]) ||
       !Number.isSafeInteger(launch?.contextIndex) ||
       !Number.isSafeInteger(stagesForReceipt[0]?.launchCount) ||
       stagesForReceipt[0].launchCount < 1 ||
