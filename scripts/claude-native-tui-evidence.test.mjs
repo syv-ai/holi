@@ -192,6 +192,24 @@ test('admits one through thirty-two distinct hooks at the PID boundaries', () =>
   }
 })
 
+for (const role of ['supervisorPid', 'anchorPid', 'nativePid']) {
+  test(`rejects a hook sharing the live TUI ${role}`, () => {
+    const fixture = structuredClone(fixtureReceipt)
+    const tui = fixture.cleanup.processes.find((p) => p.label === 'tui')
+    fixture.cleanup.hooks.push(hookReceipt(tui[role]))
+    for (const capture of captures) assert.equal(admit(capture, fixture).admitted, false)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
+  })
+}
+
+test('admits a hook reusing a completed version probe PID', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  const version = fixture.cleanup.processes.find((p) => p.label === 'version')
+  fixture.cleanup.hooks.push(hookReceipt(version.nativePid))
+  for (const capture of captures) assert.equal(admit(capture, fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+})
+
 const invalidFixtures = {
   'agents-help sharing the live TUI supervisor': (f) => {
     const processes = f.cleanup.processes
