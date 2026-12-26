@@ -238,7 +238,15 @@ export {
 } from './json-file-store'
 export { startMachineClock, type MachineClock } from './machine-clock'
 export { stopRunsOfRemoved, within, type EndedRuns } from './stop-runs'
-export { delimiterFor, isRunnable, nodeFallbackDir, resolveBin, toolPath, withPath } from './bin'
+export {
+  delimiterFor,
+  isRunnable,
+  nodeFallbackDir,
+  readPath,
+  resolveBin,
+  toolPath,
+  withPath,
+} from './bin'
 export { execProgram, spawnProgram } from './launch'
 export { spawnOwnedProgram, ownedProcessDrain } from './owned-process'
 export { preparePosixLaunch, type PosixLaunch } from './posix-launch-lease'
