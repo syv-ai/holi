@@ -43,7 +43,7 @@ async function rig() {
       speechKey: {} as never,
       services: {
         read: async () => ({ url: null, model: null }),
-        update: async (change) => change({ url: null, model: null }),
+        choose: async () => {},
       },
       serviceChanged: () => {},
       remote: 'syv/vault',

@@ -19,7 +19,7 @@ const levels = new Map<string, Promise<Level>>()
 function load(path: string): Promise<Level> {
   let level = levels.get(path)
   if (level === undefined) {
-    const store = jsonFileStore(path, (raw) => ({ factor: savedZoom(raw) }))
+    const store = jsonFileStore(path, (raw) => ({ factor: savedZoom(raw) }), { guard: false })
     level = store
       .read()
       .catch(() => ({ factor: 1 }))

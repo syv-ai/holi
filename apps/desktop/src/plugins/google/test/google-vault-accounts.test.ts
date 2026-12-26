@@ -209,13 +209,6 @@ describe('createVaultAccounts', () => {
     expect(await store.all()).toEqual({})
   })
 
-  it('reads a corrupt file as empty rather than throwing', async () => {
-    const path = await tempFile()
-    await writeFile(path, '{ not json', 'utf8')
-    const store = createVaultAccounts(path)
-    expect(await store.all()).toEqual({})
-  })
-
   it('drops an entry that is not a string and keeps its siblings', async () => {
     const path = await tempFile()
     await writeFile(path, JSON.stringify({ [VAULT]: SUB, [WORK]: 42 }), 'utf8')

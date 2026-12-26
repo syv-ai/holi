@@ -21,11 +21,9 @@ const needsYouNotice = (s: SessionSummary): InboxNotice => ({
 
 export function watchNeedsYou(deps: NeedsYouDeps): () => Promise<void> {
   let closed = false
-  const failures: unknown[] = []
   let waiting: Promise<Set<string>> = deps.told().then(
     (ids) => new Set(ids),
     (err: unknown) => {
-      failures.push(err)
       deps.log?.(`needs-you could not read the inbox: ${String(err)}`)
       return new Set<string>()
     },
@@ -41,7 +39,6 @@ export function watchNeedsYou(deps: NeedsYouDeps): () => Promise<void> {
         try {
           await deps.raise(needsYouNotice(s))
         } catch (err) {
-          failures.push(err)
           deps.log?.(`needs-you notice failed: ${String(err)}`)
         }
       }
@@ -52,10 +49,7 @@ export function watchNeedsYou(deps: NeedsYouDeps): () => Promise<void> {
   return () => {
     closed = true
     unsubscribe()
-    stopped ??= waiting.then(() => {
-      if (failures.length > 0)
-        throw new AggregateError(failures, 'Could not finish needs-you notifications.')
-    })
+    stopped ??= waiting.then(() => {})
     return stopped
   }
 }

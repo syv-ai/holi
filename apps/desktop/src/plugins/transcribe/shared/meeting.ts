@@ -137,7 +137,7 @@ export interface ChunkInfo {
 }
 
 export type MeetingPhase = 'recording' | 'finishing' | 'done' | 'failed'
-export type MeetingBlock = 'no-key' | 'bad-key'
+export type MeetingBlock = 'no-key' | 'bad-key' | 'no-service'
 export type ScribeState = 'off' | 'starting' | 'working' | 'idle' | 'needs-you' | 'gone'
 
 export interface MeetingState {

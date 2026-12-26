@@ -8,7 +8,6 @@ import {
   stringParam,
   vaultNotOpen,
   type CapabilityContext,
-  type JsonFileStore,
 } from '../../../main/plugin-api'
 import type {
   Card,
@@ -18,7 +17,6 @@ import type {
   MeetingSummary,
   Segment,
   SendTarget,
-  SpeechService,
   Topic,
   TopicField,
 } from '../shared/meeting'
@@ -30,7 +28,7 @@ import { profileParam, type Profiles } from './profiles'
 import type { Related } from './related'
 import { groupLines, type TellKind } from './scribe'
 import { speechKeyParam, type SpeechKey, type SpeechKeyStatus } from './speech-key'
-import { serviceParam } from './speech-service'
+import { serviceParam, type SpeechServices } from './speech-service'
 import { topicPatchParam } from './topics'
 
 export const MEETING_NAMESPACES = ['meeting'] as const
@@ -46,7 +44,7 @@ export interface MeetingCapabilitiesDeps {
   meetings: Meetings
   profiles: Profiles
   speechKey: SpeechKey
-  services: JsonFileStore<SpeechService>
+  services: SpeechServices
   serviceChanged(): void
   remote: string
 }
@@ -662,9 +660,9 @@ export const meetingCapabilities = (deps: MeetingCapabilitiesDeps) => {
         return { ...serviceParam(o), moveKey: o['moveKey'] === true }
       },
       run: async (_ctx, { url, model, moveKey }): Promise<SpeechKeyStatus> => {
-        await deps.services.update(() => ({ url, model }))
-        if (moveKey) await speechKey.rebind()
+        await deps.services.choose({ url, model })
         deps.serviceChanged()
+        if (moveKey) await speechKey.rebind()
         return speechKey.status()
       },
     }),

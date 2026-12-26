@@ -270,8 +270,8 @@ export function installTransactions(
     changeInstall(ctx, { id }, ({ install, revalidate }) =>
       admit(async () => {
         await revalidate()
-        await deps.store.remove(id)
         await deps.consent.forget(id)
+        await deps.store.remove(id)
         await linkRunningCommands(ctx.root, deps)
         if (install?.source.kind === 'release')
           await rm(join(deps.store.releaseDir(id, install.source.commit), '..'), {

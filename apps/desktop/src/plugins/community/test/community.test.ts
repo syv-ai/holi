@@ -343,6 +343,33 @@ describe('installing', () => {
   })
 })
 
+describe('damaged records', () => {
+  const installPrezzi = async (call: ReturnType<typeof setup>['call']) => {
+    const row = await call('community.install', {
+      repo: 'syv-ai/prezzi',
+      path: '',
+      version: '0.1.0',
+    })
+    return (row.install as { commit: string }).commit
+  }
+
+  test('a plugin stays installed when what it was allowed cannot be forgotten', async () => {
+    await makeRepo()
+    const { call, deps } = setup()
+    const commit = await installPrezzi(call)
+    await call('community.consent', { id: 'prezzi', commit })
+    const path = join(userData, 'plugin-consent.json')
+    const newer = JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), version: 2 })
+    await writeFile(path, newer)
+
+    await expect(call('community.remove', { id: 'prezzi' })).rejects.toThrow()
+
+    expect(await deps.consent.has('prezzi', commit)).toBe(false)
+    expect(await deps.store.get('prezzi')).not.toBeNull()
+    expect(await readFile(path, 'utf8')).toBe(newer)
+  })
+})
+
 describe('skills', () => {
   test('pinning rejects exact pin bytes changed during guide publication', async () => {
     await makeRepo()

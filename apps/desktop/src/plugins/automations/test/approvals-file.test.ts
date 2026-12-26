@@ -20,12 +20,14 @@ let data: string
 let file: string
 let logged: { level: string; detail?: string }[]
 let scheduler: Scheduler
+let checks: string[]
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'holi-schedules-'))
   data = await mkdtemp(join(tmpdir(), 'holi-schedules-data-'))
   file = join(data, 'schedules.json')
   logged = []
+  checks = []
   await mkdir(join(root, '.holi/schedules'), { recursive: true })
   await writeFile(
     join(root, '.holi/schedules/inbox.local.md'),
@@ -45,6 +47,7 @@ beforeEach(async () => {
       onTurnEnd: () => () => {},
     },
     emit: () => {},
+    log: (line) => checks.push(line),
     tell: () => {},
     lastTurn: async () => null,
   })
@@ -89,6 +92,21 @@ it('turns nothing on over a file written by a newer Holi', async () => {
 
   expect(await readFile(file, 'utf8')).toBe(newer)
   expect(logged).toEqual([])
+})
+
+it('logs a check that keeps failing for one reason once, and again after one that passed', async () => {
+  const newer = JSON.stringify({ version: 2, vaults: OTHER_VAULT })
+  scheduler.attach(vault())
+  await writeFile(file, newer)
+  await scheduler.tick()
+  await scheduler.tick()
+  expect(checks).toHaveLength(1)
+
+  await writeFile(file, JSON.stringify(OTHER_VAULT))
+  await scheduler.tick()
+  await writeFile(file, newer)
+  await scheduler.tick()
+  expect(checks).toHaveLength(2)
 })
 
 it('says it cannot when a damaged file cannot be set aside', async () => {

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { drainShutdown, settleVaultForQuit } from '../src/main/shutdown'
+import { drainShutdown, settleVaultsForQuit } from '../src/main/shutdown'
 
 function steps(log: string[], failAt?: string) {
   const run = (name: string) => async () => {
@@ -16,6 +16,11 @@ function steps(log: string[], failAt?: string) {
     closeBridge: run('bridge'),
   }
 }
+
+type QuitVault = NonNullable<ReturnType<Parameters<typeof settleVaultsForQuit>[0]['get']>>
+
+const settleOne = (vault: QuitVault) =>
+  settleVaultsForQuit({ list: async () => [{ remote: 'o/r' }], get: () => vault })
 
 it('drains before disposing the updater and closing vault and bridge resources', async () => {
   const log: string[] = []
@@ -54,7 +59,7 @@ it.each(['commit', 'push'] as const)(
       await drainShutdown({
         ...steps(log),
         settleVault: () =>
-          settleVaultForQuit({
+          settleOne({
             commitNow: async () => {
               log.push('commit')
               if (failure === 'commit') throw error
@@ -98,7 +103,7 @@ it('bounds an unreachable remote and observes a push rejection after the quit bu
     const quitting = drainShutdown({
       ...steps(log),
       settleVault: () =>
-        settleVaultForQuit({
+        settleOne({
           commitNow: async () => {
             log.push('commit')
           },
@@ -125,4 +130,21 @@ it('bounds an unreachable remote and observes a push rejection after the quit bu
     vi.clearAllTimers()
     vi.useRealTimers()
   }
+})
+
+it('finishes quitting when the list of vaults cannot be read', async () => {
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const log: string[] = []
+  const get = vi.fn(() => null)
+  try {
+    await drainShutdown({
+      ...steps(log),
+      settleVault: () =>
+        settleVaultsForQuit({ list: () => Promise.reject(new Error('unreadable')), get }),
+    })
+  } finally {
+    report.mockRestore()
+  }
+  expect(get).not.toHaveBeenCalled()
+  expect(log.slice(-2)).toEqual(['vaults', 'bridge'])
 })

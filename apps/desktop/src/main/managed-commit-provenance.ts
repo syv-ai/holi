@@ -274,7 +274,7 @@ export function createManagedCommitProvenance(args: {
   subscribedNow: () => boolean
 }) {
   const remote = canonicalGitHubRemote(args.remote)
-  const store = jsonFileStore<ProvenanceFile>(args.file, parse, { mode: 0o600 })
+  const store = jsonFileStore<ProvenanceFile>(args.file, parse, { mode: 0o600, guard: false })
 
   return {
     async begin(root: string): Promise<unknown> {

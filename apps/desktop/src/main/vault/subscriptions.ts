@@ -63,7 +63,7 @@ function parseSubscription(raw: unknown, text: string | null): SubscriptionFile 
 }
 
 export function createSubscriptions(file: string) {
-  const store = jsonFileStore<SubscriptionFile>(file, parseSubscription)
+  const store = jsonFileStore<SubscriptionFile>(file, parseSubscription, { guard: false })
 
   async function validateScope(root: string, path: string): Promise<string> {
     if (path === '') return ''
@@ -295,7 +295,7 @@ function parseSeenState(raw: unknown, text: string | null): State {
 
 /** @public */
 export function createSeenRevisions(file: string) {
-  const store = jsonFileStore<State>(file, parseSeenState, { mode: 0o600 })
+  const store = jsonFileStore<State>(file, parseSeenState, { mode: 0o600, guard: false })
   async function read(remote: string): Promise<ReadonlyMap<string, SeenRevision>> {
     if (!isRemote(remote)) throw new Error('Invalid vault remote.')
     const state = await store.read()

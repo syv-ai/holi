@@ -137,9 +137,11 @@ function Transcript({ meeting }: { meeting: MeetingState }): React.JSX.Element {
 export function MeetingReview({
   meeting,
   holis,
+  onChooseService,
 }: {
   meeting: MeetingState
   holis: readonly PickableHoli[]
+  onChooseService: () => void
 }): React.JSX.Element {
   const openPath = useSetAtom(openPathAtom)
   const length = lengthOf(meeting)
@@ -185,7 +187,7 @@ export function MeetingReview({
             </Button>
           </div>
         </header>
-        <MeetingProblems meeting={meeting} />
+        <MeetingProblems meeting={meeting} onChooseService={onChooseService} />
         <GroupSections meeting={meeting} live={false} />
         <TasksRail meeting={meeting} />
         <Section title="Transcript">

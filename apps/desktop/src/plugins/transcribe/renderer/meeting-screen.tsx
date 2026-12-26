@@ -2,8 +2,10 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import { useCallback, useEffect, useState } from 'react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/composites/empty-state'
+import { useMeetingsDisplayed } from './displayed'
 import { MeetingReview } from './meeting-review'
 import { MeetingView } from './meeting-view'
+import { SpeechKeyDialog } from './speech-key'
 import { loadMeetingAtom, meetingStatesAtom, message } from './state'
 import { useHolis } from './use-holis'
 
@@ -11,6 +13,8 @@ export function MeetingScreen({ meetingId }: { meetingId: string }): React.JSX.E
   const meeting = useAtomValue(meetingStatesAtom)[meetingId]
   const load = useSetAtom(loadMeetingAtom)
   const holis = useHolis()
+  const displayed = useMeetingsDisplayed()
+  const [serviceOpen, setServiceOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const fetch = useCallback(() => {
@@ -40,9 +44,19 @@ export function MeetingScreen({ meetingId }: { meetingId: string }): React.JSX.E
     )
   }
 
-  return meeting.phase === 'recording' ? (
-    <MeetingView meeting={meeting} holis={holis} />
-  ) : (
-    <MeetingReview meeting={meeting} holis={holis} />
+  const chooseService = () => setServiceOpen(true)
+  return (
+    <>
+      {meeting.phase === 'recording' ? (
+        <MeetingView meeting={meeting} holis={holis} onChooseService={chooseService} />
+      ) : (
+        <MeetingReview meeting={meeting} holis={holis} onChooseService={chooseService} />
+      )}
+      <SpeechKeyDialog
+        open={serviceOpen}
+        visible={displayed}
+        onOpenChange={(open) => displayed && setServiceOpen(open)}
+      />
+    </>
   )
 }

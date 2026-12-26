@@ -417,7 +417,7 @@ export function createMailInvitationStore(userData: string) {
             calendarLocatorOverflow: false,
           }
         : verifyJournal(raw),
-    { mode: 0o600 },
+    { mode: 0o600, guard: false },
   )
   const evidence = createCalendarEvidence(join(userData, 'google-mail-invitation-calendar.db'))
   let legacyKeys: Map<string, Set<string>> | undefined

@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,9 +7,14 @@ import {
   createCapabilityRegistry,
   type CapabilityContext,
 } from '../../../main/capabilities/registry'
-import type { MeetingState, SpeechService } from '../shared/meeting'
+import type { MeetingState } from '../shared/meeting'
 import type { Fetch } from '../main/asr'
-import { endpointOf, SYV_MODELS_URL as MODELS_URL, SYV_SERVICE } from '../main/speech-service'
+import {
+  createSpeechServices,
+  endpointOf,
+  SYV_MODELS_URL as MODELS_URL,
+  SYV_SERVICE,
+} from '../main/speech-service'
 import { meetingCapabilities, MEETING_NAMESPACES } from '../main/capabilities'
 import type { Meetings } from '../main/engine'
 import { createSpeechKey, createSpeechKeyStore } from '../main/speech-key'
@@ -42,16 +47,13 @@ const service: Fetch = async (url, init) => {
   return new Response('', { status: 404 })
 }
 
-async function rig(vaultEnv: Record<string, string> = {}) {
+async function rig(vaultEnv: Record<string, string> = {}, savedService?: string) {
   const userData = await mkdtemp(join(tmpdir(), 'holi-key-'))
   let meetings: Meetings | null = null
   const fetch = vi.fn(service)
-  let chosen: SpeechService = SYV_SERVICE
-  const services = {
-    read: async () => chosen,
-    update: async (change: (s: SpeechService) => SpeechService | Promise<SpeechService>) =>
-      (chosen = await change(chosen)),
-  }
+  const servicePath = join(userData, 'speech-service.json')
+  if (savedService !== undefined) await writeFile(servicePath, savedService)
+  const services = createSpeechServices(servicePath)
   const speechKey = createSpeechKey({
     store: createSpeechKeyStore(join(userData, 'speech-key.enc'), storage),
     vaultEnv: async () => vaultEnv,
@@ -59,7 +61,12 @@ async function rig(vaultEnv: Record<string, string> = {}) {
     fetch,
     changed: () => meetings?.wake(),
   })
-  const engine = await engineRig({ userData, fetch, apiKey: (s) => speechKey.resolve(s) })
+  const engine = await engineRig({
+    userData,
+    fetch,
+    apiKey: (s) => speechKey.resolve(s),
+    service: services.read,
+  })
   meetings = engine.meetings
   const registry = createCapabilityRegistry()
   registry.register(
@@ -69,7 +76,7 @@ async function rig(vaultEnv: Record<string, string> = {}) {
       profiles: { list: async () => [engine.profile] } as never,
       speechKey,
       services,
-      serviceChanged: () => {},
+      serviceChanged: () => meetings?.wake(),
       remote: 'syv/vault',
     }),
   )
@@ -80,7 +87,7 @@ async function rig(vaultEnv: Record<string, string> = {}) {
     results.push(JSON.stringify(value))
     return value
   }
-  return { ...engine, registry, ui, results, fetch }
+  return { ...engine, registry, ui, results, fetch, speechKey }
 }
 
 const refusal = (promise: Promise<unknown>) =>
@@ -171,6 +178,46 @@ describe('the key verbs', () => {
 })
 
 describe('choosing another service', () => {
+  it('does not send an old key while the selected service key is being rebound', async () => {
+    const r = await rig()
+    await r.ui('meeting.key.set', { key: GOOD })
+    const { meetingId } = (await r.ui('meeting.start', { profileId: 'default' })) as {
+      meetingId: string
+    }
+    let releaseLookup!: (value: string | null) => void
+    const resolve = r.speechKey.resolve.bind(r.speechKey)
+    let lookups = 0
+    vi.spyOn(r.speechKey, 'resolve').mockImplementation((service) =>
+      lookups++ === 0 ? new Promise((done) => (releaseLookup = done)) : resolve(service),
+    )
+    let releaseRebind!: () => void
+    const rebindStarted = vi.fn()
+    vi.spyOn(r.speechKey, 'rebind').mockImplementation(async () => {
+      rebindStarted()
+      await new Promise<void>((done) => (releaseRebind = done))
+      return true
+    })
+    await r.ui('meeting.chunk', {
+      meetingId,
+      n: 0,
+      start: 0,
+      duration: 8,
+      audio: Buffer.from(chunkWav(8)).toString('base64'),
+    })
+    await until(() => releaseLookup !== undefined)
+
+    const local = { url: 'http://localhost:8000/v1', model: 'whisper-1' }
+    const choosing = r.ui('meeting.service.set', { ...local, moveKey: true })
+    await until(() => rebindStarted.mock.calls.length > 0)
+    releaseLookup(GOOD)
+    await until(() => r.fetch.mock.calls.some(([url]) => url === endpointOf(local)))
+    const localRequest = r.fetch.mock.calls.find(([url]) => url === endpointOf(local))!
+    expect((localRequest[1]?.headers as Record<string, string>)['Authorization']).toBeUndefined()
+    expect(r.fetch.mock.calls.some(([url]) => url === endpointOf(SYV_SERVICE))).toBe(false)
+    releaseRebind()
+    await choosing
+  })
+
   it('keeps the saved key from it, unless the person sends it along', async () => {
     const r = await rig()
     await r.ui('meeting.key.set', { key: GOOD })
@@ -186,6 +233,35 @@ describe('choosing another service', () => {
       source: 'app',
       elsewhere: false,
     })
+  })
+})
+
+describe('a saved choice of service that cannot be read', () => {
+  it('holds the audio until a service is chosen, and sends it only there', async () => {
+    const r = await rig({ SYV_API_KEY: GOOD }, '{"url":"https://speech.example.com/v1"')
+    expect(await r.ui('meeting.key.status')).toMatchObject({ service: null, ready: false })
+    expect(await refusal(r.ui('meeting.key.set', { key: GOOD }))).toBe('CONFLICT')
+    const { meetingId } = (await r.ui('meeting.start', { profileId: 'default' })) as {
+      meetingId: string
+    }
+    const meeting = (await r.ui('meeting.get', { meetingId })) as MeetingState
+    await r.ui('meeting.chunk', {
+      meetingId,
+      n: 0,
+      start: 0,
+      duration: 8,
+      audio: Buffer.from(chunkWav(8)).toString('base64'),
+    })
+    await until(() => meeting.blocked === 'no-service')
+    await vi.advanceTimersByTimeAsync(60_000)
+    await settle()
+    expect(r.fetch).not.toHaveBeenCalled()
+
+    const local = { url: 'http://localhost:8000/v1', model: 'whisper-1' }
+    expect(await r.ui('meeting.service.set', local)).toMatchObject({ service: local, ready: true })
+    await until(() => r.fetch.mock.calls.length > 0)
+    await settle()
+    expect(new Set(r.fetch.mock.calls.map(([url]) => url))).toEqual(new Set([endpointOf(local)]))
   })
 })
 
