@@ -130,6 +130,29 @@ for (const snapshot of ['owners', 'workers']) {
     entries.push({ ...entries[0], present: !entries[0].present })
     assert.throws(() => assertClaudeBackgroundIdentity({ identity, context, owners }))
   })
+
+  test(`requires explicit presence for every Claude ${snapshot} generation`, () => {
+    for (const present of [undefined, null, 'false', 0]) {
+      const evidence = report()
+      const entries =
+        snapshot === 'owners' ? evidence.identity.processOwners : evidence.context.workers
+      entries[0].present = present
+      assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+    }
+  })
+
+  test(`rejects multiple live Claude ${snapshot} generations for one PID`, () => {
+    const evidence = report()
+    const replacement = { pid: 4322, started: 'Sun Dec  1 11:10:36 2024' }
+    evidence.identity.processOwners.push({ ...replacement, present: false })
+    evidence.context.workers.push({ ...replacement, present: true })
+    evidence.owners[0].diagnostics.workers.push(replacement)
+    assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+    const entries =
+      snapshot === 'owners' ? evidence.identity.processOwners : evidence.context.workers
+    for (const entry of entries) if (entry.pid === replacement.pid) entry.present = true
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  })
 }
 
 test('rejects malformed spares even if repeated or newly discovered', () => {

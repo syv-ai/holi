@@ -14,8 +14,9 @@ function canonicalStarted(value) {
   return MONTHS[date.getUTCMonth()] === month && WEEKDAYS[date.getUTCDay()] === weekday
 }
 
-function workerGenerations(entries) {
+function workerGenerations(entries, snapshot = false) {
   const generations = new Set()
+  const livePids = new Set()
   for (const entry of entries) {
     const { pid, started } = entry ?? {}
     if (
@@ -26,8 +27,14 @@ function workerGenerations(entries) {
       !canonicalStarted(started)
     )
       throw new Error('Invalid Claude worker generation')
+    if (snapshot && typeof entry.present !== 'boolean')
+      throw new Error('Invalid Claude worker presence')
     const key = `${pid}:${started}`
     if (generations.has(key)) throw new Error('Duplicate Claude worker generation')
+    if (snapshot && entry.present) {
+      if (livePids.has(pid)) throw new Error('Duplicate live Claude worker PID')
+      livePids.add(pid)
+    }
     generations.add(key)
   }
   return generations
@@ -81,8 +88,8 @@ export function assertClaudeBackgroundIdentity(report) {
     !Array.isArray(diagnostics.workers)
   )
     throw new Error('Incomplete Claude worker cleanup diagnostics')
-  const observed = workerGenerations(workers)
-  for (const generation of workerGenerations(owners)) {
+  const observed = workerGenerations(workers, true)
+  for (const generation of workerGenerations(owners, true)) {
     if (!observed.has(generation)) throw new Error('Missing Claude worker generation')
   }
   const final = workerGenerations(diagnostics.workers)
