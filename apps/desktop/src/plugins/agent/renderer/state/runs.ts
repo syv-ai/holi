@@ -5,7 +5,7 @@ import { activeRemoteAtom } from '@/plugin-api'
 import { agentCap } from '../agent-cap'
 import { reviewTurnAtom, turnReviewOpenAtom, type Turn, type TurnFile } from './turns'
 
-const runRangesAtom = atom<Record<string, Turn>>({})
+const runTurnsAtom = atom<Record<string, readonly Turn[]>>({})
 
 export const runFilesAtom = atom<Record<string, TurnFile[]>>({})
 
@@ -14,29 +14,45 @@ export const runsReviewedAtom = atomWithStorage<Record<string, 'kept' | 'reverte
   {},
 )
 
-function rangesOf(turns: readonly Turn[]): Record<string, Turn> {
-  const out: Record<string, Turn> = {}
-  for (const turn of turns) {
-    if (turn.sessionId === undefined) continue
-    const have = out[turn.sessionId]
-    out[turn.sessionId] =
-      have === undefined
-        ? { ...turn }
-        : {
-            ...have,
-            base: turn.base,
-            overlapped: have.overlapped === true || turn.overlapped === true,
-          }
+const turnsOf = (turns: readonly Turn[], jobId: string): Turn[] =>
+  turns.filter((turn) => turn.sessionId === jobId && turn.base !== turn.end)
+
+function lastUnbrokenRange(turns: readonly Turn[]): Turn | undefined {
+  let range = turns[0]
+  for (const turn of turns.slice(1)) {
+    if (range === undefined || turn.end !== range.base) break
+    range = {
+      ...range,
+      base: turn.base,
+      overlapped: range.overlapped === true || turn.overlapped === true,
+    }
   }
-  return out
+  return range
+}
+
+async function filesOf(remote: string, turns: readonly Turn[]): Promise<TurnFile[]> {
+  const files = new Map<string, TurnFile>()
+  for (const turn of [...turns].reverse()) {
+    const range = { base: turn.base, end: turn.end }
+    for (const file of await agentCap.turnFiles(remote, range)) {
+      const have = files.get(file.path)
+      files.set(
+        file.path,
+        have === undefined
+          ? file
+          : { ...have, added: have.added + file.added, removed: have.removed + file.removed },
+      )
+    }
+  }
+  return [...files.values()]
 }
 
 export const loadRunChangesAtom = atom(null, async (get, set, jobIds: readonly string[]) => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return
-  let ranges: Record<string, Turn>
+  let turns: Turn[]
   try {
-    ranges = rangesOf(await agentCap.turns(remote))
+    turns = await agentCap.turns(remote)
   } catch (error) {
     if (get(activeRemoteAtom) === remote) {
       toast.error('Could not load run changes', {
@@ -46,18 +62,13 @@ export const loadRunChangesAtom = atom(null, async (get, set, jobIds: readonly s
     return
   }
   if (get(activeRemoteAtom) !== remote) return
-  set(runRangesAtom, ranges)
+  set(runTurnsAtom, Object.fromEntries(jobIds.map((id) => [id, turnsOf(turns, id)])))
   const known = get(runFilesAtom)
   const next = { ...known }
   await Promise.all(
     jobIds.map(async (id) => {
-      const range = ranges[id]
-      if (range === undefined) {
-        next[id] = []
-        return
-      }
       try {
-        next[id] = await agentCap.turnFiles(remote, { base: range.base, end: range.end })
+        next[id] = await filesOf(remote, turnsOf(turns, id))
       } catch (error) {
         next[id] = []
         if (get(activeRemoteAtom) === remote) {
@@ -72,7 +83,7 @@ export const loadRunChangesAtom = atom(null, async (get, set, jobIds: readonly s
 })
 
 export const reviewRunAtom = atom(null, (get, set, jobId: string) => {
-  const range = get(runRangesAtom)[jobId]
+  const range = lastUnbrokenRange(get(runTurnsAtom)[jobId] ?? [])
   if (range === undefined) return
   set(reviewTurnAtom, range)
   set(turnReviewOpenAtom, true)
@@ -82,26 +93,50 @@ export const keepRunAtom = atom(null, (_get, set, jobId: string) =>
   set(runsReviewedAtom, (r) => ({ ...r, [jobId]: 'kept' })),
 )
 
+interface UndoStep {
+  path: string
+  before: string
+  after: string
+  created: boolean
+}
+
+async function undoSteps(remote: string, turns: readonly Turn[]): Promise<UndoStep[]> {
+  const steps: UndoStep[] = []
+  const latest = new Map<string, UndoStep>()
+  for (const { base, end } of turns) {
+    for (const { path, status } of await agentCap.turnFiles(remote, { base, end })) {
+      const { before, after } = await agentCap.turnDiff(remote, { base, end, path })
+      const created = status === 'A'
+      const newer = latest.get(path)
+      if (newer !== undefined && newer.before === after) {
+        Object.assign(newer, { before, created })
+        continue
+      }
+      const step = { path, before, after, created }
+      latest.set(path, step)
+      steps.push(step)
+    }
+  }
+  return steps
+}
+
 export const revertRunAtom = atom(
   null,
   async (get, set, jobId: string): Promise<{ ok: true } | { ok: false; message: string }> => {
     const remote = get(activeRemoteAtom)
-    const range = get(runRangesAtom)[jobId]
-    const files = get(runFilesAtom)[jobId]
-    if (remote === null || range === undefined || files === undefined) {
+    const turns = get(runTurnsAtom)[jobId]
+    if (remote === null || turns === undefined || turns.length === 0) {
       return { ok: false, message: 'There is nothing of this run to take back.' }
     }
-    for (const file of files) {
-      if (file.status === 'A') {
-        await agentCap.revert(remote, { path: file.path, delete: true })
-        continue
+    try {
+      for (const { path, before, after, created } of await undoSteps(remote, turns)) {
+        await agentCap.revert(
+          remote,
+          created ? { path, delete: true, base: after } : { path, text: before, base: after },
+        )
       }
-      const { before } = await agentCap.turnDiff(remote, {
-        base: range.base,
-        end: range.end,
-        path: file.path,
-      })
-      await agentCap.revert(remote, { path: file.path, text: before })
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
     }
     set(runsReviewedAtom, (r) => ({ ...r, [jobId]: 'reverted' }))
     return { ok: true }

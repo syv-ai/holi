@@ -202,6 +202,16 @@ describe('appending', () => {
     expect(persisted).toEqual([idle('b', 3), idle('a', 9), { ...record(1), sessionId: 'a' }])
   })
 
+  it('keeps a changed-nothing turn that names what sync brought', async () => {
+    const log = openTurnLog(root)
+    const empty = { base: 'same', end: 'same', at: '2026-09-09T00:00:00Z', sessionId: 'a' }
+    const brought = { ...empty, incoming: { base: 'mine', end: 'same', at: empty.at } }
+    await log.append(brought)
+    await log.append(empty)
+    await log.append(empty)
+    expect(await log.list()).toEqual([empty, brought])
+  })
+
   it('never syncs, because the name says so', () => {
     expect(file().endsWith('.local.json')).toBe(true)
   })

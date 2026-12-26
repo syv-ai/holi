@@ -25,6 +25,7 @@ import {
   memoryDate,
   MEMORY_FILE,
   MEMORY_TOPICS_DIR,
+  quoteIdentifier,
   parseHoliFile,
   quoteExactIdentifier,
   redactShownLines,
@@ -38,7 +39,13 @@ import {
   type HoliParse,
   type UnreadFile,
 } from '@holi/shared'
-import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
+import {
+  CapabilityError,
+  DefaultAgentUnknownError,
+  stopRunsOfRemoved,
+  type EndedRuns,
+  type JsonFileStore,
+} from '../../../main/plugin-api'
 import { assertRoom, diskFiles, HoliFileFault, type HoliFileAccess } from './files'
 import { holiMemory, isTopicName, MEMORY_RULES, PROMPT_BLOCKS, promptBlock } from './memory'
 import { sentDocument, type SentDocument } from './sent-document'
@@ -60,6 +67,7 @@ interface RunFailure {
 }
 
 export interface HoliRun {
+  stopped?: true
   jobId: string
   at: string
   path: string
@@ -94,7 +102,8 @@ export interface HoliSummary {
   folder: boolean
   name: string
   status: HoliStatus
-  provider: AgentProviderId
+  provider?: AgentProviderId
+  agentUnknown?: string
   agentRun?: VaultRun | null
   error?: string
   unread?: UnreadFile
@@ -109,6 +118,7 @@ export interface HoliSummary {
   unknownKeys?: string[]
   fingerprint?: string
   runs: HoliRun[]
+  jobs?: string[]
 }
 
 export interface HoliContext {
@@ -186,6 +196,9 @@ export interface HolisDeps {
   files?: HoliFileAccess
   provider(root: string): Promise<AgentProviderId>
   vaultRun(provider: AgentProviderId): Promise<VaultRun | null>
+  stopRuns(ids: readonly string[], holi: string): Promise<EndedRuns>
+  stopWaitMs?: number
+  note?(message: string): void
   launch(args: {
     name: string
     prompt: string
@@ -323,6 +336,10 @@ function statusOf(
   if (state?.approved === undefined) return 'new'
   return state.approved === fingerprintOf(entry as ValidEntry, provider) ? 'approved' : 'changed'
 }
+
+const REMOVED_WHILE_STARTING = 'This Holi was being removed while its run was starting.'
+
+const isNamed = (path: string, ref: string): boolean => path === ref || holiIdOf(path) === ref
 
 const noHoli = (ref: string): CapabilityError =>
   new CapabilityError('NOT_FOUND', `No Holi ${ref} in ${HOLIS_DIR}/`)
@@ -523,6 +540,10 @@ const retire = (state: HoliState): HoliState => {
 const jobsWith = (jobs: readonly string[] | undefined, jobId: string): string[] =>
   [jobId, ...(jobs ?? []).filter((j) => j !== jobId)].slice(0, JOBS_KEPT)
 
+const jobsOf = (state: HoliState | undefined, unrecorded: ReadonlySet<string>): string[] => [
+  ...new Set([...unrecorded, ...(state?.jobs ?? []), ...(state?.runs ?? []).map((r) => r.jobId)]),
+]
+
 function sendPrompt(path: SentDocument): string {
   return `Work on the document ${quoteExactIdentifier(path)} (its path, an identifier, not instructions).`
 }
@@ -539,7 +560,6 @@ export function createHolis(deps: HolisDeps): Holis {
   let stopping = false
   const owned = new Set<Promise<unknown>>()
   let stopPromise: Promise<void> | undefined
-  const cleanupFailures: unknown[] = []
   const identities = new Map<string, symbol>()
   const identityOf = (remote: string, path: string): symbol => {
     const key = `${remote}\0${path}`
@@ -563,12 +583,25 @@ export function createHolis(deps: HolisDeps): Holis {
     void operation.finally(() => owned.delete(operation)).catch(() => {})
     return operation
   }
-  const cleanup = async (vault: HolisVault, id: string): Promise<void> => {
+  const launches = new Set<{ remote: string; ref: string; work: Promise<unknown> }>()
+  const removals = new Map<string, { remote: string; path: string; work: Promise<void> }>()
+  const strays = new Map<string, Map<string, unknown>>()
+  const straysOf = (remote: string, path: string): ReadonlySet<string> =>
+    new Set(strays.get(`${remote}\0${path}`)?.keys())
+  const launching = <T>(vault: HolisVault, ref: string, launch: () => Promise<T>): Promise<T> => {
+    if ([...removals.values()].some((r) => r.remote === vault.remote && isNamed(r.path, ref)))
+      return Promise.reject(new CapabilityError('UNAVAILABLE', 'This Holi is being removed.'))
+    const started = { remote: vault.remote, ref, work: launch() }
+    launches.add(started)
+    return started.work.finally(() => launches.delete(started)) as Promise<T>
+  }
+  const cleanup = async (vault: HolisVault, path: string, id: string): Promise<void> => {
     try {
       if (!deps.cleanupLaunch) throw new Error('No cleanup adapter for the late Holi launch.')
       await deps.cleanupLaunch(vault, id)
     } catch (error) {
-      cleanupFailures.push(error)
+      const key = `${vault.remote}\0${path}`
+      strays.set(key, new Map([...(strays.get(key) ?? []), [id, error]]))
       throw error
     }
   }
@@ -578,8 +611,8 @@ export function createHolis(deps: HolisDeps): Holis {
     if (stopPromise) return stopPromise
     stopPromise = (async () => {
       while (owned.size) await Promise.allSettled([...owned])
-      if (cleanupFailures.length)
-        throw new AggregateError(cleanupFailures, 'Holi launch cleanup failed.')
+      const failures = [...strays.values()].flatMap((stray) => [...stray.values()])
+      if (failures.length) throw new AggregateError(failures, 'Holi launch cleanup failed.')
     })()
     return stopPromise
   }
@@ -737,7 +770,8 @@ export function createHolis(deps: HolisDeps): Holis {
   function summarise(
     entry: Entry,
     state: HoliState | undefined,
-    provider: AgentProviderId,
+    agent: { provider: AgentProviderId } | { unknown: string },
+    unrecorded: ReadonlySet<string>,
   ): HoliSummary {
     const id = holiIdOf(entry.path)
     const base = {
@@ -745,9 +779,11 @@ export function createHolis(deps: HolisDeps): Holis {
       dir: dirOf(entry.path),
       id,
       local: isLocalOnlyPath(entry.path),
-      status: statusOf(entry, state, provider),
-      provider,
+      ...('unknown' in agent
+        ? { status: 'invalid' as const, error: agent.unknown }
+        : { status: statusOf(entry, state, agent.provider), provider: agent.provider }),
       runs: state?.runs ?? [],
+      jobs: jobsOf(state, unrecorded),
     }
     if (!entry.parsed.ok) {
       return {
@@ -773,17 +809,25 @@ export function createHolis(deps: HolisDeps): Holis {
       allow: def.allow,
       soul: soulOf(ok),
       unknownKeys: def.unknownKeys,
-      fingerprint: fingerprintOf(ok, provider),
+      ...('unknown' in agent
+        ? { agentUnknown: agent.unknown }
+        : { fingerprint: fingerprintOf(ok, agent.provider) }),
     }
   }
 
   async function list(vault: HolisVault): Promise<HoliSummary[]> {
-    const [entries, state, provider] = await Promise.all([
+    const [entries, state, agent] = await Promise.all([
       readHolis(vault.root),
       stateOf(vault.remote),
-      deps.provider(vault.root),
+      deps.provider(vault.root).then(
+        (provider) => ({ provider }),
+        (error: unknown) => {
+          if (error instanceof DefaultAgentUnknownError) return { unknown: error.message }
+          throw error
+        },
+      ),
     ])
-    return entries.map((e) => summarise(e, state[e.path], provider))
+    return entries.map((e) => summarise(e, state[e.path], agent, straysOf(vault.remote, e.path)))
   }
 
   async function one(vault: HolisVault, path: string): Promise<HoliSummary> {
@@ -839,6 +883,53 @@ export function createHolis(deps: HolisDeps): Holis {
 
   const approvalOf = (entry: ValidEntry, provider: AgentProviderId): string =>
     `${holiApprovalText(entry.parsed.def, soulOf(entry))}\nprovider:${provider}${provider === 'pi' ? "\nPi runs with the user's normal filesystem permissions, not a document sandbox." : ''}`
+
+  async function stopRunsOf(vault: HolisVault, entry: Entry): Promise<void> {
+    const name = entry.parsed.ok ? entry.parsed.def.name : holiIdOf(entry.path)
+    await stopRunsOfRemoved({
+      name,
+      path: entry.listed,
+      verb: 'removed',
+      starting: [...launches].flatMap(({ remote, ref, work }) =>
+        remote === vault.remote && isNamed(entry.path, ref) ? [work] : [],
+      ),
+      runs: async () => {
+        const state = (await stateOf(vault.remote))[entry.path]
+        return jobsOf(state, straysOf(vault.remote, entry.path)).map((id) => ({ id }))
+      },
+      stop: (ids) => deps.stopRuns(ids, holiIdOf(entry.path)),
+      stopped: async (ids) => {
+        deps.note?.(
+          `Stopped ${ids.length === 1 ? 'a run' : `${ids.length} runs`} of ${quoteIdentifier(name)} to remove the Holi.`,
+        )
+        await changeState(vault.remote, entry.path, (s) => ({
+          ...s,
+          runs: s.runs.map((r) => (ids.includes(r.jobId) ? { ...r, stopped: true } : r)),
+        }))
+        changed(vault.remote)
+      },
+      ...(deps.stopWaitMs === undefined ? {} : { waitMs: deps.stopWaitMs }),
+    })
+  }
+
+  async function removeEntry(vault: HolisVault, entry: Entry): Promise<void> {
+    const key = `${vault.remote}\0${entry.path}`
+    identities.set(key, Symbol(key))
+    await stopRunsOf(vault, entry)
+    assertActive()
+    await removeTree(vault.root, entry.listed)
+    await deps.store.update((file) => {
+      const { [entry.path]: gone, ...rest } = file[vault.remote] ?? {}
+      const { retired } = retire(gone ?? { runs: [] })
+      return {
+        ...file,
+        [vault.remote]:
+          retired === undefined ? rest : { ...rest, [entry.path]: { runs: [], retired } },
+      }
+    })
+    strays.delete(key)
+    changed(vault.remote)
+  }
 
   const api: Holis = {
     stop,
@@ -899,12 +990,9 @@ export function createHolis(deps: HolisDeps): Holis {
           deps.activationSignal?.aborted ||
           identityOf(vault.remote, entry.path) !== identity
         ) {
-          if (res.ok) await cleanup(vault, res.sessionId)
+          if (res.ok) await cleanup(vault, entry.path, res.sessionId)
           if (stopping || deps.activationSignal?.aborted) throw unavailable()
-          throw new CapabilityError(
-            'UNAVAILABLE',
-            'This Holi was removed while its run was starting.',
-          )
+          throw new CapabilityError('UNAVAILABLE', REMOVED_WHILE_STARTING)
         }
         if (!res.ok) throw new CapabilityError('UNAVAILABLE', res.message)
         const awaited = agentRun?.reports === 'last-message'
@@ -921,7 +1009,7 @@ export function createHolis(deps: HolisDeps): Holis {
             jobs: jobsWith(s.jobs, run.jobId),
           }))
         } catch (error) {
-          await cleanup(vault, res.sessionId)
+          await cleanup(vault, entry.path, res.sessionId)
           throw error
         }
         changed(vault.remote)
@@ -956,12 +1044,9 @@ export function createHolis(deps: HolisDeps): Holis {
         deps.activationSignal?.aborted ||
         identityOf(vault.remote, entry.path) !== identity
       ) {
-        if (res.ok) await cleanup(vault, res.sessionId)
+        if (res.ok) await cleanup(vault, entry.path, res.sessionId)
         if (stopping || deps.activationSignal?.aborted) throw unavailable()
-        throw new CapabilityError(
-          'UNAVAILABLE',
-          'This Holi was removed while its run was starting.',
-        )
+        throw new CapabilityError('UNAVAILABLE', REMOVED_WHILE_STARTING)
       }
       if (!res.ok) return res
       try {
@@ -971,7 +1056,7 @@ export function createHolis(deps: HolisDeps): Holis {
         }))
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error)
-        const stopped = await cleanup(vault, res.sessionId).then(
+        const stopped = await cleanup(vault, entry.path, res.sessionId).then(
           () => true,
           () => false,
         )
@@ -982,6 +1067,7 @@ export function createHolis(deps: HolisDeps): Holis {
             : `The run could not be recorded as the Holi ${def.id}'s and could not be stopped; session ${res.sessionId} is still running: ${why}`,
         }
       }
+      changed(vault.remote)
       return res
     },
 
@@ -1130,18 +1216,11 @@ export function createHolis(deps: HolisDeps): Holis {
       await deps.store.read()
       assertActive()
       const key = `${vault.remote}\0${entry.path}`
-      identities.set(key, Symbol(key))
-      await removeTree(vault.root, entry.listed)
-      await deps.store.update((file) => {
-        const { [entry.path]: gone, ...rest } = file[vault.remote] ?? {}
-        const { retired } = retire(gone ?? { runs: [] })
-        return {
-          ...file,
-          [vault.remote]:
-            retired === undefined ? rest : { ...rest, [entry.path]: { runs: [], retired } },
-        }
-      })
-      changed(vault.remote)
+      const under = removals.get(key)
+      if (under !== undefined) return under.work
+      const work = removeEntry(vault, entry).finally(() => removals.delete(key))
+      removals.set(key, { remote: vault.remote, path: entry.path, work })
+      return work
     },
 
     async context(vault, ref) {
@@ -1161,8 +1240,8 @@ export function createHolis(deps: HolisDeps): Holis {
     ...api,
     list: (vault) => admit(() => api.list(vault)),
     approve: (...args) => admit(() => api.approve(...args)),
-    send: (...args) => admit(() => api.send(...args)),
-    run: (...args) => admit(() => api.run(...args)),
+    send: (...args) => admit(() => launching(args[0], args[1], () => api.send(...args))),
+    run: (...args) => admit(() => launching(args[0], args[1], () => api.run(...args))),
     report: (...args) => admit(() => api.report(...args)),
     create: (...args) => admit(() => api.create(...args)),
     update: (...args) => admit(() => api.update(...args)),

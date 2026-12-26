@@ -443,8 +443,20 @@ export function createScribe(deps: {
     if (entry === undefined) return
     const { meeting, profile } = entry
     setState(meeting, 'starting')
-    const provider = await deps.provider().catch(() => 'claude' as const)
+    const chosen = await deps.provider().then(
+      (provider) => ({ provider }),
+      (err: unknown) => ({ refused: err instanceof Error ? err.message : String(err) }),
+    )
     if (deps.host.get(id)?.meeting !== meeting || over.has(id) || disposed) return
+    delete meeting.scribeRefused
+    delete meeting.scribeUnsupported
+    if ('refused' in chosen) {
+      meeting.scribeRefused = chosen.refused
+      deps.log('error', `meeting "${meeting.title}": no scribe: ${chosen.refused}`)
+      setState(meeting, 'off')
+      return
+    }
+    const { provider } = chosen
     const args = launchArgs(provider, meeting, profile)
     if (args === null) {
       meeting.scribeUnsupported = provider
@@ -452,7 +464,6 @@ export function createScribe(deps: {
       setState(meeting, 'off')
       return
     }
-    delete meeting.scribeUnsupported
     const r = rt(id)
     r.report = args.tools === 'none' ? 'reply' : 'bash'
     let res: Launched

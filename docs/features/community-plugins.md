@@ -357,7 +357,10 @@ credentials does not keep running once a retained grant becomes available again.
 
 A machine-private grant in `userData/plugin-agent-consent.json` is bound to the vault, installation,
 manifest and pin snapshot, declaration and configured provider. A changed identity requires approval
-again. Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
+again. While Holi cannot read which agent is the default
+([agent sessions](agent-sessions.md)), the grant is kept and gives no access: no route, no new run.
+A plugin that is turned off, removed or changed meanwhile still loses its grant, and its runs stop.
+**Revoke agent access** stays in Settings. Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
 run-launch member in preload, the iframe or its hint bridge. This is a trusted-code approval, not an operating-system
 sandbox: community processes already run with the person's machine permissions.
 

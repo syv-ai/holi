@@ -14,7 +14,10 @@ const seen = { argv: process.argv.slice(2), lines: [] };
 const save = () => fs.writeFileSync(file, JSON.stringify(seen));
 save();
 const emit = (record) => process.stdout.write(JSON.stringify(record) + '\\n');
-if (seen.argv[0] === 'exec') {
+if (seen.argv[0] === 'exec' && seen.argv.join(' ').includes('Keep working.')) {
+  emit({ type: 'turn.started' });
+  setInterval(() => {}, 1000);
+} else if (seen.argv[0] === 'exec') {
   emit({ type: 'turn.started' });
   emit({ type: 'item.completed', item: { type: 'agent_message', text: 'Draft in tilbud/note.md.' } });
   emit({ type: 'turn.completed' });
@@ -26,6 +29,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const command = JSON.parse(line);
   if (command.type === 'prompt') {
     emit({ type: 'agent_start' });
+    if (line.includes('Keep working.')) return;
     emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop' } });
     emit({ type: 'agent_settled' });
   } else if (command.type === 'get_session_stats') {
@@ -199,3 +203,59 @@ it('hears a job in the session list before the call that started it answers', as
   })) as { sessionId: string }
   expect(listed).toContain(sessionId)
 })
+
+it.each(['codex', 'pi'] as const)(
+  "keeps a %s run as stopped in its automation's history when its Holi is removed",
+  async (provider) => {
+    const { enter, call, roots, userData } = await rig(undefined, undefined, true, {
+      retainedContexts: true,
+    })
+    await recordAgents({ enter, call, userData })
+    adapters.run.mockRejectedValue(new Error('no Claude Code here'))
+    await writeFile(join(roots[A], '.holi/settings/app.local.yaml'), `agentProvider: ${provider}\n`)
+    const holi = (await call(A, 'holis.create', { name: 'Scout' })) as { id: string }
+    const saved = (await call(A, 'schedules.save', {
+      draft: {
+        name: 'Digest',
+        crons: ['0 * * * *'],
+        prompt: 'Keep working.',
+        allow: [],
+        holi: holi.id,
+      },
+    })) as { path: string; fingerprint: string }
+    await call(A, 'schedules.enable', { schedule: saved.path, fingerprint: saved.fingerprint })
+    await call(A, 'schedules.run', { schedule: saved.path })
+    expect(await call(A, 'agent.sessions')).toMatchObject([{ provider, state: 'working' }])
+    await call(A, 'holis.remove', { holi: holi.id })
+    expect(await call(A, 'schedules.list')).toMatchObject({
+      schedules: [{ runs: [{ outcome: 'started', stopped: true }] }],
+    })
+    expect(await call(A, 'agent.stopRuns', { ids: ['j0123456789ab'] })).toMatchObject({
+      gone: ['j0123456789ab'],
+    })
+  },
+)
+
+it.each(['codex', 'pi'] as const)(
+  'removes a Holi whose %s run is from before the vault was opened, with no answer from Claude Code',
+  async (provider) => {
+    const { enter, call, roots, userData, stopRemote } = await rig(undefined, undefined, true, {
+      retainedContexts: true,
+    })
+    await recordAgents({ enter, call, userData })
+    adapters.run.mockRejectedValue(new Error('no Claude Code here'))
+    await writeFile(join(roots[A], '.holi/settings/app.local.yaml'), `agentProvider: ${provider}\n`)
+    await writeFile(join(roots[A], 'note.md'), 'A note.\n')
+    const holi = (await call(A, 'holis.create', { name: 'Scout' })) as {
+      id: string
+      fingerprint: string
+    }
+    await call(A, 'holis.approve', { holi: holi.id, fingerprint: holi.fingerprint })
+    await call(A, 'holis.send', { holi: holi.id, path: 'note.md' })
+    await stopRemote(A)
+    await enter(A)
+    expect(await call(A, 'holis.list')).toMatchObject([{ jobs: [expect.any(String)] }])
+    await call(A, 'holis.remove', { holi: holi.id })
+    expect(await call(A, 'holis.list')).toEqual([])
+  },
+)
