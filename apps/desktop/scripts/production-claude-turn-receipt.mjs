@@ -6,6 +6,50 @@ import {
 
 const EMPTY_TEXT_BLOCK_BYTES = Buffer.byteLength('{"type":"text","text":""},')
 
+function validTextBlockSample(blockCount, blocks, textLength, bytes) {
+  if (
+    !Number.isSafeInteger(blockCount) ||
+    blockCount < 0 ||
+    blockCount * EMPTY_TEXT_BLOCK_BYTES > bytes ||
+    !Array.isArray(blocks) ||
+    blocks.length !== Math.min(blockCount, MAX_CLAUDE_CONTENT_BLOCK_SAMPLE)
+  )
+    return false
+  let sampledLength = 0
+  for (let index = 0; index < blocks.length; index++) {
+    if (!Object.hasOwn(blocks, index)) return false
+    const block = blocks[index]
+    if (
+      !block ||
+      block.type !== 'text' ||
+      !Number.isSafeInteger(block.textLength) ||
+      block.textLength < 0
+    )
+      return false
+    sampledLength += block.textLength
+  }
+  if (blockCount * EMPTY_TEXT_BLOCK_BYTES + (textLength ?? sampledLength) > bytes) return false
+  if (textLength === null) return true
+  return blockCount > MAX_CLAUDE_CONTENT_BLOCK_SAMPLE
+    ? sampledLength <= textLength
+    : sampledLength === textLength
+}
+
+function validSystemContent({ systemType, systemLength, systemBlockCount, systemBlocks }, bytes) {
+  if (systemType === 'object')
+    return (
+      systemLength === null && validTextBlockSample(systemBlockCount, systemBlocks, null, bytes)
+    )
+  if (systemBlockCount !== null || systemBlocks !== null) return false
+  if (systemType === 'undefined') return systemLength === null
+  return (
+    systemType === 'string' &&
+    Number.isSafeInteger(systemLength) &&
+    systemLength >= 0 &&
+    systemLength <= bytes
+  )
+}
+
 function validUserContent(content, bytes) {
   if (!content || typeof content !== 'object') return false
   if (
@@ -16,32 +60,8 @@ function validUserContent(content, bytes) {
     return false
   if (content.contentType === 'string')
     return content.blockCount === null && content.blocks === null
-  if (
-    content.contentType !== 'array' ||
-    !Number.isSafeInteger(content.blockCount) ||
-    content.blockCount < 1 ||
-    content.blockCount * EMPTY_TEXT_BLOCK_BYTES + content.textLength > bytes ||
-    !Array.isArray(content.blocks)
-  )
-    return false
-  const sampleCount = Math.min(content.blockCount, MAX_CLAUDE_CONTENT_BLOCK_SAMPLE)
-  if (content.blocks.length !== sampleCount) return false
-  let sampledLength = 0
-  for (let index = 0; index < sampleCount; index++) {
-    if (!Object.hasOwn(content.blocks, index)) return false
-    const block = content.blocks[index]
-    if (
-      !block ||
-      block.type !== 'text' ||
-      !Number.isSafeInteger(block.textLength) ||
-      block.textLength < 0
-    )
-      return false
-    sampledLength += block.textLength
-  }
-  return content.blockCount > MAX_CLAUDE_CONTENT_BLOCK_SAMPLE
-    ? sampledLength <= content.textLength
-    : sampledLength === content.textLength
+  if (content.contentType !== 'array' || content.blockCount === 0) return false
+  return validTextBlockSample(content.blockCount, content.blocks, content.textLength, bytes)
 }
 
 export function hasProductionClaudeTurnReceipt({
@@ -85,6 +105,7 @@ export function hasProductionClaudeTurnReceipt({
     userContent[0]?.exactExpectedPrompt === true &&
     userContent[0].containsExpectedPrompt === true &&
     validUserContent(userContent[0], request.bytes) &&
+    validSystemContent(request.claudeRequestShape, request.bytes) &&
     predicates?.method === true &&
     predicates.path === true &&
     typeof predicates.betaRouteAlias === 'boolean' &&

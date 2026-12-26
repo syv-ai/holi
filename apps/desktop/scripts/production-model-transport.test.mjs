@@ -577,6 +577,54 @@ test('deny remains default and completion is scoped to two validated Codex turns
   }
 })
 
+test('Claude turn receipts preserve empty and sampled system context', async () => {
+  const blocks = Array.from({ length: 65 }, () => ({ type: 'text', text: 'private context' }))
+  for (const system of [undefined, '', [], blocks.slice(0, 1), blocks]) {
+    const transport = await prepareProductionModelTransport({
+      port: 0,
+      completion: { provider: 'claude', turns: [{ prompt: 'prompt', reply: 'answer' }] },
+    })
+    try {
+      const response = await sendResume(transport.port, {
+        path: '/v1/messages',
+        body: {
+          model: 'fixture',
+          max_tokens: 32,
+          stream: true,
+          messages: [{ role: 'user', content: 'prompt' }],
+          system,
+        },
+      })
+      assert.equal(response.status, 200)
+      const receipt = { ...transport, cancelled: false }
+      assert.equal(hasProductionClaudeTurnReceipt(receipt), true)
+      assert.doesNotMatch(JSON.stringify(receipt.requests), /private context/)
+      if (system !== blocks) continue
+      const { systemBlocks } = receipt.requests[0].claudeRequestShape
+      for (const change of [
+        { systemLength: 0 },
+        { systemBlockCount: -1 },
+        { systemBlockCount: 8192 },
+        { systemBlocks: systemBlocks.slice(1) },
+        { systemBlocks: [{ type: 'other', textLength: 0 }, ...systemBlocks.slice(1)] },
+        { systemBlocks: [{ type: 'text', textLength: -1 }, ...systemBlocks.slice(1)] },
+        {
+          systemBlocks: [
+            { type: 'text', textLength: receipt.requests[0].bytes },
+            ...systemBlocks.slice(1),
+          ],
+        },
+      ]) {
+        const requests = structuredClone(receipt.requests)
+        Object.assign(requests[0].claudeRequestShape, change)
+        assert.equal(hasProductionClaudeTurnReceipt({ ...receipt, requests }), false)
+      }
+    } finally {
+      await transport.close()
+    }
+  }
+})
+
 for (const cancelled of [false, true]) {
   test(`Claude turn receipt requires one fully received ${cancelled ? 'cancelled' : 'completed'} generation`, async () => {
     const transport = await prepareProductionModelTransport({
@@ -622,6 +670,12 @@ for (const cancelled of [false, true]) {
     const { claudeRequestShape } = requests[0]
     const [user] = claudeRequestShape.userContent
     for (const change of [
+      { systemType: 'null' },
+      { systemType: undefined },
+      { systemLength: -1 },
+      { systemLength: 65537 },
+      { systemBlockCount: 0 },
+      { systemBlocks: [] },
       { stream: false },
       { stream: 'true' },
       { stream: undefined },
