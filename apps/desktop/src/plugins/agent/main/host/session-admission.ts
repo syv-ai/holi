@@ -50,6 +50,9 @@ export function admitAgentSessions(
     duplicate: (id, geometry, lease) => asyncCall(() => api.duplicate(id, geometry, lease)),
     noteTurn: (remote, jobId, active, pending, pid) =>
       asyncCall(() => api.noteTurn(remote, jobId, active, pending, pid)),
+    noteAsked: (remote, jobId) => {
+      if (!isRevoked()) api.noteAsked(remote, jobId)
+    },
     noteStatus: (remote, jobId, status) => {
       if (!isRevoked()) api.noteStatus(remote, jobId, status)
     },

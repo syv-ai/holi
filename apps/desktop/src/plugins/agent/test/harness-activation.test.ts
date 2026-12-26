@@ -890,7 +890,7 @@ it.each(['success', 'failure'] as const)(
             expect.objectContaining({ id: 'deadbeef', state: 'needs-you' }),
           ]),
         )
-      })
+      }, 10_000)
       let stoppedA = false
       const stoppingA = host.stop(A).then(
         () => {

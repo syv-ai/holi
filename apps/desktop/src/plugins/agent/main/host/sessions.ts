@@ -57,6 +57,8 @@ export interface AgentSessionsDeps {
   turnLogFor?: (vaultRoot: string) => TurnLog
   snapshot?: (vaultRoot: string) => Promise<string | null>
   turnSafetyMs?: number
+  waitGraceMs?: number
+  syncEveryMs?: number
   idleRecheckMs?: number
   idleConfirmMs?: number
   leaveCapMs?: number
@@ -125,6 +127,7 @@ export interface AgentSessions {
     pending?: number | null,
     pid?: number,
   ): Promise<string | null>
+  noteAsked(remote: string, jobId: string): void
   noteStatus(remote: string, jobId: string, status: unknown): void
   noteChannel(remote: string, jobId: string, channel: SessionChannel): void
   message(id: string, text: string): Promise<void>
@@ -221,6 +224,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     ...(deps.turnLogFor === undefined ? {} : { turnLogFor: deps.turnLogFor }),
     ...(deps.snapshot === undefined ? {} : { snapshot: deps.snapshot }),
     ...(deps.turnSafetyMs === undefined ? {} : { turnSafetyMs: deps.turnSafetyMs }),
+    ...(deps.waitGraceMs === undefined ? {} : { waitGraceMs: deps.waitGraceMs }),
+    ...(deps.syncEveryMs === undefined ? {} : { syncEveryMs: deps.syncEveryMs }),
+    readSessions: () => refresh(),
     ...(deps.idleConfirmMs === undefined ? {} : { idleConfirmMs: deps.idleConfirmMs }),
     onChange: () => push(),
     onTurnEnd: (id) => {
@@ -711,8 +717,15 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     let wantsRecheck = false
     for (const row of liveRows) {
       if (row.status !== undefined && row.status !== 'idle') inventory.unprompted.delete(row.id)
+      if (row.status === 'waiting') {
+        coordinator.noteWaiting(row.id)
+        continue
+      }
       if (row.status !== 'idle') {
-        coordinator.noteBusy(row.id)
+        coordinator.noteBusy(
+          row.id,
+          row.status === 'busy' && row.pid !== undefined && alive(row.pid),
+        )
         continue
       }
       if (!coordinator.working.has(row.id)) continue
@@ -1033,6 +1046,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (current === null) await ensureCurrent()
       if (current?.remote !== remote) return null
       let settled: Promise<string | null> = Promise.resolve(null)
+      inventory.revision++
       if (active) inventory.unprompted.delete(jobId)
       if (active && pid !== undefined)
         workingPid.set(jobId, { ...workingPid.get(jobId), hook: pid })
@@ -1044,6 +1058,10 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       }
       void refresh()
       return settled
+    },
+
+    noteAsked(remote, jobId) {
+      if (current?.remote === remote) coordinator.noteAsked(jobId)
     },
 
     noteStatus(remote, jobId, report) {

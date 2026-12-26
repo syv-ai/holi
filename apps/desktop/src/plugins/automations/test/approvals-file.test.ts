@@ -46,7 +46,7 @@ beforeEach(async () => {
     },
     emit: () => {},
     tell: () => {},
-    lastTurnAt: async () => null,
+    lastTurn: async () => null,
   })
 })
 
