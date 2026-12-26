@@ -1,6 +1,16 @@
 import { randomBytes } from 'node:crypto'
 import { constants, renameSync } from 'node:fs'
-import { lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join, posix, relative, sep, win32 } from 'node:path'
 import {
   GITKEEP,
@@ -176,8 +186,13 @@ export async function writeAtomic(
   let tempMayExist = false
   try {
     await assertCurrent?.()
+    const mode = await lstat(abs).then(
+      (replaced) => (replaced.isFile() ? replaced.mode & 0o777 : undefined),
+      () => undefined,
+    )
     tempMayExist = true
-    await writeFile(tmp, data)
+    await writeFile(tmp, data, { mode })
+    if (mode !== undefined) await chmod(tmp, mode).catch(() => {})
     await assertCurrent?.()
     if (assertUnchanged === undefined) await rename(tmp, abs)
     else {

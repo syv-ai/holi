@@ -157,6 +157,12 @@ const external = {
       message:
         'Radix (radix-ui, @radix-ui/*) and Base UI (@base-ui/react) are imported only inside components/ui. Use the installed component, or add one with the shadcn CLI, so every overlay and control behaves the same.',
     },
+    {
+      from: ['composites', 'features', 'editor', 'state', 'hooks', 'plugin-api', 'plugins'],
+      disallow: ['sonner'],
+      message:
+        'sonner is imported only by lib/toast and components/ui/sonner. Import toast from @/lib/toast (core) or @/plugin-api (plugins), so an error stays until it is closed.',
+    },
   ],
 }
 

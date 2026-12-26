@@ -33,7 +33,6 @@ import {
 } from '@/components/ui/empty'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { IconButton } from '@/composites/icon-button'
-import { toast } from 'sonner'
 import {
   activeRemoteAtom,
   activeRemoteRevisionValueAtom,
@@ -44,6 +43,7 @@ import {
   openExternal,
   SidebarPortal,
   useSidebarHosted,
+  toast,
 } from '@/plugin-api'
 import { localDate } from '@holi/shared'
 import { addMinutes, roundToNearestMinutes, setHours, startOfDay, subDays } from 'date-fns'
@@ -90,6 +90,7 @@ import {
   type EventDraft,
   type EventCardState,
   type MeetingFormDraft,
+  EVENT_CHECK_TOAST,
 } from './event-card'
 import { useWheelSwipe } from './use-wheel-swipe'
 
@@ -715,15 +716,16 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const saveDraft = async (draft: EventDraft): Promise<boolean> => {
     if (!card || card.mode !== 'edit' || pending.current) return false
     const identity = cardIdentity.current
+    toast.dismiss(EVENT_CHECK_TOAST)
     const title = draft.title.trim()
     if (title === '') {
-      toast.error('Give it a title.')
+      toast.error('Give it a title.', { id: EVENT_CHECK_TOAST })
       return false
     }
     const start = draft.allDay ? toDate(draft.date, '00:00') : toDate(draft.date, draft.start)
     const end = draft.allDay ? midnightAfter(draft.dateEnd) : toDate(draft.dateEnd, draft.end)
     if (end <= start) {
-      toast.error('It has to end after it starts.')
+      toast.error('It has to end after it starts.', { id: EVENT_CHECK_TOAST })
       return false
     }
     pending.current = true
@@ -959,7 +961,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   useEffect(() => {
     if (loadError === null || !visible || accountLoading || calendar.loading) return
     const id = toast.error(loadError, {
-      duration: Infinity,
       action: { label: 'Retry', onClick: () => retryLoadRef.current() },
     })
     return () => {

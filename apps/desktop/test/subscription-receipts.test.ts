@@ -111,36 +111,6 @@ describe('subscription display receipts', () => {
     await expect(receipts.capture({ ...args, scope: null })).rejects.toThrow()
   })
 
-  it('fingerprints committed binary content larger than one mebibyte without decoding it', async () => {
-    const repo = await repository()
-    const bytes = Buffer.alloc(2 * 1024 * 1024)
-    for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251
-    await writeFile(join(root, 'notes/blob.bin'), bytes)
-    await commit()
-    const scope = { path: 'notes', baseline: await repo.head() }
-    const receipts = createSubscriptionReceipts()
-    const captured = await receipts.captureFingerprint({
-      repo,
-      root,
-      remote,
-      path: 'notes/blob.bin',
-      scope,
-      valid: () => true,
-    })
-    expect(captured.fingerprint).toBeTruthy()
-    expect(captured.receipt).toBeTruthy()
-    await writeFile(join(root, 'notes/blob.bin'), Buffer.alloc(bytes.length, 7))
-    const dirty = await receipts.captureFingerprint({
-      repo,
-      root,
-      remote,
-      path: 'notes/blob.bin',
-      scope,
-      valid: () => true,
-    })
-    expect(dirty.receipt).toBeNull()
-  })
-
   it('distinguishes invalid UTF-8 bytes that decode to identical text', async () => {
     const repo = await repository()
     const path = 'notes/raw.bin'

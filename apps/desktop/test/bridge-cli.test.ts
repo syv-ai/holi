@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentCapabilities } from '../src/plugins/agent/main/host/capabilities'
 import { appsCapabilities, storeCapabilities } from '../src/plugins/apps/main/capabilities'
 import { installHoliCli, resolveArgv } from '../src/main/bridge/cli'
+import { windowsClient } from '../src/main/bridge/cli-windows'
+import { JOB_ENV } from '../src/main/bridge/env-file'
 import { publishCliEndpoint, type CliEndpoint } from '../src/main/bridge/cli-endpoint'
 import { createActivityLog } from '../src/main/activity/log'
 import { logsCapabilities } from '../src/main/capabilities/logs-caps'
@@ -849,6 +851,24 @@ describe('a command that acts as the calling session', () => {
       CLAUDE_JOB_DIR: '/Users/ada/Vault café/jobs/abcd1234',
     })
     expect(res).toMatchObject({ code: 0, stdout: 'abcd1234\n' })
+  })
+
+  it('is the run Holi started, ahead of a job folder the run inherited', async () => {
+    const res = await run(bin, ['x', 'who'], { ...inSession('abcd1234'), [JOB_ENV]: 'beef0001' })
+    expect(res).toMatchObject({ code: 0, stdout: 'beef0001\n' })
+  })
+
+  it('is the same session through the Windows client', async () => {
+    const client = join(dir, 'holi-client.cjs')
+    await writeFile(client, windowsClient(join(dir, 'cli-endpoint.json'), false))
+    const who = (extra: NodeJS.ProcessEnv) => run(process.execPath, [client, 'x', 'who'], extra)
+    const folder = { ...env, CLAUDE_JOB_DIR: 'C:\\Users\\Ada\\jobs\\abcd1234' }
+    expect(await who(folder)).toMatchObject({ code: 0, stdout: 'abcd1234\n' })
+    expect(await who({ ...env, [JOB_ENV]: 'beef0001' })).toMatchObject({ stdout: 'beef0001\n' })
+    expect(await who({ ...folder, [JOB_ENV]: 'beef0001' })).toMatchObject({
+      stdout: 'beef0001\n',
+    })
+    expect(await who({ ...folder, [JOB_ENV]: 'not a job' })).toMatchObject({ stdout: 'nobody\n' })
   })
 
   it('refuses to name another session from inside one, in either spelling', async () => {
