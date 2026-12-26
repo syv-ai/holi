@@ -690,4 +690,27 @@ describe('mobile shell model', () => {
     expect(shell.getState().syncStatus).toBe('complete')
     shell.dispose()
   })
+  it('lets Back leave settings during sync and respects a confirmed push after late cancellation', async () => {
+    const completion = deferred<{ pending: boolean }>()
+    const coordinator = {
+      hasPendingDrafts: () => false,
+      workingCopyStatus: async () => ({ changes: [], merge: null }),
+      sync: () => completion.promise,
+    }
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      syncFor: () =>
+        coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
+    })
+    await shell.restore()
+    shell.showSettings()
+    const running = shell.syncVault()
+    shell.closeSecondary()
+    expect(shell.getState()).toMatchObject({ screen: 'notes', syncRunning: true })
+    shell.showSettings()
+    shell.cancelSync()
+    completion.resolve({ pending: false })
+    await running
+    expect(shell.getState()).toMatchObject({ syncRunning: false, syncStatus: 'complete' })
+    shell.dispose()
+  })
 })

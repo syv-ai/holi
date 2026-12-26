@@ -340,3 +340,27 @@ it('preserves a permission refusal and the local checkpoint instead of reporting
   )
   expect(draft.getState().dirty).toBe(false)
 })
+
+it('keeps an unpublished checkpoint pending across restart until publication succeeds', async () => {
+  const f = await fixture()
+  const draft = await f.drafts.open('a.md')
+  draft.change('Offline edit')
+  f.setFetch(async () => {
+    throw Object.assign(new Error('offline'), { refusal: { code: 'transport' } })
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({ syncFailure: 'transport' })
+  const reopened = f.create()
+  expect(reopened.hasPendingDrafts()).toBe(true)
+  f.setFetch(async () => {})
+  await reopened.sync(metadata)
+  expect(f.create().hasPendingDrafts()).toBe(false)
+})
+
+it('reports a retained conflict again when checkpointing a retry is refused', async () => {
+  const f = await fixture()
+  f.commit.mockRejectedValue(
+    Object.assign(new Error('retained'), { refusal: { code: 'retained-merge' } }),
+  )
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({ syncFailure: 'conflict' })
+  expect(f.calls).not.toContain('publish')
+})

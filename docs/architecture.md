@@ -114,8 +114,11 @@ without replacing their lists. Settings exposes explicit sync, retry and cancell
 the selected remote and branch. It observes retained drafts and working-copy state locally,
 including after restore, but never starts sync automatically. Sync uses the same note-draft
 coordinator queue for checkpoint, fetch, integration, publication and final status; cancellation
-keeps that operation owned until native work settles. Transport failures, retained conflicts,
-local pending work and full completion remain distinct, and sync does not resolve conflicts.
+keeps that operation owned until native work settles. A pending marker for the remote
+and branch survives a restart after checkpointing, even when the working tree is clean.
+Only confirmed publication and final status clear the marker. Offline, denied write
+access, retained conflicts, pending work and completion remain distinct. Sync never
+resolves conflicts.
 The note page offers explicit on-device summaries of the
 unsaved body and explanations of a selected passage. Explanation captures the current
 native selection and unsaved editor body at invocation, validates their match, and sends
