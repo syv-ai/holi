@@ -1,6 +1,16 @@
 import { randomBytes } from 'node:crypto'
 import { constants, lstatSync, renameSync } from 'node:fs'
-import { lstat, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join, posix, relative, sep, win32 } from 'node:path'
 import {
   GITKEEP,
