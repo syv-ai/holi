@@ -351,6 +351,46 @@ test('rejects stale, mislabelled and non-boolean Claude consent evidence', () =>
   }
 })
 
+test('counts UTF-8 bytes including the Claude setup line terminator', () => {
+  const setup = setupReceipt()
+  const json = JSON.stringify({ ...JSON.parse(setup.stdout), note: '界' })
+  setup.stdout = json + ' '.repeat(32768 - Buffer.byteLength(json) - 1) + '\n'
+  assert.equal(
+    validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid).outcome,
+    'complete',
+  )
+  setup.stdout = setup.stdout.replace('\n', '\r\n')
+  assert.throws(
+    () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
+    /setup failed/,
+  )
+})
+
+test('accepts one Claude setup record with at most one LF or CRLF terminator', () => {
+  const setup = setupReceipt()
+  const json = JSON.stringify(JSON.parse(setup.stdout))
+  for (const ending of ['', '\n', '\r\n']) {
+    setup.stdout = json + ending
+    assert.equal(
+      validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid).outcome,
+      'complete',
+    )
+  }
+  for (const stdout of [
+    '\n' + json,
+    json + '\n\n',
+    json + '\r\n\r\n',
+    json + '\r',
+    json.replace('{', '{\r'),
+  ]) {
+    setup.stdout = stdout
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
+      /invalid receipt/,
+    )
+  }
+})
+
 test('preserves Claude setup process, size and single-line checks', () => {
   assert.throws(
     () =>
