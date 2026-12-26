@@ -157,22 +157,39 @@ it('reports pending worktree changes and preserves observer failures after publi
   })
 })
 
-it('classifies fetch and publication failures as transport failures', async () => {
+it('classifies native transport refusals as offline and unrelated failures as local', async () => {
   const f = await fixture()
   f.setFetch(async () => {
-    throw new Error('fetch unavailable')
+    throw Object.assign(new Error('fetch unavailable'), {
+      refusal: { code: 'transport', message: 'fetch unavailable' },
+    })
   })
   await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
     message: 'fetch unavailable',
     syncFailure: 'transport',
   })
+  f.setFetch(async () => {
+    throw new Error('fetch was refused')
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({ syncFailure: 'local' })
   f.setFetch(async () => {})
   f.setPublish(async () => {
-    throw new Error('push unavailable')
+    throw Object.assign(new Error('push unavailable'), {
+      refusal: { code: 'transport', message: 'push unavailable' },
+    })
   })
   await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
     message: 'push unavailable',
     syncFailure: 'transport',
+  })
+  f.setPublish(async () => {
+    throw Object.assign(new Error('Write access to repository not granted'), {
+      refusal: { code: 'permission', message: 'Write access to repository not granted' },
+    })
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
+    syncFailure: 'permission',
+    refusal: { code: 'permission' },
   })
 })
 

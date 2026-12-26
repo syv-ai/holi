@@ -28,7 +28,15 @@ export type ShellState = {
   acquisitionLoading: boolean
   acquisitionCancelling: boolean
   acquisitionError?: string
-  syncStatus: 'unknown' | 'pending' | 'syncing' | 'offline' | 'cancelled' | 'conflict' | 'complete'
+  syncStatus:
+    | 'unknown'
+    | 'pending'
+    | 'syncing'
+    | 'offline'
+    | 'cancelled'
+    | 'conflict'
+    | 'permission'
+    | 'complete'
   syncRunning: boolean
 }
 export type ShellDependencies = {
@@ -193,7 +201,9 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
               ? 'conflict'
               : failure === 'transport'
                 ? 'offline'
-                : 'pending',
+                : failure === 'permission'
+                  ? 'permission'
+                  : 'pending',
         }
       })
       .finally(() => {

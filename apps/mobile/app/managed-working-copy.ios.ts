@@ -394,16 +394,28 @@ export function createManagedWorkingCopyIOS(
       for (const key of ['remote', 'branch', 'nativeId'] as const)
         if (String(plan.objectForKey(key)) !== binding[key])
           throw new TransportFailure('stale', 'Publication plan identity changed')
-      await transport((cancellation, completion) => {
-        client.publishManagedPlanUsernamePasswordCancellationCompletion(
-          path,
-          plan,
-          username,
-          token,
-          cancellation,
-          completion,
-        )
-      }, signal)
+      try {
+        await transport((cancellation, completion) => {
+          client.publishManagedPlanUsernamePasswordCancellationCompletion(
+            path,
+            plan,
+            username,
+            token,
+            cancellation,
+            completion,
+          )
+        }, signal)
+      } catch (error) {
+        const refusal =
+          typeof error === 'object' && error !== null && 'refusal' in error
+            ? (error as { refusal?: { message?: string } }).refusal
+            : undefined
+        if (/write access to .* not granted|permission to .* denied/i.test(refusal?.message ?? ''))
+          throw Object.assign(new Error(refusal?.message), {
+            refusal: { ...refusal, code: 'permission' },
+          })
+        throw error
+      }
     },
   }
   return {

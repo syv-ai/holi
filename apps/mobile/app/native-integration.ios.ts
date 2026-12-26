@@ -54,7 +54,9 @@ export function checkedNativeGit<T>(operation: (error: interop.Reference<NSError
                     ? 'collision'
                     : number === 22 || number === 1 || number === -12
                       ? 'rejected'
-                      : 'transport'
+                      : number === -1
+                        ? 'transport'
+                        : 'rejected'
     const transaction = value.userInfo?.objectForKey('transactionPath')
     const cancelled = value.userInfo?.objectForKey('HoliGitCancelled')
     if (

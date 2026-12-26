@@ -144,6 +144,24 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
   return record as DraftRecord
 }
 
+function classifySyncFailure(error: unknown) {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'cancelled' in error &&
+    (error as { cancelled?: unknown }).cancelled === true
+  )
+    return 'cancelled'
+  const refusal =
+    typeof error === 'object' && error !== null && 'refusal' in error
+      ? (error as { refusal?: { code?: string } }).refusal
+      : undefined
+  if (refusal?.code === 'transport') return 'transport'
+  if (refusal?.code === 'permission') return 'permission'
+  if (refusal?.code === 'retained-merge') return 'conflict'
+  return 'local'
+}
+
 export function createNoteDrafts(options: {
   remote: string
   branch: string
@@ -1110,7 +1128,7 @@ export function createNoteDrafts(options: {
         await options.fetchWorkingCopy!({ signal })
       } catch (error) {
         throw Object.assign(error instanceof Error ? error : new Error('Fetch failed'), {
-          syncFailure: 'transport',
+          syncFailure: classifySyncFailure(error),
         })
       }
       throwIfAcquisitionCancelled(signal)
@@ -1123,7 +1141,7 @@ export function createNoteDrafts(options: {
             ? (error as { refusal?: { code?: string } }).refusal
             : undefined
         throw Object.assign(error instanceof Error ? error : new Error('Integration failed'), {
-          syncFailure: refusal?.code === 'retained-merge' ? 'conflict' : 'local',
+          syncFailure: refusal?.code === 'retained-merge' ? 'conflict' : classifySyncFailure(error),
         })
       }
       if (merge)
@@ -1136,7 +1154,7 @@ export function createNoteDrafts(options: {
         await options.publishWorkingCopy!(captured, { signal })
       } catch (error) {
         throw Object.assign(error instanceof Error ? error : new Error('Push failed'), {
-          syncFailure: 'transport',
+          syncFailure: classifySyncFailure(error),
         })
       }
       let status: WorkingCopyStatus
@@ -1204,9 +1222,16 @@ export function createNoteDrafts(options: {
       return { checkpoint, merge, pending: hasPendingDrafts() }
     })
   }
+  const workingCopyStatus = () =>
+    enqueue(async () => {
+      if (!options.workingCopyStatus) throw new Error('Working-copy status unavailable')
+      await recoverPending()
+      return options.workingCopyStatus()
+    })
+
   return {
     hasPendingDrafts,
-    workingCopyStatus: options.workingCopyStatus,
+    workingCopyStatus,
     checkpoint,
     publish,
     integrateFetched,
