@@ -82,6 +82,12 @@ function completeProcessCoverage(processes) {
   return required.size === 0
 }
 
+const processPids = ({ supervisorPid, anchorPid, nativePid }) => [
+  supervisorPid,
+  anchorPid,
+  nativePid,
+]
+
 function validFixture(fixture) {
   const { firstPrompt, cancellation, recovery } = fixture?.postConsent ?? {}
   const cleanup = fixture?.cleanup
@@ -122,7 +128,7 @@ function validFixture(fixture) {
     !Array.isArray(cleanup.processes) ||
     !completeProcessCoverage(cleanup.processes) ||
     !cleanup.processes.every((process) => {
-      const pids = [process.supervisorPid, process.anchorPid, process.nativePid]
+      const pids = processPids(process)
       return (
         (!Object.hasOwn(process, 'started') || process.started === true) &&
         process.drained === true &&
@@ -148,6 +154,11 @@ function validFixture(fixture) {
     return false
   const [a, b, resumed] = checkpoints
   const tui = cleanup.processes.find((process) => process.label === 'tui')
+  const tuiPids = new Set(processPids(tui))
+  for (const process of cleanup.processes) {
+    if (process.label !== 'agents-help' && !process.label.startsWith('listing-')) continue
+    if (processPids(process).some((pid) => tuiPids.has(pid))) return false
+  }
   return (
     firstPrompt.outputOffset <= cancellation.outputOffset &&
     cancellation.outputOffset < recovery.outputOffset &&
