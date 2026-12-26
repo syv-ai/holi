@@ -244,13 +244,13 @@ export { validatePointerActivationReceipts } from './terminal-pointer-receipts.m
 
 export function validateAccountTransitionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Transition receipts must be an array')
+  const first = receipts[0]?.stages?.[0]
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
   for (const receipt of receipts) {
     const key = `${receipt?.path}:${receipt?.theme}`
     if (!expected.has(key) || seen.has(key))
       throw new Error('Unexpected or duplicate transition receipt')
-    const first = receipt.stages?.[0]
     if (
       receipt.action !== 'account-a-b-a-fresh-activation' ||
       receipt.status !== 'pass' ||
@@ -269,7 +269,7 @@ export function validateAccountTransitionReceipts(receipts) {
           stage.renderedAccount !== accounts[index] ||
           !/^p[0-9a-f]{12}$/.test(stage.sessionId) ||
           stage.sessionId !== first?.sessionId ||
-          !stage.terminalId ||
+          !isNonemptyString(stage.terminalId) ||
           stage.terminalId !== first?.terminalId ||
           !validNative(native) ||
           !sameProcess ||
