@@ -25,6 +25,7 @@ import { prepareProductionAppProfile } from './production-app-profile.mjs'
 import { runProductionAppScenario } from './production-app-scenario.mjs'
 import { runLinuxProductionWorker } from './production-app-linux.mjs'
 import { prepareProductionClaude } from './production-app-claude.mjs'
+import { validateProductionClaudeSetupReceipt } from './production-claude-setup-receipt.mjs'
 import { prepareProductionCodex } from './production-app-codex.mjs'
 import { prepareProductionPi } from './production-app-pi.mjs'
 import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
@@ -704,44 +705,7 @@ export async function runProductionAppAcceptance({
           const setup = await pausedInspector.evaluate(
             `(()=>{const {spawnSync}=require('node:child_process');const result=spawnSync(process.execPath,['-e',${JSON.stringify(setupScript)}],{input:${JSON.stringify(JSON.stringify(request))},encoding:'utf8',timeout:90000,maxBuffer:65536,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});return {status:result.status,error:result.error?.code??null,stdout:result.stdout??'',stderr:(result.stderr??'').slice(-4000),policy:process.pid}})()`,
           )
-          if (
-            setup.error ||
-            setup.status !== 0 ||
-            typeof setup.stdout !== 'string' ||
-            setup.stdout.length > 32768
-          )
-            throw new Error(
-              `Claude native consent setup failed: ${setup.error ?? setup.status}: ${setup.stderr}`,
-            )
-          const lines = setup.stdout.trim().split(/\r?\n/u)
-          if (lines.length !== 1)
-            throw new Error('Claude native consent setup returned an invalid receipt')
-          const claudeConsent = JSON.parse(lines[0])
-          if (
-            claudeConsent.outcome !== 'complete' ||
-            claudeConsent.consentTraffic !== 'none' ||
-            claudeConsent.consentRequestCount !== 0 ||
-            claudeConsent.receipts?.length !== 2 ||
-            !['alpha', 'beta'].every((label) =>
-              claudeConsent.receipts.some(
-                (item) =>
-                  item.label === label &&
-                  item.ownership?.drained &&
-                  item.consent?.confirmed === true &&
-                  item.consent?.apiKeyApproved === true &&
-                  item.decisions?.some(
-                    (decision) => decision.kind === 'native-api-key-consent' && decision.approved,
-                  ),
-              ),
-            )
-          )
-            throw new Error('Claude native consent setup receipt was not valid')
-          receipt.claudeConsent = {
-            outcome: claudeConsent.outcome,
-            consentTraffic: claudeConsent.consentTraffic,
-            consentRequestCount: claudeConsent.consentRequestCount,
-            receipts: claudeConsent.receipts,
-          }
+          receipt.claudeConsent = validateProductionClaudeSetupReceipt(setup, request)
         }
       },
     })
