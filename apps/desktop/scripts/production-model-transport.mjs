@@ -733,6 +733,7 @@ export async function prepareProductionModelTransport({
       for (const pending of held.splice(0)) {
         pending.active = false
         pending.entry.generation = 'cancelled'
+        if (resumeEnabled) validationOutcome = 'incomplete'
         pending.response.destroy()
       }
       for (const socket of sockets) socket.destroy()
