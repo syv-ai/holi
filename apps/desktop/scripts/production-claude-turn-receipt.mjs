@@ -4,13 +4,21 @@ import {
   RESUME_BODY_BYTES,
 } from './production-model-transport.mjs'
 
-const EMPTY_TEXT_BLOCK_BYTES = Buffer.byteLength('{"type":"text","text":""},')
+const MINIMUM_REQUEST_BYTES = Buffer.byteLength(
+  '{"model":"x","max_tokens":1,"stream":true,"messages":[{"role":"user","content":""}]}',
+)
+const SYSTEM_FIELD_BYTES = Buffer.byteLength(',"system":""')
+const EMPTY_TEXT_BLOCK_BYTES = Buffer.byteLength('{"type":"text","text":""}')
+
+function blockOverhead(count) {
+  return count * EMPTY_TEXT_BLOCK_BYTES + Math.max(0, count - 1)
+}
 
 function validTextBlockSample(blockCount, blocks, textLength, bytes) {
   if (
     !Number.isSafeInteger(blockCount) ||
     blockCount < 0 ||
-    blockCount * EMPTY_TEXT_BLOCK_BYTES > bytes ||
+    blockOverhead(blockCount) > bytes ||
     !Array.isArray(blocks) ||
     blocks.length !== Math.min(blockCount, MAX_CLAUDE_CONTENT_BLOCK_SAMPLE)
   )
@@ -28,7 +36,7 @@ function validTextBlockSample(blockCount, blocks, textLength, bytes) {
       return false
     sampledLength += block.textLength
   }
-  if (blockCount * EMPTY_TEXT_BLOCK_BYTES + (textLength ?? sampledLength) > bytes) return false
+  if (blockOverhead(blockCount) + (textLength ?? sampledLength) > bytes) return false
   if (textLength === null) return true
   return blockCount > MAX_CLAUDE_CONTENT_BLOCK_SAMPLE
     ? sampledLength <= textLength
@@ -36,6 +44,8 @@ function validTextBlockSample(blockCount, blocks, textLength, bytes) {
 }
 
 function validSystemContent({ systemType, systemLength, systemBlockCount, systemBlocks }, bytes) {
+  if (bytes < 0) return false
+  if (systemType !== 'undefined') bytes -= SYSTEM_FIELD_BYTES
   if (systemType === 'object')
     return (
       systemLength === null && validTextBlockSample(systemBlockCount, systemBlocks, null, bytes)
@@ -108,8 +118,9 @@ export function hasProductionClaudeTurnReceipt({
     validSystemContent(
       request.claudeRequestShape,
       request.bytes -
+        MINIMUM_REQUEST_BYTES -
         userContent[0].textLength -
-        (userContent[0].blockCount ?? 0) * EMPTY_TEXT_BLOCK_BYTES,
+        blockOverhead(userContent[0].blockCount ?? 0),
     ) &&
     predicates?.method === true &&
     predicates.path === true &&
