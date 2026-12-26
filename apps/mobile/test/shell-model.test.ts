@@ -690,6 +690,147 @@ describe('mobile shell model', () => {
     expect(shell.getState().syncStatus).toBe('complete')
     shell.dispose()
   })
+
+  function conflictShell() {
+    const inspection = {
+      id: 'merge-1',
+      remote: 'owner/repo',
+      branch: 'main',
+      nativeId: 'native-1',
+      headOID: 'a'.repeat(40),
+      incomingOID: 'b'.repeat(40),
+      baseOID: 'c'.repeat(40),
+      conflicts: [
+        {
+          base: { path: 'prior/note.md', oid: 'd'.repeat(40), mode: 0o100644 },
+          ours: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 },
+          theirs: null,
+        },
+      ],
+      oursEntries: {},
+      theirsEntries: {},
+      cleanEntries: {},
+      acknowledged: false,
+      acknowledgmentId: null,
+      acknowledgedEntries: null,
+    }
+    const inspectMerge = vi.fn(async () => inspection)
+    const readMergeSide =
+      vi.fn<() => Promise<import('../app/working-copy').RetainedMergeSideRead>>()
+    const coordinator = {
+      hasPendingDrafts: () => false,
+      workingCopyStatus: async () => ({ changes: [], merge: null }),
+      inspectMerge,
+      readMergeSide,
+      sync: async () => ({ pending: false }),
+    }
+    const model = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      syncFor: () =>
+        coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
+    })
+    return { ...model, inspection, inspectMerge, readMergeSide }
+  }
+
+  const absent = { present: false, bytes: null, mode: null, oid: null } as const
+  const content = (...bytes: number[]) =>
+    ({ present: true, bytes: new Uint8Array(bytes), mode: 0o100644, oid: 'e'.repeat(40) }) as const
+
+  it('settles inspection across settings observation and rejects a different branch', async () => {
+    const { shell, inspection, inspectMerge } = conflictShell()
+    await shell.restore()
+    const pending = shell.inspectRetainedMerge()
+    shell.showSettings()
+    expect(await pending).toEqual(inspection)
+    inspectMerge.mockResolvedValueOnce({ ...inspection, branch: 'other' })
+    expect(await shell.inspectRetainedMerge()).toBeNull()
+    expect(shell.getState()).toMatchObject({
+      retainedMergeLoading: false,
+      retainedMerge: undefined,
+      retainedMergeError: expect.any(String),
+    })
+  })
+
+  it('isolates conflict paths and binary evidence from consumers', async () => {
+    const { shell, publish, readMergeSide } = conflictShell()
+    await shell.restore()
+    const result = await shell.inspectRetainedMerge()
+    result!.id = 'changed'
+    publish.mock.lastCall?.[0].retainedMerge.conflicts.splice(0)
+    expect(shell.getState().retainedMerge?.id).toBe('merge-1')
+    readMergeSide.mockResolvedValueOnce(content(0, 255))
+    const side = await shell.readRetainedMergeSide('note.md', 'ours')
+    side!.bytes!.fill(1)
+    shell.getState().retainedMergeSide!.value.bytes!.fill(2)
+    expect(shell.getState().retainedMergeSide?.value).toEqual(content(0, 255))
+  })
+
+  it('shows only the latest side, clearing bytes on failure and errors on retry', async () => {
+    const { shell, readMergeSide } = conflictShell()
+    await shell.restore()
+    await shell.inspectRetainedMerge()
+    readMergeSide
+      .mockResolvedValueOnce(content())
+      .mockResolvedValueOnce(absent)
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce(content())
+    const pending = shell.readRetainedMergeSide('note.md', 'ours')
+    const latest = shell.readRetainedMergeSide('note.md', 'theirs')
+    expect(await pending).toBeNull()
+    expect(await latest).toEqual(absent)
+    await shell.readRetainedMergeSide('prior/note.md', 'base')
+    expect(shell.getState()).toMatchObject({
+      retainedMergeSide: undefined,
+      retainedMergeError: expect.any(String),
+    })
+    await shell.readRetainedMergeSide('note.md', 'ours')
+    expect(shell.getState()).toMatchObject({
+      retainedMergeSide: { value: content() },
+      retainedMergeError: undefined,
+    })
+  })
+
+  it('discards late inspection failures and side reads after A-B-A activation', async () => {
+    const { shell, inspection, inspectMerge, readMergeSide } = conflictShell()
+    await shell.restore()
+    const back = async () => {
+      await shell.openVault({ remote: 'other/repo', branch: 'main' })
+      await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+    }
+    const pending = deferred<typeof inspection>()
+    inspectMerge.mockReturnValueOnce(pending.promise)
+    const first = shell.inspectRetainedMerge()
+    await back()
+    pending.reject(new Error())
+    expect(await first).toBeNull()
+    expect(shell.getState().retainedMergeError).toBeUndefined()
+    expect(await shell.inspectRetainedMerge()).toEqual(inspection)
+    const side = deferred<typeof absent>()
+    readMergeSide.mockReturnValueOnce(side.promise)
+    const read = shell.readRetainedMergeSide('note.md', 'theirs')
+    await back()
+    side.resolve(absent)
+    expect(await read).toBeNull()
+    expect(shell.getState().retainedMergeSide).toBeUndefined()
+  })
+
+  it('retires reads on replacement inspection, sync and disposal', async () => {
+    const { shell, inspection, inspectMerge, readMergeSide } = conflictShell()
+    await shell.restore()
+    await shell.inspectRetainedMerge()
+    readMergeSide.mockResolvedValueOnce(absent)
+    const read = shell.readRetainedMergeSide('note.md', 'theirs')
+    inspectMerge.mockResolvedValueOnce({ ...inspection, id: 'replacement' })
+    await shell.inspectRetainedMerge()
+    expect(await read).toBeNull()
+    expect(shell.getState().retainedMerge?.id).toBe('replacement')
+    const pending = shell.inspectRetainedMerge()
+    await shell.syncVault()
+    expect(await pending).toBeNull()
+    const detached = shell.inspectRetainedMerge()
+    shell.dispose()
+    expect(await detached).toBeNull()
+  })
+
   it('lets Back leave settings during sync and respects a confirmed push after late cancellation', async () => {
     const completion = deferred<{ pending: boolean }>()
     const coordinator = {
