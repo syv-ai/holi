@@ -217,15 +217,22 @@ export async function launchContainedProductionApp(options) {
         },
       })
     }
-    const validDenials = (item) =>
-      Array.isArray(item) &&
-      item.length === 2 &&
-      item.every(
-        (denial) =>
-          !denial.allowed &&
-          ['EPERM', 'EACCES'].includes(denial.code) &&
-          (denial.host === '192.0.2.1' || denial.port === excludedPort),
-      )
+    const validDenials = (item) => {
+      if (!Array.isArray(item) || item.length !== 2) return false
+      const matched = new Set()
+      return item.every((denial) => {
+        if (denial.allowed !== false || !['EPERM', 'EACCES'].includes(denial.code)) return false
+        const target =
+          denial.host === '127.0.0.1' && denial.port === excludedPort
+            ? 'loopback'
+            : denial.host === '192.0.2.1' && denial.port === 80
+              ? 'documentation'
+              : null
+        if (!target || matched.has(target)) return false
+        matched.add(target)
+        return true
+      })
+    }
     if (
       probe?.role !== 'child' ||
       !Number.isInteger(probe.pid) ||
