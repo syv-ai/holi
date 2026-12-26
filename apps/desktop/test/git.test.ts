@@ -934,6 +934,154 @@ describe('pull', () => {
     expect(await readFile(join(ours, '.DS_Store'), 'utf8')).toBe('mine\n')
   })
 
+  it.skipIf(process.platform === 'win32')(
+    'names no reason when git was only busy, and pulls the next time',
+    async () => {
+      const { ours, theirs } = await pair()
+      await publish(theirs, 'theirs.md', 'theirs\n')
+      const gitPath = await gitThat(
+        'case " $* " in *" merge --ff-only "*) echo "fatal: Unable to create index.lock" >&2; exit 128;; esac',
+      )
+
+      expect(await openRepo(ours, { gitPath }).pull()).toEqual({ kind: 'conflict', paths: [] })
+      expect((await openRepo(ours).pull()).kind).toBe('merged')
+    },
+  )
+
+  it('counts a tracked local file as tracked when only the case of its name changed', async () => {
+    const { ours, theirs } = await pair()
+    await writeFile(join(theirs, 'x.local.md'), 'base\n')
+    await plainGit(theirs, ['add', '-f', 'x.local.md'])
+    await publish(theirs, 'first.md', 'first\n')
+    await openRepo(ours).pull()
+    await plainGit(theirs, ['mv', 'x.local.md', 'moving.local.md'])
+    await plainGit(theirs, ['mv', 'moving.local.md', 'X.local.md'])
+    await plainGit(theirs, ['commit', '-m', 'rename'])
+    await plainGit(theirs, ['push', 'origin', 'main'])
+
+    expect((await openRepo(ours).pull()).kind).toBe('merged')
+  })
+
+  describe('with local files that already have the content that arrives', () => {
+    async function sameLocalFiles() {
+      const { ours, theirs } = await pair()
+      await writeFile(join(ours, '.git', 'info', 'exclude'), '*.local.*\n')
+      await writeFile(join(theirs, 'x.local.md'), 'base\n')
+      await plainGit(theirs, ['add', '-f', 'x.local.md'])
+      await publish(theirs, 'first.md', 'first\n')
+      await openRepo(ours).pull()
+      for (const file of ['x.local.md', 'new.local.md']) {
+        await writeFile(join(theirs, file), 'theirs\n')
+        await plainGit(theirs, ['add', '-f', file])
+      }
+      await publish(theirs, 'theirs.md', 'theirs\n')
+      await commitFile(ours, 'ours.md', 'ours\n')
+      await writeFile(join(ours, 'x.local.md'), 'theirs\n')
+      await writeFile(join(ours, 'new.local.md'), 'theirs\n')
+      return ours
+    }
+
+    it('pulls past them', async () => {
+      const repo = openRepo(await sameLocalFiles())
+      expect((await repo.pull()).kind).toBe('merged')
+      expect((await repo.status()).dirtyPaths).toEqual([])
+    })
+
+    it.each([
+      ['x.local.md', 'overwrites'],
+      ['new.local.md', 'localOnly'],
+    ])(
+      'keeps %s and names it when its content is another, and pulls once it is gone',
+      async (file, named) => {
+        const ours = await sameLocalFiles()
+        const repo = openRepo(ours)
+        await writeFile(join(ours, file), 'mine\n')
+
+        expect(await repo.pull()).toMatchObject({ kind: 'conflict', [named]: [file] })
+        expect(await readFile(join(ours, file), 'utf8')).toBe('mine\n')
+
+        await rm(join(ours, file))
+        expect((await repo.pull()).kind).toBe('merged')
+      },
+    )
+
+    it.each(['mine\n', 'theirs\n'])(
+      'lets a reconcile start once a local file is moved away, and brings the other one (%j)',
+      async (content) => {
+        const ours = await sameLocalFiles()
+        await rm(join(ours, 'new.local.md'))
+        await plainGit(ours, ['checkout', '--', 'x.local.md'])
+        await commitFile(ours, 'theirs.md', 'ours\n')
+        await writeFile(join(ours, 'x.local.md'), content)
+        const repo = openRepo(ours)
+        expect(await repo.pull()).toMatchObject({
+          paths: ['theirs.md'],
+          overwrites: ['x.local.md'],
+        })
+
+        await rm(join(ours, 'x.local.md'))
+
+        const conflict = { kind: 'conflict', paths: ['theirs.md'] }
+        expect(await repo.pull()).toEqual(conflict)
+        expect(await repo.remerge()).toEqual(conflict)
+        expect((await repo.status()).merging).toBe(true)
+        expect(await readFile(join(ours, 'x.local.md'), 'utf8')).toBe('theirs\n')
+      },
+    )
+
+    it('commits and pulls again after one was left staged, with no remote too', async () => {
+      const ours = await sameLocalFiles()
+      const repo = openRepo(ours)
+      await plainGit(ours, ['add', '-f', 'x.local.md', 'new.local.md'])
+      const remote = (await plainGit(ours, ['remote', 'get-url', 'origin'])).trim()
+      await plainGit(ours, ['remote', 'set-url', 'origin', `${remote}-gone`])
+      await writeFile(join(ours, 'more.md'), 'more\n')
+
+      await expect(repo.pull()).rejects.toThrow()
+      expect(await repo.commitAll('Update more.md', ['more.md'])).not.toBeNull()
+
+      await plainGit(ours, ['remote', 'set-url', 'origin', remote])
+      expect((await repo.pull()).kind).toBe('merged')
+      expect(await readFile(join(ours, 'new.local.md'), 'utf8')).toBe('theirs\n')
+    })
+
+    it('leaves it staged that one is no longer tracked', async () => {
+      const ours = await sameLocalFiles()
+      await plainGit(ours, ['rm', '-q', '--cached', 'x.local.md'])
+      await plainGit(ours, ['remote', 'set-url', 'origin', join(ours, 'nowhere')])
+
+      await expect(openRepo(ours).pull()).rejects.toThrow()
+
+      expect(await plainGit(ours, ['ls-files', 'x.local.md'])).toBe('')
+    })
+
+    it('leaves what an open merge staged', async () => {
+      const ours = await sameLocalFiles()
+      for (const file of ['x.local.md', 'new.local.md']) await rm(join(ours, file))
+      await plainGit(ours, ['fetch', 'origin'])
+      await plainGit(ours, ['merge', '--no-commit', 'origin/main'])
+
+      await expect(openRepo(ours).pull()).rejects.toThrow()
+
+      expect(await plainGit(ours, ['diff', '--cached', '--name-only'])).toContain('new.local.md')
+    })
+
+    it.skipIf(process.platform === 'win32')(
+      'leaves none of them staged when git refuses the move',
+      async () => {
+        const ours = await sameLocalFiles()
+        const gitPath = await gitThat('case " $* " in *" merge --ff-only "*) exit 1;; esac')
+        expect(await openRepo(ours, { gitPath }).pull()).toEqual({
+          kind: 'conflict',
+          paths: [],
+          overwrites: [],
+        })
+        expect(await plainGit(ours, ['diff', '--cached', '--name-only'])).toBe('')
+        expect(await readFile(join(ours, 'new.local.md'), 'utf8')).toBe('theirs\n')
+      },
+    )
+  })
+
   it('merges into no other branch checked out while it computes', async () => {
     const { ours, theirs } = await pair()
     await publish(theirs, 'theirs.md', 'theirs\n')

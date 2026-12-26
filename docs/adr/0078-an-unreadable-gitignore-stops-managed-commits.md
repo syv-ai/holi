@@ -22,7 +22,7 @@ With no read permission git usually refuses the commit, because it also tries to
 `.gitignore` itself. That is a side effect, not a rule, and it does not cover every case. A
 `.gitignore` that is a link counts as unusable too, also when the link works: git does not follow it.
 
-A third question is what else a dirty tree stops. A pull waits until the tree is clean. Without
+A third question is what else a dirty tree stops. When this was decided, a pull waited until the tree was clean. Without
 Holi's lines its own local files show as untracked and are never committed, so the tree would never
 be clean again, in any clone that has such a `.gitignore`.
 
@@ -71,9 +71,8 @@ opens.
 
 `commitAll` refuses while `.gitignore` is there and git cannot use it: it cannot be opened, or it is
 a folder, another special file or any link. `status` reports the same check, so sync shows as paused
-with the reason and clears when the file is corrected. Pulls do not wait for the commit
-in that state, because the correction may be what they bring, and they never overwrite an ignored
-file (`mergeThenMove` in `apps/desktop/src/main/git.ts`). A reconcile only fast-forwards in that state.
+with the reason and clears when the file is corrected. Pulls go on, because the correction may be what
+they bring, and in that state they never overwrite an ignored file (`mergeThenMove` in `apps/desktop/src/main/git.ts`). A reconcile only fast-forwards in that state.
 
 Every merge Holi runs sets `merge.autoStash=false`, so that git setting cannot make a pull move
 uncommitted edits aside and leave conflict markers in a note. It is a setting and not the
@@ -84,14 +83,24 @@ uncommitted edits aside and leave conflict markers in a note. It is a setting an
 in two cases, whether or not `.gitignore` is usable:
 
 - A local or secret file is in the way: something arrives at its path, a file replaces a folder that
-  holds it, or a folder replaces it. Names are compared without regard to case.
+  holds it, or a folder replaces it. Names are compared without regard to case. In a pull without a
+  conflict, a file with exactly the content that arrives is not in the way. With a conflict it is, because
+  git starts no reconcile over it.
 - A file deleted here, with the deletion not committed yet, was changed on the remote. Git restores
-  such a file without a word.
+  such a file without a word. There is one exception, for a local file that git tracks: a pull or
+  a reconcile brings it back, and after a pull the activity log says so. Holi never commits that
+  deletion, so refusing would stop every later pull.
 
 The refusal names the files in the sync item's tooltip. A pull reads what arrives from the finished
 merge, so a file that git moves along with a folder renamed here is checked at the path it ends up at.
 A reconcile checks before it merges, and runs with `merge.directoryRenames=false` when a local or
 secret path arrives, so that git moves no such file to a path that was not checked.
+
+**A local or secret file does not stay staged.** While one is, `commitAll` refuses every commit, so each
+pull starts by unstaging them, also offline, unless a merge is open. Holi stages one itself for the
+moment a pull moves past a file that already has the arriving content, and git or Holi can be killed in
+that moment. The file on disk stays as it is. An agent's own `git add -f x.local.md` is
+undone too when a pull runs before or during its commit. A staged `git rm --cached x.local.md` stays.
 
 A missing `.gitignore` is not a fault. Neither is one that is not UTF-8: git matches its bytes, so
 the person's Latin-1 lines work. Autosave goes on.

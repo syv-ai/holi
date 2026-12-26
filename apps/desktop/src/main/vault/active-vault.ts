@@ -10,7 +10,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
-import { PullRefusedError, isIndexLockError, openRepo } from '../git'
+import { PullRefusedError, isIndexLockError, isPrivateCommitPath, openRepo } from '../git'
 import { errorText, type ActivityWrite } from '../activity/log'
 import {
   installGitHook,
@@ -571,14 +571,7 @@ export async function openActiveVault(args: {
         }
       }
 
-      if (status.dirty) {
-        await maybeCommit(true, false, may)
-        status = await args.repo.status().catch(() => null)
-        const held = new Set(heldBack.map((f) => f.path))
-        if (status === null) return null
-        if (status.commitBlockedReason === undefined && status.dirtyPaths.some((p) => !held.has(p)))
-          return null
-      }
+      if (status.dirty) await maybeCommit(true, false, may)
 
       status = await args.repo.status().catch(() => null)
       if (status === null || blockedReason(status) !== null || !may()) {
@@ -593,18 +586,32 @@ export async function openActiveVault(args: {
       const held = new Set(heldBack.map((f) => f.path))
       const refused: Partial<Extract<PullResult, { kind: 'conflict' }>> =
         result.kind === 'conflict' ? result : {}
-      const tooLarge = (refused.overwrites ?? []).filter((p) => held.has(p))
+      const overwrites = refused.overwrites ?? []
+      const shared = overwrites.filter((p) => !isPrivateCommitPath(p))
+      const local = overwrites.filter(isPrivateCommitPath)
+      const localOnly = refused.localOnly ?? []
       const refusals: [string, string[]][] = [
-        ['held back as too large, and changed on the remote', tooLarge],
-        ['kept only on this computer, and added on the remote', refused.localOnly ?? []],
+        ['held back as too large, and changed on the remote', shared.filter((p) => held.has(p))],
+        [
+          'changed here but not committed, and changed on the remote',
+          shared.filter((p) => !held.has(p)),
+        ],
+        ['a local file, which Holi never commits, changed here and on the remote', local],
+        ['kept only on this computer, and in the way of a change on the remote', localOnly],
         ['deleted here but not committed, and changed on the remote', refused.deletedHere ?? []],
       ]
       const reasons = refusals
         .filter(([, files]) => files.length > 0)
         .map(([why, files]) => `${why}: ${files.join(', ')}`)
+      if (reasons.length === 0 && refused.overwrites !== undefined)
+        reasons.push('git refused, because the incoming changes meet something in the vault folder')
       if (reasons.length > 0 && refused.paths !== undefined && refused.paths.length > 0)
         reasons.push(`in conflict, to settle after that: ${refused.paths.join(', ')}`)
-      pullRefused = reasons.length === 0 ? null : `cannot pull: ${reasons.join('; ')}`
+      const advice =
+        local.length + localOnly.length === 0
+          ? ''
+          : '. Move your copy out of the vault to pull again'
+      pullRefused = reasons.length === 0 ? null : `cannot pull: ${reasons.join('; ')}${advice}`
       if (pullRefused !== null) {
         lastError = pullRefused
         noteFailure()
@@ -628,6 +635,14 @@ export async function openActiveVault(args: {
           'info',
           `Pulled and merged ${result.commits} commit${result.commits === 1 ? '' : 's'} from origin`,
         )
+        if (result.restored.length > 0) {
+          log(
+            'git',
+            'info',
+            'Local files deleted here are back, because they were changed on the remote',
+            result.restored.join('\n'),
+          )
+        }
         await rescan()
         if (!closed) {
           args.onCommitted?.(null)
