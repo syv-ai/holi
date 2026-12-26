@@ -402,6 +402,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     return acknowledgedReview?.review === review
   }
   const settleRetainedMerge = async (operation: () => Promise<unknown>) => {
+    const inspection = currentInspection
     currentReview = undefined
     acknowledgedReview = undefined
     ++mergeGeneration
@@ -409,6 +410,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     revokeResolutionEditor()
     try {
       setRecoveryRunning(true)
+      if (disposed || currentInspection !== inspection) return false
       await operation()
       if (disposed) return false
       invalidateMergeInspection()
@@ -450,11 +452,13 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     const assertAttached = () => {
       if (!attached()) throw new Error('Resolution editor is detached')
     }
+    let editor: RetainedResolutionEditor | null = null
     try {
       setRecoveryRunning(true)
+      if (!attached() || mergeId !== currentInspection?.id) return null
       const handle = await coordinator.openResolution(mergeId, path)
       if (!attached() || mergeId !== currentInspection?.id) return null
-      return {
+      editor = {
         getState() {
           assertAttached()
           return handle.getState()
@@ -471,6 +475,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
           if (switchBusy()) throw new Error('Recovery operation in progress')
           try {
             setRecoveryRunning(true)
+            assertAttached()
             await handle.flush()
           } finally {
             setRecoveryRunning(false)
@@ -483,6 +488,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     } finally {
       setRecoveryRunning(false)
     }
+    return attached() && mergeId === currentInspection?.id ? editor : null
   }
   const dismissRetainedMerge = (inspection: RetainedMergeInspection) => {
     if (!inspection || inspection !== currentInspection) return false

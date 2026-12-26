@@ -244,7 +244,11 @@ completion with the same review object can
 use the resulting receipt. The shell never restores this authority from an inspection
 or after restart. A new review, inspection refresh, sync, vault switch, disposal or
 settlement attempt retires it. Recovery operations block each other, sync and vault
-switches until the coordinator settles. Refused completion or abort preserves the
+switches until the coordinator settles. Dismissing an inspection during the busy
+notification prevents abort and completion. Detaching the editor at that point
+prevents opening or saving it. The shell checks attachment again after the idle
+notification before returning an editor. Detachment does not cancel work already
+sent to the coordinator. Refused completion or abort preserves the
 inspection but requires fresh review before completion. Success clears the conflict
 locally without pushing or claiming synchronization. The coordinator's
 `openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
