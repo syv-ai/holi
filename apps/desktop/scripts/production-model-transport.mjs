@@ -437,6 +437,7 @@ export async function prepareProductionModelTransport({
               messageCount: Array.isArray(conversation) && conversation.length === roles.length,
               roles:
                 Array.isArray(conversation) &&
+                conversation.length === roles.length &&
                 conversation.every((item, index) => item?.role === roles[index]),
               contentShape:
                 Array.isArray(conversation) &&
