@@ -12,7 +12,7 @@ vi.mock('../renderer/holis-cap', () => ({
   },
 }))
 
-const holi = (reach: Pick<HoliSummary, 'reachesCommands'>): HoliSummary => ({
+const holi = (reach: Pick<HoliSummary, 'agentRun'>): HoliSummary => ({
   id: 'proposal',
   path: '.holi/holis/proposal/holi.yaml',
   dir: '.holi/holis/proposal',
@@ -31,8 +31,9 @@ const holi = (reach: Pick<HoliSummary, 'reachesCommands'>): HoliSummary => ({
 })
 
 const CASES = [
-  [{ reachesCommands: false }, 1],
-  [{ reachesCommands: true }, 0],
+  [{ agentRun: { holiCommands: false, beyondRules: 'refused', reports: 'last-message' } }, 1],
+  [{ agentRun: { holiCommands: true, beyondRules: 'asks', reports: 'command' } }, 0],
+  [{ agentRun: null }, 0],
   [{}, 0],
 ] as const
 

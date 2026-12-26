@@ -2,6 +2,7 @@ import { Document, parse as parseYaml, parseDocument } from 'yaml'
 import {
   CronError,
   describeCron,
+  neverComes,
   nextCronTime,
   parseCron,
   shortestGapMinutes,
@@ -85,6 +86,8 @@ export function scheduleSlug(path: string): string {
   return base.replace(/\.md$/, '').replace(/\.local$/, '')
 }
 
+const withoutByteOrderMark = (text: string): string => text.replace(/^\ufeff/, '')
+
 const MODEL_RE = /^[A-Za-z0-9][\w.:[\]-]*(?:\/[A-Za-z0-9][\w.:[\]-]*)?$/
 
 const HOLI_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
@@ -116,11 +119,22 @@ function localStamp(stamp: string): Date | null {
   )
 }
 
+export function neverComesError(when: ScheduleWhen | undefined): string | null {
+  const cron = when?.kind === 'cron' ? when.crons.find(neverComes) : undefined
+  return cron === undefined ? null : `cron: "${cron.source}" names a date that never comes`
+}
+
+export function neverStartsError({ when, on }: Pick<ScheduleDef, 'when' | 'on'>): string | null {
+  return on.length === 0 && when?.kind === 'cron' && when.crons.every(neverComes)
+    ? neverComesError(when)
+    : null
+}
+
 export function parseScheduleFile(text: string, path: string): ScheduleParse {
   let yaml: string | null
   let body: string
   try {
-    ;({ yaml, body } = splitFrontmatter(text))
+    ;({ yaml, body } = splitFrontmatter(withoutByteOrderMark(text)))
   } catch (err) {
     return { ok: false, error: (err as Error).message }
   }
@@ -128,7 +142,7 @@ export function parseScheduleFile(text: string, path: string): ScheduleParse {
     return { ok: false, error: 'no frontmatter: it needs a `cron`, an `at` or an `on`' }
   let fm: unknown
   try {
-    fm = parseYaml(yaml)
+    fm = parseYaml(`\n${yaml}`)
   } catch (err) {
     return { ok: false, error: `the frontmatter is not YAML: ${(err as Error).message}` }
   }
@@ -275,26 +289,12 @@ export function dueRun(when: ScheduleWhen, since: Date, now: Date): Date | null 
 function latestOfCron(cron: Cron, since: Date, now: Date, next: typeof nextCronTime): Date | null {
   const end = now.getTime()
   const after = (from: number): number => next(cron, new Date(from))?.getTime() ?? Infinity
-  const walkedTo = (from: number, limit: number): [last: number, beyond: number] => {
-    let last = from
-    let later = after(last)
-    while (later > last && later <= limit) {
-      last = later
-      later = after(last)
-    }
-    return [last, later > last ? later : Infinity]
-  }
   let lo = after(since.getTime())
   if (!(lo <= end)) return null
   let hi = end
   while (hi - lo >= 60_000) {
     const mid = lo + Math.floor((hi - lo) / 2)
-    let later = after(mid)
-    if (later <= mid) {
-      const [last, beyond] = walkedTo(later, mid)
-      lo = Math.max(lo, last)
-      later = beyond
-    }
+    const later = after(mid)
     if (later <= end) lo = later
     else hi = mid
   }
@@ -384,7 +384,7 @@ export function scheduleFileText(draft: ScheduleDraft, text?: string): string {
   let yaml = ''
   if (text !== undefined) {
     try {
-      yaml = splitFrontmatter(text).yaml ?? ''
+      yaml = splitFrontmatter(withoutByteOrderMark(text)).yaml ?? ''
     } catch {
       yaml = ''
     }

@@ -46,6 +46,35 @@ it('validates a raw GET after token acquisition and before dispatch', async () =
   expect(calls).toEqual([])
 })
 
+it.each([
+  ['before its request is built', 1],
+  ['as its request is about to leave', 2],
+])('does not dispatch a write whose work stops %s', async (_name, stopsAt) => {
+  const work = new AbortController()
+  const reason = new Error('the vault stopped')
+  const { fetch, calls } = fetchWith({})
+  const api = new GoogleApi({
+    accessToken: async () => 'at-1',
+    fetch,
+    untilDispatched: work.signal,
+  })
+  let checks = 0
+  const sending = api.postJson(
+    SEND,
+    {},
+    {
+      validate: async () => {},
+      reserveDispatch: async () => {},
+      assertDispatch: () => {
+        checks += 1
+        if (checks === stopsAt) work.abort(reason)
+      },
+    },
+  )
+  await expect(sending).rejects.toBe(reason)
+  expect(calls).toEqual([])
+})
+
 it('cancels a request while waiting for the shared access token', async () => {
   const controller = new AbortController()
   const pendingToken = new Promise<string>(() => {})
