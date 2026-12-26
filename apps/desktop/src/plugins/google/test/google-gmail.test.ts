@@ -241,6 +241,13 @@ describe('htmlToText', () => {
   it('strips tags without executing anything — it is a formatter, not a sanitizer', () => {
     expect(htmlToText('<img src=x onerror=alert(1)><b>bold</b>')).toBe('bold')
   })
+
+  it.each(['a <b and the rest', 'a <li and the rest', 'a <!-- and the rest'])(
+    'keeps the text after a tag that is never closed: %s',
+    (html) => {
+      expect(htmlToText(html)).toBe(html)
+    },
+  )
 })
 
 describe('listThreads', () => {

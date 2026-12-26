@@ -303,7 +303,9 @@ The mail-state and send-consent decisions are recorded in
 - **Composer:** markdown with a preview through the reader's sanitiser and frame; main
   sends exactly the previewed HTML as `multipart/alternative`, the markdown as the plain
   part, marked `X-Holi-Source: markdown`. Drafts live in Gmail and all of them open
-  (unmarked ones via `turndown`); opening a thread with a draft reopens it for editing.
+  (unmarked ones via `turndown`, which `patches/turndown@7.2.4.patch` makes read blanks,
+  inline code and numbered lists in one pass until a release does); opening a thread with
+  a draft reopens it for editing.
   Autosave from the first edit, 2 s idle, single-flight. Files from the vault or
   computer can be selected as attachments, copying their bytes rather than adding links.
   Selected bytes are held in the composer; computer paths never cross IPC. Draft

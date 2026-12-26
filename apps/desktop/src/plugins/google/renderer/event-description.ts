@@ -1,5 +1,6 @@
 export function descriptionHtml(description: string): string {
-  if (/<[a-z][^>]*>/i.test(description)) return description
+  const tag = description.search(/<[a-z]/i)
+  if (tag !== -1 && description.includes('>', tag)) return description
   return description
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
