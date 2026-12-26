@@ -6,6 +6,8 @@ import { createServer, ServerResponse } from 'node:http'
 const MAX_REQUEST_BYTES = 1024 * 1024
 const MAX_WIRE_BYTES = 1024 * 1024
 export const RESUME_BODY_BYTES = 65536
+export const MAX_COMPLETION_PROMPT_LENGTH = 4096
+export const MAX_CLAUDE_CONTENT_BLOCK_SAMPLE = 64
 const textOf = (content) =>
   typeof content === 'string'
     ? content
@@ -266,7 +268,7 @@ export async function prepareProductionModelTransport({
           typeof turn.reply !== 'string' ||
           !turn.prompt ||
           !turn.reply ||
-          turn.prompt.length > 4096 ||
+          turn.prompt.length > MAX_COMPLETION_PROMPT_LENGTH ||
           turn.reply.length > 4096,
       ))
   )
@@ -398,7 +400,7 @@ export async function prepareProductionModelTransport({
             ['user', 'assistant', 'system'].includes(role) ? role : 'other'
           const blocks = (value) =>
             Array.isArray(value)
-              ? value.slice(0, 64).map((block) => ({
+              ? value.slice(0, MAX_CLAUDE_CONTENT_BLOCK_SAMPLE).map((block) => ({
                   type: block?.type === 'text' ? 'text' : 'other',
                   textLength: typeof block?.text === 'string' ? block.text.length : null,
                 }))
