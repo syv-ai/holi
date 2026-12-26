@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 
+const LAUNCH_KINDS = new Set(['containment', 'version', 'setup-consent', 'foreground-supervisor'])
 const JOB_ID = /^[0-9a-f]{8}$/
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const STARTED =
@@ -107,8 +108,7 @@ export function assertClaudeBackgroundIdentity(report) {
     throw new Error('Claude containment must precede all other native launches')
   for (const launch of launches) {
     if (
-      typeof launch?.kind !== 'string' ||
-      !launch.kind.trim() ||
+      !LAUNCH_KINDS.has(launch?.kind) ||
       launch.failure !== undefined ||
       launch.receipt?.drained !== true ||
       launch.receipt.failure !== undefined ||

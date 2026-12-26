@@ -166,6 +166,23 @@ test('requires one native launch receipt each for containment and the supervisor
   }
 })
 
+for (const [kind, code] of [
+  ['version ', 1],
+  [' version', 0],
+  [' setup-consent', 0],
+  ['unknown', 0],
+]) {
+  test(`rejects an unrecognized native launch kind ${JSON.stringify(kind)}`, () => {
+    const evidence = report()
+    evidence.owners[0].diagnostics.native.push({
+      kind,
+      exit: { code, signal: null },
+      receipt: { drained: true },
+    })
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  })
+}
+
 for (const kind of ['foreground-supervisor', 'version', 'setup-consent']) {
   test(`rejects a native launch of ${kind} before containment`, () => {
     const evidence = report()
