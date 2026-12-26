@@ -174,7 +174,8 @@ core's `.gitignore` gets its `*.local.*` line, line-wise, before anything else i
 
 - **Once files**: `AGENTS.md`, `.holi/memory/index.md`, `.holi/vault`,
   `.holi/settings/app.yaml` and `app.local.yaml`, `theme.css`, `theme.local.css`, `icons.yaml`
-  (core), `.holi/document-templates/**` (PDF). Created if absent, then the user's.
+  (core), `.holi/document-templates/**` (PDF). Created if absent, then the user's. One that
+  is there but cannot be read counts as present.
 - **Shipped files**: `.claude/hooks/**` and `.claude/skills/**`: the agent's hooks and skills,
   Google's send-gate hook and skill, the apps plugin's check hook and skill, the Tasks plugin's
   skill and PDF's two skills. Written only when the
@@ -202,7 +203,11 @@ core's `.gitignore` gets its `*.local.*` line, line-wise, before anything else i
   `worktree.bgIsolation: "none"` (so sessions edit the vault rather than a worktree of it) and the
   inline `statusLine`. Everything else stays, apart from what a fragment retires by name. A vault turns a default back by setting it here or
   in `settings.local.json`; Claude Code's `/config` writes user settings, which a project value
-  outranks. Malformed JSON is left alone.
+  outranks. Malformed JSON is left alone. So is a merged file that is
+  there but cannot be read (no permission, text that is not UTF-8, or a folder or a link to
+  nothing at its path): the failure goes to the console and the rest is seeded
+  ([ADR 0078](../adr/0078-an-unreadable-gitignore-stops-managed-commits.md)). A `.gitignore` that
+  is a link is left alone the same way, wherever it leads.
 
 **Updating skills and hooks**. A Holi release may ship newer versions; they reach a vault
 only when its user asks, with `holi skills update` or the palette's **Update skills**, or on open

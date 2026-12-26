@@ -1,4 +1,4 @@
-import { appendFile, chmod, mkdir, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
@@ -9,7 +9,7 @@ import {
   plainGit,
   tmp,
 } from './helpers/git-fixtures'
-import { openRepo } from '../src/main/git'
+import { BranchRefusedError, openRepo } from '../src/main/git'
 
 afterAll(cleanupFixtures)
 
@@ -313,6 +313,33 @@ describe('default branch preparation', () => {
     await expect(repo.commitAll('Refuse private staged', ['next.md'])).rejects.toThrow()
     expect(await plainGit(root, ['show', ':note.local.md'])).toBe('private local bytes')
     expect(await plainGit(root, ['status', '--porcelain'])).toContain('A  note.local.md')
+  })
+
+  it.skipIf(process.platform === 'win32').each<[string, (file: string) => Promise<void>]>([
+    [
+      'has no read permission',
+      async (file) => {
+        await writeFile(file, 'private/\n')
+        await chmod(file, 0o000)
+      },
+    ],
+    ['is a folder', async (file) => void (await mkdir(file))],
+    ['is a link to nothing', (file) => symlink('nowhere', file)],
+    ['is a link that works', (file) => symlink('README.md', file)],
+  ])('commits nothing while .gitignore %s', async (_, make) => {
+    const root = await makeClone(await makeRemote())
+    const repo = openRepo(root)
+    await make(join(root, '.gitignore'))
+    await writeFile(join(root, 'ordinary.md'), 'ordinary')
+    const before = await repo.head()
+
+    expect((await repo.status()).commitBlockedReason).toBeDefined()
+    await expect(repo.commitAll('Ordinary', ['ordinary.md'])).rejects.toThrow(BranchRefusedError)
+    expect(await repo.head()).toBe(before)
+
+    await rm(join(root, '.gitignore'), { recursive: true })
+    expect((await repo.status()).commitBlockedReason).toBeUndefined()
+    expect(await repo.commitAll('Ordinary', ['ordinary.md'])).not.toBeNull()
   })
 
   it('treats managed commit paths literally without staging local files', async () => {
