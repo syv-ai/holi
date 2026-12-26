@@ -41,7 +41,6 @@ export function MeetingsSurface({
           </div>
         </SidebarPortal>
         <div inert={!visible} className="flex h-full min-h-0 flex-col">
-          {}
           {sidebarShown ? null : <MeetingHeader visible={visible} />}
           {shown === null ? (
             <div className="mx-auto w-full max-w-2xl px-4 py-6">

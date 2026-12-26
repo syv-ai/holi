@@ -40,7 +40,6 @@ export function CalendarsMenu({
         onCheckedChange={(checked) => onToggle(calendar.id, checked)}
         className="min-w-0 [&_[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden"
       >
-        {}
         <Checkbox
           checked={calendar.enabled}
           aria-hidden="true"
@@ -80,7 +79,6 @@ export function CalendarsMenu({
           <>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
-              {}
               <DropdownMenuLabel>Subscribed</DropdownMenuLabel>
               {others.map(row)}
             </DropdownMenuGroup>

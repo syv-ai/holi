@@ -95,7 +95,6 @@ export function SignIn() {
     >
       <ScreenArcade />
 
-      {}
       <div className="relative h-full overflow-y-auto">
         <div className="flex min-h-full flex-col px-6 py-7 sm:px-12 sm:py-10 lg:px-14 lg:py-12">
           <header className="flex items-center justify-between">
@@ -113,7 +112,6 @@ export function SignIn() {
               )}
               style={SIGN_IN_COLUMNS}
             >
-              {}
               <AnimatePresence mode="popLayout" initial={false}>
                 {!focused && (
                   <motion.div
@@ -152,7 +150,6 @@ export function SignIn() {
                     />
                   ) : (
                     <div className="flex flex-col items-center gap-3">
-                      {}
                       <RevealButton
                         icon={SiGithub}
                         open={phase.kind !== 'idle'}
@@ -170,7 +167,6 @@ export function SignIn() {
                     </div>
                   )}
 
-                  {}
                   <p className="text-center type-caption text-pretty">
                     Holi requests broad repo access.{' '}
                     <Button

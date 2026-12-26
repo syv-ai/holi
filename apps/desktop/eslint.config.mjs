@@ -105,7 +105,18 @@ const menuIconRule = {
     'an icon in a menu row. A context or ⋯ menu row is its label alone; only an avatar, a mark or a shortcut belongs in one.',
 }
 
-const GATE = [...colourRules, ...motionRules, titleRule, ...typeRules, ...textRules, menuIconRule]
+const GATE = [
+  ...colourRules,
+  ...motionRules,
+  titleRule,
+  ...typeRules,
+  ...textRules,
+  menuIconRule,
+  {
+    selector: 'JSXEmptyExpression',
+    message: 'Remove the empty JSX expression. It renders nothing.',
+  },
+]
 
 const elements = [
   ...RENDERER_ROOTS.flatMap((root) => [

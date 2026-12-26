@@ -151,7 +151,6 @@ function Wizard({
                 Back
               </Button>
             ) : null}
-            {}
             <DialogClose asChild>
               <Button variant="ghost" size="icon-sm" aria-label="Close">
                 <X />
@@ -174,7 +173,6 @@ function Wizard({
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"
           >
             <div className="flex flex-1 flex-col px-10 py-12">
-              {}
               <div
                 key={meta.id}
                 className="mx-auto flex w-full max-w-lg flex-1 flex-col motion-in-rise"

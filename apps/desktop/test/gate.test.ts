@@ -58,6 +58,7 @@ describe('layers and the plugin seam', () => {
     'renderer/composites/imports-feature.tsx': ['boundaries/element-types'],
     'renderer/lib/imports-state.ts': ['boundaries/element-types'],
     'renderer/state/count.ts': [],
+    'renderer/features/b/empty-jsx.tsx': ['no-restricted-syntax'],
     'renderer/features/b/browser-imports.ts': ['holi-policy/browser-import'],
     'renderer/features/b/browser-imports-ok.ts': [],
     'plugins/p/renderer/cap-bypass.ts': ['holi-policy/capability-seam'],

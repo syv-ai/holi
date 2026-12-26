@@ -58,7 +58,6 @@ export function SettingsRow({
           </div>
           {description !== undefined && <p className="type-label text-pretty">{description}</p>}
         </div>
-        {}
         {control !== undefined && <div className="min-w-0">{control}</div>}
       </div>
       {children}

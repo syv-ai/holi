@@ -130,7 +130,6 @@ export function RichTextSuggestionMenu<T>({
       onMouseDown={keepEditorFocus}
       className={cn('w-72', className)}
     >
-      {}
       <CommandList label={label}>
         <CommandEmpty>{empty}</CommandEmpty>
         {groups.map((group) =>

@@ -257,7 +257,6 @@ export function PanelTerminal({
     >
       <TerminalContextChips context={context} className="px-3 pt-2.5" />
       <div className="relative min-h-0 flex-1">
-        {}
         <div ref={mountRef} className="text-foreground absolute inset-3" />
       </div>
     </div>

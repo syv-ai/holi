@@ -1009,7 +1009,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
 
   return (
     <>
-      {}
       <div className="@container/calendar-host flex h-full w-full min-w-0 flex-row overflow-hidden">
         {hosted ? (
           <SidebarPortal
@@ -1118,11 +1117,9 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           renderNoEvents={renderNoEvents}
           className="@container/calendar min-w-0 flex-1"
         >
-          {}
           <div className="flex min-h-14 flex-wrap items-center gap-x-2 pe-2">
             <EventCalendarNav className="w-full min-w-0 flex-nowrap @min-[48rem]/calendar:w-auto @min-[48rem]/calendar:flex-1" />
             <EventCalendarToolbar className="w-full @min-[48rem]/calendar:w-auto">
-              {}
               {hosted ? null : (
                 <div className={railCollapsed ? undefined : '@min-[64rem]/calendar-host:hidden'}>
                   <CalendarsMenu

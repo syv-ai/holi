@@ -157,7 +157,6 @@ export function GeneralPage() {
           </div>
         </SettingsFieldRow>
         <NewFilesRow />
-        {}
         <SettingsFieldRow
           title="Claude Code"
           description={
