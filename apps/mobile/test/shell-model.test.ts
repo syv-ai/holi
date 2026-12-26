@@ -797,6 +797,84 @@ describe('mobile shell model', () => {
     },
   )
 
+  it.each([true, false])(
+    'discards acknowledgment detached on recoveryRunning=%s',
+    async (running) => {
+      const { shell, review, publish, acknowledgeReviewedMerge } = await completionShell()
+      const cancellation = new AbortController()
+      publish.mockImplementation((state) => {
+        if (state.recoveryRunning === running) cancellation.abort()
+      })
+      expect(await shell.acknowledgeRetainedMerge(review, cancellation.signal)).toBe(false)
+      expect(acknowledgeReviewedMerge).toHaveBeenCalledTimes(running ? 0 : 1)
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      shell.dispose()
+    },
+  )
+
+  it('discards an acknowledgment receipt and failure after detachment', async () => {
+    for (const outcome of ['receipt', 'failure'] as const) {
+      const { shell, inspection, review, acknowledgeReviewedMerge } = await completionShell()
+      const cancellation = new AbortController()
+      const pendingResult = deferred<{
+        acknowledgmentId: string
+        mergeId: string
+        resultTreeOID: string
+      }>()
+      const failure = new Error('acknowledgment failed')
+      acknowledgeReviewedMerge.mockReturnValueOnce(pendingResult.promise)
+      const pending = shell.acknowledgeRetainedMerge(review, cancellation.signal)
+      cancellation.abort()
+      expect(shell.getState().recoveryRunning).toBe(true)
+      expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+      if (outcome === 'receipt')
+        pendingResult.resolve({
+          acknowledgmentId: 'late-ack',
+          mergeId: 'merge-1',
+          resultTreeOID: 'f'.repeat(40),
+        })
+      else pendingResult.reject(failure)
+      await expect(pending).resolves.toBe(false)
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      expect(shell.getState().recoveryRunning).toBe(false)
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+      expect(await shell.reviewRetainedMerge(inspection)).not.toBeNull()
+      shell.dispose()
+    }
+  })
+
+  it('discards acknowledgment detached during idle notification without replacing a new review', async () => {
+    const { shell, inspection, review, publish } = await completionShell()
+    const cancellation = new AbortController()
+    let replacement: ReturnType<typeof shell.reviewRetainedMerge> | undefined
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning && !replacement) {
+        replacement = shell.reviewRetainedMerge(inspection)
+        cancellation.abort()
+      }
+    })
+    expect(await shell.acknowledgeRetainedMerge(review, cancellation.signal)).toBe(false)
+    const fresh = await replacement
+    expect(fresh).not.toBeNull()
+    expect(await shell.acknowledgeRetainedMerge(fresh!)).toBe(true)
+    shell.dispose()
+  })
+
+  it('does not expose a provisional receipt to completion during idle notification', async () => {
+    const { shell, review, publish, completeMerge } = await completionShell()
+    let completion: Promise<boolean> | undefined
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning && !completion)
+        completion = shell.completeRetainedMerge(review, metadata)
+    })
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    expect(await completion).toBe(false)
+    expect(completeMerge).not.toHaveBeenCalled()
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(true)
+    shell.dispose()
+  })
+
   it('requires fresh consent when the idle notification starts a new review', async () => {
     const { shell, inspection, review, publish } = await completionShell()
     let replacement: ReturnType<typeof shell.reviewRetainedMerge> | undefined
@@ -1173,6 +1251,16 @@ describe('mobile shell model', () => {
     const replacement = await shell.inspectRetainedMerge()
     expect(shell.dismissRetainedMerge(inspection)).toBe(false)
     expect(shell.dismissRetainedMerge(replacement!)).toBe(true)
+    shell.dispose()
+  })
+
+  it('preserves a review when acknowledgment is pre-cancelled', async () => {
+    const { shell, review, acknowledgeReviewedMerge } = await completionShell()
+    const cancellation = new AbortController()
+    cancellation.abort()
+    expect(await shell.acknowledgeRetainedMerge(review, cancellation.signal)).toBe(false)
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    expect(acknowledgeReviewedMerge).toHaveBeenCalledOnce()
     shell.dispose()
   })
 

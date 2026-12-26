@@ -246,10 +246,12 @@ review or receipt intact. Detaching or dismissing the inspection during the busy
 notification prevents dispatch. Once dispatched, review holds recovery ownership until
 it drains. The shell checks attachment again after notifying idle subscribers, before
 granting review authority or reporting an error. A detached or superseded request
-returns null. A separate acknowledgment consumes that review once, even on refusal.
-Dismissal during its busy notification prevents acknowledgment. The shell reports
-success only if consent still holds after the idle notification. Only explicit
-completion with the same review object can
+returns null. Acknowledgment accepts the same optional signal. A pre-cancelled
+attempt preserves the review. Once admitted, acknowledgment consumes it even on
+refusal. Detachment during the busy notification prevents dispatch. After dispatch,
+the shell waits for the coordinator to settle and notifies idle subscribers before
+making the receipt available. A detached or superseded attempt returns false without
+exposing a receipt or error. Only explicit completion with the same review object can
 use the resulting receipt. The shell never restores this authority from an inspection
 or after restart. A new review, inspection refresh, sync, vault switch, disposal or
 settlement attempt retires it. Recovery operations block each other, sync and vault
