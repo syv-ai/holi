@@ -846,6 +846,29 @@ describe('mobile shell model', () => {
     expect(await shell.inspectRetainedMerge()).toEqual(inspection)
   })
 
+  it('does not dispatch settlement after the busy notification dismisses its inspection', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    publish.mockImplementation((state) => {
+      if (state.recoveryRunning) shell.dismissRetainedMerge(inspection)
+    })
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+  })
+
+  it('skips acknowledged completion if the busy notification dismisses the inspection', async () => {
+    const { shell, inspection, review, publish, completeMerge } = await completionShell()
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    publish.mockImplementation((state) => {
+      if (state.recoveryRunning) shell.dismissRetainedMerge(inspection)
+    })
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+    expect(completeMerge).not.toHaveBeenCalled()
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
   it('holds recovery through completion and clears the conflict only locally', async () => {
     const { shell, coordinator, completeMerge, inspection, review } = await completionShell()
     expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
@@ -1165,7 +1188,7 @@ describe('mobile shell model', () => {
   })
 
   async function resolutionShell() {
-    const { shell, coordinator } = conflictShell()
+    const { shell, coordinator, publish } = conflictShell()
     const state = {
       currentLFBody: 'ours',
       savedSource: 'ours',
@@ -1199,7 +1222,16 @@ describe('mobile shell model', () => {
     const inspection = await shell.inspectRetainedMerge()
     const open = (signal?: AbortSignal) =>
       shell.openRetainedMergeResolution(inspection!, 'note.md', signal)
-    return { shell, coordinator, inspection: inspection!, open, flush, resolution, openResolution }
+    return {
+      shell,
+      coordinator,
+      inspection: inspection!,
+      open,
+      flush,
+      resolution,
+      openResolution,
+      publish,
+    }
   }
 
   it('opens a revocable full-source resolution editor only for the current conflict inspection', async () => {
@@ -1259,6 +1291,43 @@ describe('mobile shell model', () => {
     await shell.inspectRetainedMerge()
     await expect(next.save()).rejects.toThrow()
     expect(await open()).toBeNull()
+    shell.dispose()
+  })
+
+  it('does not dispatch resolution opening after the busy notification revokes it', async () => {
+    const { shell, open, openResolution, publish } = await resolutionShell()
+    const view = new AbortController()
+    publish.mockImplementation((state) => {
+      if (state.recoveryRunning) view.abort()
+    })
+    expect(await open(view.signal)).toBeNull()
+    expect(openResolution).not.toHaveBeenCalled()
+    shell.dispose()
+  })
+
+  it('does not hand out an editor detached during the idle notification', async () => {
+    const { shell, open, publish } = await resolutionShell()
+    const view = new AbortController()
+    const original = publish.getMockImplementation()
+    publish.mockImplementation((state) => {
+      original?.(state)
+      if (!state.recoveryRunning && !view.signal.aborted) view.abort()
+    })
+    expect(await open(view.signal)).toBeNull()
+    shell.dispose()
+  })
+
+  it('rejects a save detached by the busy notification without flushing', async () => {
+    const { shell, open, flush, publish } = await resolutionShell()
+    const editor = (await open())!
+    const original = publish.getMockImplementation()
+    publish.mockImplementation((state) => {
+      original?.(state)
+      if (state.recoveryRunning) editor.detach()
+    })
+    await expect(editor.save()).rejects.toThrow('Resolution editor is detached')
+    expect(flush).not.toHaveBeenCalled()
+    expect(shell.getState().recoveryRunning).toBe(false)
     shell.dispose()
   })
 
