@@ -719,7 +719,7 @@ test('recognizes painted reply text spanning native OCR lines', () => {
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
-const navigationEvidence = () => {
+const navigationEvidence = (identity = {}) => {
   const owners = ['fixture/codex-links', 'fixture/codex-links-other'].map((remote, index) => ({
     remote,
     sessionId: index === 0 ? 'pabcdef012345' : 'p123456abcdef',
@@ -746,6 +746,8 @@ const navigationEvidence = () => {
     writes: [],
     ready: true,
   }))
+  Object.assign(owners[0].native, identity)
+  owners[0].physicalIds[0].nativePid = owners[0].native.pid
   const receipts = ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => ({
       path,
@@ -1009,8 +1011,8 @@ test('existing receipts accept actual random session identities rather than a le
   assert.doesNotThrow(() => validatePointerActivationReceipts(pointers))
 })
 
-const navigationCancellation = () => {
-  const evidence = navigationEvidence()
+const navigationCancellation = (identity) => {
+  const evidence = navigationEvidence(identity)
   evidence.cancelled = true
   evidence.owners = structuredClone(evidence.receipts[0].stages[0].owners)
   evidence.readiness = evidence.receipts[0].stages.slice(0, 2).map((stage) => ({
@@ -1022,6 +1024,26 @@ const navigationCancellation = () => {
   }))
   evidence.receipts = []
   return evidence
+}
+
+for (const [scenario, report] of [
+  ['navigation', navigationEvidence],
+  ['native-ready cancellation', navigationCancellation],
+]) {
+  for (const [name, identity] of [
+    ['self-parenting process', { pid: 321, ppid: 321 }],
+    ['out-of-range pid', { pid: 0x80000000 }],
+    ['out-of-range ppid', { ppid: 0x80000000 }],
+    ['out-of-range pgid', { pgid: 0x80000000 }],
+  ]) {
+    test(`rejects a retained ${name} during ${scenario}`, () => {
+      const evidence = report(identity)
+      assert.throws(
+        () => validateVaultNavigationReceipts(evidence),
+        /Missing distinct retained native owners/,
+      )
+    })
+  }
 }
 
 test('admits native-ready cancellation only after both exact owners were committed and fully drained', () => {
