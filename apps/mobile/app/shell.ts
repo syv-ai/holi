@@ -18,7 +18,7 @@ import {
 import type { VaultSelection } from './vault-selection-registry'
 import type { NotesBrowser } from './notes-browser'
 import type { createMobileShell, ShellState } from './shell-model'
-import { createNotesBrowserView, restorePageFocus } from './notes-browser-view'
+import { createNotesBrowserView, refreshNotesBrowser, restorePageFocus } from './notes-browser-view'
 import type { createNoteAssistance } from './note-assistance'
 
 type Secondary = 'chooser' | 'settings'
@@ -67,6 +67,13 @@ export function createShellView(
         )
           summary?.invalidate()
         state.value = next
+        if (
+          previous?.syncRunning &&
+          !next.syncRunning &&
+          next.browser &&
+          previous.browser === next.browser
+        )
+          refreshNotesBrowser(next.browser)
         scheduleReconcile()
       })
       state.value ??= model.getState()
@@ -480,7 +487,45 @@ export function createShellView(
           return secondaryPage(
             'Settings',
             () => closeSecondary('settings'),
-            [...authControls(snapshot), vaultIdentity(snapshot), navigationRecovery()],
+            [
+              ...authControls(snapshot),
+              vaultIdentity(snapshot),
+              navigationRecovery(),
+              ...(snapshot.vault
+                ? [
+                    label(
+                      snapshot.syncStatus === 'unknown'
+                        ? 'Not synced this session'
+                        : snapshot.syncStatus === 'complete'
+                          ? 'Sync complete'
+                          : snapshot.syncStatus === 'offline'
+                            ? 'Offline'
+                            : snapshot.syncStatus === 'cancelled'
+                              ? 'Cancelled'
+                              : snapshot.syncStatus === 'permission'
+                                ? 'No write access — local work is pending'
+                                : snapshot.syncStatus === 'syncing'
+                                  ? 'Syncing…'
+                                  : snapshot.syncStatus === 'conflict'
+                                    ? 'Pending — resolve the retained conflict in Git'
+                                    : 'Pending',
+                      'vault-sync-status',
+                    ),
+                    snapshot.syncRunning
+                      ? button('Cancel sync', 'vault-sync-cancel', model.cancelSync)
+                      : button(
+                          snapshot.syncStatus === 'offline' || snapshot.syncStatus === 'cancelled'
+                            ? 'Retry sync'
+                            : 'Sync now',
+                          snapshot.syncStatus === 'offline' || snapshot.syncStatus === 'cancelled'
+                            ? 'vault-sync-retry'
+                            : 'vault-sync-start',
+                          () => void model.syncVault(),
+                          true,
+                        ),
+                  ]
+                : []),
+            ],
             'mobile-settings',
           )
         },
