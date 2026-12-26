@@ -149,7 +149,7 @@ const interruptionReceipt = (path, theme, contextIndex) => {
       '--session-id',
       '2271fa01-b29a-4d9e-a412-be4ec1ff7504',
       '--append-system-prompt',
-      'scratchpad guidance',
+      'scratchpad guidance\nsecond line',
       '--',
       `Held initial ${path}-${theme}`,
     ],
@@ -290,7 +290,19 @@ for (const args of [
   })
 }
 
+test('rejects a NUL in matching Pi sandbox and session paths', () => {
+  const receipts = interruptionMatrix()
+  const { held, interrupted, recovery } = receipts[0]
+  for (const stage of [held, interrupted, recovery]) {
+    stage.launch.argv[1] = '/fixture/other\0/policy.sb'
+    stage.launch.argv[14] = '/fixture/other\0/sessions'
+  }
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+})
+
 for (const [name, index, removed, ...options] of [
+  ['NUL in the executable', 2, 1, '/fixture/other\0/dist/bundle/cli.js'],
+  ['NUL in the system prompt', 18, 1, 'guidance\0more'],
   ['missing sandbox', 0, 3],
   ['foreign model list', 6, 1, 'other'],
   ['enabled tools', 7, 1, '--tools', 'bash'],
