@@ -92,7 +92,12 @@ Completion progress belongs to the same retained journal, not a competing commit
 transaction. Before-ref recovery abandons only completion preparation, retaining the
 resolution for retry or abort. After-ref recovery finishes the recorded commit, index
 and reflogs without recapturing working content. Owned evidence is retired only after
-durable publication and cleanup. See the
+durable publication and cleanup. The app-owned note-draft coordinator retires its
+resolution writers only after successful native abort or completion and confirms
+settlement through native inspection. It preserves any newer resolution text as
+recovered content while fencing queued saves; cold open uses the same native lifecycle
+evidence and never replays that text over restored or completed files. A native refusal
+leaves the retained resolution handle and its text intact. See the
 [retained lifecycle](adr/0002-retained-mobile-merge-lifecycle.md) and
 [acknowledged completion](adr/0004-acknowledged-mobile-merge-completion.md) decisions.
 
