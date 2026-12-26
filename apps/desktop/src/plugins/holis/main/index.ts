@@ -5,7 +5,7 @@ import {
   type VaultRun,
   type VaultSnapshot,
 } from '@holi/shared'
-import { readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
+import { readVaultSettings, type EndedRuns, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
 import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
@@ -54,6 +54,18 @@ export const holisMain: MainPlugin = {
               provider,
               ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
             }))) as Launched,
+      stopRuns: async (jobs, holi) => {
+        await ctx.call('schedules.runsStopping', { jobs }).catch(() => {})
+        let stopped: string[] = []
+        try {
+          const ended = (await ctx.call('agent.stopRuns', { ids: jobs })) as EndedRuns
+          stopped = ended.stopped
+          return ended
+        } finally {
+          await ctx.call('schedules.runsStopped', { jobs, stopped, holi }).catch(() => {})
+        }
+      },
+      note: (message) => ctx.log('info', message),
       emit: ctx.emit,
       needsYou: notify,
       presentationLease: ctx.presentationLease,

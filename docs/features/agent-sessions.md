@@ -136,7 +136,7 @@ on `provider` or else this machine's `agentProvider`, and one of two bounds.
 `tools: 'none'` and an empty read/write scope. This is a separate `claude --print`
 job, not a background conversation or a terminal, with tools disabled and no
 permission bypass. Other scoped Claude work still uses its background sessions.
-Pi's `agent.launch` supports `tools: 'none'` for an RPC run. Google uses these
+A Pi run Holi starts is named `r` and twelve hex digits. Pi's `agent.launch` supports `tools: 'none'` for an RPC run. Google uses these
 paths, or Codex's empty-scope job, for [mail classification](google.md#personal-mail-labels).
 
 `agent.reply` is a UI-door read of `{ output: string | null }` for a known job or
