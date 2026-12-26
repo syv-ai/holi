@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SETTINGS_LOCAL_FILE } from '@holi/shared'
 import { createCapabilityHost } from '../../../main/capabilities/dispatch'
 import { createCapabilityRegistry } from '../../../main/capabilities/registry'
 import { install } from '../../../main/plugin-host/installed'
@@ -19,6 +20,8 @@ import { getGoogleOwner } from '../main/owner'
 import { GOOGLE_SCOPES } from '../main/session'
 import { GoogleTokenStore } from '../main/token-store'
 import { createVaultAccounts } from '../main/vault-accounts'
+import { createMailLabelClassifierState } from '../main/mail-label-classifier-state'
+import { createMailLabels } from '../main/mail-labels'
 import { createMailMarkerStore } from '../main/markers'
 import type { LoopbackServer } from '../main/loopback-flow'
 import { testCredentials } from '../../../../test/helpers/credentials'
@@ -189,6 +192,7 @@ async function rig(activation?: AbortSignal) {
     root: roots[remote]!,
     pause: () => {},
     resume: () => {},
+    syncUnderHold: async () => null,
     drainSync: async () => {},
     commitNow: async () => null,
     repo: { head: async () => 'fixture' },
@@ -224,6 +228,38 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     expect(await r.call(B, 'agendaCached', WINDOW)).toEqual(other)
     await r.enter(A)
     expect(await r.call(A, 'agendaCached', WINDOW)).toEqual(agenda)
+  })
+
+  it('labels no mail on a broken settings file, and starts once it reads', async () => {
+    const r = await rig()
+    const labels = createMailLabels(dir)
+    const { sub } = manager.list(A)[0]!
+    const { revision } = await labels.preferences(sub)
+    await labels.setPreferences(
+      sub,
+      { automatic: true, boardSync: false, enabled: ['reply-needed'] },
+      revision,
+    )
+    const file = join(r.roots[A]!, SETTINGS_LOCAL_FILE)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, 'agentProvider: codex\n- half a line: [\n')
+    const google = fetcher.getMockImplementation()!
+    let historyId = '10'
+    const cursor = async () => (await createMailLabelClassifierState(dir).read(sub)).historyId
+    fetcher.mockImplementation(async (input, init) => {
+      if (!String(input).endsWith('/profile')) return google(input, init)
+      return Response.json({ historyId })
+    })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    await r.enter(A)
+    await vi.waitFor(() =>
+      expect(r.activity).toHaveBeenCalledWith(expect.objectContaining({ level: 'warn' })),
+    )
+    expect(await cursor()).toBeUndefined()
+    historyId = '20'
+    await writeFile(file, 'agentProvider: codex\n')
+    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.waitFor(async () => expect(await cursor()).toBe('20'))
   })
 
   it('checks scheduled sends at activation and each interval until the vault stops', async () => {

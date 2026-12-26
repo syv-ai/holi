@@ -1001,6 +1001,7 @@ async function hostRig(before?: (root: string) => Promise<void>) {
       root: roots[remote],
       pause: () => {},
       resume: () => {},
+      syncUnderHold: async () => null,
       drainSync: async () => {},
       commitNow: async () => null,
       repo: { head: async () => null },

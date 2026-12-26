@@ -359,7 +359,7 @@ test('disable stops the backend despite a failed delegated drain and blocks repl
   }
 })
 
-test('a run started through the activated plugin reaches the agent with its deny rules', async () => {
+test('a run started through the activated plugin reaches the agent with its deny rules and still asks', async () => {
   const allow = ['Read', 'Edit(**/*.meeting)']
   const launched: { name: string; params: unknown }[] = []
   const h = await harness({
@@ -387,6 +387,7 @@ test('a run started through the activated plugin reaches the agent with its deny
     name: 'agent.launch',
     params: { provider: 'claude', allow, deny, prompt: 'write it up' },
   })
+  expect(launched[0]!.params).not.toHaveProperty('permissions')
 })
 
 test('a sidebar label is listed without the characters that reorder it', async () => {

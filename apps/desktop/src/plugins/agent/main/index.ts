@@ -6,6 +6,7 @@ import {
   cap,
   jsonFileStore,
   nodeFallbackDir,
+  readDefaultAgent,
   readVaultSettings,
   resolveBin,
   runGit,
@@ -386,7 +387,7 @@ export const agentMain: MainPlugin = {
           trackMutation,
           captureFinalization: () => ctx.captureFinalization(),
           pi,
-          defaultProvider: async () => (await readVaultSettings(ctx.root)).agentProvider,
+          defaultProvider: () => readDefaultAgent(ctx.root),
           agentHistoryEnabled: async () => (await readVaultSettings(ctx.root)).agentHistory,
           killAgentSessionWhenClosing: async () =>
             (await readVaultSettings(ctx.root)).killAgentSessionWhenClosing,
@@ -485,6 +486,9 @@ export const agentMain: MainPlugin = {
                 return ctx.activationSignal.aborted ? null : tree
               })(),
             ),
+          onAsked: (remote, id) => {
+            if (!ctx.activationSignal.aborted) sessions.noteAsked(remote, id)
+          },
           onStatus: (remote, id, status) => {
             if (!ctx.activationSignal.aborted) sessions.noteStatus(remote, id, status)
           },

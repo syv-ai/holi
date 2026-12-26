@@ -39,7 +39,7 @@ import { captureRendererDocument } from '../mdx-document-lifetime'
 
 /** @public */
 export type OpenVault = LiveVault &
-  Pick<ActiveVault, 'pause' | 'resume' | 'commitNow' | 'drainSync'> & {
+  Pick<ActiveVault, 'pause' | 'resume' | 'commitNow' | 'drainSync' | 'syncUnderHold'> & {
     repo: Pick<ActiveVault['repo'], 'head'>
   }
 
@@ -609,6 +609,13 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           release()
           throw error
         }
+      },
+      syncUnderHold: async (hold, signal) => {
+        const alone = (): boolean => {
+          const reasons = state.holds?.reasons
+          return valid() && !signal.aborted && reasons?.size === 1 && reasons.has(hold)
+        }
+        return alone() ? vault.syncUnderHold(alone, signal) : null
       },
       commitNow: async () => {
         if (!valid() && !draining() && !finalizing())

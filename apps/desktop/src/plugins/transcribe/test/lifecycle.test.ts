@@ -72,6 +72,7 @@ it.each(['stop', 'stopAll', 'settings', 'snapshot', 'joined-stop', 'joined-setti
       root,
       pause: () => {},
       resume: () => {},
+      syncUnderHold: async () => null,
       drainSync: async () => {},
       commitNow: async () => null,
       repo: { head: async () => 'head' },

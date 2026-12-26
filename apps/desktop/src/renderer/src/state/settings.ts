@@ -139,6 +139,8 @@ export const loadedAgentProviderAtom = atom(
   (get) => get(activeVaultSettingsAtom)?.agentProvider ?? null,
 )
 
-export const agentProviderSettingAtom = atom(
-  (get) => get(loadedAgentProviderAtom) ?? VAULT_SETTING_DEFAULTS.agentProvider,
+export const agentProviderSettingAtom = atom((get) =>
+  get(activeVaultSettingsAtom)?.defaultAgentFault === undefined
+    ? (get(loadedAgentProviderAtom) ?? VAULT_SETTING_DEFAULTS.agentProvider)
+    : null,
 )

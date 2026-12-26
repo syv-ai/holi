@@ -155,6 +155,7 @@ describe('app frame activation lifetime', () => {
       root,
       pause: () => {},
       resume: () => {},
+      syncUnderHold: async () => null,
       drainSync: async () => {},
       commitNow: async () => null,
       repo: { head: async () => 'head' },
