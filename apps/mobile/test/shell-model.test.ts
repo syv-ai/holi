@@ -1375,6 +1375,34 @@ describe('mobile shell model', () => {
     expect(shell.getState().retainedMergeSide?.value).toEqual(absent)
   })
 
+  it('skips the side read if the pending notification dismisses the inspection', async () => {
+    const { shell, readMergeSide, publish } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    readMergeSide.mockResolvedValue(content())
+    publish.mockImplementation((state) => {
+      if (state.pendingMergeSide) shell.dismissRetainedMerge(inspected)
+    })
+    expect(await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')).toBeNull()
+    expect(readMergeSide).not.toHaveBeenCalled()
+  })
+
+  it('withholds side bytes if the result notification starts a newer read', async () => {
+    const { shell, readMergeSide, publish } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    readMergeSide.mockResolvedValueOnce(content()).mockResolvedValueOnce(absent)
+    let replacement: ReturnType<typeof shell.readRetainedMergeSide> | undefined
+    publish.mockImplementation((state) => {
+      if (state.retainedMergeSide?.side === 'ours') {
+        replacement = shell.readRetainedMergeSide(inspected, 'note.md', 'theirs')
+      }
+    })
+    expect(await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')).toBeNull()
+    expect(await replacement).toEqual(absent)
+    expect(shell.getState().retainedMergeSide).toMatchObject({ side: 'theirs', value: absent })
+  })
+
   it('shows only the latest side, clearing bytes on failure and errors on retry', async () => {
     const { shell, readMergeSide, publish } = conflictShell()
     await shell.restore()
