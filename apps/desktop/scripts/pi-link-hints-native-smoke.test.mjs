@@ -217,6 +217,17 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
 
+test('requires the same Pi bundle path across interruption cases', () => {
+  const receipts = interruptionMatrix()
+  for (const receipt of receipts)
+    for (const stage of ['held', 'interrupted', 'recovery'])
+      receipt[stage].launch.argv[2] = '/π/dist/bundle/cli.js'
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+  for (const stage of ['held', 'interrupted', 'recovery'])
+    receipts[3][stage].launch.argv[2] = '/other/dist/bundle/cli.js'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
 test('requires a distinct Pi conversation for each fresh interruption case', () => {
   const receipts = interruptionMatrix()
   const original = receipts[0].held.launch.argv[16]
