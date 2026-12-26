@@ -382,44 +382,19 @@ export function createNoteDrafts(options: {
             resolutionMergeId,
           }
           options.settings.set(key, JSON.stringify(record))
-        } else if (record.body === record.savedBody && !record.candidate) {
-          if (fullSource) {
-            let projection: ReturnType<typeof markdownBody>
-            try {
-              projection = markdownBody(record.basis)
-            } catch {
-              return blockedHandle(
-                record.body,
-                source,
-                'Draft recovery unavailable',
-                'durable-draft',
-              )
-            }
-            if (
-              record.source !== source ||
-              record.revision !== saved.revision ||
-              projection.replace(record.savedBody) !== source
-            )
-              throw new Error('Draft recovery is unresolved')
-            const priorBody = { basis: record.basis, body: record.body }
-            record = {
-              ...record,
-              basis: source,
-              source,
-              revision: saved.revision,
-              savedBody: resolutionBody(source),
-              body: resolutionBody(source),
-              priorBody,
-              resolutionMergeId,
-            }
-            options.settings.set(key, JSON.stringify(record))
-          } else record = undefined
+        } else if (
+          record.body === record.savedBody &&
+          !record.candidate &&
+          (record.source !== source || record.revision !== saved.revision)
+        ) {
+          record = undefined
         } else {
           if (
             record.candidate ||
             record.source !== source ||
             record.revision !== saved.revision ||
-            record.body.includes('\0')
+            record.body.includes('\0') ||
+            markdownBody(record.basis).replace(record.savedBody) !== source
           )
             throw new Error('Draft recovery is unresolved')
           record = {
@@ -1497,7 +1472,6 @@ export function createNoteDrafts(options: {
       record !== undefined &&
       !record.resolutionMergeId &&
       !record.candidate &&
-      record.body === record.savedBody &&
       record.source === source &&
       record.revision === saved.revision &&
       record.basis === ours &&

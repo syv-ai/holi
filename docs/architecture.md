@@ -205,7 +205,7 @@ retained conflict evidence without flushing drafts or committing changes. Its
 `openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
 base, ours and theirs stages are present and same-path regular text, and working bytes
 match ours or an exactly verified body publication. It checks each immutable stage and
-working bytes before creating a handle. A clean body record is accepted over ours only
+working bytes before creating a handle. A body record is accepted over ours only
 when its saved source, revision and exact body projection still match; arbitrary external
 changes remain refused.
 These records use the existing version-3 settings key and candidate publication protocol.

@@ -2090,6 +2090,30 @@ it('recognizes a verified body publication when reopening a retained resolution'
   expect(await f.read()).toBe('published body edit')
 })
 
+it('keeps newer typing when converting a previously autosaved body', async () => {
+  const f = await resolutionFixture()
+  const drafts = f.create()
+  const body = await drafts.open('note.md')
+  body.change('autosaved')
+  await body.flush()
+  body.change('newer typing')
+  const resolution = await drafts.openResolution(mergeId, 'note.md')
+  expect(resolution.getState().currentLFBody).toBe('newer typing')
+  expect(await f.read()).toBe('autosaved')
+})
+
+it('ignores a stale clean body when the working file is exactly ours', async () => {
+  const f = await resolutionFixture()
+  const body = await f.create().open('note.md')
+  body.change('older saved body')
+  await body.flush()
+  const saved = await f.storage.read('note.md')
+  const ours = '# Note\noriginal\n'
+  await f.storage.save('note.md', utf8Encode(ours), saved.revision)
+  const resolution = await f.create().openResolution(mergeId, 'note.md')
+  expect(resolution.getState().currentLFBody).toBe(ours)
+})
+
 it('does not accept an external source over a retained body publication', async () => {
   const f = await resolutionFixture()
   const body = await f.create().open('note.md')
@@ -2103,7 +2127,7 @@ it('does not accept an external source over a retained body publication', async 
 })
 
 it('preserves a clean body projection through merge settlement and restart', async () => {
-  const source = '---\ntitle: Note\n---\nbody'
+  const source = 'ordinary body'
   const f = await resolutionFixture(source)
   const body = await f.create().open('note.md')
   const typed = '---\ntitle: body text\n---\nparagraph'
