@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { Readable } from 'node:stream'
 import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { constants, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { runProductionAppAcceptance } from './run-production-app-acceptance.mjs'
+import { pausedClaudeSetupExpression } from './production-claude-setup-expression.mjs'
 import { readBoundedJson } from './read-bounded-json.mjs'
 import {
   assertProductionClaudeWorkspaces,
@@ -422,6 +424,32 @@ test('accepts one Claude setup record with at most one LF or CRLF terminator', (
       () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
       /invalid receipt/,
     )
+  }
+})
+
+test('rejects malformed UTF-8 from the paused Claude setup child and preserves valid Unicode', () => {
+  const capture = (bytes) => {
+    const script =
+      "process.stdout.write(Buffer.from(require('node:fs').readFileSync(0, 'utf8'), 'base64'))"
+    const expression = pausedClaudeSetupExpression({ script, input: bytes.toString('base64') })
+    const result = execFileSync(
+      process.execPath,
+      ['-e', `process.stdout.write(JSON.stringify(${expression}))`],
+      { encoding: 'utf8' },
+    )
+    return { ...JSON.parse(result), policy: pausedPid }
+  }
+  const { stdout } = setupReceipt({ note: '界 �' })
+  const bytes = Buffer.from(stdout)
+  const valid = capture(bytes)
+  assert.equal(valid.stdout, stdout)
+  assert.doesNotThrow(() => validateProductionClaudeSetupReceipt(valid, consentRequest, pausedPid))
+  bytes[bytes.indexOf('界')] = 0xff
+  for (const invalid of [bytes, Buffer.concat([Buffer.from(stdout), Buffer.from([0xc3])])]) {
+    const setup = capture(invalid)
+    assert.equal(setup.status, 0)
+    assert.equal(setup.error, 'ERR_INVALID_UTF8')
+    assert.throws(() => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid))
   }
 })
 
