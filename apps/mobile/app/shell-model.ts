@@ -297,14 +297,29 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     if (!syncController) return
     syncController.abort()
   }
-  const inspectRetainedMerge = async () => {
+  const inspectRetainedMerge = async (signal?: ShellSignal) => {
     const selection = state.vault
-    if (!selection || disposed || state.vaultLoading || switchBusy() || !deps.syncFor) return null
+    if (
+      !selection ||
+      disposed ||
+      state.vaultLoading ||
+      switchBusy() ||
+      !deps.syncFor ||
+      signal?.aborted
+    )
+      return null
     invalidateMergeInspection()
     const request = mergeGeneration
     state = { ...state, retainedMergeLoading: true }
-    emit()
+    const detach = () => {
+      if (request !== mergeGeneration) return
+      invalidateMergeInspection()
+      emit()
+    }
+    signal?.addEventListener('abort', detach)
     try {
+      emit()
+      if (disposed || request !== mergeGeneration) return null
       const merge = await deps.syncFor(selection).inspectMerge()
       if (disposed || request !== mergeGeneration) return null
       if (merge && selectionKey(merge) !== selectionKey(selection))
@@ -317,7 +332,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       const inspected = merge ? copyMerge(merge) : null
       currentInspection = inspected ?? undefined
       emit()
-      return inspected
+      return request === mergeGeneration ? inspected : null
     } catch {
       if (!disposed && request === mergeGeneration) {
         state = {
@@ -328,6 +343,8 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         emit()
       }
       return null
+    } finally {
+      signal?.removeEventListener('abort', detach)
     }
   }
   const recoveryFor = (inspection: RetainedMergeInspection | undefined) => {

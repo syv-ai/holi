@@ -205,9 +205,13 @@ before the coordinator returns consent. Completion snapshots metadata at invocat
 requires the current native receipt and no pending drafts, including after restart.
 Edits during an admitted native action remain separate from the approved work.
 The production shell exposes read-only retained conflict inspection and base, ours and
-incoming side reads through the app-owned draft coordinator. Results are scoped to the
-active remote, branch and retained merge identity; selection changes and sync invalidate
-in-flight evidence. Starting a saved vault restore also clears inspections, pending
+incoming side reads through the app-owned draft coordinator. Inspection accepts an
+optional shell cancellation signal: a pre-cancelled call does not disturb an existing
+request, while cancellation during inspection immediately clears that request's loading
+state and fences its late result or error without granting inspection authority. The
+cancellation listener is removed when inspection settles. Results are scoped to the active
+remote, branch and retained merge identity; selection changes and sync invalidate in-flight
+evidence. Starting a saved vault restore also clears inspections, pending
 reads and review consent, even if restore fails or finds no vault. A new inspection
 must wait until restore finishes. The shell publishes the requested path and side in
 `pendingMergeSide` until the latest read settles, the inspection is invalidated or an
