@@ -412,6 +412,19 @@ for (const [scenario, mutate] of Object.entries(invalidFixtures)) {
   })
 }
 
+for (const os of ['darwin', 'linux', 'win32']) {
+  for (const cpu of ['arm64', 'x64']) {
+    const supported = os === 'darwin'
+    test(`${supported ? 'admits' : 'rejects'} matching ${os}-${cpu} package claims`, () => {
+      const fixture = structuredClone(fixtureReceipt)
+      fixture.provenance.package = `@anthropic-ai/claude-code-${os}-${cpu}`
+      const receipts = captures.map((capture) => ({ ...capture, provenance: fixture.provenance }))
+      assert.equal(admit(receipts[0], fixture).admitted, supported)
+      assert.equal(validateNativeTuiEvidenceSequence(receipts, fixture).valid, supported)
+    })
+  }
+}
+
 test('rejects consistently malformed provenance rather than accepting matching claims', () => {
   for (const change of [
     { version: '2.1.318', observedVersion: '2.1.318 (Claude Code)' },
