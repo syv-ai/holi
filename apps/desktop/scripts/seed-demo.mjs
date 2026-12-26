@@ -261,7 +261,7 @@ allow:
 - Fix wiki-links that point at a moved or renamed note.
 `,
 
-  '.holi/schedules/morning-brief.md': `---
+  '.holi/schedules/morning-brief.local.md': `---
 name: Morning brief
 cron: '0 8 * * 1-5'
 model: sonnet
@@ -272,7 +272,7 @@ allow:
 Read today's daily note and the board. Write a short brief at the top of the
 daily note: what is due today, what is late, and what changed since yesterday.
 `,
-  '.holi/schedules/sunday-tidy.md': `---
+  '.holi/schedules/sunday-tidy.local.md': `---
 name: Sunday tidy
 cron: '0 20 * * 0'
 holi: housekeeping
