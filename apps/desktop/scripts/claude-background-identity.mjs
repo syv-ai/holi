@@ -8,6 +8,7 @@ export function assertClaudeBackgroundIdentity(report) {
   const worker = identity?.nativeWorker
   const observations = report?.context?.identities
   const owners = identity?.processOwners
+  const workers = report?.context?.workers
   if (
     identity?.nativeConversation !== true ||
     typeof job !== 'string' ||
@@ -30,9 +31,13 @@ export function assertClaudeBackgroundIdentity(report) {
         entry.sessionId === conversationId,
     ) ||
     !Array.isArray(owners) ||
+    !Array.isArray(workers) ||
     !owners.some(
       (owner) =>
-        owner?.pid === worker.pid && typeof owner.started === 'string' && owner.started.trim(),
+        owner?.pid === worker.pid &&
+        typeof owner.started === 'string' &&
+        owner.started.trim() &&
+        workers.some((entry) => entry?.pid === worker.pid && entry.started === owner.started),
     )
   )
     throw new Error('Native Claude conversation or job/worker ownership proof is incomplete')
