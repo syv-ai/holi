@@ -10,6 +10,9 @@ import {
   type RetainedMergeInspection,
   type RetainedMergeSide,
   type RetainedMergeSideRead,
+  type MergeResultEntries,
+  type MergeAcknowledgment,
+  type MergeCompletion,
 } from './working-copy'
 import { markdownBody } from '@holi/shared/markdown-body'
 import {
@@ -218,6 +221,14 @@ export function createNoteDrafts(options: {
     side: RetainedMergeSide,
   ) => Promise<RetainedMergeSideRead>
   recoverBeforeCheckpoint?: () => Promise<void>
+  captureMergeResult?: (mergeId: string) => Promise<MergeResultEntries>
+  acknowledgeMerge?: (mergeId: string, entries: MergeResultEntries) => Promise<MergeAcknowledgment>
+  completeMerge?: (
+    mergeId: string,
+    acknowledgmentId: string,
+    metadata: WorkingCopyCommitMetadata,
+  ) => Promise<MergeCompletion>
+  abortMerge?: (mergeId: string) => Promise<void>
 }) {
   if (!isRemote(options.remote)) throw new Error('Invalid vault identity')
   if (!isValidWorkingCopyBranch(options.branch)) throw new Error('Invalid branch')
@@ -1463,12 +1474,72 @@ export function createNoteDrafts(options: {
       if (!options.readMergeSide) throw new Error('Merge side reading unavailable')
       return options.readMergeSide(mergeId, path, side)
     })
+  const copyInventory = (entries: MergeResultEntries): MergeResultEntries =>
+    Object.fromEntries(
+      Object.entries(entries).map(([path, entry]) => [path, { oid: entry.oid, mode: entry.mode }]),
+    )
+  const reviewedInventories = new WeakMap<object, string>()
+  const reviewMerge = (mergeId: string) =>
+    enqueue(async () => {
+      if (!options.inspectMerge || !options.captureMergeResult)
+        throw new Error('Merge review unavailable')
+      const merge = await options.inspectMerge()
+      if (!merge || merge.id !== mergeId) throw new Error('Retained merge identity changed')
+      const entries = await options.captureMergeResult(mergeId)
+      const paths = new Set([
+        ...Object.keys(merge.oursEntries),
+        ...Object.keys(merge.theirsEntries),
+      ])
+      const omissions = [...paths].filter((path) => !(path in entries)).sort()
+      const review = { mergeId, entries: copyInventory(entries), omissions }
+      reviewedInventories.set(review, JSON.stringify(review))
+      return review
+    })
+  const acknowledgeReviewedMerge = (review: {
+    mergeId: string
+    entries: MergeResultEntries
+    omissions?: string[]
+  }) =>
+    enqueue(async () => {
+      if (!options.acknowledgeMerge || !options.inspectMerge)
+        throw new Error('Merge acknowledgment unavailable')
+      if (reviewedInventories.get(review) !== JSON.stringify(review))
+        throw new Error('Merge review changed; review again')
+      const merge = await options.inspectMerge()
+      if (!merge || merge.id !== review.mergeId) throw new Error('Retained merge identity changed')
+      const receipt = await options.acknowledgeMerge(review.mergeId, copyInventory(review.entries))
+      return { ...receipt }
+    })
+  const completeMerge = (
+    mergeId: string,
+    acknowledgmentId: string,
+    metadata: WorkingCopyCommitMetadata,
+  ) =>
+    enqueue(async () => {
+      if (!options.completeMerge) throw new Error('Merge completion unavailable')
+      const captured = {
+        message: metadata?.message,
+        author: { name: metadata?.author?.name, email: metadata?.author?.email },
+      }
+      if (!validWorkingCopyCommitMetadata(captured))
+        throw new Error('Invalid merge completion request')
+      return options.completeMerge(mergeId, acknowledgmentId, captured)
+    })
+  const abortMerge = (mergeId: string) =>
+    enqueue(async () => {
+      if (!options.abortMerge) throw new Error('Merge abort unavailable')
+      return options.abortMerge(mergeId)
+    })
 
   return {
     hasPendingDrafts: () => hasPendingDrafts() || options.settings.get(syncKey) !== undefined,
     workingCopyStatus,
     inspectMerge,
     readMergeSide,
+    reviewMerge,
+    acknowledgeReviewedMerge,
+    completeMerge,
+    abortMerge,
     openResolution,
     prepareResolution,
     checkpoint,

@@ -1459,6 +1459,51 @@ it.each(['binary', 'structural', 'changed'])(
   },
 )
 
+it('acknowledges only the unchanged inventory that was explicitly reviewed', async () => {
+  const f = await fixture()
+  const mergeId = '11111111-1111-4111-8111-111111111111'
+  const entries = { 'note.md': { oid: 'a'.repeat(40), mode: 0o100644 as const } }
+  const inspection = {
+    id: mergeId,
+    headOID: 'b'.repeat(40),
+    incomingOID: 'c'.repeat(40),
+    baseOID: 'd'.repeat(40),
+    remote: 'holi/notes',
+    branch: 'main',
+    nativeId: 'native',
+    conflicts: [],
+    oursEntries: entries,
+    theirsEntries: {
+      'note.md': { oid: 'e'.repeat(40), mode: 0o100644 as const },
+      'other.md': { oid: 'f'.repeat(40), mode: 0o100644 as const },
+    },
+    cleanEntries: {},
+    acknowledged: false,
+    acknowledgmentId: null,
+    acknowledgedEntries: null,
+  }
+  const acknowledgeMerge = vi.fn(async () => ({
+    acknowledgmentId: '22222222-2222-4222-8222-222222222222',
+    mergeId,
+    resultTreeOID: 'a'.repeat(40),
+  }))
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => inspection,
+    captureMergeResult: async () => entries,
+    acknowledgeMerge,
+  })
+  coordinators.push(drafts)
+  const reviewed = await drafts.reviewMerge(mergeId)
+  expect(reviewed.omissions).toEqual(['other.md'])
+  reviewed.entries['note.md']!.oid = '9'.repeat(40)
+  await expect(drafts.acknowledgeReviewedMerge(reviewed)).rejects.toThrow('review again')
+  expect(acknowledgeMerge).not.toHaveBeenCalled()
+})
+
 it('propagates merge-side refusal without flushing or changing a retained draft', async () => {
   const f = await fixture()
   const drafts = createNoteDrafts({
