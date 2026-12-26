@@ -72,6 +72,30 @@ const invalidFixtures = {
   'failed post-consent': (f) => {
     f.postConsent.outcome = 'unverified'
   },
+  'a finished first response': (f) => {
+    f.postConsent.firstPrompt.unfinished = false
+  },
+  'no first response offset': (f) => {
+    delete f.postConsent.firstPrompt.outputOffset
+  },
+  'a zero first response offset': (f) => {
+    f.postConsent.firstPrompt.outputOffset = 0
+  },
+  'a fractional cancellation offset': (f) => {
+    f.postConsent.cancellation.outputOffset += 0.5
+  },
+  'cancellation before the first response': (f) => {
+    f.postConsent.cancellation.outputOffset = f.postConsent.firstPrompt.outputOffset - 1
+  },
+  'cancellation beyond the recording': (f) => {
+    f.postConsent.cancellation.outputOffset = f.output.bytes + 1
+  },
+  'no new output during recovery': (f) => {
+    f.postConsent.recovery.outputOffset = f.postConsent.cancellation.outputOffset
+  },
+  'recovery after the initial checkpoint': (f) => {
+    f.postConsent.recovery.outputOffset = f.ownership.checkpoints[0].outputEpoch + 1
+  },
   'incomplete cancellation': (f) => {
     f.postConsent.cancellation.closed = false
   },
@@ -150,6 +174,7 @@ for (const [scenario, mutate] of Object.entries(invalidFixtures)) {
     const fixture = structuredClone(fixtureReceipt)
     mutate(fixture)
     assert.equal(admit(captures[0], fixture).admitted, false)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
   })
 }
 

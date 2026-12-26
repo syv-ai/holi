@@ -37,6 +37,7 @@ function validCheckpoint(checkpoint) {
 }
 
 function validFixture(fixture) {
+  const { firstPrompt, cancellation, recovery } = fixture?.postConsent ?? {}
   const cleanup = fixture?.cleanup
   const checkpoints = fixture?.ownership?.checkpoints
   if (
@@ -50,8 +51,12 @@ function validFixture(fixture) {
     fixture.workspaceConsent?.progressedBeyondApiKeyConsent !== true ||
     fixture.postConsent?.outcome !== 'verified' ||
     fixture.postConsent.stage !== 'complete' ||
-    fixture.postConsent.cancellation?.closed !== true ||
-    fixture.postConsent.recovery?.completed !== true ||
+    firstPrompt?.unfinished !== true ||
+    cancellation?.closed !== true ||
+    recovery?.completed !== true ||
+    !positive(firstPrompt.outputOffset) ||
+    !positive(cancellation.outputOffset) ||
+    !positive(recovery.outputOffset) ||
     fixture.navigation?.outcome !== 'verified' ||
     fixture.navigation.stage !== 'complete' ||
     fixture.containment?.local !== true ||
@@ -100,6 +105,9 @@ function validFixture(fixture) {
   const [a, b, resumed] = checkpoints
   const tui = cleanup.processes.filter((process) => process.label === 'tui')
   return (
+    firstPrompt.outputOffset <= cancellation.outputOffset &&
+    cancellation.outputOffset < recovery.outputOffset &&
+    recovery.outputOffset <= a.outputEpoch &&
     tui.length === 1 &&
     checkpoints.every(
       (checkpoint, index) =>
