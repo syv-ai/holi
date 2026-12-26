@@ -191,9 +191,22 @@ for (const vault of ['alpha', 'beta']) {
   })
 }
 
-test('binds Claude consent home and production profile to one synthetic runtime', () => {
+test('binds Claude consent home before the setup process creates directories', async (t) => {
+  const parent = await temporaryRoot()
+  const { createServer } = await import('vite')
+  const loader = await createServer({
+    root: import.meta.dirname,
+    logLevel: 'error',
+    configFile: false,
+    server: { middlewareMode: true, watch: null, ws: false },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => loader.close())
+  const { runProductionClaudePrintSetup } = await loader.ssrLoadModule(
+    '/production-claude-print-setup.ts',
+  )
   for (const suffix of ['\0other', '\ud800', '\udc00', '�', '🌍']) {
-    const root = runtime + suffix
+    const root = join(parent, 'runtime' + suffix)
     const relocate = (value) =>
       JSON.parse(JSON.stringify(value), (_, field) =>
         typeof field === 'string' ? field.replace(runtime, root) : field,
@@ -207,8 +220,21 @@ test('binds Claude consent home and production profile to one synthetic runtime'
     } else {
       assert.throws(() => assertProductionClaudeWorkspaces(request), /workspace/)
       assert.throws(validate, /workspace/)
+      await assert.rejects(
+        runProductionClaudePrintSetup({
+          ...request,
+          repository: parent,
+          executable: join(parent, 'unused'),
+          evidence: join(parent, 'evidence'),
+        }),
+        /workspace/,
+      )
+      assert.deepEqual(await readdir(parent), [])
     }
   }
+})
+
+test('binds Claude consent home and production profile to one synthetic runtime', () => {
   for (const change of [
     { profile: resolve('/foreign/home') },
     { profile: undefined },
