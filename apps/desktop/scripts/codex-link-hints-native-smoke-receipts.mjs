@@ -19,7 +19,6 @@ const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
-  const contexts = new Set()
   const policies = new Set()
   const generations = new Set()
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
@@ -193,13 +192,26 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     if (generations.has(generation)) throw new Error(`Reused Codex process generation for ${key}`)
     generations.add(generation)
     const policy = posix.normalize(launch.argv[1])
-    if (contexts.has(launch.contextIndex) || policies.has(policy))
-      throw new Error(`Reused Codex interruption context for ${key}`)
-    contexts.add(launch.contextIndex)
+    if (policies.has(policy)) throw new Error(`Reused Codex interruption policy for ${key}`)
     policies.add(policy)
     seen.add(key)
   }
   if (seen.size !== expected.size) throw new Error('Missing active-response interruption receipt')
+  const launches = receipts
+    .map(({ held }) => held)
+    .sort((a, b) => a.launch.contextIndex - b.launch.contextIndex)
+  const first = launches[0]
+  const priorContexts = first.launch.contextIndex
+  const priorLaunches = first.launchCount - 1
+  if (
+    priorLaunches < priorContexts ||
+    (priorContexts === 0 && priorLaunches !== 0) ||
+    launches.some(
+      ({ launch, launchCount }, i) =>
+        launch.contextIndex !== priorContexts + i || launchCount !== first.launchCount + i,
+    )
+  )
+    throw new Error('Inconsistent Codex interruption launch history')
   return receipts
 }
 

@@ -270,6 +270,37 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
 
+test('accepts reordered Codex interruption cases after earlier launches and resumes', () => {
+  const receipts = interruptionMatrix().reverse()
+  for (const { held, interrupted, recovery } of receipts) {
+    for (const stage of [held, interrupted, recovery]) {
+      stage.launch.contextIndex += 2
+      stage.launchCount += 3
+    }
+  }
+  assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+})
+
+for (const [reason, contexts, counts] of [
+  ['one launch for four cases', [0, 1, 2, 3], [1, 1, 1, 1]],
+  ['fewer launches than contexts', [2, 3, 4, 5], [2, 3, 4, 5]],
+  ['a resume before the first context', [0, 1, 2, 3], [2, 3, 4, 5]],
+  ['a skipped launch', [0, 1, 2, 3], [1, 2, 4, 5]],
+  ['a missing case', [0, 1, 3, 4], [1, 2, 4, 5]],
+  ['reversed launch associations', [2, 3, 4, 5], [5, 4, 6, 7]],
+]) {
+  test(`rejects Codex interruption evidence with ${reason}`, () => {
+    const receipts = interruptionMatrix()
+    for (const [i, { held, interrupted, recovery }] of receipts.entries()) {
+      for (const stage of [held, interrupted, recovery]) {
+        stage.launch.contextIndex = contexts[i]
+        stage.launchCount = counts[i]
+      }
+    }
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  })
+}
+
 test('accepts a recycled Codex PID with a later start across interruption cases', () => {
   const receipts = interruptionMatrix()
   const { held, interrupted, recovery } = receipts[3]
