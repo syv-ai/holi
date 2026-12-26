@@ -160,7 +160,7 @@ const interruptionReceipt = (path, theme, contextIndex) => {
     owner: structuredClone(owner),
     native: structuredClone(native),
     launch: structuredClone(launch),
-    launchCount: contextIndex * 2 + 2,
+    launchCount: contextIndex * 3 + 2,
     stream,
     requestCount,
     opened: [],
@@ -216,14 +216,14 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
 
-for (const increment of [-1, 0, 1, 2]) {
+for (const increment of [-1, 0, 1, 2, 3, 4]) {
   test(`checks a Pi launch count change of ${increment} between interruption cases`, () => {
     const receipts = interruptionMatrix()
-    const { held, interrupted, recovery } = receipts[3]
+    const { held, interrupted, recovery } = receipts[0]
     for (const stage of [held, interrupted, recovery])
-      stage.launchCount = receipts[1].held.launchCount + increment
+      stage.launchCount = receipts[2].held.launchCount + increment
     const validate = () => validateActiveResponseInterruptionReceipts(receipts)
-    if (increment === 2) assert.doesNotThrow(validate)
+    if (increment === 4) assert.doesNotThrow(validate)
     else assert.throws(validate, /launch count/)
   })
 }
@@ -265,10 +265,10 @@ for (const [field, value] of [
   })
 }
 
-for (const count of [0, -1]) {
+for (const count of [1, 0, -1]) {
   test(`rejects a stable launch count of ${count} during interruption`, () => {
     const receipts = interruptionMatrix()
-    const { held, interrupted, recovery } = receipts[0]
+    const { held, interrupted, recovery } = receipts[1]
     for (const stage of [held, interrupted, recovery]) stage.launchCount = count
     assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
   })

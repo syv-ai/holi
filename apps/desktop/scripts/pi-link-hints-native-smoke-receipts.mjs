@@ -18,6 +18,7 @@ const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
+  const probeAndPi = 2
   const launchCounts = new Map()
   const policies = new Set()
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
@@ -148,7 +149,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       ]) ||
       !Number.isSafeInteger(launch?.contextIndex) ||
       !Number.isSafeInteger(stagesForReceipt[0]?.launchCount) ||
-      stagesForReceipt[0].launchCount < 1 ||
+      stagesForReceipt[0].launchCount < probeAndPi ||
       !validStage(stagesForReceipt[0], 1, 1, false, false) ||
       !validStage(stagesForReceipt[1], 1, 1, true, false) ||
       !validStage(stagesForReceipt[2], 2, 2, true, true) ||
@@ -186,7 +187,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
   if (seen.size !== expected.size) throw new Error('Missing active-response interruption receipt')
   const ordered = [...launchCounts].sort(([a], [b]) => a - b)
   for (let i = 1; i < ordered.length; i++) {
-    if (ordered[i][1] - ordered[i - 1][1] < 2)
+    if (ordered[i][1] - ordered[i - 1][1] < 2 * probeAndPi)
       throw new Error('Inconsistent Pi interruption launch count')
   }
   return receipts
