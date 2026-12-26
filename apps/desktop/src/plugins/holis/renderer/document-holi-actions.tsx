@@ -32,12 +32,15 @@ export function DocumentHoliActions({ path }: { path: string }): React.JSX.Eleme
   const holis = useAtomValue(holisAtom)
   const wizard = useSetAtom(holiWizardAtom)
   const { takes, rest } = sendableFor(holis, path)
+  const agentUnknown = holis.find((h) => h.agentUnknown !== undefined)?.agentUnknown
   const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
   return (
     <>
       <DropdownMenuLabel>Send to Holi</DropdownMenuLabel>
       {takes.length === 0 && (
-        <DropdownMenuItem disabled>No Holi takes this document</DropdownMenuItem>
+        <DropdownMenuItem disabled>
+          {agentUnknown ?? 'No Holi takes this document'}
+        </DropdownMenuItem>
       )}
       {takes.map((h) => (
         <HoliItem key={h.id} holi={h} path={path} />

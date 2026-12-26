@@ -122,6 +122,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   frameOrigin(origin: string): () => void
   pauseSync(reason: string, options?: SyncHoldOptions): () => void
   pauseSyncAndDrain(reason: string, options?: SyncHoldOptions): Promise<() => void>
+  syncUnderHold(hold: () => void, signal: AbortSignal): Promise<{ from: string; to: string } | null>
   commitNow(): Promise<string | null | 'busy'>
   head(): Promise<string | null>
   captureFinalization(): <T>(work: () => Promise<T>) => Promise<T>
@@ -236,7 +237,16 @@ export {
   type JsonFileStore,
 } from './json-file-store'
 export { startMachineClock, type MachineClock } from './machine-clock'
-export { delimiterFor, isRunnable, nodeFallbackDir, resolveBin, toolPath, withPath } from './bin'
+export { stopRunsOfRemoved, within, type EndedRuns } from './stop-runs'
+export {
+  delimiterFor,
+  isRunnable,
+  nodeFallbackDir,
+  readPath,
+  resolveBin,
+  toolPath,
+  withPath,
+} from './bin'
 export { execProgram, spawnProgram } from './launch'
 export { spawnOwnedProgram, ownedProcessDrain } from './owned-process'
 export { preparePosixLaunch, type PosixLaunch } from './posix-launch-lease'
@@ -286,6 +296,7 @@ export { completionStatuses, readVaultStatuses } from './vault/statuses'
 export { renameNote } from './vault/rename'
 export { refuseUnconfirmedShare, UnconfirmedShareError } from './vault/share-guard'
 export { holiTheme, readVaultTheme } from './vault/theme'
+export { DefaultAgentUnknownError, readDefaultAgent } from './vault/default-agent'
 export { readVaultSettings, writePluginSettings, writeVaultSettings } from './vault/settings'
 export { readVaultEnv } from './vault/dotenv'
 import type { SafeStorageLike } from './github/token-store'

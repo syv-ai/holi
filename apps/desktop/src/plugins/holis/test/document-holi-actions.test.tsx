@@ -66,15 +66,18 @@ const holi = (over: Partial<HoliSummary>): HoliSummary => ({
   ...over,
 })
 
-function setup() {
+function setup(holis?: HoliSummary[]) {
   const store = createStore()
   store.set(activeRemoteAtom, 'o/vault')
-  store.set(holisAtom, [
-    holi({ id: 'proposal', name: 'Proposal', accepts: ['kunder/**/*.md'], status: 'new' }),
-    holi({ id: 'notes', name: 'Notes tidy', accepts: ['Notes/**'] }),
-    holi({ id: 'any', name: 'Any document' }),
-    holi({ id: 'broken', name: 'Broken', status: 'invalid' }),
-  ])
+  store.set(
+    holisAtom,
+    holis ?? [
+      holi({ id: 'proposal', name: 'Proposal', accepts: ['kunder/**/*.md'], status: 'new' }),
+      holi({ id: 'notes', name: 'Notes tidy', accepts: ['Notes/**'] }),
+      holi({ id: 'any', name: 'Any document' }),
+      holi({ id: 'broken', name: 'Broken', status: 'invalid' }),
+    ],
+  )
   render(
     <Provider store={store}>
       <DropdownMenu>
@@ -97,6 +100,16 @@ test('lists the Holis that take the document first, broken ones never', async ()
   expect(screen.getByRole('menuitem', { name: /Proposal/ })).toBeTruthy()
   expect(screen.getByRole('menuitem', { name: /All Holis/ })).toBeTruthy()
   expect(screen.queryByText('Broken')).toBeNull()
+})
+
+test('says why when no Holi can be sent to because the default agent is unknown', async () => {
+  const reason = 'the reason main gave'
+  setup([
+    holi({ id: 'broken', status: 'invalid', error: 'its own fault' }),
+    holi({ status: 'invalid', error: reason, agentUnknown: reason }),
+  ])
+  await userEvent.click(screen.getByLabelText('More with this document'))
+  expect(screen.getByRole('menuitem', { name: reason })).toBeTruthy()
 })
 
 test('a Holi not approved here asks first, showing its soul', async () => {
