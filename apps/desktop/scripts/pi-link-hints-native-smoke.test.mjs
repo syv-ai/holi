@@ -199,6 +199,23 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
 
+for (const [field, value] of [
+  ['ppid', 123],
+  ['pid', 2 ** 31],
+  ['ppid', 2 ** 31],
+  ['pgid', 2 ** 31],
+]) {
+  test(`rejects stable native Pi ${field} ${value} during interruption`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery]) {
+      stage.native[field] = value
+      stage.launch.pid = stage.native.pid
+    }
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
 for (const count of [0, -1]) {
   test(`rejects a stable launch count of ${count} during interruption`, () => {
     const receipts = interruptionMatrix()
