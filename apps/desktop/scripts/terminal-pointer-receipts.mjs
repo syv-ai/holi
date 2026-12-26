@@ -23,10 +23,14 @@ export function validatePointerActivationReceipts(
       native &&
       Number.isSafeInteger(native.pid) &&
       native.pid > 1 &&
+      native.pid <= 0x7fffffff &&
+      native.pid !== native.ppid &&
       Number.isSafeInteger(native.ppid) &&
       native.ppid >= 1 &&
+      native.ppid <= 0x7fffffff &&
       Number.isSafeInteger(native.pgid) &&
       native.pgid >= 1 &&
+      native.pgid <= 0x7fffffff &&
       typeof native.start === 'string' &&
       native.start.trim() &&
       typeof native.command === 'string' &&
