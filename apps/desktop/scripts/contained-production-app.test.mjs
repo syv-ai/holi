@@ -27,6 +27,8 @@ async function launchFixture(
     probeFailure,
     receiptResetError,
     applicationOutput,
+    proofMutation,
+    probeMutation,
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'holi-contained-launch-'))
@@ -110,6 +112,7 @@ async function launchFixture(
                 denials,
                 grandchild,
               }
+              proofMutation?.(result)
               request = { nonce, port: Number(port), result }
               return { status: 0, stdout: JSON.stringify(result) }
             },
@@ -153,6 +156,8 @@ async function launchFixture(
                 nonce: request.nonce,
                 role: receipt.role,
                 pid: receipt.pid,
+                ppid: receipt.ppid,
+                denials: receipt.denials,
               })
               resolve()
             } catch (error) {
@@ -162,6 +167,7 @@ async function launchFixture(
         })
       }
       if (receiptResetError) throw receiptResetError
+      probeMutation?.(proof)
       return proof
     },
     async resume() {
@@ -264,6 +270,45 @@ test(
     const fixture = await launchFixture(t, { wrongFrame: true })
     await assert.rejects(fixture.launch())
     assert.equal(fixture.effects.includes('probe'), false)
+    assert.equal(fixture.effects.includes('persist'), false)
+    assertStoppedBeforeDetach(fixture.effects)
+  },
+)
+
+test(
+  'refuses mismatched denial targets and duplicate or unsafe descendant identities',
+  nativeGate,
+  async (t) => {
+    for (const proofMutation of [
+      (proof) => {
+        proof.denials[1].port = 81
+      },
+      (proof) => {
+        proof.grandchild.pid = proof.pid
+        proof.grandchild.ppid = proof.pid
+      },
+      (proof) => {
+        proof.grandchild.pid = Number.MAX_SAFE_INTEGER + 1
+      },
+    ]) {
+      const fixture = await launchFixture(t, { proofMutation })
+      await assert.rejects(fixture.launch())
+      assert.equal(fixture.effects.includes('persist'), false)
+      assertStoppedBeforeDetach(fixture.effects)
+    }
+  },
+)
+
+test(
+  'refuses inspector denial evidence that differs from loopback receipts',
+  nativeGate,
+  async (t) => {
+    const fixture = await launchFixture(t, {
+      probeMutation(proof) {
+        proof.denials[0].code = 'EACCES'
+      },
+    })
+    await assert.rejects(fixture.launch())
     assert.equal(fixture.effects.includes('persist'), false)
     assertStoppedBeforeDetach(fixture.effects)
   },
