@@ -105,7 +105,7 @@ test('requires a nonblank string terminal ID even when all account stages agree'
   }
 })
 
-const pointerMatrix = (identity = {}) =>
+const pointerMatrix = (identity = {}, terminalId = 'terminal-1', sessionId = 'p0123456789ab') =>
   ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => {
       const native = {
@@ -120,12 +120,12 @@ const pointerMatrix = (identity = {}) =>
       const displayed = {
         path,
         theme,
-        terminalId: 'terminal-1',
+        terminalId,
         account: 'isolated-native-fixture',
         remote: 'fixture/codex-links',
         provider: 'codex',
-        sessionId: 'p0123456789ab',
-        launchedFor: 'p0123456789ab',
+        sessionId,
+        launchedFor: sessionId,
       }
       return {
         ...displayed,
@@ -142,7 +142,7 @@ const pointerMatrix = (identity = {}) =>
             altKey: false,
             x: 120,
             y: 80,
-            terminalId: 'terminal-1',
+            terminalId: displayed.terminalId,
           }
           return {
             ...pointer,
@@ -157,13 +157,37 @@ const pointerMatrix = (identity = {}) =>
             observationsBefore: [],
             opened: modifier === 'meta' ? ['https://example.invalid/fixture'] : [],
             callbackCount: modifier === 'meta' ? 1 : 0,
-            writesBefore: [{ id: 'terminal-1', data: 'earlier native input' }],
-            writes: [{ id: 'terminal-1', data: 'earlier native input' }],
+            writesBefore: [{ id: terminalId, data: 'earlier native input' }],
+            writes: [{ id: terminalId, data: 'earlier native input' }],
           }
         }),
       }
     }),
   )
+
+test('rejects a terminal switch between pointer cases', () => {
+  const receipts = pointerMatrix()
+  receipts[2] = pointerMatrix({}, 'another-terminal')[2]
+  assert.throws(() => validatePointerActivationReceipts(receipts))
+})
+
+test('rejects a session switch between pointer cases', () => {
+  const receipts = pointerMatrix()
+  receipts[1] = pointerMatrix({}, 'terminal-1', 'pabcdef123456')[1]
+  assert.throws(() => validatePointerActivationReceipts(receipts))
+})
+
+for (const terminalId of ['  ', 42]) {
+  test(`rejects pointer terminal ${JSON.stringify(terminalId)} even without prior input`, () => {
+    const receipts = pointerMatrix({}, terminalId)
+    for (const receipt of receipts)
+      for (const activation of receipt.activations) {
+        activation.writesBefore = []
+        activation.writes = []
+      }
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
 
 for (const [name, identity] of [
   ['self-parenting process', { ppid: 123 }],
