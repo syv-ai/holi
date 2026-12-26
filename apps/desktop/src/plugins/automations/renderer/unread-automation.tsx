@@ -6,8 +6,13 @@ import { ConfirmDialog } from '@/composites/confirm-dialog'
 import { FaultyFileNotice } from '@/composites/faulty-file-notice'
 import { Button } from '@/components/ui/button'
 import { RunHistory } from './automation-run-history'
-import { schedulesCap, type ScheduleSummary } from './schedules-cap'
-import { automationsFaultAtom, selectAutomationAtom } from './state'
+import type { ScheduleSummary } from './schedules-cap'
+import {
+  automationsFaultAtom,
+  automationsRunningAtom,
+  DELETING_STOPS_ITS_RUN,
+  removeAutomationAtom,
+} from './state'
 
 export function UnreadAutomation({
   summary,
@@ -18,7 +23,8 @@ export function UnreadAutomation({
 }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const faulted = useAtomValue(automationsFaultAtom) !== null
-  const select = useSetAtom(selectAutomationAtom)
+  const running = useAtomValue(automationsRunningAtom).has(summary.path)
+  const remove = useSetAtom(removeAutomationAtom)
   const setMode = useSetAtom(appModeAtom)
   const openPath = useSetAtom(openPathAtom)
   const [removing, setRemoving] = useState(false)
@@ -62,11 +68,14 @@ export function UnreadAutomation({
         }
         confirmLabel="Delete"
         destructive
-        onConfirm={async () => {
-          await schedulesCap.remove(remote!, { schedule: summary.path })
-          select('list')
-        }}
-      />
+        onConfirm={() => remove(summary.path)}
+      >
+        {running && (
+          <p role="note" className="text-sm">
+            {DELETING_STOPS_ITS_RUN}
+          </p>
+        )}
+      </ConfirmDialog>
     </div>
   )
 }

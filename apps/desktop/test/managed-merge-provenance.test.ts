@@ -246,7 +246,7 @@ exit $status
     const wrapper = join(await tmp('holi-race-'), 'git')
     await writeFile(
       wrapper,
-      `#!/bin/sh\n${SUBCOMMAND_SH}git "$@"\nstatus=$?\nif [ "$(subcommand "$@")" = merge ] && [ $status -eq 0 ]; then\n  git -c maintenance.auto=false commit --amend --no-edit >/dev/null\n  git reflog delete 'HEAD@{1}'\nfi\nexit $status\n`,
+      `#!/bin/sh\n${SUBCOMMAND_SH}git "$@"\nstatus=$?\nif [ "$(subcommand "$@")" = merge ] && [ $status -eq 0 ]; then\n  touch .git/amended\n  git -c maintenance.auto=false commit --amend --no-edit >/dev/null\n  git reflog delete 'HEAD@{1}'\nfi\nexit $status\n`,
     )
     await chmod(wrapper, 0o755)
     const records: Array<string | null> = []
@@ -263,6 +263,7 @@ exit $status
         }).pull()
       ).kind,
     ).toBe('merged')
+    await expect(readFile(join(local, '.git/amended'), 'utf8')).resolves.toBe('')
     expect(records).toEqual([null])
   })
 

@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import {
   jsonFileStore,
   readVaultEnv,
-  readVaultSettings,
+  readDefaultAgent,
   type MainPlugin,
 } from '../../../main/plugin-api'
 import { TRANSCRIBE_INFO } from '../info'
@@ -66,7 +66,7 @@ export const transcribeMain: MainPlugin = {
         },
         sendToHoli: async (args) => (await ctx.call('holis.send', args)) as { sessionId: string },
       },
-      provider: async () => (await readVaultSettings(ctx.root)).agentProvider,
+      provider: () => readDefaultAgent(ctx.root),
       log: (level, message) =>
         level === 'debug' ? console.debug(`[transcribe] ${message}`) : ctx.log(level, message),
       vad: createSileroVad({

@@ -25,6 +25,7 @@ beforeEach(async () => {
   await writeFile(join(dir, 'holi.yaml'), 'name: Proposal\nmodel: sonnet\n')
   await writeFile(join(dir, 'SOUL.md'), '# Soul\n\nWrite a proposal.\n')
   holis = createHolis({
+    stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
     store: holisStore(data, (level, _message, detail) => logged.push({ level, detail })),
     provider: async () => 'claude',
     vaultRun: async () => ({ holiCommands: true, beyondRules: 'asks', reports: 'command' }),

@@ -674,12 +674,14 @@ by remote so they cannot drift to whichever vault happens to be displayed. Agent
 
 Runtime availability does not grant display authority. Agent-driven opens and screenshots retain the originating displayed-vault, window and document leases. Main-side receipt admission precedes renderer mutation; acknowledgements distinguish displayed results from refused or expired requests. Explicit user notifications and Holi links retain cross-vault navigation. See [ADR 0033](adr/0033-displayed-vault-agent-navigation.md).
 
-- **Autosave commits** keep each working tree clean, so a pull can always merge.
+- **Autosave commits** keep each working tree clean. A pull does not wait for that: it goes on around
+  what stays uncommitted, and is refused where it meets it.
 - **Auto-push** sends them within seconds; quit commits and pushes every active vault.
 - **Managed sync is restricted to the verified repository default branch.** Unsafe or unknown branch state pauses without rewriting local work; see [ADR 0022](adr/0022-default-branch-sync-safety.md).
 - **Auto-pull merges, never rebases.**
-- **A conflicting merge is aborted** at once, and the user may hand it to that vault's
-  agent to reconcile.
+- **A pull computes its merge before any file changes**, so a conflicting one never reaches the
+  tree, and the user may hand it to that vault's agent to reconcile. See
+  [ADR 0082](adr/0082-a-merge-is-computed-before-files-change.md).
 - **Removing a vault** stops only that vault; quitting Holi stops all active vaults.
 
 The file tree is a walk plus a watcher. Folders are real directories. A file with the
@@ -765,6 +767,13 @@ and does not apply the memory rules to Pi. See [agent memory](features/agent-mem
 [ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md),
 [ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md) and
 [ADR 0071](adr/0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
+
+Deleting an automation (`schedules.remove`) or removing a Holi (`holis.remove`), both on the UI
+door only, first stops every recorded run without a known end (`agent.stopRuns`), and deletes
+nothing when the agent answers that one may still be live. The scheduler takes a run that is missing
+from the session list as ended only when the agent says that it is gone (`agent.goneRuns`). Main decides which runs those are; the question on screen only says
+that there is one. See
+[ADR 0086](adr/0086-removing-an-automation-or-a-holi-stops-its-runs.md).
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is

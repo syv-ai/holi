@@ -1,6 +1,8 @@
+import type { RunPermissions } from '@holi/shared'
 import {
   CapabilityError,
   UnconfirmedOwnedProgramError,
+  type EndedRuns,
   type PluginCtx,
 } from '../../../../main/plugin-api'
 import type { VaultCliTarget } from '../claude/cli'
@@ -49,13 +51,15 @@ export interface AgentSessionsDeps {
   activationSignal?: AbortSignal
   provider: Pick<
     BackgroundProvider,
-    'id' | 'notInstalled' | 'configure' | 'terminal' | 'firstSpawn' | 'capabilities'
+    'id' | 'installed' | 'notInstalled' | 'configure' | 'terminal' | 'firstSpawn' | 'capabilities'
   >
   terminals: AgentTerminals
   binDir(): string | null
   turnLogFor?: (vaultRoot: string) => TurnLog
   snapshot?: (vaultRoot: string) => Promise<string | null>
   turnSafetyMs?: number
+  waitGraceMs?: number
+  syncEveryMs?: number
   idleRecheckMs?: number
   idleConfirmMs?: number
   leaveCapMs?: number
@@ -76,7 +80,7 @@ export interface AgentSessions {
   ensure(vault?: AgentVault): Promise<void>
   sessions(): SessionSummary[]
   past(): SessionSummary[]
-  refresh(): Promise<void>
+  refresh(): Promise<boolean>
   open(
     args: Geometry & { attach?: string; fork?: string },
     lease: PresentationLease,
@@ -100,6 +104,7 @@ export interface AgentSessions {
     deny?: readonly string[]
     appendSystemPrompt?: string
     mcpConfig?: string
+    permissions?: RunPermissions
   }): Promise<LaunchResult>
   watched(id: string): boolean
   onTurnEnd(listener: (id: string, pending: number | null) => void): () => void
@@ -109,6 +114,8 @@ export interface AgentSessions {
     lease: PresentationLease,
   ): Promise<OpenResult>
   stop(id: string): Promise<ActionResult>
+  goneRuns(ids: readonly string[]): Promise<string[]>
+  stopRuns(ids: readonly string[]): Promise<EndedRuns>
   respawn(id: string, lease: PresentationLease): Promise<ActionResult>
   duplicate(
     id: string,
@@ -122,6 +129,7 @@ export interface AgentSessions {
     pending?: number | null,
     pid?: number,
   ): Promise<string | null>
+  noteAsked(remote: string, jobId: string): void
   noteStatus(remote: string, jobId: string, status: unknown): void
   noteChannel(remote: string, jobId: string, channel: SessionChannel): void
   message(id: string, text: string): Promise<void>
@@ -218,6 +226,11 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     ...(deps.turnLogFor === undefined ? {} : { turnLogFor: deps.turnLogFor }),
     ...(deps.snapshot === undefined ? {} : { snapshot: deps.snapshot }),
     ...(deps.turnSafetyMs === undefined ? {} : { turnSafetyMs: deps.turnSafetyMs }),
+    ...(deps.waitGraceMs === undefined ? {} : { waitGraceMs: deps.waitGraceMs }),
+    ...(deps.syncEveryMs === undefined ? {} : { syncEveryMs: deps.syncEveryMs }),
+    readSessions: async () => {
+      await refresh()
+    },
     ...(deps.idleConfirmMs === undefined ? {} : { idleConfirmMs: deps.idleConfirmMs }),
     onChange: () => push(),
     onTurnEnd: (id) => {
@@ -582,6 +595,16 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     }
   }
 
+  const stopping = new Map<string, Promise<ActionResult>>()
+
+  function stopSession(c: Current, id: string): Promise<ActionResult> {
+    const under = stopping.get(id)
+    if (under !== undefined) return under
+    const work = changeSession(c, id, 'stop').finally(() => stopping.delete(id))
+    stopping.set(id, work)
+    return work
+  }
+
   async function activate(vault: AgentVault): Promise<Current | null> {
     const config = await provider
       .configure({ remote: vault.remote, root: vault.root })
@@ -636,12 +659,12 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     return current
   }
 
-  let reading: Promise<void> | null = null
+  let reading: Promise<boolean> | null = null
   let readAgain = false
 
-  async function readOnce(): Promise<void> {
+  async function readOnce(): Promise<boolean> {
     const c = current
-    if (c === null) return
+    if (c === null) return false
     const before = inventory.revision
     let stdout: string | null
     try {
@@ -660,7 +683,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       before !== inventory.revision ||
       admission.inventoryFailure()
     )
-      return
+      return false
     inventory.rows = bg
       .parseListing(stdout, c.root)
       .filter(
@@ -698,8 +721,15 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     let wantsRecheck = false
     for (const row of liveRows) {
       if (row.status !== undefined && row.status !== 'idle') inventory.unprompted.delete(row.id)
+      if (row.status === 'waiting') {
+        coordinator.noteWaiting(row.id)
+        continue
+      }
       if (row.status !== 'idle') {
-        coordinator.noteBusy(row.id)
+        coordinator.noteBusy(
+          row.id,
+          row.status === 'busy' && row.pid !== undefined && alive(row.pid),
+        )
         continue
       }
       if (!coordinator.working.has(row.id)) continue
@@ -714,23 +744,29 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     }
     push()
     pushPast()
+    return true
   }
 
-  async function refresh(): Promise<void> {
-    if (admissionClosed) return
+  async function refresh(): Promise<boolean> {
+    if (admissionClosed) return false
     if (reading !== null) {
       readAgain = true
       return reading
     }
-    if (admission.inventoryFailure()) return
+    if (admission.inventoryFailure()) return false
     reading = (async () => {
+      let read: boolean
       do {
         readAgain = false
-        await readOnce().catch((err: unknown) => log(`refresh failed: ${String(err)}`))
+        read = await readOnce().catch((err: unknown) => {
+          log(`refresh failed: ${String(err)}`)
+          return false
+        })
       } while (readAgain && !admissionClosed && !admission.inventoryFailure())
+      return read
     })()
     try {
-      await reading
+      return await reading
     } finally {
       reading = null
     }
@@ -791,6 +827,12 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   }
 
   const noVault = { ok: false as const, message: 'No vault is open.' }
+  const unlisted = {
+    ok: false as const,
+    message: 'Claude Code did not say which sessions are running.',
+  }
+  const running = (id: string): boolean =>
+    inventory.pending.has(id) || live().some((row) => row.id === id)
 
   const api: AgentSessions = {
     async ensure(vault) {
@@ -870,7 +912,16 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       )
     },
 
-    async launch({ name, prompt, model, allow, deny, appendSystemPrompt, mcpConfig }) {
+    async launch({
+      name,
+      prompt,
+      model,
+      allow,
+      deny,
+      appendSystemPrompt,
+      mcpConfig,
+      permissions = 'asking',
+    }) {
       const owner = attached
       const c = await ensureCurrent()
       if (!admittedFor(c, owner)) return noVault
@@ -883,6 +934,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         ...(deny === undefined ? {} : { deny: [...deny] }),
         ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
         ...(mcpConfig === undefined ? {} : { mcpConfig }),
+        permissions,
       }
       return createBackground(c, target, () => bg.cli.startBg(target, options))
     },
@@ -932,7 +984,41 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     async stop(id) {
       const owner = attached
       const c = await ensureCurrent()
-      return admittedFor(c, owner) ? changeSession(c, id, 'stop') : noVault
+      return admittedFor(c, owner) ? stopSession(c, id) : noVault
+    },
+
+    async goneRuns(ids) {
+      const owner = attached
+      const c = await ensureCurrent()
+      if (!admittedFor(c, owner)) return []
+      const read = await refresh()
+      return read || !provider.installed() ? ids.filter((id) => !running(id)) : []
+    },
+
+    async stopRuns(ids) {
+      const owner = attached
+      const c = await ensureCurrent()
+      if (!admittedFor(c, owner)) throw new CapabilityError('UNAVAILABLE', noVault.message)
+      const gone = await api.goneRuns(ids)
+      const answers = await Promise.all(
+        ids
+          .filter((id) => !gone.includes(id))
+          .map(async (id) => ({ id, result: running(id) ? await stopSession(c, id) : unlisted })),
+      )
+      const stopped = answers.flatMap(({ id, result }) => (result.ok ? [id] : []))
+      const refused = answers.flatMap(({ id, result }) =>
+        result.ok ? [] : [{ id, message: result.message }],
+      )
+      const read = refused.length > 0 && (await refresh())
+      const ended = ({ id }: { id: string }): boolean => {
+        const pid = inventory.rows.find((row) => row.id === id)?.pid
+        return read && (!running(id) || (pid !== undefined && !alive(pid)))
+      }
+      return {
+        stopped,
+        gone: [...gone, ...refused.filter(ended).map(({ id }) => id)],
+        failed: refused.filter((run) => !ended(run)),
+      }
     },
 
     async respawn(id, lease) {
@@ -974,6 +1060,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (current === null) await ensureCurrent()
       if (current?.remote !== remote) return null
       let settled: Promise<string | null> = Promise.resolve(null)
+      inventory.revision++
       if (active) inventory.unprompted.delete(jobId)
       if (active && pid !== undefined)
         workingPid.set(jobId, { ...workingPid.get(jobId), hook: pid })
@@ -985,6 +1072,10 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       }
       void refresh()
       return settled
+    },
+
+    noteAsked(remote, jobId) {
+      if (current?.remote === remote) coordinator.noteAsked(jobId)
     },
 
     noteStatus(remote, jobId, report) {
