@@ -291,7 +291,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const inspectRetainedMerge = async () => {
     const selection = state.vault
-    if (!selection || disposed || switchBusy() || !deps.syncFor) return null
+    if (!selection || disposed || state.vaultLoading || switchBusy() || !deps.syncFor) return null
     invalidateMergeInspection()
     const request = mergeGeneration
     state = { ...state, retainedMergeLoading: true }
@@ -501,7 +501,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   const restore = async () => {
     if (switchBusy()) return
     const request = ++restoreGeneration
-    revokeResolutionEditor()
+    invalidateMergeInspection()
     state = { ...state, vaultLoading: true, vaultError: undefined }
     emit()
     try {

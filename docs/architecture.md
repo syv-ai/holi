@@ -203,7 +203,9 @@ Edits during an admitted native action remain separate from the approved work.
 The production shell exposes read-only retained conflict inspection and base, ours and
 incoming side reads through the app-owned draft coordinator. Results are scoped to the
 active remote, branch and retained merge identity; selection changes and sync invalidate
-in-flight evidence. These reads do not flush drafts or commit changes. The shell model
+in-flight evidence. Starting a saved vault restore also clears inspections, pending
+reads and review consent, even if restore fails or finds no vault. A new inspection
+must wait until restore finishes. Reads do not flush drafts or commit changes. The model
 requires the exact current inspection for side reads, review, explicit abort and opening
 a resolution editor. Paths are checked against the shell’s own snapshot, not the copy
 returned to the caller. Switching away and back requires a fresh inspection. It opens an
