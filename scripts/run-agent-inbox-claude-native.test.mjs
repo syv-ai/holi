@@ -49,6 +49,31 @@ test('accepts a distinct canonical Claude background conversation with matching 
   assert.doesNotThrow(() => assertClaudeBackgroundIdentity(report()))
 })
 
+test('rejects malformed, impossible and noncanonical worker start stamps in every ledger', () => {
+  for (const started of [
+    'Sun Dec  1 11:10:33 2024suffix',
+    'Sun Dec  1 11:10:33 2024\nWed Jan  1 00:00:00 2025',
+    'Mon Dec  1 11:10:33 2024',
+    'Sun Feb 29 11:10:33 2023',
+    'Sun Dec  1 24:10:33 2024',
+    'Sun Dec  1 11:60:33 2024',
+    'Sun Dec  1 11:10:60 2024',
+    'Sun Dec 01 11:10:33 2024',
+  ]) {
+    const evidence = report()
+    for (const entries of [
+      evidence.identity.processOwners,
+      evidence.context.workers,
+      evidence.owners[0].diagnostics.workers,
+    ]) {
+      for (const entry of entries) {
+        if (entry.pid === 4321) entry.started = started
+      }
+    }
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
+})
+
 test('keeps exited spare generations when a PID is recycled and new workers appear', () => {
   const evidence = report()
   const spare = { ...evidence.identity.processOwners[0], pid: 4323 }

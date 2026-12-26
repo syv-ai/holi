@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { getEventListeners } from 'node:events'
 import { createServer } from 'node:http'
 import { access, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
@@ -6,7 +7,11 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createBridgeServer } from '../../../main/bridge/server'
-import { createClaudeTuiContext, observeClaudeIdentity } from './fixtures/claude-tui-context'
+import {
+  createClaudeTuiContext,
+  observeClaudeIdentity,
+  processIdentity,
+} from './fixtures/claude-tui-context'
 
 const startModelServer = createRequire(import.meta.url)(
   '../../../../../../scripts/claude-native-model.mjs',
@@ -19,6 +24,29 @@ const id = '123e4567-e89b-42d3-a456-426614174000'
 
 describe('Claude context admission and cleanup', () => {
   const nativeOnly = it.skipIf(process.platform !== 'darwin')
+
+  nativeOnly(
+    'keeps the worker start and command separate under a Danish locale',
+    ({ onTestFinished }) => {
+      const locale = process.env.LC_ALL
+      onTestFinished(() => {
+        if (locale === undefined) delete process.env.LC_ALL
+        else process.env.LC_ALL = locale
+      })
+      process.env.LC_ALL = 'da_DK.UTF-8'
+      const field = (name: string) =>
+        execFileSync('/bin/ps', ['-ww', '-p', String(process.pid), '-o', name], {
+          encoding: 'utf8',
+          env: { ...process.env, LC_ALL: 'C' },
+        }).trim()
+      expect(processIdentity(process.pid)).toEqual({
+        pid: process.pid,
+        started: field('lstart='),
+        command: field('command='),
+      })
+      expect(process.env.LC_ALL).toBe('da_DK.UTF-8')
+    },
+  )
 
   nativeOnly('cleans the real model server when native allocation refuses', async () => {
     const root = await mkdtemp(join(tmpdir(), 'claude-context-test-'))
