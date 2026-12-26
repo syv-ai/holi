@@ -1893,7 +1893,8 @@ NSDictionary *HGIRetainedMergeStatus(NSString *root, NSError **error) {
       NSMutableDictionary *merge = [@{@"id":manifest[@"uuid"], @"remote":identity[@"remote"],
         @"branch":identity[@"branch"], @"nativeId":identity[@"nativeId"],
         @"headOID":a[@"headOid"], @"incomingOID":a[@"incomingOid"], @"baseOID":a[@"baseOid"],
-        @"conflicts":a[@"conflicts"], @"cleanEntries":a[@"cleanEntries"],
+        @"conflicts":a[@"conflicts"], @"oursEntries":a[@"oldEntries"], @"theirsEntries":a[@"incomingEntries"],
+        @"cleanEntries":a[@"cleanEntries"],
         @"acknowledged":acknowledgment ? @YES : @NO, @"acknowledgmentId":acknowledgment[@"id"] ?: NSNull.null,
         @"acknowledgedEntries":acknowledgment[@"entries"] ?: NSNull.null} mutableCopy];
       return @{@"merge":merge};

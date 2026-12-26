@@ -94,6 +94,8 @@ describe('managed working copy transport', () => {
             theirs: null,
           },
         ],
+        oursEntries: { 'image.bin': { oid: 'd'.repeat(40), mode: 0o100644 } },
+        theirsEntries: { 'theirs.md': { oid: 'e'.repeat(40), mode: 0o100644 } },
         cleanEntries: Object.fromEntries([
           ['clean.md', { oid: 'e'.repeat(40), mode: 0o100755 }],
           ['__proto__', { oid: 'f'.repeat(40), mode: 0o100644 }],
@@ -122,6 +124,12 @@ describe('managed working copy transport', () => {
     const inspection = await copy.inspectMerge()
     expect(inspection?.conflicts[0].base).toBeNull()
     expect(inspection?.cleanEntries['clean.md'].mode).toBe(0o100755)
+    expect(inspection?.oursEntries).toEqual({
+      'image.bin': { oid: 'd'.repeat(40), mode: 0o100644 },
+    })
+    expect(inspection?.theirsEntries).toEqual({
+      'theirs.md': { oid: 'e'.repeat(40), mode: 0o100644 },
+    })
     expect(Object.keys(inspection?.cleanEntries ?? {})).toEqual(['clean.md', '__proto__'])
     expect(Object.hasOwn(inspection?.cleanEntries ?? {}, '__proto__')).toBe(true)
     expect(Object.keys(inspection?.acknowledgedEntries ?? {})).toEqual(['__proto__'])

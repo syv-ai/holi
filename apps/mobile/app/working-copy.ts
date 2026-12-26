@@ -61,6 +61,8 @@ export type RetainedMergeInspection = WorkingCopyMerge & {
   branch: string
   nativeId: string
   conflicts: RetainedMergeConflict[]
+  oursEntries: MergeResultEntries
+  theirsEntries: MergeResultEntries
   cleanEntries: MergeResultEntries
   acknowledged: boolean
   acknowledgmentId: string | null
@@ -208,6 +210,8 @@ function parseRetainedMergeInspection(
     'incomingOID',
     'baseOID',
     'conflicts',
+    'oursEntries',
+    'theirsEntries',
     'cleanEntries',
     'acknowledged',
     'acknowledgmentId',
@@ -225,6 +229,12 @@ function parseRetainedMergeInspection(
     !exactMatch(record.baseOID, mergeOID, 40) ||
     !Array.isArray(record.conflicts) ||
     record.conflicts.length === 0 ||
+    !record.oursEntries ||
+    typeof record.oursEntries !== 'object' ||
+    Array.isArray(record.oursEntries) ||
+    !record.theirsEntries ||
+    typeof record.theirsEntries !== 'object' ||
+    Array.isArray(record.theirsEntries) ||
     !record.cleanEntries ||
     typeof record.cleanEntries !== 'object' ||
     Array.isArray(record.cleanEntries) ||
@@ -295,6 +305,8 @@ function parseRetainedMergeInspection(
     }
     return parsed
   })
+  const oursEntries = parseEntries(record.oursEntries)
+  const theirsEntries = parseEntries(record.theirsEntries)
   const cleanEntries = parseEntries(record.cleanEntries)
   const acknowledgedEntries =
     record.acknowledgedEntries === null ? null : parseEntries(record.acknowledgedEntries)
@@ -307,6 +319,8 @@ function parseRetainedMergeInspection(
     branch: identity.branch,
     nativeId: identity.nativeId,
     conflicts,
+    oursEntries,
+    theirsEntries,
     cleanEntries,
     acknowledged: record.acknowledged,
     acknowledgmentId: record.acknowledgmentId as string | null,
