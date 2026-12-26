@@ -6,7 +6,8 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const stages = ['settled-a', 'owned-b', 'resumed-a']
 const maximumBytes = 262144
 const positive = (value) => Number.isSafeInteger(value) && value > 0
-const nonempty = (value) => typeof value === 'string' && value.length > 0 && value.length <= 4096
+const nonempty = (value) =>
+  typeof value === 'string' && value.length <= 4096 && value.trim().length > 0
 const hash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 const checkpointStages = ['initial-session', 'new-session', 'resumed-session']
 
