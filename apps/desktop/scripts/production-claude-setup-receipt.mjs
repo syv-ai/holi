@@ -113,16 +113,17 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
     setup?.error ||
     setup?.status !== 0 ||
     typeof setup.stdout !== 'string' ||
-    setup.stdout.length > 32768
+    Buffer.byteLength(setup.stdout) > 32768
   )
     throw new Error(
       `Claude native consent setup failed: ${setup?.error ?? setup?.status}: ${setup?.stderr ?? ''}`,
     )
-  const lines = setup.stdout.trim().split(/\r?\n/u)
-  if (lines.length !== 1) throw new Error('Claude native consent setup returned an invalid receipt')
+  const line = setup.stdout.replace(/\r?\n$/u, '')
+  if (/[\r\n]/u.test(line))
+    throw new Error('Claude native consent setup returned an invalid receipt')
   let consent
   try {
-    consent = JSON.parse(lines[0])
+    consent = JSON.parse(line)
   } catch {
     throw new Error('Claude native consent setup returned an invalid receipt')
   }
