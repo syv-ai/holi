@@ -21,9 +21,7 @@ export interface AgentsSelection {
 export const agentsSelectionAtom = atom<AgentsSelection | null>(null)
 
 export const documentSessionAvailableAtom = atom((get) =>
-  get(runningPluginsAtom).some(
-    (plugin) => plugin.documentSession !== undefined && get(plugin.documentSession.available),
-  ),
+  get(runningPluginsAtom).some((plugin) => plugin.documentSession !== undefined),
 )
 
 interface CleanupWarning {
@@ -125,8 +123,8 @@ export const startDocumentSessionAtom = atom(
         const slot = get(runningPluginsAtom).find(
           (plugin) => plugin.documentSession,
         )?.documentSession
-        if (!slot || !get(slot.available)) {
-          result = { ok: false, message: 'No available agent can start a document session.' }
+        if (!slot) {
+          result = { ok: false, message: 'No agent is running in this vault.' }
           return
         }
         result = await set(slot.start, { path: args.path })

@@ -23,7 +23,7 @@ import { vaultSettingsAtom } from '@/state/settings'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { activeRemoteAtom, snapshotAtom, historyEpochsAtom } from '@/state/vaults'
 import { sessionAtom } from '@/state/session'
-import { forgetAgentLabelsAtom } from '@/state/document-runs'
+import { documentRunsAtom, forgetAgentLabelsAtom } from '@/state/document-runs'
 import { duplicateBlock, selectionBlockTarget } from '../rich-text/rich-text-block-actions'
 import { addCodeCaption, addImageCaption, focusCodeCaption } from '../rich-text/document-figure'
 import { vimCodeEditingAtom } from '@/state/preferences'
@@ -1408,12 +1408,18 @@ test('Space on an empty line asks Sonnet, locks the page, and unlocks when done'
   await waitFor(() => expect(box).toHaveAttribute('contenteditable', 'true'))
 })
 
+async function mainDefaultIs(agentProvider: string) {
+  const { trpc } = await import('@/lib/trpc')
+  vi.mocked(trpc.settings.read.query).mockResolvedValueOnce({
+    ...VAULT_SETTING_DEFAULTS,
+    agentProvider,
+    warnings: [],
+  })
+}
+
 test('Codex-default Ask AI runs on Codex as a job fenced to the document', async () => {
   const user = userEvent.setup()
-  store.set(vaultSettingsAtom, {
-    remote: 'syv/vault',
-    settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: 'codex', warnings: [] },
-  })
+  await mainDefaultIs('codex')
   open('')
   const box = await editorBox()
   box.focus()
@@ -1434,10 +1440,7 @@ test('Codex-default Ask AI runs on Codex as a job fenced to the document', async
 
 test('Pi uses the local default without an editor warning or Claude-only launch options', async () => {
   const user = userEvent.setup()
-  store.set(vaultSettingsAtom, {
-    remote: 'syv/vault',
-    settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: 'pi', warnings: [] },
-  })
+  await mainDefaultIs('pi')
   open('')
   const box = await editorBox()
   expect(screen.queryByText('Pi document runs are not sandboxed')).not.toBeInTheDocument()
@@ -1457,12 +1460,7 @@ test('Pi uses the local default without an editor warning or Claude-only launch 
 test('Pi waits for resolved vault settings before launching', async () => {
   const user = userEvent.setup()
   store.set(vaultSettingsAtom, null)
-  const { trpc } = await import('@/lib/trpc')
-  vi.mocked(trpc.settings.read.query).mockResolvedValueOnce({
-    ...VAULT_SETTING_DEFAULTS,
-    agentProvider: 'pi',
-    warnings: [],
-  })
+  await mainDefaultIs('pi')
   open('')
   const box = await editorBox()
   box.focus()
@@ -1477,10 +1475,7 @@ test('Pi waits for resolved vault settings before launching', async () => {
 
 test('Pi completes when its result arrives before the working snapshot', async () => {
   const user = userEvent.setup()
-  store.set(vaultSettingsAtom, {
-    remote: 'syv/vault',
-    settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: 'pi', warnings: [] },
-  })
+  await mainDefaultIs('pi')
   open('')
   const box = await editorBox()
   box.focus()
@@ -1498,10 +1493,7 @@ test('Pi completes when its result arrives before the working snapshot', async (
 
 test('a disappeared Pi session is a failure, not a completed run', async () => {
   const user = userEvent.setup()
-  store.set(vaultSettingsAtom, {
-    remote: 'syv/vault',
-    settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: 'pi', warnings: [] },
-  })
+  await mainDefaultIs('pi')
   open('')
   const box = await editorBox()
   box.focus()
@@ -2417,9 +2409,8 @@ test('Create vault app runs on Claude Code as a session, and opens the app besid
   )
   const onOpen = openFocused('# Plan\n')
   const job = await createVaultApp()
+  expect(job).not.toHaveProperty('provider')
   expect(job).toMatchObject({
-    provider: 'claude',
-    model: 'claude-sonnet-5-5',
     scope: { read: [PATH], write: ['notes/Plan.app/**'] },
   })
   expect(job.prompt).toContain('`notes/Plan.app`')
@@ -2438,24 +2429,21 @@ test('Create vault app runs on Claude Code as a session, and opens the app besid
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith('notes/Plan.app'))
 })
 
-test('Create vault app runs on Codex when it is the default, under a free name', async () => {
+test('Create vault app follows the agent main ran it on, under a free name', async () => {
   cap.mockImplementation(({ name }: { name: string }) =>
     Promise.resolve(
-      name === 'agent.scoped' ? { ok: true, sessionId: 'p0123456789ab' } : { ok: true },
+      name === 'agent.scoped'
+        ? { ok: true, sessionId: 'p0123456789ab', provider: 'codex' }
+        : { ok: true },
     ),
   )
-  store.set(vaultSettingsAtom, {
-    remote: 'syv/vault',
-    settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: 'codex', warnings: [] },
-  })
   store.set(snapshotAtom, (s) => ({
     ...s,
     dirs: ['notes', 'notes/Plan.app', 'notes/Plan Artifact.app'],
   }))
   const onOpen = openFocused('# Plan\n')
   const job = await createVaultApp()
-  expect(job.provider).toBe('codex')
-  expect(job.model).toBeUndefined()
+  await waitFor(() => expect(store.get(documentRunsAtom)[PATH]?.provider).toBe('codex'))
   expect(job.scope.write).toEqual(['notes/Plan 2.app/**'])
 
   act(() => store.set(sessions, [{ id: 'p0123456789ab', name: '', state: 'working' }]))

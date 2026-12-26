@@ -32,11 +32,7 @@ import {
   providersAtom,
 } from './state/providers'
 import { startConversationViewAtom } from './state/session-view'
-import {
-  cleanupDocumentSessionAtom,
-  documentSessionAvailableAtom,
-  startDocumentSessionAtom,
-} from './state/document-session'
+import { cleanupDocumentSessionAtom, startDocumentSessionAtom } from './state/document-session'
 import { TurnReview } from './turn-review'
 import { AgentStatusItem } from './sessions/agent-status-item'
 import { closeAgentWindowTabs } from './state/tab-close'
@@ -112,7 +108,6 @@ export const agentRenderer: RendererPlugin = {
   },
   agentsSlot: { start: startConversationViewAtom },
   documentSession: {
-    available: documentSessionAvailableAtom,
     start: startDocumentSessionAtom,
     cleanup: cleanupDocumentSessionAtom,
   },

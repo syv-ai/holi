@@ -237,7 +237,7 @@ export function useDocumentAgent(path: string, focused = true) {
     const { prompt, allow } = promptFor(kind, path, request, passage)
     let provider: AgentProviderId
     try {
-      const settings = await loadSettings()
+      const settings = await loadSettings({ force: true })
       if (settings === null) throw new Error('No vault is open.')
       if (
         remoteRef.current !== remote ||

@@ -140,7 +140,7 @@ export function DocumentHeader({
   const sessionBlocked =
     !sessionAvailable || locked || !visible || sessionPending || cleanup !== null
   const sessionExplanation = !sessionAvailable
-    ? 'The default agent does not support document-focused sessions.'
+    ? 'No agent is running in this vault.'
     : cleanup !== null
       ? 'Session cleanup is unconfirmed. Resolve the existing session before starting another.'
       : locked

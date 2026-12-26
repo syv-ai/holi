@@ -44,13 +44,15 @@ import { openTurnLog, type TurnRecord } from './turn-log'
 import type { PtySessions } from './pty-sessions'
 import { createAgentTabClose, type AgentTabCloseTarget } from './tab-close'
 
+type ScopedResult =
+  (Extract<JobResult, { ok: true }> & { provider: ProviderId }) | Extract<JobResult, { ok: false }>
+
 export interface ProviderSummary {
   id: ProviderId
   label: string
   installed: boolean
   background: boolean
   jobs: boolean
-  documentContext: boolean
   resumePicker: boolean
 }
 
@@ -118,6 +120,11 @@ export interface AgentCapabilitiesDeps {
 }
 
 const notOpen = { ok: false as const, message: VAULT_NOT_OPEN }
+
+const unknownAgent = (id: ProviderId) => ({
+  ok: false as const,
+  message: `${id} is not an agent on this machine. Choose the default in Settings, General, Agents.`,
+})
 
 const MAX_MESSAGE = 100_000
 const STOP_WAIT_MS = 20_000
@@ -227,8 +234,7 @@ function relPath(path: string): VaultRelPath {
 
 export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
   const live = (ctx: CapabilityContext): boolean => deps.liveRemote() === ctx.remote
-  const isBackground = (id: ProviderId | undefined): boolean => {
-    if (id === undefined) return true
+  const isBackground = (id: ProviderId): boolean => {
     const p = deps.providers().find((x) => x.id === id)
     return p !== undefined && hasBackground(p)
   }
@@ -327,11 +333,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           installed: p.installed(),
           background: p.id === 'pi' || hasBackground(p),
           jobs: hasJobs(p),
-          documentContext:
-            (p.id === 'codex' || p.id === 'claude' || p.id === 'pi') &&
-            p.installed() &&
-            p.capabilities.documentContext === true &&
-            p.custom !== true,
           resumePicker: !hasBackground(p) && (p.refuses?.({ resume: 'pick' }) ?? null) === null,
         })),
     }),
@@ -429,14 +430,17 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         const provider = named ?? (await deps.defaultProvider())
         if (documentPath !== undefined) {
           const selected = deps.providers().find((item) => item.id === provider)
+          if (selected === undefined) return unknownAgent(provider)
           if (
-            !selected ||
             !['codex', 'claude', 'pi'].includes(selected.id) ||
             selected.custom === true ||
-            selected.capabilities.documentContext !== true ||
-            !selected.installed()
+            selected.capabilities.documentContext !== true
           )
-            return { ok: false, message: 'Document context is unavailable for this provider.' }
+            return {
+              ok: false,
+              message: `${selected.label} cannot start a session about a document.`,
+            }
+          if (!selected.installed()) return { ok: false, message: selected.notInstalled }
           if (hasBackground(selected)) {
             const startArgs = { ...args, ...(resume === undefined ? {} : { resume }), documentPath }
             return deps.sessions.start(startArgs, lease)
@@ -522,12 +526,10 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         }
         if (provider !== 'claude') {
           const selected = deps.providers().find((p) => p.id === provider)
+          if (selected === undefined) return unknownAgent(provider)
           return {
             ok: false as const,
-            message:
-              selected === undefined
-                ? `${provider} is not an agent on this machine. Choose the default in Settings, General, Agents.`
-                : (selected.unattended ?? `${selected.label} cannot run with nobody watching.`),
+            message: selected.unattended ?? `${selected.label} cannot run with nobody watching.`,
           }
         }
         return deps.sessions.launch(args)
@@ -582,12 +584,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (!live(ctx)) return notOpen
         const wanted = id ?? (await deps.defaultProvider())
         const provider = deps.providers().find((p) => p.id === wanted)
-        if (provider === undefined) {
-          return {
-            ok: false,
-            message: `${wanted} is not an agent on this machine. Choose the default in Settings, General, Agents.`,
-          }
-        }
+        if (provider === undefined) return unknownAgent(wanted)
         if (hasBackground(provider) && !noTools) {
           return deps.sessions.launch({
             ...args,
@@ -631,24 +628,27 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(provider === undefined ? {} : { provider }),
         }
       },
-      run: async (ctx, { provider: id, scope, system, model, ...args }): Promise<JobResult> => {
+      run: async (ctx, { provider: id, scope, system, model, ...args }): Promise<ScopedResult> => {
         if (!live(ctx)) return notOpen
-        const provider =
-          id === undefined ? deps.providers()[0] : deps.providers().find((p) => p.id === id)
-        if (provider === undefined) return { ok: false, message: 'No agent can run this.' }
+        const lease = deps.presentationLease()
+        const wanted = id ?? (await deps.defaultProvider())
+        const provider = deps.providers().find((p) => p.id === wanted)
+        if (provider === undefined) return unknownAgent(wanted)
+        const ranOn = (result: JobResult): ScopedResult =>
+          result.ok ? { ...result, provider: provider.id } : result
         if (hasBackground(provider)) {
-          return deps.sessions.launch({
+          const launched = await deps.sessions.launch({
             name: args.name,
             prompt: args.prompt,
             allow: scopeRules(scope),
             ...(model === undefined ? {} : { model }),
             ...(system === undefined ? {} : { appendSystemPrompt: system }),
           })
+          return ranOn(launched)
         }
         if (provider.capabilities.fenced !== undefined) {
-          const lease = deps.presentationLease()
           if (!lease()) return notOpen
-          return deps.fenced.start(
+          const started = await deps.fenced.start(
             {
               provider,
               ...args,
@@ -657,6 +657,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             },
             lease,
           )
+          return ranOn(started)
         }
         return {
           ok: false,
@@ -684,13 +685,15 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(provider === undefined ? {} : { provider }),
         }
       },
-      run: async (ctx, { provider, ...args }): Promise<OpenResult> => {
+      run: async (ctx, { provider: named, ...args }): Promise<OpenResult> => {
         if (!live(ctx)) return notOpen
         const lease = deps.presentationLease()
         if (!lease()) return notOpen
         if (deps.jobs.has(args.target)) return jobOnly
         if (deps.own.has(args.target)) return deps.own.send(args.target, args.text, lease)
-        if (args.target === 'new' && provider !== undefined && !isBackground(provider)) {
+        if (args.target !== 'new') return deps.sessions.send(args, lease)
+        const provider = named ?? (await deps.defaultProvider())
+        if (!isBackground(provider)) {
           const started = await deps.own.start(
             provider,
             {
