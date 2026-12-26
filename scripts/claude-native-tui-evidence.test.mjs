@@ -38,7 +38,42 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
+test('admits a nonzero byte exit and a closed listener at the upper port limit', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  fixture.cleanup.processes[0].nativeExit = { code: 255, signal: null }
+  fixture.cleanup.listener.port = 65535
+  assert.equal(admit(captures[0], fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+})
+
 const invalidFixtures = {
+  'a wildcard listener': (f) => {
+    f.cleanup.listener.host = '0.0.0.0'
+  },
+  'an unassigned listener port': (f) => {
+    f.cleanup.listener.port = 0
+  },
+  'an oversized listener port': (f) => {
+    f.cleanup.listener.port = 65536
+  },
+  'a fractional listener port': (f) => {
+    f.cleanup.listener.port = 1.5
+  },
+  'simultaneous exit code and signal': (f) => {
+    f.cleanup.processes[0].nativeExit = { code: 0, signal: 9 }
+  },
+  'a negative exit code': (f) => {
+    f.cleanup.processes[0].nativeExit = { code: -1, signal: null }
+  },
+  'an oversized exit code': (f) => {
+    f.cleanup.processes[0].nativeExit = { code: 256, signal: null }
+  },
+  'a missing signal field': (f) => {
+    f.cleanup.processes[0].nativeExit = { code: 0 }
+  },
+  'a missing exit code field': (f) => {
+    f.cleanup.processes[0].nativeExit = { signal: 9 }
+  },
   'wrong pinned version': (f) => {
     f.provenance.version = '2.1.318'
   },

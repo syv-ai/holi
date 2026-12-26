@@ -36,6 +36,14 @@ function validCheckpoint(checkpoint) {
   )
 }
 
+function validNativeExit(exit) {
+  if (!exit) return false
+  const { code, signal } = exit
+  return code === null
+    ? positive(signal)
+    : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
+}
+
 function validFixture(fixture) {
   const { firstPrompt, cancellation, recovery } = fixture?.postConsent ?? {}
   const cleanup = fixture?.cleanup
@@ -66,6 +74,9 @@ function validFixture(fixture) {
     cleanup?.runtimeRemoved !== true ||
     cleanup.serverClosed !== true ||
     cleanup.listener?.closed !== true ||
+    cleanup.listener.host !== '127.0.0.1' ||
+    !positive(cleanup.listener.port) ||
+    cleanup.listener.port > 65535 ||
     Object.hasOwn(cleanup, 'error') ||
     !Array.isArray(cleanup.processes) ||
     cleanup.processes.length === 0 ||
@@ -77,8 +88,7 @@ function validFixture(fixture) {
         !positive(process.supervisorPid) ||
         !positive(process.anchorPid) ||
         !positive(process.nativePid) ||
-        !process.nativeExit ||
-        !(Number.isInteger(process.nativeExit.code) || positive(process.nativeExit.signal)),
+        !validNativeExit(process.nativeExit),
     ) ||
     !Array.isArray(cleanup.hooks) ||
     cleanup.hooks.length === 0 ||
