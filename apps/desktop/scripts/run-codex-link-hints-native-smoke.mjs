@@ -921,9 +921,9 @@ try {
           name: 'agent.history',
           paramsJson: JSON.stringify({}),
         })
-        assert(Array.isArray(history), 'Agent history was not a list')
+        assert.equal(history.gap, null, 'Agent history could not be read')
         assert(
-          history.some(
+          history.sessions.some(
             (entry) =>
               entry.id === originalSession.id &&
               entry.conversationId === originalSession.conversationId,

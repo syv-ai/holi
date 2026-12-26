@@ -43,7 +43,7 @@ import {
 import type { FencedSessions } from './fenced'
 import { jobMayRead, type JobResult, type Jobs, type JobScope } from './jobs'
 import { openTurnLog, type TurnRecord } from './turn-log'
-import type { PtySessions } from './pty-sessions'
+import type { HistoryGap, PtySessions } from './pty-sessions'
 import { createAgentTabClose, type AgentTabCloseTarget } from './tab-close'
 
 type ScopedResult =
@@ -56,6 +56,11 @@ export interface ProviderSummary {
   background: boolean
   jobs: boolean
   resumePicker: boolean
+}
+
+export interface AgentHistory {
+  sessions: SessionSummary[]
+  gap: HistoryGap | null
 }
 
 export const AGENT_NAMESPACES = ['agent'] as const
@@ -82,6 +87,7 @@ export interface AgentCapabilitiesDeps {
     PtySessions,
     | 'sessions'
     | 'past'
+    | 'pastGap'
     | 'hasPast'
     | 'reopen'
     | 'duplicate'
@@ -326,13 +332,15 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
     'agent.history': cap({
       doors: ['ui'],
       params: noParams,
-      run: async (ctx): Promise<SessionSummary[]> => {
+      run: async (ctx): Promise<AgentHistory> => {
+        const off: AgentHistory = { sessions: [], gap: null }
         if (!live(ctx) || (deps.agentHistoryEnabled && !(await deps.agentHistoryEnabled())))
-          return []
+          return off
         await deps.sessions.ensure()
-        if (deps.agentHistoryEnabled && !(await deps.agentHistoryEnabled())) return []
-        const past = [...deps.sessions.past(), ...(await deps.own.past())]
-        return deps.agentHistoryEnabled && !(await deps.agentHistoryEnabled()) ? [] : past
+        if (deps.agentHistoryEnabled && !(await deps.agentHistoryEnabled())) return off
+        const own = await deps.own.past()
+        const history = { sessions: [...deps.sessions.past(), ...own], gap: deps.own.pastGap() }
+        return deps.agentHistoryEnabled && !(await deps.agentHistoryEnabled()) ? off : history
       },
     }),
 

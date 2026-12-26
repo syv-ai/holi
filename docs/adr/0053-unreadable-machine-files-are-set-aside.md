@@ -1,7 +1,8 @@
 # 0053: An unreadable machine file is set aside by the shared store
 
 - Status: Proposed
-- Date: 2026-12-22, amended 2026-12-24 (the guard is the store's default)
+- Date: 2026-12-22, amended 2026-12-24 (the guard is the store's default; the agent's session
+  history is guarded too)
 
 ## Context
 
@@ -144,10 +145,15 @@ These callers pass `guard: false`:
   own file.
 - Scheduled send, which has its own copy of the rule.
 - The speech service, for the reason above.
-- Starting over costs little: link previews, the browser zoom, the turn log, the agent's inbox, the
-  past agent sessions and update preferences. A newer file must not stop the last three: an inbox
-  that refuses its file raises no notice at all, past sessions are read as the agent starts, and the
-  updater is the way to the Holi that can read the file.
+- Starting over costs little: link previews, the browser zoom, the turn log, the agent's inbox and
+  update preferences. A newer file must not stop the last two: an inbox that refuses its file raises
+  no notice at all, and the updater is the way to the Holi that can read the file.
+
+The history of agent sessions (`agent-pty-history.json`) first opted out as well, because it is read
+as the agent starts and a refused read kept the agent from starting. The agent now starts without its
+history, so the file is guarded like the others. History says that earlier sessions cannot be shown.
+Sessions that end while the file is refused stay in memory until the vault is left, and are saved if
+the file can be read by then. If not, the vault's inbox names them.
 
 `holis.json` and `schedules.json` are guarded at version 1 (`holis/main/store.ts`,
 `automations/main/store.ts`). Neither writes a version: a file without one is version 1, so what
@@ -181,7 +187,8 @@ A person whose speech service file is damaged has to choose a service before the
 if they never used another service than the default. Deleting the file by hand means the default
 again, also for audio that waits. Choosing a service replaces a newer Holi's file.
 
-A log line is the only notice. For the two approval files it lands in the activity log of the vault
+A log line is the only notice, except for the agent's session history, where History says it too.
+For the two approval files it lands in the activity log of the vault
 that was active when the file was read, and for the others in the Logs. Both logs are rings in
 memory, shown in the bottom panel and gone when Holi quits. After a restart only the `.unreadable-`
 file in the app data folder tells what happened. Getting the old approvals back means repairing that
@@ -195,10 +202,11 @@ be replaced at the first write.
 A newer or stuck file makes every call that reads it fail with `UNAVAILABLE`: the Holis and
 automations lists do not load, nothing is approved, removed or run. The scheduler checks on each of
 its ticks and logs a failure once, until its reason changes or a check passes. The other
-guarded files fail their writes with the store's own message, and their reads too, except the two
-community plugin files. A newer or stuck file of Google accounts keeps Google from starting: no mail
-and no calendar. A newer or stuck vault registry leaves the window on its loading screen, where it used
-to offer a first vault. Holi still quits then: no vault was opened, so there is nothing to save.
+guarded files fail their writes with the store's own message, and their reads too, except the
+agent's session history and the two community plugin files. A newer or stuck file of Google
+accounts keeps Google from starting: no mail and no calendar. A newer or stuck vault registry
+leaves the window on its loading screen, where it used to offer a first vault. Holi still quits
+then: no vault was opened, so there is nothing to save.
 
 Agent access that is revoked, or whose plugin is removed, while a newer Holi's file cannot be written
 stays in that file. This Holi does not honour it. A newer Holi does, if the same release of the plugin

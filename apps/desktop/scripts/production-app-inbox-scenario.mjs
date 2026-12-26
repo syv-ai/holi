@@ -867,7 +867,7 @@ export async function runProductionInboxScenario({
         'archived native session history after stop',
         async () => {
           const history = await cap('history')
-          return history.find(
+          return history.sessions.find(
             (item) =>
               item.id === sessionId &&
               item.provider === native.provider &&

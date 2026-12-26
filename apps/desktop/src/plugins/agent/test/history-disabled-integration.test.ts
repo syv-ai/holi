@@ -21,14 +21,15 @@ it('keeps live sessions and persisted turn records independent of the history sw
 
   const sessions = await call(A, 'agent.sessions')
   expect(sessions).toEqual([expect.objectContaining({ id: 'abc12345', state: 'idle' })])
-  expect(await call(A, 'agent.history')).toEqual([])
+  expect(await call(A, 'agent.history')).toEqual({ sessions: [], gap: null })
   const record = { base: 'before', end: 'after', at: '2026-11-25T12:00:00Z', sessionId: 'abc12345' }
   await openTurnLog(roots[A]).append(record)
   expect(await call(A, 'agent.turns')).toEqual([record])
   expect(JSON.parse(await readFile(join(roots[A], TURNS_FILE), 'utf8'))).toEqual([record])
 
   await writeFile(settings, 'agentHistory: true\n')
-  await expect(call(A, 'agent.history')).resolves.toEqual([
-    expect.objectContaining({ id: 'deadbeef', state: 'idle' }),
-  ])
+  await expect(call(A, 'agent.history')).resolves.toEqual({
+    sessions: [expect.objectContaining({ id: 'deadbeef', state: 'idle' })],
+    gap: null,
+  })
 })

@@ -1,6 +1,13 @@
 import { useAtomValue, useSetAtom } from 'jotai'
-import { BrainIcon, HistoryIcon, InboxIcon, MessageSquarePlusIcon } from 'lucide-react'
+import {
+  BrainIcon,
+  HistoryIcon,
+  InboxIcon,
+  MessageSquarePlusIcon,
+  TriangleAlertIcon,
+} from 'lucide-react'
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/composites/icon-button'
 import {
@@ -14,7 +21,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { activeVaultSettingsAtom, cn, useNow, useTabDrag } from '@/plugin-api'
 import { agentsViewAtom } from '../state/agents-view'
 import { inboxCountAtom } from '../state/agents-status'
-import { agentSessionsAtom } from '../state/sessions'
+import { agentSessionsAtom, historyGapAtom, reloadHistoryAtom } from '../state/sessions'
 import {
   closeSessionRowAtom,
   groupRows,
@@ -278,7 +285,43 @@ export function SessionList(): React.JSX.Element {
   )
 }
 
+function HistoryGapNotice(): React.JSX.Element | null {
+  const gap = useAtomValue(historyGapAtom)
+  const reload = useSetAtom(reloadHistoryAtom)
+  const [reading, setReading] = useState(false)
+  if (gap === null) return null
+  const retry = (): void => {
+    setReading(true)
+    void reload()
+      .catch((error: unknown) => console.error('[agent] history:', error))
+      .finally(() => setReading(false))
+  }
+  return (
+    <Alert variant="warning">
+      <TriangleAlertIcon aria-hidden="true" />
+      <AlertTitle>
+        {gap === 'unreadable'
+          ? 'Session history may be incomplete'
+          : 'Earlier sessions cannot be shown'}
+      </AlertTitle>
+      <AlertDescription>
+        {gap === 'unreadable'
+          ? 'Holi could not read or save Codex and Pi history. Retry before leaving this vault to save recent sessions.'
+          : 'The history of Codex and Pi sessions on this computer was damaged. Holi kept that file and started a new one.'}
+      </AlertDescription>
+      {gap === 'unreadable' && (
+        <AlertAction>
+          <Button variant="outline" size="sm" disabled={reading} onClick={retry}>
+            Retry
+          </Button>
+        </AlertAction>
+      )}
+    </Alert>
+  )
+}
+
 export function SessionHistory(): React.JSX.Element {
+  const gap = useAtomValue(historyGapAtom)
   const rows = useAtomValue(sessionRowsAtom)
   const status = useAtomValue(sessionsStatusAtom)
   const query = useAtomValue(sessionQueryAtom)
@@ -296,6 +339,7 @@ export function SessionHistory(): React.JSX.Element {
 
   return (
     <section aria-label="History" className="flex flex-col gap-4">
+      <HistoryGapNotice />
       {status === 'error' ? (
         <div role="alert" className="flex items-center justify-between gap-2 px-2 type-label">
           Could not load the conversations.
@@ -308,7 +352,9 @@ export function SessionHistory(): React.JSX.Element {
       ) : !listed ? (
         <Empty>
           <EmptyHeader>
-            <EmptyTitle className="text-sm">No conversations yet</EmptyTitle>
+            <EmptyTitle className="text-sm">
+              {gap === null ? 'No conversations yet' : 'No conversations to show'}
+            </EmptyTitle>
             <EmptyDescription className="text-xs">
               Start one and it works in this vault while you write. Holis and automations list their
               runs here too.

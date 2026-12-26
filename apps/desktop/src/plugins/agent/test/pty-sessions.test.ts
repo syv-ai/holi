@@ -543,7 +543,7 @@ describe('sessions Holi runs', () => {
     expect(t.sessions.has(started.sessionId)).toBe(false)
   })
 
-  it('retains a natural exit history failure for subsequent Stop', async () => {
+  it('keeps a session in History when it could not be saved, and names it on leaving', async () => {
     const cause = new Error('history write failed')
     const write = vi.fn(async () => {
       throw cause
@@ -557,10 +557,115 @@ describe('sessions Holi runs', () => {
     expect(
       t.sessions.bindConversation('codex', started.sessionId, generation, conversationId),
     ).toBe(true)
-    await expect(finishExit(t.opened[0])).rejects.toBe(cause)
-    await expect(t.sessions.stop(started.sessionId)).rejects.toBe(cause)
-    await expect(t.sessions.stop(started.sessionId)).rejects.toBe(cause)
-    expect(t.sessions.has(started.sessionId)).toBe(true)
+    await expect(t.sessions.stop(started.sessionId)).resolves.toEqual({ ok: true })
+    expect(t.sessions.has(started.sessionId)).toBe(false)
+    const kept = [expect.objectContaining({ id: started.sessionId, conversationId })]
+    expect(await t.sessions.past()).toEqual(kept)
+    await expect(t.sessions.leave()).resolves.toEqual({ sessions: kept, error: cause })
+  })
+
+  const EARLIER: import('../main/claude/listing').SessionSummary = {
+    id: 'p0123456789ab',
+    provider: 'codex',
+    name: 'Earlier work',
+    state: 'idle',
+    startedAt: 1,
+    conversationId: '123e4567-e89b-42d3-a456-426614174000',
+  }
+
+  it('warns when cached history becomes unreadable and clears the warning on recovery', async () => {
+    const read = vi.fn(async () => [EARLIER])
+    const t = setup('pi', { read, write: async () => {} })
+    expect(await t.sessions.past()).toEqual([EARLIER])
+    read.mockRejectedValueOnce(new Error('EACCES'))
+    expect(await t.sessions.past()).toEqual([EARLIER])
+    expect(t.sessions.pastGap()).toBe('unreadable')
+    await t.sessions.past()
+    expect(t.sessions.pastGap()).toBeNull()
+  })
+
+  it('keeps the warning until a failed history save succeeds', async () => {
+    const write = vi.fn(async () => {}).mockRejectedValueOnce(new Error('EACCES'))
+    const t = setup('pi', { read: async () => [EARLIER], write })
+    await t.sessions.past()
+    const started = await t.sessions.start('pi', { prompt: 'New work' }, () => true)
+    if (!started.ok) throw new Error(started.message)
+    await t.sessions.stop(started.sessionId)
+    expect(t.sessions.pastGap()).toBe('unreadable')
+    await t.sessions.past()
+    await vi.waitFor(() => expect(t.sessions.pastGap()).toBeNull())
+  })
+
+  it('shows a session it could not save above the earlier ones', async () => {
+    const t = setup('pi', {
+      read: async () => [EARLIER],
+      write: () => Promise.reject(new Error('history write failed')),
+    })
+    await t.sessions.past()
+    const started = await t.sessions.start('pi', { prompt: 'New work' }, () => true)
+    if (!started.ok) throw new Error(started.message)
+    await t.sessions.stop(started.sessionId)
+    expect(t.histories.at(-1)).toEqual([
+      expect.objectContaining({ id: started.sessionId }),
+      EARLIER,
+    ])
+  })
+
+  it('does not call a reopened session missing while the history still lists it', async () => {
+    const t = setup('codex', {
+      read: async () => [EARLIER],
+      write: () => Promise.reject(new Error('history write failed')),
+    })
+    expect(await t.sessions.reopen(EARLIER.id, {}, () => true)).toMatchObject({ ok: true })
+    await t.sessions.stop(EARLIER.id)
+    await expect(t.sessions.leave()).resolves.toMatchObject({ sessions: [] })
+  })
+
+  it('opens a listed session while the history cannot be read', async () => {
+    const t = setup('pi', {
+      read: () => Promise.reject(new Error('EACCES')),
+      write: async () => {},
+    })
+    const started = await t.sessions.start('pi', { prompt: 'New work' }, () => true)
+    if (!started.ok) throw new Error(started.message)
+    await t.sessions.stop(started.sessionId)
+    await expect(t.sessions.reopen(started.sessionId, {}, () => true)).resolves.toMatchObject({
+      ok: true,
+      sessionId: started.sessionId,
+    })
+    expect(await t.sessions.past()).toEqual([])
+  })
+
+  it('saves the sessions that ended meanwhile when the history can be read again', async () => {
+    let rows = [EARLIER]
+    const read = vi.fn(async () => rows).mockRejectedValue(new Error('EACCES'))
+    const t = setup('pi', {
+      read,
+      write: async (next) => {
+        rows = next
+      },
+    })
+    const started = await t.sessions.start('pi', { prompt: 'New work' }, () => true)
+    if (!started.ok) throw new Error(started.message)
+    await t.sessions.stop(started.sessionId)
+    expect(rows).toEqual([EARLIER])
+    read.mockImplementation(async () => rows)
+    const listed = [expect.objectContaining({ id: started.sessionId }), EARLIER]
+    expect(await t.sessions.past()).toEqual(listed)
+    await vi.waitFor(() => expect(rows).toEqual(listed))
+  })
+
+  it('does not leave while a history write is still running', async () => {
+    const write = vi
+      .fn<() => Promise<void>>(() => new Promise(() => {}))
+      .mockRejectedValueOnce(new Error('history write failed'))
+    const t = setup('pi', { read: async () => [], write })
+    const started = await t.sessions.start('pi', { prompt: 'New work' }, () => true)
+    if (!started.ok) throw new Error(started.message)
+    await t.sessions.stop(started.sessionId)
+    const leaving = expect(t.sessions.leave()).rejects.toThrow('did not drain')
+    await vi.advanceTimersByTimeAsync(60_000)
+    await leaving
   })
 
   it('pastes an ask unsent, and stops by ending its terminal', async () => {
@@ -965,7 +1070,7 @@ describe('sessions Holi runs', () => {
     expect(t.edges).toEqual([`begin:${started.sessionId}`, `forget:${started.sessionId}`])
   })
 
-  it('commits a failed append before a later append and retains a failed teardown owner', async () => {
+  it('commits a failed append with a later one and leaves', async () => {
     let writes = 0
     let history: import('../main/claude/listing').SessionSummary[] = []
     const store = {
@@ -981,13 +1086,10 @@ describe('sessions Holi runs', () => {
     const second = await t.sessions.start('pi', { prompt: 'Second' }, () => true)
     if (!first.ok || !second.ok) throw new Error('Pi session did not start')
 
-    await expect(t.sessions.leave()).rejects.toThrow(/PTY sessions did not drain/)
+    await expect(t.sessions.leave()).resolves.toBeNull()
     expect(writes).toBe(2)
     expect(history.map((row) => row.id)).toEqual([second.sessionId, first.sessionId])
-    expect(t.sessions.has(first.sessionId)).toBe(true)
-    await expect(t.sessions.leave()).rejects.toThrow('PTY sessions did not drain')
-    expect(t.sessions.has(first.sessionId)).toBe(true)
-    expect(writes).toBe(2)
+    expect(t.sessions.has(first.sessionId)).toBe(false)
   })
 
   it('persists active and already-exited Pi sessions when leaving the vault', async () => {
