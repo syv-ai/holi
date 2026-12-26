@@ -123,8 +123,8 @@ const interruptionReceipt = (path, theme, contextIndex) => {
     account: 'isolated-native-fixture',
     remote: 'native-fixture/pi-links',
     provider: 'pi',
-    sessionId: 'session',
-    terminalId: 'terminal',
+    sessionId: `session-${contextIndex}`,
+    terminalId: `terminal-${contextIndex}`,
   }
   const pid = 123 + contextIndex
   const native = { pid, ppid: 1, pgid: pid, start: 'same-second', command: 'pi', alive: true }
@@ -155,8 +155,8 @@ const interruptionReceipt = (path, theme, contextIndex) => {
       `Held initial ${path}-${theme}`,
     ],
   }
-  const baseline = [{ id: 'terminal', data: 'prompt' }]
-  const interruptedWrites = [...baseline, { id: 'terminal', data: '\u001b' }]
+  const baseline = [{ id: owner.terminalId, data: 'prompt' }]
+  const interruptedWrites = [...baseline, { id: owner.terminalId, data: '\u001b' }]
   const stage = (stream, requestCount, writes, recognized) => ({
     owner: structuredClone(owner),
     native: structuredClone(native),
@@ -186,8 +186,8 @@ const interruptionReceipt = (path, theme, contextIndex) => {
         2,
         [
           ...structuredClone(interruptedWrites),
-          { id: 'terminal', data: 'Recovery ' },
-          { id: 'terminal', data: `${path}-${theme}\r` },
+          { id: owner.terminalId, data: 'Recovery ' },
+          { id: owner.terminalId, data: `${path}-${theme}\r` },
         ],
         ['Native fixture says hello.'],
       ),
@@ -200,7 +200,7 @@ const interruptionReceipt = (path, theme, contextIndex) => {
       trusted: true,
       modifiers: { alt: false, ctrl: false, meta: false, shift: false },
       target: 'terminal',
-      terminalId: 'terminal',
+      terminalId: owner.terminalId,
     },
   }
 }
@@ -216,6 +216,23 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   const receipts = interruptionMatrix()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
+
+for (const field of ['sessionId', 'terminalId']) {
+  for (const padded of [false, true]) {
+    test(`rejects a reused Pi interruption ${field} (padded: ${padded})`, () => {
+      const receipts = interruptionMatrix()
+      const original = receipts[0].held.owner[field]
+      const duplicate = padded ? ` ${original} ` : original
+      const receipt = receipts[3]
+      for (const stage of [receipt.held, receipt.interrupted, receipt.recovery]) {
+        stage.owner[field] = duplicate
+        if (field === 'terminalId') for (const write of stage.writes) write.id = duplicate
+      }
+      if (field === 'terminalId') receipt.escape.terminalId = duplicate
+      assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+    })
+  }
+}
 
 test('requires the same Pi bundle path across interruption cases', () => {
   const receipts = interruptionMatrix()
