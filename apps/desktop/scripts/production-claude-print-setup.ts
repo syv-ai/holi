@@ -2,6 +2,7 @@ import { createServer } from 'vite'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { readBoundedJson } from './read-bounded-json.mjs'
 
 const fixtureKey = 'synthetic-local-fixture-not-a-credential'
 const timeoutMs = 30_000
@@ -217,14 +218,7 @@ if (process.argv[1]) {
   const entry = await realpath(fileURLToPath(import.meta.url)).catch(() => '')
   if (invoked && invoked === entry) {
     try {
-      const chunks: Buffer[] = []
-      let bytes = 0
-      for await (const chunk of process.stdin) {
-        bytes += chunk.length
-        if (bytes > 32768) throw new Error('Setup request exceeds its byte limit')
-        chunks.push(Buffer.from(chunk))
-      }
-      await runProductionClaudePrintSetup(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      await runProductionClaudePrintSetup(await readBoundedJson(process.stdin))
     } catch (error) {
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
       process.exitCode = 1
