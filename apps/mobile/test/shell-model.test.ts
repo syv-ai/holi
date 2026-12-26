@@ -1602,7 +1602,7 @@ describe('mobile shell model', () => {
     const { shell, coordinator, inspection, readMergeSide } = conflictShell()
     await shell.restore()
     const inspected = (await shell.inspectRetainedMerge())!
-    const pending = deferred<typeof absent>()
+    const pending = deferred<ReturnType<typeof content>>()
     readMergeSide.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(absent)
     const view = new AbortController()
     const first = shell.readRetainedMergeSide(inspected, 'note.md', 'ours', view.signal)
