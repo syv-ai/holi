@@ -260,8 +260,10 @@ or after restart. A new review, inspection refresh, sync, vault switch, disposal
 settlement attempt retires it. Recovery operations block each other, sync and vault
 switches until the coordinator settles. Abort and completion accept a confirmation
 signal. A pre-cancelled attempt leaves the editor and consent intact. Once admitted,
-the attempt revokes both. Dismissing the inspection or cancelling confirmation during
-the busy notification prevents dispatch. After dispatch, cancelling confirmation
+the attempt revokes both. After the busy notification, the shell dispatches only if
+the inspection still belongs to the selected vault and both the inspection and any
+confirmed review still name the retained merge. Dismissal or cancellation during
+that notification also prevents dispatch. After dispatch, cancelling confirmation
 cannot undo the mutation or hide its outcome. Detaching the editor during the busy
 notification
 prevents opening or saving it. The shell checks attachment again after the idle
