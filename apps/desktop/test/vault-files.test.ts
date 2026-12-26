@@ -1,4 +1,14 @@
-import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
+import {
+  chmod,
+  mkdtemp,
+  lstat,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+  mkdir,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -32,6 +42,34 @@ describe('vault-files', () => {
     expect(await readFile(join(root, 'a/b/c.md'), 'utf8')).toBe('hello\n')
     expect(await listFiles(root)).toEqual(['a/b/c.md'])
   })
+
+  it.skipIf(process.platform === 'win32').each([0o600, 0o640, 0o755])(
+    'keeps the mode %o of the file it replaces',
+    async (mode) => {
+      const root = await scratch()
+      const abs = join(root, 'a.md')
+      await writeFile(abs, 'old')
+      await chmod(abs, mode)
+      await writeAtomic(root, vaultRelPath('a.md'), 'new')
+      expect(await readFile(abs, 'utf8')).toBe('new')
+      expect((await stat(abs)).mode & 0o777).toBe(mode)
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'gives the file that replaces a link the mode of a new file',
+    async () => {
+      const root = await scratch()
+      await writeFile(join(root, 'target.md'), 'old')
+      await chmod(join(root, 'target.md'), 0o700)
+      await symlink('target.md', join(root, 'a.md'))
+      await writeAtomic(root, vaultRelPath('a.md'), 'text')
+      await writeAtomic(root, vaultRelPath('new.md'), 'text')
+      const replaced = await lstat(join(root, 'a.md'))
+      expect(replaced.isFile()).toBe(true)
+      expect(replaced.mode).toBe((await stat(join(root, 'new.md'))).mode)
+    },
+  )
 
   it('stops after mkdir when the write lease is revoked and leaves existing content intact', async () => {
     const root = await scratch()

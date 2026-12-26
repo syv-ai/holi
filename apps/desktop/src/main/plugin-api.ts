@@ -196,7 +196,7 @@ export type { TransformResult } from './vault/hooks/relink'
 export type { UiReport } from './capabilities/services'
 
 export type { ClaimedItem, PluginInfo, SnapshotClaim } from '@holi/shared'
-export type { SeedContribution } from './vault/seed/types'
+export type { MergeFile, SeedContribution } from './vault/seed/types'
 export type { SettingsFragment } from './vault/seed/types'
 export {
   cap,
@@ -230,6 +230,8 @@ export {
   stringParam,
 } from './capabilities/params'
 export { seedFolder } from './vault/seed/folder'
+export { leadsToFile, SeedFileError, updateSeedFile } from './vault/seed/files'
+export { mergedFileInUse } from './vault/seed/seed'
 export {
   jsonFileStore,
   JsonFileUnreadableError,
@@ -302,7 +304,7 @@ export { readVaultEnv } from './vault/dotenv'
 import type { SafeStorageLike } from './github/token-store'
 export type { SafeStorageLike } from './github/token-store'
 export { installedInfos } from './plugin-host/installed'
-export { shellJobId, shellReadBridgeEnv } from './bridge/env-file'
+export { JOB_ENV, shellJobId, shellReadBridgeEnv } from './bridge/env-file'
 export { mimeFor, webMimeFor } from './vault/asset-protocol'
 
 export { createSplitFocusInput } from './split-focus-input'

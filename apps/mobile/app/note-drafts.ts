@@ -7,6 +7,9 @@ import {
   type WorkingCopyCommitMetadata,
   type WorkingCopyCommitResult,
   type WorkingCopyStatus,
+  type RetainedMergeInspection,
+  type RetainedMergeSide,
+  type RetainedMergeSideRead,
 } from './working-copy'
 import { markdownBody } from '@holi/shared/markdown-body'
 import {
@@ -144,6 +147,24 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
   return record as DraftRecord
 }
 
+function classifySyncFailure(error: unknown) {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'cancelled' in error &&
+    (error as { cancelled?: unknown }).cancelled === true
+  )
+    return 'cancelled'
+  const refusal =
+    typeof error === 'object' && error !== null && 'refusal' in error
+      ? (error as { refusal?: { code?: string } }).refusal
+      : undefined
+  if (refusal?.code === 'transport') return 'transport'
+  if (refusal?.code === 'permission') return 'permission'
+  if (refusal?.code === 'retained-merge') return 'conflict'
+  return 'local'
+}
+
 export function createNoteDrafts(options: {
   remote: string
   branch: string
@@ -158,6 +179,12 @@ export function createNoteDrafts(options: {
   integrateFetched?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyStatus['merge']>
   fetchWorkingCopy?: (options?: AcquisitionOptions) => Promise<void>
   workingCopyStatus?: () => Promise<WorkingCopyStatus>
+  inspectMerge?: () => Promise<RetainedMergeInspection | null>
+  readMergeSide?: (
+    mergeId: string,
+    path: string,
+    side: RetainedMergeSide,
+  ) => Promise<RetainedMergeSideRead>
   recoverBeforeCheckpoint?: () => Promise<void>
 }) {
   if (!isRemote(options.remote)) throw new Error('Invalid vault identity')
@@ -934,6 +961,7 @@ export function createNoteDrafts(options: {
       if (options.settings.get(moveKey) !== undefined) throw cause
     }
   }
+  const syncKey = 'holi.mobile.pending-sync.v1:' + JSON.stringify([remote, options.branch])
   const hasPendingDrafts = () => {
     let pending = [...handles.values()].some((handle) => {
       const state = handle.getState()
@@ -1097,18 +1125,58 @@ export function createNoteDrafts(options: {
     }
     return enqueue(async () => {
       throwIfAcquisitionCancelled(signal)
-      const checkpoint = await checkpointQueued(captured)
+      options.settings.set(syncKey, 'pending')
+      let checkpoint: Awaited<ReturnType<typeof checkpointQueued>>
+      try {
+        checkpoint = await checkpointQueued(captured)
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error('Local checkpoint failed'), {
+          syncFailure: classifySyncFailure(error),
+        })
+      }
       throwIfAcquisitionCancelled(signal)
-      await options.fetchWorkingCopy!({ signal })
+      try {
+        await options.fetchWorkingCopy!({ signal })
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error('Fetch failed'), {
+          syncFailure: classifySyncFailure(error),
+        })
+      }
       throwIfAcquisitionCancelled(signal)
-      const merge = await options.integrateFetched!(captured)
+      let merge: WorkingCopyStatus['merge']
+      try {
+        merge = await options.integrateFetched!(captured)
+      } catch (error) {
+        const refusal =
+          typeof error === 'object' && error !== null && 'refusal' in error
+            ? (error as { refusal?: { code?: string } }).refusal
+            : undefined
+        throw Object.assign(error instanceof Error ? error : new Error('Integration failed'), {
+          syncFailure: refusal?.code === 'retained-merge' ? 'conflict' : classifySyncFailure(error),
+        })
+      }
       if (merge)
         throw Object.assign(new Error('A retained merge is active'), {
+          syncFailure: 'conflict',
           refusal: { code: 'retained-merge', message: 'A retained merge is active' },
         })
       throwIfAcquisitionCancelled(signal)
-      await options.publishWorkingCopy!(captured, { signal })
-      const status = await options.workingCopyStatus!()
+      try {
+        await options.publishWorkingCopy!(captured, { signal })
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error('Push failed'), {
+          syncFailure: classifySyncFailure(error),
+        })
+      }
+      let status: WorkingCopyStatus
+      try {
+        status = await options.workingCopyStatus!()
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error('Status unavailable'), {
+          syncFailure: 'local',
+        })
+      }
+      options.settings.remove(syncKey)
       const pending = hasPendingDrafts() || status.changes.length > 0 || status.merge !== null
       return { checkpoint, pending }
     })
@@ -1166,7 +1234,28 @@ export function createNoteDrafts(options: {
       return { checkpoint, merge, pending: hasPendingDrafts() }
     })
   }
+  const workingCopyStatus = () =>
+    enqueue(async () => {
+      if (!options.workingCopyStatus) throw new Error('Working-copy status unavailable')
+      await recoverPending()
+      return options.workingCopyStatus()
+    })
+  const inspectMerge = () =>
+    enqueue(async () => {
+      if (!options.inspectMerge) throw new Error('Merge inspection unavailable')
+      return options.inspectMerge()
+    })
+  const readMergeSide = (mergeId: string, path: string, side: RetainedMergeSide) =>
+    enqueue(async () => {
+      if (!options.readMergeSide) throw new Error('Merge side reading unavailable')
+      return options.readMergeSide(mergeId, path, side)
+    })
+
   return {
+    hasPendingDrafts: () => hasPendingDrafts() || options.settings.get(syncKey) !== undefined,
+    workingCopyStatus,
+    inspectMerge,
+    readMergeSide,
     checkpoint,
     publish,
     integrateFetched,

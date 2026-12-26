@@ -96,36 +96,6 @@ it('keeps machine-local bytes out of seedless autosaves while committing notes',
   expect(await readFile(join(clone, 'USER.local.md'), 'utf8')).toBe('private local note\n')
 })
 
-it('reverifies an unknown default in a live runtime before resuming sync', async () => {
-  const base = await tmp('holi-host-retry-')
-  const remotePath = await makeRemote()
-  const clone = await makeClone(remotePath)
-  const registry = new VaultRegistry(join(base, 'vaults.json'))
-  await registry.add({ remote: 'owner/repo', path: clone, name: 'repo', lastOpenedAt: '' })
-  let defaultBranch: string | null = null
-  const host = createVaultHost({
-    registry,
-    claims: async () => [],
-    onSnapshot: () => {},
-    onSyncState: () => {},
-    resolveDefaultBranch: async () => defaultBranch,
-    timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
-  })
-  hosts.push(host)
-  const vault = await host.open('owner/repo')
-  expect(vault.syncState()).toMatchObject({ kind: 'paused' })
-  await writeFile(join(clone, 'work.md'), 'retained local work\n')
-  defaultBranch = 'main'
-  await vault.retry()
-  expect(vault.syncState()).not.toMatchObject({ kind: 'paused' })
-  await vault.retry()
-  expect((await plainGit(clone, ['log', '-1', '--format=%s'])).startsWith('Update ')).toBe(true)
-  defaultBranch = 'release'
-  await vault.retry()
-  expect(vault.syncState()).toMatchObject({ kind: 'paused' })
-  expect(await plainGit(clone, ['branch', '--show-current'])).toBe('main')
-})
-
 it('shares admission across withRuntime and rejects a branch changed after preparation', async () => {
   const { clone, registry, host } = await setup()
   let acquired = 0

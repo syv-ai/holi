@@ -110,7 +110,16 @@ are native pages above the current browser page, so Back returns to the same pag
 replacing vault identity resets browser navigation. A cancelled iOS edge swipe leaves
 the current page and its pending note read intact. Committed departure cancels the read,
 and a vault switch disposes the old browser. Collections refresh their metadata on return
-without replacing their lists. The note page offers explicit on-device summaries of the
+without replacing their lists. Settings exposes explicit sync, retry and cancellation for
+the selected remote and branch. It observes retained drafts and working-copy state locally,
+including after restore, but never starts sync automatically. Sync uses the same note-draft
+coordinator queue for checkpoint, fetch, integration, publication and final status; cancellation
+keeps that operation owned until native work settles. A pending marker for the remote
+and branch survives a restart after checkpointing, even when the working tree is clean.
+Only confirmed publication and final status clear the marker. Offline, denied write
+access, retained conflicts, pending work and completion remain distinct. Sync never
+resolves conflicts.
+The note page offers explicit on-device summaries of the
 unsaved body and explanations of a selected passage. Explanation captures the current
 native selection and unsaved editor body at invocation, validates their match, and sends
 only the selected text as data. Both use the shared bounded one-shot request lifetime and
@@ -174,6 +183,10 @@ history and confirmed publication; newer drafts or working-copy changes remain p
 and it does not claim permanent remote freshness. Nothing runs automatically. See
 [ADR 0032](adr/0032-mobile-note-draft-checkpoints.md) and
 [ADR 0037](adr/0037-mobile-note-draft-publication.md).
+
+The coordinator queues read-only `inspectMerge()` and `readMergeSide(id, path, side)`
+with opens, publication and relocation. The checked managed working copy supplies
+retained conflict evidence without flushing drafts or committing changes.
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether
@@ -741,8 +754,9 @@ the topic list and of `search`, and `recall` of it refuses. Removing a row remov
 call says whether the row was a link, and main refuses when the entry is now the other kind. See
 [ADR 0065](adr/0065-holi-follows-no-link-in-a-holi-folder.md).
 
-Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
-their own Holi's memory through the Holi commands. Main redacts newly added lines with the
+Holi memory is presented to runs as fenced notes, and the memory commands that write answer
+only a run main has on record, for that run's own Holi; a person writes on the Holi's page or in
+the file. Main redacts newly added lines with the
 shared secret detector and checks final serialized size before atomic publication; existing
 occurrences already on disk stay unchanged. A memory command answers the lines it redacted, as
 written, so a run can say a fact another way. These best-effort credential-shape rules are not
@@ -752,11 +766,14 @@ when a person's undated lines alone are over it, which the answer says. A run lo
 lines that fit and none past its `until` date; `revise` and `forget` change dated lines only; a
 held fact's `until` is replaced only by a `remember` that gives another. This isolation is
 provider-dependent, not a sandbox: main
-relies on the job identity supplied by the CLI, cannot account for every lifecycle interval,
-and does not apply the memory rules to Pi. See [agent memory](features/agent-memory.md),
+relies on the job identity supplied by the CLI, refuses a run in a lifecycle interval it cannot
+account for, and sends Pi no allow rules. The `holi` script takes that identity from `HOLI_JOB`,
+which Holi sets for a run it starts on Pi, and otherwise from Claude Code's `$CLAUDE_JOB_DIR`; a
+Codex run reaches no Holi command. See [agent memory](features/agent-memory.md),
 [ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md),
 [ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md),
-[ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md) and
+[ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md),
+[ADR 0069](adr/0069-holi-names-the-job-of-a-run-it-starts-on-pi.md) and
 [ADR 0071](adr/0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
 
 Deleting an automation (`schedules.remove`) or removing a Holi (`holis.remove`), both on the UI
@@ -768,8 +785,8 @@ that there is one. See
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
-refused when the vault's agent is Claude Code, and elsewhere taken unbound unless the latest run
-reports by its last message. See
+refused when the vault's agent is Claude Code or Pi, and elsewhere taken unbound unless the latest
+run reports by its last message. See
 [ADR 0059](adr/0059-a-holis-report-belongs-to-its-run.md).
 
 On Codex the last message of the job a document was sent to is the report. The run is recorded as
