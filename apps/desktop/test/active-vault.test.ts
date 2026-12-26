@@ -2041,7 +2041,33 @@ describe('ActiveVault — sync', () => {
       await waitFor('the edit to be committed', () => committed(dir, 'mine.md'))
     })
 
-    it('merges and pushes nothing when both sides have commits', async () => {
+    it('receives a correction with commits on both sides', async () => {
+      const { active, dir, teammate } = await withTeammate({ healIntervalMs: 200 })
+      await theyPublish(teammate, 'shared.md', 'base\n')
+      await syncUntil('the shared note', active, () => arrived(dir, 'shared.md'))
+      await symlink('nowhere', join(dir, '.gitignore'))
+      await userGit(dir, ['add', '.gitignore'])
+      await userGit(dir, ['commit', '-m', 'bad'])
+      await userGit(dir, ['push', 'origin', 'HEAD:main'])
+      await waitFor('the pause', () => active.syncState().kind === 'paused')
+
+      await plainGit(teammate, ['pull', '--no-rebase', 'origin', 'main'])
+      await rm(join(teammate, '.gitignore'))
+      await theyPublish(teammate, '.gitignore', 'private/\n')
+      await writeFile(join(dir, 'committed.md'), 'committed\n')
+      await userGit(dir, ['add', 'committed.md'])
+      await userGit(dir, ['commit', '-m', 'mine'])
+      await writeFile(join(dir, 'shared.md'), 'mine\n')
+
+      await syncUntil('the correction', active, () => arrived(dir, '.gitignore'))
+      await waitFor('the edit to be committed', async () =>
+        (await plainGit(dir, ['show', 'HEAD:shared.md'])).includes('mine'),
+      )
+      await waitFor('the pause to end', () => active.syncState().kind !== 'paused')
+      expect(await readFile(join(dir, 'shared.md'), 'utf8')).toBe('mine\n')
+    })
+
+    it('leaves a held-back edit alone and pushes nothing when both sides have commits', async () => {
       const origin = await makeRemote()
       const dir = await makeClone(origin)
       const teammate = await makeClone(origin, 'teammate')
@@ -2232,6 +2258,69 @@ describe('ActiveVault — sync', () => {
     expect(JSON.parse(await readFile(join(dir, reservations), 'utf8'))).toEqual({
       paths: ['cli.md'],
     })
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'pauses instead of reading as offline when git is too old to merge',
+    async () => {
+      const origin = await makeRemote()
+      const dir = await makeClone(origin)
+      const teammate = await makeClone(origin, 'teammate')
+      await (await preparedRepo(dir)).status()
+      const oldGit = join(await tmp('old-git-'), 'git')
+      await writeFile(
+        oldGit,
+        '#!/bin/sh\n[ "$1" = merge-tree ] && { echo "usage: git merge-tree" >&2; exit 129; }\nexec git "$@"\n',
+        { mode: 0o755 },
+      )
+      const active = await openActiveVault({
+        claims: CLAIMS,
+        remote: 'syv-ai/notes',
+        repo: openRepo(dir, { gitPath: oldGit }),
+        onSnapshot: () => {},
+        onSyncState: () => {},
+        timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000, pushQuietMs: 60_000 },
+      })
+      open.push(active)
+      await theyPublish(teammate, 'first.md', 'first\n')
+      await syncUntil('a fast-forward', active, () => arrived(dir, 'first.md'))
+
+      await theyPublish(teammate, 'second.md', 'second\n')
+      await writeFile(join(dir, 'mine.md'), 'mine\n')
+      await active.syncNow()
+
+      expect(active.syncState().kind).toBe('paused')
+      expect(await committed(dir, 'mine.md')).toBe(true)
+    },
+  )
+
+  it('waits with a conflict while a held-back file keeps a reconcile from starting', async () => {
+    const origin = await makeRemote()
+    const dir = await makeClone(origin)
+    const teammate = await makeClone(origin, 'teammate')
+    const repo = await preparedRepo(dir)
+    await commitFile(dir, SETTINGS_FILE, 'maxCommittedFileBytes: 1024\n')
+    await commitFile(dir, 'README.md', '# Ours\n')
+    await writeFile(join(dir, 'big.bin'), 'x'.repeat(2000))
+    await theyPublish(teammate, 'big.bin', 'theirs\n')
+    await theyPublish(teammate, 'README.md', '# Theirs\n')
+    const active = await openActiveVault({
+      claims: CLAIMS,
+      remote: 'syv-ai/notes',
+      repo,
+      onSnapshot: () => {},
+      onSyncState: () => {},
+      timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
+    })
+    open.push(active)
+
+    await syncUntil('the pause', active, () => active.syncState().kind === 'paused')
+    expect(active.syncInfo().lastError).toContain('big.bin')
+    expect(active.syncInfo().lastError).toContain('README.md')
+
+    await rm(join(dir, 'big.bin'))
+    await syncUntil('the conflict', active, () => active.syncState().kind === 'conflict')
+    expect(active.syncState()).toEqual({ kind: 'conflict', paths: ['README.md'] })
   })
 
   it('names a held-back file a teammate changed, rather than retrying in silence', async () => {
