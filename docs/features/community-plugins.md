@@ -322,8 +322,8 @@ and `chart-no-axes-combined`. The label is one non-empty line, at most 80 charac
 nothing by itself. Settings asks separately to let the plugin choose prompts, spend agent usage
 and send vault data to the configured provider. This approval is required for development folders
 too; installation consent never implies delegation consent. Native permission prompts remain: on
-Claude Code a run asks for what the rules do not cover, and before writing what steers agents even
-when a rule covers it
+Claude Code these rules add to existing permissions. File tools ask before writing what steers
+agents even when an allow rule covers it, unless a stronger rule denies the write
 ([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)).
 Claude Code receives these allow rules, Codex receives its existing job permission rules, and Pi
 does not enforce these declarations as tool restrictions; its approval dialog says so.

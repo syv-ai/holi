@@ -281,7 +281,7 @@ test('creating an active schedule approves its saved fingerprint', async () => {
 test('typing a second permission keeps the line break and spaces in the rule', async () => {
   const user = userEvent.setup()
   setup()
-  await user.click(screen.getByRole('button', { name: 'Asks for everything' }))
+  await user.click(screen.getByRole('button', { name: 'No extra rules' }))
   const field = screen.getByRole('textbox', { name: 'Allowed without asking' })
   await user.type(field, 'Edit(inbox/**){Enter}Bash(holi google read:*)')
   expect(field).toHaveValue('Edit(inbox/**)\nBash(holi google read:*)')
