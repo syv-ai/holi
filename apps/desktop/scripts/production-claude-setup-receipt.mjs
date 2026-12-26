@@ -81,17 +81,22 @@ function hasNativeConsentEvidence(item) {
 }
 
 export function assertProductionClaudeWorkspaces(request) {
-  const profile = request?.userData
+  const runtime = request?.runtime
   if (
-    typeof profile !== 'string' ||
-    !isAbsolute(profile) ||
-    profile !== resolve(profile, '..', 'profile')
+    typeof runtime !== 'string' ||
+    !isAbsolute(runtime) ||
+    runtime !== resolve(runtime) ||
+    request.profile !== resolve(runtime, 'claude-consent-home') ||
+    request.userData !== resolve(runtime, process.platform === 'linux' ? 'f' : 'fixture', 'profile')
   )
     throw new Error('Invalid Claude consent workspace profile')
   for (const label of ['alpha', 'beta']) {
     const vault = request[label]
     const remote = 'holi-production/' + label
-    if (vault?.remote !== remote || vault.clone !== resolve(profile, '..', 'vaults', remote))
+    if (
+      vault?.remote !== remote ||
+      vault.clone !== resolve(request.userData, '..', 'vaults', remote)
+    )
       throw new Error('Invalid Claude consent workspace for ' + label)
   }
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { runProductionAppAcceptance } from './run-production-app-acceptance.mjs'
 import {
@@ -11,12 +11,20 @@ import {
 
 const roots = []
 
+const runtime = resolve('/owned')
+const fixture = join(runtime, process.platform === 'linux' ? 'f' : 'fixture')
 const requestedConsentVaults = {
-  alpha: { remote: 'holi-production/alpha', clone: '/owned/vaults/holi-production/alpha' },
-  beta: { remote: 'holi-production/beta', clone: '/owned/vaults/holi-production/beta' },
+  alpha: { remote: 'holi-production/alpha', clone: join(fixture, 'vaults/holi-production/alpha') },
+  beta: { remote: 'holi-production/beta', clone: join(fixture, 'vaults/holi-production/beta') },
 }
 
-const consentRequest = { ...requestedConsentVaults, userData: '/owned/profile', port: 42143 }
+const consentRequest = {
+  ...requestedConsentVaults,
+  runtime,
+  profile: join(runtime, 'claude-consent-home'),
+  userData: join(fixture, 'profile'),
+  port: 42143,
+}
 const pausedPid = 4201
 
 function setupReceipt(overrides = {}) {
@@ -144,6 +152,26 @@ for (const vault of ['alpha', 'beta']) {
     }
   })
 }
+
+test('binds Claude consent home and production profile to one synthetic runtime', () => {
+  for (const change of [
+    { profile: resolve('/foreign/home') },
+    { profile: undefined },
+    { profile: consentRequest.userData },
+    { profile: runtime + '/./claude-consent-home' },
+    { runtime: undefined },
+    { runtime: 'owned' },
+    { runtime: runtime + '/.' },
+    { runtime: resolve('/foreign'), profile: resolve('/foreign/claude-consent-home') },
+  ]) {
+    const request = { ...consentRequest, ...change }
+    assert.throws(() => assertProductionClaudeWorkspaces(request), /workspace/)
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setupReceipt(), request, pausedPid),
+      /workspace/,
+    )
+  }
+})
 
 test('rejects matching consent evidence for misdirected Claude workspaces', () => {
   for (const label of ['alpha', 'beta']) {
@@ -285,7 +313,10 @@ test('rejects stale, mislabelled and non-boolean Claude consent evidence', () =>
       ;[alpha.configDir, beta.configDir] = [beta.configDir, alpha.configDir]
     },
     (receipt) =>
-      (receipt.receipts[1].configDir = receipt.receipts[1].configDir.replace('/owned', '/foreign')),
+      (receipt.receipts[1].configDir = receipt.receipts[1].configDir.replace(
+        runtime,
+        resolve('/foreign'),
+      )),
     (receipt) => (receipt.receipts[0].ownership.drained = 1),
     (receipt) => (receipt.receipts[0].consent.confirmed = 'yes'),
     (receipt) => (receipt.receipts[0].consent.apiKeyApproved = 1),
