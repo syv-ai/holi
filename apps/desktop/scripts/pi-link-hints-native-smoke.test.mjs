@@ -226,6 +226,8 @@ test('allows Pi PID reuse across cases only with a different process start', () 
     stage.launch.pid = stage.native.pid
   }
   assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  for (const stage of stages) stage.native.start = '  ' + stage.native.start + ' '
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
   for (const stage of stages) stage.native.start = 'later'
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
 })

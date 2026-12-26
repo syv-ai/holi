@@ -180,7 +180,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !recognizedText(stagesForReceipt[2].recognized, 'Native fixture says hello.')
     )
       throw new Error(`Incomplete active-response interruption evidence for ${key}`)
-    const processKey = `${native.pid}:${native.start}`
+    const processKey = `${native.pid}:${native.start.trim()}`
     if (processes.has(processKey)) throw new Error('Reused Pi interruption process')
     processes.add(processKey)
     const policy = posix.normalize(argv[1])
