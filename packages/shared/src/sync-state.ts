@@ -10,7 +10,21 @@ export type SyncState =
       kind: 'paused'
       reason: string
       manual?: boolean
+      commitFailing?: boolean
     }
+
+export function syncBlocked(state: SyncState): boolean {
+  switch (state.kind) {
+    case 'conflict':
+    case 'reconciling':
+    case 'pulling':
+      return true
+    case 'paused':
+      return state.commitFailing !== true
+    default:
+      return false
+  }
+}
 
 export interface SyncLabel {
   text: string

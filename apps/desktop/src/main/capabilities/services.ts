@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Collaborator, LineRange, RecentEntry, SplitFocusContext } from '@holi/shared'
+import {
+  syncBlocked,
+  type Collaborator,
+  type LineRange,
+  type RecentEntry,
+  type SplitFocusContext,
+} from '@holi/shared'
 import { openRepo, tryGit, type GitRepo } from '../git'
 import type { MembersCache } from '../github/members-cache'
 import type { SyncState } from '../vault/active-vault'
@@ -81,13 +87,7 @@ export function createCoreServices(
       if (!active || active.remote !== remote || active.root !== root) {
         return { commitSha: null, pushed: false, phase: 'commit', reason: 'vault-not-open' }
       }
-      const state = active.syncState()
-      if (
-        state.kind === 'conflict' ||
-        state.kind === 'reconciling' ||
-        state.kind === 'paused' ||
-        state.kind === 'pulling'
-      ) {
+      if (syncBlocked(active.syncState())) {
         return { commitSha: null, pushed: false, phase: 'commit', reason: 'sync-blocked' }
       }
       if (active.heldBack().some((file) => file.path === path)) {
@@ -108,13 +108,7 @@ export function createCoreServices(
             waitFailure = 'vault-not-open'
             return false
           }
-          const afterWaitState = stillActive.syncState()
-          if (
-            afterWaitState.kind === 'conflict' ||
-            afterWaitState.kind === 'reconciling' ||
-            afterWaitState.kind === 'paused' ||
-            afterWaitState.kind === 'pulling'
-          ) {
+          if (syncBlocked(stillActive.syncState())) {
             waitFailure = 'sync-blocked'
             return false
           }
@@ -171,13 +165,7 @@ export function createCoreServices(
             (afterWait !== active || afterWait.remote !== remote || afterWait.root !== root
               ? 'vault-not-open'
               : (() => {
-                  const afterWaitState = afterWait.syncState()
-                  if (
-                    afterWaitState.kind === 'conflict' ||
-                    afterWaitState.kind === 'reconciling' ||
-                    afterWaitState.kind === 'paused' ||
-                    afterWaitState.kind === 'pulling'
-                  ) {
+                  if (syncBlocked(afterWait.syncState())) {
                     return 'sync-blocked'
                   }
                   return afterWait.heldBack().some((file) => file.path === path)

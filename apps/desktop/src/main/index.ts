@@ -71,7 +71,7 @@ import { frameSchemes, schemeEntries, serveScheme } from './plugin-host/schemes'
 import {
   changedBy,
   describeUpdate,
-  pendingShipped,
+  shippedStatus,
   updateConflictPrompt,
   updateShipped,
   type UpdateReport,
@@ -952,12 +952,17 @@ async function main(): Promise<void> {
     skillsStatus: async (remote) => {
       const root = await rootFor(remote)
       if (root === null) throw new CapabilityError('UNAVAILABLE', 'No vault is open.')
-      const [pending, state, settings] = await Promise.all([
-        pendingShipped(root, await plugins.contributions(root)),
+      const [{ pending, linked }, state, settings] = await Promise.all([
+        shippedStatus(root, await plugins.contributions(root)),
         readSeedState(root),
         readVaultSettings(root),
       ])
-      return { pending, release: state.release ?? null, autoUpdate: settings.autoUpdateSkills }
+      return {
+        pending,
+        linked,
+        release: state.release ?? null,
+        autoUpdate: settings.autoUpdateSkills,
+      }
     },
     updateSkills: async (remote) => {
       const root = await rootFor(remote)
