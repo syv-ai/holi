@@ -176,6 +176,28 @@ for (const kind of ['foreground-supervisor', 'version', 'setup-consent']) {
   })
 }
 
+for (const [scenario, order] of [
+  ['without a version probe', ['setup-consent', 'foreground-supervisor']],
+  ['before the version probe', ['setup-consent', 'version', 'foreground-supervisor']],
+  ['after supervisor launch', ['version', 'foreground-supervisor', 'setup-consent']],
+  ['recorded twice', ['version', 'setup-consent', 'setup-consent', 'foreground-supervisor']],
+]) {
+  test(`rejects setup consent ${scenario}`, () => {
+    const evidence = report()
+    const { native } = evidence.owners[0].diagnostics
+    native.splice(
+      1,
+      1,
+      ...order.map((kind) => ({
+        kind,
+        receipt: { drained: true },
+        exit: { code: 0, signal: null },
+      })),
+    )
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  })
+}
+
 test('requires explicit drainage without failure for every native launch including optional setup', () => {
   const evidence = report()
   const { native } = evidence.owners[0].diagnostics

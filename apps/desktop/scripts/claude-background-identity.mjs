@@ -124,9 +124,23 @@ export function assertClaudeBackgroundIdentity(report) {
       }
     }
   }
+  const kinds = launches.map((launch) => launch.kind)
   for (const kind of ['containment', 'foreground-supervisor']) {
-    if (launches.filter((launch) => launch.kind === kind).length !== 1)
+    if (!kinds.includes(kind) || kinds.indexOf(kind) !== kinds.lastIndexOf(kind))
       throw new Error('Missing or duplicate native Claude launch')
+  }
+  const consent = kinds.indexOf('setup-consent')
+  if (consent !== -1) {
+    const version = kinds.indexOf('version')
+    if (
+      version === -1 ||
+      version > consent ||
+      consent > kinds.indexOf('foreground-supervisor') ||
+      consent !== kinds.lastIndexOf('setup-consent')
+    )
+      throw new Error(
+        'Claude setup consent must occur once between version and supervisor launches',
+      )
   }
   const observed = workerGenerations(workers, true)
   assertHookWorkers(observations, workers)
