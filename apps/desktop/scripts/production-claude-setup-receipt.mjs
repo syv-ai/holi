@@ -1,4 +1,9 @@
-import { resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
+
+const configSlugs = {
+  alpha: 'holi-production-alpha-1741b2e0',
+  beta: 'holi-production-beta-169a8e9c',
+}
 
 const nativeInputs = [
   { action: 'terminal-readiness', bytes: [27, 91, 63, 48, 117] },
@@ -77,6 +82,8 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
     pausedPid <= 1 ||
     pausedPid > 0x7fffffff ||
     setup.policy !== pausedPid ||
+    typeof request.userData !== 'string' ||
+    !isAbsolute(request.userData) ||
     !Number.isInteger(request.port) ||
     request.port < 1 ||
     request.port > 65535 ||
@@ -92,7 +99,9 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
       if (matches.length !== 1) return true
       const [item] = matches
       return (
+        vault.remote !== `holi-production/${label}` ||
         item.remote !== vault.remote ||
+        item.configDir !== resolve(request.userData, 'agent-config', configSlugs[label]) ||
         item.clone !== resolve(vault.clone) ||
         item.ownership?.drained !== true ||
         !hasNativeConsentEvidence(item)
