@@ -47,10 +47,10 @@ export async function getGoogleOwner(
           if (binding === null || binding.session !== session) return null
           return { revision: binding.revision, isCurrent: binding.isCurrent }
         },
-        apiFor: (session) => {
+        apiFor: (session, untilRetired) => {
           const sub = session.accountSub
           if (sub === null) throw new Error('that Google account is no longer connected')
-          return accountApi(sub, (accountSub) => accounts.sessionForSub(accountSub))()
+          return accountApi(sub, (accountSub) => accounts.sessionForSub(accountSub))(untilRetired)
         },
       })
       const dataForSession = (session: GoogleSession): GoogleData => {
