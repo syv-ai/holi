@@ -206,7 +206,7 @@ const interruptionReceipt = (
     account: 'isolated-native-fixture',
     remote: 'fixture/codex-links',
     provider: 'codex',
-    sessionId: 'session',
+    sessionId: `session-${contextIndex}`,
     terminalId,
   }
   const threadId = `native-thread-${contextIndex}`
@@ -291,6 +291,16 @@ test('accepts complete active-response interruption and recovery matrix', () => 
 })
 
 for (const padded of [false, true]) {
+  test(`rejects a ${padded ? 'padded' : 'matching'} session ID reused across fresh Codex interruption cases`, () => {
+    const receipts = interruptionMatrix()
+    const id = receipts[0].held.owner.sessionId
+    const { held, interrupted, recovery } = receipts[3]
+    for (const stage of [held, interrupted, recovery]) {
+      stage.owner.sessionId = padded ? ` ${id} ` : id
+    }
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  })
+
   test(`rejects a ${padded ? 'padded' : 'matching'} terminal ID reused across fresh Codex interruption cases`, () => {
     const receipts = interruptionMatrix()
     const id = receipts[0].held.owner.terminalId
