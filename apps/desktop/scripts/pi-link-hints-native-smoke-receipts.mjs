@@ -81,7 +81,11 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       stage.launch.contextIndex >= 0 &&
       Array.isArray(stage.launch?.argv) &&
       stage.launch.argv.every(
-        (arg) => typeof arg === 'string' && !arg.includes('\0') && !arg.startsWith('--model='),
+        (arg) =>
+          typeof arg === 'string' &&
+          arg.isWellFormed() &&
+          !arg.includes('\0') &&
+          !arg.startsWith('--model='),
       ) &&
       stage.launchCount === stagesForReceipt[0]?.launchCount
     const sameIdentity = (stage) =>

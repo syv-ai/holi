@@ -217,6 +217,21 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
 
+for (const index of [2, 18]) {
+  test(`requires lossless Unicode in Pi interruption argument ${index}`, () => {
+    for (const value of ['�🌍', '\ud800', '\udfff']) {
+      const receipts = interruptionMatrix()
+      for (const receipt of receipts)
+        for (const stage of ['held', 'interrupted', 'recovery'])
+          receipt[stage].launch.argv[index] =
+            index === 2 ? '/' + value + '/dist/bundle/cli.js' : 'guidance ' + value
+      const validate = () => validateActiveResponseInterruptionReceipts(receipts)
+      if (value === '�🌍') assert.doesNotThrow(validate)
+      else assert.throws(validate)
+    }
+  })
+}
+
 for (const field of ['sessionId', 'terminalId']) {
   for (const padded of [false, true]) {
     test(`rejects a reused Pi interruption ${field} (padded: ${padded})`, () => {
