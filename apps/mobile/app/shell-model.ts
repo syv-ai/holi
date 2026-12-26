@@ -370,13 +370,14 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     acknowledgedReview = undefined
     try {
       setRecoveryRunning(true)
+      if (disposed || inspection !== currentInspection) return null
       const review = await coordinator.reviewMerge(mergeId)
       if (disposed || inspection !== currentInspection || review.mergeId !== mergeId) return null
       currentReview = review
-      return review
     } finally {
       setRecoveryRunning(false)
     }
+    return currentReview ?? null
   }
   const acknowledgeRetainedMerge = async (review: RetainedMergeReview) => {
     if (!currentReview || review !== currentReview || review.mergeId !== currentInspection?.id)
