@@ -5,6 +5,7 @@ const configSlugs = {
   beta: 'holi-production-beta-169a8e9c',
 }
 
+const readinessQueries = ['\u001b[?u', '\u001b[c', '\u001b[>0q']
 const readinessAckBytes = Buffer.byteLength('\u001b[>4;2m')
 
 const nativeInputs = [
@@ -55,9 +56,11 @@ function hasNativeConsentEvidence(item) {
   )
     return false
   let previousOffset = 0
+  let queryBytes = 0
   for (let index = 0; index < nativeInputs.length; index += 1) {
     const input = item.inputs[index]
     const expected = nativeInputs[index]
+    if (index < readinessQueries.length) queryBytes += Buffer.byteLength(readinessQueries[index])
     if (
       input?.action !== expected.action ||
       input.delivery !== 'delivered' ||
@@ -65,7 +68,7 @@ function hasNativeConsentEvidence(item) {
       input.bytes.length !== expected.bytes.length ||
       input.bytes.some((byte, byteIndex) => byte !== expected.bytes[byteIndex]) ||
       !Number.isSafeInteger(input.outputOffset) ||
-      input.outputOffset <= 0 ||
+      input.outputOffset < queryBytes ||
       input.outputOffset >= item.consentOutputBytes ||
       input.outputOffset < previousOffset ||
       (index === 3 && input.outputOffset - item.inputs[0].outputOffset < readinessAckBytes) ||

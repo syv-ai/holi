@@ -122,6 +122,29 @@ test('validates exactly the requested Claude consent receipts', () => {
   assert.deepEqual(validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid), expected)
 })
 
+for (const vault of ['alpha', 'beta']) {
+  test(`checks each readiness query byte boundary for ${vault}`, () => {
+    const setup = setupReceipt()
+    const receipt = JSON.parse(setup.stdout)
+    const { inputs } = receipt.receipts.find(({ label }) => label === vault)
+    inputs[0].outputOffset = 4
+    inputs[1].outputOffset = 7
+    inputs[2].outputOffset = 12
+    const validate = () =>
+      validateProductionClaudeSetupReceipt(
+        { ...setup, stdout: JSON.stringify(receipt) },
+        consentRequest,
+        pausedPid,
+      )
+    assert.doesNotThrow(validate)
+    for (const input of inputs.slice(0, 3)) {
+      input.outputOffset--
+      assert.throws(validate, /receipt was not valid/)
+      input.outputOffset++
+    }
+  })
+}
+
 test('rejects matching consent evidence for misdirected Claude workspaces', () => {
   for (const label of ['alpha', 'beta']) {
     const other = label === 'alpha' ? 'beta' : 'alpha'
