@@ -384,6 +384,21 @@ test('completion interfaces cannot be combined, including Claude and a job fixtu
   )
 })
 
+test('rejects missing completion turns even when the sequence has the required length', async () => {
+  const turn = { prompt: 'prompt', reply: 'answer' }
+  for (const completion of [
+    { provider: 'claude', turns: new Array(1) },
+    { provider: 'pi', hold: true, turns: new Array(1) },
+    { provider: 'codex', turns: new Array(1).concat(turn) },
+    { provider: 'pi', turns: [turn].concat(new Array(1)) },
+  ]) {
+    await assert.rejects(async () => {
+      const transport = await prepareProductionModelTransport({ port: 0, completion })
+      await transport.close()
+    }, /Invalid synthetic completion fixture/)
+  }
+})
+
 test('invalid opt-in fixture fails before binding', async () => {
   await assert.rejects(
     prepareProductionModelTransport({

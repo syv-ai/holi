@@ -258,7 +258,7 @@ export async function prepareProductionModelTransport({
         (completion.provider === 'pi' && completion.hold === true)
           ? 1
           : 2) ||
-      completion.turns.some(
+      [...completion.turns].some(
         (turn) =>
           !turn ||
           typeof turn.prompt !== 'string' ||
