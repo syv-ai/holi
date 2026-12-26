@@ -64,6 +64,10 @@ export async function untilGoogleAbort<T>(
   }
 }
 
+function eitherSignal(first?: AbortSignal, second?: AbortSignal): AbortSignal | undefined {
+  return first && second ? AbortSignal.any([first, second]) : (first ?? second)
+}
+
 function requestSignal(signal?: AbortSignal): AbortSignal {
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   return signal ? AbortSignal.any([signal, timeout]) : timeout
@@ -81,6 +85,7 @@ export interface GoogleApiDeps {
   fetch?: typeof globalThis.fetch
   beforeRequest?: () => void
   assertRequest?: () => void
+  untilDispatched?: AbortSignal
 }
 
 const REQUEST_TIMEOUT_MS = 20_000
@@ -107,16 +112,17 @@ export class GoogleApi {
       else query.set(k, v)
     }
     const full = query.size > 0 ? `${url}?${query.toString()}` : url
-    const token = await this.#accessToken(options?.signal)
+    const cancelled = eitherSignal(options?.signal, this.#deps.untilDispatched)
+    const token = await this.#accessToken(cancelled)
     this.#deps.assertRequest?.()
-    if (validate) await untilGoogleAbort(options?.signal, validate)
+    if (validate) await untilGoogleAbort(cancelled, validate)
     this.#deps.assertRequest?.()
     const deadline = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-    const signal = options?.signal ? AbortSignal.any([options.signal, deadline]) : deadline
+    const signal = cancelled ? AbortSignal.any([cancelled, deadline]) : deadline
     const readFailed = (error: unknown, readingBody = false): never => {
       this.#deps.assertRequest?.()
       if (deadline.aborted && error === deadline.reason) throw new GoogleResourceTimeoutError(error)
-      if (options?.signal?.aborted) throw options.signal.reason
+      cancelled?.throwIfAborted()
       if (readingBody && error instanceof SyntaxError) throw new GoogleResourceDecodeError(error)
       throw error
     }
@@ -136,7 +142,7 @@ export class GoogleApi {
     this.#deps.assertRequest?.()
     if (!res.ok) {
       const error = await classify(res, signal)
-      options?.signal?.throwIfAborted()
+      cancelled?.throwIfAborted()
       this.#deps.assertRequest?.()
       throw error
     }
@@ -173,9 +179,11 @@ export class GoogleApi {
     encode: (body: unknown) => BodyInit = JSON.stringify,
   ): Promise<{ res: Response; signal: AbortSignal }> {
     const isWrite = !['GET', 'HEAD'].includes(method.toUpperCase())
-    const token = await this.#accessToken(options?.signal)
+    const undispatched = eitherSignal(options?.signal, this.#deps.untilDispatched)
+    const cancelled = isWrite ? options?.signal : undispatched
+    const token = await this.#accessToken(undispatched)
     this.#deps.beforeRequest?.()
-    if (validate) await untilGoogleAbort(options?.signal, validate)
+    if (validate) await untilGoogleAbort(undispatched, validate)
     const init: RequestInit = {
       method,
       headers: {
@@ -186,12 +194,12 @@ export class GoogleApi {
       },
       ...(body === undefined ? {} : { body: encode(body) }),
     }
-    if (options?.reserveDispatch) await untilGoogleAbort(options.signal, options.reserveDispatch)
+    if (options?.reserveDispatch) await untilGoogleAbort(undispatched, options.reserveDispatch)
     this.#deps.assertRequest?.()
     options?.assertDispatch?.()
-    options?.signal?.throwIfAborted()
+    undispatched?.throwIfAborted()
     this.#deps.beforeRequest?.()
-    const signal = requestSignal(options?.signal)
+    const signal = requestSignal(cancelled)
     let dispatched = false
     let res: Response
     try {
@@ -199,6 +207,7 @@ export class GoogleApi {
         this.#deps.assertRequest?.()
         options?.assertDispatch?.()
         this.#deps.beforeRequest?.()
+        undispatched?.throwIfAborted()
         dispatched = true
         return (this.#deps.fetch ?? globalThis.fetch)(url, { ...init, signal })
       })
@@ -222,9 +231,9 @@ export class GoogleApi {
         if (possiblyAccepted) throw new GoogleWriteUncertainError(classificationError)
         throw classificationError
       }
-      if (options?.signal?.aborted && possiblyAccepted)
-        throw new GoogleWriteUncertainError(options.signal.reason)
-      options?.signal?.throwIfAborted()
+      if (cancelled?.aborted && possiblyAccepted)
+        throw new GoogleWriteUncertainError(cancelled.reason)
+      cancelled?.throwIfAborted()
       const uncertain = possiblyAccepted
       try {
         this.#deps.assertRequest?.()
@@ -307,7 +316,8 @@ export class GoogleApi {
   ): Promise<unknown> {
     const { res, signal } = await this.#write(method, url, body, validate, options)
     const text = await untilGoogleAbort(signal, () => res.text()).catch((error: unknown) => {
-      if (method.toUpperCase() === 'GET' && options?.signal?.aborted) throw error
+      const cancelled = options?.signal?.aborted || this.#deps.untilDispatched?.aborted
+      if (method.toUpperCase() === 'GET' && cancelled) throw error
       return ''
     })
     try {
