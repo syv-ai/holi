@@ -565,8 +565,22 @@ test('held Claude duplicate and disconnected clients cannot complete or retain a
     )
     assert.equal(transport.completedCount, 0)
     assert.notEqual(transport.validationOutcome, 'complete')
+    const cancelled = assert.rejects(held)
+    let drained = false
+    const owner = transport.close().then(() => {
+      drained = true
+    })
     await transport.close()
-    await assert.rejects(held)
+    const drainedOnReturn = drained
+    await Promise.all([owner, cancelled])
+    assert.equal(drainedOnReturn, true)
+    const replacement = await prepareProductionModelTransport({ port: transport.port })
+    try {
+      await transport.close()
+      assert.equal((await send(replacement.port)).status, 503)
+    } finally {
+      await replacement.close()
+    }
     assert.equal(transport.pendingCompletionCount, 0)
     await assert.rejects(transport.releaseNextCompletion(), /No pending completion/)
   } finally {
