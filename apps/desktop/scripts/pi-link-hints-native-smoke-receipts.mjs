@@ -21,6 +21,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
   const probeAndPi = 2
   const launchCounts = new Map()
   const policies = new Set()
+  const processes = new Set()
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
   for (const receipt of receipts) {
@@ -179,6 +180,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !recognizedText(stagesForReceipt[2].recognized, 'Native fixture says hello.')
     )
       throw new Error(`Incomplete active-response interruption evidence for ${key}`)
+    const processKey = `${native.pid}:${native.start.trim()}`
+    if (processes.has(processKey)) throw new Error('Reused Pi interruption process')
+    processes.add(processKey)
     const policy = posix.normalize(argv[1])
     if (launchCounts.has(launch.contextIndex) || policies.has(policy))
       throw new Error('Reused Pi interruption context')
