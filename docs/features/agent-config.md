@@ -296,6 +296,18 @@ outranks an allow in every scope, so getting a tool back means removing it from 
 `settings.json`; a skill comes back by setting it to `"on"`, which the merge leaves alone.
 
 **Permissions.** Each agent's native prompts are the permission UX, answered in its terminal.
+A Claude Code run that Holi starts for a Holi, an automation or a community plugin starts in the
+permission mode that asks (`--permission-mode default`), whatever the vault's settings say, and
+with an ask rule for each path that steers agents (`RUN_ASK_RULES`): `AGENTS.md`,
+`AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `MEMORY.md`, `USER.local.md`, `.mcp.json` and
+`.claude/` in any folder, and
+`.holi/memory/`, `.holi/holis/`, `.holi/schedules/` and `.holi/settings/`. No allow rule answers
+for those; the run waits at Needs you. The rules cover Claude Code's file tools, not what a
+program started by an allowed shell rule writes. A build or an action sent from a meeting and a
+vault app made from a note carry the same ask rules but no mode: they start in Claude Code's own
+default, which is auto mode in current versions, and ask only before writing those paths. Sessions a
+person starts, Ask AI on a document and a meeting's scribe carry neither
+([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)).
 The seeded rules ask for `curl`, `wget` and
 `holi google send|reply|respond` (one rule per verb) and
 `holi google api POST|PUT|PATCH|DELETE` (one rule per method), and allow `holi apps`,

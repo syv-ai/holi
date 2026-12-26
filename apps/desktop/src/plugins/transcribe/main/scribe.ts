@@ -1,4 +1,4 @@
-import type { AgentProviderId } from '@holi/shared'
+import type { AgentProviderId, RunPermissions } from '@holi/shared'
 import { CapabilityError } from '../../../main/plugin-api'
 import {
   lineAt,
@@ -54,6 +54,7 @@ export interface LaunchArgs {
   keep?: boolean
   system?: string
   allow?: string[]
+  permissions?: RunPermissions
   deny?: string[]
   model?: string
   mcpConfig?: string
@@ -419,6 +420,7 @@ export function createScribe(deps: {
         prompt: firstMessage(),
         allow: ['Bash(holi meeting:*)'],
         deny: [...SCRIBE_DENY],
+        permissions: 'unguarded',
         ...(profile.scribeModel === undefined ? {} : { model: profile.scribeModel }),
         ...(profile.mcpConfig === undefined ? {} : { mcpConfig: profile.mcpConfig }),
       }

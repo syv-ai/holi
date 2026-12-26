@@ -211,7 +211,9 @@ person's `auth.json`, but only while theirs is still the one handed over.
 door only), with the same parameters as `agent.job` (and a terminal's size): a session in the one
 list whose first turn is the prompt, which opens in its terminal, where the person watches it,
 answers its approvals and adds to it. A `background` provider runs it as a background session
-allowed exactly the scope, as a job. A `fenced` provider runs it as a session Holi runs, but in
+allowed exactly the scope, as a job, but in Claude Code's own permission mode, asking before it
+writes what steers agents ([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)).
+A `fenced` provider runs it as a session Holi runs, but in
 `<userData>/agent-fenced/<id>/`, the readable files copied in at their vault paths, with no Holi
 commands on its `PATH` and the system text put before the prompt. Codex's is its TUI with
 `-C <scratch> --sandbox workspace-write`, `approval_policy="on-request"` (its interactive
@@ -442,7 +444,10 @@ plugin that requires it ([architecture](../architecture.md), Plugins); it offers
 capabilities any such plugin calls, from its renderer or, through `ctx.call`, from its main side:
 `agent.launch` (a background session whose first turn is a prompt, with no terminal, and
 optionally its model, `allow` rules as `--allowedTools`, `deny` rules as `--disallowedTools`, an
-appended system prompt and an MCP config; the UI door alone),
+appended system prompt and an MCP config; the UI door alone; on Claude Code it selects default
+permission mode and adds ask rules for file tools writing what steers agents. Existing allowances
+still apply to other actions. `permissions: 'guarded'` adds only the ask rules and `'unguarded'`
+sets neither, [ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)),
 `agent.job` (a prompt run unwatched on any provider that can, within a scope or under `allow`;
 Jobs above),
 `agent.scoped` (the same, as a session the person can watch; Fenced sessions above),
