@@ -8,6 +8,19 @@ import { runNativeAgentInbox } from '../apps/desktop/scripts/run-agent-inbox-cod
 
 const conversationId = '123e4567-e89b-12d3-a456-426614174000'
 const report = () => ({
+  owners: [
+    {
+      nativeDrained: true,
+      removed: true,
+      diagnostics: {
+        failures: [],
+        workers: [
+          { pid: 4322, started: 'Sun Dec  1 11:10:35 2024' },
+          { pid: 4321, started: 'Sun Dec  1 11:10:33 2024' },
+        ],
+      },
+    },
+  ],
   identity: {
     nativeConversation: true,
     sessionId: 'a1b2c3d4',
@@ -44,17 +57,53 @@ test('keeps exited spare generations when a PID is recycled and new workers appe
     { ...spare, present: false },
     { ...spare, started: 'Sun Dec  1 11:10:36 2024' },
   )
+  const final = evidence.owners[0].diagnostics.workers
+  final.push(...evidence.context.workers.slice(2), { ...spare, pid: 4324 })
   assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+  const later = final.splice(3, 1)
+  assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  final.push(...later)
   evidence.context.workers.splice(2, 1)
   assert.throws(() => assertClaudeBackgroundIdentity(evidence))
 })
 
+test('requires complete Claude cleanup diagnostics from one drained context', () => {
+  for (const corrupt of [
+    (value) => delete value.owners,
+    (value) => value.owners.push(value.owners[0]),
+    (value) => (value.owners[0].removed = false),
+    (value) => (value.owners[0].nativeDrained = false),
+    (value) => delete value.owners[0].diagnostics,
+    (value) => value.owners[0].diagnostics.failures.push('worker still present'),
+    (value) => delete value.owners[0].diagnostics.workers,
+  ]) {
+    const evidence = report()
+    corrupt(evidence)
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
+})
+
+test('rejects missing, substituted, duplicate and malformed Claude cleanup generations', () => {
+  const [replacement, initial] = report().owners[0].diagnostics.workers
+  for (const workers of [
+    [initial],
+    [replacement],
+    [initial, { ...replacement, started: initial.started }],
+    [initial, replacement, initial],
+    [initial, replacement, { pid: 4323, started: ' ' }],
+  ]) {
+    const evidence = report()
+    evidence.owners[0].diagnostics.workers = workers
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
+})
+
 for (const snapshot of ['owners', 'workers']) {
   test(`rejects repeated worker generations in Claude ${snapshot}`, () => {
-    const { identity, context } = report()
+    const { identity, context, owners } = report()
     const entries = snapshot === 'owners' ? identity.processOwners : context.workers
     entries.push({ ...entries[0], present: !entries[0].present })
-    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context }))
+    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context, owners }))
   })
 }
 
@@ -66,12 +115,12 @@ test('rejects malformed spares even if repeated or newly discovered', () => {
     { started: ' ' },
     { started: 42 },
   ]) {
-    const { identity, context } = report()
+    const { identity, context, owners } = report()
     const spare = { ...identity.processOwners[0], pid: 4323, ...invalid }
     context.workers.push(spare)
-    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context }))
+    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context, owners }))
     identity.processOwners.push(spare)
-    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context }))
+    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context, owners }))
   }
 })
 
@@ -101,9 +150,9 @@ test('requires a valid replacement generation shared by both process snapshots',
     assert.throws(() => assertClaudeBackgroundIdentity(evidence))
   }
   for (const pid of [1, 1.5, 0x80000000]) {
-    const { identity, context } = report()
+    const { identity, context, owners } = report()
     identity.resumed.pid = identity.processOwners[0].pid = context.workers[1].pid = pid
-    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context }))
+    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context, owners }))
   }
 })
 

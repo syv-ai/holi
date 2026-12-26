@@ -57,8 +57,24 @@ export function assertClaudeBackgroundIdentity(report) {
     !owners.some((owner) => owner?.pid === resumed.pid)
   )
     throw new Error('Native Claude conversation or job/worker ownership proof is incomplete')
+  const owner = report.owners?.[0]
+  const diagnostics = owner?.diagnostics
+  if (
+    !Array.isArray(report.owners) ||
+    report.owners.length !== 1 ||
+    owner?.nativeDrained !== true ||
+    owner.removed !== true ||
+    !Array.isArray(diagnostics?.failures) ||
+    diagnostics.failures.length !== 0 ||
+    !Array.isArray(diagnostics.workers)
+  )
+    throw new Error('Incomplete Claude worker cleanup diagnostics')
   const observed = workerGenerations(workers)
   for (const generation of workerGenerations(owners)) {
     if (!observed.has(generation)) throw new Error('Missing Claude worker generation')
+  }
+  const final = workerGenerations(diagnostics.workers)
+  for (const generation of observed) {
+    if (!final.has(generation)) throw new Error('Missing Claude worker generation at cleanup')
   }
 }
