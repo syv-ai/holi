@@ -190,6 +190,7 @@ const interruptionReceipt = (path, theme, contextIndex) => {
     sessionId: 'session',
     terminalId: 'terminal',
   }
+  const threadId = `native-thread-${contextIndex}`
   const pid = 123 + contextIndex
   const native = { pid, ppid: 1, pgid: pid, start: 'same-time', command: 'codex', alive: true }
   const launch = {
@@ -215,13 +216,13 @@ const interruptionReceipt = (path, theme, contextIndex) => {
     native: structuredClone(native),
     launch: structuredClone(launch),
     launchCount: contextIndex + 1,
-    stream: { ...stream, requestIndex: stream.ordinal === 1 ? 1 : 3, threadId: 'native-thread' },
+    stream: { ...stream, requestIndex: stream.ordinal === 1 ? 1 : 3, threadId },
     turnRequestCount: requestCount,
     requestCount: requestCount + 1,
     requests: [
-      { index: 1, source: 'user', threadId: 'native-thread' },
+      { index: 1, source: 'user', threadId },
       { index: 2, source: 'thread_title', threadId: 'title-thread' },
-      ...(requestCount === 2 ? [{ index: 3, source: 'user', threadId: 'native-thread' }] : []),
+      ...(requestCount === 2 ? [{ index: 3, source: 'user', threadId }] : []),
     ],
     opened: [],
     writes,
@@ -268,6 +269,18 @@ const interruptionMatrix = () =>
 test('accepts complete active-response interruption and recovery matrix', () => {
   const receipts = interruptionMatrix().reverse()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+})
+
+test('rejects a user thread reused across fresh Codex interruption cases', () => {
+  const receipts = interruptionMatrix()
+  const { held, interrupted, recovery } = receipts[3]
+  for (const stage of [held, interrupted, recovery]) {
+    stage.stream.threadId = receipts[0].held.stream.threadId
+    for (const request of stage.requests) {
+      if (request.source === 'user') request.threadId = stage.stream.threadId
+    }
+  }
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
 test('accepts reordered Codex interruption cases after earlier launches and resumes', () => {
