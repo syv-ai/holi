@@ -517,6 +517,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }
     emit()
     try {
+      if (disposed || request !== mergeGeneration) return null
       const value = await coordinator.readMergeSide(merge.id, path, side)
       if (disposed || request !== mergeGeneration) return null
       state = {
@@ -525,7 +526,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         retainedMergeSide: { path, side, value: copySide(value) },
       }
       emit()
-      return value
+      return request === mergeGeneration ? value : null
     } catch {
       if (!disposed && request === mergeGeneration) {
         state = {
