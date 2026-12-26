@@ -579,7 +579,8 @@ test('deny remains default and completion is scoped to two validated Codex turns
 
 test('Claude turn receipts preserve empty and sampled system context', async () => {
   const blocks = Array.from({ length: 65 }, () => ({ type: 'text', text: 'private context' }))
-  for (const system of [undefined, '', [], blocks.slice(0, 1), blocks]) {
+  blocks.at(-1).text = ''
+  for (const system of [undefined, '', 'context', [], blocks.slice(0, 1), blocks]) {
     const transport = await prepareProductionModelTransport({
       port: 0,
       completion: { provider: 'claude', turns: [{ prompt: 'prompt', reply: 'answer' }] },
@@ -588,8 +589,8 @@ test('Claude turn receipts preserve empty and sampled system context', async () 
       const response = await sendResume(transport.port, {
         path: '/v1/messages',
         body: {
-          model: 'fixture',
-          max_tokens: 32,
+          model: 'x',
+          max_tokens: 1,
           stream: true,
           messages: [{ role: 'user', content: 'prompt' }],
           system,
@@ -598,6 +599,9 @@ test('Claude turn receipts preserve empty and sampled system context', async () 
       assert.equal(response.status, 200)
       const receipt = { ...transport, cancelled: false }
       assert.equal(hasProductionClaudeTurnReceipt(receipt), true)
+      const undersized = structuredClone(receipt.requests)
+      undersized[0].bytes--
+      assert.equal(hasProductionClaudeTurnReceipt({ ...receipt, requests: undersized }), false)
       assert.doesNotMatch(JSON.stringify(receipt.requests), /private context/)
       if (system !== blocks) continue
       const { systemBlocks } = receipt.requests[0].claudeRequestShape
@@ -637,8 +641,8 @@ for (const cancelled of [false, true]) {
     })
     try {
       const body = {
-        model: 'fixture',
-        max_tokens: 32,
+        model: 'x',
+        max_tokens: 1,
         stream: true,
         messages: [{ role: 'user', content: 'prompt' }],
         system: '',
@@ -751,6 +755,7 @@ for (const cancelled of [false, true]) {
       { bytes: -1 },
       { bytes: 1.5 },
       { bytes: '97' },
+      { bytes: 65535 },
       { bytes: 65537 },
       { completion: 'incomplete' },
       { generation: 'pending' },
@@ -771,8 +776,8 @@ test('Claude receipts preserve split text and the capped text-block sample', asy
     const response = await sendResume(transport.port, {
       path: '/v1/messages?beta=true',
       body: {
-        model: 'fixture',
-        max_tokens: 32,
+        model: 'x',
+        max_tokens: 1,
         stream: true,
         messages: [
           {
@@ -795,13 +800,16 @@ test('Claude receipts preserve split text and the capped text-block sample', asy
       validationOutcome: transport.validationOutcome,
       cancelled: false,
     }
+    assert.equal(hasProductionClaudeTurnReceipt(receipt), true)
+    const undersized = structuredClone(receipt.requests)
+    undersized[0].bytes--
+    assert.equal(hasProductionClaudeTurnReceipt({ ...receipt, requests: undersized }), false)
     const [user] = transport.requests[0].claudeRequestShape.userContent
     assert.equal(user.contentType, 'array')
     assert.equal(user.textLength, 65)
     assert.equal(user.blockCount, 66)
     assert.equal(user.blocks.length, 64)
     assert.equal(user.blocks[0].textLength, 0)
-    assert.equal(hasProductionClaudeTurnReceipt(receipt), true)
     for (const change of [
       { blockCount: 64 },
       { blockCount: 8192 },
