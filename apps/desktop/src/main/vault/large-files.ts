@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { VAULT_SETTING_DEFAULTS, vaultRelPath } from '@holi/shared'
 import { shellJobId, shellReadBridgeEnv } from '../bridge/env-file'
+import { runGit } from '../git'
 import { placeHook, type GitHookInstall } from './git-hook'
 import { writeAtomic } from './vault-files'
 
@@ -44,6 +45,8 @@ export async function writeHeldBackFile(root: string, files: HeldBackFile[]): Pr
   await writeAtomic(root, vaultRelPath(HELD_BACK_FILE), `${JSON.stringify({ paths })}\n`)
 }
 
+const LIMIT_CONFIG = 'holi.maxCommittedFileBytes'
+
 export async function installGitHook(
   root: string,
   threshold: number,
@@ -56,6 +59,7 @@ export async function installGitHook(
   const script = (runFirst: string) => `#!/bin/sh
 # Holi large-file guard (auto-generated; set maxCommittedFileBytes in .holi/settings/app.yaml).
 ${runFirst}limit=${threshold}
+limit=$(git config --local --int --get ${LIMIT_CONFIG} 2>/dev/null || echo "$limit")
 offenders=$(git diff --cached --name-only --diff-filter=AM | while IFS= read -r f; do
   [ -f "$f" ] || continue
   size=$(wc -c < "$f" | tr -d ' ')
@@ -93,5 +97,6 @@ if [ -n "$HOLI_BRIDGE_PORT" ] && [ -n "$HOLI_BRIDGE_TOKEN" ]; then
 fi
 exit 0
 `
+  await runGit(root, ['config', '--local', '--replace-all', LIMIT_CONFIG, String(threshold)])
   return placeHook(root, platform, script)
 }

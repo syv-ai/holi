@@ -19,7 +19,8 @@ import {
 import { join, resolve } from 'node:path'
 import { runGit } from '../git'
 
-type LeftAlone = 'combined' | 'edited' | 'elsewhere' | 'managed' | 'own-path' | 'unreadable'
+type LeftAlone =
+  'combined' | 'edited' | 'elsewhere' | 'managed' | 'own-path' | 'switched-off' | 'unreadable'
 
 export type GitHookInstall =
   { kind: 'installed'; runsFirst: string | null } | { kind: 'left-alone'; reason: LeftAlone }
@@ -30,11 +31,14 @@ type FoundHook = OwnHook | PersonHook | { kind: 'left-alone'; reason: LeftAlone 
 
 const MARK = '# Holi large-file guard (auto-generated'
 const HOLI_START = `#!/bin/sh\n${MARK}`
-const KEPT_NAME = 'pre-commit-before-holi'
-const KEPT_NAME_IN_HOOK = /\/(pre-commit-before-holi(?:-\d+)?)"/
+const KEPT_NAME = 'before-holi-pre-commit'
+const KEPT_NAME_IN_HOOK = /\/(before-holi-pre-commit(?:-\d+)?)"/
+const NEXT_NAME = 'next-holi-pre-commit'
 const CHECKSUM = /^# Checksum: ([0-9a-f]{64})\n/m
 const OWN_PATH =
-  /\$\{?0(?!\d)|BASH_SOURCE|ZSH_ARGZERO|PROGRAM_NAME|FindBin|__(?:FILE|file|filename|dirname|DIR)__|__(?:filename|dirname)\b|import\.meta|\bargv\b|PSCommandPath|PSScriptRoot|MyInvocation/
+  /\$\{?0(?!\d)|BASH_SOURCE|ZSH_(?:ARGZERO|SCRIPT)|\(%\):-%|\bstatus (?:current-)?(?:filename|dirname|basename)|PROGRAM_NAME|FindBin|__(?:FILE|file|filename|dirname|DIR)__|__(?:filename|dirname)\b|import\.meta|\bargv0\b|\bargv\s*\[\s*[01]\s*\]|PSCommandPath|PSScriptRoot|MyInvocation/
+const AWK_PROGRAM = /\bawk\b(?:[^'"\n$;|&]*\s'[^']*')+/g
+const CD_ABOVE_GIT_DIR = /\bcd "?\$\(dirname "?\$(?:0|\{0\})"?\)"?\/\.\.\/\.\./g
 const PUTS_ITSELF_BACK = /lefthook/i
 
 const checksum = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -47,6 +51,10 @@ function withChecksum(script: string): string {
 function editedSinceWritten(text: string): boolean {
   const line = CHECKSUM.exec(text)
   return line !== null && checksum(text.replace(line[0], '')) !== line[1]
+}
+
+function asksForItsOwnPath(text: string): boolean {
+  return OWN_PATH.test(text.replace(AWK_PROGRAM, '').replace(CD_ABOVE_GIT_DIR, ''))
 }
 
 function unlessMissing(error: NodeJS.ErrnoException): null {
@@ -64,34 +72,40 @@ async function usesHooksDir(root: string, hooksDir: string): Promise<boolean> {
 
 async function findHook(path: string, platform: NodeJS.Platform): Promise<FoundHook> {
   const unreadable = { kind: 'left-alone', reason: 'unreadable' } as const
-  if ((await lstat(path).catch(unlessMissing)) === null) {
+  const entry = await lstat(path).catch(unlessMissing)
+  if (entry === null) {
     if (platform !== 'win32') return { kind: 'none' }
     return (await lstat(`${path}.exe`).catch(unlessMissing)) === null
       ? { kind: 'none' }
       : unreadable
   }
+  const runs =
+    platform === 'win32' ||
+    (await access(path, constants.X_OK).then(
+      () => true,
+      () => false,
+    ))
   const bytes = await stat(path)
     .then((found) => (found.isFile() ? readFile(path) : null))
     .catch(() => null)
-  if (bytes === null) return unreadable
+  if (bytes === null) {
+    if (runs) return unreadable
+    return { kind: entry.isSymbolicLink() ? 'callable' : 'inert' }
+  }
   const text = bytes.toString('utf8')
   if (text.startsWith(HOLI_START)) {
     if (editedSinceWritten(text)) return { kind: 'left-alone', reason: 'edited' }
-    return { kind: 'holi', runsFirst: KEPT_NAME_IN_HOOK.exec(text)?.[1] ?? null }
+    const runsFirst = KEPT_NAME_IN_HOOK.exec(text)?.[1] ?? null
+    if (!runs && runsFirst !== null) return { kind: 'left-alone', reason: 'switched-off' }
+    return { kind: 'holi', runsFirst }
   }
-  if (platform !== 'win32') {
-    const runs = await access(path, constants.X_OK).then(
-      () => true,
-      () => false,
-    )
-    if (!runs) return { kind: 'inert' }
-  }
+  if (!runs) return { kind: 'inert' }
   if (bytes.includes(0) || (platform === 'win32' && !text.startsWith('#!'))) return unreadable
   if (text.includes(MARK) || text.includes(KEPT_NAME)) {
     return { kind: 'left-alone', reason: 'combined' }
   }
   if (PUTS_ITSELF_BACK.test(text)) return { kind: 'left-alone', reason: 'managed' }
-  if (OWN_PATH.test(text)) return { kind: 'left-alone', reason: 'own-path' }
+  if (asksForItsOwnPath(text)) return { kind: 'left-alone', reason: 'own-path' }
   return { kind: 'callable' }
 }
 
@@ -143,7 +157,7 @@ export async function placeHook(
       : null
   const runsFirst =
     found.kind === 'holi' ? found.runsFirst : found.kind === 'callable' ? kept : null
-  const next = `${hookPath}.holi-tmp`
+  const next = join(hooksDir, NEXT_NAME)
   await rm(next, { force: true })
   await writeFile(next, withChecksum(scriptFor(runsFirst === null ? '' : runFirst(runsFirst))), {
     encoding: 'utf8',

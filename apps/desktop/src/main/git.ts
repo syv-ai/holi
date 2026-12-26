@@ -12,6 +12,7 @@ import {
   isSharedMemoryPath,
   shownPathOrNull,
 } from '@holi/shared'
+import { toolPath, withPath } from './bin'
 import { writeMemoryIndex } from './vault/hooks/memory-index'
 import { rawCommitParents, traceHasOnlyManagedBuiltins } from './git-provenance-evidence'
 
@@ -257,7 +258,7 @@ async function tryGitObservedOnce(
   const askpass = await ensureAskpass()
   const token = opts.token?.() ?? ''
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...withPath(process.env, toolPath()),
     GIT_TERMINAL_PROMPT: '0',
     GIT_ASKPASS: askpass,
     HOLI_GIT_TOKEN: token,
@@ -450,7 +451,7 @@ async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<G
   const askpass = await ensureAskpass()
   const token = opts.token?.() ?? ''
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...withPath(process.env, toolPath()),
     GIT_TERMINAL_PROMPT: '0',
     GIT_ASKPASS: askpass,
     HOLI_GIT_TOKEN: token,
