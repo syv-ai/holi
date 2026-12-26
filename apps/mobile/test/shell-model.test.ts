@@ -888,6 +888,57 @@ describe('mobile shell model', () => {
     shell.dispose()
   })
 
+  it('grants no authority if the view detaches as the inspection is published', async () => {
+    const { shell, publish } = conflictShell()
+    await shell.restore()
+    const cancellation = new AbortController()
+    publish.mockImplementation((state) => {
+      if (state.retainedMerge) cancellation.abort()
+    })
+    expect(await shell.inspectRetainedMerge(cancellation.signal)).toBeNull()
+    expect(shell.getState().retainedMerge).toBeUndefined()
+    shell.dispose()
+  })
+
+  it('cancels a pending inspection without disturbing a replacement request', async () => {
+    const { shell, coordinator, inspection } = conflictShell()
+    const first = deferred<typeof inspection>()
+    const second = deferred<typeof inspection>()
+    coordinator.inspectMerge.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    await shell.restore()
+    const cancellation = new AbortController()
+    const pending = shell.inspectRetainedMerge(cancellation.signal)
+    cancellation.abort()
+    expect(shell.getState().retainedMergeLoading).toBe(false)
+    const replacement = shell.inspectRetainedMerge()
+    second.resolve(inspection)
+    const current = await replacement
+    expect(current).toEqual(inspection)
+    first.reject(new Error('inspection failed after detachment'))
+    expect(await pending).toBeNull()
+    expect(shell.getState()).toMatchObject({
+      retainedMerge: { id: inspection.id },
+      retainedMergeError: undefined,
+    })
+    expect(shell.dismissRetainedMerge(current!)).toBe(true)
+    shell.dispose()
+  })
+
+  it('does not disturb a pending inspection for a pre-cancelled request', async () => {
+    const { shell, coordinator, inspection } = conflictShell()
+    const pendingInspection = deferred<typeof inspection>()
+    coordinator.inspectMerge.mockReturnValueOnce(pendingInspection.promise)
+    await shell.restore()
+    const pending = shell.inspectRetainedMerge()
+    const cancellation = new AbortController()
+    cancellation.abort()
+    expect(await shell.inspectRetainedMerge(cancellation.signal)).toBeNull()
+    expect(shell.getState().retainedMergeLoading).toBe(true)
+    pendingInspection.resolve(inspection)
+    expect(await pending).toEqual(inspection)
+    shell.dispose()
+  })
+
   it('keeps admitted review owned while dismissal blocks its late result', async () => {
     const { shell, coordinator, publish } = conflictShell()
     const review = deferred<{
