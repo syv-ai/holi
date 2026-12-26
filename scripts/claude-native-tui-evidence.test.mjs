@@ -449,7 +449,7 @@ test('accepts growing short prefixes only with exact lengths, encoding and diges
   }
 
   for (const prefix of [
-    { prefixBase64: snapshots[1].prefixBase64 + '\n' },
+    { prefixBase64: snapshots[1].prefixBase64.slice(0, -1) },
     { prefixBase64: snapshots[0].prefixBase64, prefixSha256: snapshots[0].prefixSha256 },
     { prefixSha256: '0'.repeat(64) },
   ]) {
