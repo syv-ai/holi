@@ -413,7 +413,7 @@ test('invalid opt-in fixture fails before binding', async () => {
   )
 })
 
-function sendResume(port, { path = '/v1/responses', method = 'POST', body = {} } = {}) {
+function sendResume(port, { path = '/v1/responses', method = 'POST', body = {}, headers } = {}) {
   const text = JSON.stringify(body)
   return new Promise((resolve, reject) => {
     const req = request(
@@ -422,7 +422,7 @@ function sendResume(port, { path = '/v1/responses', method = 'POST', body = {} }
         port,
         path,
         method,
-        headers: { 'content-length': Buffer.byteLength(text) },
+        headers: { 'content-length': Buffer.byteLength(text), ...headers },
       },
       (res) => {
         let data = ''
@@ -1078,6 +1078,23 @@ test('Claude accepts native text blocks and top-level system context without ext
   }
 })
 
+test('unsupported HTTP expectations count as consent traffic without admitting a turn', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0 })
+  try {
+    const result = await sendResume(transport.port, {
+      path: '/v1/messages?token=private-marker',
+      headers: { Expect: 'private-marker' },
+    })
+    assert.equal(result.status, 417)
+    assert.equal(transport.requests.length, 1)
+    assert.equal(transport.requests[0].path, '/v1/messages')
+    assert.equal(transport.requests[0].admitted, false)
+    assert(!JSON.stringify(transport.requests).includes('private-marker'))
+  } finally {
+    await transport.close()
+  }
+})
+
 test('Claude refuses invalid and oversized traffic without consuming the turn or retaining raw input', async () => {
   const transport = await prepareProductionModelTransport({
     port: 0,
@@ -1090,6 +1107,13 @@ test('Claude refuses invalid and oversized traffic without consuming the turn or
     messages: [{ role: 'user', content: 'allowed' }],
   }
   try {
+    const rejected = await sendResume(transport.port, {
+      path: '/v1/messages',
+      headers: { Expect: 'unsupported' },
+      body,
+    })
+    assert.equal(rejected.status, 417)
+    assert.equal(transport.completedCount, 0)
     for (const options of [
       { method: 'PUT', path: '/v1/messages', body },
       { path: '/v1/chat/completions', body },
