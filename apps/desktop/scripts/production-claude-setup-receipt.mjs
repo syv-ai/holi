@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 
-export function validateProductionClaudeSetupReceipt(setup, request) {
+export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) {
   if (
     setup?.error ||
     setup?.status !== 0 ||
@@ -19,7 +19,15 @@ export function validateProductionClaudeSetupReceipt(setup, request) {
     throw new Error('Claude native consent setup returned an invalid receipt')
   }
   if (
-    consent?.outcome !== 'complete' ||
+    !Number.isInteger(pausedPid) ||
+    pausedPid <= 1 ||
+    pausedPid > 0x7fffffff ||
+    setup.policy !== pausedPid ||
+    !Number.isInteger(request.port) ||
+    request.port < 1 ||
+    request.port > 65535 ||
+    consent?.endpoint !== `http://127.0.0.1:${request.port}` ||
+    consent.outcome !== 'complete' ||
     consent.consentTraffic !== 'none' ||
     consent.consentRequestCount !== 0 ||
     !Array.isArray(consent.receipts) ||
