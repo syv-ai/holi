@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import type { KeptEdit } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import { Frame, FramePanel } from '@/components/ui/frame'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -53,32 +53,37 @@ export function Row({
   )
 }
 
+const linesOf = (text: string): string[] =>
+  text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '')
+
 export function LinesField({
   label,
-  value,
+  text,
   placeholder,
   onSave,
+  onUndone,
 }: {
   label: string
-  value: readonly string[]
+  text: KeptEdit<string>
   placeholder: string
   onSave: (lines: string[]) => void
+  onUndone: () => void
 }): React.JSX.Element {
-  const [text, setText] = useState(value.join('\n'))
-  useEffect(() => setText(value.join('\n')), [value])
   return (
     <Textarea
       aria-label={label}
       className="min-h-20 font-mono text-xs"
       placeholder={placeholder}
-      value={text}
-      onChange={(e) => setText(e.target.value)}
+      value={text.value}
+      onChange={(e) => text.set(e.target.value)}
       onBlur={() => {
-        const lines = text
-          .split('\n')
-          .map((l) => l.trim())
-          .filter((l) => l !== '')
-        if (lines.join('\n') !== value.join('\n')) onSave(lines)
+        const lines = linesOf(text.value)
+        text.set(lines.join('\n'))
+        if (lines.join('\n') === text.stored) onUndone()
+        else onSave(lines)
       }}
     />
   )

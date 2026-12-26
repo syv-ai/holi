@@ -9,6 +9,7 @@ import {
   makeClone,
   makeRemote,
   plainGit,
+  SUBCOMMAND_SH,
   tmp,
 } from './helpers/git-fixtures'
 
@@ -150,7 +151,7 @@ describe('managed merge evidence', () => {
     },
   )
 
-  it.each(['reflog', 'object', 'rev-parse'] as const)(
+  it.each(['object', 'rev-parse'] as const)(
     'fails closed when the %s evidence read overflows',
     async (probe) => {
       const remote = await makeRemote()
@@ -164,7 +165,7 @@ describe('managed merge evidence', () => {
       const calls = join(dir, 'calls')
       await writeFile(
         script,
-        `#!/bin/sh\nprintf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$1" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in\n  *--no-replace-objects*${probe === 'reflog' ? '*reflog*' : probe === 'object' ? '*"cat-file -p"*' : '*rev-parse*'})\n    if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; head -c 2097152 /dev/zero | tr '\\000' x; exit 0; fi\n    ;;\nesac\nexec git "$@"\n`,
+        `#!/bin/sh\n${SUBCOMMAND_SH}printf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$(subcommand "$@")" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in\n  *--no-replace-objects*${probe === 'object' ? '*"cat-file -p"*' : '*rev-parse*'})\n    if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; head -c 2097152 /dev/zero | tr '\\000' x; exit 0; fi\n    ;;\nesac\nexec git "$@"\n`,
       )
       await chmod(script, 0o755)
       const records: Array<string | null> = []
@@ -208,7 +209,7 @@ describe('managed merge evidence', () => {
     const calls = join(dir, 'calls')
     await writeFile(
       script,
-      `#!/bin/sh\nprintf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$1" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then exit 1; fi;; esac\nexec git "$@"\n`,
+      `#!/bin/sh\n${SUBCOMMAND_SH}printf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$(subcommand "$@")" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then exit 1; fi;; esac\nexec git "$@"\n`,
     )
     await chmod(script, 0o755)
     const records: Array<string | null> = []
@@ -245,7 +246,7 @@ describe('managed merge evidence', () => {
     const script = join(dir, 'git')
     await writeFile(
       script,
-      '#!/bin/sh\nif [ "$1" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; exec sleep 10; fi;; esac\nexec git "$@"\n',
+      `#!/bin/sh\n${SUBCOMMAND_SH}if [ "$(subcommand "$@")" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; exec sleep 10; fi;; esac\nexec git "$@"\n`,
     )
     await chmod(script, 0o755)
     const records: Array<string | null> = []

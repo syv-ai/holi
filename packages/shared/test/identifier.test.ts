@@ -3,6 +3,7 @@ import {
   isWholeIdentifier,
   quoteExactIdentifier,
   quoteIdentifier,
+  shownLines,
   showsNothing,
 } from '../src/untrusted'
 
@@ -93,4 +94,45 @@ describe('isWholeIdentifier', () => {
     ])
       expect(isWholeIdentifier(id)).toBe(false)
   })
+})
+
+describe('shownLines', () => {
+  it.each([
+    ['line breaks and tabs', 'a\n\tb', 'a\n\tb'],
+    ['other line endings as line breaks', 'a\r\nb\rc\u2028d', 'a\nb\nc\nd'],
+    [
+      'whole emoji',
+      '\u{1f468}\u200d\u{1f469} \u2764\ufe0f',
+      '\u{1f468}\u200d\u{1f469} \u2764\ufe0f',
+    ],
+    [
+      'the words of coloured output',
+      '\x1b[1;31mred\x1b[0m \x1b]8;;https://syv.ai\x07link\x1b]8;;\x07\x1b(B',
+      'red link',
+    ],
+    ['one direction mark of a run', '\u200f\u200e\u200ea', '\u200ea'],
+    ['nothing that does not show', 'a\u200d\u202eb\ufe0f\u034f\u{e0041}\ud800c\u0000', 'abc'],
+  ])('keeps %s', (_what, text, shown) => {
+    expect(shownLines(text)).toBe(shown)
+  })
+
+  it.each([
+    ['Persian', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645'],
+    ['a Persian ending on a Latin word', 'PDF\u200c\u0647\u0627'],
+    ['Hindi', '\u0915\u094d\u200d\u0937'],
+    ['Sinhala', '\u0dc1\u0dca\u200d\u0dbb\u0dd3'],
+    ['an Arabic verse sign', '\u06dd\u0661'],
+    ['direction marks', '\u200fabc \u05d0 C++\u200e'],
+    ['the flag of England', '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}'],
+    ['a keycap', '1\ufe0f\u20e3'],
+  ])('leaves %s as it was', (_what, text) => {
+    expect(shownLines(text)).toBe(text)
+  })
+
+  it.each(['\u2800\u2800 \n', '\u{1d159}', '\u{16fe4}', '\u200e\u200f', '\x1b[0m'])(
+    'is empty for %j, which only looks blank',
+    (text) => {
+      expect(shownLines(text)).toBe('')
+    },
+  )
 })

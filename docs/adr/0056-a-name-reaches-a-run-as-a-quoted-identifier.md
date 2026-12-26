@@ -117,10 +117,13 @@ Not changed here:
 
 - The router tells a run a document's path cut to its budget, so a changed file whose path
   is longer does not exist as told.
+  Changed since: the router cuts no name. It names at most five causes, leaves out a whole
+  cause that would take the line past 800 characters, and counts the ones it left out.
 - A Holi's send puts the document's path in its first turn as `Work on <path>.`, unquoted,
   and the path is taken from the UI door without `vaultRelPath`.
   [ADR 0066](0066-a-document-sent-to-a-holi-is-a-file-in-the-vault.md) changes that.
 
 Changed since, and described in `docs/architecture.md`: `holi schedules list` writes each
 schedule's slug, `name` and error quoted and on one line, and the error for a schedule file
-without `.local.` writes the file's name by this rule.
+without `.local.` writes the file's name by this rule. An automation's
+page shows its file's path as well as its `name`.
