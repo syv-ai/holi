@@ -89,17 +89,6 @@ export function assertClaudeBackgroundIdentity(report) {
     !owners.some((owner) => owner?.pid === resumed.pid)
   )
     throw new Error('Native Claude conversation or job/worker ownership proof is incomplete')
-  const submissions = observations.filter(
-    (entry) => entry?.event === 'UserPromptSubmit' && entry.prompt === 'HOLI_942_OWNED_INPUT',
-  )
-  if (
-    submissions.length === 0 ||
-    submissions.some(
-      (entry) =>
-        entry.pid !== worker.pid || entry.job !== job || entry.sessionId !== conversationId,
-    )
-  )
-    throw new Error('Native Claude input ownership proof is missing or contradictory')
   const owner = report.owners?.[0]
   const diagnostics = owner?.diagnostics
   if (
@@ -147,6 +136,17 @@ export function assertClaudeBackgroundIdentity(report) {
   )
     throw new Error('Claude hook history changed at cleanup')
   assertHookWorkers(diagnostics.identities, diagnostics.workers)
+  const isMarker = (entry) =>
+    entry.event === 'UserPromptSubmit' && entry.prompt === 'HOLI_942_OWNED_INPUT'
+  if (
+    !observations.some(isMarker) ||
+    diagnostics.identities.some(
+      (entry) =>
+        isMarker(entry) &&
+        (entry.pid !== worker.pid || entry.job !== job || entry.sessionId !== conversationId),
+    )
+  )
+    throw new Error('Native Claude input ownership proof is missing or contradictory')
   for (const generation of observed) {
     if (!final.has(generation)) throw new Error('Missing Claude worker generation at cleanup')
   }

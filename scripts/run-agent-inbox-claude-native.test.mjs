@@ -369,6 +369,12 @@ test('requires the exact Claude input marker in a prompt submission', () => {
   assert.throws(() => assertClaudeBackgroundIdentity(evidence))
 })
 
+test('a marker first seen at cleanup cannot prove the original Claude input', () => {
+  const evidence = report()
+  evidence.context.identities = evidence.context.identities.slice(0, -1)
+  assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+})
+
 test('only the original Claude worker, job and conversation may receive the marker', () => {
   for (const mismatch of [
     { pid: 4322 },
@@ -377,10 +383,17 @@ test('only the original Claude worker, job and conversation may receive the mark
   ]) {
     const evidence = report()
     const observations = evidence.context.identities
-    const other = { ...observations.at(-1), ...mismatch }
+    const marker = observations.at(-1)
+    const other = { ...marker, ...mismatch }
     observations.push({ ...other, prompt: 'control' })
     assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+    const diagnostics = evidence.owners[0].diagnostics
+    diagnostics.identities = [...observations, { ...marker }, { ...other, prompt: 'late control' }]
+    assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+    diagnostics.identities.push(other)
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
     observations.push(other)
+    diagnostics.identities = observations
     assert.throws(() => assertClaudeBackgroundIdentity(evidence))
   }
 })
