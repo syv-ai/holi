@@ -138,6 +138,7 @@ for (const vault of ['alpha', 'beta']) {
     inputs[0].outputOffset = 4
     inputs[1].outputOffset = 7
     inputs[2].outputOffset = 12
+    inputs[3].outputOffset = 19
     const validate = () =>
       validateProductionClaudeSetupReceipt(
         { ...setup, stdout: JSON.stringify(receipt) },
@@ -150,6 +151,11 @@ for (const vault of ['alpha', 'beta']) {
       assert.throws(validate, /receipt was not valid/)
       input.outputOffset++
     }
+    inputs[3].outputOffset = 18
+    assert.throws(validate, /receipt was not valid/)
+    inputs[2].outputOffset = 19
+    inputs[3].outputOffset = 19
+    assert.doesNotThrow(validate)
   })
 }
 
