@@ -196,13 +196,18 @@ test('rejects missing stages, changed ownership, writes, account, or URL evidenc
   assert.throws(() => validateAccountTransitionReceipts(matrix().slice(1)))
 })
 
-const interruptionReceipt = (path, theme, contextIndex) => {
+const interruptionReceipt = (
+  path,
+  theme,
+  contextIndex,
+  terminalId = `terminal-${contextIndex}`,
+) => {
   const owner = {
     account: 'isolated-native-fixture',
     remote: 'fixture/codex-links',
     provider: 'codex',
     sessionId: 'session',
-    terminalId: 'terminal',
+    terminalId,
   }
   const threadId = `native-thread-${contextIndex}`
   const pid = 123 + contextIndex
@@ -223,8 +228,8 @@ const interruptionReceipt = (path, theme, contextIndex) => {
       'Reply with a short fixture acknowledgement.',
     ],
   }
-  const baseline = [{ id: 'terminal', data: 'prompt' }]
-  const interruptedWrites = [...baseline, { id: 'terminal', data: '\u001b' }]
+  const baseline = [{ id: terminalId, data: 'prompt' }]
+  const interruptedWrites = [...baseline, { id: terminalId, data: '\u001b' }]
   const stage = (stream, requestCount, writes, recognized) => ({
     owner: structuredClone(owner),
     native: structuredClone(native),
@@ -258,7 +263,7 @@ const interruptionReceipt = (path, theme, contextIndex) => {
       ...stage(
         { ordinal: 2, started: true, closed: true, completed: true },
         2,
-        [...interruptedWrites, { id: 'terminal', data: `Recovery ${path}-${theme}\r` }],
+        [...interruptedWrites, { id: terminalId, data: `Recovery ${path}-${theme}\r` }],
         ['https://example.invalid/fixture', 'Allow this tool? Yes No. command example'],
       ),
       prompt: `Recovery ${path}-${theme}`,
@@ -270,7 +275,7 @@ const interruptionReceipt = (path, theme, contextIndex) => {
       trusted: true,
       modifiers: { alt: false, ctrl: false, meta: false, shift: false },
       target: 'terminal',
-      terminalId: 'terminal',
+      terminalId,
     },
   }
 }
@@ -284,6 +289,15 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   const receipts = interruptionMatrix().reverse()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
+
+for (const padded of [false, true]) {
+  test(`rejects a ${padded ? 'padded' : 'matching'} terminal ID reused across fresh Codex interruption cases`, () => {
+    const receipts = interruptionMatrix()
+    const id = receipts[0].held.owner.terminalId
+    receipts[3] = interruptionReceipt('agents', 'dark', 3, padded ? ` ${id} ` : id)
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  })
+}
 
 test('rejects a user thread reused across fresh Codex interruption cases', () => {
   const receipts = interruptionMatrix()
