@@ -177,9 +177,12 @@ and integrates in that queue operation; a failed fetch cannot apply an older tra
 ref. Network credentials are resolved lazily. Typing and confirmed retention remain
 synchronous during native commit, integration and publication; results report whether
 newer work remains pending. Clean projection records are not replayed, and unresolved
-settings, publication or relocation state refuses the operation. Offline operations
-never access credentials or network; publication uses the existing bounded non-fast-
-forward recovery and stops at retained conflicts without acknowledgment or completion.
+settings, publication or relocation state refuses the operation. Cold resolution records
+are reconciled against native merge evidence before relocation; an active merge still
+blocks the move, and unsaved resolution text is retained rather than replayed. Offline
+operations never access credentials or network; publication uses the existing bounded
+non-fast-forward recovery and stops at retained conflicts without acknowledgment or
+completion.
 `sync(metadata, { signal })` holds the same queue across checkpoint, fetch, integration,
 managed publication and a final working-copy status observation. It stops before push
 when integration reports a retained merge. Its outcome applies only to the fetched
@@ -200,12 +203,15 @@ Edits during an admitted native action remain separate from the approved work.
 The production shell delegates to the checked managed working copy, which supplies
 retained conflict evidence without flushing drafts or committing changes. Its
 `openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
-base, ours and theirs stages are present, same-path regular text and the working bytes
-match ours. It checks each immutable stage and the exact working bytes before
-creating a handle. These records use the existing version-3 settings key and candidate
-publication protocol while leaving body-projection records unchanged. Resolution saves
-retain BOM and newline projection evidence, reject NUL or invalid UTF-8, and recheck the
-merge identity before publishing. Changing draft modes retires the previous editor
+base, ours and theirs stages are present and same-path regular text, and working bytes
+match ours or an exactly verified body publication. It checks each immutable stage and
+working bytes before creating a handle. A body record is accepted over ours only
+when its saved source, revision and exact body projection still match; arbitrary external
+changes remain refused.
+These records use the existing version-3 settings key and candidate publication protocol.
+Conversion preserves a matching body projection through settlement and restart. Resolution
+saves retain BOM and newline projection evidence, reject NUL or invalid UTF-8, and recheck
+the merge identity before publishing. Changing draft modes retires the previous editor
 instead of forwarding edits. `prepareResolution(mergeId)` converts body drafts on
 conflict paths into complete-source records without losing their frontmatter, then
 strictly publishes live and cold drafts through the same checkpoint preparation queue.

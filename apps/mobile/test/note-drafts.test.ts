@@ -2063,6 +2063,135 @@ it('completes an acknowledged native merge after coordinator restart', async () 
   expect(completed).toBe(true)
 })
 
+it('recognizes a verified body publication when reopening a retained resolution', async () => {
+  const f = await resolutionFixture()
+  const drafts = f.create()
+  const body = await drafts.open('note.md')
+  body.change('published body edit')
+  await body.flush()
+  const restarted = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => f.inspection,
+    readMergeSide: async (_id, _path, side) => ({
+      present: true,
+      ...f.inspection.conflicts[0]![side],
+      bytes: utf8Encode(side === 'ours' ? '# Note\noriginal\n' : 'side'),
+    }),
+    captureMergeResult: async () => ({
+      'note.md': { oid: '1'.repeat(40), mode: 0o100644 },
+    }),
+  })
+  const resolution = await restarted.openResolution(mergeId, 'note.md')
+  expect(resolution.getState().currentLFBody).toBe('published body edit')
+  await expect(restarted.reviewMerge(mergeId)).resolves.toMatchObject({ mergeId, omissions: [] })
+  expect(await f.read()).toBe('published body edit')
+})
+
+it('keeps newer typing when converting a previously autosaved body', async () => {
+  const f = await resolutionFixture()
+  const drafts = f.create()
+  const body = await drafts.open('note.md')
+  body.change('autosaved')
+  await body.flush()
+  body.change('newer typing')
+  const resolution = await drafts.openResolution(mergeId, 'note.md')
+  expect(resolution.getState().currentLFBody).toBe('newer typing')
+  expect(await f.read()).toBe('autosaved')
+})
+
+it('ignores a stale clean body when the working file is exactly ours', async () => {
+  const f = await resolutionFixture()
+  const body = await f.create().open('note.md')
+  body.change('older saved body')
+  await body.flush()
+  const saved = await f.storage.read('note.md')
+  const ours = '# Note\noriginal\n'
+  await f.storage.save('note.md', utf8Encode(ours), saved.revision)
+  const resolution = await f.create().openResolution(mergeId, 'note.md')
+  expect(resolution.getState().currentLFBody).toBe(ours)
+})
+
+it('does not accept an external source over a retained body publication', async () => {
+  const f = await resolutionFixture()
+  const body = await f.create().open('note.md')
+  body.change('published body edit')
+  await body.flush()
+  const saved = await f.storage.read('note.md')
+  await f.storage.save('note.md', utf8Encode('external replacement'), saved.revision)
+  await expect(f.create().openResolution(mergeId, 'note.md')).rejects.toThrow(
+    'Working source no longer matches ours',
+  )
+})
+
+it('preserves a clean body projection through merge settlement and restart', async () => {
+  const source = 'ordinary body'
+  const f = await resolutionFixture(source)
+  const body = await f.create().open('note.md')
+  const typed = '---\ntitle: body text\n---\nparagraph'
+  body.change(typed)
+  await body.flush()
+  let active = true
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => (active ? f.inspection : null),
+    readMergeSide: async (_id, _path, side) => ({
+      present: true,
+      ...f.inspection.conflicts[0]![side],
+      bytes: utf8Encode(side === 'ours' ? source : 'side'),
+    }),
+    abortMerge: async () => {
+      active = false
+    },
+  })
+  await drafts.openResolution(mergeId, 'note.md')
+  await drafts.abortMerge(mergeId)
+  const reopened = await f.create().open('note.md')
+  expect(reopened.getState().currentLFBody).toBe(typed)
+})
+
+it('reconciles cold settled resolution records before relocating another note', async () => {
+  const f = await resolutionFixture()
+  await f.storage.create('other.md', utf8Encode('other note'))
+  let active = true
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => (active ? f.inspection : null),
+    readMergeSide: async (_id, _path, side) => ({
+      present: true,
+      ...f.inspection.conflicts[0]![side],
+      bytes: utf8Encode(side === 'ours' ? '# Note\noriginal\n' : 'side'),
+    }),
+  })
+  const resolution = await drafts.openResolution(mergeId, 'note.md')
+  resolution.change('unpublished resolution text')
+  active = false
+  const cold = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => (active ? f.inspection : null),
+  })
+  await expect(cold.move('other.md', 'renamed.md')).resolves.toMatchObject({
+    path: 'renamed.md',
+  })
+  expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\noriginal\n')
+  const recovered = await cold.open('note.md')
+  expect(recovered.getState()).toMatchObject({
+    currentLFBody: '# Note\noriginal\n',
+    recoveredLFBodies: ['unpublished resolution text'],
+  })
+})
+
 it('propagates merge-side refusal without flushing or changing a retained draft', async () => {
   const f = await fixture()
   const drafts = createNoteDrafts({
