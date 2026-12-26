@@ -184,20 +184,22 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
         const receipt = await tui
           .close()
           .catch((closeError: unknown) => ({ cleanupError: String(closeError) }))
-        await writeFile(
-          join(evidence, `${label}-transcript.base64`),
-          Buffer.from(tui.output).toString('base64'),
-          { mode: 0o600 },
-        )
-        await writeFile(
-          join(evidence, `${label}-failed.json`),
-          JSON.stringify(
-            { label, decisions, inputs, ownership: receipt, error: String(error) },
-            null,
-            2,
+        await Promise.allSettled([
+          writeFile(
+            join(evidence, `${label}-transcript.base64`),
+            Buffer.from(tui.output).toString('base64'),
+            { mode: 0o600 },
           ),
-          { mode: 0o600 },
-        )
+          writeFile(
+            join(evidence, `${label}-failed.json`),
+            JSON.stringify(
+              { label, decisions, inputs, ownership: receipt, error: String(error) },
+              null,
+              2,
+            ),
+            { mode: 0o600 },
+          ),
+        ])
         throw error
       }
     }
