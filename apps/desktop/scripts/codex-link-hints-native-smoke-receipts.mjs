@@ -212,23 +212,31 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     seen.add(key)
   }
   if (seen.size !== expected.size) throw new Error('Missing active-response interruption receipt')
-  const launches = receipts
-    .map(({ held }) => held)
-    .sort((a, b) => a.launch.contextIndex - b.launch.contextIndex)
-  const first = launches[0]
+  const ordered = [...receipts].sort(
+    (a, b) => a.held.launch.contextIndex - b.held.launch.contextIndex,
+  )
+  const first = ordered[0].held
   const priorContexts = first.launch.contextIndex
   const priorLaunches = first.launchCount - 1
   if (
     priorLaunches < priorContexts ||
     (priorContexts === 0 && priorLaunches !== 0) ||
-    launches.some(
-      ({ launch, launchCount }, i) =>
+    ordered.some(
+      ({ held: { launch, launchCount } }, i) =>
         launch.argv[2] !== first.launch.argv[2] ||
         launch.contextIndex !== priorContexts + i ||
         launchCount !== first.launchCount + i,
     )
   )
     throw new Error('Inconsistent Codex interruption launch history')
+  for (let i = 1; i < ordered.length; i++) {
+    const previous = ordered[i - 1].recovery
+    const current = ordered[i].held
+    for (const field of ['writes', 'opened']) {
+      if (!sameJson(previous[field], current[field].slice(0, previous[field].length)))
+        throw new Error('Inconsistent Codex interruption history: ' + field)
+    }
+  }
   return receipts
 }
 

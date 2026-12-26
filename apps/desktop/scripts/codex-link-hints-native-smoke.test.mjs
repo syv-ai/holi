@@ -200,6 +200,7 @@ const interruptionReceipt = (
   path,
   theme,
   contextIndex,
+  previous,
   terminalId = `terminal-${contextIndex}`,
 ) => {
   const owner = {
@@ -228,7 +229,7 @@ const interruptionReceipt = (
       'Reply with a short fixture acknowledgement.',
     ],
   }
-  const baseline = [{ id: terminalId, data: 'prompt' }]
+  const baseline = [...(previous?.writes ?? []), { id: terminalId, data: 'prompt' }]
   const interruptedWrites = [...baseline, { id: terminalId, data: '\u001b' }]
   const stage = (stream, requestCount, writes, recognized) => ({
     owner: structuredClone(owner),
@@ -243,8 +244,8 @@ const interruptionReceipt = (
       { index: 2, source: 'thread_title', threadId: 'title-thread' },
       ...(requestCount === 2 ? [{ index: 3, source: 'user', threadId }] : []),
     ],
-    opened: [],
-    writes,
+    opened: [...(previous?.opened ?? []), `https://example.invalid/${contextIndex}`],
+    writes: structuredClone(writes),
     recognized,
   })
   return {
@@ -280,10 +281,30 @@ const interruptionReceipt = (
   }
 }
 
-const interruptionMatrix = () =>
-  ['surface', 'agents'].flatMap((path, i) =>
-    ['light', 'dark'].map((theme, j) => interruptionReceipt(path, theme, i * 2 + j)),
-  )
+const interruptionMatrix = () => {
+  const receipts = []
+  for (const path of ['surface', 'agents']) {
+    for (const theme of ['light', 'dark']) {
+      receipts.push(interruptionReceipt(path, theme, receipts.length, receipts.at(-1)?.recovery))
+    }
+  }
+  return receipts
+}
+
+for (const field of ['writes', 'opened']) {
+  for (const change of ['truncate', 'replace']) {
+    test(`rejects Codex cases that ${change} earlier ${field} history`, () => {
+      const receipts = interruptionMatrix()
+      const { held, interrupted, recovery } = receipts[3]
+      for (const stage of [held, interrupted, recovery]) {
+        if (change === 'truncate') stage[field].splice(0, receipts[2].recovery[field].length)
+        else if (field === 'writes') stage.writes[0].data = 'changed'
+        else stage.opened[0] = 'https://other.invalid'
+      }
+      assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+    })
+  }
+}
 
 test('accepts complete active-response interruption and recovery matrix', () => {
   const receipts = interruptionMatrix().reverse()
@@ -304,7 +325,13 @@ for (const padded of [false, true]) {
   test(`rejects a ${padded ? 'padded' : 'matching'} terminal ID reused across fresh Codex interruption cases`, () => {
     const receipts = interruptionMatrix()
     const id = receipts[0].held.owner.terminalId
-    receipts[3] = interruptionReceipt('agents', 'dark', 3, padded ? ` ${id} ` : id)
+    receipts[3] = interruptionReceipt(
+      'agents',
+      'dark',
+      3,
+      receipts[2].recovery,
+      padded ? ` ${id} ` : id,
+    )
     assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
   })
 }
@@ -548,7 +575,7 @@ test('rejects interruption evidence that could mistake completion or stale recov
       r.escape.modifiers.ctrl = true
     },
     (r) => {
-      r.interrupted.writes[1].data = 'ESC'
+      r.interrupted.writes.at(-1).data = 'ESC'
     },
     (r) => {
       r.recovery.receivedPrompt = `${r.recovery.prompt} stale`
