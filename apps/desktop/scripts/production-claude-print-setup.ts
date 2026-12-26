@@ -175,10 +175,10 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
           inputs,
           ownership: receipt,
         }
+        await writeFile(join(evidence, `${label}-transcript.base64`), transcript, { mode: 0o600 })
         await writeFile(join(evidence, `${label}-consent.json`), JSON.stringify(result, null, 2), {
           mode: 0o600,
         })
-        await writeFile(join(evidence, `${label}-transcript.base64`), transcript, { mode: 0o600 })
         receipts.push(result)
       } catch (error) {
         const receipt = await tui
