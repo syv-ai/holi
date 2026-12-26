@@ -96,7 +96,11 @@ durable publication and cleanup. The app-owned note-draft coordinator retires it
 resolution writers after successful native abort or completion. It preserves newer text as
 recovered content while fencing queued saves; cold open uses the same native lifecycle
 evidence and never replays that text over restored or completed files. A native refusal
-leaves the retained resolution handle and its text intact. See the
+leaves the retained resolution handle and its text intact. The mobile shell also lets
+Settings dismiss the exact inspection it returned, clearing local evidence, side reads,
+review, consent and editor authority without changing the retained merge. Late reads and
+reviews cannot restore dismissed evidence; admitted recovery remains owned until it drains,
+and a later inspection of the same merge is a new selection. See the
 [retained lifecycle](adr/0002-retained-mobile-merge-lifecycle.md) and
 [acknowledged completion](adr/0004-acknowledged-mobile-merge-completion.md) decisions.
 

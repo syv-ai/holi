@@ -829,11 +829,12 @@ describe('mobile shell model', () => {
     expect(coordinator.sync).not.toHaveBeenCalled()
     expect(shell.getState()).toMatchObject({ retainedMerge: undefined, syncStatus: 'unknown' })
   })
-  it.each(['review', 'refresh', 'sync', 'switch', 'abort', 'dispose', 'settings back'])(
+  it.each(['review', 'refresh', 'sync', 'switch', 'abort', 'dispose', 'settings back', 'dismiss'])(
     'retires completion authority on %s',
     async (action) => {
       const { shell, coordinator, completeMerge, inspection, review } = await completionShell()
       expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+      if (action === 'dismiss') shell.dismissRetainedMerge(inspection)
       if (action === 'settings back') {
         shell.showSettings()
         shell.closeSecondary()
@@ -865,6 +866,64 @@ describe('mobile shell model', () => {
     const freshReview = (await shell.reviewRetainedMerge(inspection))!
     await shell.acknowledgeRetainedMerge(freshReview)
     expect(await shell.completeRetainedMerge(freshReview, metadata)).toBe(true)
+  })
+
+  it('dismisses only the current returned inspection and retires its merge evidence', async () => {
+    const { shell, coordinator } = conflictShell()
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    shell.showSettings()
+    expect(shell.dismissRetainedMerge({ ...inspection })).toBe(false)
+    expect(shell.dismissRetainedMerge(inspection)).toBe(true)
+    expect(shell.getState()).toMatchObject({
+      screen: 'settings',
+      retainedMerge: undefined,
+      pendingMergeSide: undefined,
+      retainedMergeSide: undefined,
+      retainedMergeLoading: false,
+      retainedMergeError: undefined,
+    })
+    expect(await shell.reviewRetainedMerge(inspection)).toBeNull()
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+    shell.dispose()
+  })
+
+  it('keeps admitted review owned while dismissal blocks its late result', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    const review = deferred<{
+      mergeId: string
+      entries: Record<string, never>
+      omissions: string[]
+    }>()
+    Object.assign(coordinator, { reviewMerge: () => review.promise })
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    const pending = shell.reviewRetainedMerge(inspection)
+    expect(shell.getState().recoveryRunning).toBe(true)
+    expect(shell.dismissRetainedMerge(inspection)).toBe(true)
+    expect(shell.getState().recoveryRunning).toBe(true)
+    expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+    review.resolve({ mergeId: 'merge-1', entries: {}, omissions: [] })
+    expect(await pending).toBeNull()
+    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ recoveryRunning: false }))
+    shell.dispose()
+  })
+
+  it('does not let a late side read restore a dismissed inspection', async () => {
+    const { shell, coordinator } = conflictShell()
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    const side = deferred<typeof absent>()
+    coordinator.readMergeSide.mockReturnValueOnce(side.promise)
+    const reading = shell.readRetainedMergeSide(inspection, 'prior/note.md', 'base')
+    expect(shell.dismissRetainedMerge(inspection)).toBe(true)
+    side.resolve(content(1, 2))
+    expect(await reading).toBeNull()
+    expect(shell.getState().retainedMergeSide).toBeUndefined()
+    const replacement = await shell.inspectRetainedMerge()
+    expect(shell.dismissRetainedMerge(inspection)).toBe(false)
+    expect(shell.dismissRetainedMerge(replacement!)).toBe(true)
+    shell.dispose()
   })
 
   it('returns the exact coordinator review and requires its current object for acknowledgment', async () => {
@@ -1017,6 +1076,17 @@ describe('mobile shell model', () => {
     editor?.detach()
     expect(() => editor?.change('detached')).toThrow()
     expect(await shell.openRetainedMergeResolution(inspection!, 'elsewhere.md')).toBeNull()
+    shell.dispose()
+  })
+
+  it('retires resolution editor authority when its inspection is dismissed', async () => {
+    const { shell, inspection, open } = await resolutionShell()
+    const editor = (await open())!
+    expect(shell.dismissRetainedMerge(inspection)).toBe(true)
+    expect(() => editor.getState()).toThrow()
+    const replacement = await shell.inspectRetainedMerge()
+    expect(replacement).not.toBeNull()
+    expect(shell.dismissRetainedMerge(replacement!)).toBe(true)
     shell.dispose()
   })
 
