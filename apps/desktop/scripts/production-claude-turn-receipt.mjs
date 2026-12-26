@@ -1,4 +1,47 @@
-import { RESUME_BODY_BYTES } from './production-model-transport.mjs'
+import {
+  MAX_CLAUDE_CONTENT_BLOCKS,
+  MAX_CLAUDE_CONTENT_BLOCK_SAMPLE,
+  MAX_CLAUDE_PROMPT_LENGTH,
+  RESUME_BODY_BYTES,
+} from './production-model-transport.mjs'
+
+function validUserContent(content) {
+  if (!content || typeof content !== 'object') return false
+  if (
+    !Number.isSafeInteger(content.textLength) ||
+    content.textLength < 1 ||
+    content.textLength > MAX_CLAUDE_PROMPT_LENGTH
+  )
+    return false
+  if (content.contentType === 'string')
+    return content.blockCount === null && content.blocks === null
+  if (
+    content.contentType !== 'array' ||
+    !Number.isSafeInteger(content.blockCount) ||
+    content.blockCount < 1 ||
+    content.blockCount > MAX_CLAUDE_CONTENT_BLOCKS ||
+    !Array.isArray(content.blocks)
+  )
+    return false
+  const sampleCount = Math.min(content.blockCount, MAX_CLAUDE_CONTENT_BLOCK_SAMPLE)
+  if (content.blocks.length !== sampleCount) return false
+  let sampledLength = 0
+  for (let index = 0; index < sampleCount; index++) {
+    if (!Object.hasOwn(content.blocks, index)) return false
+    const block = content.blocks[index]
+    if (
+      !block ||
+      block.type !== 'text' ||
+      !Number.isSafeInteger(block.textLength) ||
+      block.textLength < 0
+    )
+      return false
+    sampledLength += block.textLength
+  }
+  return content.blockCount > MAX_CLAUDE_CONTENT_BLOCK_SAMPLE
+    ? sampledLength <= content.textLength
+    : sampledLength === content.textLength
+}
 
 export function hasProductionClaudeTurnReceipt({
   requests,
@@ -40,6 +83,7 @@ export function hasProductionClaudeTurnReceipt({
     userContent.length === 1 &&
     userContent[0]?.exactExpectedPrompt === true &&
     userContent[0].containsExpectedPrompt === true &&
+    validUserContent(userContent[0]) &&
     predicates?.method === true &&
     predicates.path === true &&
     typeof predicates.betaRouteAlias === 'boolean' &&

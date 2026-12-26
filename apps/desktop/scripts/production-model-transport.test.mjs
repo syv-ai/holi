@@ -642,6 +642,13 @@ for (const cancelled of [false, true]) {
       { userContent: [{ ...user, containsExpectedPrompt: false }] },
       { userContent: [{ ...user, exactExpectedPrompt: 1 }] },
       { userContent: [{ ...user, containsExpectedPrompt: undefined }] },
+      { userContent: [{ ...user, textLength: 0 }] },
+      { userContent: [{ ...user, textLength: 4097 }] },
+      { userContent: [{ ...user, textLength: 1.5 }] },
+      { userContent: [{ ...user, contentType: 'object' }] },
+      { userContent: [{ ...user, contentType: 'string', blockCount: 1 }] },
+      { userContent: [{ ...user, contentType: 'array', blockCount: 0, blocks: [] }] },
+      { userContent: [{ ...user, contentType: 'array', blockCount: 1, blocks: [] }] },
     ]) {
       const request = { ...requests[0], claudeRequestShape: { ...claudeRequestShape, ...change } }
       assert.equal(
@@ -698,6 +705,64 @@ for (const cancelled of [false, true]) {
       )
   })
 }
+
+test('Claude receipts preserve split text and the capped text-block sample', async () => {
+  const prompt = 'p'.repeat(65)
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: { provider: 'claude', turns: [{ prompt, reply: 'answer' }] },
+  })
+  try {
+    const response = await sendResume(transport.port, {
+      path: '/v1/messages?beta=true',
+      body: {
+        model: 'fixture',
+        max_tokens: 32,
+        stream: true,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: '' },
+              ...Array.from({ length: 65 }, (_, index) => ({
+                type: 'text',
+                text: index === 64 ? 'p' : index === 0 ? 'p'.repeat(64) : '',
+              })),
+            ],
+          },
+        ],
+      },
+    })
+    assert.equal(response.status, 200)
+    const receipt = {
+      requests: transport.requests,
+      completedCount: transport.completedCount,
+      pendingCompletionCount: transport.pendingCompletionCount,
+      validationOutcome: transport.validationOutcome,
+      cancelled: false,
+    }
+    const [user] = transport.requests[0].claudeRequestShape.userContent
+    assert.equal(user.contentType, 'array')
+    assert.equal(user.textLength, 65)
+    assert.equal(user.blockCount, 66)
+    assert.equal(user.blocks.length, 64)
+    assert.equal(user.blocks[0].textLength, 0)
+    assert.equal(hasProductionClaudeTurnReceipt(receipt), true)
+    const malformed = {
+      ...transport.requests[0],
+      claudeRequestShape: {
+        ...transport.requests[0].claudeRequestShape,
+        userContent: [
+          { ...user, blocks: [{ ...user.blocks[0], textLength: -1 }, ...user.blocks.slice(1)] },
+        ],
+      },
+    }
+    assert.equal(hasProductionClaudeTurnReceipt({ ...receipt, requests: [malformed] }), false)
+    assert.doesNotMatch(JSON.stringify(transport.requests), /p{20}/)
+  } finally {
+    await transport.close()
+  }
+})
 
 test('held Claude duplicate and disconnected clients cannot complete or retain a turn', async () => {
   const transport = await prepareProductionModelTransport({
