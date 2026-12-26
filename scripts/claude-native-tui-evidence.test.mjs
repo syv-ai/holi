@@ -81,6 +81,21 @@ test('admits reordered cleanup through the final allowed listing retry', () => {
   assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
 })
 
+function hookReceipt(pid) {
+  const hook = fixtureReceipt.cleanup.hooks[0]
+  return { ...hook, pid, identity: hook.identity.replace(/^\d+/, String(pid)) }
+}
+
+test('admits one through thirty-two distinct hooks at the PID boundaries', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  fixture.cleanup.hooks = [hookReceipt(0x7fffffff)]
+  for (let count = 1; count <= 32; count++) {
+    assert.equal(admit(captures[0], fixture).admitted, true)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+    fixture.cleanup.hooks.push(hookReceipt(count + 1))
+  }
+})
+
 const invalidFixtures = {
   'only the interactive process': (f) => {
     f.cleanup.processes = f.cleanup.processes.filter((p) => p.label === 'tui')
@@ -250,6 +265,28 @@ const invalidFixtures = {
   },
   'empty hook cleanup': (f) => {
     f.cleanup.hooks = []
+  },
+  'a duplicate hook PID': (f) => {
+    f.cleanup.hooks.push(structuredClone(f.cleanup.hooks[0]))
+  },
+  'more hooks than the producer can record': (f) => {
+    f.cleanup.hooks = Array.from({ length: 33 }, (_, i) => hookReceipt(i + 2))
+  },
+  'a hook using the init PID': (f) => {
+    f.cleanup.hooks[0] = hookReceipt(1)
+  },
+  'a hook PID beyond signed pid_t': (f) => {
+    f.cleanup.hooks[0] = hookReceipt(0x80000000)
+  },
+  'a hook PID matching only the start of another PID': (f) => {
+    f.cleanup.hooks[0] = { ...hookReceipt(123), pid: 12 }
+  },
+  'a bare PID instead of a hook identity': (f) => {
+    const hook = f.cleanup.hooks[0]
+    hook.identity = String(hook.pid)
+  },
+  'multiple process rows for a single hook': (f) => {
+    f.cleanup.hooks[0].identity += '\n' + f.cleanup.hooks[1].identity
   },
   'undrained hook': (f) => {
     f.cleanup.hooks[0].drained = false

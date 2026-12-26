@@ -36,6 +36,21 @@ function validCheckpoint(checkpoint) {
   )
 }
 
+const validPid = (pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff
+
+function validHookCleanup(hooks) {
+  if (!Array.isArray(hooks) || hooks.length === 0 || hooks.length > 32) return false
+  const seen = new Set()
+  for (const hook of hooks) {
+    if (hook?.drained !== true || hook.failure) return false
+    const { pid, identity } = hook
+    if (!validPid(pid) || seen.has(pid) || !nonempty(identity)) return false
+    if (/^(\d+)[ \t]+\S.*$/.exec(identity)?.[1] !== String(pid)) return false
+    seen.add(pid)
+  }
+  return true
+}
+
 function validNativeExit(exit) {
   if (!exit) return false
   const { code, signal } = exit
@@ -104,21 +119,12 @@ function validFixture(fixture) {
         process.started !== false &&
         process.drained === true &&
         !process.failure &&
-        pids.every((pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff) &&
+        pids.every(validPid) &&
         new Set(pids).size === 3 &&
         validNativeExit(process.nativeExit)
       )
     }) ||
-    !Array.isArray(cleanup.hooks) ||
-    cleanup.hooks.length === 0 ||
-    cleanup.hooks.some(
-      (hook) =>
-        !hook ||
-        hook.drained !== true ||
-        hook.failure ||
-        !positive(hook.pid) ||
-        !nonempty(hook.identity),
-    ) ||
+    !validHookCleanup(cleanup.hooks) ||
     fixture.ownership?.currentSession !== null ||
     !Array.isArray(fixture.ownership.targets) ||
     fixture.ownership.targets.length !== 0 ||
