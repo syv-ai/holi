@@ -705,7 +705,11 @@ export async function runProductionAppAcceptance({
           const setup = await pausedInspector.evaluate(
             `(()=>{const {spawnSync}=require('node:child_process');const result=spawnSync(process.execPath,['-e',${JSON.stringify(setupScript)}],{input:${JSON.stringify(JSON.stringify(request))},encoding:'utf8',timeout:90000,maxBuffer:65536,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});return {status:result.status,error:result.error?.code??null,stdout:result.stdout??'',stderr:(result.stderr??'').slice(-4000),policy:process.pid}})()`,
           )
-          receipt.claudeConsent = validateProductionClaudeSetupReceipt(setup, request)
+          receipt.claudeConsent = validateProductionClaudeSetupReceipt(
+            setup,
+            request,
+            proof.process.pid,
+          )
         }
       },
     })
