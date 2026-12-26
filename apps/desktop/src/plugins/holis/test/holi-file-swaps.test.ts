@@ -117,7 +117,7 @@ beforeEach(async () => {
     store: jsonFileStore(join(top, 'holis.json'), parseHolisFile),
     files,
     provider: async () => 'claude',
-    vaultRun: async () => ({ holiCommands: true }),
+    vaultRun: async () => ({ holiCommands: true, beyondRules: 'asks', reports: 'command' }),
     launch: async () => ({ ok: true, sessionId: 'job1' }),
     emit: () => {},
     now: () => today,
