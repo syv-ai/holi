@@ -1,5 +1,5 @@
 import { atom, type createStore } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { trpc } from '@/lib/trpc'
 import {
   activeRemoteAtom,

@@ -1,7 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { EllipsisIcon, XIcon } from 'lucide-react'
 import { useRef } from 'react'
-import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -19,7 +18,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
-import { openTabAtom } from '@/plugin-api'
+import { openTabAtom, toast } from '@/plugin-api'
 import {
   duplicateSessionAtom,
   openConversationTerminalAtom,

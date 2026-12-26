@@ -2,8 +2,7 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { ChevronRight, Copy, Ellipsis, GripVertical, SendHorizontal } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { toast } from 'sonner'
-import { activeRemoteAtom, cn } from '@/plugin-api'
+import { activeRemoteAtom, cn, toast } from '@/plugin-api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -385,7 +384,7 @@ export function GroupSection({
           : await meetingCap['group.separate'](remote, args),
       )
     } catch (e) {
-      toast(
+      toast.error(
         what === 'merge'
           ? `The topics didn’t merge: ${message(e)}`
           : `The topics didn’t separate: ${message(e)}`,

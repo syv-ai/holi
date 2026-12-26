@@ -16,7 +16,7 @@ import {
   type Task,
 } from '@holi/shared'
 import { useAtomValue, useSetAtom } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { Calendar } from '@/components/ui/calendar'
 import {

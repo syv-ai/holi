@@ -1,12 +1,12 @@
 import { shownPathOrNull } from '@holi/shared'
 import { atom } from 'jotai'
-import { toast } from 'sonner'
 import {
   activeRemoteAtom,
   activeVaultSettingsAtom,
   openPathAtom,
   type PluginEventHandler,
   type PluginStore,
+  toast,
 } from '@/plugin-api'
 import { agentCap } from '../agent-cap'
 import { openSessionAtom } from './send'

@@ -5,7 +5,7 @@
  */
 import { forwardRef, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'

@@ -1,6 +1,6 @@
 import { VAULT_SETTING_DEFAULTS, type ResolvedVaultSettings } from '@holi/shared'
 import { createStore } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { expect, it, vi } from 'vitest'
 import { writeColorSchemeAtom } from '../color-scheme'
 import { vaultSettingsAtom } from '../settings'
@@ -15,7 +15,7 @@ const onDisk: ResolvedVaultSettings = {
   warnings: [],
 }
 
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
+vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }))
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     settings: {

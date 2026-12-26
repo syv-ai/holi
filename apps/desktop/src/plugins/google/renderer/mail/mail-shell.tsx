@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
-import { toast } from 'sonner'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import {
   activeRemoteAtom,
@@ -15,6 +14,7 @@ import {
   sessionAtom,
   SidebarPortal,
   useSidebarHosted,
+  toast,
 } from '@/plugin-api'
 import {
   beginMailCatchUp,

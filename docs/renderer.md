@@ -142,7 +142,9 @@ the summary:
   `transition-colors` and `duration-200` values in the ReUI skill and the ReUI MCP instructions.
 - **Data regions** have an empty state with an action, a `Skeleton` loading state and an inline
   error with Retry.
-- **Toasts**: `toast()` from `sonner`; `<Toaster />` from `@/components/ui/sonner`, mounted once.
+- **Toasts**: `toast` from `@/lib/toast` (a plugin: `@/plugin-api`), never from `sonner`;
+  `<Toaster />` from `@/components/ui/sonner`, mounted once. An error and a warning stay until they
+  are closed ([ui-system](ui-system.md)).
 - A ReUI block's markup and classes are kept as published; the contracts deny only what the
   ReUI rule forbids on installed components. `components/ui` is exempt from
   the class-shape rules (`no-restyle`, `no-arbitrary-values`, `no-inline-styles`,

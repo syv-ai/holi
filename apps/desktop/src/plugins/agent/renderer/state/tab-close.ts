@@ -1,5 +1,4 @@
-import { openTabDescriptorsAtom, type PluginStore, type TabDescriptor } from '@/plugin-api'
-import { toast } from 'sonner'
+import { openTabDescriptorsAtom, type PluginStore, type TabDescriptor, toast } from '@/plugin-api'
 import { agentCap } from '../agent-cap'
 import { agentsViewOf } from './agents-view'
 

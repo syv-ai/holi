@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { BufferWriteError } from '@/lib/buffer-registry'
 
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -308,6 +308,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
             description: `${current.message} Resolve the save issue in the editor before closing.`,
             ...(available && destination !== null
               ? {
+                  id: `close:${destination}`,
                   action: {
                     label: owner.tab === undefined ? 'Open file' : 'Open Mail',
                     onClick: () => {

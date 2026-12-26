@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
