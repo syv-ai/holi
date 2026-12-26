@@ -52,12 +52,14 @@ function validHookCleanup(hooks) {
   return true
 }
 
+const darwinJobControlSignals = new Set([17, 18, 19, 21, 22])
+
 function validNativeExit({ label, nativeExit: exit }) {
   if (!exit) return false
   const { code, signal } = exit
   if (label === 'containment' || label === 'version') return code === 0 && signal === null
   return code === null
-    ? positive(signal) && signal <= 31
+    ? positive(signal) && signal <= 31 && !darwinJobControlSignals.has(signal)
     : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
 }
 
