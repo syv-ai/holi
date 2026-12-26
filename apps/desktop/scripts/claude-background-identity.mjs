@@ -1,6 +1,26 @@
 const JOB_ID = /^[0-9a-f]{8}$/
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
+function workerGenerations(entries) {
+  const generations = new Set()
+  for (const entry of entries) {
+    const { pid, started } = entry ?? {}
+    if (
+      !Number.isInteger(pid) ||
+      pid < 2 ||
+      pid > 0x7fffffff ||
+      typeof started !== 'string' ||
+      !started.trim() ||
+      started !== started.trim()
+    )
+      throw new Error('Invalid Claude worker generation')
+    const key = `${pid}:${started}`
+    if (generations.has(key)) throw new Error('Duplicate Claude worker generation')
+    generations.add(key)
+  }
+  return generations
+}
+
 export function assertClaudeBackgroundIdentity(report) {
   const identity = report?.identity
   const job = identity?.nativeJob
@@ -33,19 +53,12 @@ export function assertClaudeBackgroundIdentity(report) {
     ) ||
     !Array.isArray(owners) ||
     !Array.isArray(workers) ||
-    ![worker.pid, resumed.pid].every(
-      (pid) =>
-        Number.isInteger(pid) &&
-        pid >= 2 &&
-        pid <= 0x7fffffff &&
-        owners.some(
-          (owner) =>
-            owner?.pid === pid &&
-            typeof owner.started === 'string' &&
-            owner.started.trim() &&
-            workers.some((entry) => entry?.pid === pid && entry.started === owner.started),
-        ),
-    )
+    !owners.some((owner) => owner?.pid === worker.pid) ||
+    !owners.some((owner) => owner?.pid === resumed.pid)
   )
     throw new Error('Native Claude conversation or job/worker ownership proof is incomplete')
+  const observed = workerGenerations(workers)
+  for (const generation of workerGenerations(owners)) {
+    if (!observed.has(generation)) throw new Error('Missing Claude worker generation')
+  }
 }
