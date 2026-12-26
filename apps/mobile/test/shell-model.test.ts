@@ -719,21 +719,86 @@ describe('mobile shell model', () => {
       vi.fn<() => Promise<import('../app/working-copy').RetainedMergeSideRead>>()
     const coordinator = {
       hasPendingDrafts: () => false,
-      workingCopyStatus: async () => ({ changes: [], merge: null }),
+      workingCopyStatus: async (): Promise<{ changes: []; merge: { id: string } | null }> => ({
+        changes: [],
+        merge: null,
+      }),
       inspectMerge,
       readMergeSide,
-      sync: async () => ({ pending: false }),
+      abortMerge: vi.fn(async () => {}),
+      sync: vi.fn(async () => ({ pending: false })),
     }
     const model = shellFor(memoryStore(), async () => response(async () => deviceReply), {
       syncFor: () =>
         coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
     })
-    return { ...model, inspection, inspectMerge, readMergeSide }
+    return { ...model, inspection, inspectMerge, readMergeSide, coordinator }
   }
 
   const absent = { present: false, bytes: null, mode: null, oid: null } as const
   const content = (...bytes: number[]) =>
     ({ present: true, bytes: new Uint8Array(bytes), mode: 0o100644, oid: 'e'.repeat(40) }) as const
+
+  it('clears the conflict locally and ignores late side reads after abort', async () => {
+    const { shell, coordinator, readMergeSide } = conflictShell()
+    coordinator.workingCopyStatus = async () => ({ changes: [], merge: { id: 'merge-1' } })
+    await shell.restore()
+    const inspected = await shell.inspectRetainedMerge()
+    expect(shell.getState().syncStatus).toBe('conflict')
+    const pending = deferred<typeof absent>()
+    readMergeSide.mockReturnValueOnce(pending.promise)
+    const side = shell.readRetainedMergeSide('note.md', 'theirs')
+    await shell.abortRetainedMerge(inspected!)
+    pending.resolve(absent)
+    expect(await side).toBeNull()
+    expect(coordinator.abortMerge).toHaveBeenCalledWith('merge-1')
+    expect(shell.getState()).toMatchObject({ retainedMerge: undefined, syncStatus: 'unknown' })
+  })
+
+  it('retains recoverable evidence when a confirmed abort is refused', async () => {
+    const { shell, coordinator } = conflictShell()
+    await shell.restore()
+    const inspected = await shell.inspectRetainedMerge()
+    vi.mocked(coordinator.abortMerge).mockRejectedValueOnce(new Error('safe refusal'))
+    await expect(shell.abortRetainedMerge(inspected!)).rejects.toThrow()
+    expect(shell.getState().retainedMerge?.id).toBe('merge-1')
+  })
+
+  it('rejects stale abort confirmations after refresh, A-B-A activation, and disposal', async () => {
+    const { shell, coordinator } = conflictShell()
+    await shell.restore()
+    const refreshed = await shell.inspectRetainedMerge()
+    await shell.inspectRetainedMerge()
+    await shell.abortRetainedMerge(refreshed!)
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+
+    const switched = await shell.inspectRetainedMerge()
+    await shell.openVault({ remote: 'other/repo', branch: 'main' })
+    await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+    await shell.abortRetainedMerge(switched!)
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+
+    const disposedConfirmation = await shell.inspectRetainedMerge()
+    shell.dispose()
+    await shell.abortRetainedMerge(disposedConfirmation!)
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+  })
+
+  it('drains an abort before allowing duplicate aborts or selection changes', async () => {
+    const { shell, coordinator } = conflictShell()
+    await shell.restore()
+    const inspected = await shell.inspectRetainedMerge()
+    const completion = deferred<void>()
+    vi.mocked(coordinator.abortMerge).mockReturnValueOnce(completion.promise)
+    const first = shell.abortRetainedMerge(inspected!)
+    const duplicate = shell.abortRetainedMerge(inspected!)
+    await shell.syncVault()
+    expect(coordinator.sync).not.toHaveBeenCalled()
+    expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+    expect(coordinator.abortMerge).toHaveBeenCalledOnce()
+    completion.resolve()
+    await Promise.all([first, duplicate])
+  })
 
   it('settles inspection across settings observation and rejects a different branch', async () => {
     const { shell, inspection, inspectMerge } = conflictShell()
