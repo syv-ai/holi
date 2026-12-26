@@ -108,7 +108,6 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   let recoveryRunning = false
   let disposed = false
   let currentInspection: RetainedMergeInspection | undefined
-  let currentResolutionEditor: RetainedResolutionEditor | undefined
   let resolutionGeneration = 0
   let currentReview: RetainedMergeReview | undefined
   let acknowledgedReview: { review: RetainedMergeReview; acknowledgmentId: string } | undefined
@@ -187,8 +186,6 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const revokeResolutionEditor = () => {
     resolutionGeneration++
-    currentResolutionEditor?.detach()
-    currentResolutionEditor = undefined
   }
   const invalidateMergeInspection = () => {
     revokeResolutionEditor()
@@ -413,9 +410,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   const openRetainedMergeResolution = async (
     inspection: RetainedMergeInspection,
     path: string,
+    signal?: ShellSignal,
   ): Promise<RetainedResolutionEditor | null> => {
     const coordinator = recoveryFor(inspection)
-    if (!coordinator) return null
+    if (!coordinator || signal?.aborted) return null
     const conflict = state.retainedMerge?.conflicts.find(
       (item) => item.base?.path === path && item.ours?.path === path && item.theirs?.path === path,
     )
@@ -423,27 +421,15 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     revokeResolutionEditor()
     const request = resolutionGeneration
     const mergeId = inspection.id
+    const attached = () => !signal?.aborted && request === resolutionGeneration && !disposed
+    const assertAttached = () => {
+      if (!attached()) throw new Error('Resolution editor is detached')
+    }
     recoveryRunning = true
     try {
       const handle = await coordinator.openResolution(mergeId, path)
-      if (
-        disposed ||
-        request !== resolutionGeneration ||
-        mergeId !== currentInspection?.id ||
-        !currentInspection
-      )
-        return null
-      let attached = true
-      const assertAttached = () => {
-        if (
-          !attached ||
-          disposed ||
-          request !== resolutionGeneration ||
-          currentResolutionEditor !== editor
-        )
-          throw new Error('Resolution editor is detached')
-      }
-      const editor: RetainedResolutionEditor = {
+      if (!attached() || mergeId !== currentInspection?.id) return null
+      return {
         getState() {
           assertAttached()
           return handle.getState()
@@ -467,15 +453,9 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
           }
         },
         detach() {
-          attached = false
-          if (currentResolutionEditor === editor) {
-            currentResolutionEditor = undefined
-            resolutionGeneration++
-          }
+          if (attached()) revokeResolutionEditor()
         },
       }
-      currentResolutionEditor = editor
-      return editor
     } finally {
       recoveryRunning = false
       emit()
@@ -517,6 +497,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   const restore = async () => {
     if (switchBusy()) return
     const request = ++restoreGeneration
+    revokeResolutionEditor()
     state = { ...state, vaultLoading: true, vaultError: undefined }
     emit()
     try {
