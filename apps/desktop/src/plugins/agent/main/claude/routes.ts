@@ -61,6 +61,14 @@ export function registerAgentRoutes(
   const undo = [
     turn(true),
     turn(false),
+    server.route('/turn/ask', {
+      body: 'discard',
+      handle(remote, query) {
+        const job = query.get('job') ?? ''
+        if (JOB_ID.test(job)) deps.onAsked?.(remote, job)
+        return EMPTY
+      },
+    }),
     server.route('/session', {
       body: 'text',
       handle(remote, query, body) {

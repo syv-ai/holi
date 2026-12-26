@@ -56,6 +56,7 @@ function setup(
   turnLogFor?: Parameters<typeof createAgentSessions>[0]['turnLogFor'],
   remote = REMOTE,
   takeFirstSpawn = async () => true,
+  waitGraceMs?: number,
 ) {
   let listing: Row[] = initial
   const cli = {
@@ -129,9 +130,12 @@ function setup(
   const pauses: string[] = []
   let watched!: () => void
   const running = new Set<number>()
+  const claude = { installed: true }
+  const syncs = vi.fn(async () => null)
   const vault: AgentVault = {
     remote,
     root,
+    syncUnderHold: syncs,
     head: () => Promise.resolve('base-sha'),
     commitNow: () => Promise.resolve(null),
     pauseSync: (reason: string) => {
@@ -145,6 +149,7 @@ function setup(
     emit: (_remote: string, name: string, payload: unknown) => sent.push([name, payload]),
     provider: {
       id: 'claude',
+      installed: () => claude.installed,
       notInstalled: 'not installed',
       configure: async () => ({ dir: remote === REMOTE ? '/cfg/vault' : '/cfg/other' }),
       terminal: () => ({ bin: '/usr/local/bin/claude', args: [], env: {} }),
@@ -169,11 +174,14 @@ function setup(
     idleRecheckMs: 5,
     idleConfirmMs: 10,
     leaveCapMs: 50,
+    ...(waitGraceMs === undefined ? {} : { waitGraceMs }),
     alive: (pid) => running.has(pid),
     log: () => {},
   })
   return {
     running,
+    claude,
+    syncs,
     sessions,
     vault,
     cli,
@@ -552,6 +560,36 @@ describe('agent sessions', () => {
     await vi.waitFor(() => expect(t.sessions.sessions()[0]?.state).toBe('idle'))
   })
 
+  it('holds sync for a session found waiting, and syncs in steps while it waits', async () => {
+    const t = setup(
+      [row('aaaaaaaa', { status: 'waiting' })],
+      undefined,
+      ROOT,
+      undefined,
+      undefined,
+      REMOTE,
+      undefined,
+      0,
+    )
+    await t.attach()
+    expect(t.pauses).toEqual(['the assistant is working'])
+    await vi.waitFor(() => expect(t.syncs).toHaveBeenCalled())
+    await t.sessions.leave({ stopSessions: false })
+  })
+
+  it('does not reopen a turn on a listing read from before its Stop', async () => {
+    const t = setup([row('aaaaaaaa', { status: 'busy' })])
+    await t.attach()
+    let answer!: (stdout: string) => void
+    t.cli.list.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    const reading = t.sessions.refresh()
+    t.setListing([row('aaaaaaaa', { status: 'idle' })])
+    void t.sessions.noteTurn(REMOTE, 'aaaaaaaa', false)
+    answer(JSON.stringify([row('aaaaaaaa', { status: 'waiting' })]))
+    await reading
+    expect(t.pauses).toHaveLength(1)
+  })
+
   it('takes the turn bracket from the hook, for this vault only', async () => {
     const t = setup([row('aaaaaaaa')])
     await t.attach()
@@ -674,6 +712,97 @@ describe('agent sessions', () => {
     t.setListing([row('aaaaaaaa'), row('bbbbbbbb')])
     await t.sessions.refresh()
     expect(t.sessions.sessions()[1]?.contextPercent).toBeUndefined()
+  })
+
+  describe('stopping the runs of what is being removed', () => {
+    const refusing = async () => ({ ok: false as const, message: 'service is down' })
+    const failed = [{ id: 'aaaaaaaa', message: expect.any(String) }]
+
+    it('stops the live ones, idle too, and reads the others as gone', async () => {
+      const t = setup([row('aaaaaaaa'), row('bbbbbbbb', { pid: undefined }), row('cccccccc')])
+      await t.attach()
+      expect(await t.sessions.stopRuns(['aaaaaaaa', 'bbbbbbbb', 'dddddddd'])).toEqual({
+        stopped: ['aaaaaaaa'],
+        gone: ['bbbbbbbb', 'dddddddd'],
+        failed: [],
+      })
+      expect(t.cli.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['ever', 'now'])('says nothing is gone when no listing is read %s', async (when) => {
+      const t = setup([row('aaaaaaaa', { pid: undefined })])
+      if (when === 'now') await t.attach()
+      t.cli.list.mockRejectedValue(new Error('no answer'))
+      await t.attach()
+      expect(await t.sessions.goneRuns(['aaaaaaaa'])).toEqual([])
+      expect(await t.sessions.stopRuns(['aaaaaaaa'])).toEqual({ stopped: [], gone: [], failed })
+    })
+
+    it('reads a run from before as gone without Claude Code, not one it started', async () => {
+      const t = setup()
+      t.cli.list.mockRejectedValue(new Error('no answer'))
+      await t.attach()
+      await t.sessions.launch({ name: 'Digest', prompt: 'Read.' })
+      t.claude.installed = false
+      t.cli.stop.mockImplementation(refusing)
+      expect(await t.sessions.stopRuns(['aaaaaaaa', 'launch00'])).toEqual({
+        stopped: [],
+        gone: ['aaaaaaaa'],
+        failed: [{ id: 'launch00', message: expect.any(String) }],
+      })
+    })
+
+    it('stops a run it started that no listing has shown', async () => {
+      const t = setup()
+      t.cli.list.mockRejectedValue(new Error('no answer'))
+      await t.attach()
+      await t.sessions.launch({ name: 'Digest', prompt: 'Read.' })
+      expect(await t.sessions.stopRuns(['launch00'])).toMatchObject({ stopped: ['launch00'] })
+      expect(t.cli.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['a listed process that lives', true, true, false],
+      ['a listed process that has died', false, true, true],
+      ['no listing', false, false, false],
+    ])('goes by %s when the stop fails', async (_, alive, listed, gone) => {
+      const t = setup([row('aaaaaaaa')])
+      await t.attach()
+      if (alive) t.running.add(100)
+      t.cli.stop.mockImplementation(refusing)
+      if (!listed) t.cli.list.mockRejectedValue(new Error('no answer'))
+      expect(await t.sessions.stopRuns(['aaaaaaaa'])).toEqual(
+        gone ? { stopped: [], gone: ['aaaaaaaa'], failed: [] } : { stopped: [], gone: [], failed },
+      )
+    })
+
+    it('reads a run that ended while it was being stopped as gone', async () => {
+      const t = setup([row('aaaaaaaa')])
+      await t.attach()
+      t.running.add(100)
+      t.cli.stop.mockImplementation(async () => {
+        t.setListing([])
+        return refusing()
+      })
+      expect(await t.sessions.stopRuns(['aaaaaaaa'])).toMatchObject({ gone: ['aaaaaaaa'] })
+    })
+
+    it('waits for a stop already under way', async () => {
+      const t = setup([row('aaaaaaaa')])
+      await t.attach()
+      t.running.add(100)
+      const answer = deferred<{ ok: true }>()
+      t.cli.stop.mockImplementation(() => answer.promise)
+      const first = t.sessions.stop('aaaaaaaa')
+      await vi.waitFor(() => expect(t.cli.stop).toHaveBeenCalledTimes(1))
+      const runs = t.sessions.stopRuns(['aaaaaaaa'])
+      const listings = t.cli.list.mock.calls.length
+      await vi.waitFor(() => expect(t.cli.list.mock.calls.length).toBeGreaterThan(listings))
+      answer.resolve({ ok: true })
+      await first
+      expect(await runs).toMatchObject({ failed: [] })
+      expect(t.cli.stop).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('messages a session through the inbox its hook reported, until it stops', async () => {

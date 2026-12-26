@@ -1106,6 +1106,88 @@ describe('ActiveVault — sync', () => {
     )
   })
 
+  const going = new AbortController().signal
+
+  it('syncs once under a hold, and says what the pull brought', async () => {
+    const { active, dir, teammate } = await withTeammate()
+    active.pause('the assistant is working')
+    await writeFile(join(dir, 'mine.md'), 'my note\n', 'utf8')
+    await theyPublish(teammate, 'theirs.md', 'their note\n')
+
+    const came = await active.syncUnderHold(() => true, going)
+
+    const brought = await active.repo.rangeFiles(came!.from, came!.to)
+    expect(brought.map((file) => file.path)).toEqual(['theirs.md'])
+    expect(came!.to).toBe(await active.repo.head())
+    await active.drainSync()
+    await plainGit(teammate, ['pull', '--no-rebase', 'origin', 'main'])
+    expect(await readFile(join(teammate, 'mine.md'), 'utf8')).toBe('my note\n')
+    expect(active.syncState().kind).toBe('paused')
+    await writeFile(join(dir, 'later.md'), 'later\n', 'utf8')
+    expect(await active.commitNow()).toBeNull()
+    expect(await active.syncUnderHold(() => false, going)).toBeNull()
+    expect((await active.repo.status()).dirtyPaths).toEqual(['later.md'])
+  })
+
+  it('leaves a file written while it fetches out of every commit of the round', async () => {
+    const { active, dir, teammate } = await withTeammate()
+    active.pause('the assistant is working')
+    await theyPublish(teammate, 'theirs.md', 'their note\n')
+    const pull = active.repo.pull.bind(active.repo)
+    active.repo.pull = async (options) => {
+      await writeFile(join(dir, 'answered.md'), 'after the yes\n', 'utf8')
+      return pull(options)
+    }
+    const came = await active.syncUnderHold(() => true, going)
+    expect(came!.to).toBe(await active.repo.head())
+    expect((await active.repo.status()).dirtyPaths).toEqual(['answered.md'])
+  })
+
+  it('merges nothing and reports no failure when a round is called off', async () => {
+    const { active, teammate } = await withTeammate()
+    active.pause('the assistant is working')
+    await theyPublish(teammate, 'theirs.md', 'their note\n')
+    const before = await active.repo.head()
+    const stop = new AbortController()
+    const pull = active.repo.pull.bind(active.repo)
+    active.repo.pull = (options) => {
+      const pulling = pull(options)
+      stop.abort()
+      return pulling
+    }
+    expect(await active.syncUnderHold(() => true, stop.signal)).toBeNull()
+    expect(await active.repo.head()).toBe(before)
+    expect(active.syncInfo().lastError).toBeNull()
+  })
+
+  it('does not push once the hold of a round is gone and another pause is on', async () => {
+    const { active, dir } = await withTeammate()
+    active.pause('the assistant is working')
+    await writeFile(join(dir, 'mine.md'), 'my note\n', 'utf8')
+    let held = true
+    const pull = active.repo.pull.bind(active.repo)
+    active.repo.pull = (options) => pull(options).finally(() => (held = false))
+    const push = vi.spyOn(active.repo, 'push')
+    await active.syncUnderHold(() => held, going)
+    await active.drainSync()
+    expect((await active.repo.status()).dirtyPaths).toEqual([])
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('backs out of a conflict met in a round, and shows it when the hold ends', async () => {
+    const { active, dir, teammate } = await withTeammate()
+    active.pause('the assistant is working')
+    await writeFile(join(dir, 'same.md'), 'mine\n', 'utf8')
+    await theyPublish(teammate, 'same.md', 'theirs\n')
+    expect(await active.syncUnderHold(() => true, going)).toBeNull()
+    expect((await active.repo.status()).merging).toBe(false)
+    expect(await readFile(join(dir, 'same.md'), 'utf8')).toBe('mine\n')
+    expect(active.syncState().kind).toBe('paused')
+    active.resume()
+    await active.drainSync()
+    expect(active.syncState().kind).toBe('conflict')
+  })
+
   it('reports a merged pull as history moving for any file', async () => {
     const committed: (string[] | null)[] = []
     const { teammate } = await withTeammate({ pullIntervalMs: 80 }, (paths) =>

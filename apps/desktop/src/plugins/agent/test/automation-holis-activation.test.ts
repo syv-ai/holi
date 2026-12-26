@@ -1,5 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { SETTINGS_LOCAL_FILE } from '@holi/shared'
 import { A, B, rig, adapters, deferred } from './activation-fixture'
 
 import { describe, expect, it, vi } from 'vitest'
@@ -114,6 +115,43 @@ describe('automation and Holi activation contexts', () => {
 })
 
 describe("an automation's Holi run", () => {
+  it.each(['busy', 'idle'])(
+    'is stopped while %s when the Holi is removed, and the automation keeps it as stopped',
+    async (status) => {
+      const { enter, call, roots } = await rig(undefined, undefined, true, {
+        retainedContexts: true,
+      })
+      await enter(A)
+      const scout = (await call(A, 'holis.create', { name: 'Scout' })) as { id: string }
+      const saved = (await call(A, 'schedules.save', {
+        draft: { name: 'Digest', crons: ['0 * * * *'], prompt: 'Read.', allow: [], holi: scout.id },
+      })) as { path: string; fingerprint: string }
+      await call(A, 'schedules.enable', { schedule: saved.path, fingerprint: saved.fingerprint })
+      let rows: unknown[] = []
+      const stopped: string[] = []
+      adapters.run.mockImplementation(async (_bin, args) => {
+        if (args.includes('--bg')) {
+          rows = [{ kind: 'background', id: 'abc12345', cwd: roots[A], pid: process.pid, status }]
+          return 'backgrounded · abc12345 · Digest'
+        }
+        if (args[0] === 'stop') {
+          stopped.push(args[1]!)
+          rows = []
+          return ''
+        }
+        return JSON.stringify(rows)
+      })
+      await call(A, 'schedules.run', { schedule: saved.path })
+      expect(await call(A, 'agent.sessions')).toMatchObject([{ id: 'abc12345' }])
+      await call(A, 'holis.remove', { holi: scout.id })
+      expect(stopped).toEqual(['abc12345'])
+      expect(await call(A, 'holis.list')).toEqual([])
+      expect(await call(A, 'schedules.list')).toMatchObject({
+        schedules: [{ runs: [{ jobId: 'abc12345', stopped: true }] }],
+      })
+    },
+  )
+
   it("is recorded as that Holi's, so it cannot write another Holi's memory", async () => {
     const { enter, call, capabilities, roots } = await rig(undefined, undefined, true, {
       retainedContexts: true,
@@ -161,6 +199,26 @@ describe("an automation's Holi run", () => {
     await expect(remember(other.id)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     expect(await readFile(join(roots[A], other.dir, 'MEMORY.md'), 'utf8')).toBe('')
     await remember(scout.id)
+  })
+})
+
+describe('a broken settings file on this machine', () => {
+  it('keeps an automation approved for Claude Code from running', async () => {
+    const { enter, call, roots } = await rig(undefined, undefined, true)
+    await enter(A)
+    const saved = (await call(A, 'schedules.save', {
+      draft: { name: 'Inbox', crons: ['0 * * * *'], prompt: 'Read notes.', allow: ['Read'] },
+    })) as { path: string; fingerprint: string }
+    await call(A, 'schedules.enable', { schedule: saved.path, fingerprint: saved.fingerprint })
+    const file = join(roots[A], SETTINGS_LOCAL_FILE)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, 'agentProvider: codex\n- half a line: [\n')
+    await expect(call(A, 'schedules.run', { schedule: saved.path })).rejects.toThrow()
+    expect(adapters.run.mock.calls.filter(([, args]) => args.includes('--bg'))).toEqual([])
+    await writeFile(file, 'agentProvider: claude\n')
+    expect(await call(A, 'schedules.run', { schedule: saved.path })).toMatchObject({
+      outcome: 'started',
+    })
   })
 })
 
