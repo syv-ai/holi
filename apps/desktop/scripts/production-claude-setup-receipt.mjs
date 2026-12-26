@@ -2,6 +2,7 @@ import { constants } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
 
 const { SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT } = constants.signals
+const maxExitSignal = process.platform === 'darwin' ? 31 : 64
 const jobControlSignals = new Set([SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT])
 
 const configSlugs = {
@@ -44,7 +45,10 @@ function validOwnedPtyReceipt(ownership, pausedPid) {
     return false
   const { code, signal } = ownership.nativeExit ?? {}
   return code === null
-    ? Number.isInteger(signal) && signal > 0 && signal <= 64 && !jobControlSignals.has(signal)
+    ? Number.isInteger(signal) &&
+        signal > 0 &&
+        signal <= maxExitSignal &&
+        !jobControlSignals.has(signal)
     : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
 }
 
