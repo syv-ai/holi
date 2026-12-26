@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { isNativeSessionId } from './claude-native-session-ownership.mjs'
 
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const stages = ['settled-a', 'owned-b', 'resumed-a']
@@ -26,7 +27,7 @@ function validCheckpoint(checkpoint) {
   return (
     checkpoint &&
     checkpointStages.includes(checkpoint.stage) &&
-    nonempty(checkpoint.sessionId) &&
+    isNativeSessionId(checkpoint.sessionId) &&
     nonempty(checkpoint.terminal) &&
     positive(checkpoint.processId) &&
     Number.isSafeInteger(checkpoint.generation) &&
@@ -167,7 +168,6 @@ function validCapture(receipt) {
     receipt.version === 1 &&
     stages.includes(receipt.stage) &&
     receipt.provider === 'claude-code' &&
-    nonempty(receipt.sessionId) &&
     nonempty(receipt.ptyId) &&
     Number.isSafeInteger(receipt.generation) &&
     receipt.generation >= 0 &&

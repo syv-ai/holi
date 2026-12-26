@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
+export function isNativeSessionId(value) {
+  return typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value)
+}
+
 function processRow(pid) {
   const raw = execFileSync(
     '/bin/ps',
@@ -89,7 +93,7 @@ export function createNativeSessionOwnership({ journalPath, vault, output, exite
         Number(observation.claudePid) !== owned.pid ||
         !ancestry.includes(owned.raw) ||
         native.cwd !== vault ||
-        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(native.session_id ?? '') ||
+        !isNativeSessionId(native.session_id) ||
         !['SessionStart', 'UserPromptSubmit'].includes(native.hook_event_name)
       )
         throw new Error('Hook is not associated with the physically owned terminal')
