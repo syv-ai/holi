@@ -74,6 +74,7 @@ type DraftRecord = {
   body: string
   candidate?: Candidate
   recovered?: string[]
+  resolutionMergeId?: string
 }
 const prefix = 'holi.mobile.note-draft.v2:'
 const keyFor = (remote: string, branch: string, path: VaultRelPath) =>
@@ -84,6 +85,12 @@ const publicMarkdown = (path: string) =>
   !isLocalOnlyPath(path) &&
   !isSecretPath(path) &&
   !isInIgnoredDir(path)
+const resolutionBody = (source: string) => source.replace(/\r\n|\r/g, '\n')
+const resolutionSource = (basis: string, body: string) => {
+  const bom = basis.startsWith('\uFEFF') && !body.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const newline = basis.includes('\r\n') ? '\r\n' : basis.includes('\r') ? '\r' : '\n'
+  return `${bom}${resolutionBody(body).replace(/\n/g, newline)}`
+}
 
 function parseRecord(raw: string, remote: string, branch: string, path: VaultRelPath): DraftRecord {
   const value: unknown = JSON.parse(raw)
@@ -101,10 +108,14 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     'body',
     'candidate',
     'recovered',
+    'resolutionMergeId',
   ]
   if (
     Object.keys(value).some((field) => !fields.includes(field)) ||
-    fields.some((field) => !['candidate', 'recovered'].includes(field) && !(field in value))
+    fields.some(
+      (field) =>
+        !['candidate', 'recovered', 'resolutionMergeId'].includes(field) && !(field in value),
+    )
   )
     throw new Error('Invalid draft record')
   if (
@@ -118,7 +129,9 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     !record.revision ||
     typeof record.savedBody !== 'string' ||
     typeof record.body !== 'string' ||
-    record.body.includes('\r')
+    record.body.includes('\r') ||
+    (record.resolutionMergeId !== undefined &&
+      (typeof record.resolutionMergeId !== 'string' || !record.resolutionMergeId))
   )
     throw new Error('Invalid draft record')
   if (
@@ -127,8 +140,13 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
       record.recovered.some((body) => typeof body !== 'string' || body.includes('\r')))
   )
     throw new Error('Invalid draft record')
-  const projection = markdownBody(record.basis)
-  if (record.savedBody.includes('\r') || projection.replace(record.savedBody) !== record.source)
+  const projection = record.resolutionMergeId ? undefined : markdownBody(record.basis)
+  if (
+    record.savedBody.includes('\r') ||
+    (projection
+      ? projection.replace(record.savedBody) !== record.source
+      : resolutionSource(record.basis, record.savedBody) !== record.source)
+  )
     throw new Error('Invalid draft record')
   if (record.candidate !== undefined) {
     const c = record.candidate
@@ -140,7 +158,9 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
       !c.revision ||
       c.body.includes('\r') ||
       c.revision !== record.revision ||
-      projection.replace(c.body) !== c.source
+      (projection
+        ? projection.replace(c.body) !== c.source
+        : resolutionSource(record.basis, c.body) !== c.source)
     )
       throw new Error('Invalid draft record')
   }
@@ -224,14 +244,17 @@ export function createNoteDrafts(options: {
         for (const listener of callbacks) listener(state)
     }
   }
-  const open = async (pathInput: string): Promise<NoteDraftHandle> => {
+  const open = async (pathInput: string, resolutionMergeId?: string): Promise<NoteDraftHandle> => {
     let path = vaultRelPath(pathInput)
     if (!publicMarkdown(path)) throw new Error(`Not a public Markdown note: ${path}`)
     let key = keyFor(remote, options.branch, path)
     const existing = handles.get(key)
     if (existing) {
       const state = existing.getState()
-      if (state.dirty || state.saving || state.error) return existing
+      if (state.dirty || state.saving || state.error) {
+        if (resolutionMergeId) throw new Error('A retained body draft blocks resolution')
+        return existing
+      }
       handles.delete(key)
     }
     const opening = openings.get(key)
@@ -247,6 +270,16 @@ export function createNoteDrafts(options: {
       if (raw !== undefined) {
         try {
           record = parseRecord(raw, remote, options.branch, path)
+          if (record.resolutionMergeId !== resolutionMergeId) {
+            if (
+              resolutionMergeId &&
+              !record.resolutionMergeId &&
+              record.body === record.savedBody &&
+              !record.candidate
+            )
+              record = undefined
+            else throw new Error('Draft type does not match the requested open')
+          }
         } catch {
           const failed = blockedHandle('', '', 'Draft recovery unavailable', 'memory-only')
           handles.set(key, failed)
@@ -277,9 +310,13 @@ export function createNoteDrafts(options: {
         return existing
       }
       const source = utf8Decode(saved.bytes)
-      let projection: ReturnType<typeof markdownBody>
+      const fullSource = resolutionMergeId !== undefined
+      let projection: ReturnType<typeof markdownBody> | undefined
       try {
-        projection = markdownBody(record?.basis ?? source)
+        if (fullSource) {
+          if (record && source !== record.source && source !== record.candidate?.source)
+            throw new Error('Resolution source changed')
+        } else projection = markdownBody(record?.basis ?? source)
       } catch {
         return blockedHandle(
           record?.body ?? '',
@@ -313,7 +350,7 @@ export function createNoteDrafts(options: {
       }
       if (!record) {
         try {
-          projection = markdownBody(source)
+          projection = fullSource ? undefined : markdownBody(source)
         } catch {
           return blockedHandle('', source, 'Note content is unavailable', 'memory-only')
         }
@@ -321,8 +358,8 @@ export function createNoteDrafts(options: {
       let basis = record?.basis ?? source
       let revision = record?.revision ?? saved.revision
       let savedSource = record?.source ?? source
-      let savedBody = record?.savedBody ?? projection.text
-      let currentBody = record?.body ?? projection.text
+      let savedBody = record?.savedBody ?? projection?.text ?? resolutionBody(source)
+      let currentBody = record?.body ?? projection?.text ?? resolutionBody(source)
       let candidate = record?.candidate
       let error: string | undefined = staleSource
         ? 'Saved note changed; draft was not replayed'
@@ -371,6 +408,7 @@ export function createNoteDrafts(options: {
           body: currentBody,
           ...(candidate ? { candidate } : {}),
           ...(recovered.length ? { recovered } : {}),
+          ...(resolutionMergeId ? { resolutionMergeId } : {}),
         } satisfies DraftRecord)
       const persist = () => {
         const next = serialize()
@@ -407,7 +445,8 @@ export function createNoteDrafts(options: {
           if (current && current !== handle) return current.change(body)
           if (stale) throw new Error('Saved note changed')
           if (body === currentBody && !writeFailed) return
-          if (body.includes('\r')) throw new Error('Native Markdown body must use LF line endings')
+          if (body.includes('\r') || (fullSource && body.includes('\\0')))
+            throw new Error('Native Markdown body must use LF line endings')
           generation++
           currentBody = body
           dirty = currentBody !== savedBody || !!candidate
@@ -523,7 +562,9 @@ export function createNoteDrafts(options: {
             if (!dirty) return
             const body = currentBody
             const captured = generation
-            const target = markdownBody(basis).replace(body)
+            const target = fullSource
+              ? resolutionSource(basis, body)
+              : markdownBody(basis).replace(body)
             candidate = { source: target, body, revision }
             if (!persist()) {
               candidate = undefined
@@ -1245,6 +1286,106 @@ export function createNoteDrafts(options: {
       if (!options.inspectMerge) throw new Error('Merge inspection unavailable')
       return options.inspectMerge()
     })
+  const openResolutionQueued = async (mergeId: string, pathInput: string) => {
+    if (!options.inspectMerge || !options.readMergeSide)
+      throw new Error('Merge resolution is unavailable')
+    const path = vaultRelPath(pathInput)
+    if (!publicMarkdown(path)) throw new Error(`Not a public Markdown note: ${path}`)
+    const merge = await options.inspectMerge()
+    if (!merge || merge.id !== mergeId) throw new Error('Retained merge identity changed')
+    const conflict = merge.conflicts.find((item) => item.ours?.path === path)
+    if (
+      !conflict ||
+      !conflict.ours ||
+      conflict.ours.mode !== 0o100644 ||
+      [conflict.base, conflict.ours, conflict.theirs].some(
+        (stage) => stage !== null && (stage.path !== path || stage.mode !== 0o100644),
+      )
+    )
+      throw new Error('Resolution requires same-path regular text stages')
+    const [saved, ours] = await Promise.all([
+      options.storage.read(path),
+      options.readMergeSide(mergeId, path, 'ours'),
+    ])
+    if (!ours.present || ours.mode !== 0o100644) throw new Error('Ours stage is unavailable')
+    if (saved.bytes.some((byte) => byte === 0) || ours.bytes.some((byte) => byte === 0))
+      throw new Error('Binary merge resolution is unavailable')
+    try {
+      utf8Decode(saved.bytes)
+      utf8Decode(ours.bytes)
+    } catch {
+      throw new Error('Binary merge resolution is unavailable')
+    }
+    const key = keyFor(remote, options.branch, path)
+    const raw = options.settings.get(key)
+    const record = raw === undefined ? undefined : parseRecord(raw, remote, options.branch, path)
+    if (
+      record?.resolutionMergeId === mergeId
+        ? utf8Decode(saved.bytes) !== record.source &&
+          utf8Decode(saved.bytes) !== record.candidate?.source
+        : saved.bytes.length !== ours.bytes.length ||
+          saved.bytes.some((byte, index) => byte !== ours.bytes[index])
+    )
+      throw new Error('Working source no longer matches ours')
+    return open(path, mergeId)
+  }
+  const openResolution = (mergeId: string, pathInput: string) =>
+    enqueue(() => openResolutionQueued(mergeId, pathInput))
+  const prepareResolution = (mergeId: string) =>
+    enqueue(async () => {
+      if (!options.inspectMerge || !options.settings.keys)
+        throw new Error('Merge resolution preparation is unavailable')
+      const merge = await options.inspectMerge()
+      if (!merge || merge.id !== mergeId) throw new Error('Retained merge identity changed')
+      const prefixForSelection = `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(options.branch)}:`
+      const conflictPaths = new Set(
+        merge.conflicts.flatMap((conflict) =>
+          conflict.ours ? [conflict.ours.path] : conflict.theirs ? [conflict.theirs.path] : [],
+        ),
+      )
+      const paths = new Set<VaultRelPath>()
+      for (const settingKey of options.settings.keys()) {
+        if (!settingKey.startsWith(prefixForSelection)) continue
+        let path: VaultRelPath
+        try {
+          path = vaultRelPath(decodeURIComponent(settingKey.slice(prefixForSelection.length)))
+          const record = parseRecord(
+            options.settings.get(settingKey)!,
+            remote,
+            options.branch,
+            path,
+          )
+          if (record.resolutionMergeId === mergeId) paths.add(path)
+          else if (
+            conflictPaths.has(path) &&
+            (record.body !== record.savedBody || record.candidate)
+          )
+            throw new Error('A retained body draft blocks resolution')
+        } catch {
+          throw new Error('Draft recovery is unresolved')
+        }
+      }
+      for (const [key, handle] of handles) {
+        const record = controls.get(handle)?.snapshot()
+        if (record?.resolutionMergeId === mergeId) paths.add(record.path as VaultRelPath)
+        else if (
+          key.startsWith(prefixForSelection) &&
+          conflictPaths.has(record?.path as VaultRelPath) &&
+          (handle.getState().dirty || handle.getState().saving || handle.getState().error)
+        )
+          throw new Error('A retained body draft blocks resolution')
+      }
+      for (const path of paths) {
+        const handle = await openResolutionQueued(mergeId, path)
+        if (!handle.getState().editable) throw new Error('Resolution draft is stale')
+        await controls.get(handle)!.flush()
+        if (handle.getState().error || handle.getState().dirty)
+          throw new Error('Resolution draft could not be published')
+      }
+      const latest = await options.inspectMerge()
+      if (!latest || latest.id !== mergeId) throw new Error('Retained merge identity changed')
+      return { mergeId, prepared: [...paths] }
+    })
   const readMergeSide = (mergeId: string, path: string, side: RetainedMergeSide) =>
     enqueue(async () => {
       if (!options.readMergeSide) throw new Error('Merge side reading unavailable')
@@ -1256,6 +1397,8 @@ export function createNoteDrafts(options: {
     workingCopyStatus,
     inspectMerge,
     readMergeSide,
+    openResolution,
+    prepareResolution,
     checkpoint,
     publish,
     integrateFetched,

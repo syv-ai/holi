@@ -1300,6 +1300,100 @@ it('serializes read-only retained merge inspection with note draft publication',
   if (empty.present) expect(empty.bytes).toEqual(new Uint8Array())
 })
 
+it('persists and strictly prepares a full-source merge resolution draft across restart', async () => {
+  const source = '\uFEFF---\ntitle: Note\n---\n\nbody\r\n'
+  const f = await fixture(source)
+  const mergeId = '33333333-3333-4333-8333-333333333333'
+  const inspection = {
+    id: mergeId,
+    headOID: 'a'.repeat(40),
+    incomingOID: 'b'.repeat(40),
+    baseOID: 'c'.repeat(40),
+    remote: 'holi/notes',
+    branch: 'main',
+    nativeId: 'native',
+    conflicts: [
+      {
+        base: { path: 'note.md', oid: 'd'.repeat(40), mode: 0o100644 as const },
+        ours: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 as const },
+        theirs: { path: 'note.md', oid: 'f'.repeat(40), mode: 0o100644 as const },
+      },
+    ],
+    cleanEntries: {},
+    acknowledged: false,
+    acknowledgmentId: null,
+    acknowledgedEntries: null,
+  }
+  const createResolution = () =>
+    createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      inspectMerge: async () => inspection,
+      readMergeSide: async () => ({
+        present: true,
+        bytes: (await f.storage.read('note.md')).bytes,
+        mode: 0o100644,
+        oid: 'e'.repeat(40),
+      }),
+    })
+  const drafts = createResolution()
+  const handle = await drafts.openResolution(mergeId, 'note.md')
+  expect(handle.getState().currentLFBody).toBe(source.replace(/\r\n/g, '\n'))
+  const resolved = '---\ntitle: Complete\n---\n\nnew body\n'
+  const expectedSource = '\uFEFF---\r\ntitle: Complete\r\n---\r\n\r\nnew body\r\n'
+  handle.change(resolved)
+  await handle.flush()
+  const restarted = createResolution()
+  expect((await restarted.openResolution(mergeId, 'note.md')).getState().currentLFBody).toBe(
+    resolved,
+  )
+  await expect(restarted.prepareResolution(mergeId)).resolves.toMatchObject({ mergeId })
+  expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe(expectedSource)
+})
+
+it('rejects binary and changed-merge resolution sources without publishing', async () => {
+  const f = await fixture()
+  const mergeId = '44444444-4444-4444-8444-444444444444'
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => ({
+      id: mergeId,
+      headOID: 'a'.repeat(40),
+      incomingOID: 'b'.repeat(40),
+      baseOID: 'c'.repeat(40),
+      remote: 'holi/notes',
+      branch: 'main',
+      nativeId: 'native',
+      conflicts: [
+        {
+          base: null,
+          ours: { path: 'note.md', oid: 'd'.repeat(40), mode: 0o100644 as const },
+          theirs: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 as const },
+        },
+      ],
+      cleanEntries: {},
+      acknowledged: false,
+      acknowledgmentId: null,
+      acknowledgedEntries: null,
+    }),
+    readMergeSide: async () => ({
+      present: true,
+      bytes: Uint8Array.of(0xff),
+      mode: 0o100644,
+      oid: 'd'.repeat(40),
+    }),
+  })
+  await expect(drafts.openResolution(mergeId, 'note.md')).rejects.toThrow(
+    'Binary merge resolution is unavailable',
+  )
+  expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\noriginal\n')
+})
+
 it('propagates merge-side refusal without flushing or changing a retained draft', async () => {
   const f = await fixture()
   const drafts = createNoteDrafts({
