@@ -21,8 +21,61 @@ function setupReceipt(overrides = {}) {
     label,
     ...vault,
     ownership: { drained: true },
-    consent: { confirmed: true, apiKeyApproved: true },
+    consent: {
+      selected: 'Yes, I trust this folder',
+      confirmed: true,
+      apiKeyApproved: true,
+      apiKeyPromptObserved: true,
+      progressedBeyondApiKeyConsent: true,
+    },
     decisions: [{ kind: 'native-api-key-consent', approved: true }],
+    inputs: [
+      {
+        action: 'terminal-readiness',
+        bytes: [27, 91, 63, 48, 117],
+        outputOffset: 100,
+        delivery: 'delivered',
+      },
+      {
+        action: 'terminal-readiness',
+        bytes: [27, 91, 63, 49, 59, 50, 99],
+        outputOffset: 100,
+        delivery: 'delivered',
+      },
+      {
+        action: 'terminal-readiness',
+        bytes: [
+          27, 80, 62, 124, 104, 111, 108, 105, 45, 102, 105, 120, 116, 117, 114, 101, 40, 49, 41,
+          27, 92,
+        ],
+        outputOffset: 100,
+        delivery: 'delivered',
+      },
+      {
+        action: 'select-native-workspace-consent',
+        bytes: [27, 91, 66],
+        outputOffset: 200,
+        delivery: 'delivered',
+      },
+      {
+        action: 'confirm-native-workspace-consent',
+        bytes: [13],
+        outputOffset: 300,
+        delivery: 'delivered',
+      },
+      {
+        action: 'select-native-api-key-consent',
+        bytes: [27, 91, 65],
+        outputOffset: 400,
+        delivery: 'delivered',
+      },
+      {
+        action: 'confirm-native-api-key-consent',
+        bytes: [13],
+        outputOffset: 500,
+        delivery: 'delivered',
+      },
+    ],
   }))
   return {
     policy: pausedPid,
@@ -43,6 +96,9 @@ afterEach(async () =>
 
 test('validates exactly the requested Claude consent receipts', () => {
   const setup = setupReceipt()
+  const receipt = JSON.parse(setup.stdout)
+  receipt.receipts[1].inputs[2].outputOffset = 200
+  setup.stdout = JSON.stringify(receipt)
   const { endpoint, ...expected } = JSON.parse(setup.stdout)
   assert.deepEqual(validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid), expected)
 })
@@ -58,6 +114,40 @@ test('rejects Claude consent outside the paused production process', () => {
         ),
       /receipt was not valid/,
     )
+})
+
+test('rejects missing, contradictory, replayed and reordered Claude consent evidence', () => {
+  const malformed = [
+    (receipt) => delete receipt.receipts[0].consent.apiKeyPromptObserved,
+    (receipt) => (receipt.receipts[0].consent.progressedBeyondApiKeyConsent = false),
+    (receipt) => (receipt.receipts[1].inputs[1].outputOffset = 99),
+    (receipt) => (receipt.receipts[1].inputs[2].outputOffset = 201),
+    (receipt) => (receipt.receipts[1].inputs[0].outputOffset = 0),
+    (receipt) => (receipt.receipts[1].inputs[3].outputOffset = 100),
+    (receipt) => (receipt.receipts[1].inputs[6].outputOffset = 262145),
+    (receipt) => delete receipt.receipts[0].inputs,
+    (receipt) => receipt.receipts[0].inputs.pop(),
+    (receipt) => receipt.receipts[0].inputs.reverse(),
+    (receipt) => (receipt.receipts[0].inputs[5] = receipt.receipts[0].inputs[3]),
+    (receipt) =>
+      receipt.receipts[1].decisions.unshift({ kind: 'native-api-key-consent', approved: false }),
+    (receipt) => (receipt.receipts[0].inputs[4].bytes = [13, 10]),
+    (receipt) => (receipt.receipts[0].inputs[5].outputOffset = 300),
+    (receipt) => (receipt.receipts[0].inputs[3].delivery = 'delivered-again'),
+    (receipt) => (receipt.receipts[0].inputs[3].action = 'arbitrary-input'),
+    (receipt) =>
+      receipt.receipts[0].decisions.push({ kind: 'native-api-key-consent', approved: true }),
+  ]
+  for (const mutate of malformed) {
+    const setup = setupReceipt()
+    const parsed = JSON.parse(setup.stdout)
+    mutate(parsed)
+    setup.stdout = JSON.stringify(parsed)
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
+      /receipt was not valid/,
+    )
+  }
 })
 
 test('rejects stale, mislabelled and non-boolean Claude consent evidence', () => {

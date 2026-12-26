@@ -1,5 +1,59 @@
 import { resolve } from 'node:path'
 
+const nativeInputs = [
+  { action: 'terminal-readiness', bytes: [27, 91, 63, 48, 117] },
+  { action: 'terminal-readiness', bytes: [27, 91, 63, 49, 59, 50, 99] },
+  {
+    action: 'terminal-readiness',
+    bytes: [
+      27, 80, 62, 124, 104, 111, 108, 105, 45, 102, 105, 120, 116, 117, 114, 101, 40, 49, 41, 27,
+      92,
+    ],
+  },
+  { action: 'select-native-workspace-consent', bytes: [27, 91, 66] },
+  { action: 'confirm-native-workspace-consent', bytes: [13] },
+  { action: 'select-native-api-key-consent', bytes: [27, 91, 65] },
+  { action: 'confirm-native-api-key-consent', bytes: [13] },
+]
+
+function hasNativeConsentEvidence(item) {
+  if (
+    item.consent?.selected !== 'Yes, I trust this folder' ||
+    item.consent?.confirmed !== true ||
+    item.consent?.apiKeyApproved !== true ||
+    item.consent?.apiKeyPromptObserved !== true ||
+    item.consent?.progressedBeyondApiKeyConsent !== true ||
+    !Array.isArray(item.decisions) ||
+    item.decisions.length !== 1 ||
+    item.decisions[0]?.kind !== 'native-api-key-consent' ||
+    item.decisions[0]?.approved !== true ||
+    !Array.isArray(item.inputs) ||
+    item.inputs.length !== nativeInputs.length
+  )
+    return false
+  let previousOffset = 0
+  for (let index = 0; index < nativeInputs.length; index += 1) {
+    const input = item.inputs[index]
+    const expected = nativeInputs[index]
+    if (
+      input?.action !== expected.action ||
+      input.delivery !== 'delivered' ||
+      !Array.isArray(input.bytes) ||
+      input.bytes.length !== expected.bytes.length ||
+      input.bytes.some((byte, byteIndex) => byte !== expected.bytes[byteIndex]) ||
+      !Number.isSafeInteger(input.outputOffset) ||
+      input.outputOffset <= 0 ||
+      input.outputOffset > 262144 ||
+      input.outputOffset < previousOffset ||
+      (index === 3 && input.outputOffset === item.inputs[0].outputOffset) ||
+      (index > 3 && input.outputOffset === previousOffset)
+    )
+      return false
+    previousOffset = input.outputOffset
+  }
+  return true
+}
+
 export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) {
   if (
     setup?.error ||
@@ -41,12 +95,7 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
         item.remote !== vault.remote ||
         item.clone !== resolve(vault.clone) ||
         item.ownership?.drained !== true ||
-        item.consent?.confirmed !== true ||
-        item.consent?.apiKeyApproved !== true ||
-        !Array.isArray(item.decisions) ||
-        !item.decisions.some(
-          (decision) => decision?.kind === 'native-api-key-consent' && decision.approved === true,
-        )
+        !hasNativeConsentEvidence(item)
       )
     })
   )
