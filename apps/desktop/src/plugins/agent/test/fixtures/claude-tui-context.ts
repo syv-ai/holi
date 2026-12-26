@@ -108,6 +108,26 @@ export function processIdentity(pid: number): ProcessIdentity | null {
   }
 }
 
+function ownWorker(workers: ProcessIdentity[], identity: ProcessIdentity) {
+  if (!workers.some((worker) => worker.pid === identity.pid && worker.started === identity.started))
+    workers.push(identity)
+}
+
+export function admitClaudeIdentity(
+  observation: ClaudeIdentityObservation,
+  identities: ClaudeIdentityObservation[],
+  workers: ProcessIdentity[],
+  lookup = processIdentity,
+) {
+  const { pid } = observation
+  if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 1) return false
+  const identity = lookup(pid)
+  if (!identity) return false
+  ownWorker(workers, identity)
+  identities.push(observation)
+  return true
+}
+
 export function snapshotWorkers(workers: readonly ProcessIdentity[]) {
   const starts = new Map<number, string | undefined>()
   return workers.map((worker) => {
@@ -237,14 +257,6 @@ export async function createClaudeTuiContext({
   let ptySessions: ReturnType<typeof createPtySessions> | undefined
   let terminals: ReturnType<typeof createAgentTerminals> | undefined
   let configDir = ''
-  const ownWorker = (pid: number) => {
-    const identity = processIdentity(pid)
-    if (
-      identity &&
-      !workers.some((worker) => worker.pid === pid && worker.started === identity.started)
-    )
-      workers.push(identity)
-  }
   const remainingWorkers = () =>
     workers.filter((owned) => {
       const current = processIdentity(owned.pid)
@@ -563,15 +575,8 @@ export async function createClaudeTuiContext({
             return { status: 400 }
           }
           const admitted = observeClaudeIdentity(observation, vault)
-          if (
-            !admitted ||
-            !Number.isSafeInteger(admitted.pid) ||
-            admitted.pid! <= 1 ||
-            !processIdentity(admitted.pid!)
-          )
+          if (!admitted || !admitClaudeIdentity(admitted, identities, workers))
             return { status: 400 }
-          ownWorker(admitted.pid!)
-          identities.push(admitted)
           return { status: 204 }
         },
       },
@@ -683,7 +688,10 @@ export async function createClaudeTuiContext({
             if (error) observation.error = String(error)
             if (args[0] === 'agents' && !error) {
               try {
-                for (const row of parseListing(stdout, vault)) if (row.pid) ownWorker(row.pid)
+                for (const row of parseListing(stdout, vault)) {
+                  const identity = row.pid && processIdentity(row.pid)
+                  if (identity) ownWorker(workers, identity)
+                }
               } catch {}
             }
             done(error, stdout, stderr, ownership)

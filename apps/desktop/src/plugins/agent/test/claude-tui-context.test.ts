@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { createBridgeServer } from '../../../main/bridge/server'
 import {
   createClaudeTuiContext,
+  admitClaudeIdentity,
   observeClaudeIdentity,
   processIdentity,
   snapshotWorkers,
@@ -517,6 +518,31 @@ describe('Claude context admission and cleanup', () => {
 })
 
 describe('Claude native identity observations', () => {
+  it('records only the generation admitted by the hook process lookup', () => {
+    const admitted = {
+      event: 'SessionStart' as const,
+      sessionId: id,
+      cwd: '/vault',
+      observedAt: Date.now(),
+      pid: 4321,
+    }
+    const identities: (typeof admitted)[] = []
+    const workers: Array<{ pid: number; started: string; command: string }> = []
+    const generations = [
+      { pid: 4321, started: 'first', command: 'claude-hook' },
+      { pid: 4321, started: 'replacement', command: 'other-process' },
+    ]
+    const lookup = () => generations.shift() ?? null
+
+    expect(admitClaudeIdentity(admitted, identities, workers, lookup)).toBe(true)
+    expect(workers).toEqual([{ pid: 4321, started: 'first', command: 'claude-hook' }])
+    expect(identities).toEqual([admitted])
+    expect(admitClaudeIdentity(admitted, identities, workers, lookup)).toBe(true)
+    expect(admitClaudeIdentity(admitted, identities, workers, lookup)).toBe(false)
+    expect(identities).toEqual([admitted, admitted])
+    expect(workers.map((worker) => worker.started)).toEqual(['first', 'replacement'])
+  })
+
   it('accepts a recent native hook identity for its exact working directory', () => {
     const now = Date.now()
     expect(
