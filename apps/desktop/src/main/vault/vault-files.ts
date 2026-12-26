@@ -1,14 +1,14 @@
 import { randomBytes } from 'node:crypto'
-import { renameSync } from 'node:fs'
+import { constants, renameSync } from 'node:fs'
 import {
   chmod,
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   rename,
   rm,
-  stat,
   writeFile,
 } from 'node:fs/promises'
 import { dirname, join, posix, relative, sep, win32 } from 'node:path'
@@ -28,6 +28,7 @@ import {
   type VaultRelPath,
 } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
+import { CapabilityError } from '../capabilities/error'
 
 const TMP_MARKER = '.holi-tmp-'
 export const TMP_IGNORE_LINE = `${TMP_MARKER}*`
@@ -55,6 +56,46 @@ export async function readIfPresent(root: string, rel: VaultRelPath): Promise<Bu
 
 export async function lockPath(root: string, rel: VaultRelPath): Promise<string> {
   return (await exactPath(root, rel)) ?? absPathFor(root, rel)
+}
+
+export async function linkOnTheWay(root: string, rel: VaultRelPath): Promise<string | null> {
+  let path = ''
+  for (const segment of rel.split('/')) {
+    path = path === '' ? segment : `${path}/${segment}`
+    const info = await lstat(join(root, path)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (info === null) return null
+    if (info.isSymbolicLink()) return path
+  }
+  return null
+}
+
+export async function isLinked(root: string, rel: VaultRelPath): Promise<boolean> {
+  return (await linkOnTheWay(root, rel)) !== null
+}
+
+export async function refuseLinked(root: string, rel: VaultRelPath): Promise<void> {
+  if (await isLinked(root, rel)) {
+    throw new CapabilityError(
+      'FORBIDDEN',
+      `${rel} is a link, or is in a linked folder, so Holi left it as it is.`,
+    )
+  }
+}
+
+const READ_UNLINKED = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+
+export async function readForChange(root: string, rel: VaultRelPath): Promise<Buffer> {
+  await refuseLinked(root, rel)
+  const handle = await open(absPathFor(root, rel), READ_UNLINKED)
+  try {
+    await refuseLinked(root, rel)
+    return await handle.readFile()
+  } finally {
+    await handle.close()
+  }
 }
 
 export async function withFileLocks<T>(
@@ -141,6 +182,7 @@ export async function writeAtomic(
   data: string | Uint8Array,
   assertCurrent?: () => void | Promise<void>,
   assertUnchanged?: () => void,
+  requestedMode?: number,
 ): Promise<void> {
   const abs = absPathFor(root, rel)
   const tmp = tmpPathIn(dirname(abs))
@@ -149,10 +191,12 @@ export async function writeAtomic(
   let tempMayExist = false
   try {
     await assertCurrent?.()
-    const mode = await lstat(abs).then(
-      (replaced) => (replaced.isFile() ? replaced.mode & 0o777 : undefined),
-      () => undefined,
-    )
+    const mode =
+      requestedMode ??
+      (await lstat(abs).then(
+        (replaced) => (replaced.isFile() ? replaced.mode & 0o777 : undefined),
+        () => undefined,
+      ))
     tempMayExist = true
     await writeFile(tmp, data, { mode })
     if (mode !== undefined) await chmod(tmp, mode).catch(() => {})
@@ -214,7 +258,10 @@ export async function carryFolder(
     if (entries === null) return
     await mkdir(dest, { recursive: true })
     for (const e of entries) {
-      const taken = await stat(join(dest, e.name)).catch(() => null)
+      const taken = await lstat(join(dest, e.name)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
       if (taken === null) await rename(join(src, e.name), join(dest, e.name))
       else if (e.isDirectory() && taken.isDirectory())
         await carry(join(src, e.name), join(dest, e.name))
@@ -229,8 +276,11 @@ export async function moveDocFile(
   from: VaultRelPath,
   to: VaultRelPath,
 ): Promise<void> {
+  await refuseLinked(root, to)
   const dest = absPathFor(root, to)
   await mkdir(dirname(dest), { recursive: true })
+  await refuseLinked(root, from)
+  await refuseLinked(root, to)
   await rename(absPathFor(root, from), dest)
 }
 

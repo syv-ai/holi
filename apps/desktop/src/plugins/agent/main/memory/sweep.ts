@@ -1,9 +1,9 @@
 import type { Dirent } from 'node:fs'
 import { lstat, readdir, readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { MEMORY_DIR, isExpiredMemory, isLocalOnlyPath, localDate } from '@holi/shared'
+import { MEMORY_DIR, isExpiredMemory, isLocalOnlyPath, localDate, vaultRelPath } from '@holi/shared'
 import { staleWorkLogs, WORK_LOG_DIR, WORK_LOG_KEEP_DAYS } from '../inbox/work-log'
-import { readVaultSettings } from '../../../../main/plugin-api'
+import { isLinked, readVaultSettings } from '../../../../main/plugin-api'
 
 export const SWEEP_EVERY_MS = 60 * 60 * 1000
 
@@ -46,7 +46,8 @@ export async function sweepAgentMemory(root: string, now: Date): Promise<string[
     const gone = await remove(root, path)
     if (gone !== null) deleted.push(gone)
   }
-  const logs = (await entries(join(root, WORK_LOG_DIR)))
+  const linked = await isLinked(root, vaultRelPath(WORK_LOG_DIR))
+  const logs = (linked ? [] : await entries(join(root, WORK_LOG_DIR)))
     .filter((e) => e.isFile())
     .map((e) => e.name)
   for (const name of staleWorkLogs(logs, localDate(now), WORK_LOG_KEEP_DAYS)) {

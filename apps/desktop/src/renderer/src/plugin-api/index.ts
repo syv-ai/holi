@@ -46,6 +46,7 @@ export {
 export { capClient, /** @public */ type CapClient, type UiCapability } from '@/lib/cap-client'
 export { useHasCapability, useCapabilityAvailability } from '@/state/capabilities'
 export { cn } from '@/lib/cn'
+export { toast } from '@/lib/toast'
 export { prefersReducedMotion } from '@/lib/motion'
 export { /** @public */ openExternal } from '@/lib/open-external'
 export { /** @public */ vaultAssetUrl } from '@/lib/vault-asset'

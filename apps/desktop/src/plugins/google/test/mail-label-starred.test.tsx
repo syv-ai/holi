@@ -8,6 +8,7 @@ const { labelled } = vi.hoisted(() => ({ labelled: vi.fn() }))
 vi.mock('@/plugin-api', () => ({
   activeRemoteAtom: atom('owner/vault'),
   activeRemoteRevisionValueAtom: atom(0),
+  toast: { error: vi.fn(), dismiss: vi.fn() },
 }))
 vi.mock('../renderer/account', () => ({
   googleAccountRevisionAtom: atom(0),

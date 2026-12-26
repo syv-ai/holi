@@ -217,43 +217,38 @@ export async function launchContainedProductionApp(options) {
         },
       })
     }
-    const validDenials = (item) =>
-      Array.isArray(item) &&
-      item.length === 2 &&
-      item.every(
-        (denial) =>
-          !denial.allowed &&
-          ['EPERM', 'EACCES'].includes(denial.code) &&
-          (denial.host === '192.0.2.1' || denial.port === excludedPort),
-      )
+    const denialCodes = (denials) => {
+      if (!Array.isArray(denials) || denials.length !== 2) return null
+      const codeFor = (host, port) =>
+        denials.find((d) => d?.host === host && d.port === port && d.allowed === false)?.code
+      const codes = [codeFor('127.0.0.1', excludedPort), codeFor('192.0.2.1', 80)]
+      return codes.every((code) => code === 'EPERM' || code === 'EACCES') ? codes : null
+    }
+    const pids = [app.child.pid, probe?.pid, probe?.grandchild?.pid]
+    const childCodes = denialCodes(probe?.denials)
+    const grandchildCodes = denialCodes(probe?.grandchild?.denials)
     if (
-      probe?.role !== 'child' ||
-      !Number.isInteger(probe.pid) ||
+      !pids.every((pid) => Number.isSafeInteger(pid) && pid > 0) ||
+      new Set(pids).size !== 3 ||
+      probe.role !== 'child' ||
       probe.ppid !== app.child.pid ||
-      !validDenials(probe.denials) ||
-      probe.grandchild?.role !== 'grandchild' ||
-      !Number.isInteger(probe.grandchild.pid) ||
+      probe.grandchild.role !== 'grandchild' ||
       probe.grandchild.ppid !== probe.pid ||
-      !validDenials(probe.grandchild.denials)
+      !childCodes ||
+      !grandchildCodes
     )
       throw new Error('containment proof invalid')
     const observations = await receipt.wait(timeoutMs, signal)
     const child = observations.find((item) => item.role === 'child')
     const grandchild = observations.find((item) => item.role === 'grandchild')
+    const matches = (receipt, result, codes) =>
+      receipt?.nonce === nonce &&
+      receipt.pid === result.pid &&
+      receipt.ppid === result.ppid &&
+      denialCodes(receipt.denials)?.every((code, index) => code === codes[index])
     if (
-      !child ||
-      !grandchild ||
-      child.nonce !== nonce ||
-      grandchild.nonce !== nonce ||
-      grandchild.ppid !== child.pid ||
-      child.ppid !== app.child.pid ||
-      probe?.role !== 'child' ||
-      probe.pid !== child.pid ||
-      probe.ppid !== app.child.pid ||
-      !validDenials(child.denials) ||
-      !validDenials(grandchild.denials) ||
-      !validDenials(probe.denials) ||
-      probe.grandchild?.pid !== grandchild.pid
+      !matches(child, probe, childCodes) ||
+      !matches(grandchild, probe.grandchild, grandchildCodes)
     )
       throw new Error('containment proof invalid')
     let proof = {

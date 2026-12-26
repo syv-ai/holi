@@ -187,6 +187,10 @@ the [planning](planning.md) view shows every task in the vault by them.
 - Task writes (`tasks.create`, `tasks.update`, `tasks.complete`) each check and write a file
   under that file's lock in main (`withFileLock`), so two at once cannot both
   read the same text, and two creates with one title take two names.
+- A task file that is a symbolic link, or sits under a linked folder, is not listed.
+  `tasks.complete`, `tasks.update`, `tasks.move` and `tasks.delete` refuse one before they change
+  anything, and `tasks.move` refuses a linked folder as the destination. `archive-done` passes over
+  a linked task, and archives nothing into a linked folder.
 - A status is never rewritten for not being listed: showing a task somewhere is display, and only
   a person moving it writes a new status.
 - The explicit-reminder predicate and `archive-done` still recognize Holi's default `done` id:

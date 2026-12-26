@@ -40,7 +40,7 @@ const DARK: MailPalette = {
 /** @public */
 export function bringsOwnDesign(html: string): boolean {
   return (
-    /(?:^|[\s;"'{])[a-z-]*(?:color|background)[a-z-]*\s*:/i.test(html) ||
+    /(?:^|[\s;"'{])(?=[a-z-]*(?:color|background))[a-z-]+\s*:/i.test(html) ||
     /<font\b/i.test(html) ||
     /\sbgcolor\s*=/i.test(html) ||
     /<img\b/i.test(html)
@@ -225,7 +225,7 @@ function backgroundTokens(nodes: valueParser.Node[]): BackgroundToken[] {
     const next = nodes[index + 1]
     if (
       previous?.type === 'word' &&
-      /(?:^|[^\\])(?:\\\\)*\\[0-9a-f]{1,6}$/i.test(previous.value) &&
+      /(?<!\\)(?:\\\\)*\\[0-9a-f]{1,6}$/i.test(previous.nodes.at(-1)!.value) &&
       node.type === 'space' &&
       /^(?:\r\n|[\t\n\r\f ])$/.test(node.value) &&
       (next?.type === 'word' || next?.type === 'function')

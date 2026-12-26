@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -20,6 +20,20 @@ async function vault(files: Record<string, string>): Promise<string> {
 }
 
 describe('copyNotes', () => {
+  it('rejects a linked destination before copying any file', async () => {
+    const root = await vault({ 'a.md': 'A' })
+    const outside = await vault({})
+    await symlink(outside, join(root, 'alias'))
+    await expect(
+      copyNotes(root, [
+        { from: 'a.md', to: 'first.md' },
+        { from: 'a.md', to: 'alias/out.md' },
+      ]),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(await readdir(outside)).toEqual([])
+    expect(await readdir(root)).not.toContain('first.md')
+  })
+
   it('duplicates content verbatim and does NOT rewrite links (copies point at the originals)', async () => {
     const root = await vault({ 'a.md': 'body with [[other.md]]' })
     await copyNotes(root, [{ from: 'a.md', to: 'a copy.md' }])
@@ -35,5 +49,21 @@ describe('copyNotes', () => {
     ])
     expect(await readFile(join(root, 'dup/a.md'), 'utf8')).toBe('A')
     expect(await readFile(join(root, 'dup/b.md'), 'utf8')).toBe('B')
+  })
+
+  it('refuses a note reached through a link, and copies nothing', async () => {
+    const elsewhere = await vault({ 'note.md': 'elsewhere' })
+    const root = await vault({ 'a.md': 'A' })
+    await symlink(join(elsewhere, 'note.md'), join(root, 'linked.md'))
+    await symlink(elsewhere, join(root, 'folder'))
+    for (const from of ['linked.md', 'folder/note.md']) {
+      await expect(
+        copyNotes(root, [
+          { from: 'a.md', to: 'a copy.md' },
+          { from, to: 'copy.md' },
+        ]),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    }
+    expect((await readdir(root)).sort()).toEqual(['a.md', 'folder', 'linked.md'])
   })
 })

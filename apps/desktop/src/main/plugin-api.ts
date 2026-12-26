@@ -10,6 +10,7 @@ import type {
 import type { AppDoor, AppDoorOpener } from './capabilities/dispatch'
 import type { CapabilityTable } from './capabilities/registry'
 import type { SeedContribution } from './vault/seed/types'
+import type { AnsweredCommand } from './bridge/answers'
 import type { PrivateRouteHandler, PrivateRouteLease, Route } from './bridge/server'
 import type { UiReport } from './capabilities/services'
 import type { Transform } from './vault/hooks/runner'
@@ -118,6 +119,9 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   route(path: string, route: BridgeRoute): () => void
   privateRoute(path: string, handler: PrivateRouteHandler): PrivateRouteLease
   binDir(): string
+  unaskedBinDir(): Promise<string>
+  acceptOnce(command: AnsweredCommand): string
+  toolGates(): readonly ToolGate[]
   githubToken(): string | null
   frameOrigin(origin: string): () => void
   pauseSync(reason: string, options?: SyncHoldOptions): () => void
@@ -176,8 +180,16 @@ export interface QuitQuestion {
   detail: string
 }
 
+export interface ToolGate {
+  id: string
+  matchers: readonly string[]
+  script: string
+  instead: string
+}
+
 export interface MainPlugin {
   info: PluginInfo
+  toolGates?: readonly ToolGate[]
   seed?: SeedContribution
   schemes?: readonly PluginScheme[]
   claims?: readonly SnapshotClaim[]
@@ -230,8 +242,9 @@ export {
   stringParam,
 } from './capabilities/params'
 export { seedFolder } from './vault/seed/folder'
-export { leadsToFile, SeedFileError, updateSeedFile } from './vault/seed/files'
+export { isBehindRefusedLink, leadsToFile, SeedFileError, updateSeedFile } from './vault/seed/files'
 export { mergedFileInUse } from './vault/seed/seed'
+export { shippedStanding } from './vault/seed/update'
 export {
   jsonFileStore,
   JsonFileUnreadableError,
@@ -283,9 +296,12 @@ export { remoteUrl, runGit, GitHistoricalPathMissingError, type RangeFile } from
 export { gitignoreWith } from './vault/seed/core'
 export {
   absPathFor,
+  isLinked,
   listFiles,
   lockPath,
   pruneEmptiedFolder,
+  readForChange,
+  refuseLinked,
   removeDocFile,
   pathUnderRoot,
   typedVaultPath,
@@ -293,6 +309,7 @@ export {
   withFileLocks,
   writeAtomic,
 } from './vault/vault-files'
+export { appendStateFile, writeStateFile } from './vault/state-files'
 export { moveNotes } from './vault/move'
 export { completionStatuses, readVaultStatuses } from './vault/statuses'
 export { renameNote } from './vault/rename'
@@ -304,7 +321,7 @@ export { readVaultEnv } from './vault/dotenv'
 import type { SafeStorageLike } from './github/token-store'
 export type { SafeStorageLike } from './github/token-store'
 export { installedInfos } from './plugin-host/installed'
-export { shellJobId, shellReadBridgeEnv } from './bridge/env-file'
+export { JOB_ENV, shellJobId, shellReadBridgeEnv } from './bridge/env-file'
 export { mimeFor, webMimeFor } from './vault/asset-protocol'
 
 export { createSplitFocusInput } from './split-focus-input'

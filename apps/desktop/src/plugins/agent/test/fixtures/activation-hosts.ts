@@ -67,6 +67,7 @@ export function activationHosts(
     },
     route,
     binDir: () => userData,
+    unaskedBinDir: async () => join(userData, 'unasked'),
     githubToken: () => null,
     frameOrigin: () => () => {},
     notify: () => false,
