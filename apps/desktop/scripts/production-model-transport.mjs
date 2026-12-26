@@ -252,6 +252,7 @@ export async function prepareProductionModelTransport({
     completion !== undefined &&
     (!completion ||
       !['claude', 'codex', 'pi'].includes(completion.provider) ||
+      (completion.hold !== undefined && typeof completion.hold !== 'boolean') ||
       !Array.isArray(completion.turns) ||
       completion.turns.length !==
         (completion.provider === 'claude' ||
