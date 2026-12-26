@@ -443,9 +443,21 @@ test('preserves earlier link openings while refusing new interruption openings',
   assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
+for (const stage of ['held', 'interrupted']) {
+  test(`rejects a recovery reply already visible in the ${stage} capture`, () => {
+    const receipts = interruptionMatrix()
+    receipts[0][stage].recognized.push('NATIVE fixture,', 'says hello!')
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
 test('recognizes painted reply text spanning native OCR lines', () => {
   const receipts = interruptionMatrix()
-  receipts[0].recovery.recognized = ['Native fixture', 'says hello.']
+  receipts[0].recovery.recognized = [
+    ...receipts[0].held.recognized,
+    'Native fixture',
+    'says hello.',
+  ]
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
