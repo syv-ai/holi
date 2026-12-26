@@ -187,14 +187,19 @@ and it does not claim permanent remote freshness. Nothing runs automatically. Se
 The coordinator queues read-only `inspectMerge()` and `readMergeSide(id, path, side)`
 with opens, publication and relocation. The checked managed working copy supplies
 retained conflict evidence without flushing drafts or committing changes. Its
-`openResolution(mergeId, path)` opens a full-source, merge-bound draft only for safe
-same-path text stages whose working bytes still match the recorded ours stage. These
-records use the existing version-3 settings key and candidate publication protocol while
-leaving body-projection records unchanged. `prepareResolution(mergeId)` strictly
-publishes matching live and cold resolution drafts through the existing queue, rechecks
-merge identity, and never creates an ordinary commit. Binary or structural conflicts,
-changed sources, stale merge identities, and unresolved settings or publication state
-refuse preparation; native operations remain owned until they drain.
+`openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
+base, ours and theirs stages are present, same-path regular text and the working bytes
+match ours. It validates each immutable stage and the exact working bytes it opens before
+creating a handle. These records use the existing version-3 settings key and candidate
+publication protocol while leaving body-projection records unchanged. Resolution saves
+retain BOM and newline projection evidence, reject NUL or invalid UTF-8, and recheck the
+retained merge identity before publishing. Ordinary and resolution handles cannot replace
+or forward to one another. `prepareResolution(mergeId)` converts retained body drafts on
+conflict paths into complete-source records without losing their frontmatter, then
+strictly publishes live and cold drafts through the same checkpoint preparation queue.
+It rechecks merge identity and never creates an ordinary commit. Binary or structural conflicts, changed sources, stale merge
+identities, and unresolved settings or publication state refuse preparation; native
+operations remain owned until they drain.
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether

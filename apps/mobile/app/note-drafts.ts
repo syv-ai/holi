@@ -145,7 +145,8 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     record.savedBody.includes('\r') ||
     (projection
       ? projection.replace(record.savedBody) !== record.source
-      : resolutionSource(record.basis, record.savedBody) !== record.source)
+      : resolutionBody(record.source).replace(/^\uFEFF/, '') !==
+        record.savedBody.replace(/^\uFEFF/, ''))
   )
     throw new Error('Invalid draft record')
   if (record.candidate !== undefined) {
@@ -228,8 +229,7 @@ export function createNoteDrafts(options: {
     }
   >()
   const forwarded = new WeakMap<NoteDraftHandle, NoteDraftHandle>()
-  const currentHandle = (handle: NoteDraftHandle, key: string) =>
-    forwarded.get(handle) ?? handles.get(key)
+  const currentHandle = (handle: NoteDraftHandle) => forwarded.get(handle)
   const handles = new Map<string, NoteDraftHandle>()
   const openings = new Map<string, Promise<NoteDraftHandle>>()
   const listeners = new Map<NoteDraftHandle, Set<(state: NoteDraftState) => void>>()
@@ -244,17 +244,21 @@ export function createNoteDrafts(options: {
         for (const listener of callbacks) listener(state)
     }
   }
-  const open = async (pathInput: string, resolutionMergeId?: string): Promise<NoteDraftHandle> => {
+  const open = async (
+    pathInput: string,
+    resolutionMergeId?: string,
+    validatedSaved?: Stored,
+  ): Promise<NoteDraftHandle> => {
     let path = vaultRelPath(pathInput)
     if (!publicMarkdown(path)) throw new Error(`Not a public Markdown note: ${path}`)
     let key = keyFor(remote, options.branch, path)
     const existing = handles.get(key)
     if (existing) {
       const state = existing.getState()
-      if (state.dirty || state.saving || state.error) {
-        if (resolutionMergeId) throw new Error('A retained body draft blocks resolution')
-        return existing
-      }
+      const existingRecord = controls.get(existing)?.snapshot()
+      if (existingRecord?.resolutionMergeId !== resolutionMergeId)
+        throw new Error('A retained draft blocks this open')
+      if (state.dirty || state.saving || state.error) return existing
       handles.delete(key)
     }
     const opening = openings.get(key)
@@ -288,7 +292,7 @@ export function createNoteDrafts(options: {
       }
       let saved: Stored
       try {
-        saved = await options.storage.read(path)
+        saved = validatedSaved ?? (await options.storage.read(path))
       } catch {
         if (record) {
           const failed = blockedHandle(
@@ -437,15 +441,15 @@ export function createNoteDrafts(options: {
           }
         },
         getState: () => {
-          const current = currentHandle(handle, key)
+          const current = currentHandle(handle)
           return current && current !== handle ? current.getState() : state()
         },
         change(body) {
-          const current = currentHandle(handle, key)
+          const current = currentHandle(handle)
           if (current && current !== handle) return current.change(body)
           if (stale) throw new Error('Saved note changed')
           if (body === currentBody && !writeFailed) return
-          if (body.includes('\r') || (fullSource && body.includes('\\0')))
+          if (body.includes('\r') || (fullSource && body.includes('\0')))
             throw new Error('Native Markdown body must use LF line endings')
           generation++
           currentBody = body
@@ -459,7 +463,7 @@ export function createNoteDrafts(options: {
           }
         },
         reloadSaved() {
-          const current = currentHandle(handle, key)
+          const current = currentHandle(handle)
           if (current && current !== handle)
             return current.reloadSaved?.() ?? Promise.reject(new Error('Draft recovery is blocked'))
           const task = enqueue(async () => {
@@ -519,13 +523,19 @@ export function createNoteDrafts(options: {
         },
       }
       const flush = (automatic = false): Promise<void> => {
-        const current = currentHandle(handle, key)
+        const current = currentHandle(handle)
         if (current && current !== handle) return controls.get(current)?.flush() ?? current.flush()
         if (timer) {
           clearTimeout(timer)
           timer = undefined
         }
         const task = serial.then(async () => {
+          const assertResolutionActive = async () => {
+            if (!fullSource || !resolutionMergeId) return
+            const active = await options.inspectMerge?.()
+            if (!active || active.id !== resolutionMergeId)
+              throw new Error('Retained merge identity changed')
+          }
           if (automatic && automaticBlocked) return
           if (writeFailed && !persist()) {
             notify(handle)
@@ -543,7 +553,9 @@ export function createNoteDrafts(options: {
           error = undefined
           notify(handle)
           try {
+            await assertResolutionActive()
             let current = await options.storage.read(path)
+            await assertResolutionActive()
             let currentSource = utf8Decode(current.bytes)
             if (candidate) {
               if (currentSource === candidate.source) {
@@ -571,9 +583,11 @@ export function createNoteDrafts(options: {
               throw new Error('Draft persistence failed')
             }
             current = await options.storage.read(path)
+            await assertResolutionActive()
             currentSource = utf8Decode(current.bytes)
             if (candidate && currentSource !== savedSource) throw new Error('Saved note changed')
             const published = await options.storage.save(path, utf8Encode(target), revision)
+            await assertResolutionActive()
             const publishedSource = utf8Decode(published.bytes)
             savedSource = publishedSource
             revision = published.revision
@@ -1028,7 +1042,10 @@ export function createNoteDrafts(options: {
     }
     return pending
   }
-  const checkpointQueued = async (captured: WorkingCopyCommitMetadata) => {
+  const prepareDraftsQueued = async (resolution?: {
+    mergeId: string
+    conflictPaths: Set<VaultRelPath>
+  }) => {
     await options.recoverBeforeCheckpoint?.()
     await recoverPending()
     if (readEvidence()) throw new Error('Relocation recovery is unresolved')
@@ -1045,14 +1062,14 @@ export function createNoteDrafts(options: {
       } catch {
         throw new Error('Draft recovery is unresolved')
       }
-      paths.add(path)
+      if (!resolution || resolution.conflictPaths.has(path)) paths.add(path)
     }
     for (const [key, handle] of handles) {
       const path = vaultRelPath(
         controls.get(handle)?.snapshot().path ??
           decodeURIComponent(key.slice(prefixForSelection.length)),
       )
-      paths.add(path)
+      if (!resolution || resolution.conflictPaths.has(path)) paths.add(path)
     }
     for (const path of paths) {
       const key = keyFor(remote, options.branch, path)
@@ -1070,6 +1087,34 @@ export function createNoteDrafts(options: {
           throw new Error('Draft recovery is unresolved')
         }
       }
+      if (handle) {
+        const state = handle.getState()
+        if (state.error || state.durability === 'memory-only')
+          throw new Error('Required draft recovery is blocked')
+        record = controls.get(handle)!.snapshot()
+      }
+      if (resolution && record && record.resolutionMergeId !== resolution.mergeId) {
+        if (record.resolutionMergeId) throw new Error('Retained merge identity changed')
+        if (
+          (record.body !== record.savedBody || record.candidate) &&
+          resolution.conflictPaths.has(path)
+        ) {
+          if (record.candidate) throw new Error('Draft recovery is unresolved')
+          const source = markdownBody(record.basis).replace(record.body)
+          record = {
+            ...record,
+            basis: record.source,
+            savedBody: resolutionBody(record.source),
+            body: resolutionBody(source),
+            resolutionMergeId: resolution.mergeId,
+          }
+          options.settings.set(key, JSON.stringify(record))
+          if (handle) handles.delete(key)
+          handle = undefined
+        } else if (record.body !== record.savedBody || record.candidate) {
+          continue
+        } else record = undefined
+      }
       const hasIntent =
         !!record &&
         (record.body !== record.savedBody ||
@@ -1082,7 +1127,9 @@ export function createNoteDrafts(options: {
         !handle?.getState().error
       )
         continue
-      const opened = handle ?? (await open(path))
+      const opened = resolution
+        ? await openResolutionQueued(resolution.mergeId, path)
+        : (handle ?? (await open(path)))
       if (!controls.has(opened) || !opened.getState().editable)
         throw new Error('Required draft recovery is blocked')
       do {
@@ -1101,6 +1148,9 @@ export function createNoteDrafts(options: {
       )
         throw new Error('Required draft recovery is blocked')
     }
+  }
+  const checkpointQueued = async (captured: WorkingCopyCommitMetadata) => {
+    await prepareDraftsQueued()
     const commit = await options.commitWorkingCopy!(captured)
     return { commit, pending: hasPendingDrafts() }
   }
@@ -1296,23 +1346,48 @@ export function createNoteDrafts(options: {
     const conflict = merge.conflicts.find((item) => item.ours?.path === path)
     if (
       !conflict ||
+      !conflict.base ||
       !conflict.ours ||
-      conflict.ours.mode !== 0o100644 ||
+      !conflict.theirs ||
       [conflict.base, conflict.ours, conflict.theirs].some(
-        (stage) => stage !== null && (stage.path !== path || stage.mode !== 0o100644),
+        (stage) => stage.path !== path || stage.mode !== 0o100644,
       )
     )
       throw new Error('Resolution requires same-path regular text stages')
-    const [saved, ours] = await Promise.all([
-      options.storage.read(path),
-      options.readMergeSide(mergeId, path, 'ours'),
-    ])
-    if (!ours.present || ours.mode !== 0o100644) throw new Error('Ours stage is unavailable')
-    if (saved.bytes.some((byte) => byte === 0) || ours.bytes.some((byte) => byte === 0))
+    const sideReads = await Promise.allSettled(
+      (['base', 'ours', 'theirs'] as const).map((side) =>
+        options.readMergeSide!(mergeId, path, side),
+      ),
+    )
+    if (sideReads.some((result) => result.status === 'rejected'))
+      throw new Error('Merge stage reading failed')
+    const stages = sideReads.map((result) =>
+      result.status === 'fulfilled' ? result.value : undefined,
+    )
+    const expectedStages = [conflict.base, conflict.ours, conflict.theirs]
+    const stageBytes = stages.map((stage, index) => {
+      if (
+        !stage?.present ||
+        stage.mode !== 0o100644 ||
+        !stage.bytes ||
+        stage.oid !== expectedStages[index]!.oid
+      )
+        throw new Error('Resolution requires present regular text stages')
+      return stage.bytes
+    })
+    if (stageBytes.some((bytes) => bytes.some((byte) => byte === 0)))
       throw new Error('Binary merge resolution is unavailable')
+    let decodedStages: string[]
     try {
-      utf8Decode(saved.bytes)
-      utf8Decode(ours.bytes)
+      decodedStages = stageBytes.map((bytes) => utf8Decode(bytes))
+    } catch {
+      throw new Error('Binary merge resolution is unavailable')
+    }
+    const saved = await options.storage.read(path)
+    let source: string
+    try {
+      if (saved.bytes.some((byte) => byte === 0)) throw new Error()
+      source = utf8Decode(saved.bytes)
     } catch {
       throw new Error('Binary merge resolution is unavailable')
     }
@@ -1321,70 +1396,30 @@ export function createNoteDrafts(options: {
     const record = raw === undefined ? undefined : parseRecord(raw, remote, options.branch, path)
     if (
       record?.resolutionMergeId === mergeId
-        ? utf8Decode(saved.bytes) !== record.source &&
-          utf8Decode(saved.bytes) !== record.candidate?.source
-        : saved.bytes.length !== ours.bytes.length ||
-          saved.bytes.some((byte, index) => byte !== ours.bytes[index])
+        ? source !== record.source && source !== record.candidate?.source
+        : source !== decodedStages[1]
     )
       throw new Error('Working source no longer matches ours')
-    return open(path, mergeId)
+    const latest = await options.inspectMerge()
+    if (!latest || latest.id !== mergeId) throw new Error('Retained merge identity changed')
+    return open(path, mergeId, saved)
   }
   const openResolution = (mergeId: string, pathInput: string) =>
     enqueue(() => openResolutionQueued(mergeId, pathInput))
   const prepareResolution = (mergeId: string) =>
     enqueue(async () => {
-      if (!options.inspectMerge || !options.settings.keys)
-        throw new Error('Merge resolution preparation is unavailable')
+      if (!options.inspectMerge) throw new Error('Merge resolution preparation is unavailable')
       const merge = await options.inspectMerge()
       if (!merge || merge.id !== mergeId) throw new Error('Retained merge identity changed')
-      const prefixForSelection = `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(options.branch)}:`
-      const conflictPaths = new Set(
+      const conflictPaths = new Set<VaultRelPath>(
         merge.conflicts.flatMap((conflict) =>
-          conflict.ours ? [conflict.ours.path] : conflict.theirs ? [conflict.theirs.path] : [],
+          conflict.ours ? [vaultRelPath(conflict.ours.path)] : [],
         ),
       )
-      const paths = new Set<VaultRelPath>()
-      for (const settingKey of options.settings.keys()) {
-        if (!settingKey.startsWith(prefixForSelection)) continue
-        let path: VaultRelPath
-        try {
-          path = vaultRelPath(decodeURIComponent(settingKey.slice(prefixForSelection.length)))
-          const record = parseRecord(
-            options.settings.get(settingKey)!,
-            remote,
-            options.branch,
-            path,
-          )
-          if (record.resolutionMergeId === mergeId) paths.add(path)
-          else if (
-            conflictPaths.has(path) &&
-            (record.body !== record.savedBody || record.candidate)
-          )
-            throw new Error('A retained body draft blocks resolution')
-        } catch {
-          throw new Error('Draft recovery is unresolved')
-        }
-      }
-      for (const [key, handle] of handles) {
-        const record = controls.get(handle)?.snapshot()
-        if (record?.resolutionMergeId === mergeId) paths.add(record.path as VaultRelPath)
-        else if (
-          key.startsWith(prefixForSelection) &&
-          conflictPaths.has(record?.path as VaultRelPath) &&
-          (handle.getState().dirty || handle.getState().saving || handle.getState().error)
-        )
-          throw new Error('A retained body draft blocks resolution')
-      }
-      for (const path of paths) {
-        const handle = await openResolutionQueued(mergeId, path)
-        if (!handle.getState().editable) throw new Error('Resolution draft is stale')
-        await controls.get(handle)!.flush()
-        if (handle.getState().error || handle.getState().dirty)
-          throw new Error('Resolution draft could not be published')
-      }
+      await prepareDraftsQueued({ mergeId, conflictPaths })
       const latest = await options.inspectMerge()
       if (!latest || latest.id !== mergeId) throw new Error('Retained merge identity changed')
-      return { mergeId, prepared: [...paths] }
+      return { mergeId, prepared: [...conflictPaths] }
     })
   const readMergeSide = (mergeId: string, path: string, side: RetainedMergeSide) =>
     enqueue(async () => {
