@@ -258,6 +258,23 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
 
+for (const [field, value] of [
+  ['ppid', 123],
+  ['pid', 2 ** 31],
+  ['ppid', 2 ** 31],
+  ['pgid', 2 ** 31],
+]) {
+  test(`rejects stable native Codex ${field} ${value} during interruption`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery]) {
+      stage.native[field] = value
+      stage.launch.pid = stage.native.pid
+    }
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
 test('rejects a stale held screen after transport cancellation', () => {
   const receipts = interruptionMatrix()
   receipts[0].interrupted.recognized = receipts[0].held.recognized
