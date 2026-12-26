@@ -15,6 +15,7 @@ export async function renameNote(
   return oneMoveAtATime(async () => {
     await refuseUnconfirmedShare(root, share, [{ from, to }])
     await refuseLinked(root, vaultRelPath(from))
+    await refuseLinked(root, vaultRelPath(to))
     return renameNow(root, from, to, localLinksOnly)
   })
 }

@@ -24,6 +24,16 @@ async function vault(files: Record<string, string>): Promise<string> {
 }
 
 describe('renameNote', () => {
+  it('leaves references and the source alone for a dangling destination link', async () => {
+    const root = await vault({ 'old.md': 'body', 'ref.md': '[[old.md]]' })
+    await symlink('missing', join(root, 'new.md'))
+    await expect(renameNote(root, 'old.md', 'new.md', { share: true })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
+    expect(await readFile(join(root, 'ref.md'), 'utf8')).toBe('[[old.md]]')
+    expect(await readFile(join(root, 'old.md'), 'utf8')).toBe('body')
+  })
+
   it('rewrites a linking note under its lock, keeping a save made meanwhile', async () => {
     const root = await vault({ 'old.md': 'body', 'ref.md': 'see [[old.md]]' })
     let open!: () => void

@@ -112,6 +112,21 @@ describe('a link, through a real commit', () => {
 
   const modeOf = async (dir: string, rel: string) =>
     (await git(dir, ['ls-tree', 'HEAD', '--', rel])).stdout.split(' ')[0]
+  it('relinks a renamed staged link without restaging its unstaged replacement', async () => {
+    const dir = await vault()
+    await symlink('missing', join(dir, 'old.md'))
+    await writeFile(join(dir, 'ref.md'), '[[old.md]]\n')
+    await git(dir, ['add', '-A'])
+    await git(dir, ['commit', '-qm', 'link'])
+    await git(dir, ['mv', 'old.md', 'new.md'])
+    await rm(join(dir, 'new.md'))
+    await writeFile(join(dir, 'new.md'), UNTIDY)
+    await git(dir, ['commit', '-qm', 'rename'])
+    expect(await modeOf(dir, 'new.md')).toBe('120000')
+    expect(await committed(dir, 'new.md')).toBe('missing')
+    expect(await committed(dir, 'ref.md')).toContain('[[new.md]]')
+    expect(await readFile(join(dir, 'new.md'), 'utf8')).toBe(UNTIDY)
+  })
 
   it('commits a linked note and a linked image as links', async () => {
     const dir = await vault()

@@ -23,7 +23,8 @@ async function relinkLinks(root: string, staged: StagedChanges): Promise<Transfo
   if (staged.renamed.length === 0) return { changed: [], notes: [] }
 
   const map = new Map(staged.renamed.map((r) => [r.from, r.to]))
-  const protectedPaths = scratchpadContentPaths(staged.renamed)
+  const protectedPaths = new Set(scratchpadContentPaths(staged.renamed))
+  for (const rename of staged.renamed) if (rename.linked) protectedPaths.add(rename.to)
   const changed: string[] = []
 
   for (const path of await listFiles(root)) {
