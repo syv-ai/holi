@@ -175,7 +175,16 @@ describe('Claude context admission and cleanup', () => {
     }
   })
 
-  for (const scenario of ['consented', 'cancelled', 'wrong-key', 'unexpected-request'] as const) {
+  const outcomes = {
+    consented: 'daemon allocation refused',
+    cancelled: 'setup cancelled',
+    'wrong-key': 'API-key selector',
+    'unexpected-request': 'Unexpected request before native trust selection',
+    containment: 'Loopback-only containment was not physically established',
+    version: 'Native Claude version observation failed',
+    'setup-consent': 'Native setup consent PTY failed',
+  }
+  for (const [scenario, outcome] of Object.entries(outcomes)) {
     nativeOnly(`owns setup consent and cleans up after ${scenario}`, async () => {
       const root = await mkdtemp(join(tmpdir(), 'claude-context-consent-'))
       const bridge = createBridgeServer()
@@ -252,6 +261,7 @@ describe('Claude context admission and cleanup', () => {
                 }
                 const probe = args.includes('-e')
                 const version = args.includes('--version')
+                const kind = probe ? 'containment' : version ? 'version' : 'setup-consent'
                 if (probe || (!version && scenario === 'unexpected-request')) {
                   await fetch('http://127.0.0.1:' + model!.port + '/probe')
                   await fetch('http://127.0.0.1:' + model!.port + '/probe')
@@ -287,7 +297,7 @@ describe('Claude context admission and cleanup', () => {
                   async close() {
                     await access(owner!.directory!)
                     this.closed = true
-                    return { drained: true }
+                    return { drained: true, ...(scenario === kind && { failure: '' }) }
                   },
                 }
                 handles.push(handle)
@@ -295,22 +305,27 @@ describe('Claude context admission and cleanup', () => {
               },
             },
           }),
-        ).rejects.toThrow(
-          scenario === 'consented'
-            ? 'daemon allocation refused'
-            : scenario === 'cancelled'
-              ? 'setup cancelled'
-              : scenario === 'unexpected-request'
-                ? 'Unexpected request before native trust selection'
-                : 'API-key selector',
-        )
+        ).rejects.toThrow(outcome)
+        const stages = ['containment', 'version', 'setup-consent']
+        if (stages.includes(scenario)) {
+          expect(owner!.diagnostics).toMatchObject({
+            native: stages.slice(0, stages.indexOf(scenario) + 1).map((kind) => ({
+              kind,
+              receipt: { drained: true, ...(kind === scenario && { failure: '' }) },
+            })),
+          })
+        }
         expect(handles.every((handle) => handle.closed)).toBe(true)
         expect(model!.server.listening).toBe(false)
         expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
         expect(owner!.nativeDrained).toBe(true)
         expect(owner!.removed).toBe(!retain)
         expect(deliveries.filter((text) => text === '\r')).toHaveLength(
-          scenario === 'consented' ? 2 : scenario === 'wrong-key' ? 1 : 0,
+          scenario === 'consented' || scenario === 'setup-consent'
+            ? 2
+            : scenario === 'wrong-key'
+              ? 1
+              : 0,
         )
         if (scenario === 'consented') {
           expect(owner!.diagnostics).toMatchObject({
