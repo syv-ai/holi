@@ -113,14 +113,17 @@ that folder alone, not from one above it, and a worktree has its own.
 
 - A person in Mail or Calendar comes through the UI door and is not checked. Neither is a scheduled
   send when its time comes: the person confirmed it in Mail, or was asked when an agent scheduled it.
-- Every command line is checked. Main cannot tell a person's terminal from an agent running in it.
+- Every command line is checked, except a command the person said yes to in Pi (below). Main cannot
+  tell a person's terminal from an agent running in it.
 - Claude Code sessions, those of automations and Holis included, use the vault's credential.
 - So do Codex sessions. Codex has its own approvals, which Holi leaves as they are, and the check of
   the vault's files applies as well. A Codex job reaches no `holi` command
   ([ADR 0061](0061-a-run-is-told-only-the-commands-its-agent-reaches.md)).
 - An agent that does not declare `asksFirst` in `provider.ts`, which is Pi and any agent a person
   added, gets a second credential in a folder of its own (`unasked`). Main refuses these commands
-  from it whatever the vault's files say. It can prepare a draft, and the person sends it.
+  from it whatever the vault's files say. It can prepare a draft, and the person sends it. In a Pi
+  terminal session Holi asks in Pi itself, and main accepts the one command the person said yes to
+  ([ADR 0084](0084-pi-asks-through-holis-extension.md)).
 
 **The refusal is the command's error.** It says what is missing, names the file, gives the step that
 puts it right and says that the person can send from Mail. Nothing appears on screen.

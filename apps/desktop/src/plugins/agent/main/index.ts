@@ -21,6 +21,7 @@ import { resolveClaudeBin } from './claude/cli'
 import { claudeSeed } from './claude/seed'
 import { codexProvider, resolveCodexBin } from './codex'
 import { piCommand, piProvider } from './pi'
+import { askFirstFor, type AskFirst } from './pi/ask-first'
 import { createPiBackground } from './pi/background'
 import { harnessCapabilities } from './harness/capabilities'
 import { isIntegration, parseHarnessFile } from './harness/record'
@@ -95,9 +96,17 @@ export const agentMain: MainPlugin = {
         codex: (current, bin) =>
           withPreset(codexProvider({ resolveBin: bin, env: () => current().env ?? {} }), current),
         pi: (current, bin) =>
-          withPreset(piProvider({ resolveBin: bin, env: () => current().env ?? {} }), current),
+          withPreset(
+            piProvider({
+              resolveBin: bin,
+              env: () => current().env ?? {},
+              askFirst: (session) => askFirst(session),
+            }),
+            current,
+          ),
       },
     })
+    let askFirst: (session: string) => AskFirst | undefined = () => undefined
     let started: ReturnType<typeof createAgentSessions> | undefined
     const ownedWork = new Set<Promise<unknown>>()
     const ownedFailures: unknown[] = []
@@ -173,6 +182,16 @@ export const agentMain: MainPlugin = {
         )
       }
       assertActive()
+      askFirst = (session) => {
+        try {
+          return askFirstFor(ctx, unaskedBinDir, () =>
+            own.some(({ id, closed }) => id === session && closed !== true),
+          )
+        } catch (error) {
+          console.error('[agent] pi question:', error)
+          return undefined
+        }
+      }
       const terminals = createAgentTerminals({
         activationSignal: ctx.activationSignal,
         emit(remote, name, payload, deliveryGuard) {

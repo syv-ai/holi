@@ -164,12 +164,13 @@ const git = (...args: string[]) =>
 async function holi(
   argv: string[],
   token = agent.asks,
-  { cwd = root, inQuery = false } = {},
+  { cwd = root, inQuery = false, answer = '' } = {},
 ): Promise<{ status: number; body: string }> {
   const form = new URLSearchParams([
     ...argv.map((word) => ['argv', word]),
     ['cwd', cwd],
     ['stdin', 'Hello'],
+    ['answer', answer],
   ])
   const { request } = await import('node:http')
   return new Promise((resolve, reject) => {
@@ -234,6 +235,18 @@ describe('in a vault where the question is in place', () => {
     const read = ['google', 'api', 'GET', 'gmail/v1/users/me/drafts']
     const draft = ['google', 'draft', '--to', 'ada@syv.ai', '--subject', 'Hi']
     for (const argv of [read, draft]) expect((await holi(argv, agent.unasked)).status).toBe(200)
+  })
+
+  it('a command the person said yes to passes once, whatever the vault files say', async () => {
+    await settings(unwire)
+    const yes = (argv: string[]) => server.acceptOnce(REMOTE, { argv, stdin: 'Hello' })
+    for (const token of [agent.asks, machine.token])
+      await refused(SEND, token, { answer: yes(SEND) })
+    await refused(SEND, agent.unasked, { answer: yes(REPLY) })
+    const answer = yes(SEND)
+    expect((await holi(SEND, agent.unasked, { answer })).status).toBe(200)
+    sent = []
+    await refused(SEND, agent.unasked, { answer })
   })
 
   it('settings the agent accepts count, also ones Holi does not know', async () => {

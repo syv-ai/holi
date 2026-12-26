@@ -308,6 +308,56 @@ process.stdin.resume()
   await rm(dir, { recursive: true, force: true })
 })
 
+it('starts a Pi terminal with the question of a running plugin, and no other session', async () => {
+  const gated: MainPlugin = {
+    info: { id: 'gated', label: 'Gated', default: true },
+    toolGates: [{ id: 'a-gate', matchers: ['Bash'], script: 'process.exit(0)', instead: 'Wait.' }],
+  }
+  const { host, enter, call, roots } = await rig(undefined, undefined, false, { plugins: [gated] })
+  await writeFile(join(roots[B], '.holi/settings/plugins.yaml'), 'plugins:\n  gated: false\n')
+  await enter(A)
+  await enter(B)
+  const dir = await mkdtemp(join(tmpdir(), 'holi-pi-args-'))
+  const seen = join(dir, 'seen')
+  const fakePi = join(dir, 'pi')
+  await writeFile(
+    fakePi,
+    `#!/usr/bin/env node
+const fs = require('node:fs')
+fs.writeFileSync(${JSON.stringify(`${seen}.part`)}, process.argv.join(' '))
+fs.renameSync(${JSON.stringify(`${seen}.part`)}, ${JSON.stringify(seen)})
+process.on('SIGTERM', () => process.exit(0))
+process.stdin.resume()
+`,
+    { mode: 0o755 },
+  )
+  for (const id of ['codex', 'pi']) {
+    const preset = PRESETS.find((one) => one.id === id)!
+    await call(A, 'agent.harnessSave', {
+      harness: { ...preset, command: { bin: fakePi, args: [] } },
+    })
+  }
+  const extensionOf = async (remote: typeof A | typeof B, provider: string) => {
+    host.setDisplayed(remote)
+    expect(await call(remote, 'agent.start', { provider, prompt: 'work' })).toMatchObject({
+      ok: true,
+    })
+    const args = adapters.pty.at(-1)!.args!
+    return args.includes('--extension') ? args[args.indexOf('--extension') + 1]! : null
+  }
+  const extension = (await extensionOf(A, 'pi'))!
+  expect(await readdir(dirname(extension))).toContain('a-gate.mjs')
+  expect(extension.startsWith(roots[A])).toBe(false)
+  expect(await extensionOf(A, 'codex')).toBeNull()
+  expect(await extensionOf(B, 'pi')).toBeNull()
+  await call(A, 'agent.launch', { provider: 'pi', name: 'A', prompt: 'work' })
+  await waitForFile(seen)
+  expect(await readFile(seen, 'utf8')).not.toContain('--extension')
+  await host.stop(A)
+  await host.stop(B)
+  await rm(dir, { recursive: true, force: true })
+})
+
 it('serializes overlapping PTY history updates across activations and drains stop A', async () => {
   const userData = await mkdtemp(join(tmpdir(), 'holi-agent-history-'))
   const sharedId = 'p0123456789ab'

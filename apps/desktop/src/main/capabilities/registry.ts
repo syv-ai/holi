@@ -6,6 +6,7 @@ export type Door = 'app' | 'cli' | 'ui'
 
 export interface CommandCaller {
   asks: boolean
+  answered?: boolean
   inHoliSession: boolean
   cwd: string | null
 }

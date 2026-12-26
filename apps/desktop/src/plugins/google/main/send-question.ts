@@ -75,10 +75,11 @@ const isAnswer = (value: unknown): value is Record<string, unknown> =>
 
 export function sendQuestion(call: PluginCtx['call']): SendQuestion {
   return async ({ caller }, outgoing) => {
+    if (caller?.answered === true) return
     if (caller?.asks !== true)
       throw new CapabilityError(
         'FORBIDDEN',
-        'Holi has no way to ask the person before this agent sends something',
+        'The person did not say yes to exactly this command, or that yes is used or too old',
         "do not retry; tell the person, who can do this in Holi's Mail or Calendar. `holi google draft` leaves a mail ready for them",
       )
     const { inHoliSession, cwd } = caller

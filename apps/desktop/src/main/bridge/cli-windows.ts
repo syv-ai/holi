@@ -78,6 +78,7 @@ function request(endpoint, fields) {
   const jobPath = ownJob ? '' : (process.env.CLAUDE_JOB_DIR || '').replace(/\\/g, '/');
   const job = ownJob || jobPath.slice(jobPath.lastIndexOf('/') + 1);
   if (/^[0-9a-f]{8}$/.test(job) && (ownJob || (jobPath && !jobPath.endsWith('/')))) fields.push(['job', job]);
+  if (process.env.HOLI_ANSWER) fields.push(['answer', process.env.HOLI_ANSWER]);
   let response;
   try {
     response = await request(endpoint, fields);

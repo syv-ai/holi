@@ -513,6 +513,7 @@ async function main(): Promise<void> {
     privateRoute: (path, handler, signal) => bridge.privateRoute(path, handler, signal),
     binDir: (remote) => vaultCli.forRemote(remote),
     unaskedBinDir: (remote) => vaultCli.forRemote(remote, false),
+    acceptOnce: (remote, command) => bridge.acceptOnce(remote, command),
     githubToken: () => session.token(),
     frameOrigin: acquireFrameOrigin,
     call: async (remote, name, params, beforeInvoke, finalization) =>

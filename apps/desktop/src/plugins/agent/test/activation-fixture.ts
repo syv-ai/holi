@@ -561,6 +561,7 @@ export async function rig(
         unregister()
       }
     },
+    privateRoute: (path, handler, signal) => bridge.privateRoute(path, handler, signal),
     binDir: () => userData,
     unaskedBinDir: async () => join(userData, 'unasked'),
     githubToken: () => null,
