@@ -52,9 +52,10 @@ function validHookCleanup(hooks) {
   return true
 }
 
-function validNativeExit(exit) {
+function validNativeExit({ label, nativeExit: exit }) {
   if (!exit) return false
   const { code, signal } = exit
+  if (label === 'containment' || label === 'version') return code === 0 && signal === null
   return code === null
     ? positive(signal) && signal <= 31
     : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
@@ -125,7 +126,7 @@ function validFixture(fixture) {
         !Object.hasOwn(process, 'failure') &&
         pids.every(validPid) &&
         new Set(pids).size === 3 &&
-        validNativeExit(process.nativeExit)
+        validNativeExit(process)
       )
     }) ||
     !validHookCleanup(cleanup.hooks) ||
