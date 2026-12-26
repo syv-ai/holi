@@ -223,7 +223,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     (priorContexts === 0 && priorLaunches !== 0) ||
     launches.some(
       ({ launch, launchCount }, i) =>
-        launch.contextIndex !== priorContexts + i || launchCount !== first.launchCount + i,
+        launch.argv[2] !== first.launch.argv[2] ||
+        launch.contextIndex !== priorContexts + i ||
+        launchCount !== first.launchCount + i,
     )
   )
     throw new Error('Inconsistent Codex interruption launch history')

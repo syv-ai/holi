@@ -444,6 +444,13 @@ for (const [name, index, removed, ...options] of [
   })
 }
 
+test('rejects a different Codex executable even when all stages of a case agree', () => {
+  const receipts = interruptionMatrix()
+  const { held, interrupted, recovery } = receipts[3]
+  for (const stage of [held, interrupted, recovery]) stage.launch.argv[2] = '/other/codex'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
 for (const [index, path] of [
   [1, 'policy'],
   [2, 'executable'],
@@ -451,9 +458,9 @@ for (const [index, path] of [
   test('requires lossless Codex ' + path + ' paths across all stages', () => {
     for (const prefix of ['/truncated\0', '/high\ud800', '/low\udc00', '/�🌍']) {
       const receipts = interruptionMatrix()
-      const { held, interrupted, recovery } = receipts[0]
-      for (const stage of [held, interrupted, recovery])
-        stage.launch.argv[index] = prefix + stage.launch.argv[index]
+      for (const { held, interrupted, recovery } of receipts)
+        for (const stage of [held, interrupted, recovery])
+          stage.launch.argv[index] = prefix + stage.launch.argv[index]
       if (prefix === '/�🌍') validateActiveResponseInterruptionReceipts(receipts)
       else assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
     }
