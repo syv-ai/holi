@@ -464,8 +464,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     review?: RetainedMergeReview,
   ) => {
     const inspection = currentInspection
-    const mergeId = state.retainedMerge?.id
-    if (!inspection || mergeId === undefined || signal?.aborted) return false
+    const retained = state.retainedMerge
+    if (!inspection || !retained || signal?.aborted) return false
+    const mergeId = retained.id
+    const selection = selectionKey(retained)
     invalidateReview()
     ++mergeGeneration
     state = { ...state, pendingMergeSide: undefined }
@@ -477,7 +479,8 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         currentInspection !== inspection ||
         inspection.id !== mergeId ||
         !state.vault ||
-        selectionKey(inspection) !== selectionKey(state.vault) ||
+        selectionKey(inspection) !== selection ||
+        selectionKey(state.vault) !== selection ||
         (review && review.mergeId !== mergeId) ||
         signal?.aborted
       )

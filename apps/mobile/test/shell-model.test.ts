@@ -927,6 +927,21 @@ describe('mobile shell model', () => {
     expect(await shell.inspectRetainedMerge()).toEqual(inspection)
   })
 
+  it('refuses abort when both the opened vault and inspection change branches together', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    const vault = (await shell.openVault({ remote: 'owner/repo', branch: 'main' }))!
+    const inspection = (await shell.inspectRetainedMerge())!
+    publish.mockImplementationOnce((state) => {
+      if (!state.recoveryRunning) return
+      vault.branch = 'other'
+      inspection.branch = 'other'
+    })
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
   it.each([
     ['abort', 'inspection ID'],
     ['completion', 'inspection ID'],
