@@ -39,6 +39,7 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
     assert(!/[\0\uD800-\uDFFF]/u.test(path), 'Invalid setup path')
   assert(isAbsolute(request.repository), 'Repository path must be absolute')
   assert(isAbsolute(request.executable), 'Executable path must be absolute')
+  assert(isAbsolute(request.evidence), 'Evidence path must be absolute')
   assertProductionClaudeSetupRequest(request)
   const repository = await realpath(request.repository)
   const desktop = join(repository, 'apps/desktop')
