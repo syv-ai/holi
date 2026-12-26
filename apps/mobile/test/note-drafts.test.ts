@@ -1227,3 +1227,107 @@ it('does not flush or discard an unrelated stale draft when relocating another n
   expect(utf8Decode((await f.storage.read('unrelated.md')).bytes)).toBe('external unrelated')
   await expect(unrelated.flush()).rejects.toThrow()
 })
+
+it('serializes read-only retained merge inspection with note draft publication', async () => {
+  const f = await fixture()
+  const merge = {
+    id: '11111111-1111-4111-8111-111111111111',
+    headOID: 'a'.repeat(40),
+    incomingOID: 'b'.repeat(40),
+    baseOID: 'c'.repeat(40),
+  }
+  let release!: () => void
+  let started!: () => void
+  const entered = new Promise<void>((resolve) => (started = resolve))
+  const inspection = {
+    remote: 'holi/notes',
+    branch: 'main',
+    nativeId: 'native',
+    ...merge,
+    conflicts: [],
+    cleanEntries: {},
+    acknowledged: false,
+    acknowledgmentId: null,
+    acknowledgedEntries: null,
+  }
+  let inspected = false
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => {
+      inspected = true
+      return inspection
+    },
+    readMergeSide: async (_mergeId, _path, side) =>
+      side === 'base'
+        ? { present: false, bytes: null, mode: null, oid: null }
+        : { present: true, bytes: new Uint8Array(), mode: 0o100644, oid: 'e'.repeat(40) },
+    commitWorkingCopy: async () => {
+      started()
+      await new Promise<void>((resolve) => (release = resolve))
+      return {
+        outcome: 'unchanged' as const,
+        branch: 'main',
+        treeOID: 'd'.repeat(40),
+        parentOID: 'a'.repeat(40),
+      }
+    },
+  })
+  const handle = await drafts.open('note.md')
+  handle.change('retained typing')
+  const checkpoint = drafts.checkpoint({
+    message: 'Save',
+    author: { name: 'Ada', email: 'ada@example.com' },
+  })
+  await entered
+  const queuedInspection = drafts.inspectMerge()
+  await Promise.resolve()
+  expect(inspected).toBe(false)
+  release()
+  await checkpoint
+  expect((await queuedInspection)?.id).toBe(merge.id)
+  expect(inspected).toBe(true)
+  expect(await drafts.readMergeSide(merge.id, 'note.md', 'base')).toEqual({
+    present: false,
+    bytes: null,
+    mode: null,
+    oid: null,
+  })
+  const empty = await drafts.readMergeSide(merge.id, 'note.md', 'ours')
+  expect(empty.present).toBe(true)
+  if (empty.present) expect(empty.bytes).toEqual(new Uint8Array())
+})
+
+it('propagates merge-side refusal without flushing or changing a retained draft', async () => {
+  const f = await fixture()
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    readMergeSide: async (id, path, side) => {
+      if (id !== '22222222-2222-4222-8222-222222222222') throw new Error('Merge identity changed')
+      if (path !== 'note.md' || side !== 'theirs') throw new Error('Unexpected stage')
+      return { present: true, bytes: Uint8Array.of(0xff, 0), mode: 0o100644, oid: 'f'.repeat(40) }
+    },
+    commitWorkingCopy: async () => {
+      throw new Error('Unexpected commit')
+    },
+  })
+  const handle = await drafts.open('note.md')
+  handle.change('unflushed draft')
+  await expect(
+    drafts.readMergeSide('11111111-1111-4111-8111-111111111111', 'note.md', 'ours'),
+  ).rejects.toThrow('Merge identity changed')
+  const side = await drafts.readMergeSide(
+    '22222222-2222-4222-8222-222222222222',
+    'note.md',
+    'theirs',
+  )
+  expect(side.bytes).toEqual(Uint8Array.of(0xff, 0))
+  expect(handle.getState().currentLFBody).toBe('unflushed draft')
+  expect(handle.getState().dirty).toBe(true)
+  expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\noriginal\n')
+})

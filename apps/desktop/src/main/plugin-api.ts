@@ -196,7 +196,7 @@ export type { TransformResult } from './vault/hooks/relink'
 export type { UiReport } from './capabilities/services'
 
 export type { ClaimedItem, PluginInfo, SnapshotClaim } from '@holi/shared'
-export type { SeedContribution } from './vault/seed/types'
+export type { MergeFile, SeedContribution } from './vault/seed/types'
 export type { SettingsFragment } from './vault/seed/types'
 export {
   cap,
@@ -230,6 +230,8 @@ export {
   stringParam,
 } from './capabilities/params'
 export { seedFolder } from './vault/seed/folder'
+export { leadsToFile, SeedFileError, updateSeedFile } from './vault/seed/files'
+export { mergedFileInUse } from './vault/seed/seed'
 export {
   jsonFileStore,
   JsonFileUnreadableError,
@@ -238,7 +240,15 @@ export {
 } from './json-file-store'
 export { startMachineClock, type MachineClock } from './machine-clock'
 export { stopRunsOfRemoved, within, type EndedRuns } from './stop-runs'
-export { delimiterFor, isRunnable, nodeFallbackDir, resolveBin, toolPath, withPath } from './bin'
+export {
+  delimiterFor,
+  isRunnable,
+  nodeFallbackDir,
+  readPath,
+  resolveBin,
+  toolPath,
+  withPath,
+} from './bin'
 export { execProgram, spawnProgram } from './launch'
 export { spawnOwnedProgram, ownedProcessDrain } from './owned-process'
 export { preparePosixLaunch, type PosixLaunch } from './posix-launch-lease'

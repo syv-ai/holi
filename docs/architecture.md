@@ -110,7 +110,16 @@ are native pages above the current browser page, so Back returns to the same pag
 replacing vault identity resets browser navigation. A cancelled iOS edge swipe leaves
 the current page and its pending note read intact. Committed departure cancels the read,
 and a vault switch disposes the old browser. Collections refresh their metadata on return
-without replacing their lists. The note page offers explicit on-device summaries of the
+without replacing their lists. Settings exposes explicit sync, retry and cancellation for
+the selected remote and branch. It observes retained drafts and working-copy state locally,
+including after restore, but never starts sync automatically. Sync uses the same note-draft
+coordinator queue for checkpoint, fetch, integration, publication and final status; cancellation
+keeps that operation owned until native work settles. A pending marker for the remote
+and branch survives a restart after checkpointing, even when the working tree is clean.
+Only confirmed publication and final status clear the marker. Offline, denied write
+access, retained conflicts, pending work and completion remain distinct. Sync never
+resolves conflicts.
+The note page offers explicit on-device summaries of the
 unsaved body and explanations of a selected passage. Explanation captures the current
 native selection and unsaved editor body at invocation, validates their match, and sends
 only the selected text as data. Both use the shared bounded one-shot request lifetime and
@@ -174,6 +183,10 @@ history and confirmed publication; newer drafts or working-copy changes remain p
 and it does not claim permanent remote freshness. Nothing runs automatically. See
 [ADR 0032](adr/0032-mobile-note-draft-checkpoints.md) and
 [ADR 0037](adr/0037-mobile-note-draft-publication.md).
+
+The coordinator queues read-only `inspectMerge()` and `readMergeSide(id, path, side)`
+with opens, publication and relocation. The checked managed working copy supplies
+retained conflict evidence without flushing drafts or committing changes.
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether
